@@ -64,6 +64,9 @@ export function usePlan(
   // Whether that was asked: the access step then shows what was chosen rather than asking again.
   const [chose, setChose] = useState(false);
   const signingIn = useRef(false);
+  // This page watched the plan run, and the step it carried on from by itself (G25).
+  const watched = useRef(false);
+  const carried = useRef('');
   const failures = useRef(0);
   const [missed, setMissed] = useState(0);
   const changed = useRef(onChanged);
@@ -165,6 +168,7 @@ export function usePlan(
   useEffect(() => {
     if (!planId) return;
     if (pause === 'sign_in') signingIn.current = true;
+    if (state === 'running') watched.current = true;
     if (state === 'running' || (state === 'paused' && pause === 'sign_in')) {
       const timer = setTimeout(
         () => {
@@ -190,6 +194,17 @@ export function usePlan(
       // The browser sign-in finished; the rest of the agreed plan carries on.
       signingIn.current = false;
       void resume();
+    } else if (state === 'paused' && pause === 'resume' && watched.current) {
+      // What a step started (setting up Node.js, say) finished while this page watched: the agreed plan
+      // carries on, with no Continue to press for nothing asked. Once a step: one that stops again waits for
+      // the person, and a desktop app to open always does.
+      const step = plan!.steps.find((item) => item.id === plan!.current_step);
+      const key = `${planId}:${plan!.current_step}`;
+      watched.current = false;
+      if (!step?.local_app && carried.current !== key) {
+        carried.current = key;
+        void resume();
+      }
     }
     if (state === 'completed') {
       // Done: say so once and give the page back its next action.
