@@ -109,7 +109,7 @@ def add_run_subcommand(subparsers: Any) -> argparse.ArgumentParser:
     task = parser.add_mutually_exclusive_group(required=True)
     task.add_argument("--task", help="The task, as text")
     task.add_argument("--task-file", help="A UTF-8 file holding the task ('-' reads standard input)")
-    parser.add_argument("--workspace", default=".", help="The folder the agent works in (default: here)")
+    parser.add_argument("--workspace", default=None, help="The folder the agent works in (default: here)")
     parser.add_argument("--model", default=_env("MODEL"),
                         help="[env] With --base-url, the model's name at that endpoint; otherwise a Row-Bot "
                              "model ref, provider:model (ollama:qwen3:8b, anthropic:<model>, openai:<model>)")
@@ -160,9 +160,14 @@ def options_from_args(args: argparse.Namespace) -> RunOptions:
             raise UsageError(f"can't read the task file: {exc}") from None
     if not task.strip():
         raise UsageError("the task is empty")
-    workspace = Path(args.workspace).expanduser().resolve()
+    # "Here" is the folder Row-Bot was started from: its host starts Python in the app folder and says where it
+    # was started (ROW_BOT_START_DIR) (H1: a run without --workspace worked inside the install).
+    workspace = Path(args.workspace or os.environ.get("ROW_BOT_START_DIR") or ".").expanduser().resolve()
     if not workspace.is_dir():
         raise UsageError(f"the workspace {workspace} is not a folder")
+    install = _install_folder()
+    if install is not None and (workspace == install or install in workspace.parents):
+        raise UsageError(f"the workspace {workspace} is inside Row-Bot's install; give --workspace a folder of yours")
     model = str(args.model or "").strip()
     if not model:
         raise UsageError("name the model with --model (or ROW_BOT_RUN_MODEL)")
@@ -184,6 +189,12 @@ def options_from_args(args: argparse.Namespace) -> RunOptions:
     )
 
 
+def _install_folder() -> Path | None:
+    """The installed Row-Bot's folder (its host names it), never a workspace; None when run from a checkout."""
+    root = os.environ.get("ROW_BOT_INSTALL_ROOT")
+    return Path(root).expanduser().resolve() if root else None
+
+
 def prepare_process(options: RunOptions) -> tuple[Path, bool]:
     """Set this process up for the run, before Row-Bot loads: (the data folder, whether it is throwaway).
 
@@ -194,7 +205,9 @@ def prepare_process(options: RunOptions) -> tuple[Path, bool]:
 
     if options.data_dir is not None:
         data_dir, throwaway = options.data_dir, False
-        data_dir.mkdir(parents=True, exist_ok=True)
+        if not data_dir.exists():  # A folder this run makes starts with Learning off, as a throwaway one (H2).
+            data_dir.mkdir(parents=True)
+            (data_dir / LEARNING_SETTINGS_FILE).write_bytes(b'{"enabled": false}\n')
     else:
         data_dir, throwaway = Path(tempfile.mkdtemp(prefix="row-bot-run-")), True
         (data_dir / LEARNING_SETTINGS_FILE).write_bytes(b'{"enabled": false}\n')

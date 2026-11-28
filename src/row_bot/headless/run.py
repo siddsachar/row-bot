@@ -145,7 +145,7 @@ def _setup(options: RunOptions, data_dir: Path) -> str:
         raise RuntimeError("Row-Bot was loaded on another data folder before the run chose its own")
     if learning.is_enabled():
         raise UsageError("Learning is on in this data folder, and a headless run is never recorded: "
-                         "pause Learning there or use another folder")
+                         "pause Learning there, or leave out --data-dir for a throwaway folder")
     try:
         keep_environment_private()
     except OSError as exc:

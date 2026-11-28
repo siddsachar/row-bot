@@ -758,6 +758,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous_instance, PWSTR comma
     }
     *slash = 0;
     open_log();
+    /* Python starts in the app folder; the folder Row-Bot was started from is the default workspace of a
+     * headless `run` (H1: it worked inside the install). */
+    if (!GetEnvironmentVariableW(L"ROW_BOT_START_DIR", NULL, 0)) {
+        wchar_t start_dir[MAX_PATH * 2];
+        DWORD start_length = GetCurrentDirectoryW(MAX_PATH * 2, start_dir);
+        if (start_length && start_length < MAX_PATH * 2)
+            SetEnvironmentVariableW(L"ROW_BOT_START_DIR", start_dir);
+    }
     path_length = GetEnvironmentVariableW(L"PATH", NULL, 0);
     if (path_length) {
         g_original_path = (wchar_t *)malloc(path_length * sizeof(wchar_t));

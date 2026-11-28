@@ -907,6 +907,10 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     [env setObject:@"1" forKey:@"ROW_BOT_NATIVE_TRAY_HOST"];
     // The launcher runs the window and the splash with this, as Row-Bot (B385).
     [env setObject:[[NSBundle mainBundle] executablePath] forKey:@"ROW_BOT_HOST_EXECUTABLE"];
+    // Python starts in the app folder; the folder Row-Bot was started from is the default workspace of a
+    // headless `run` (H1: it worked inside the install).
+    NSString *startDir = [[NSFileManager defaultManager] currentDirectoryPath];
+    if (startDir.length && !env[@"ROW_BOT_START_DIR"]) [env setObject:startDir forKey:@"ROW_BOT_START_DIR"];
 
     NSString *bundledBrowsers = [self.versionDir stringByAppendingPathComponent:@"python/playwright-browsers"];
     BOOL isDir = NO;
