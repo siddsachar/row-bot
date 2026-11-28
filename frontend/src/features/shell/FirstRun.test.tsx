@@ -749,6 +749,28 @@ it('On this computer shows what is running first, then every way to run models a
   );
 });
 
+it('names the port Ollama really answers on, not always its default (G20)', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(localModels());
+  mock.controller.localServers.mockResolvedValue({
+    schema_version: 1,
+    servers: [],
+  });
+  mock.controller.localRuntime.mockResolvedValue({
+    ...runtime('running', ['qwen3.5:9b']),
+    port: 11435,
+  });
+  show();
+  fireEvent.click(
+    await screen.findByRole('button', { name: /On this computer/ }),
+  );
+  const found = await screen.findByRole('region', {
+    name: 'Found on this computer',
+  });
+  await waitFor(() => expect(found).toHaveTextContent('Ollama'));
+  expect(found).toHaveTextContent('port 11435');
+  expect(found).not.toHaveTextContent('port 11434');
+});
+
 it('Use on a model of a found server connects it and makes the model the default', async () => {
   mock.controller.localServers.mockResolvedValue(studio);
   mock.controller.connectLocalServer.mockResolvedValue({

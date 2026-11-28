@@ -2767,6 +2767,8 @@ class LocalRuntimeSnapshot(WireModel):
     models: list[LocalRuntimeModel] = Field(max_length=256)
     # False on another device (a phone): a download link would land there.
     on_this_computer: bool
+    # The port Ollama answers on (OLLAMA_HOST's, else 11434): what setup names beside it (G20).
+    port: int = Field(default=11434, ge=1, le=65535)
 
 
 LocalModelFit = Literal["gpu", "partial", "cpu", "too_big"]

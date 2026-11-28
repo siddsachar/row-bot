@@ -40,6 +40,18 @@ def test_local_runtime_is_detected_without_asking(fake_ollama):
     ]
 
 
+def test_local_runtime_names_the_port_ollama_answers_on(fake_ollama, monkeypatch):
+    """G20: setup said "port 11434" for a server on OLLAMA_HOST=127.0.0.1:11435."""
+    from row_bot.api.v1.schemas import LocalRuntimeSnapshot
+
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    assert client_first_run.detect_local_runtime()["port"] == 11434
+    monkeypatch.setenv("OLLAMA_HOST", "127.0.0.1:11435")
+    snapshot = client_first_run.detect_local_runtime()
+    assert snapshot["port"] == 11435
+    LocalRuntimeSnapshot.model_validate({**snapshot, "on_this_computer": True})
+
+
 def test_first_pick_becomes_the_default(tmp_path, monkeypatch, fake_ollama):
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(models, "_current_model", "")
