@@ -103,12 +103,16 @@ export function BuddyCard({
   portrait,
   busy = false,
   showStatus = true,
+  notice,
   onSettings,
   onUndock,
   onHide,
   children,
 }: {
   snapshot: BuddySnapshot;
+  /** A short note in place of Buddy's status while its view can't be read
+   * ("Couldn't refresh"); in the rail it is the tooltip, never a spill (G3). */
+  notice?: string;
   /** The sidebar avatar (it may be dragged out to undock). */
   avatar: ReactNode;
   /** Buddy larger, for the peek card. */
@@ -125,13 +129,17 @@ export function BuddyCard({
     typeof window !== 'undefined' &&
     window.matchMedia?.('(max-width: 640px)').matches === true;
   const name = snapshot.preferences.display_name || 'Buddy';
-  const status = buddyStatus(snapshot);
+  const status = notice
+    ? { text: notice, tone: 'warning' as const, pulse: false }
+    : buddyStatus(snapshot);
   // Buddy's face says it; a screen reader hears it with Buddy's name.
   // When Buddy is busy, its status words win.
   const glancing = useProactiveGlance() && status.tone === 'neutral';
   // The conversation its work is in, while it works.
   const about =
-    status.tone !== 'neutral' ? (snapshot.conversation_id ?? '') : '';
+    status.tone !== 'neutral' && !notice
+      ? (snapshot.conversation_id ?? '')
+      : '';
   const statusLine = (
     <StatusDot
       tone={status.tone}

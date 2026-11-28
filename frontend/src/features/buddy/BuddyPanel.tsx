@@ -689,8 +689,17 @@ export default function BuddyPanel(props: BuddyPanelProps) {
             ? hatchProgress(state.result) || 'Painting…'
             : undefined
         }
+        // The sidebar and rail have room for a few words only: the card says
+        // it in place of Buddy's status, and the poll tries again (G3).
+        statusNotice={
+          state.statusError && !props.settingsOpen
+            ? "Couldn't refresh"
+            : undefined
+        }
       />
-      {state.statusError && <p role="status">{state.statusError}</p>}
+      {state.statusError && props.settingsOpen && (
+        <p role="status">{state.statusError}</p>
+      )}
       {props.settingsOpen &&
         (!state.snapshot || generating || state.pending || state.error) && (
           <section aria-label="Buddy appearance" aria-busy={state.busy}>
