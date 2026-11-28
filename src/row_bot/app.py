@@ -586,7 +586,8 @@ async def _run_startup_sequence_guarded():
     except Exception as exc:
         startup_state.status = f"Startup error: {exc}"
         _startup_warning(
-            "Row-Bot didn't finish starting. Some features may be unavailable; Monitor shows which.",
+            "Row-Bot didn't finish starting, so workflows, memory saving and updates may not run. "
+            "Quit and open Row-Bot again; if this stays, Monitor's logs show the cause.",
         )
         logger.info(
             "startup.phase name=startup_sequence_total duration_ms=%.1f success=false",
@@ -794,7 +795,11 @@ async def _run_startup_sequence():
     except Exception:
         logger.warning("Could not apply the Developer tool's new default", exc_info=True)
 
-    await _load_cached_model_catalog(_set)
+    # A step that fails here is logged and start-up carries on, as for the steps around it (G32).
+    try:
+        await _load_cached_model_catalog(_set)
+    except Exception:
+        logger.warning("The saved model couldn't be loaded at start-up; it loads on first use", exc_info=True)
 
     # The knowledge graph, the MCP runtime and the tools import once, here, before the workers below that use
     # them start (the approval monitor, the prewarms, the connection checks): first imports from several

@@ -92,6 +92,22 @@ def test_list_configured_provider_ids_is_ordered_tolerant_and_includes_enabled_c
     ]
 
 
+def test_a_key_the_keychain_wont_give_back_counts_as_not_set_up(monkeypatch) -> None:
+    from row_bot import secret_store
+
+    def get_secret(provider_id: str, _name: str) -> str:
+        if provider_id == "openai":
+            raise secret_store.SecretStoreError("saved credential is unavailable")
+        return "key" if provider_id == "openrouter" else ""
+
+    monkeypatch.setattr(runtime, "get_provider_secret", get_secret)
+    monkeypatch.setattr(runtime, "provider_status", lambda provider_id, **_kwargs: {"configured": False})
+
+    assert runtime.is_provider_available("openai") is False
+    assert "openai" not in runtime.list_configured_provider_ids()
+    assert "openrouter" in runtime.list_configured_provider_ids()
+
+
 def test_custom_endpoint_chat_compatibility_uses_declared_model_snapshots() -> None:
     provider_id = custom_provider_id("lab")
     save_custom_endpoint(
