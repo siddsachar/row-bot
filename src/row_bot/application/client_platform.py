@@ -1994,7 +1994,8 @@ class ClientPlatformService:
                 with _turn_end_step(conversation_id, "the workflow's run"):
                     # A workflow's run moves on when its turn ends: its next message, or its outcome (F31).
                     from row_bot.workflow_turns import after_turn as after_workflow_turn
-                    after_workflow_turn(conversation_id, status=status, reply=final_text, error_text=error_text)
+                    after_workflow_turn(conversation_id, status=status, reply=final_text, error_text=error_text,
+                                        answer=last_reply)
                 self.finish_execution(handle, status)
                 with _turn_end_step(conversation_id, "linked conversations"):
                     # The reply to a message from another conversation goes back to it, and the next waiting
