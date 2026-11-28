@@ -441,8 +441,26 @@ def test_bundled_real_world_suggestion_matrix(tmp_path, reload_for_data_dir):
         "Create a short note file kettle-note.txt, then check back in 2 minutes",
         "Make a note called kettle-note.txt that says descale on Friday",
         "Remind me in a few minutes",
+        # G27: the Files app's "Try it" prompts name folders and times, not a knowledge base or an automation.
+        "Find every PDF in my Documents folder from last month",
+        "Move the screenshots on my Desktop into one folder",
     )):
         assert activation.suggest_skills(f"file-{index}", prompt) == [], prompt
+
+
+def test_after_a_dismissal_only_a_close_match_is_offered_next(tmp_path, reload_for_data_dir):
+    """G35: dismissing a suggestion offered the next weak one, then the next; none fitted."""
+    skills, activation = _reload_skill_modules(tmp_path, reload_for_data_dir)
+    skills.load_skills()
+    for name in ("deep_research", "web_navigator", "data_analyst"):
+        skills.set_enabled(name, True)
+    prompt = "I need to research competitors and produce a structured report"
+    assert [item.name for item in activation.suggest_skills("thread-a", prompt)][:1] == ["deep_research"]
+    activation.dismiss_suggestion("thread-a", "deep_research")
+    assert activation.suggest_skills("thread-a", prompt) == []  # Not Web Navigator for the word "research".
+    # A skill the message names by its own activation phrase is still offered in that chat.
+    assert [item.name for item in activation.suggest_skills("thread-a", "Analyze this CSV and chart trends")] == [
+        "data_analyst"]
 
 
 def test_library_off_skills_are_not_selectable_or_suggested(tmp_path, reload_for_data_dir):
