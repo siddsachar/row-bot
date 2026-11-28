@@ -39,6 +39,16 @@ def test_where_the_camera_zooms_in_the_control_is_ringed_and_a_control_too_big_t
         "the wide panel: the camera stays out, so the rest of the page dims around it"
 
 
+def test_a_scene_at_one_and_a_half_times_still_zooms_in_on_its_click_and_rings_it():
+    click = [[1.38, 2.66, "click", 0.4715, 0.9169, 0.0569, 0.0235, 'link "Learn more"']]
+    keys = camera(click, start=0.0, end=4.6, speed=1.5)
+    marks = video_screen.marks(click, 0.0, 4.6, speed=1.5, camera="follow", keys=keys)
+
+    assert max(zoom for *_xy, zoom in keys) > 1.25, "the camera eases in on the link"
+    assert [mark[2:7] for mark in marks] == [(0.4715, 0.9169, 0.0569, 0.0235, False)], "and rings it"
+    assert camera(click, start=0.0, end=4.6, speed=2) == (), "2× is a fast-forward"
+
+
 def test_the_spotlight_camera_stays_wide_and_dims_around_each_control_and_still_marks_nothing():
     marks = video_screen.marks(ACTIONS, 0.0, 12.0, camera="spotlight")
 

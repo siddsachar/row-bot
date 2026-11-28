@@ -1934,10 +1934,14 @@ class _Builder:
                 self.video = self.lay(self.video, self._card_words(scene.card, look), start=begin, end=end,
                                       kind="card")
             elif scene.card:  # Over a picture, a lower third: the middle is where the action is.
-                shown = (begin + min(TITLE_DELAY, (end - begin) / 4), min(end, begin + TITLE_DELAY + TITLE_SECONDS))
+                # A scene too short for it to slide in, rest and slide out shows it still, for the whole scene,
+                # rather than half in at its end (G40).
+                settles = end - begin >= TITLE_DELAY + SLIDE_IN + SLIDE_OUT + 1.0
+                shown = ((begin + min(TITLE_DELAY, (end - begin) / 4), min(end, begin + TITLE_DELAY + TITLE_SECONDS))
+                         if settles else (begin, end))
                 self.video = self.lay(self.video, lower_third(scene.card, look.colour, self.width, self.height,
                                                               style=look.titles, family=look.font),
-                                      start=shown[0], end=shown[1], slide=True, kind="title")
+                                      start=shown[0], end=shown[1], slide=settles, kind="title")
             said = min(end, begin + scene.voice_seconds) if scene.voice_seconds else end
             timed = scene.words or (estimated_words(scene.line, said - begin) if look.captions == "word" else ())
             heard = scene.words or (estimated_words(scene.line, said - begin) if scene.voice else ())

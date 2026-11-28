@@ -50,8 +50,9 @@ MAX_ZOOM = 1.8
 FILL_WIDTH, FILL_HEIGHT = 0.4, 0.5
 # A zoom smaller than this isn't worth the movement.
 MIN_ZOOM = 1.25
-# A scene sped up at least this much is a fast-forward: the camera stays still.
-FAST = 1.5
+# A scene sped up at least this much is a fast-forward: the camera stays still and nothing is marked. A
+# scene at 1.5× is still easy to follow, so its clicks keep their zoom and ring (G39).
+FAST = 2.0
 # The framed look: the picture's share of the frame, its corner radius and its shadow (fractions of the height).
 FRAME_FILL = 0.88
 CORNER = 0.016

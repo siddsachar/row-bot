@@ -290,6 +290,38 @@ def _where_saved(operation: str, result, kwargs: dict, target: Path, root_dir: s
     return f"{lead} outside the workspace: {display_path(target)}."
 
 
+def _copy_chat_file(source: str, destination: str, root_dir: str) -> str | None:
+    """A copy whose source is a file of this chat (a recording, a made video, an upload), by the name every tool
+    finds it by: saved into the workspace (G38: "save it in my workspace" found no file at a guessed path).
+    None when the source names no file of this chat."""
+    from row_bot.application.attachments import AttachmentError, read_attachment
+    from row_bot.data_paths import display_path
+    from row_bot.media_sources import SourceError, find
+    from row_bot.tool_outputs import current_thread_id
+
+    conversation = str(current_thread_id() or "")
+    if not conversation:
+        return None
+    try:
+        found = [media for media in find(source, conversation, kinds=None, outside=False) if media.ref]
+    except SourceError:
+        return None
+    if len(found) != 1:
+        return None
+    target = (Path(root_dir) / destination).resolve()
+    if is_private_data_path(target):
+        return PRIVATE_DATA_PATH_REFUSAL
+    if target.exists():
+        return f"Error: {destination} is already in the workspace; choose another name or remove it first."
+    try:
+        data = read_attachment(found[0].ref)[1]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    except (AttachmentError, OSError) as exc:
+        return f"Error: {source} couldn't be saved to the workspace: {exc}"
+    return f"Copied {source} from this chat to {display_path(target)} in the workspace."
+
+
 def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
     """Return a copy of *tool* that:
     1. Rejects absolute paths outside the workspace with a redirect hint.
@@ -357,6 +389,12 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
         saving = kwargs.get(_SAVED_TO.get(operation, ""))
         if isinstance(saving, str):
             _make_folder_for(saving, root_dir)
+        source = kwargs.get("source_path")
+        if operation == "copy_file" and isinstance(source, str) and isinstance(saving, str) and \
+                not (Path(root_dir) / source).exists():
+            copied = _copy_chat_file(source, saving, root_dir)
+            if copied is not None:
+                return copied
         result = original_func(**kwargs)
         target = kwargs.get(_SAVED_TO.get(operation, ""))
         if isinstance(target, str):
