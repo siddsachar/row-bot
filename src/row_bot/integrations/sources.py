@@ -614,13 +614,25 @@ def featured_install_ref(skill: dict) -> str:
     return f"github:{owner}/{repo}/{skill['path']}?ref={skill['commit']}"
 
 
+def added_featured_skill(install_refs: list[str]) -> dict | None:
+    """The featured entry an added skill came from, found by where it was added from, or None."""
+    wanted = {ref for ref in install_refs if ref}
+    return next((skill for skill in featured_skills().values() if featured_install_ref(skill) in wanted), None)
+
+
 def skill_app(install_refs: list[str]) -> dict | None:
     """The app an added skill works with: the one its featured entry names, found by where it was added
     from. Presentation only; a skill never gains an app's access by it."""
-    wanted = {ref for ref in install_refs if ref}
-    skill = next((skill for skill in featured_skills().values() if featured_install_ref(skill) in wanted), None)
+    skill = added_featured_skill(install_refs)
     app = apps.catalog()[0].get(skill.get("app", "")) if skill else None
     return app.ref() if app else None
+
+
+def featured_attribution(skill: dict) -> dict:
+    """An added featured skill's attribution: Reviewed in the catalog stays Reviewed once added (G29)."""
+    return {"source": FeaturedSkills.id, "item_id": "skill:featured:" + skill["id"],
+            "url": f"https://{skill['repo']}/tree/{skill['commit']}/{skill['path']}", "publisher": skill["publisher"],
+            "version": skill["commit"][:12], "pin": skill["commit"]}
 
 
 class FeaturedSkills(Source):
