@@ -405,6 +405,15 @@ def check_github_oauth() -> CheckResult:
             return CheckResult("GitHub", "inactive", detail, settings_tab="Apps")
         if status.state == github_account.GITHUB_STATE_INVALID_TOKEN:
             return CheckResult("GitHub", "error", status.settings_message or "Reconnect GitHub", settings_tab="Apps")
+        if not status.authenticated and status.state in {
+            github_account.GITHUB_STATE_RATE_LIMITED,
+            github_account.GITHUB_STATE_SECONDARY_LIMITED,
+            github_account.GITHUB_STATE_OFFLINE,
+        }:
+            # No GitHub account set up: the shared public limit (or GitHub out of reach) is a note in
+            # Monitor, not a warning on Home for someone who doesn't use GitHub (G18).
+            detail = status.settings_message or status.message or "Anonymous public access unavailable"
+            return CheckResult("GitHub", "inactive", detail, settings_tab="Apps")
         if status.state in {
             github_account.GITHUB_STATE_RATE_LIMITED,
             github_account.GITHUB_STATE_SECONDARY_LIMITED,
@@ -557,10 +566,14 @@ def check_dream_cycle() -> CheckResult:
 def check_tts() -> CheckResult:
     """Check that Kokoro, the voice Read aloud and Talk speak with, is installed."""
     try:
+        from row_bot import tts
         from row_bot.tts import TTSService
         svc = TTSService()
         if not svc.is_installed():
-            return CheckResult("TTS", "warn", "Model not installed", settings_tab="Voice")
+            # Only someone who set up a voice is missing it: on a profile that never did, it is a
+            # note in Monitor, not a warning on Home (G7).
+            status = "warn" if tts._SETTINGS_PATH.exists() else "inactive"
+            return CheckResult("TTS", status, "Model not installed", settings_tab="Voice")
         voice = svc.voice or "default"
         return CheckResult("TTS", "ok", f"Kokoro · {voice}", settings_tab="Voice")
     except Exception as exc:
