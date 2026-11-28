@@ -318,7 +318,12 @@ export default function Advanced() {
                 <span>
                   <strong>{source.label}</strong>
                   <small>
-                    {source.kinds.includes('skill') ? 'Skills' : 'Apps'} ·{' '}
+                    {source.kinds.includes('skill')
+                      ? 'Skills'
+                      : source.kinds.includes('plugin')
+                        ? 'Plugins'
+                        : 'Apps'}{' '}
+                    ·{' '}
                     {standing(source)}
                   </small>
                 </span>

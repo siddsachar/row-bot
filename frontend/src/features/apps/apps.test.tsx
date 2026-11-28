@@ -1484,6 +1484,14 @@ it('lists catalogs with something to do, and the rest in one line', async () => 
         }),
         source('builtin', 'Built in', 'none', null),
         source('examples-free', 'Vendor recommendations', 'none', null),
+        {
+          ...source('native', 'Row-Bot marketplace', 'explicit', {
+            state: 'failed',
+            updated_at: null,
+            entries: null,
+          }),
+          kinds: ['plugin'],
+        },
       ],
     })),
     catalogSchedule: vi.fn(async () => null),
@@ -1491,6 +1499,9 @@ it('lists catalogs with something to do, and the rest in one line', async () => 
   });
   expect(
     await screen.findByRole('button', { name: 'Update Official MCP Registry' }),
+  ).toBeVisible();
+  expect(
+    screen.getByText("Plugins · Couldn't update. The last copy is still used."),
   ).toBeVisible();
   expect(
     screen.getByText(

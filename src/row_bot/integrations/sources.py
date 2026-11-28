@@ -474,8 +474,16 @@ class Hermes(Source):
 
 
 class Native(Source):
-    id, kind, label = "native", "plugin", "Row-Bot marketplace"
+    id, kind, label, access, network = "native", "plugin", "Row-Bot marketplace", "public", "explicit"
     message = "Saved Row-Bot marketplace; update catalogs to read it again."
+
+    def update(self, cancelled: Callable[[], bool]) -> dict:
+        """The marketplace's index, read again (G30: nothing fetched it, so a new profile never listed a plugin)."""
+        from row_bot.plugins import marketplace
+        plugins = marketplace.fetch_index(force_refresh=True).plugins
+        if not plugins:
+            raise ValueError("source_unavailable")
+        return {"entries": len(plugins)}
 
     def row(self, plugin_id: str, name: str, description: str, version: str) -> tuple[dict, dict]:
         """A marketplace package, added from its GitHub folder and checked against the marketplace's checksum."""
@@ -496,6 +504,9 @@ class Native(Source):
 
     def search(self, search: Search) -> Found:
         from row_bot.application import plugin_commands
+        if search.refresh:  # Search online catalogs: the index is read again (no words of the search are sent).
+            from row_bot.plugins import marketplace
+            marketplace.fetch_index(force_refresh=True)
         found, cursor = Found(), None
         while True:
             page = plugin_commands.read_plugin_catalog(query=search.query, source="marketplace", cursor=cursor, limit=50,
