@@ -277,6 +277,29 @@ it('runs a real subscription runtime test from the sheet and shows its outcome',
   ).toBeVisible();
 });
 
+it("offers Row-Bot's own download among the ways to run models on this computer", async () => {
+  const onDownload = vi.fn();
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [{ ...card }, unconnected('mistral', 'Mistral')],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      onDownload={onDownload}
+    />,
+  );
+  const gallery = await openGallery('On this computer');
+  fireEvent.click(
+    within(gallery).getByRole('button', {
+      name: /Download with Row-Bot \(llama\.cpp\)/,
+    }),
+  );
+  expect(onDownload).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('dialog', { name: 'Add a provider' })).toBeNull();
+});
+
 it('keeps providers not connected in Add a provider, by how they are paid', async () => {
   const onAddServer = vi.fn();
   render(

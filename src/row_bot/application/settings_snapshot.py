@@ -267,6 +267,17 @@ def _registered_tools() -> dict[str, dict[str, Any]]:
     return result
 
 
+def _browser_runtime_state() -> str:
+    """Row-Bot's own Chromium, from its files only (no launch, no network): "installed" once the install
+    finished, so Settings stops offering Install (G12)."""
+    try:
+        from row_bot.browser.runtime import check_managed_browser_runtime
+
+        return "installed" if check_managed_browser_runtime().ready else "not_installed"
+    except Exception:  # noqa: BLE001 - the browser extra may be missing; the state is then unknown
+        return "cached_unknown"
+
+
 def _enabled(
     tool_id: str,
     saved: Mapping[str, Any],
@@ -646,7 +657,7 @@ def _system(
         "browser": {
             "available": "browser" in registered or "browser" in tools,
             "enabled": _enabled("browser", tools, registered),
-            "runtime_state": "cached_unknown",
+            "runtime_state": _browser_runtime_state(),
         },
         "computer_use": {
             "available": "computer_use" in registered or "computer_use" in tools,

@@ -51,6 +51,12 @@ def _ready(model: models.Model) -> None:
     try:
         from row_bot.providers.custom import probe_custom_endpoint
 
+        # Row-Bot's own Ollama model, still on the card from the last chat, would leave no room to load this
+        # one, and the check would fail for good (G15): it goes first, unless a chat is being answered.
+        if not server._chat_running():
+            from row_bot.models import release_current_ollama_model
+
+            release_current_ollama_model()
         if server.get().connection(start=True) is not None:
             probe_custom_endpoint(local_runtime.PROVIDER_ID, model.id)
     except Exception:  # noqa: BLE001 - the model is installed; the probe can run again from Settings

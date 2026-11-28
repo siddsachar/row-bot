@@ -1,6 +1,7 @@
 import {
   ChevronRight,
   FlaskConical,
+  HardDrive,
   KeyRound,
   Link2Off,
   LogIn,
@@ -261,6 +262,7 @@ export default function ProviderStatus({
   openProvider = '',
   onSheetClosed,
   onAddServer,
+  onDownload,
 }: {
   load: (signal?: AbortSignal) => Promise<ProviderLiveSnapshot>;
   refresh: (provider: string) => Promise<ProviderCatalogRefresh>;
@@ -291,6 +293,8 @@ export default function ProviderStatus({
    * vLLM, llama.cpp): the custom endpoint dialog, set up for that server type.
    */
   onAddServer?: (profile?: string) => void;
+  /** Add a provider › Download with Row-Bot: Local's Add, with Row-Bot's download open. */
+  onDownload?: () => void;
 }) {
   const place = usePlace();
   const [snapshot, setSnapshot] = useState<ProviderLiveSnapshot | null>(null);
@@ -409,11 +413,16 @@ export default function ProviderStatus({
   const localServers = onAddServer && !hideLocal ? usualLocalServers() : [];
   const foundServers = (id: string) =>
     id === 'local' ? localServers.filter((server) => matches(server.name)) : [];
+  // Row-Bot's own download is a way to run models here too, as under Local's Add (G13).
+  const DOWNLOAD = 'Download with Row-Bot (llama.cpp)';
+  const offerDownload = (id: string) =>
+    id === 'local' && !hideLocal && !!onDownload && matches(DOWNLOAD);
   const tabs = galleryTabs.filter((item) =>
     item.id === 'server'
       ? !!onAddServer
       : waiting(item.id).length > 0 ||
-        (item.id === 'local' && localServers.length > 0),
+        (item.id === 'local' &&
+          (localServers.length > 0 || (!hideLocal && !!onDownload))),
   );
   // The other tabs a search matches on: the search reads the whole gallery (F6).
   const elsewhere = (id: string) =>
@@ -421,7 +430,9 @@ export default function ProviderStatus({
       ? tabs.filter(
           (item) =>
             item.id !== id &&
-            (found(item.id).length > 0 || foundServers(item.id).length > 0),
+            (found(item.id).length > 0 ||
+              foundServers(item.id).length > 0 ||
+              offerDownload(item.id)),
         )
       : [];
   const galleryTab = tabs.some((item) => item.id === tab)
@@ -727,7 +738,9 @@ export default function ProviderStatus({
                       </button>
                     </li>
                   </ul>
-                ) : !found(item.id).length && !foundServers(item.id).length ? (
+                ) : !found(item.id).length &&
+                  !foundServers(item.id).length &&
+                  !offerDownload(item.id) ? (
                   <div className="settings-provider-empty">
                     <p>No provider here matches “{find.trim()}”.</p>
                     {elsewhere(item.id).map((other) => (
@@ -743,6 +756,32 @@ export default function ProviderStatus({
                   </div>
                 ) : (
                   <ul className="settings-provider-options">
+                    {offerDownload(item.id) && (
+                      <li>
+                        <button
+                          type="button"
+                          className="settings-provider-option"
+                          onClick={() => {
+                            setAdding(false);
+                            setFind('');
+                            onDownload?.();
+                          }}
+                        >
+                          <span className="settings-provider-mark" aria-hidden>
+                            <HardDrive size={16} aria-hidden />
+                          </span>
+                          <span className="settings-provider-copy">
+                            <strong>{DOWNLOAD}</strong>
+                            <small>
+                              Row-Bot downloads a model that fits and runs it
+                              only while a chat needs it
+                            </small>
+                          </span>
+                          <BillingTag billing="local" />
+                          <ChevronRight size={16} aria-hidden />
+                        </button>
+                      </li>
+                    )}
                     {foundServers(item.id).map((server) => (
                       <li key={server.profile}>
                         <button

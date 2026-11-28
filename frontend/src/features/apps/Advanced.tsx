@@ -323,8 +323,7 @@ export default function Advanced() {
                       : source.kinds.includes('plugin')
                         ? 'Plugins'
                         : 'Apps'}{' '}
-                    ·{' '}
-                    {standing(source)}
+                    · {standing(source)}
                   </small>
                 </span>
                 {updatable.includes(source) && (

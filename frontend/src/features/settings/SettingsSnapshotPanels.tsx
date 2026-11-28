@@ -3329,22 +3329,30 @@ function BrowserComputerSetup({
                   mutation={mutation}
                   field="browser.enabled"
                   label="Enable Browser tool"
-                  hint={`Runtime: ${savedStateLabel(snapshot.browser.runtime_state)}`}
                   value={snapshot.browser.enabled === true}
                 />
                 <SettingsItem
                   label="Browser runtime"
                   help="Downloads Row-Bot's managed Playwright Chromium. Installed Chrome or Edge remains preferred."
                   bind={false}
+                  status={
+                    snapshot.browser.runtime_state === 'installed' ? (
+                      <StatusLine tone="success">Installed</StatusLine>
+                    ) : snapshot.browser.runtime_state === 'not_installed' ? (
+                      <StatusLine tone="neutral">Not installed</StatusLine>
+                    ) : undefined
+                  }
                   control={
-                    <ReviewedSettingsAction
-                      mutation={mutation}
-                      field="browser.install"
-                      label="Install browser runtime"
-                      text="Install"
-                      description="Downloads Row-Bot's managed Playwright Chromium. Installed Chrome or Edge remains preferred."
-                      presentation="button"
-                    />
+                    snapshot.browser.runtime_state !== 'installed' && (
+                      <ReviewedSettingsAction
+                        mutation={mutation}
+                        field="browser.install"
+                        label="Install browser runtime"
+                        text="Install"
+                        description="Downloads Row-Bot's managed Playwright Chromium. Installed Chrome or Edge remains preferred."
+                        presentation="button"
+                      />
+                    )
                   }
                 />
                 <SettingsItem
