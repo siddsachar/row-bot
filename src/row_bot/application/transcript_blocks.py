@@ -193,7 +193,8 @@ def canonical_transcript_blocks(row: dict[str, Any]) -> dict[str, Any]:
                 "type": kind,
             }
             if kind == "markdown":
-                block["text"] = str(value)
+                # A component read as text (choices that can't be buttons, G5) gives its fields.
+                block["text"] = str(value["text"]) if isinstance(value, dict) else str(value)
             elif kind == "mermaid":
                 block["source"] = str(value)
                 block["text"] = f"```mermaid\n{value}\n```"
