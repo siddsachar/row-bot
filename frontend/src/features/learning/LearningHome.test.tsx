@@ -396,7 +396,7 @@ it('Changes lists drafts as Waiting to be tested, with why in counts, never as R
   });
   expect(
     within(sheet).getByText(
-      /you stopped it twice \(1 from past chats Learning read\)\. It rests only on what tools or web pages said, so it’s never used by itself\./,
+      /you stopped it twice \(1 from past chats Learning read\)\. It draws on what a tool or web page returned, so it’s never used by itself\./,
     ),
   ).toBeVisible();
   expect(within(sheet).getByText(/^Not tested yet\./)).toBeVisible();
