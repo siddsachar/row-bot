@@ -84,7 +84,7 @@ function failure(reason: unknown) {
             : code === 'export_storage_unavailable'
               ? "The Exports folder can't be used. Check the workspace folder in Settings › System, then export again."
               : code === 'export_runtime_missing'
-                ? 'Exports need Browser Automation. Install it in Settings › System, then export again.'
+                ? 'Exports need Row-Bot’s browser. Install it in Settings › System › Browser and computer use, then export again.'
                 : 'The export could not be completed. Any partial local copy is retained; no complete download is available for this attempt.';
   return { denied, text, needsBrowser: code === 'export_runtime_missing' };
 }
@@ -288,7 +288,7 @@ export default function ArtifactExports(props: ArtifactExportsProps) {
           action={
             needsBrowser ? (
               <AppLink to="/settings/system#browser-computer-use">
-                Set up Browser Automation
+                Set up the browser
               </AppLink>
             ) : undefined
           }

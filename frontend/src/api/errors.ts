@@ -1620,7 +1620,7 @@ const CATALOG: Record<string, Entry> = {
     RETRY,
   ],
   export_runtime_missing: [
-    'Exports need Browser Automation. Install it in Settings › System.',
+    'Exports need Row-Bot’s browser. Install it in Settings › System › Browser and computer use.',
     'review',
   ],
   export_size_limit: ['The export is too large.', 'none'],
