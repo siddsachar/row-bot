@@ -218,9 +218,15 @@ def test_home_health_follows_the_first_pick_at_once(tmp_path, monkeypatch, fake_
     def model_check() -> dict:
         return next(check for check in client_diagnosis.read_system_health()["checks"] if check["name"] == "Model")
 
+    from row_bot.application.live_updates import live_updates
+
+    def learning_topic() -> int:
+        return live_updates.frame()["topics"]["learning"]
+
     client_diagnosis.run_local_checks()
     assert (model_check()["status"], model_check()["detail"]) == ("warn", "No model selected")
     first = client_onboarding.read_onboarding()
+    before = learning_topic()
     client_onboarding.execute_onboarding(
         command_id=str(uuid4()), expected_revision=first["revision"], action="choose_model",
         profile=[], step="", model_ref="model:ollama:qwen3.8:27b",
@@ -228,6 +234,8 @@ def test_home_health_follows_the_first_pick_at_once(tmp_path, monkeypatch, fake_
     scheduler.jobs[client_diagnosis.DEFAULT_MODEL_JOB].func()
 
     assert model_check()["status"] == "ok"
+    # G6: Learning's Home note names the default model; open windows read it again.
+    assert learning_topic() > before
 
 
 def test_local_models_carry_stars_and_suggested_picks(tmp_path, monkeypatch, fake_ollama):
