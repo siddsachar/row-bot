@@ -27,6 +27,9 @@ class AttachmentExecutionCaches:
     pending_video: dict | None = None
     # Chat files this call presents (``present``): shown in its reply as finals.
     presented: list[dict] = field(default_factory=list)
+    # The AI pictures and videos this turn made (chat refs), shared by its calls: once ``present`` shows the
+    # finished one, the tries it didn't present are working files (G14).
+    made: list[str] = field(default_factory=list)
 
 
 _current: ContextVar[AttachmentExecutionCaches | None] = ContextVar("attachment_execution_caches", default=None)
@@ -51,7 +54,8 @@ def tool_attachment_scope() -> Iterator[AttachmentExecutionCaches | None]:
     if parent is None:
         yield None
         return
-    child = AttachmentExecutionCaches(parent.conversation_id, data=parent.data, images=parent.images)
+    child = AttachmentExecutionCaches(parent.conversation_id, data=parent.data, images=parent.images,
+                                      made=parent.made)
     token = _current.set(child)
     try:
         yield child
