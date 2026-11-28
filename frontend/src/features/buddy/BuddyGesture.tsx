@@ -12,6 +12,9 @@ import type { ClientPlatform } from '../../platform';
 import { TONED_NOTICE_MS } from '../../ui/overlays';
 import { Button } from '../../ui/primitives';
 
+/** Pop out's spot past the window's right edge: half the pet's width and a gap. */
+const POP_OUT_GAP = 96;
+
 export function useBuddyPlacement(platform: ClientPlatform) {
   const [placement, setPlacement] = useState<'docked' | 'desktop'>('docked');
   const [visible, setVisible] = useState(true);
@@ -56,9 +59,12 @@ export function useBuddyPlacement(platform: ClientPlatform) {
     return result.status === 'ok';
   };
   const tearOff = async () => {
+    // Beside Row-Bot's window, not on its middle: landing on the floor there,
+    // Buddy sat on the chat box and its buttons (G36). With no room beside
+    // it, the screen's edge keeps Buddy in the window's corner.
     const result = await platform.buddyPlacement('tear_off', {
-      x: window.screenX + window.innerWidth / 2,
-      y: window.screenY + window.innerHeight / 2,
+      x: window.screenX + window.outerWidth + POP_OUT_GAP,
+      y: window.screenY + window.outerHeight / 2,
     });
     if (result.status === 'ok') setPlacement(result.value.placement);
     return result.status === 'ok';
