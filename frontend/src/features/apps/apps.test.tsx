@@ -361,6 +361,40 @@ it('puts your apps first, attention first, and only searches online when asked',
   );
 });
 
+it('a category with nothing on the first page reads on with a loading sign, never "No apps here yet" (G24)', async () => {
+  const files = entry({
+    id: 'mcp:files',
+    name: 'Files on your Row-Bot server',
+    app: {
+      id: 'files',
+      name: 'Files',
+      category: 'local_tools',
+    } as IntegrationEntry['app'],
+  });
+  let answer!: () => void;
+  const integrationItems = vi.fn(
+    async ({ scope, cursor }: { scope: string; cursor?: string }) => {
+      if (scope === 'installed') return page([]);
+      if (!cursor) return { ...page([entry()]), next_cursor: 'next' };
+      await new Promise<void>((done) => (answer = done));
+      return page([files]);
+    },
+  );
+  show('/settings/apps?category=local_tools', { integrationItems });
+  const all = await screen.findByRole('region', { name: 'All apps' });
+  await waitFor(() =>
+    expect(integrationItems).toHaveBeenCalledWith(
+      expect.objectContaining({ cursor: 'next' }),
+    ),
+  );
+  expect(all).toHaveAttribute('aria-busy', 'true');
+  expect(within(all).getByRole('status')).toHaveTextContent('Loading apps');
+  expect(screen.queryByText('No apps here yet')).toBeNull();
+  await act(async () => answer());
+  expect(await screen.findByRole('link', { name: /Files/ })).toBeVisible();
+  expect(screen.queryByText('Loading apps')).toBeNull();
+});
+
 it('a result opened while the search is settling stays open', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const integrationItems = vi.fn(async () => page([entry()]));
