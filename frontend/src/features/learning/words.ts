@@ -385,7 +385,8 @@ export function timesWords(count: number): string {
 /**
  * "Next look tonight at 1:00 AM" within the next day, else "Next look Fri 1:00 AM"
  * (designs/learning-ux.md §3); quiet hours in the day say "today" or "tomorrow" (FL10).
- * Never a time already past: then it looks once Row-Bot is free.
+ * "Tonight" is only the coming night: once tonight's look has run, tomorrow evening's is
+ * "tomorrow at 9:00 PM". Never a time already past: then it looks once Row-Bot is free.
  */
 export function nextLookWords(iso: string, now: Date = new Date()): string {
   const when = new Date(iso);
@@ -398,8 +399,16 @@ export function nextLookWords(iso: string, now: Date = new Date()): string {
   }).format(when);
   if (when.getTime() - now.getTime() <= 24 * 3_600_000) {
     const hour = when.getHours();
-    if (hour >= 18 || hour < 6) return `Next look tonight at ${time}`;
     const today = when.toDateString() === now.toDateString();
+    const nextDay = new Date(now);
+    nextDay.setDate(nextDay.getDate() + 1);
+    const tonight =
+      (hour >= 18 && today) ||
+      (hour < 6 &&
+        (today ||
+          (when.toDateString() === nextDay.toDateString() &&
+            now.getHours() >= 6)));
+    if (tonight) return `Next look tonight at ${time}`;
     return `Next look ${today ? 'today' : 'tomorrow'} at ${time}`;
   }
   const day = new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(
@@ -646,6 +655,22 @@ export const VERDICT_LINES: Record<
     'Better on its own kind of work but worse on other tasks. Not used.',
 };
 
+/**
+ * The verdict line under a test's table. The table counts whole tasks, but the verdict reads every
+ * try (each task runs 3 times): when the counts tie, the line says the difference was in the tries.
+ */
+export function verdictWords(
+  test: NonNullable<LearningChangeView['test']>,
+): string {
+  const own = test.rows?.[0];
+  const tie = own !== undefined && own.without === own.with_change;
+  if (tie && test.verdict === 'worse')
+    return 'Worse on its own kind of work: as many tasks passed, but they passed less often over repeated tries. Not used.';
+  if (tie && test.verdict === 'better')
+    return 'Better on work it hadn’t seen: as many tasks passed, but they passed more often over repeated tries.';
+  return VERDICT_LINES[test.verdict];
+}
+
 /** "Lesson for document lookups", "Way of working for tool workflows · How Row-Bot uses its tools". */
 export function changeKindWords(change: LearningChangeView): string {
   const kind = change.kind === 'other' ? 'your work' : kindPhrase(change.kind);
@@ -662,7 +687,7 @@ export function changeKindWords(change: LearningChangeView): string {
 export function testDetailWords(
   test: NonNullable<LearningChangeView['test']>,
 ): string {
-  const parts = [VERDICT_LINES[test.verdict]];
+  const parts = [verdictWords(test)];
   if (test.difference !== null && test.difference !== undefined) {
     const sign = test.difference > 0 ? '+' : '';
     const interval =
