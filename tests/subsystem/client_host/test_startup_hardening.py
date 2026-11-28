@@ -1073,6 +1073,35 @@ def test_direct_monitor_tolerates_launcher_controlled_restart(monkeypatch):
     assert server.stopped is True
 
 
+def test_a_server_that_stops_on_its_own_starts_again_but_not_over_and_over(monkeypatch):
+    class FakeStopEvent:
+        def wait(self, _timeout):
+            return False
+
+    class CrashingServer:
+        is_alive = False
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(launcher.threading, "Event", FakeStopEvent)
+    starts: list[int] = []
+
+    with pytest.raises(RuntimeError, match="exited unexpectedly"):
+        launcher._block_until_interrupted(CrashingServer(), owns_server=True, restart=lambda: starts.append(1))
+
+    assert len(starts) == launcher._CrashRestarts.LIMIT, "started again up to the limit, then the launcher stops"
+
+
+def test_crash_restarts_are_counted_over_ten_minutes():
+    now = [0.0]
+    crashes = launcher._CrashRestarts(clock=lambda: now[0])
+
+    assert [crashes.allow() for _ in range(4)] == [True, True, True, False]
+    now[0] = 601.0
+    assert crashes.allow() is True, "a crash long after the last ones may start it again"
+
+
 def test_direct_restart_reloads_durable_host_when_cli_host_was_omitted(monkeypatch):
     started = []
     resolved_inputs = []
