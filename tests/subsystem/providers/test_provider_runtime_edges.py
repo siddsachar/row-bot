@@ -10,7 +10,7 @@ import row_bot.providers.runtime as runtime
 from row_bot.providers.custom import custom_provider_id, save_custom_endpoint
 
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 
 @pytest.fixture(autouse=True)

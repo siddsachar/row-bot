@@ -652,9 +652,11 @@ def _own_python_folders() -> set[str]:
     a developer's venv or the system's Python is never one."""
     import row_bot
 
-    prefix = pathlib.Path(sys.prefix).resolve()
-    root = pathlib.Path(row_bot.__file__).resolve().parents[3]
-    if prefix != root / "python" or sys.prefix != sys.base_prefix:
+    own, base = getattr(sys, "prefix", ""), getattr(sys, "base_prefix", "")
+    if not own or own != base:
+        return set()
+    prefix = pathlib.Path(own).resolve()
+    if prefix != pathlib.Path(row_bot.__file__).resolve().parents[3] / "python":
         return set()
     return {os.path.normcase(str(folder)) for folder in (prefix, prefix / "Scripts", prefix / "bin")}
 
@@ -664,7 +666,8 @@ def _no_python_shims(path: str) -> str:
     stubs and the command-line tools aren't installed (each call would open their install dialog); else ""."""
     import shutil
 
-    if sys.platform != "darwin" or shutil.which("python3", path=path) != "/usr/bin/python3" or _apple_tools():
+    if getattr(sys, "platform", "") != "darwin" or shutil.which("python3", path=path) != "/usr/bin/python3" \
+            or _apple_tools():
         return ""
     from row_bot.data_paths import get_row_bot_data_dir
 
