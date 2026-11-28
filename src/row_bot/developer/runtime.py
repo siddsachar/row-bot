@@ -625,10 +625,78 @@ def _unresolved_workspace_result(
 
 
 def _command_environment() -> dict[str, str]:
-    """A workspace command's environment: Row-Bot's, without saved keys or Row-Bot's own secrets."""
+    return command_environment()
+
+
+def command_environment() -> dict[str, str]:
+    """A workspace command's environment (the agent's shell, Developer Studio): Row-Bot's, without saved keys
+    or Row-Bot's own secrets, and without Row-Bot's own Python (G8: ``pip install`` went into the app itself).
+    On a Mac without Apple's command-line tools, ``python3``/``pip3`` say there is no Python instead of opening
+    the tools' install dialog (G17)."""
     from row_bot.api_keys import child_environment
 
-    return child_environment()
+    env = child_environment()
+    key = next((name for name in env if name.upper() == "PATH"), "PATH")
+    own = _own_python_folders()
+    if own:
+        env[key] = os.pathsep.join(part for part in env.get(key, "").split(os.pathsep)
+                                   if part and os.path.normcase(os.path.abspath(part)) not in own)
+    shims = _no_python_shims(env.get(key, ""))
+    if shims:
+        env[key] = os.pathsep.join(part for part in (shims, env.get(key, "")) if part)
+    return env
+
+
+def _own_python_folders() -> set[str]:
+    """The bundled interpreter's folders when Row-Bot runs packaged (``<root>/python`` beside ``<root>/app``);
+    a developer's venv or the system's Python is never one."""
+    import row_bot
+
+    prefix = pathlib.Path(sys.prefix).resolve()
+    root = pathlib.Path(row_bot.__file__).resolve().parents[3]
+    if prefix != root / "python" or sys.prefix != sys.base_prefix:
+        return set()
+    return {os.path.normcase(str(folder)) for folder in (prefix, prefix / "Scripts", prefix / "bin")}
+
+
+def _no_python_shims(path: str) -> str:
+    """macOS only: a folder whose ``python3``/``pip3`` say there's no Python, when the ones found are Apple's
+    stubs and the command-line tools aren't installed (each call would open their install dialog); else ""."""
+    import shutil
+
+    if sys.platform != "darwin" or shutil.which("python3", path=path) != "/usr/bin/python3" or _apple_tools():
+        return ""
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    folder = get_row_bot_data_dir() / "runtimes" / "no-python"
+    text = ("#!/bin/sh\necho \"There's no Python on this Mac: Apple's python3 needs its Command Line Developer "
+            "Tools, which aren't installed. Install Python (python.org) to run Python code here.\" >&2\nexit 127\n")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("python3", "python", "pip3", "pip"):
+            shim = folder / name
+            if not shim.is_file() or shim.read_text(encoding="utf-8") != text:
+                shim.write_text(text, encoding="utf-8")
+            shim.chmod(0o755)
+    except OSError:
+        logger.warning("The no-Python note for commands couldn't be written", exc_info=True)
+        return ""
+    return str(folder)
+
+
+_apple_tools_found: bool | None = None
+
+
+def _apple_tools() -> bool:
+    """Apple's command-line tools are installed (``xcode-select -p`` names their folder); read once."""
+    global _apple_tools_found
+    if _apple_tools_found is None:
+        try:
+            _apple_tools_found = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True,  # noqa: S603
+                                                timeout=5).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            _apple_tools_found = False
+    return _apple_tools_found
 
 
 def split_command(command: str) -> list[str]:
