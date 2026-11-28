@@ -90,6 +90,37 @@ it('makes a new sandbox from a pack', async () => {
   });
 });
 
+it('names an unnamed sandbox after its pack, once, and suggests that name', async () => {
+  setup({
+    items: [
+      box({
+        name: 'A small shop, with its own web app',
+        status: 'stopped',
+        url: '',
+      }),
+    ],
+    packs: PACKS,
+    available: true,
+  });
+  const row = (await screen.findAllByRole('listitem'))[0];
+  expect(
+    within(row).getAllByText('A small shop, with its own web app'),
+  ).toHaveLength(1);
+  const form = screen.getByRole('group', { name: 'New sandbox' });
+  expect(within(form).getByLabelText('Name')).toHaveAttribute(
+    'placeholder',
+    'A small shop, with its own web app',
+  );
+  await userEvent.selectOptions(
+    within(form).getByLabelText('Starts with'),
+    'Empty',
+  );
+  expect(within(form).getByLabelText('Name')).toHaveAttribute(
+    'placeholder',
+    'Empty',
+  );
+});
+
 it('shows nothing inside a sandbox, which starts none of its own', async () => {
   const { controller } = setup({ items: [], packs: PACKS, available: false });
   await vi.waitFor(() => expect(controller.rowBotSandboxes).toHaveBeenCalled());
