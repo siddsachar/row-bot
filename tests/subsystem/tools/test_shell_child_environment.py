@@ -242,6 +242,7 @@ def test_on_a_mac_without_apples_tools_python3_says_theres_no_python(environment
     assert first == str(shim.parent)
     assert "There's no Python on this Mac" in shim.read_text(encoding="utf-8")
     assert "exit 127" in shim.read_text(encoding="utf-8")
+    assert "Install Python" not in shim.read_text(encoding="utf-8"), "it states the situation, not an order"
 
     monkeypatch.setattr(runtime, "_apple_tools_found", True)
     assert runtime.command_environment()["PATH"] == "/usr/bin", "with the tools, Apple's python3 is real"

@@ -670,7 +670,8 @@ def _no_python_shims(path: str) -> str:
 
     folder = get_row_bot_data_dir() / "runtimes" / "no-python"
     text = ("#!/bin/sh\necho \"There's no Python on this Mac: Apple's python3 needs its Command Line Developer "
-            "Tools, which aren't installed. Install Python (python.org) to run Python code here.\" >&2\nexit 127\n")
+            "Tools, which aren't installed. Python code can't run here until Python is installed (python.org).\" >&2\n"
+            "exit 127\n")
     try:
         folder.mkdir(parents=True, exist_ok=True)
         for name in ("python3", "python", "pip3", "pip"):

@@ -306,13 +306,17 @@ def _copy_chat_file(source: str, destination: str, root_dir: str) -> str | None:
         found = [media for media in find(source, conversation, kinds=None, outside=False) if media.ref]
     except SourceError:
         return None
-    if len(found) != 1:
+    if not found:
         return None
+    if len(found) > 1:
+        return (f"Error: {source} names {len(found)} files of this chat: "
+                f"{', '.join(media.label for media in found)}; copy each one by its own name.")
     target = (Path(root_dir) / destination).resolve()
     if is_private_data_path(target):
         return PRIVATE_DATA_PATH_REFUSAL
     if target.exists():
-        return f"Error: {destination} is already in the workspace; choose another name or remove it first."
+        return (f"Error: {destination} is already in the workspace; save it under another name, or ask the person "
+                f"before replacing it.")
     try:
         data = read_attachment(found[0].ref)[1]
         target.parent.mkdir(parents=True, exist_ok=True)
