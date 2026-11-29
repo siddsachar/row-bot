@@ -550,12 +550,14 @@ def _verify_checksum(plugin_dir: pathlib.Path, expected_checksum: str | None) ->
         return None
     if not expected.lower().startswith("sha256:"):
         return f"Unsupported plugin checksum format: {expected}"
-    from row_bot.plugins.devtools import compute_index_checksum
+    from row_bot.plugins.devtools import compute_index_checksum, compute_plugin_checksum
 
-    actual = compute_index_checksum(plugin_dir)
-    if actual.lower() != expected.lower():
-        return f"Checksum mismatch: expected {expected}, got {actual}"
-    return None
+    # The expected value is either this computer's own digest (a restore, a reviewed preview) or a
+    # marketplace's published one (G41): the same names and bytes, hashed in two file orders.
+    actual = compute_plugin_checksum(plugin_dir)
+    if expected.lower() in {actual.lower(), compute_index_checksum(plugin_dir).lower()}:
+        return None
+    return f"Checksum mismatch: expected {expected}, got {actual}"
 
 
 def _download_plugin(plugin_id: str, dest: pathlib.Path) -> None:
