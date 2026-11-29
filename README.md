@@ -47,6 +47,13 @@ mode.
   the conversation, on Home, in the attention indicator, in Buddy, on your
   phone or on a connected channel; Always allow saves a rule for a routine
   action, and the Activity log lists every action and who allowed it.
+- **Learning** - Row-Bot learns from your corrections, stopped replies and
+  failed steps, on this computer. In quiet hours it drafts a lesson, a way of
+  working or a skill fix, tests it on work it hasn't seen, and offers only a
+  change that does better; it asks first by default, and Undo takes one back.
+  It never changes approvals, tools or spending. Optionally it trains a
+  personal model on your work, on an NVIDIA card or in your own Hugging Face
+  account, and asks before using it.
 - **Memory and knowledge** - a personal knowledge graph that brings up only
   what your message is about and keeps facts current; import what ChatGPT,
   Claude, Gemini and other assistants remember about you; Review memory
@@ -56,6 +63,11 @@ mode.
   Review, export (PDF, HTML, PNG, PPTX) and publish; code folders with
   changes, files, Git, pull requests, checks, an interactive terminal and an
   optional Docker sandbox.
+- **Videos and media** - a video studio in the chat: a storyboard to approve
+  first, clips, photos, recordings and AI shots mixed in one film with one
+  look, music made to its length, captions timed to the words, a finished
+  check on every video and a kit ready to publish; finished pictures, videos
+  and files show large, named by their title, with working files folded away.
 - **Workflows** - scheduled, webhook and chained runs with approvals, delivery
   to channels and run history.
 - **Apps and skills** - connect services such as GitHub, Notion, Linear or
@@ -67,10 +79,15 @@ mode.
 - **Tools** - web search, files, shell, Row-Bot's own browser, opt-in Computer
   Use on Windows and macOS, Gmail, Calendar, Outlook and X, image and video
   generation and editing, and custom tools.
-- **Channels and voice** - Telegram, WhatsApp, Discord, Slack and SMS, with
-  voice notes answered by voice; dictation, read-aloud and hands-free Talk you
-  can interrupt, on this computer with Whisper, a faster streaming speech model
-  and Kokoro, or with cloud speech and Live voice providers on your own keys.
+- **Talk like a person** - one tap on Talk and Row-Bot listens hands-free,
+  answers as its first sentence is ready, stops when you talk over it and says
+  what it's doing while it works, with the same tools, memory and approvals as
+  typed chat. Share your camera or screen while you talk, say "Hey Row-Bot" to
+  start, and speak in your own language. It runs on this computer (Whisper, a
+  faster streaming speech model and Kokoro) or with cloud speech and Live voice
+  (OpenAI Realtime, Gemini Live, Grok Voice) on your own keys.
+- **Channels** - Telegram, WhatsApp, Discord, Slack and SMS, with voice notes
+  answered by voice notes.
 - **Help and health checks** - ask Row-Bot how to do something and it answers
   from its own guides for your version, offline, with each setting linked;
   Monitor runs health checks by itself, with one fix per problem, and
@@ -85,9 +102,9 @@ mode.
 
 | Platform | Package | Notes |
 |----------|---------|-------|
-| Windows 10/11, 64-bit | Installer, about 400 MB | Native window, tray, desktop Buddy, Computer Use. |
-| macOS 14 (Sonoma) or newer, Apple silicon | DMG, about 600 MB | Native window, tray, desktop Buddy, Computer Use. |
-| Linux x86_64 (glibc) | Tarball and one-line installer, about 760 MB | Opens in your browser; a native window and tray need GTK or Qt and AppIndicator. |
+| Windows 10/11, 64-bit | Installer, about 430 MB | Native window, tray, desktop Buddy, Computer Use. |
+| macOS 14 (Sonoma) or newer, Apple silicon | DMG, about 650 MB | Native window, tray, desktop Buddy, Computer Use. |
+| Linux x86_64 (glibc) | Tarball and one-line installer, about 820 MB | Opens in your browser; a native window and tray need GTK or Qt and AppIndicator. |
 | Your browser | Your own Row-Bot on Railway or another host | Nothing to install; keeps running while your devices are off. |
 | Docker, amd64 and arm64 | `ghcr.io/siddsachar/row-bot` | Authenticated single-owner server. |
 
