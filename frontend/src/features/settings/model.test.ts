@@ -163,6 +163,11 @@ describe('settings navigation metadata', () => {
     expect(searchSettingsRows('logging').map(settingsRowHref)).toEqual([
       '/settings/system#logging.level',
     ]);
+    // The old name finds where the browser is set up now (G4).
+    for (const query of ['browser automation', 'browser runtime'])
+      expect(searchSettingsRows(query).map((row) => row.anchor)).toEqual([
+        'browser-computer-use',
+      ]);
     for (const row of settingsRows)
       expect(resolveSetting(row.leaf)?.id).toBe(row.leaf);
   });

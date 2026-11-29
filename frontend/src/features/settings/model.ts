@@ -690,7 +690,8 @@ export const settingsRows: SettingsRow[] = [
     leaf: 'system',
     anchor: 'browser-computer-use',
     label: 'Browser and computer use',
-    keywords: 'websites apps cua',
+    // "Browser automation" is the name older replies and docs use (G4).
+    keywords: 'websites apps cua automation runtime chromium',
   },
   {
     leaf: 'system',
