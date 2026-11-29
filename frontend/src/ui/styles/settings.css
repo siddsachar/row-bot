@@ -1713,6 +1713,34 @@
 .settings-provider-option {
   grid-template-columns: 30px minmax(0, 1fr) auto auto;
 }
+/* A choice is read before it's picked: a long name ("Download with Row-Bot (llama.cpp)") wraps
+   instead of ending in "…", and on a phone the price tag moves under it to give it the width. */
+.settings-provider-option .settings-provider-copy strong,
+.settings-provider-option .settings-provider-copy small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+}
+@media (max-width: 700px) {
+  .settings-provider-option {
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    row-gap: 4px;
+  }
+  .settings-provider-option .settings-provider-mark {
+    grid-row: span 2;
+  }
+  .settings-provider-option > .model-billing {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+  }
+  .settings-provider-option > svg {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+}
 .settings-provider-option:hover {
   background: var(--surface-hover);
 }
