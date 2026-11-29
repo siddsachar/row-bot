@@ -314,15 +314,15 @@ def study_files(study_out: Path, study_data: Path) -> dict[str, tuple[str, str, 
     return chosen
 
 
-def new_files(out: Path, train_data: Path) -> dict[str, tuple[str, str, Path]]:
-    """The three new arms as this study's training made them ready (ref, name, GGUF in the training profile): each
-    arm's model is its own or, after §4's retraining, the retrained one."""
+def new_files(out: Path, train_data: Path, arms: Sequence[str] = NEW) -> dict[str, tuple[str, str, Path]]:
+    """The new arms (the three of §4 unless ``arms``) as this study's training made them ready (ref, name, GGUF in the
+    training profile): each arm's model is its own or, after §4's retraining, the retrained one."""
 
     from row_bot.learning.training import releases
 
     state = read_json(out / "train" / "state.json")
     found = {}
-    for arm in NEW:
+    for arm in arms:
         key = (state.get("models") or {}).get(arm)
         entry = (state.get("arms") or {}).get(key or "") or {}
         if entry.get("state") != "ready" or not entry.get("model_ref"):

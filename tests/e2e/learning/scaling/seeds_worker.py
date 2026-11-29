@@ -83,7 +83,9 @@ def model_name(model_ref: str) -> str:
 
 class SeedsRunner(StudyRunner):
     """The study's runner, booking the card as this study's lane and giving it back by the replication's rule
-    (``replicate_worker.gives_back``) with its model unloaded first."""
+    (``replicate_worker.gives_back``) with its model unloaded first. ``label``: the study the booking names."""
+
+    label = LABEL
 
     def card(self, arm: str) -> None:
         if self._arm and self._arm != arm:
@@ -97,7 +99,7 @@ class SeedsRunner(StudyRunner):
             # the next run.
             self.unload(arm)
             self.gpu.release()
-        self.gpu.acquire(f"seeds: {arm} runs",
+        self.gpu.acquire(f"{getattr(self, 'label', LABEL)}: {arm} runs",
                          expect="about 2 h, one arm's runs (the card goes back between runs when asked), up to 17 GB")
 
 
@@ -203,7 +205,9 @@ class EvalKit(replicate_worker.LiveKit):
 
 
 class DryModel(ScriptedModel):
-    """The scripted model on the first free port of 8150-8159 (and no other)."""
+    """The scripted model on the first free port of 8150-8159 (and no other; ``ports``)."""
+
+    ports = PORTS
 
     def __init__(self) -> None:  # never binds port 0 first, as ScriptedModel's own would
         self.lock = threading.Lock()
@@ -211,14 +215,14 @@ class DryModel(ScriptedModel):
         self.requests = 0
         self.agent_requests = 0
         self.tools_seen: set[str] = set()
-        for port in PORTS:
+        for port in self.ports:
             try:
                 self.server = ThreadingHTTPServer(("127.0.0.1", port), self._handler())
                 break
             except OSError:
                 continue
         else:
-            raise OSError("no free port in 8150-8159")
+            raise OSError(f"no free port in {self.ports.start}-{self.ports.stop - 1}")
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
@@ -275,6 +279,9 @@ class SeedTraining:
     (see the module's docstring). Its state is ``<out>/train/state.json`` (the trainer's own: every model trained, and
     which one each arm is) and, per DAgger model, ``<out>/train/<arm>/`` (its rounds' rows and requests)."""
 
+    #: The study the card's bookings name.
+    label = LABEL
+
     def __init__(self, args: argparse.Namespace, kit: Any) -> None:
         self.args = args
         self.kit = kit
@@ -293,6 +300,11 @@ class SeedTraining:
 
     def study_arms(self) -> dict[str, Any]:
         return worker.JsonState(self.study_out / "train" / "state.json").data.get("arms") or {}
+
+    def new_dagger(self) -> list[str]:
+        """The new DAgger models: one ChatGPT-lane count covers them all."""
+
+        return [arm for arm in NEW if arm in DAGGER]
 
     def first_version(self) -> int:
         """The first version this study makes: after every version of the study's."""
@@ -424,10 +436,11 @@ class SeedTraining:
                                       task_tokens=self.study.task_tokens, seconds=self.study.seconds,
                                       unload=lambda which: self.kit.unload_model(
                                           model_name(self.runner.arms[which].model_ref)))
+            self.runner.label = self.label
             self.runner.boot(people)
         self.runner.arms = {"student-1": Spec("student-1", start, local=True)}
         others = sum(int(worker.JsonState(self.folder / other / "state.json").data.get("cloud_tokens") or 0)
-                     for other in DAGGER if other != arm and other in NEW)
+                     for other in self.new_dagger() if other != arm)
         budget = SimpleNamespace(cap_tokens=self.args.cap_tokens, spent_before=int(self.args.spent_before) + others)
         relabel = worker.Relabeller(self.runner, self.teacher_ref, self.study, self.kit.measure(self.data), state, budget)
         self.runner.after = relabel

@@ -214,13 +214,20 @@ def kit_for(args: argparse.Namespace, design: Design) -> Any:
 # ── The study profile ────────────────────────────────────────────────────────
 
 
-def recipe_for(design: Design, *, seed: int | None = None) -> Any:
-    """The certified recipe of the study's tier (its own training seed unless ``seed``)."""
+def recipe_for(design: Design, *, seed: int | None = None, epochs: int | None = None) -> Any:
+    """The certified recipe of the study's tier (its own training seed unless ``seed``, its own passes unless
+    ``epochs``: the trainer allows 1-100)."""
 
     from row_bot.learning.training import recipes
 
     recipe = recipes.load(design.tier)
-    return replace(recipe, settings={**recipe.settings, "seed": int(seed)}) if seed is not None else recipe
+    if seed is not None:
+        recipe = replace(recipe, settings={**recipe.settings, "seed": int(seed)})
+    if epochs is not None:
+        if not 1 <= int(epochs) <= 100:
+            raise ScratchError(f"{epochs} passes: the trainer allows 1-100")
+        recipe = replace(recipe, epochs=int(epochs))
+    return recipe
 
 
 def prepare_profile(data: Path, args: argparse.Namespace) -> None:
@@ -419,23 +426,7 @@ class Trainer:
     def compiled(self, examples: Sequence[Any], recipe: Any) -> Any:
         """The rows as the product's dataset: its own split (the newest conversations validate) and identity."""
 
-        import hashlib
-
-        from row_bot.learning.training import dataset, shape
-
-        train, validation = split(examples, recipe)
-        envelope = shape.envelope_for(int(recipe.serve_context))
-        rendering = shape.describe(envelope)
-        body = {"compiler": dataset.COMPILER_VERSION, "recipe": recipe.name, "max_seq_length": recipe.max_seq_length,
-                "rendering": rendering.get("name"), "train": [item.row for item in train],
-                "validation": [item.row for item in validation]}
-        digest = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False,
-                                           separators=(",", ":")).encode("utf-8")).hexdigest()
-        return dataset.CompiledDataset(
-            id=f"ds_{digest[:32]}", sha256=digest, recipe=recipe.name, max_seq_length=recipe.max_seq_length,
-            train=tuple(train), validation=tuple(validation), left_out={},
-            providers=tuple(sorted({item.provider for item in examples})),
-            measured=all(item.tokens is not None for item in examples), rendering=rendering)
+        return compile_rows(*split(examples, recipe), recipe)
 
     def train(self, arm: str, examples: Sequence[Any], recipe: Any, *, version: int | None = None) -> dict[str, Any]:
         """``version``: the version number the job makes (the profile's next one when None)."""
@@ -530,6 +521,29 @@ def split(examples: Sequence[Any], recipe: Any) -> tuple[list[Any], list[Any]]:
     from row_bot.learning.training import dataset
 
     return dataset._split(list(examples), float(recipe.validation_share))  # noqa: SLF001
+
+
+def compile_rows(train: Sequence[Any], validation: Sequence[Any], recipe: Any) -> Any:
+    """Rows already split for training and validation as the product's dataset, with its identity (a hash of the
+    compiler, the recipe's name and length, the rendering and the rows)."""
+
+    import hashlib
+
+    from row_bot.learning.training import dataset, shape
+
+    examples = [*train, *validation]
+    envelope = shape.envelope_for(int(recipe.serve_context))
+    rendering = shape.describe(envelope)
+    body = {"compiler": dataset.COMPILER_VERSION, "recipe": recipe.name, "max_seq_length": recipe.max_seq_length,
+            "rendering": rendering.get("name"), "train": [item.row for item in train],
+            "validation": [item.row for item in validation]}
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False,
+                                       separators=(",", ":")).encode("utf-8")).hexdigest()
+    return dataset.CompiledDataset(
+        id=f"ds_{digest[:32]}", sha256=digest, recipe=recipe.name, max_seq_length=recipe.max_seq_length,
+        train=tuple(train), validation=tuple(validation), left_out={},
+        providers=tuple(sorted({item.provider for item in examples})),
+        measured=all(item.tokens is not None for item in examples), rendering=rendering)
 
 
 def targets_in(examples: Sequence[Any]) -> int:
