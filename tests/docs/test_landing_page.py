@@ -350,8 +350,8 @@ def test_features_inventory_is_evergreen_and_documented() -> None:
     for historical in ("New in 4.", "Improved in 4.", "Restored in 4.", "Beta in 4.", "Version 4."):
         assert historical not in features
     assert "tag--new" not in features
-    assert features.count('class="feature-chapter"') == 12
-    assert features.count('class="chapter-links"') == 12
+    assert features.count('class="feature-chapter"') == 13
+    assert features.count('class="chapter-links"') == 13
     assert "provider-scoped saved credentials" in features
     assert "estimates the complete next model input" in features
     assert "deterministic local search" in features
