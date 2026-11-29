@@ -757,8 +757,8 @@ class ShellSession:
 
     def _run_plain(self, command: str, timeout: int, start: float) -> dict:
         """Run *command* as a plain subprocess (no background continuation): stopped at *timeout*."""
-        # Saved keys and Row-Bot's own secrets stay out of the command's environment.
-        from row_bot.api_keys import child_environment
+        # Saved keys, Row-Bot's own secrets and its own Python stay out of the command's environment.
+        from row_bot.developer.runtime import command_environment
 
         try:
             proc = run_cancellable_subprocess(
@@ -767,7 +767,7 @@ class ShellSession:
                 timeout=timeout,
                 text=True,
                 encoding="utf-8", errors="replace",
-                env=child_environment(),
+                env=command_environment(),
             )
             if proc.timed_out:
                 return {"command": command, "output": f"Command timed out after {timeout}s", "exit_code": -1,

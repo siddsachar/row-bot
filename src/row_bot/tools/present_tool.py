@@ -53,6 +53,7 @@ def _present(files: list[str] | None = None, caption: str = "") -> str:
         shown = [deliveries.chat_output(conversation, source) for source in deliveries.resolve(names, conversation)]
     except SourceError as exc:
         return f"{exc} Nothing was presented."
+    _set_aside_tries(caches, {item["attachment_ref"] for item in shown})
     words = " ".join(str(caption or "").split())[:300]
     caches.presented.extend({**item, "caption": words if index == 0 else ""} for index, item in enumerate(shown))
     # Each output first (W4): history masking keeps a result's first line.
@@ -63,6 +64,26 @@ def _present(files: list[str] | None = None, caption: str = "") -> str:
         return (f"{named}\nMarked final: {'it already shows' if one else 'they already show'} in this chat, so "
                 f"{'it isn' if one else 'they aren'}'t shown twice. {_THEN}")
     return f"{named}\nPresented in this reply, large, where the person sees {'it' if one else 'them'}. {_THEN}"
+
+
+def _set_aside_tries(caches, shown: set[str]) -> None:
+    """The AI pictures and videos this turn made and didn't present become working files (G14).
+
+    Three passes at a clip, the third presented: the two set aside are tries on the way, listed with the
+    working files, not as outputs beside the final. A later ``present`` in the turn looks only at what was made
+    after this one.
+    """
+    from row_bot.application import attachments
+
+    for reference in caches.made:
+        if reference in shown:
+            continue
+        try:
+            attachments.set_role(reference, "working")
+        except (ValueError, OSError):
+            # A try deleted meanwhile, or its record unreadable: it stays as it was.
+            continue
+    caches.made.clear()
 
 
 def _pages_of(conversation: str, names: list[str]) -> dict[str, str]:

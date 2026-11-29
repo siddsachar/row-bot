@@ -128,7 +128,9 @@ export function SandboxSettings() {
               <li key={sandbox.sandbox_id} className="sandbox-row">
                 <span className="sandbox-name">
                   <strong>{sandbox.name}</strong>
-                  <small>{sandbox.pack_name}</small>
+                  {sandbox.pack_name !== sandbox.name && (
+                    <small>{sandbox.pack_name}</small>
+                  )}
                 </span>
                 <StatusDot
                   tone={status.tone}
@@ -265,7 +267,9 @@ export function SandboxSettings() {
             <input
               className="input"
               aria-label="Name"
-              placeholder="Demo shop"
+              placeholder={
+                page.packs.find((item) => item.pack === pack)?.name ?? ''
+              }
               maxLength={60}
               value={name}
               onChange={(event) => setName(event.target.value)}

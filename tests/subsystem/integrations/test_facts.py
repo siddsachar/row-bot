@@ -113,8 +113,12 @@ def test_an_added_skill_says_which_app_it_works_with_as_its_catalog_card_did(iso
     found = {row["name"]: row for row in api.read_items(owner_id="owner", kind="skill", query="github")["items"]}
     assert set(found) == {"Fix failing CI"}  # Found by its app's name; a skill with no app is not.
     assert found["Fix failing CI"]["app"]["id"] == "github" and not found["Fix failing CI"]["verified"]
+    # G29: Reviewed, by its publisher, in the catalog; still Reviewed once added, never Community.
+    featured = sources.featured_skills()["openai-gh-fix-ci"]
+    assert (found["Fix failing CI"]["label"], found["Fix failing CI"]["publisher"]) == ("reviewed", featured["publisher"])
     notes = api.read_items(owner_id="owner", kind="skill", query="notes")["items"]
     assert [row["app"] for row in notes] == [None]
+    assert [row["label"] for row in notes] == ["community"]  # Added from elsewhere: still the community's.
 
 
 def test_unfinished_change_is_reconciled_on_read_without_repeating_it(service, isolated, monkeypatch):

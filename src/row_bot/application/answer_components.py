@@ -472,7 +472,53 @@ def parse_component(tag: str, source: str) -> tuple[str, dict[str, Any]] | None:
         raw = _load(source)
     except (ValueError, RecursionError):
         return None
-    return _build(tag, raw)
+    component = _build(tag, raw)
+    if component is None and tag == "choices":
+        component = _lenient_choices(raw)
+    return component
+
+
+def _shorten(text: str, limit: int) -> str:
+    """*text* in at most *limit* characters, cut at a word where it can be, ending in "…"."""
+
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    space = cut.rfind(" ")
+    if space > limit // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:-") + "…"
+
+
+def _lenient_choices(raw: Any) -> tuple[str, dict[str, Any]] | None:
+    """A choices block that doesn't fit whole shows what it can, never its JSON (G5).
+
+    A label too long for a button is shortened (its reply is still sent whole); an option whose reply
+    can't be sent (empty, too long, a slash command) is left out, and only the first six are kept.
+    With fewer than two left, the prompt and the options read as a plain numbered list.
+    """
+
+    if not isinstance(raw, dict) or not isinstance(raw.get("options"), list):
+        return None
+    prompt = plain_text(raw["prompt"])[:300] if isinstance(raw.get("prompt"), str) else ""
+    labels: list[str] = []
+    options: list[dict[str, str]] = []
+    for option in raw["options"][:50]:
+        if not isinstance(option, dict) or not isinstance(option.get("label"), str):
+            continue
+        label = plain_text(option["label"])
+        if not label:
+            continue
+        labels.append(label)
+        reply = option.get("reply")
+        reply = reply.strip() if isinstance(reply, str) else ""
+        if reply and len(reply) <= 500 and not reply.startswith("/"):
+            options.append({"label": _shorten(label, 40), "reply": reply})
+    if len(options) >= 2:
+        return _build("choices", {**({"prompt": prompt} if prompt else {}), "options": options[:6]})
+    if not labels:
+        return None
+    return "markdown", {"text": _heading(prompt, [f"{index}. {label}" for index, label in enumerate(labels, 1)])}
 
 
 def infer_component(source: str) -> tuple[str, dict[str, Any]] | None:

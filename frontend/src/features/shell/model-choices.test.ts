@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { favouritesFirst } from './model-choices';
+import { favouritesFirst, providerSheetPath } from './model-choices';
 
 it('lists your starred models first in their order, then the rest', () => {
   const models = [
@@ -22,4 +22,12 @@ it('lists your starred models first in their order, then the rest', () => {
     { id: 'y' },
   ];
   expect(favouritesFirst(plain)).toEqual(plain);
+});
+
+it('Connect opens a provider sheet, and a server of your own at Custom endpoints, where it is probed', () => {
+  expect(providerSheetPath('openai')).toBe('/settings/models?provider=openai');
+  expect(providerSheetPath('custom_openai_llamacpp')).toBe(
+    '/settings/models#custom-endpoints',
+  );
+  expect(providerSheetPath()).toBe('/settings/models');
 });

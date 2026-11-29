@@ -371,6 +371,19 @@ def test_the_brand_kit_puts_an_intro_and_outro_on_its_colour_and_its_logo_in_a_c
     assert (float(begin), float(end)) == (2.3, 5.0), "in a moment after its scene starts, gone when it ends"
 
 
+def test_a_scene_too_short_for_its_title_to_slide_in_shows_it_still_for_the_whole_scene():
+    from row_bot.video_editing import Look, SceneCut, Step
+
+    scenes = Step(op="scenes", style="caption", look=Look(colour=(17, 34, 51)), scenes=[
+        SceneCut(input=0, end=4, card="Open the page"), SceneCut(input=0, start=4, end=4.7, card="It opens")])
+    plan = build_plan([InputVideo("input-1.mp4", HD)], [scenes], "output.mp4")
+
+    assert re.search(r"overlay=x='\d+-[^']*':y=\d+:eof_action=repeat:enable='between\(t,0.3,3.8\)'", plan.graph), \
+        "a long scene's title slides in a moment after it starts"
+    assert re.search(r"overlay=x=\d+:y=\d+:eof_action=repeat:enable='between\(t,4(\.0)?,4.7\)'", plan.graph), \
+        "a 0.7 s scene's title is there, still, from its first frame to its last"
+
+
 def test_a_scenes_title_is_as_large_on_a_tall_video_as_on_a_wide_one():
     """5.3.2: on a phone video (1080x1920) the title came out a third smaller than on 1920x1080."""
     from row_bot.video_editing import lower_third

@@ -982,6 +982,20 @@ def get_model_max_context(model_name: str | None = None, *, allow_probe: bool = 
     return cached_context if cached_context is not None and cached_context > 0 else None
 
 
+def release_current_ollama_model() -> bool:
+    """Unload Row-Bot's own current Ollama model from the graphics card, as switching models does; another
+    program's models are left alone. True when one was asked to unload."""
+    client = _ollama_client()
+    if not client or not _current_model or is_cloud_model(_current_model):
+        return False
+    try:
+        client.generate(model=_ollama_runtime_model_name(_current_model), prompt="", keep_alive=0)
+    except Exception:
+        logger.debug("Could not unload %s", _current_model, exc_info=True)
+        return False
+    return True
+
+
 def set_model(model_name: str):
     """Switch the active model.  Accepts both local Ollama and cloud model IDs.
 

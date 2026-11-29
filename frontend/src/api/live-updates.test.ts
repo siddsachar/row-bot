@@ -207,7 +207,7 @@ describe('live updates (B407)', () => {
       live.send(frame(++revision, { conversations: ++conversations }));
       await vi.advanceTimersByTimeAsync(0);
     };
-    return { controller, rows, listing, signal };
+    return { controller, transport, rows, listing, signal };
   }
 
   it('shows a conversation a background run started in the sidebar within a second', async () => {
@@ -275,6 +275,41 @@ describe('live updates (B407)', () => {
     expect(controller.getSnapshot().conversations[0]?.title).toBe(
       'Quarterly numbers',
     );
+    controller.dispose();
+  });
+
+  it('closes the open chat when another window deleted it (G37)', async () => {
+    const { controller, transport, rows, signal } = await sidebar();
+    const open = rows[0]!.id;
+    const selecting = controller.selectConversation(open);
+    await vi.advanceTimersByTimeAsync(0);
+    await selecting;
+    expect(controller.getSnapshot().selectedConversationId).toBe(open);
+    // Deleted from another window: gone from the list and from the server.
+    rows.splice(0, 1);
+    vi.spyOn(transport, 'getConversation').mockRejectedValue({
+      code: 'not_found',
+      status: 404,
+    });
+    await signal();
+    await vi.advanceTimersByTimeAsync(LIST_SIGNAL_WINDOW_MS);
+    const state = controller.getSnapshot();
+    expect(state.selectedConversationId).toBeNull();
+    expect(state.deletedConversationId).toBe(open);
+    expect(state.conversations.some((row) => row.id === open)).toBe(false);
+    controller.dispose();
+  });
+
+  it('keeps the open chat when it only moved off the list’s first page', async () => {
+    const { controller, rows, signal } = await sidebar();
+    const open = rows[0]!.id;
+    const selecting = controller.selectConversation(open);
+    await vi.advanceTimersByTimeAsync(0);
+    await selecting;
+    rows.splice(0, 1);
+    await signal();
+    await vi.advanceTimersByTimeAsync(LIST_SIGNAL_WINDOW_MS);
+    expect(controller.getSnapshot().selectedConversationId).toBe(open);
     controller.dispose();
   });
 

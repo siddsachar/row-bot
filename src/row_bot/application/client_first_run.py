@@ -108,7 +108,7 @@ def detect_local_runtime() -> dict[str, Any]:
     Each model says whether it is starred and whether Row-Bot suggests it
     first; Setup and Settings › Models list them that way.
     """
-    from row_bot.models import is_tool_compatible
+    from row_bot.models import _ollama_endpoint_parts, is_tool_compatible
     from row_bot.providers.model_visibility import annotate, read_model_visibility, withheld
 
     running = ollama_running()
@@ -133,6 +133,7 @@ def detect_local_runtime() -> dict[str, Any]:
         "platform": platform_name(),
         "download_url": OLLAMA_DOWNLOAD_URL,
         "models": models,
+        "port": _ollama_endpoint_parts()[1],
     }
 
 

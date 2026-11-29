@@ -2862,6 +2862,7 @@ class RowBotTray:
         )
         self._owns_server = False  # True if *we* started it
         self._restart_lock = threading.Lock()
+        self._crash_restarts = _CrashRestarts()
         self._launcher_control: LauncherControlServer | None = None
         self._window_proc: subprocess.Popen | None = None
         self._window_control_port: int | None = None
@@ -3212,6 +3213,12 @@ class RowBotTray:
                         except Exception:
                             pass
                         _log_startup_failure_hints(self._server._log_file)
+                # A server that stopped on its own starts again, so the window reconnects (G2).
+                if (self._owns_server and not self._quitting and not self._restart_lock.locked()
+                        and self._crash_restarts.allow()):
+                    logger.warning("%s server stopped on its own; starting it again", APP_DISPLAY_NAME)
+                    threading.Thread(target=self._restart_child_from_control, daemon=True,
+                                     name="row-bot-server-again").start()
 
             self._stop_event.wait(_POLL_INTERVAL)
 
@@ -3364,11 +3371,31 @@ class RowBotTray:
 # ── Direct / headless launcher mode ─────────────────────────────────────────
 
 
+class _CrashRestarts:
+    """Starts of the server after it stopped on its own (a crash): at most ``LIMIT`` within ``WINDOW`` seconds, so a
+    server that fails at once isn't started over and over (G2: the window sat on "Connection interrupted")."""
+
+    LIMIT, WINDOW = 3, 600.0
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._times: list[float] = []
+
+    def allow(self) -> bool:
+        now = self._clock()
+        self._times = [when for when in self._times if now - when < self.WINDOW]
+        if len(self._times) >= self.LIMIT:
+            return False
+        self._times.append(now)
+        return True
+
+
 def _block_until_interrupted(
     server: _RowBotProcess | None,
     owns_server: bool,
     *,
     restart_in_progress: Callable[[], bool] | None = None,
+    restart: Callable[[], None] | None = None,
 ) -> None:
     stop_requested = threading.Event()
     previous_handlers: dict[int, object] = {}
@@ -3386,10 +3413,15 @@ def _block_until_interrupted(
                 signal.signal(signal_value, _request_stop)
             except (OSError, ValueError):
                 continue
+    crashes = _CrashRestarts()
     try:
         while not stop_requested.wait(1.0) and not _EXIT_REQUESTED.is_set():
             if owns_server and server is not None and not server.is_alive:
                 if restart_in_progress is not None and restart_in_progress():
+                    continue
+                if restart is not None and crashes.allow():
+                    logger.warning("%s server stopped on its own; starting it again", APP_DISPLAY_NAME)
+                    restart()
                     continue
                 raise RuntimeError(f"{APP_DISPLAY_NAME} server exited unexpectedly")
     except KeyboardInterrupt:
@@ -3704,6 +3736,7 @@ def _run_direct(args: argparse.Namespace) -> None:
                 server,
                 owns_server=True,
                 restart_in_progress=restart_lock.locked,
+                restart=_restart_direct_child,
             )
         finally:
             with window_lock:

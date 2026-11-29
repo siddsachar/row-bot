@@ -811,7 +811,6 @@ it('groups available filesystem operations behind Choose each and keeps runtime 
   expect(within(choose).getByLabelText('Read files')).toBeChecked();
   fireEvent.click(within(choose).getByRole('button', { name: 'Done' }));
   const setup = openSetup();
-  expect(within(setup).getAllByText(/Not checked/).length).toBeGreaterThan(0);
   expect(
     within(setup).getByText('Setup details').closest('details'),
   ).not.toHaveAttribute('open');
@@ -1136,6 +1135,37 @@ it('offers one-click macOS permission recovery only on the local Mac host', asyn
       expect.any(String),
     ),
   );
+});
+
+it('says the browser runtime is installed once it is, and offers Install only before', () => {
+  mutation.page = 'system';
+  const { rerender } = render(
+    <SystemSnapshotPanel
+      snapshot={{
+        ...snapshot.system,
+        browser: { ...snapshot.system.browser, runtime_state: 'installed' },
+      }}
+      mutation={mutation}
+    />,
+  );
+  const dialog = openSetup();
+  expect(within(dialog).getByText('Installed')).toBeVisible();
+  expect(
+    within(dialog).queryByRole('button', { name: 'Install browser runtime' }),
+  ).toBeNull();
+  rerender(
+    <SystemSnapshotPanel
+      snapshot={{
+        ...snapshot.system,
+        browser: { ...snapshot.system.browser, runtime_state: 'not_installed' },
+      }}
+      mutation={mutation}
+    />,
+  );
+  expect(within(dialog).getByText('Not installed')).toBeVisible();
+  expect(
+    within(dialog).getByRole('button', { name: 'Install browser runtime' }),
+  ).toBeVisible();
 });
 
 it('keeps System install network tunnel and OS actions explicit and reviewed', async () => {

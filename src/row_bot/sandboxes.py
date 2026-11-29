@@ -247,7 +247,9 @@ def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] |
     })
     if sandbox.approval:
         kept[SANDBOX_LEVEL_ENV] = sandbox.approval
-    return kept
+    from row_bot import with_code_on_path
+
+    return with_code_on_path(kept)  # It runs ``-m row_bot.app`` from its workspace.
 
 
 def _free_port() -> int:

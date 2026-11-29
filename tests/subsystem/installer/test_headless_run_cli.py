@@ -154,3 +154,35 @@ def test_a_named_data_folder_is_used_and_kept(tmp_path, _process_environment):
 
     assert (data_dir, throwaway) == ((tmp_path / "bench-profile").resolve(), False)
     assert data_dir.is_dir() and os.environ["ROW_BOT_DATA_DIR"] == str(data_dir)
+
+
+def test_without_workspace_a_run_works_where_row_bot_was_started_never_in_its_install(tmp_path, monkeypatch):
+    install = tmp_path / "Row-Bot"
+    (install / "versions" / "5.4.0" / "app").mkdir(parents=True)
+    shell = tmp_path / "projects" / "garden"
+    shell.mkdir(parents=True)
+    monkeypatch.setenv("ROW_BOT_INSTALL_ROOT", str(install))
+    monkeypatch.setenv("ROW_BOT_START_DIR", str(shell))
+    monkeypatch.chdir(install / "versions" / "5.4.0" / "app")  # Where the host starts Python.
+
+    assert _options("--task", "Hi", "--model", "m").workspace == shell.resolve()
+
+    monkeypatch.delenv("ROW_BOT_START_DIR")
+    with pytest.raises(Exception, match="inside Row-Bot's install"):
+        _options("--task", "Hi", "--model", "m")
+
+
+def test_a_data_folder_the_run_makes_starts_with_learning_off(tmp_path, _process_environment):
+    import json
+
+    options = _options("--task", "Hi", "--model", "m", "--workspace", str(tmp_path),
+                       "--data-dir", str(tmp_path / "new-profile"))
+    data_dir, _throwaway = prepare_process(options)
+
+    assert json.loads((data_dir / "learning_config.json").read_text(encoding="utf-8")) == {"enabled": False}
+
+    (tmp_path / "used-profile").mkdir()
+    used = _options("--task", "Hi", "--model", "m", "--workspace", str(tmp_path),
+                    "--data-dir", str(tmp_path / "used-profile"))
+    prepare_process(used)
+    assert not (tmp_path / "used-profile" / "learning_config.json").exists(), "a folder already there is left as it is"

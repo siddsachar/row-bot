@@ -624,6 +624,9 @@ export default function SettingRoute() {
                     hideLocal={Boolean(settingsSnapshot?.system.hosted_by)}
                     models={models}
                     openProvider={search.get('provider') ?? ''}
+                    onDownload={() =>
+                      navigate('/settings/models#download-with-row-bot')
+                    }
                     onSheetClosed={() => {
                       if (!search.has('provider')) return;
                       const next = new URLSearchParams(search);

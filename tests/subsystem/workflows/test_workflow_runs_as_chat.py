@@ -144,6 +144,19 @@ def test_a_run_is_a_turn_in_the_workflows_own_conversation_with_every_chat_tool(
     assert len(notes) == 2 and all(note.startswith("Run · ") for note in notes)
 
 
+def test_a_runs_notice_quotes_its_answer_not_the_line_it_opened_with(workflows, platform):  # noqa: F811
+    """G19: the finish toast quoted "I'll help you review … Let me check your plan" instead of the answer."""
+    opening = "I'll help you review your Spanish plan. Let me check spanish-plan.md."
+    answer = "You have three weeks left: verbs, food words, then a review week."
+    fake = Recording(reply(f"{opening}\n\n{answer}", ("token", opening),
+                           ("tool_done", {"name": "workspace_read_file", "result": "Week 1…"}), ("token", answer)))
+    task = create(workflows, "Review my Spanish plan.", name="Spanish Review")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", answer)
+
+
 def test_a_post_asks_on_its_full_card_and_the_run_ends_with_the_posts_link(workflows, platform):  # noqa: F811
     fake = Recording((("interrupt", X_POST),), posted())
     task = create(workflows)

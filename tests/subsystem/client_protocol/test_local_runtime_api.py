@@ -185,3 +185,24 @@ def test_setup_can_choose_a_downloaded_model_and_never_one_that_isnt(computer, t
     assert saved["model"] == chosen
     with pytest.raises(ClientPlatformError, match="model_configuration_unavailable"):
         client_first_run.choose_model("model:custom_openai_llamacpp:qwen3.5-27b")  # not downloaded
+
+
+def test_a_downloaded_model_is_checked_after_row_bots_own_ollama_model_leaves_the_card(computer, monkeypatch):
+    from row_bot import models as row_bot_models
+    from row_bot.local_runtime import server
+    from row_bot.providers import custom
+
+    order: list[str] = []
+    monkeypatch.setattr(server, "save_endpoint", lambda *a, **k: None)
+    monkeypatch.setattr(server, "_chat_running", lambda: False)
+    monkeypatch.setattr(row_bot_models, "release_current_ollama_model", lambda: order.append("released") or True)
+    monkeypatch.setattr(server.get(), "connection", lambda start=True: order.append("started") or object())
+    monkeypatch.setattr(custom, "probe_custom_endpoint", lambda *a, **k: order.append("checked"))
+
+    client_local_runtime._ready(models.CATALOG[0])
+    assert order == ["released", "started", "checked"]
+
+    order.clear()
+    monkeypatch.setattr(server, "_chat_running", lambda: True)
+    client_local_runtime._ready(models.CATALOG[0])
+    assert order == ["started", "checked"], "a chat being answered keeps its model"

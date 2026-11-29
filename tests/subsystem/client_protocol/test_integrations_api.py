@@ -1,6 +1,7 @@
 """Common inventory and MCP credential authority, using only isolated fakes."""
 # ruff: noqa: F811 -- shared isolated fixtures
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -46,7 +47,8 @@ def test_recommendations_are_passive_and_packages_are_inspected_only_after_conse
     page = search_catalog("local", sources=["examples"])
     bundle = next(row for row in page["items"] if row["name"] == "Local text tools")
     _, plan = client_integrations.read_item(owner_id="local", item_id=bundle["id"], revision=page["revision"])
-    assert plan["intent"] == "add" and [s["type"] for s in plan["steps"]] == ["consent", "test", "enable"]
+    # Added, then its own check and turned on (G33).
+    assert plan["intent"] == "add" and [s["type"] for s in plan["steps"]] == ["consent", "test", "enable", "test", "enable"]
     assert before == files(), "searching and reviewing neither inspect nor write"
     # After consent the plan's check inspects the package for its own owner; another owner cannot use that review.
     inspected = inspect(owner_id="local", reference="bundled:local-text-tools")
@@ -112,7 +114,9 @@ def test_reviewed_package_uses_same_owner_across_http_plan_install_and_recovery(
     from row_bot.plugins import loader
     from row_bot.runtime import admissions
     reload_for_data_dir(isolated, "row_bot.plugins.installer")
-    monkeypatch.setattr(loader, "refresh_plugin_runtime", lambda *a, **k: None)
+    # Turning it on loads it: here the load is said to work, without running the package.
+    monkeypatch.setattr(loader, "refresh_plugin_runtime",
+                        lambda *a, plugin_id=None, **k: [SimpleNamespace(plugin_id=plugin_id, success=True)])
     monkeypatch.setattr(plans, "_spawn", lambda work: work())  # The background run finishes before the response.
     with client_for(service) as client:
         _, headers = bootstrap(client)
@@ -133,6 +137,8 @@ def test_reviewed_package_uses_same_owner_across_http_plan_install_and_recovery(
         response = client.post(f"/api/v1/integrations/plans/{plan_id}/continue", headers=headers,
                                json={"review_digest": review["digest"]})
         assert response.status_code == 200 and response.json()["state"] == "completed", response.text
+        # Added, checked and turned on in the one plan (G33).
+        assert [s["state"] for s in response.json()["steps"]] == ["done"] * 5
         assert next(s for s in response.json()["steps"] if s["type"] == "test")["message"] == "2 skills and 1 connections found."
         _, new_headers = bootstrap(client)
         receipt = "/api/v1/integrations/plans/" + plan_id

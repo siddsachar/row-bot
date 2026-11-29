@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Archive,
   BadgeCheck,
@@ -186,6 +186,9 @@ export function OnboardingCenter({ owner }: { owner: Owner }) {
   );
   const running = useRef(false);
   const firstRunStarted = useRef(false);
+  // A model chosen in this window; one chosen on another device ends this first run (G11).
+  const chosenHere = useRef(false);
+  const navigate = useNavigate();
   const latest = useRef<OnboardingSnapshot | null>(null);
   latest.current = snapshot ?? latest.current;
   const load = useCallback(
@@ -207,6 +210,34 @@ export function OnboardingCenter({ owner }: { owner: Owner }) {
     void load(abort.signal);
     return () => abort.abort();
   }, [load]);
+  // While a model is still needed, look again on return to the window and every few seconds: the person
+  // may choose one on another device.
+  const needsModel = snapshot?.needs_model === true;
+  useEffect(() => {
+    if (!needsModel) return;
+    const again = () => {
+      if (!document.hidden && !running.current) void load();
+    };
+    const timer = setInterval(again, 5000);
+    window.addEventListener('focus', again);
+    document.addEventListener('visibilitychange', again);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', again);
+      document.removeEventListener('visibilitychange', again);
+    };
+  }, [needsModel, load]);
+  useEffect(() => {
+    if (
+      snapshot &&
+      !snapshot.needs_model &&
+      firstRunStarted.current &&
+      !chosenHere.current
+    ) {
+      firstRunStarted.current = false;
+      navigate('/', { replace: true });
+    }
+  }, [snapshot, navigate]);
 
   async function send(
     action: OnboardingCommand['action'],
@@ -272,6 +303,7 @@ export function OnboardingCenter({ owner }: { owner: Owner }) {
     modelRef = '',
     providerId = '',
   ): Promise<OnboardingSnapshot> {
+    chosenHere.current = true;
     // The latest snapshot: the choice moves the revision before finishing.
     const current = latest.current;
     if (!current) throw new Error('Setup is still loading');

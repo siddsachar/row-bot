@@ -95,6 +95,17 @@ def test_a_sandbox_gets_none_of_this_row_bots_keys_settings_or_folders(home):
     assert env[sandboxes.SANDBOX_ENV] == "1" and env[sandboxes.SANDBOX_OF_ENV] == str(home / "data")
 
 
+def test_a_sandbox_finds_row_bots_code_from_its_own_workspace(home):
+    import row_bot
+
+    sandbox = sandboxes.create("Demo shop", "shop")
+    env = sandboxes.environment(sandbox, 51234, "x" * 43, base={"PYTHONPATH": "/elsewhere"})
+
+    first, *rest = env["PYTHONPATH"].split(os.pathsep)
+    assert (Path(first) / "row_bot" / "__init__.py").resolve() == Path(row_bot.__file__).resolve()
+    assert rest == ["/elsewhere"]
+
+
 def test_inside_a_sandbox_the_real_data_folder_is_private_and_the_workspace_is_its_own(home, monkeypatch):
     from row_bot.data_paths import default_workspace_root, is_private_data_path
     from row_bot.tools.shell_tool import names_private_data

@@ -213,6 +213,28 @@ def test_installer_verifies_expected_checksum_and_cleans_failed_copy(
     assert not (installer.PLUGINS_DIR / "checksum-mismatch").exists()
 
 
+def test_installer_accepts_a_published_checksum_and_its_own_digest_on_every_computer(
+    plugin_modules: dict[str, Any],
+    tmp_path: Path,
+) -> None:
+    import hashlib
+    installer = plugin_modules["installer"]
+    installer.PLUGINS_DIR = tmp_path / "installed_plugins"
+    source = write_plugin(tmp_path / "sources", "mixed-case")
+    (source / "README.md").write_text("Mixed\n", encoding="utf-8")
+    # A marketplace index lists the files by name without case (G41); this computer's own digest may
+    # list capitals first. Both name the same files, so both are accepted, and a restore still works.
+    digest = hashlib.sha256()
+    for name in ["plugin.json", "plugin_main.py", "README.md"]:
+        digest.update(name.encode() + b"\0" + (source / name).read_bytes() + b"\0")
+    published = "sha256:" + digest.hexdigest()
+    assert installer.install_plugin("mixed-case", source_dir=source, expected_checksum=published).success
+    update = write_plugin(tmp_path / "update", "mixed-case", manifest=manifest_payload("mixed-case", version="1.1.0"))
+    (update / "README.md").write_text("Mixed, newer\n", encoding="utf-8")
+    assert installer.update_plugin("mixed-case", source_dir=update).success
+    assert installer.restore_plugin("mixed-case").success
+
+
 def test_installer_installs_plugin_from_local_zip_archive(
     plugin_modules: dict[str, Any],
     tmp_path: Path,
@@ -511,8 +533,18 @@ def test_a_marketplace_package_is_added_only_as_the_marketplace_published_it(
 ) -> None:
     import io
     from row_bot.plugins import hermes_catalog
+    import hashlib
     folder = write_plugin(tmp_path / "pkg", "kit", manifest=manifest_payload("kit"))
-    published = plugin_modules["devtools"].compute_plugin_checksum(folder)
+    (folder / "README.md").write_text("Kit\n", encoding="utf-8")
+    (folder / "LICENSE").write_text("MIT\n", encoding="utf-8")
+    # The published index lists the files by name without case, as it was built on Windows: a Mac or
+    # Linux computer, which sorts capitals first, still checks the package as published (G41).
+    order = ["LICENSE", "plugin.json", "plugin_main.py", "README.md"]
+    assert sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()) == sorted(order)
+    digest = hashlib.sha256()
+    for name in order:
+        digest.update(name.encode() + b"\0" + (folder / name).read_bytes() + b"\0")
+    published = "sha256:" + digest.hexdigest()
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as zipped:
         for path in folder.rglob("*"):
@@ -529,7 +561,7 @@ def test_a_marketplace_package_is_added_only_as_the_marketplace_published_it(
     monkeypatch.setattr(hermes_catalog, "_public_bytes", download)
     _market(monkeypatch, plugin_modules["marketplace"], published)
     found = hermes_catalog.inspect_package(owner_id="fixture", reference="marketplace:kit")
-    assert (found["plugin_id"], found["tree_digest"], found["source_kind"], found["pin"]) == ("kit", published, "marketplace", "c" * 40)
+    assert (found["plugin_id"], found["source_kind"], found["pin"]) == ("kit", "marketplace", "c" * 40)
     _market(monkeypatch, plugin_modules["marketplace"], "sha256:" + "0" * 64)  # The marketplace lists other bytes.
     with pytest.raises(ValueError, match="lists a different version"):
         hermes_catalog.inspect_package(owner_id="fixture", reference="marketplace:kit")

@@ -3314,10 +3314,10 @@
   accent-color: var(--accent-solid);
   cursor: pointer;
 }
+/* Done reads as the tick and a quieter line, never struck through: a
+   results list's passed tests aren't cancelled ones (G9). */
 .answer-checklist li[data-done] span {
-  color: var(--text-muted);
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+  color: var(--text-secondary);
 }
 .answer-figures .stat-value {
   font-variant-numeric: tabular-nums;
@@ -3480,9 +3480,7 @@
   cursor: pointer;
 }
 .task-item[data-done] > label > span {
-  color: var(--text-muted);
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+  color: var(--text-secondary);
 }
 @media (pointer: coarse) {
   .task-item label {

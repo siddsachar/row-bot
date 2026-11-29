@@ -161,10 +161,10 @@ it('sends the person to set up Browser Automation when exports need it', async (
   render(<ArtifactExports {...current} />);
   await exportAs('PDF');
   expect(
-    screen.getByText(/Exports need Browser Automation/),
+    screen.getByText(/Exports need Row-Bot’s browser/),
   ).toBeInTheDocument();
   expect(
-    screen.getByRole('link', { name: 'Set up Browser Automation' }),
+    screen.getByRole('link', { name: 'Set up the browser' }),
   ).toHaveAttribute('href', '/app-v2/settings/system#browser-computer-use');
 });
 

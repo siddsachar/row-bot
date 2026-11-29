@@ -8,6 +8,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
 
+from row_bot import secret_store
 from row_bot.providers.capabilities import snapshot_supports_surface
 from row_bot.providers.auth_store import get_provider_secret, provider_secret_status
 from row_bot.providers.catalog import get_provider_definition
@@ -565,7 +566,13 @@ def captured_google_client(credential: str, base_url: str, sync, asynchronous, *
 
 
 def is_provider_available(provider_id: str) -> bool:
-    return bool(get_provider_secret(provider_id, "api_key"))
+    """A key is saved and readable. One the system keychain won't give back (access denied, the entry removed, a
+    profile moved to another computer) is not set up, as its status shows; it never stops what asked (G32)."""
+    try:
+        return bool(get_provider_secret(provider_id, "api_key"))
+    except secret_store.SecretStoreError:
+        logger.warning("The saved key for %s can't be read; it counts as not set up", provider_id)
+        return False
 
 
 def list_configured_provider_ids() -> list[str]:

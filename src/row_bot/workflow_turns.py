@@ -191,8 +191,11 @@ def _send(task: Mapping[str, Any], thread_id: str, run_id: str, index: int, *, t
     return True
 
 
-def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str = "") -> None:
+def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str = "", answer: str = "") -> None:
     """A turn in a conversation ended: move its workflow run on, if one is going there.
+
+    *answer* is what the model wrote after its last tool call: the run's notice quotes it, not the progress
+    line the turn opened with (G19).
 
     Runs in the turn's own producer before the turn is finished, so the next message is
     scheduled in time to follow it; the run's end (delivery, notices) runs in the background.
@@ -219,7 +222,7 @@ def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str
                 kind=KIND, prompt=tasks.expand_template_vars(sent[done], task_id=str(task["id"])),
                 note=_note(task, done, len(sent), "")))
             return
-        _finish_later(run, task, "completed", reply)
+        _finish_later(run, task, "completed", reply, answer=answer)
         return
     if status == "stopped":
         _finish_later(run, task, "stopped", reply)
@@ -277,17 +280,18 @@ def _about(seconds: float) -> str:
 
 
 def _finish_later(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str, reply: str,
-                  *, reason: str = "") -> None:
+                  *, reason: str = "", answer: str = "") -> None:
     from row_bot import tasks
     from row_bot.application.client_platform import run_in_background
     tasks.forget_active_run(str(run["thread_id"]))
     with _LOCK:
         _ATTEMPTS.pop(str(run["id"]), None)
-    run_in_background(lambda: _finish(run, task, status, reply, reason),
+    run_in_background(lambda: _finish(run, task, status, reply, reason, answer),
                       name=f"workflow-run-end-{run['id']}")
 
 
-def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str, reply: str, reason: str) -> None:
+def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str, reply: str, reason: str,
+            answer: str = "") -> None:
     from row_bot import tasks
     run_id, thread_id = str(run["id"]), str(run["thread_id"])
     done = actions(thread_id, str(run.get("first_message_id") or ""))
@@ -302,7 +306,8 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
         if task is not None:
             _note_denial(task, denied, done)
     elif status == "completed":
-        notice = "; ".join(item["result"] for item in done) or _first_line(reply) or "Finished."
+        notice = ("; ".join(item["result"] for item in done) or _first_line(answer) or _first_line(reply)
+                  or "Finished.")
     elif status == "stopped":
         notice = "You stopped it."
     else:
