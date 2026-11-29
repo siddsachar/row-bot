@@ -127,8 +127,9 @@ files, and Back closes the open sheet first. 5.4 arrives through background upda
   approvals, tools, permissions, spending or who can reach Row-Bot.
 - **What it spends** - its own model calls use your default model, only on nights with
   something to fix, up to a **Monthly limit** of 2M tokens unless you change it (a
-  fixed amount, a custom one, No limit or No model calls). Local models don't count,
-  and a Claude plan isn't used for it.
+  fixed amount, a custom one, No limit or No model calls). Each test is sized to what's
+  left of the month, so 2M covers about two tests of a change. Local models don't
+  count, and a Claude plan isn't used for it.
 - **Off until you turn them on** - **Also learn from the last 30 days of chats**; **Try
   experimental learning** (practice on tasks it makes up from its mistakes, a quick
   question at most once a day, and trying new ways of learning against the current
@@ -136,10 +137,13 @@ files, and Back closes the open sheet first. 5.4 arrives through background upda
 - **A personal model** - turn on **Train during quiet hours** and Row-Bot trains an open
   model on your work, on an NVIDIA graphics card here or in your own Hugging Face
   account, priced before each run and within a monthly spending cap. It asks before it
-  downloads the training engine and starting model. Each new version is compared with
-  your main model and asks before it's used; you choose which kinds of work it answers,
-  and it shows in the model picker as "Personal model v1". **Other models…** finds and
-  checks any open model on Hugging Face.
+  downloads the training engine and starting model. Training starts once there are
+  enough examples of your work and they cover more than one kind of work; until then
+  **Personal model** says what it's waiting for. Replies from past chats count once a
+  chat here has used a tool. Each new version is compared with your main model, within
+  what's left of the month's limit, and asks before it's used; you choose which kinds
+  of work it answers, and it shows in the model picker as "Personal model v1".
+  **Other models…** finds and checks any open model on Hugging Face.
 - **Pause, turn off or delete** - Pause and Resume in the Learning tab, switch it off in
   **Settings › Learning**, or **Delete learning data…**. Changes and models in use stay
   in use until you undo them. On a Mac, without an NVIDIA card or in Docker, Learning
