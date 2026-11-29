@@ -550,9 +550,9 @@ def _verify_checksum(plugin_dir: pathlib.Path, expected_checksum: str | None) ->
         return None
     if not expected.lower().startswith("sha256:"):
         return f"Unsupported plugin checksum format: {expected}"
-    from row_bot.plugins.devtools import compute_plugin_checksum
+    from row_bot.plugins.devtools import compute_index_checksum
 
-    actual = compute_plugin_checksum(plugin_dir)
+    actual = compute_index_checksum(plugin_dir)
     if actual.lower() != expected.lower():
         return f"Checksum mismatch: expected {expected}, got {actual}"
     return None

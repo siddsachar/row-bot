@@ -180,7 +180,7 @@ class PackagePreview:
 def inspect_package(*, owner_id: str, reference: str, local: bool = False) -> dict:
     """Resolve moving refs once, or inspect an authorized local folder/archive."""
     from row_bot.plugins.installer import _safe_extract_zip
-    from row_bot.plugins.devtools import compute_plugin_checksum
+    from row_bot.plugins.devtools import compute_index_checksum, compute_plugin_checksum
 
     pin = subdir = archive_digest = expected = ""
     kind = "hermes" if reference.startswith("hermes:") else "marketplace" if reference.startswith("marketplace:") else ""
@@ -255,7 +255,7 @@ def inspect_package(*, owner_id: str, reference: str, local: bool = False) -> di
         check_package_tree(root)
         manifest = parse_manifest(root, source_identity=source_identity)
         digest = compute_plugin_checksum(root)
-        if expected and digest != expected:
+        if expected and compute_index_checksum(root) != expected:
             raise ValueError("The Row-Bot marketplace lists a different version of this package. Update catalogs and try again.")
         summary = {"preview_id": preview_id, "plugin_id": manifest.id, "name": manifest.name, "description": manifest.description[:1000],
             "version": manifest.version, "license": manifest.license, "publisher": manifest.author.name,

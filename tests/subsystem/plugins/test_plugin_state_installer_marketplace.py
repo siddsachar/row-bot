@@ -511,8 +511,18 @@ def test_a_marketplace_package_is_added_only_as_the_marketplace_published_it(
 ) -> None:
     import io
     from row_bot.plugins import hermes_catalog
+    import hashlib
     folder = write_plugin(tmp_path / "pkg", "kit", manifest=manifest_payload("kit"))
-    published = plugin_modules["devtools"].compute_plugin_checksum(folder)
+    (folder / "README.md").write_text("Kit\n", encoding="utf-8")
+    (folder / "LICENSE").write_text("MIT\n", encoding="utf-8")
+    # The published index lists the files by name without case, as it was built on Windows: a Mac or
+    # Linux computer, which sorts capitals first, still checks the package as published (G41).
+    order = ["LICENSE", "plugin.json", "plugin_main.py", "README.md"]
+    assert sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()) == sorted(order)
+    digest = hashlib.sha256()
+    for name in order:
+        digest.update(name.encode() + b"\0" + (folder / name).read_bytes() + b"\0")
+    published = "sha256:" + digest.hexdigest()
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as zipped:
         for path in folder.rglob("*"):
@@ -529,7 +539,7 @@ def test_a_marketplace_package_is_added_only_as_the_marketplace_published_it(
     monkeypatch.setattr(hermes_catalog, "_public_bytes", download)
     _market(monkeypatch, plugin_modules["marketplace"], published)
     found = hermes_catalog.inspect_package(owner_id="fixture", reference="marketplace:kit")
-    assert (found["plugin_id"], found["tree_digest"], found["source_kind"], found["pin"]) == ("kit", published, "marketplace", "c" * 40)
+    assert (found["plugin_id"], found["source_kind"], found["pin"]) == ("kit", "marketplace", "c" * 40)
     _market(monkeypatch, plugin_modules["marketplace"], "sha256:" + "0" * 64)  # The marketplace lists other bytes.
     with pytest.raises(ValueError, match="lists a different version"):
         hermes_catalog.inspect_package(owner_id="fixture", reference="marketplace:kit")
