@@ -255,26 +255,28 @@ it('Changes has its four filters, each with a real empty state', () => {
 });
 
 it('the header says when Learning next looks for things to improve', () => {
-  // The next 1 AM, the window's start: within a day, and at night.
-  const tonight = new Date();
-  tonight.setHours(1, 0, 0, 0);
-  if (tonight.getTime() <= Date.now() + 120_000)
-    tonight.setDate(tonight.getDate() + 1);
-  show(
-    fakeIO(
-      on({
-        quiet_hours: {
-          window_start: 1,
-          window_end: 5,
-          next_look_at: tonight.toISOString(),
-        },
-      }),
-    ),
-  );
+  // In the evening, the next look is the window's start at 1 AM tonight.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date(2026, 10, 28, 21, 0));
+    show(
+      fakeIO(
+        on({
+          quiet_hours: {
+            window_start: 1,
+            window_end: 5,
+            next_look_at: new Date(2026, 10, 29, 1, 0).toISOString(),
+          },
+        }),
+      ),
+    );
 
-  expect(
-    screen.getByText(/^Next look tonight at .+ · 0 of 2M tokens this month$/),
-  ).toBeVisible();
+    expect(
+      screen.getByText(/^Next look tonight at .+ · 0 of 2M tokens this month$/),
+    ).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('Overnight says what last night found and drafted, in counts', () => {
@@ -396,7 +398,7 @@ it('Changes lists drafts as Waiting to be tested, with why in counts, never as R
   });
   expect(
     within(sheet).getByText(
-      /you stopped it twice \(1 from past chats Learning read\)\. It rests only on what tools or web pages said, so it’s never used by itself\./,
+      /you stopped it twice \(1 from past chats Learning read\)\. It draws on what a tool or web page returned, so it’s never used by itself\./,
     ),
   ).toBeVisible();
   expect(within(sheet).getByText(/^Not tested yet\./)).toBeVisible();

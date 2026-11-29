@@ -22,7 +22,7 @@ import {
   NOT_USED_WORDS,
   plural,
   testDetailWords,
-  VERDICT_LINES,
+  verdictWords,
   whyWords,
 } from './words';
 import './learning.css';
@@ -223,7 +223,7 @@ export function ChangeReview({
         ? 'Row-Bot saved this lesson for itself during a chat. Nothing had tested it.'
         : whyWords(change)) +
       (change.never_automatic
-        ? ' It rests only on what tools or web pages said, so it’s never used by itself.'
+        ? ' It draws on what a tool or web page returned, so it’s never used by itself.'
         : ''),
     change:
       change.change === 'skill' && change.diff ? change.diff : change.text,
@@ -251,7 +251,7 @@ export function ChangeReview({
       <>
         <ResultsTable change={change} />
         <p className="learning-muted">
-          {VERDICT_LINES[test.verdict]} {test.note}
+          {verdictWords(test)} {test.note}
         </p>
       </>
     ) : (
@@ -358,7 +358,7 @@ function ChangeDetails({ change }: { change: LearningChangeView }) {
         <div>
           <dt>Automatic use</dt>
           <dd>
-            Never by itself: it rests only on what tools or web pages said.
+            Never by itself: it draws on what a tool or web page returned.
           </dd>
         </div>
       )}
