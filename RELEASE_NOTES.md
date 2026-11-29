@@ -292,11 +292,23 @@ Everything here applies below 768 px; the desktop and tablets are unchanged.
 - **More stops caught** - a turn that ends "I'm checking…" or "I still need to verify…"
   carries on, still confirmed by your model first. A finished picture is no longer
   followed by "Carrying on with the next step" and an empty extra message.
+- **Keep going until it's done** - every turn carries one rule for carrying on: Row-Bot
+  keeps working until what proves the job passes after its last change, stops only for
+  what only you can give (an answer, your OK, a sign-in), and suggests a goal for work
+  that takes many turns.
+- **Only what you asked** - Row-Bot changes only the records and settings you asked
+  about, and when your yes is vaguer than the change, it asks once more.
 - **A browser stop you can resume** - why a turn stopped in the browser still shows
   after a reload or a restart, and Resume and a new message work on every provider,
   the Claude plan included.
 - **Past chats, closer matches** - when no message has every word Row-Bot searched for,
-  it gets the closest ones instead of nothing.
+  it gets the closest ones instead of nothing. A match comes with the message after it,
+  and a word finds its other forms ("plan" finds "planned").
+- **Advice that knows you** - asking for a suggestion, a recommendation or advice ("what
+  do you think I should…") brings in your own memories, so the answer fits you. New
+  memories keep the specifics that were said and every item of a list, not a summary.
+- **A new chat while you type** - Enter in the open chat waits while a new chat is on
+  its way, and what you typed moves to it.
 - **Workflows say when they haven't run** - a new workflow that runs only by hand is no
   longer described as running.
 - **`row-bot run`** - a new command runs one task from start to finish without the
@@ -311,6 +323,10 @@ Everything here applies below 768 px; the desktop and tablets are unchanged.
   however the app ends, so nothing is left running after a crash or a forced quit.
 - **A quicker first reply on Windows** - Row-Bot no longer starts PowerShell at every
   start just to read its version.
+- **Opening Row-Bot** - it opens in its own window, and in your browser only when the
+  window can't open, with no question at start. If its server stops on its own, the app
+  starts it again (up to three times in ten minutes), and a saved key that can't be read
+  counts as not set up instead of stopping Row-Bot from starting.
 
 ### Privacy And Data
 
@@ -343,6 +359,16 @@ Everything here applies below 768 px; the desktop and tablets are unchanged.
   video, and a video card's Open stays on its row on a phone.
 - **Logs that match the setting** - a new profile logs at **Normal**, and **Everything
   (debug)** now really writes debug lines to the log file.
+- **Row-Bot marketplace plugins** - **Apps › Plugins** lists the Row-Bot marketplace
+  after a catalog update or **Search online catalogs**, and its plugins now add on macOS
+  and Linux as well as Windows. Adding a package checks it and turns it on, and a stop
+  says why.
+- **Sandboxes on macOS and Linux** start from the installed app, and a busy custom
+  endpoint is asked again after a short wait.
+- **Smaller fixes** - a workflow's finish notice quotes its answer, a done checklist item
+  shows a tick instead of a strike-through, answer choices that don't fit show as
+  buttons or a list (never raw JSON), Buddy's Pop out opens beside Row-Bot's window, and
+  **Find a setting** finds Browser and computer use by its old name, Browser automation.
 
 ### For Hosts
 
@@ -380,7 +406,8 @@ Everything here applies below 768 px; the desktop and tablets are unchanged.
   scene folders.
 - `row-bot run` runs one task headless and exits with a status code (0 done, 1 failed,
   2 usage, 3 refused for want of approval, 4 out of budget, 5 the model endpoint
-  failed). It uses a throwaway data folder unless `--data-dir` is given, sends no install
+  failed). It uses a throwaway data folder unless `--data-dir` is given (a new one
+  starts with Learning off), sends no install
   stats, and reads most flags from `ROW_BOT_RUN_<FLAG>`; `--approval`, `--data-dir` and
   the task are never read from the environment.
 - A new profile's log detail is Normal (INFO), which is what was written before; Everything
