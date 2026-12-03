@@ -79,11 +79,13 @@ test('Settings › Data makes a sandbox from a made-up pack, and deletes it afte
   await expect(row).toHaveCount(0);
 });
 
-test('a new sandbox copies the API keys it may use and borrows a ChatGPT sign-in, never copying it', async ({
+test('a new sandbox copies the API keys it may use, borrows a ChatGPT sign-in and may use the Claude plan, copying neither', async ({
   page,
 }, info) => {
-  // A synthetic OpenAI key and ChatGPT sign-in, in memory only (SB4).
+  // A synthetic OpenAI key and ChatGPT sign-in, in memory only, and a Claude
+  // Code that says it is ready (SB4).
   await fixture(page, '/__sb4_fixture/chatgpt-sign-in');
+  await fixture(page, '/__s9_fixture/claude-plan/ready');
   try {
     await page.setViewportSize(DESKTOP);
     await page.goto('/app-v2/settings/data');
@@ -97,6 +99,14 @@ test('a new sandbox copies the API keys it may use and borrows a ChatGPT sign-in
     await expect(lend).toContainText('Lent while it runs, never copied');
     await expect(lend).toContainText('Key copied in');
     await expect(
+      lend
+        .getByText('Claude (your Claude plan)')
+        .locator('xpath=ancestor::label'),
+    ).toContainText('Your Claude app’s own sign-in, never copied');
+    await expect(
+      lend.getByRole('switch', { name: 'Lend Claude (your Claude plan)' }),
+    ).toBeChecked();
+    await expect(
       lend.getByRole('switch', { name: 'Lend OpenAI API' }),
     ).toBeChecked();
     await expect(
@@ -107,5 +117,6 @@ test('a new sandbox copies the API keys it may use and borrows a ChatGPT sign-in
     await views(page, info, 'sandboxes-lent-phone', lend);
   } finally {
     await fixture(page, '/__sb4_fixture/chatgpt-sign-in?on=0');
+    await fixture(page, '/__s9_fixture/claude-plan/restore');
   }
 });

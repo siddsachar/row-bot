@@ -6803,17 +6803,19 @@ class SandboxPackView(WireModel):
 
 
 class RowBotSignInView(WireModel):
-    """One of the person's sign-ins a new sandbox may use (SB4): an API key saved in this Row-Bot, copied, or a
-    ChatGPT or Grok sign-in, lent while the sandbox runs (``lent``)."""
+    """One of the person's sign-ins a new sandbox may use (SB4), and how: an API key saved in this Row-Bot,
+    ``copied``; a ChatGPT or Grok sign-in, ``lent`` while the sandbox runs; or the Claude plan, used through the
+    person's own Claude app and its own sign-in (``own_app``), never copied."""
     provider_id: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=80)
-    lent: bool = False
+    how: Literal["copied", "lent", "own_app"] = "copied"
 
 
 class RowBotSandboxPage(WireModel):
     items: list[RowBotSandboxView] = Field(max_length=500)
     packs: list[SandboxPackView] = Field(max_length=8)
-    # The person's sign-ins a new one may use; never the Claude plan (Anthropic's terms keep it to their own CLI).
+    # The person's sign-ins a new one may use: keys copied, ChatGPT or Grok lent, the Claude plan through their own
+    # Claude app (no Claude credential is ever read or copied).
     sign_ins: list[RowBotSignInView] = Field(max_length=64)
     # False inside a sandbox: a sandbox starts no sandboxes of its own.
     available: bool
@@ -7745,7 +7747,8 @@ class ProviderStatusSnapshot(WireModel):
 class ClaudePlanStatus(WireModel):
     """Claude Code on the computer running Row-Bot: never a credential, a path or an account name."""
 
-    state: Literal["not_installed", "signed_out", "too_old", "ready", "error"]
+    # not_offered: a sandbox made without the person's Claude plan (SB4).
+    state: Literal["not_installed", "signed_out", "too_old", "ready", "error", "not_offered"]
     version: str = Field(max_length=40)
     minimum_version: str = Field(max_length=40)
     # The plan Claude Code is signed in with ("Claude Max"), when it says.

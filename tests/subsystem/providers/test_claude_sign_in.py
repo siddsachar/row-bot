@@ -346,6 +346,34 @@ def test_one_sign_in_at_a_time(panel) -> None:
         assert _read(client, headers, third).json()["status"] == "running"
 
 
+def test_a_sandbox_made_without_the_claude_plan_starts_no_sign_in_or_install(panel, monkeypatch) -> None:
+    """SB4: its Claude stays unavailable, so nothing there may sign Claude Code in or out, or install it."""
+    from row_bot.providers import claude_install, claude_subscription
+
+    monkeypatch.setenv(claude_subscription.NOT_OFFERED_ENV, "1")
+    starts: list[bool] = []
+
+    class Installer:
+        def running(self) -> bool:
+            return False
+
+        def start(self) -> claude_install.InstallState:
+            starts.append(True)
+            return claude_install.InstallState("running", "download")
+
+    monkeypatch.setattr(claude_install, "_installer", Installer())
+    client, _, _ = client_app(remote=True)
+    with client:
+        _, headers = bootstrap(client)
+        for body in ({}, {"switch_account": True}):
+            refused = _open(client, headers, **body)
+            assert refused.status_code == 409 and refused.json()["code"] == "claude_sign_in_unavailable"
+        for body in ({}, {"update": True}):
+            refused = client.post("/api/v1/settings/providers/claude-plan/install", json=body, headers=headers)
+            assert refused.status_code == 409 and refused.json()["code"] == "claude_sign_in_unavailable"
+    assert panel.started == [] and starts == [] and panel.claude.runs() == [], "Claude Code never ran"
+
+
 def test_installing_claude_code_closes_a_sign_in_left_open_and_waits_for_none(panel, monkeypatch) -> None:
     from row_bot.providers import claude_install
 

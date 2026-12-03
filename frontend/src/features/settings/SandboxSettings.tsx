@@ -45,10 +45,17 @@ const STATUS: Record<
 /**
  * The sign-ins section's line (SB4): copied keys go on Delete; each switch
  * says how its sign-in reaches the sandbox (a key is copied in, a ChatGPT or
- * Grok sign-in is lent while it runs).
+ * Grok sign-in is lent while it runs, the Claude plan is the person's own
+ * Claude app with its own sign-in).
  */
-function signInNote(signIns: { lent?: boolean }[]) {
-  return signIns.some((item) => !item.lent)
+const SIGN_IN_HOW = {
+  copied: 'Key copied in',
+  lent: 'Lent while it runs, never copied',
+  own_app: 'Your Claude app’s own sign-in, never copied',
+} as const;
+
+function signInNote(signIns: { how?: keyof typeof SIGN_IN_HOW }[]) {
+  return signIns.some((item) => (item.how ?? 'copied') === 'copied')
     ? 'Copied keys are removed when the sandbox is deleted. Others sign in inside it.'
     : 'Others sign in inside it.';
 }
@@ -324,11 +331,7 @@ export function SandboxSettings() {
               <label key={item.provider_id} className="sandbox-sign-in">
                 <span>
                   {item.name}
-                  <small>
-                    {item.lent
-                      ? 'Lent while it runs, never copied'
-                      : 'Key copied in'}
-                  </small>
+                  <small>{SIGN_IN_HOW[item.how ?? 'copied']}</small>
                 </span>
                 <Toggle
                   label={`Lend ${item.name}`}

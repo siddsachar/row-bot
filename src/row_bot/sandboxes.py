@@ -18,9 +18,10 @@ launcher:
   deleted. A ChatGPT or Grok sign-in renews itself, so it is lent instead, never copied: while
   the sandbox runs it asks this Row-Bot for a current access token with a lending token of its
   own (``providers.lent_sign_ins``), and only this Row-Bot renews. Stopping or deleting the
-  sandbox, or quitting Row-Bot, ends the lending. The Claude plan sign-in is never offered:
-  Anthropic's terms keep it to the person's own Claude CLI. Anything else signs in inside the
-  sandbox.
+  sandbox, or quitting Row-Bot, ends the lending. The Claude plan runs the person's own Claude
+  app, which keeps its own sign-in on this computer: Row-Bot never reads or copies a Claude
+  credential. Offered, the sandbox runs that app as this Row-Bot does; left off, its Claude stays
+  unavailable (``claude_subscription.NOT_OFFERED_ENV``). Anything else signs in inside the sandbox.
 - A person opens it through a one-time sign-in link this Row-Bot asks it for with its launch
   secret, so only that window or browser may change anything there.
 - It shows a "Sandbox" mark.
@@ -67,6 +68,8 @@ _SECRETS: dict[str, str] = {}
 # Sign-ins lent rather than copied (SB4): each running sandbox's lending token, in memory only, so stopping or
 # deleting it, or quitting, ends the lending.
 LENT = ("codex", "xai_oauth")
+# The Claude plan: the person's own Claude app with its own sign-in, never copied or lent.
+CLAUDE_PLAN = "claude_subscription"
 LEND_PATH = "/api/launcher/sandbox-sign-in"
 _LENDS: dict[str, str] = {}
 
@@ -212,9 +215,11 @@ LOCAL_MODEL_PREFIX = "model:ollama:"
 
 
 def offered_sign_ins() -> list[dict[str, Any]]:
-    """The person's sign-ins a new sandbox may use (SB4), by name: providers with an API key saved here, copied, and
-    a ChatGPT or Grok sign-in, lent (``lent``). Never the Claude plan: it's the person's own Claude CLI."""
+    """The person's sign-ins a new sandbox may use (SB4), by name and ``how``: providers with an API key saved here,
+    copied; a ChatGPT or Grok sign-in, lent; and the Claude plan while it is ready here, through the person's own
+    Claude app (``own_app``)."""
     from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV, get_provider_secret
+    from row_bot.providers.claude_subscription import claude_plan_status
     from row_bot.providers.selection import provider_display_label
     from row_bot.secret_store import SecretStoreError
 
@@ -222,12 +227,17 @@ def offered_sign_ins() -> list[dict[str, Any]]:
     for provider_id in sorted(PROVIDER_API_KEY_ENV):
         try:
             if get_provider_secret(provider_id):
-                found.append({"provider_id": provider_id, "name": provider_display_label(provider_id), "lent": False})
+                found.append({"provider_id": provider_id, "name": provider_display_label(provider_id), "how": "copied"})
         except (SecretStoreError, OSError, ValueError):
             continue
     for provider_id in LENT:
         if host_sign_in(provider_id, renew=False) is not None:
-            found.append({"provider_id": provider_id, "name": provider_display_label(provider_id), "lent": True})
+            found.append({"provider_id": provider_id, "name": provider_display_label(provider_id), "how": "lent"})
+    try:
+        if claude_plan_status().ready:
+            found.append({"provider_id": CLAUDE_PLAN, "name": "Claude (your Claude plan)", "how": "own_app"})
+    except Exception:
+        logger.debug("Claude Code's status couldn't be checked for a sandbox", exc_info=True)
     return found
 
 
@@ -279,7 +289,7 @@ def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "
            sign_ins: list[str] | tuple[str, ...] = ()) -> Sandbox:
     """A new sandbox, seeded with its pack; it starts with ``start``. Its new chats start at *approval*
     (Hands-off becomes Auto; empty is Ask). *sign_ins* (provider ids from ``offered_sign_ins()``) are the person's
-    sign-ins it may use, copied into its own keychain entry. Given a model on this computer, or one of those
+    sign-ins it may use: keys copied into its own keychain entry, the rest lent or (the Claude plan) its own. Given a model on this computer, or one of those
     sign-ins, it starts with that model chosen."""
     from row_bot.api_keys import set_key_for_data_dir
     from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV, get_provider_secret
@@ -301,7 +311,7 @@ def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "
     data = _folder(sandbox.sandbox_id) / "data"
     try:
         for provider_id in chosen:
-            if provider_id not in LENT:
+            if provider_id in PROVIDER_API_KEY_ENV:
                 set_key_for_data_dir(data, PROVIDER_API_KEY_ENV[provider_id], get_provider_secret(provider_id))
         lent = {provider_id: _LENT_ENTRY[provider_id] for provider_id in chosen if provider_id in LENT}
         if lent:  # Its providers know these are signed in; the tokens are borrowed while it runs.
@@ -327,10 +337,12 @@ def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] |
                 lend: str = "") -> dict[str, str]:
     """The sandbox process's environment: this one's minus anything secret and Row-Bot's own settings, plus its
     own data folder, port, workspace and launch secret, updates and install counting off, its mark and the
-    level its new chats start at. Given a lending token, where it borrows its lent sign-ins."""
+    level its new chats start at. Given a lending token, where it borrows its lent sign-ins. Without the Claude
+    plan, the flag that keeps its Claude unavailable."""
     from row_bot.app_port import get_app_port
     from row_bot.approval_policy import SANDBOX_LEVEL_ENV
     from row_bot.data_paths import get_row_bot_data_dir
+    from row_bot.providers.claude_subscription import NOT_OFFERED_ENV
     from row_bot.providers.lent_sign_ins import LENT_ENV
 
     source = dict(os.environ if base is None else base)
@@ -355,6 +367,8 @@ def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] |
     })
     if sandbox.approval:
         kept[SANDBOX_LEVEL_ENV] = sandbox.approval
+    if CLAUDE_PLAN not in sandbox.sign_ins:
+        kept[NOT_OFFERED_ENV] = "1"
     if lend:
         kept[LENT_ENV] = json.dumps({"url": f"http://127.0.0.1:{get_app_port()}{LEND_PATH}", "token": lend,
                                      "providers": [item for item in sandbox.sign_ins if item in LENT]})
@@ -490,7 +504,7 @@ def delete(sandbox_id: str) -> None:
         if sandbox is None:
             raise SandboxError("That sandbox is no longer here.")
         _end(sandbox_id)
-        for provider_id in (item for item in sandbox.sign_ins if item not in LENT):
+        for provider_id in (item for item in sandbox.sign_ins if item in PROVIDER_API_KEY_ENV):  # copied keys
             try:
                 delete_secret(PROVIDER_API_KEY_ENV[provider_id], service=_key_service(sandbox_id))
             except (SecretStoreError, KeyError):
@@ -591,7 +605,8 @@ def view(sandbox: Sandbox) -> dict[str, Any]:
             "pack_name": PACKS.get(sandbox.pack, sandbox.pack), "status": sandbox.status,
             "url": sandbox.url if sandbox.status == "running" else "", "problem": sandbox.problem,
             "needs_model": not has_model(sandbox.sandbox_id),
-            "sign_ins": [provider_display_label(item) + (" (lent)" if item in LENT else "")
+            "sign_ins": ["Claude (your plan)" if item == CLAUDE_PLAN
+                         else provider_display_label(item) + (" (lent)" if item in LENT else "")
                          for item in sandbox.sign_ins]}
 
 

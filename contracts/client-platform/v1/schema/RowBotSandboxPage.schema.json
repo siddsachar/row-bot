@@ -80,12 +80,17 @@
     },
     "RowBotSignInView": {
       "additionalProperties": false,
-      "description": "One of the person's sign-ins a new sandbox may use (SB4): an API key saved in this Row-Bot, copied, or a\nChatGPT or Grok sign-in, lent while the sandbox runs (``lent``).",
+      "description": "One of the person's sign-ins a new sandbox may use (SB4), and how: an API key saved in this Row-Bot,\n``copied``; a ChatGPT or Grok sign-in, ``lent`` while the sandbox runs; or the Claude plan, used through the\nperson's own Claude app and its own sign-in (``own_app``), never copied.",
       "properties": {
-        "lent": {
-          "default": false,
-          "title": "Lent",
-          "type": "boolean"
+        "how": {
+          "default": "copied",
+          "enum": [
+            "copied",
+            "lent",
+            "own_app"
+          ],
+          "title": "How",
+          "type": "string"
         },
         "name": {
           "maxLength": 80,

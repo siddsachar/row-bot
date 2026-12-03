@@ -106,9 +106,14 @@ it('lends a new sandbox only the sign-ins left switched on, and shows what each 
     items: [box({ sign_ins: ['OpenRouter'] })],
     packs: PACKS,
     sign_ins: [
-      { provider_id: 'openai', name: 'OpenAI API', lent: false },
-      { provider_id: 'openrouter', name: 'OpenRouter', lent: false },
-      { provider_id: 'codex', name: 'ChatGPT / Codex', lent: true },
+      { provider_id: 'openai', name: 'OpenAI API', how: 'copied' },
+      { provider_id: 'openrouter', name: 'OpenRouter', how: 'copied' },
+      { provider_id: 'codex', name: 'ChatGPT / Codex', how: 'lent' },
+      {
+        provider_id: 'claude_subscription',
+        name: 'Claude (your Claude plan)',
+        how: 'own_app',
+      },
     ],
     available: true,
   });
@@ -131,6 +136,9 @@ it('lends a new sandbox only the sign-ins left switched on, and shows what each 
     within(lend).getByText('OpenAI API').closest('label'),
   ).toHaveTextContent('Key copied in');
   expect(
+    within(lend).getByText('Claude (your Claude plan)').closest('label'),
+  ).toHaveTextContent('Your Claude app’s own sign-in, never copied');
+  expect(
     within(lend).getByRole('switch', { name: 'Lend OpenAI API' }),
   ).toBeChecked();
   await userEvent.click(
@@ -142,7 +150,7 @@ it('lends a new sandbox only the sign-ins left switched on, and shows what each 
   expect(controller.createRowBotSandbox).toHaveBeenCalledWith({
     name: '',
     pack: 'shop',
-    sign_ins: ['openrouter', 'codex'],
+    sign_ins: ['openrouter', 'codex', 'claude_subscription'],
   });
 });
 

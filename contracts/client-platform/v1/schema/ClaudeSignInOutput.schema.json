@@ -34,7 +34,8 @@
             "signed_out",
             "too_old",
             "ready",
-            "error"
+            "error",
+            "not_offered"
           ],
           "title": "State",
           "type": "string"

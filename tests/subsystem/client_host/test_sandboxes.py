@@ -25,18 +25,29 @@ from row_bot.access.middleware import AccessMiddleware
 from row_bot.access.routes import register_access_routes
 from row_bot.access.service import AccessService
 from row_bot.access.store import AccessStore
+from row_bot.providers import claude_subscription
 from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
+_CHECK_CLAUDE_CODE = claude_subscription.check_claude_code
+_NOT_SET_UP = claude_subscription.ClaudePlanStatus("not_installed")
+_READY = claude_subscription.ClaudePlanStatus("ready", version="2.1.300", plan="Claude Max", program="claude",
+                                              account="synthetic-sign-in")
+
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
+    """A data folder of its own, outside any sandbox, with no Claude plan set up (``claude`` never runs)."""
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.delenv(sandboxes.SANDBOX_ENV, raising=False)
     monkeypatch.delenv(sandboxes.SANDBOX_OF_ENV, raising=False)
-    return tmp_path
+    monkeypatch.delenv(claude_subscription.NOT_OFFERED_ENV, raising=False)
+    monkeypatch.setattr(claude_subscription, "check_claude_code", lambda: _NOT_SET_UP)
+    claude_subscription.forget_claude_plan_status()
+    yield tmp_path
+    claude_subscription.forget_claude_plan_status()
 
 
 class _Process:
@@ -428,7 +439,7 @@ def test_a_sandbox_asks_once_which_sign_ins_it_may_use_and_answers_with_them(fak
     assert card["options"][0]["recommended"], "the least the chat needs"
     assert card["options"][0]["description"] == "Copied into it and removed when it's deleted."
     assert card["options"][1]["description"] == "OpenAI API, OpenRouter: copied into it and removed when it's deleted."
-    assert not any("claude" in option["label"].casefold() for option in card["options"]), "never the Claude plan"
+    assert not any("claude" in option["label"].casefold() for option in card["options"]), "no Claude plan set up"
     [box] = sandboxes.list_sandboxes()
     assert box.sign_ins == ("openrouter",) and sandboxes.view(box)["sign_ins"] == ["OpenRouter"]
     assert _sandbox_key(lent, box.sandbox_id, "OPENROUTER_API_KEY") == "sk-or-v1-host", "in its own keychain entry"
@@ -475,34 +486,84 @@ def test_a_sandbox_can_be_lent_only_this_row_bots_own_sign_ins(lent):
     assert [item["provider_id"] for item in sandboxes.offered_sign_ins()] == ["openai", "openrouter"]
 
 
-def test_the_claude_plan_is_never_offered_copied_or_lent(fake_process, lent, monkeypatch):
-    """With the person's Claude plan signed in here and the chat on it, a sandbox gets nothing of it."""
-    from row_bot.providers import claude_subscription
+# The person's environment as the sandbox's starts from: where their own Claude app keeps its sign-in, and
+# Claude credentials a program might have set, which must never be passed on.
+_CLAUDE_BASE = {"HOME": "/home/person", "USERPROFILE": r"C:\Users\person", "CLAUDE_CONFIG_DIR": "/home/person/.claude",
+                "PATH": "/usr/bin", "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat-synthetic",
+                "ANTHROPIC_API_KEY": "sk-ant-api-synthetic", "ANTHROPIC_AUTH_TOKEN": "synthetic-auth"}
+
+
+def test_the_claude_plan_is_offered_while_ready_and_runs_the_persons_own_claude_app(fake_process, lent, monkeypatch,
+                                                                                    caplog):
+    """With the person's Claude plan ready here and the chat on it, a sandbox may use it: its own Claude app's
+    sign-in, which nothing reads or copies, and no Claude credential is ever passed to it."""
     from row_bot.tools import browser_tool
 
-    monkeypatch.setattr(claude_subscription, "claude_subscription_runtime_available", lambda: True)
+    monkeypatch.setattr(claude_subscription, "check_claude_code", lambda: _READY)
+    claude_subscription.forget_claude_plan_status()
     asked: list[dict] = []
     monkeypatch.setattr("langgraph.types.interrupt", lambda payload: asked.append(payload) or _answer(0))
     monkeypatch.setattr(browser_tool, "_chat_model", lambda: "model:claude_subscription:claude-opus-4-8")
     monkeypatch.setattr(browser_tool, "browser_navigate", lambda url: "Opened.")
     monkeypatch.setattr(sandboxes, "sign_in_url", lambda _box: "http://127.0.0.1:1/app-v2/#sign-in=t")
 
-    assert "claude_subscription" not in {item["provider_id"] for item in sandboxes.offered_sign_ins()}
-    with pytest.raises(sandboxes.SandboxError, match="only your sign-ins"):
-        sandboxes.create("Demo", "shop", sign_ins=["claude_subscription"])
+    assert {"provider_id": "claude_subscription", "name": "Claude (your Claude plan)",
+            "how": "own_app"} in sandboxes.offered_sign_ins()
     made = browser_tool.sandbox("create", name="Demo", pack="shop")
 
     [card] = asked[0]["questions"]
-    assert [option["label"] for option in card["options"]] == ["All my sign-ins", "None"], "no Only <Claude plan>"
-    assert card["options"][-1]["description"].endswith("The Claude plan stays on this computer.")
+    assert [option["label"] for option in card["options"]] == [
+        "Only Claude (your Claude plan)", "All my sign-ins", "None"]
+    assert card["options"][0]["description"] == "Through your Claude app's own sign-in, never copied."
+    assert card["options"][1]["description"].endswith(
+        "keys copied into it and removed when it's deleted; Claude through your Claude app's own sign-in.")
     [box] = sandboxes.list_sandboxes()
-    assert "claude_subscription" not in box.sign_ins
-    folder = sandboxes._folder(box.sandbox_id)
-    written = "".join(path.read_text(encoding="utf-8", errors="ignore") for path in folder.rglob("*") if path.is_file())
-    assert "claude_subscription" not in written and "claude-opus" not in written, "nor its model or settings"
-    assert "no model yet" in made
+    assert box.sign_ins == ("claude_subscription",)
+    assert sandboxes.view(box)["sign_ins"] == ["Claude (your plan)"], "its row says it uses the plan"
+    assert sandboxes.model(box.sandbox_id) == "model:claude_subscription:claude-opus-4-8"
+    assert "signed in (claude-opus-4-8)" in made, "it answers with the chat's model at once"
+
+    env = sandboxes.environment(box, 51234, "x" * 43, base=_CLAUDE_BASE)
+    for name in ("HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "PATH"):
+        assert env[name] == _CLAUDE_BASE[name], f"{name}: where its own Claude app keeps its sign-in"
+    assert claude_subscription.NOT_OFFERED_ENV not in env and claude_subscription.claude_plan_offered(env)
+    passed = json.dumps(env) + "".join(path.read_text(encoding="utf-8", errors="ignore")
+                                       for path in sandboxes._folder(box.sandbox_id).rglob("*") if path.is_file())
+    for secret in ("sk-ant-oat-synthetic", "sk-ant-api-synthetic", "synthetic-auth"):
+        assert secret not in passed, "no Claude credential is ever passed or copied"
+
+    sandboxes.delete(box.sandbox_id)
+    assert sandboxes.list_sandboxes() == [] and "could not be removed" not in caplog.text, "nothing to remove"
+
+
+def test_a_sandbox_made_without_the_claude_plan_never_runs_claude(fake_process, lent, monkeypatch):
+    """Left off, the sandbox's Claude is unavailable, says why, and never starts Claude Code."""
+    from row_bot.providers import claude_update
+
+    monkeypatch.setattr(claude_subscription, "check_claude_code", lambda: _READY)
+    claude_subscription.forget_claude_plan_status()
+    box = sandboxes.create("Demo", "shop", model="model:claude_subscription:claude-opus-4-8", sign_ins=["openai"])
+    assert sandboxes.model(box.sandbox_id) == "", "nor does it start on the Claude model"
+    sandboxes.start(box.sandbox_id)
     [process] = fake_process
-    assert "ROW_BOT_LENT_SIGN_INS" not in process.env
+    assert process.env[claude_subscription.NOT_OFFERED_ENV] == "1"
+    assert not any(secret in json.dumps(process.env) for secret in ("sk-ant", "sk-proj-host", "sk-or-v1-host"))
+
+    # Inside it, with the real check: Claude Code is never looked for or run.
+    monkeypatch.setenv(claude_subscription.NOT_OFFERED_ENV, "1")
+    monkeypatch.setenv(sandboxes.SANDBOX_ENV, "1")
+    monkeypatch.setattr(claude_subscription, "check_claude_code", _CHECK_CLAUDE_CODE)
+    monkeypatch.setattr(claude_subscription, "find_claude_code", lambda: pytest.fail("never runs claude"))
+    claude_subscription.forget_claude_plan_status()
+    assert not claude_subscription.claude_subscription_runtime_available()
+    with pytest.raises(claude_subscription.ClaudePlanUnavailable, match="isn't offered in this sandbox") as refused:
+        claude_subscription.require_claude_plan()
+    assert refused.value.state == "not_offered"
+    card = claude_subscription.claude_plan_provider_status()
+    assert card["claude_plan"]["state"] == "not_offered" and not card["runtime_enabled"]
+    assert card["last_error"] == claude_subscription.NOT_OFFERED_MESSAGE
+    assert claude_subscription.sign_out_claude_code() is False
+    assert claude_update.update_claude_code() == "no_plan"
 
 
 # ── SB4: ChatGPT and Grok are lent while a sandbox runs, never copied ────────
@@ -563,7 +624,7 @@ def test_a_chatgpt_sign_in_is_lent_never_copied_and_only_this_row_bot_renews(fak
     from row_bot.providers import codex, lent_sign_ins
 
     renewals, inside = chatgpt
-    assert {"provider_id": "codex", "name": "ChatGPT / Codex", "lent": True} in sandboxes.offered_sign_ins()
+    assert {"provider_id": "codex", "name": "ChatGPT / Codex", "how": "lent"} in sandboxes.offered_sign_ins()
     box = sandboxes.create("Demo", "shop", model="model:codex:gpt-5.5", sign_ins=["codex"])
     sandboxes.start(box.sandbox_id)
     [process] = fake_process
