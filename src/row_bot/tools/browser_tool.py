@@ -196,6 +196,14 @@ def _recording(thread_id: str) -> Any:
     return record.capture if record is not None and hasattr(record.capture, "pointer") else None
 
 
+def _opened(tab: Any, capture: Any, before: str) -> None:
+    """While recording: a click that opened another page logs it, as opening one does, so the click's ring ends
+    as the page changes rather than lingering over the new one (A4)."""
+    now = str(getattr(tab.page, "url", "") or "")
+    if now and now != before:
+        capture.act("open", note=_history_url(now))
+
+
 async def _point(tab: Any, locator: Any, capture: Any, *, click: bool = False, kind: str = "click",
                  note: str = "") -> bool:
     """While recording: move the pointer to the control at a viewer's pace, so the video shows where it goes,
@@ -547,6 +555,7 @@ def browser_click(ref: str, double: bool = False, right: bool = False) -> str:
 
     async def step(tab: Any) -> str:
         locator = await session.locate(tab, ref)
+        before = str(getattr(tab.page, "url", "") or "")
         try:
             pointed = capture is not None and await _point(tab, locator, capture, click=True, note=_what(info, ref))
             if double:
@@ -555,6 +564,7 @@ def browser_click(ref: str, double: bool = False, right: bool = False) -> str:
                 await locator.click(button="right" if right else "left", timeout=ACTION_TIMEOUT_MS)
             if pointed:
                 capture.act_done()
+                _opened(tab, capture, before)
         except Exception as exc:
             key = _KEYBOARD_PRESS.get(str((info or {}).get("role") or ""))
             if key and not double and not right and "imeout" in str(exc):
@@ -565,6 +575,7 @@ def browser_click(ref: str, double: bool = False, right: bool = False) -> str:
                     return _plain_error("click", _what(info, ref), exc)
                 if pointed:
                     capture.act_done()
+                    _opened(tab, capture, before)
                 return f"Clicked {_what(info, ref)} (pressed {key}: something was over it)."
             return _plain_error("click", _what(info, ref), exc)
         return f"Clicked {_what(info, ref)}."
