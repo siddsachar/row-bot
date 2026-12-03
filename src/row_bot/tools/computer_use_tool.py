@@ -304,7 +304,7 @@ def computer_record(action: str, minutes: int = 0, beat: str = "live", note: str
     problem = setup_problem()
     if problem:
         return problem
-    chosen = recordings.minutes(minutes, "screen")
+    chosen = recordings.minutes(minutes)
     from row_bot import ffmpeg_runtime
     from row_bot.tools.approval_gate import approval_check
 

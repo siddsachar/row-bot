@@ -166,7 +166,8 @@ class _ViewportInput(BaseModel):
 class _RecordInput(BaseModel):
     action: Literal["start", "stop", "beat"] = Field(
         description="start or stop recording this chat's page; beat marks this moment while it records")
-    max_minutes: int = Field(default=5, ge=1, le=15, description="For start: stops by itself after this many minutes")
+    pointer: bool = Field(default=False, description="For start: draw a pointer into the video that moves to each "
+                                                     "click (only when the person asks for one)")
     beat: Literal["live", "work", "cut"] = Field(
         default="live", description="For beat: live (watch as it is), work (a wait to speed up) or cut (leave out)")
     note: str = Field(default="", description="For beat: what happens next, in a few words (its title)")
@@ -955,20 +956,20 @@ def _keep_image(image: bytes, name: str = "") -> bool:
         return False
 
 
-def _record_approval(minutes: int) -> dict:
+def _record_approval(pointer: bool) -> dict:
     return {
         "tool": "browser_record",
         "label": "Record Row-Bot's browser",
         "question": "Record Row-Bot's browser in this chat?",
         "description": (
-            f"Row-Bot will record what its browser shows in this chat, for up to {minutes} minutes, and save "
-            "the video to this chat's files. Password and card fields are hidden. You can stop it at any time."
+            "Row-Bot will record what its browser shows in this chat until it's stopped, and save the video to "
+            "this chat's files. Password and card fields are hidden. You can stop it at any time."
         ),
-        "args": {"max_minutes": minutes},
+        "args": {"pointer": pointer},
     }
 
 
-def browser_record(action: str, max_minutes: int = 5, beat: str = "live", note: str = "", line: str = "") -> str:
+def browser_record(action: str, pointer: bool = False, beat: str = "live", note: str = "", line: str = "") -> str:
     """Start or stop recording this chat's page in Row-Bot's browser to a video, or mark a beat while it records."""
 
     from row_bot import recordings
@@ -1000,11 +1001,10 @@ def browser_record(action: str, max_minutes: int = 5, beat: str = "live", note: 
     current = session.current_url(thread_id)
     if not current or current in {"about:blank"}:
         return "Open a page with browser_navigate first; the recording follows this chat's page."
-    minutes = recordings.minutes(max_minutes, "browser")
     from row_bot.tools.approval_gate import approval_check
 
     refusal, _line = approval_check(
-        _record_approval(minutes),
+        _record_approval(bool(pointer)),
         risks=("records Row-Bot's browser window to a video saved in the chat",),
         blocked_message="BLOCKED: Recording needs approval, and this chat is on Block.",
         cancelled_message="The person didn't allow recording; nothing was recorded.",
@@ -1016,9 +1016,9 @@ def browser_record(action: str, max_minutes: int = 5, beat: str = "live", note: 
         try:
             return session.start_recording(
                 path,
-                max_seconds=record.max_seconds,
                 size_limit=recordings.SIZE_LIMIT,
                 on_end=lambda reason, video: recordings.finished(record, reason, video),
+                show_pointer=bool(pointer),
                 thread_id=thread_id,
             )
         except LookupError:
@@ -1027,7 +1027,7 @@ def browser_record(action: str, max_minutes: int = 5, beat: str = "live", note: 
             ) from None
 
     try:
-        record = recordings.start(thread_id, "browser", max_minutes=minutes, begin=begin)
+        record = recordings.start(thread_id, "browser", max_minutes=None, begin=begin)
     except recordings.RecordingError as exc:
         return str(exc)
     except Exception:
@@ -1039,7 +1039,8 @@ def browser_record(action: str, max_minutes: int = 5, beat: str = "live", note: 
     return (
         recordings.summary(record)
         + shape
-        + " Do the steps to record (clicks, typing and scrolling go at a viewer's pace, with a drawn pointer); mark "
+        + " Do the steps to record (clicks, typing and scrolling go at a viewer's pace"
+        + (", with a drawn pointer" if pointer else "") + "); mark "
         "a beat before each step, with its note and its line (beat=work before a wait, live when it's worth watching, "
         "cut for a stretch to leave out); then call browser_record with action stop. The video is saved to this "
         "chat's files, and the video tool makes the whole video from the beats (recording=…)."
@@ -1179,8 +1180,9 @@ _TOOLS: tuple[tuple[Any, str, str, type[BaseModel] | None], ...] = (
     (browser_viewport, "browser_viewport",
      "Show the page at a phone, tablet or desktop size to check a responsive layout.", _ViewportInput),
     (browser_record, "browser_record",
-     "Record this chat's page in Row-Bot's browser to a video (asks first): start, do the steps (paced, with a "
-     "drawn pointer), mark beats (live, work, cut), then stop. To record the whole screen use computer_record.",
+     "Record this chat's page in Row-Bot's browser to a video (asks first): start, do the steps (paced), mark "
+     "beats (live, work, cut), then stop. It records until stopped, however long. To record the whole screen use "
+     "computer_record.",
      _RecordInput),
     (sandbox, "sandbox",
      "A sandbox: a second Row-Bot on made-up data (a shop with its app, a charity's documents, paperwork, sample "

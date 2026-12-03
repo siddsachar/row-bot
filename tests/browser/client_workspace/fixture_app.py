@@ -1458,12 +1458,12 @@ def _s3_stream(text: str, config: dict):
                      "I can record Row-Bot's own browser without it.")
         else:  # Recording Row-Bot's browser.
             def start():
-                record = recordings.start(thread, "browser", max_minutes=5,
+                record = recordings.start(thread, "browser", max_minutes=None,
                                           begin=lambda record, path: _S3Capture(record, path))
                 return ("Approval: asked; approved by you\n" + recordings.summary(record)
                         + " Do the steps to record, then call browser_record with action stop.", [])
 
-            steps = [("browser_record", {"action": "start", "max_minutes": 5}, start)]
+            steps = [("browser_record", {"action": "start"}, start)]
             final = "Recording Row-Bot's browser now. I'll stop it once the sign-up flow is done."
         yield from _s3_steps(thread, identity, steps)
         yield from _natural_final(call, thread, final, "s3")
@@ -1731,7 +1731,7 @@ def _finals_steps(thread: str):
         return "Generated a 3-second video."
 
     def record():
-        started = recordings.start(thread, "browser", max_minutes=5, begin=lambda rec, path: _S3Capture(rec, path))
+        started = recordings.start(thread, "browser", max_minutes=None, begin=lambda rec, path: _S3Capture(rec, path))
         recordings.stop(started.recording_id, by="agent")
         recordings.wait(started, 10)
         return recordings.summary(recordings.get(started.recording_id)), []
@@ -3326,7 +3326,7 @@ def _w8_first(thread: str):
         return content, media
 
     def start():
-        record = recordings.start(thread, "browser", max_minutes=5, begin=_w8_capture)
+        record = recordings.start(thread, "browser", max_minutes=None, begin=_w8_capture)
         record.started_at -= 4.5  # Its steps take the scripted clock's 4.5 s, as the recorded clip does.
         made["recording"] = record
         return ("Approval: asked; approved by you\n" + recordings.summary(record)
@@ -3365,7 +3365,7 @@ def _w8_first(thread: str):
              (1.5, "work", "Filling in the form", "", (0.38, 0.47, 0.24, 0.05)),
              (3.0, "live", "Pick a plan", "Then pick the plan that fits.", (0.38, 0.73, 0.24, 0.06))]
     steps = [("generate_video", {"prompt": prompt}, generate),
-             ("browser_record", {"action": "start", "max_minutes": 5}, start),
+             ("browser_record", {"action": "start"}, start),
              *[("browser_record", {"action": "beat", "beat": kind, "note": note, "line": line},
                 beat(at, kind, note, line, click)) for at, kind, note, line, click in beats],
              ("browser_record", {"action": "stop"}, stop),

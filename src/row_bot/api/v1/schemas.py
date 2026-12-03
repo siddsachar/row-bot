@@ -6479,12 +6479,15 @@ class RecordingView(WireModel):
     ended_at: str | None = Field(max_length=80)
     # How long it has recorded (so far, or in all).
     seconds: float = Field(ge=0)
-    # It stops by itself after this long.
-    max_seconds: int = Field(ge=1)
-    stopped_by: Literal["", "you", "agent", "limit", "size", "conversation", "quit", "closed", "error"]
+    # It stops by itself after this long (0: it records until it's stopped, a browser recording).
+    max_seconds: int = Field(ge=0)
+    stopped_by: Literal["", "you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error"]
     # The saved video, shown with a preview (None until it is saved).
     media_ref: str | None = Field(max_length=512)
+    # A long browser recording's later parts, in order, after its first (``media_ref``).
+    later_parts: list[str] = Field(max_length=1000)
     mime_type: Literal["video/mp4"] | None
+    # Every part together.
     size_bytes: int | None = Field(ge=0)
     # Why there is no video: not saved, too large for the chat, or nothing was recorded.
     problem: Literal["", "not_saved", "too_large", "nothing_recorded"]
