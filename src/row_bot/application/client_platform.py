@@ -13,7 +13,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from dataclasses import asdict
 from typing import Any, TYPE_CHECKING
 
@@ -37,6 +37,12 @@ class ClientPlatformError(ValueError):
 
 
 _COMMAND_LOCK = threading.RLock()
+# A chat's approval nobody answered for this long is withdrawn (G2): its turn is long over, and an answer
+# days later would act on what the chat has since moved past.
+STALE_APPROVAL = timedelta(days=1)
+_STALE_RESULT = "Cancelled: withdrawn after a day without an answer, so it didn't run."
+_STALE_LINE = ("Nobody answered for a day, so Row-Bot withdrew that request and didn't do it. "
+               "Ask again if you still want it.")
 _LOG = logging.getLogger(__name__)
 # Best-effort work run off the caller's thread (an outside change's page
 # refresh, a smart name). It reads module state such as threads.checkpointer
@@ -1591,6 +1597,47 @@ class ClientPlatformService:
                     "quiesced": True, "cleanup_complete": True, "can_stop": False,
                     "revision": str(int(str(waiting.get("revision") or "0")) + 1)})
             return {"conversation_id": conversation_id, "status": "cancel_requested"}
+
+    def withdraw_stale_approvals(self, now: datetime | None = None) -> list[str]:
+        """Withdraw every chat's approval that has waited longer than ``STALE_APPROVAL`` (G2).
+
+        Its paused calls get their results and the chat a line saying why nothing ran; the card goes
+        from every client and channel. A chat whose turn runs again is left to that turn.
+        """
+        from langchain_core.messages import AIMessage
+        from row_bot import threads
+        from row_bot.tasks import _get_conn, _resolve_approval_on_channels
+        cutoff = ((now or datetime.now()) - STALE_APPROVAL).isoformat()
+        with closing(_get_conn()) as conn:
+            rows = conn.execute("SELECT id, source_thread_id FROM approval_requests WHERE resume_kind='conversation' "
+                                "AND status='pending' AND requested_at < ?", (cutoff,)).fetchall()
+        stale: dict[str, set[str]] = {}
+        for approval_id, conversation_id in rows:
+            stale.setdefault(str(conversation_id), set()).add(str(approval_id))
+        withdrawn: list[str] = []
+        for conversation_id, ids in stale.items():
+            with _COMMAND_LOCK:
+                if self.registry.active(conversation_id):
+                    continue
+                waiting = (self.projection.snapshot(conversation_id).get("generation")
+                           or self._paused_approval_generation(conversation_id))
+                gone = _withdraw_turn_approvals(conversation_id, only=ids)
+                if not gone:
+                    continue
+                line = AIMessage(id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"row-bot:stale-approval:{sorted(gone)[0]}")),
+                                 content=_STALE_LINE)
+                threads.answer_open_tool_calls(conversation_id, _STALE_RESULT, then=[line])
+                self._refresh_checkpoint(conversation_id)
+                if waiting and waiting.get("approval_id") in gone:
+                    self.projection.publish(conversation_id, "generation.state", {
+                        **waiting, "status": "stopped", "approval_id": None, "cancel_requested": True,
+                        "quiesced": True, "cleanup_complete": True, "can_stop": False,
+                        "revision": str(int(str(waiting.get("revision") or "0")) + 1)})
+            for approval_id in gone:
+                _resolve_approval_on_channels(approval_id, "cancelled", source_channel="system")
+            _LOG.info("Withdrew %d approval(s) in %s after a day without an answer", len(gone), conversation_id)
+            withdrawn += gone
+        return withdrawn
 
     def _start(self, conversation_id: str, payload: dict, *, resume: bool, command_id: str = "",
                approval_context: dict | None = None, queue_record: dict | None = None,

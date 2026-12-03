@@ -1908,6 +1908,9 @@ def _revision(value: Mapping[str, Any]) -> str:
     value.get("system", {}).pop("memory", None)
     # Voice's language notices follow saved settings, or languages heard lately (in memory): never stale-making.
     value.get("voice", {}).get("language", {}).pop("notices", None)
+    # Learning's data appears by itself: on a new profile start-up (or Learning's first record) makes its store
+    # after Settings may have been read, and the first Learning change then failed as stale (L-6).
+    value.get("learning", {}).pop("has_data", None)
     return hashlib.sha256(
         json.dumps(
             value, sort_keys=True, ensure_ascii=True, separators=(",", ":")

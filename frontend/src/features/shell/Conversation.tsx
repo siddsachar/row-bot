@@ -80,7 +80,7 @@ import WaitingMessages, {
   type WaitingAction,
   type WaitingMessage,
 } from './WaitingMessages';
-import { WaitsStrip } from './Waits';
+import { useWaits, WaitingChip, WaitsStrip } from './Waits';
 import ContextUsage from './ContextUsage';
 import ContextLine from './ContextLine';
 import DelegatedActivity, {
@@ -625,6 +625,8 @@ export default function Conversation({
   const chatContentRef = useRef<HTMLDivElement>(null);
   const chatWorkspaceRef = useRef<HTMLDivElement>(null);
   const [narrowChat, setNarrowChat] = useState(false);
+  // What chats wait for: read once for the header's chip and the strip (V18).
+  const waits = useWaits();
   const [roomyChat, setRoomyChat] = useState(false);
   const contextHost = useContextHost();
   const compactPlacement = contextPlacement === 'compact';
@@ -3722,6 +3724,19 @@ export default function Conversation({
             leading={headerLeading}
             incognito={incognito}
             workingOn={workingOn}
+            waiting={
+              id ? (
+                <WaitingChip
+                  conversationId={id}
+                  waits={waits.waits}
+                  onOpen={
+                    (hosted || compactContext) && !contextShown && contextReady
+                      ? toggleContext
+                      : undefined
+                  }
+                />
+              ) : undefined
+            }
             // Incognito is in + › Chat settings on a phone (B2).
             menuActions={headerMenu}
             trailingMenuActions={(() => {
@@ -4312,7 +4327,9 @@ export default function Conversation({
               onAction={waitingAction}
             />
             {/* Conversation details list the waits while they show. */}
-            {!detailsShown && <WaitsStrip conversationId={id ?? ''} />}
+            {!detailsShown && (
+              <WaitsStrip conversationId={id ?? ''} waits={waits} />
+            )}
             <div
               className="composer-field"
               ref={composerFieldRef}

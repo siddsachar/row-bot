@@ -120,6 +120,34 @@ test('a watch card shows its last check and what it used, with Check now, Pause 
   await everywhere(page, info, 'watch-trouble', card(page));
 });
 
+test('the header says what the chat waits for, and opens its details (V18)', async ({
+  page,
+}, info) => {
+  const conversation = await newConversation(page);
+  await seed(page, conversation, 'watching');
+  const header = page.locator('header.conversation-heading');
+  const chip = header.locator('.conversation-waiting-chip');
+  await expect(chip).toHaveText('Watching PR 590 is ready to merge');
+  await expect(chip).toHaveAttribute(
+    'title',
+    'PR 590 is ready to merge: every 30 min',
+  );
+  await everywhere(page, info, 'watch-header', header);
+
+  await chip.click();
+  const details = page.getByRole('complementary', {
+    name: 'Conversation details',
+  });
+  await expect(details.locator('.watch-card')).toContainText(
+    'Watching PR 590 is ready to merge',
+  );
+  // Details stay open for the next chat: closed again for the next test.
+  await page
+    .getByRole('button', { name: 'Conversation details', exact: true })
+    .click();
+  await expect(details).toHaveCount(0);
+});
+
 test('/watch with a page sets a watch at once, with no model call, and the palette says how', async ({
   page,
 }, info) => {

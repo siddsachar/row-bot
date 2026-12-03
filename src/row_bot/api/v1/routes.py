@@ -6137,7 +6137,7 @@ def create_router(
 
     @router.get("/video-projects/{project_id}")
     async def video_project(request: Request, project_id: str, version: int | None = None) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")  # Its card and panel are on screen: never behind background reads.
         from row_bot.application.video_project_views import read_video_project
 
         result = await _project_call(read_video_project, _project_id(project_id), version)

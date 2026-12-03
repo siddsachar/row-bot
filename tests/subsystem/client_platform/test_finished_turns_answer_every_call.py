@@ -200,6 +200,52 @@ def test_stop_while_an_approval_waits_records_that_the_call_never_ran(platform, 
     assert [item["status"] for item in _trace_items(platform)] == ["cancelled"]
 
 
+def test_an_approval_nobody_answers_for_a_day_is_withdrawn_with_a_line_in_the_chat(platform, ask_mode):
+    """G2: a sandbox's approval waited 12 days. After a day it is withdrawn, its call never runs, and answering it
+    later does nothing."""
+    from datetime import datetime, timedelta
+
+    from row_bot import threads
+    from row_bot.application.client_platform import ClientPlatformError
+    from row_bot.tools.approval_gate import gate_action
+
+    sent: list[str] = []
+
+    @tool
+    def send_email(to: str) -> str:
+        """Send an email."""
+        refusal = gate_action({"tool": "send_email", "label": "Send email",
+                               "description": f"Send to {to}", "args": {"to": to}})
+        if refusal:
+            return refusal
+        sent.append(to)
+        return "Sent"
+
+    model = ProviderShapedModel(responses=[_call("send_email", "call-send", to="someone@example.invalid")])
+    turns = RealGraphTurns(model, [send_email])
+    first = _submit(platform, turns, "send-later", "Send the email")
+    assert first.status == "waiting_approval"
+
+    assert platform.withdraw_stale_approvals(now=datetime.now() + timedelta(hours=23)) == []
+    assert platform.get_approval(first.approval_id)["status"] == "pending"
+
+    later = datetime.now() + timedelta(days=1, minutes=1)
+    assert platform.withdraw_stale_approvals(now=later) == [first.approval_id]
+    assert platform.withdraw_stale_approvals(now=later) == []  # once: no second line
+
+    assert platform.get_approval(first.approval_id)["status"] == "cancelled"
+    messages = threads.get_latest_checkpoint_messages("conversation-a")
+    assert _unanswered(messages) == []
+    result = next(message for message in messages if getattr(message, "type", "") == "tool")
+    assert str(result.content).startswith("Cancelled: withdrawn after a day without an answer")
+    assert messages[-1].content.startswith("Nobody answered for a day, so Row-Bot withdrew that request")
+    assert [item["status"] for item in _trace_items(platform)] == ["cancelled"]
+
+    with pytest.raises(ClientPlatformError):
+        platform.execute(owner_id="fixture-owner", idempotency_key="approve-late", target=first.approval_id,
+                         command=command("approval.resolve", "approve-late", {"decision": "approve"}))
+    assert sent == []
+
 
 _WRITE, _PUSH = "Write notes.md", "git push origin main"
 

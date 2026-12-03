@@ -90,6 +90,8 @@ _RUNNER_REASONS = frozenset({
     "workflow", "indexing", "dream", "you", "app_closed", "worker_stopped", "out_of_gpu_memory", "out_of_disk",
     "cannot_resume", "data_unreadable", "engine_error", "learning_off", "learning_paused", "extraction",
     "planned", "planning", "up_to_date", "gpu_busy", "memory_busy", "comparing", "narrow_data", "couldnt_start",
+    # The examples are being counted (L-4): the count is never made on a screen's read.
+    "counting",
     # C1: training on Hugging Face.
     "hf_signed_out", "hf_no_model", "hf_unknown", "hf_first_run", "hf_over_cap", "hf_no_credit", "hf_network",
     "hf_busy", "hf_not_confirmed",
@@ -938,7 +940,10 @@ def _runtimes() -> list[dict[str, Any]]:
 
 
 def _examples(settings: learning.LearningSettings, engine_installed: bool) -> dict[str, Any] | None:
-    """How many examples of the person's work there are and how many training needs (no store is made)."""
+    """How many examples of the person's work there are and how many training needs (no store is made).
+
+    The count as last made: counting compiles every example, so it never happens on this read (L-4). None
+    until a count is made; the runner's status says it is under way."""
 
     if not settings.enabled or not engine_installed or not learning.store_exists():
         return None
@@ -948,7 +953,7 @@ def _examples(settings: learning.LearningSettings, engine_installed: bool) -> di
     if planner is None:
         return None
     try:
-        summary = planner.summary(compute=True)
+        summary = planner.summary(compute=False)
     except Exception:
         logger.debug("Learning could not count its examples", exc_info=True)
         return None

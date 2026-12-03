@@ -481,6 +481,9 @@ export function SavedSetting({
   } | null>(null);
   const abort = useRef<AbortController | null>(null);
   const running = useRef(false);
+  // "Settings changed after you opened them": the next save (Retry) reads them again first and makes the
+  // change on what is saved now (L-6). Sent with the old revision it could only fail again.
+  const stale = useRef(false);
   const dirty = !sameValue(draft, value);
   // Actions dressed as fields (verify a path, grant a folder) and secrets
   // have nothing to go back to.
@@ -552,6 +555,13 @@ export function SavedSetting({
     const before = value;
     let submitted = false;
     try {
+      if (stale.current && mutation.refreshSnapshot) {
+        const current = await mutation.refreshSnapshot();
+        if (abort.current.signal.aborted) return;
+        mutation.onSnapshot(current);
+        request.settings_revision = current.revision;
+        stale.current = false;
+      }
       const result = await mutation.review(request, abort.current.signal);
       if (
         result.operation !== 'settings.update' ||
@@ -605,7 +615,9 @@ export function SavedSetting({
       }
     } catch (cause) {
       if (!abort.current.signal.aborted) {
-        setError(clientError(cause).message);
+        const failure = clientError(cause);
+        stale.current = failure.code === 'settings_changed';
+        setError(failure.message);
         if (submitted) setNotice("Row-Bot couldn't confirm that. Check again.");
       }
     } finally {

@@ -24,7 +24,8 @@ export const TITLE_LIMIT = 120;
  * On phones it is one row (D8): `leading` (‹ back), the title with the model
  * under it (a tap switches the model), New chat and a ⋯ menu with Find,
  * Conversation details, Export and Rename, then `menuActions`. The work the
- * chat is on (`workingOn`) sits under that row. A delegated agent's
+ * chat is on (`workingOn`) and what it waits for (`waiting`, V18) sit under
+ * that row; on a desktop `waiting` follows the model. A delegated agent's
  * conversation links back to its parent before the title (above it on
  * phones, B242).
  */
@@ -48,6 +49,7 @@ export default function ConversationHeader({
   trailingMenuActions = [],
   breadcrumb,
   workingOn,
+  waiting,
   children,
 }: {
   title: string;
@@ -90,6 +92,8 @@ export default function ConversationHeader({
    * on (D7), under the header's row.
    */
   workingOn?: ReactNode;
+  /** What the chat waits for (V18). */
+  waiting?: ReactNode;
   /** Rare, urgent actions such as checking a pending receipt. */
   children?: ReactNode;
 }) {
@@ -277,6 +281,7 @@ export default function ConversationHeader({
             <span>{model}</span>
           </span>
         )}
+        {!phone && !editing && waiting}
       </div>
       <div
         className="conversation-actions"
@@ -324,8 +329,11 @@ export default function ConversationHeader({
           </IconButton>
         )}
       </div>
-      {phone && workingOn && (
-        <div className="conversation-working-on">{workingOn}</div>
+      {phone && (workingOn || waiting) && (
+        <div className="conversation-working-on">
+          {workingOn}
+          {waiting}
+        </div>
       )}
     </header>
   );

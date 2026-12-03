@@ -7,7 +7,7 @@ import type { WaitView } from '../../api/types';
 import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
 import { createTaskEditSessions } from '../tasks/task-edit-sessions';
-import { WaitsStrip } from './Waits';
+import { useWaits, WaitingChip, WaitsStrip } from './Waits';
 
 const CI: WaitView = {
   wait_id: 'a1b2c3d4e5f6',
@@ -62,9 +62,25 @@ function Where() {
   return <output aria-label="location">{location.search}</output>;
 }
 
+/** The strip and the header's chip, sharing one read of the waits as the chat does. */
+function Waiting({ onOpen }: { onOpen?: () => void }) {
+  const waits = useWaits();
+  return (
+    <>
+      <WaitsStrip conversationId="conversation-a" waits={waits} />
+      <WaitingChip
+        conversationId="conversation-a"
+        waits={waits.waits}
+        onOpen={onOpen}
+      />
+    </>
+  );
+}
+
 function setup(
   items: WaitView[],
   control: unknown = { schema_version: 1, items },
+  onOpen?: () => void,
 ) {
   const snapshot = {
     conversations: [],
@@ -93,7 +109,7 @@ function setup(
       <RuntimeContext.Provider
         value={{ controller, platform: {} as ClientPlatform, taskEditSessions }}
       >
-        <WaitsStrip conversationId="conversation-a" />
+        <Waiting onOpen={onOpen} />
         <Where />
       </RuntimeContext.Provider>
     </MemoryRouter>,
@@ -140,6 +156,26 @@ it('shows nothing when this conversation waits for nothing', async () => {
   const { controller } = setup([{ ...CI, conversation_id: 'conversation-b' }]);
   await waitFor(() => expect(controller.waits).toHaveBeenCalled());
   expect(screen.queryByRole('region', { name: 'Waiting' })).toBeNull();
+  expect(screen.queryByText(/^Waiting for/)).toBeNull();
+});
+
+it('says in the header what the chat waits for, and opens its details (V18)', async () => {
+  const onOpen = vi.fn();
+  setup(
+    [CI, WATCH, { ...CI, wait_id: 'f6e5d4c3b2a1', conversation_id: 'b' }],
+    undefined,
+    onOpen,
+  );
+
+  const chip = await screen.findByRole('button', {
+    name: 'Waiting for CI on PR 590 is green +1. Show in Conversation details',
+  });
+  expect(chip).toHaveAttribute(
+    'title',
+    'CI on PR 590 is green: checks every 2 min\nPR 590 is ready: every 30 min',
+  );
+  await userEvent.click(chip);
+  expect(onOpen).toHaveBeenCalledOnce();
 });
 
 it('shows a watch as a card with its last check and what it used, and its controls (B4)', async () => {
