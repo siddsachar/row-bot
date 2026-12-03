@@ -59,11 +59,15 @@ The **Training** section says where it stands:
 
 - "Needs more examples · 46 of 100 so far": keep using Row-Bot. **Teach** on a reply that went wrong helps too.
 - "Needs more varied examples · 93 of 97 start the same way": most of your examples are one kind of work, such as reading files. A personal model trained on them learns to do everything that way, so training waits until your examples cover more kinds of work. Keep using Row-Bot for different things.
+- "Getting 412 examples ready to train…" once there are enough, with **Train now**. Row-Bot plans the run within a minute or so; **Train now** plans it at once and starts it.
 - "Training v1 runs tonight in quiet hours (1:00 AM–5:00 AM) · uses 412 examples", with **Train now**.
 - "Training v1 · step 340 of 1,000 · about 40 min left · pauses when you use Row-Bot", with **Stop**. The same row shows in Home › Monitor.
 - "Pausing after this step…" until it really has paused. If a chat needs the graphics card, training stops at once and continues from its last saved step.
-- "Training v1 starts when the graphics card is free." while another app uses the card's memory, such as a local model that's still loaded, or "…when this computer has the memory free." while other apps use the computer's memory.
+- "Training v1 paused at step 340 of 1,000 while you use Row-Bot." A run you started with **Train now** continues a few minutes after you stop using Row-Bot.
+- "Training v1 starts when the graphics card is free." while another app uses the card's memory, or "…when this computer has the memory free." while other apps use the computer's memory. A paused run says "Training v1 paused at step 340 of 1,000. It continues when the graphics card is free."
 - "v1 has learned from everything so far.": the next version trains once there are enough new examples.
+
+When you choose **Train now** or **Continue**, and a local chat model Row-Bot itself loaded (in Ollama or Row-Bot's own server) is what keeps training off the graphics card, Row-Bot unloads that model and starts. It never unloads a model another app loaded, and never while a chat is being answered. The model loads again on your next chat on it. A run you started with **Train now** does the same when it continues after your chat. Training in quiet hours unloads Row-Bot's own model only after half an hour with nobody using Row-Bot.
 
 **Stop** pauses a run. "You stopped training v1. It can continue from step 600." offers **Continue** and **Discard**. Discard asks first, then deletes what that run trained so far; your learning data and earlier versions are kept. If Row-Bot closes during training, it says "Training stopped when Row-Bot closed." and offers the same choice.
 
@@ -85,6 +89,8 @@ Each training run makes a new **version**: v1, v2 and so on. Before a version ca
 3. "v1 is ready to compare": Row-Bot compares it with your main model before asking you to use it. Until then your main model answers everything.
 
 If a step fails, the card says why and what is kept, with **Try again**, **Try Ollama** or **Change where it runs**.
+
+If a version couldn't start, the **Training** section says "The next version waits for you: v1 couldn't start." Row-Bot doesn't train another version by itself then: one trained on the same examples, the same way, would likely stop at the same check, night after night. Get v1 going with the card's choices, or choose **Train a new version** to train one now.
 
 ### Where It Runs
 
@@ -183,6 +189,8 @@ Nothing is used until you choose it.
 
 Deleting a chat deletes what Learning recorded from it, but a version already trained on it keeps what it learned. Overview's Needs you says "A deleted chat was used to train v1." with **Retrain without it** and **Not now**.
 
+**Retrain without it** plans the next version at once, without waiting for new examples. If your examples can't train yet, it says why in the Training section's words, such as "Needs more varied examples: 230 of 448 start the same way. Row-Bot retrains without that chat once your examples cover more kinds of work." The line then leaves Needs you, since there is nothing more to choose: the Training section shows what it waits for, and Row-Bot retrains as soon as it can.
+
 ## What Is Saved
 
 The training engine, the starting models and your versions are on this computer, in Row-Bot's data folder. Settings › Learning shows their sizes, with **Remove** for the engine and **Delete** for a starting model. Versions in use stay in use while Learning is paused or off, and after you delete learning data.
@@ -190,6 +198,6 @@ The training engine, the starting models and your versions are on this computer,
 ## Troubleshooting
 
 - **The view says the card can't train**: see [What It Needs](#what-it-needs). Training on Hugging Face may still be offered.
-- **Training never starts**: it needs enough examples of more than one kind of work, quiet hours with Row-Bot running, and a free graphics card. Close apps that use the card, or a local model that's still loaded, before quiet hours.
-- **A version couldn't start**: choose **Try again**, **Try Ollama** or **Change where it runs**. Your main model stays in use.
+- **Training never starts**: it needs enough examples of more than one kind of work, quiet hours with Row-Bot running, and a free graphics card. Close apps that use the card, or a local model another app still has loaded, before quiet hours. **Train now** unloads a local chat model Row-Bot itself loaded.
+- **A version couldn't start**: choose **Try again**, **Try Ollama** or **Change where it runs**. Your main model stays in use. The next version waits until you choose **Train a new version**.
 - **Training on answers from OpenAI, Anthropic or Google models** may be limited by their terms. Check your provider's terms.
