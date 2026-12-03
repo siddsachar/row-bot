@@ -211,6 +211,38 @@ test('the review adapts to a way of working, an edited change and one that wasn�
   await shoot(page, info, 'review-not-better');
 });
 
+test('a test too small to tell says so, with every correction counted and what it couldn’t check (L-a)', async ({
+  page,
+}, info) => {
+  await turnOn(page);
+  await l3b(page, 'too_small');
+  await open(page, 'changes');
+  await page.getByRole('radio', { name: 'Not used' }).click();
+  await page
+    .getByRole('list', { name: 'Changes not used' })
+    .getByRole('button', { name: 'Review Use the status card format' })
+    .click();
+  const sheet = page.getByRole('dialog', {
+    name: 'Use the status card format',
+  });
+  await expect(
+    sheet.getByText(
+      'In 8 chats, you corrected Row-Bot 8 times (4 kept back to test the change).',
+    ),
+  ).toBeVisible();
+  await expect(
+    sheet.getByText(
+      /^Too small a test to tell: only 5 tasks like it that it hadn’t seen\. Not used\./,
+    ),
+  ).toBeVisible();
+  await expect(
+    sheet.getByText(
+      /2 tasks from the same chats weren’t run: Learning can’t check long written answers yet\.$/,
+    ),
+  ).toBeVisible();
+  await shoot(page, info, 'review-too-small');
+});
+
 test('Lessons: in use with how often it was used, a saved one to test; a reply says it used a lesson', async ({
   page,
 }, info) => {

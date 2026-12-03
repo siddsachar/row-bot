@@ -7856,6 +7856,21 @@ def _l3b_testing() -> None:
                                 "done": 9, "total": 24}), encoding="utf-8")
 
 
+def _l3b_too_small() -> None:
+    """L-a: a way of working drafted from corrections of a format, half of them kept back to test it, whose test
+    had too few chats of its own to tell, and two problems from those chats no check could decide."""
+
+    test = _l3b_test("Other it hadn’t seen", 5, 2, 2, verdict="no_difference", difference=0.0)
+    test["too_small"] = True
+    test["note"] = ("Testing used 1.6M tokens · Small test, so expect some variation. 2 tasks from the same chats "
+                    "weren’t run: Learning can’t check long written answers yet.")
+    _l3b_change("behaviour", "Use the status card format", "other",
+                "Write a status card as a STATUS line with the day, finished items with a plus sign, then the asks.",
+                state="not_better", status="rejected", slot="guidance", test=test,
+                why={"chats": 8, "corrections": 8, "held_back": 4, "stops": 0, "retries": 0, "denials": 0,
+                     "failures": 0, "imported": 0})
+
+
 def _l3b_saved_lesson() -> None:
     from row_bot import knowledge_graph
 
@@ -7889,8 +7904,9 @@ def _l3b_restore() -> None:
 @app.post("/__l3b_fixture/learning/{action}")
 def l3b_learning(action: str, x_fixture_token: str = Header(default="")) -> dict:
     """Learning (preview) for the L3b spec: changes in each state (tested, ready, edited, in use by itself, not
-    used, waiting), last night's tests, a test running now, a lesson Row-Bot saved for itself, and a chat whose
-    reply used a lesson. Nothing reaches a model, a GPU or a download: tests are written as their results."""
+    used, waiting), last night's tests, a test running now, a lesson Row-Bot saved for itself, a chat whose
+    reply used a lesson, and a change whose test was too small to tell (L-a). Nothing reaches a model, a GPU or a
+    download: tests are written as their results."""
     predecessor._authorize(x_fixture_token)
     if action == "changes":
         _l3b_changes()
@@ -7898,6 +7914,8 @@ def l3b_learning(action: str, x_fixture_token: str = Header(default="")) -> dict
         _l3b_testing()
     elif action == "saved_lesson":
         _l3b_saved_lesson()
+    elif action == "too_small":
+        _l3b_too_small()
     elif action == "restore":
         _l3b_restore()
     else:
