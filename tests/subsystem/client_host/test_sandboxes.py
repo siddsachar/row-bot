@@ -243,8 +243,11 @@ def test_row_bot_makes_and_starts_a_sandbox_without_an_approval_and_opens_it_onl
     assert asked == [] and opened == []
     box = sandboxes.list_sandboxes()[0].sandbox_id
     assert made.startswith(f'Sandbox {box}: "Demo"') and "running at http://127.0.0.1:" in made
+    from row_bot.data_paths import display_path
+
     files = home / "data" / "sandboxes" / box / "workspace"
-    assert made.splitlines()[-1] == f"Its files: {files}" and files.is_dir(), "in this data folder, not a fixed one"
+    shown = f"Its files: {display_path(files)}"  # The home folder shown as ~ where it is under it.
+    assert made.splitlines()[-1] == shown and files.is_dir(), "in this data folder, not a fixed one"
     assert made.count("no model yet") == 1 and "no model yet: its chats can't answer until" in made
     sandboxes.stop(box)
     started = browser_tool.sandbox("start", sandbox=box, open=True)
