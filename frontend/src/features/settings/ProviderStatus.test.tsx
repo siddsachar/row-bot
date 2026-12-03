@@ -493,7 +493,7 @@ it('offers no model server on this computer when Row-Bot is hosted (U3)', async 
   ).toBeVisible();
 });
 
-it('says in plain words when a subscription can borrow another app’s sign-in', async () => {
+it('never offers Codex’s own sign-in on this computer, which chats can’t use (V3)', async () => {
   render(
     <ProviderStatus
       load={async () => ({
@@ -507,6 +507,7 @@ it('says in plain words when a subscription can borrow another app’s sign-in',
             configured: false,
             runtime_enabled: false,
             source: 'external_cli_detected',
+            external_reference_exists: true,
             model_count: 4,
             chat_count: 4,
           },
@@ -514,15 +515,24 @@ it('says in plain words when a subscription can borrow another app’s sign-in',
       })}
       refresh={vi.fn()}
       refreshState={vi.fn()}
+      onSubscription={vi.fn()}
+      onSubscriptionOption={vi.fn()}
     />,
   );
   const gallery = await openGallery('Subscription');
   expect(
-    within(gallery).getByText(
-      /Codex is signed in on this computer; not used yet · 4 models/,
-    ),
+    within(gallery).getByText(/Sign in with your ChatGPT account · 4 models/),
   ).toBeVisible();
-  expect(within(gallery).queryByText(/CLI|chat/)).toBeNull();
+  fireEvent.click(
+    within(gallery).getByRole('button', { name: /ChatGPT \/ Codex/ }),
+  );
+  const sheet = await screen.findByRole('dialog', { name: 'ChatGPT / Codex' });
+  expect(
+    within(sheet).getByRole('button', { name: 'Connect ChatGPT / Codex' }),
+  ).toBeVisible();
+  expect(
+    within(sheet).queryByRole('button', { name: /Codex sign-in/ }),
+  ).toBeNull();
 });
 
 it('asks for a ChatGPT sign-in, not a key, and names the plan as ChatGPT does (U8)', async () => {
