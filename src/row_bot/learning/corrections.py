@@ -547,25 +547,37 @@ def accepted_redo(store: LearningStore, decision: Decision, *, clock: Callable[[
     A redo follows a confirmed next-message correction of the decision's reply, or the app's
     Retry of its turn. A redo that was itself corrected leads on to its own redo."""
 
+    chain, accepted = redo_chain(store, decision, clock=clock, book=book)
+    return chain[-1] if accepted else None
+
+
+def redo_chain(store: LearningStore, decision: Decision, *, clock: Callable[[], float] | None = None,
+               book: Book | None = None) -> tuple[list[Episode], bool]:
+    """The turns that redid ``decision`` one after another (a redo the person corrected in turn leads on to its
+    own, at most :data:`MAX_REDO_HOPS`), and whether the person accepted the last: the turns between a correction
+    and its corrected action (:func:`accepted_redo`)."""
+
     book = book or Book(store)
     now = float(clock()) if clock is not None else store.now()
+    chain: list[Episode] = []
     current = decision
     for _ in range(MAX_REDO_HOPS):
         episode = book.episodes.get(current.episode_id)
         if episode is None:
-            return None
+            break
         reply = current if current.kind == "model_call" and current is _last_call(book, current) else _last_call(
             book, current)
         redo = (_corrected_by_next_message(book, reply) if reply is not None else None) or _retried(book, episode)
         if redo is None:
-            return None
+            break
+        chain.append(redo)
         if _accepted(book, redo, now):
-            return redo
+            return chain, True
         calls = book.calls.get(redo.id) or []
         if not calls:
-            return None
+            break
         current = calls[-1]
-    return None
+    return chain, False
 
 
 def first_call(book: Book, episode: Episode) -> Decision | None:
@@ -631,5 +643,6 @@ __all__ = [
     "person_text",
     "precision",
     "problem_call",
+    "redo_chain",
     "withdraws",
 ]

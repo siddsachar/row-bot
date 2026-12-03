@@ -92,7 +92,8 @@ class ChangeError(ValueError):
 class TestPlan:
     """How much one change's test runs (the product's defaults; the paper's own runs set more).
 
-    Own work: up to ``own`` hidden problems of its kind (held-out corrections first) and ``other`` of other
+    Own work: the hidden problems from the chats its evidence came from (up to ``related``, more than ``own``
+    when there are), then up to ``own`` of its kind (held-out corrections first) and ``other`` of other
     kinds, ``repeats`` runs per arm. Packs: up to ``visible_own`` visible tasks of its kind and
     ``visible_other`` of each other pack, ``hidden_own`` of its pack's hidden tasks (``repeats`` runs) and
     ``harder_own`` of the harder split (O31), through the real runtime unless ``runtime`` is off. Practice (L4b, in
@@ -109,6 +110,7 @@ class TestPlan:
     task_tokens: int = 150_000
     runtime: bool = True
     practice: int = 0
+    related: int = 16
 
     @classmethod
     def of(cls, method: Any = None, **overrides: Any) -> TestPlan:
@@ -141,12 +143,15 @@ class Result:
     stopped: str = ""
     tested_at: float = 0.0
     problems: int = 0
+    # Too few of its own kind of work's chats to tell any difference from chance (``evaluation.can_tell``).
+    too_small: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {"verdict": self.verdict, "rows": self.rows, "note": self.note, "tokens": int(self.tokens),
                 "local_tokens": int(self.local_tokens), "own": self.own, "rest": self.rest,
                 "runs": list(self.runs)[:64], "small": bool(self.small), "stopped": self.stopped,
-                "tested_at": round(float(self.tested_at), 3), "problems": int(self.problems)}
+                "tested_at": round(float(self.tested_at), 3), "problems": int(self.problems),
+                "too_small": bool(self.too_small)}
 
 
 # ── Reading changes ─────────────────────────────────────────────────────────
@@ -515,7 +520,7 @@ class Tester:
 
         one = replace(self.plan, repeats=1)
         own = replace(one, visible_other=0, harder_own=0, own=min(one.own, 4), other=min(one.other, 1),
-                      hidden_own=min(one.hidden_own, 2), practice=min(one.practice, 2))
+                      hidden_own=min(one.hidden_own, 2), practice=min(one.practice, 2), related=min(one.related, 4))
         found: list[TestPlan] = []
         for plan in (self.plan, one, own):
             if plan not in found:
@@ -572,12 +577,15 @@ class Tester:
         packs = [kind] if kind in kinds.FAMILIES and (container or kind != "small_coding") else []
         verifiers = None if container else ["answer", "json_answer", "file", "app_state"]
         cloud = 0 if _local(main_ref) else len(arms)
+        # Its own work is first the hidden problems from the chats its evidence came from (L-a).
+        chats = self._chats_of(meta)
         # A change's own test is sized to what the month has left, so it finishes instead of stopping half-run
         # (FL1); a trial's arms keep the trial's size (equal budget, pre-registration §4).
         plans = self._smaller() if leave_out is None and cloud else [self.plan]
         for plan in plans:
             visible = self._visible(kind, container, practice, plan)
-            focus = _with_pack_limit(evaluation.Focus(kind, own=plan.own, other=plan.other), plan.hidden_own)
+            focus = _with_pack_limit(evaluation.Focus(kind, own=plan.own, other=plan.other, conversations=chats,
+                                                      related=plan.related), plan.hidden_own)
             hidden_total = self._hidden_size(packs, verifiers, focus, leave_out)
             runs = len(visible) * plan.visible_repeats + hidden_total * plan.repeats
             if len(plans) == 1 or meter.fits(runs * cloud):
@@ -633,10 +641,25 @@ class Tester:
                     close()
                 except Exception:  # noqa: BLE001
                     logger.debug("Learning couldn't stop its evaluation worker", exc_info=True)
-        result = self._result(kind, shown, hidden)
+        result = self._result(kind, shown, hidden, self._unchecked(focus) if hidden_total else 0)
         if progress:
             self._progress(state="done", done=done[0])
         return result
+
+    def _chats_of(self, meta: Mapping[str, Any]) -> frozenset[str] | None:
+        """The chats a change's evidence came from, those kept back to test it included (None: not known, as for
+        a lesson Row-Bot saved for itself)."""
+
+        from row_bot.learning import diagnosis
+
+        return diagnosis.issue_conversations(self.store, str(meta.get("issue") or ""), now=self.store.now())
+
+    def _unchecked(self, focus: Any) -> int:
+        """How many hidden problems from its own chats no check could decide, so its test didn't run them."""
+
+        from row_bot.learning import evaluation
+
+        return evaluation.unchecked_size(asked_by=ASKED_BY, store=self.store, focus=focus)
 
     def _hidden_size(self, packs: Sequence[str], verifiers: Sequence[str] | None, focus: Any,
                      leave_out: str | None) -> int:
@@ -681,7 +704,7 @@ class Tester:
         runner = eval_worker.RuntimeRunner(worker, worker_arms, record_usage=eval_worker.ledger_recorder(self.purpose))
         return runner, worker.stop
 
-    def _result(self, kind: str, shown: Any, hidden: Any) -> Result:
+    def _result(self, kind: str, shown: Any, hidden: Any, unchecked: int = 0) -> Result:
         from row_bot.learning import evaluation
 
         analysis: Mapping[str, Any] = {}
@@ -709,12 +732,16 @@ class Tester:
         if local:
             used += f" (and {evaluation._short_tokens(local)} on this computer)"  # noqa: SLF001
         note = used + (" · " + evaluation.VARIANCE_NOTE.rstrip(".") if small else "") + "."
+        if unchecked:
+            note += (f" {unchecked} {'task' if unchecked == 1 else 'tasks'} from the same chats "
+                     f"{'wasn’t' if unchecked == 1 else 'weren’t'} run: Learning can’t check long written answers yet.")
         if stopped:
             note = f"{note} {stopped}"
-        keep = ("problems", "difference", "low", "high", "p_value", "baseline", "arm", "interval_verdict")
+        keep = ("problems", "clusters", "difference", "low", "high", "p_value", "baseline", "arm", "interval_verdict")
         runs = [arm.run.id for item in parts for arm in item.arms]
         return Result(found, rows, note, tokens, local, {key: own.get(key) for key in keep if key in own}, rest, runs,
-                      small, stopped, float(self.clock()), int(own.get("problems") or 0) + int(rest.get("problems") or 0))
+                      small, stopped, float(self.clock()), int(own.get("problems") or 0) + int(rest.get("problems") or 0),
+                      too_small=bool(own.get("problems")) and not evaluation.can_tell(own))
 
     def _record(self, change_id: str, proposal: Mapping[str, Any], result: Result, started: float) -> None:
         meta = block(proposal)
