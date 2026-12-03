@@ -707,6 +707,22 @@ describe('finals first', () => {
     ]);
   });
 
+  it('shows a sandbox once, as it was last made or changed (§5)', () => {
+    const sandbox = card('row_bot_sandbox', 'sandbox_id', 'box-0000000a');
+    const items = buildTranscript([
+      person('1', 'Try my workflow somewhere safe.'),
+      reply('a1', [savedTrace('c1', 'sandbox', sandbox)], 'Made it.'),
+      person('2', 'Stop it for now.'),
+      reply('a2', [savedTrace('c2', 'sandbox', sandbox)], 'Stopped.'),
+    ]);
+    expect(items.map((item) => item.cards.map(cardKey))).toEqual([
+      [],
+      [],
+      [],
+      ['row_bot_sandbox:box-0000000a'],
+    ]);
+  });
+
   it('folds the turn in flight the same way, live', () => {
     const items = buildTranscript([
       person('1', 'Make a tutorial.'),

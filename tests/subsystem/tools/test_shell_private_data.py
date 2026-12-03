@@ -368,3 +368,52 @@ def test_a_sandbox_in_the_container_never_gets_the_real_workspace(container, mon
 
     assert is_private_data_path(workspace / "primes.py")
     assert not is_private_data_path(box / "notes.md")
+
+
+def test_a_sandboxs_made_up_files_are_read_and_copied_out_without_asking_but_nothing_else_of_it(
+        shell, reload_for_data_dir, monkeypatch):
+    """SB6: a sandbox's workspace and media are read and copied from like the workspace at every level, even
+    Block; its settings, chats and sign-ins stay private, however the path climbs or links there, and changing its
+    files asks as elsewhere."""
+    tools, approval_gate, workspace, _sibling = _file_tools(shell, reload_for_data_dir)
+    _shell_tool, _registry, home = shell
+    box = home / ".row-bot" / "sandboxes" / "box-0123abcd"
+    (box / "workspace" / "outbox").mkdir(parents=True)
+    (box / "workspace" / "outbox" / "reply.txt").write_text("Dear customer", encoding="utf-8")
+    (box / "data" / "media").mkdir(parents=True)
+    (box / "data" / "media" / "notes.txt").write_text("made-up media", encoding="utf-8")
+    (box / "data" / "settings.json").write_text("{\"private\": true}", encoding="utf-8")
+    other = home / ".row-bot" / "sandboxes" / "not-a-box" / "workspace"
+    other.mkdir(parents=True)
+    (other / "secret.txt").write_text("private", encoding="utf-8")
+    asked: list[dict] = []
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "block")
+    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: asked.append(payload) or True)
+
+    assert "Dear customer" in tools["workspace_read_file"].invoke({"file_path": str(box / "workspace" / "outbox" / "reply.txt")})
+    assert "made-up media" in tools["workspace_read_file"].invoke({"file_path": str(box / "data" / "media" / "notes.txt")})
+    assert "reply.txt" in tools["workspace_find"].invoke({"path": str(box / "workspace" / "outbox")})
+    tools["workspace_copy_file"].invoke({"source_path": str(box / "workspace" / "outbox" / "reply.txt"),
+                                         "destination_path": "From the sandbox/reply.txt"})
+    assert (workspace / "From the sandbox" / "reply.txt").read_text(encoding="utf-8") == "Dear customer"
+    assert asked == [], "made-up files ask nothing"
+
+    prefixed = box / "workspace-old"
+    prefixed.mkdir()
+    (prefixed / "secret.txt").write_text("{\"private\": true}", encoding="utf-8")
+    climbing = box / "workspace" / ".." / "data" / "settings.json"
+    for private in (box / "data" / "settings.json", other / "secret.txt", climbing, prefixed / "secret.txt"):
+        assert "private" in tools["workspace_read_file"].invoke({"file_path": str(private)}).casefold()
+        assert "{\"private\": true}" not in tools["workspace_read_file"].invoke({"file_path": str(private)})
+    changed = tools["workspace_write_file"].invoke({"file_path": str(box / "workspace" / "new.txt"), "text": "x"})
+    assert "Block" in changed and not (box / "workspace" / "new.txt").exists(), "changing them asks by the level"
+    try:  # a link in its workspace to its private folder is read where it leads
+        (box / "workspace" / "settings-link").symlink_to(box / "data", target_is_directory=True)
+    except OSError:
+        pass  # Windows without the right to make links
+    else:
+        assert "{\"private\": true}" not in tools["workspace_read_file"].invoke(
+            {"file_path": str(box / "workspace" / "settings-link" / "settings.json")})
+    monkeypatch.setenv("ROW_BOT_SANDBOX_OF", str(home / "parent"))
+    assert "Dear customer" not in tools["workspace_read_file"].invoke(
+        {"file_path": str(box / "workspace" / "outbox" / "reply.txt")}), "never from inside a sandbox"

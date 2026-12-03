@@ -5420,13 +5420,34 @@ button.settings-mcp-server-name:hover {
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
 }
-.sandbox-actions,
-.sandbox-confirm {
+/* Something to do before it can answer: in the warning tone, with its icon. */
+.sandbox-hint[data-tone='warning'] {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  color: var(--status-warning-text);
+}
+.sandbox-hint[data-tone='warning'] svg {
+  flex: none;
+  margin-top: 2px;
+}
+.sandbox-actions {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
 }
-.sandbox-confirm span {
+/* Reset or Delete asks on a line of its own under the row. */
+.sandbox-row-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-2);
+  order: 1;
+}
+.sandbox-row-confirm > span {
+  margin-right: auto;
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
 }
@@ -5482,13 +5503,40 @@ button.settings-mcp-server-name:hover {
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
 }
+/* The same row as a chat card (§5): the card's icon first. */
+.transcript-card.sandbox-card {
+  grid-template-columns: 20px minmax(0, 1fr) auto auto;
+}
+.sandbox-card .sandbox-name strong {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.sandbox-card .sandbox-problem,
+.sandbox-card .sandbox-hint,
+.sandbox-card .sandbox-row-confirm {
+  grid-column: 2 / -1;
+}
+.transcript-card.sandbox-card[data-state] {
+  grid-template-columns: 20px minmax(0, 1fr);
+}
+.sandbox-card[data-state='removed'] .transcript-card-icon {
+  color: var(--text-muted);
+}
 @media (max-width: 767px) {
   .sandbox-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
+  .transcript-card.sandbox-card {
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+  }
+  /* On a phone the actions come last, under every line of text. */
   .sandbox-actions {
     grid-column: 1 / -1;
     flex-wrap: wrap;
+    order: 2;
+  }
+  .sandbox-card .sandbox-actions {
+    grid-column: 2 / -1;
   }
 }
 

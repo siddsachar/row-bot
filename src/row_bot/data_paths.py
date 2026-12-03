@@ -102,14 +102,39 @@ def own_workspaces() -> list[Path]:
     return [(Path.home() / "Documents" / DEFAULT_WORKSPACE_DIR_NAME).expanduser().resolve()]
 
 
+# A sandbox's own files, inside its folder (``sandboxes/<box-…>/``): its workspace and its media (SB6).
+_SANDBOX_FILES = (("workspace",), ("data", "media"))
+
+
+def sandbox_files(path: str | os.PathLike[str]) -> bool:
+    """True when *path*, resolved (``..`` and links followed), lies in the workspace or media of one of this
+    Row-Bot's sandboxes (SB6). The person's own local files, as their workspace is: the host's file tools read and
+    copy from them without asking. The rest of a sandbox's folder (its settings, chats and sign-ins) stays private.
+    Never true in a sandbox itself."""
+    import re
+
+    if str(os.environ.get("ROW_BOT_SANDBOX_OF") or "").strip():
+        return False
+    try:
+        resolved = Path(path).expanduser().resolve()
+        root = (get_row_bot_data_dir(create=False) / "sandboxes").expanduser().resolve()
+        parts = resolved.relative_to(root).parts
+    except (OSError, ValueError):
+        return False
+    return bool(parts) and re.fullmatch(r"box-[0-9a-f]{8}", parts[0]) is not None and any(
+        parts[1:1 + len(files)] == files for files in _SANDBOX_FILES)
+
+
 def is_private_data_path(path: str | os.PathLike[str]) -> bool:
     """True when *path* is Row-Bot's data folder or the server secrets folder, or inside one of them; an own
-    workspace (``own_workspaces``) inside one of them is not."""
+    workspace (``own_workspaces``) inside one of them is not, nor a sandbox's made-up files (``sandbox_files``)."""
     try:
         resolved = Path(path).expanduser().resolve()
         folders = [folder.expanduser().resolve() for folder in private_data_dirs()]
         workspaces = own_workspaces()
     except (OSError, ValueError):
+        return False
+    if sandbox_files(resolved):
         return False
 
     def inside(child: Path, parent: Path) -> bool:

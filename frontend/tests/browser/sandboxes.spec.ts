@@ -1,6 +1,6 @@
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import { assertNoOverflow, expect, screenshot, test } from './evidence';
-import { dismissNotices } from './unified-helpers';
+import { composer, dismissNotices, newConversation } from './unified-helpers';
 
 /*
  * 5.3.1 B4 · Sandboxes in Settings › Data: a second Row-Bot on made-up data.
@@ -119,4 +119,41 @@ test('a new sandbox copies the API keys it may use, borrows a ChatGPT sign-in an
     await fixture(page, '/__sb4_fixture/chatgpt-sign-in?on=0');
     await fixture(page, '/__s9_fixture/claude-plan/restore');
   }
+});
+
+test('a sandbox Row-Bot makes in a chat shows as its Settings row, with icon actions, and deletes after asking', async ({
+  page,
+}, info) => {
+  // §5: one card, the same as Settings' row; opening it is the person's choice.
+  await fixture(page, '/__p4_fixture/provider-credentials');
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill(
+    'Try my workflow somewhere safe. sandbox card fixture',
+  );
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const card = page.getByRole('group', { name: 'Sandbox Café demo' });
+  await expect(card).toContainText('Café demo');
+  await expect(card).toContainText('Small shop');
+  await expect(card).toContainText('Uses your sign-in: OpenAI API');
+  await expect(card).toContainText('Running');
+  await expect(card).not.toContainText('No model yet');
+  for (const action of ['Open', 'Stop', 'Reset', 'Delete'])
+    await expect(
+      card.getByRole('button', { name: `${action} Café demo` }),
+    ).toBeVisible();
+  await views(page, info, 'sandbox-card', card);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'sandbox-card-phone', card);
+  await page.setViewportSize(DESKTOP);
+
+  await card.getByRole('button', { name: 'Delete Café demo' }).click();
+  await expect(card.getByRole('group', { name: 'Confirm' })).toContainText(
+    'Delete this sandbox and everything in it?',
+  );
+  await views(page, info, 'sandbox-card-confirm', card);
+  await card.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(
+    page.getByRole('group', { name: 'Sandbox deleted' }),
+  ).toContainText('This sandbox was deleted.');
 });

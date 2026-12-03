@@ -36,6 +36,7 @@ import { RecordingIoContext, recordingLive, useRecordings } from './recordings';
 import { VideoEditIoContext, editLive, useVideoEdits } from './video-edits';
 import { VideoEditCard } from './VideoEditCard';
 import { DeliveryCard } from './DeliveryCard';
+import { SandboxCard } from './SandboxCard';
 import { SandboxJobCard } from './SandboxJobCard';
 import { SandboxPrepareOffer } from './SandboxPrepare';
 import { PageCard } from '../pages/PageCard';
@@ -89,6 +90,8 @@ export type TranscriptCard =
   | { kind: 'sandbox_job'; jobId: string }
   /** A sandbox test run that couldn't start for want of its tools: Prepare sandbox (F18). */
   | { kind: 'sandbox_offer'; reason: string }
+  /** A sandbox (a second Row-Bot on made-up data) a step made or changed: its Settings row (§5). */
+  | { kind: 'row_bot_sandbox'; sandboxId: string }
   /** A page a step made or changed, with Open (N5). */
   | { kind: 'page'; pageId: string }
   /** A video project a step made or changed, with Open (5.3.1 B3). */
@@ -181,6 +184,11 @@ export function cardOf(
     } satisfies TranscriptCard;
   if (value.kind === 'page' && value.page_id)
     return { kind: 'page', pageId: value.page_id } satisfies TranscriptCard;
+  if (value.kind === 'row_bot_sandbox' && value.sandbox_id)
+    return {
+      kind: 'row_bot_sandbox',
+      sandboxId: value.sandbox_id,
+    } satisfies TranscriptCard;
   if (value.kind === 'video_project' && value.project_id)
     return {
       kind: 'video_project',
@@ -239,7 +247,9 @@ export function cardKey(card: TranscriptCard) {
                           ? `sandbox_job:${card.jobId}`
                           : card.kind === 'sandbox_offer'
                             ? 'sandbox_offer'
-                            : `connect:${card.target}`;
+                            : card.kind === 'row_bot_sandbox'
+                              ? `row_bot_sandbox:${card.sandboxId}`
+                              : `connect:${card.target}`;
 }
 
 export function tracedCards(groups: TranscriptTraceGroup[]): TranscriptCard[] {
@@ -823,6 +833,8 @@ function CardView({
     <SandboxJobCard jobId={card.jobId} />
   ) : card.kind === 'sandbox_offer' ? (
     <SandboxPrepareOffer conversationId={conversation} reason={card.reason} />
+  ) : card.kind === 'row_bot_sandbox' ? (
+    <SandboxCard sandboxId={card.sandboxId} />
   ) : card.kind === 'answer' ? (
     <AnsweredCard card={card} />
   ) : card.kind === 'setting' ? (

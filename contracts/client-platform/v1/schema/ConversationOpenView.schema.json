@@ -2688,7 +2688,8 @@
             "request_corrected",
             "linked_conversation",
             "video_project",
-            "setting_change"
+            "setting_change",
+            "row_bot_sandbox"
           ],
           "title": "Kind",
           "type": "string"
@@ -2779,6 +2780,13 @@
             "code"
           ],
           "title": "Resource Kind",
+          "type": "string"
+        },
+        "sandbox_id": {
+          "default": "",
+          "maxLength": 32,
+          "pattern": "^(box-[0-9a-f]{8})?$",
+          "title": "Sandbox Id",
           "type": "string"
         },
         "setting_change": {

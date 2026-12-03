@@ -182,6 +182,8 @@ class _SandboxInput(BaseModel):
     name: str = Field(default="", description="For create: its name, e.g. Demo shop")
     pack: Literal["empty", "shop", "charity", "paperwork", "code"] = Field(
         default="empty", description="For create: the made-up data it starts with")
+    open: bool = Field(default=False, description="For create and start: also open it in this chat's browser, "
+                                                  "only when the person wants to watch or film it")
 
 
 # ── Shared steps ──────────────────────────────────────────────────────────────
@@ -1099,7 +1101,8 @@ def _ask_sign_ins(offered: list[dict[str, Any]], chat_provider: str) -> list[str
     return [provider for provider, name in zip(ids, names) if provider in words or name.casefold() in words]
 
 
-def _sandbox_line(item: Any) -> str:
+def _sandbox_line(item: Any, *, using: bool = False) -> str:
+    """Its line; ``using`` (just made or started): with no model yet, what that means for its chats."""
     from row_bot import sandboxes
 
     view = sandboxes.view(item)
@@ -1107,8 +1110,18 @@ def _sandbox_line(item: Any) -> str:
     why = f" ({view['problem']})" if view["problem"] else ""
     model = sandboxes.model(item.sandbox_id)
     signed = f", signed in ({model.split(':')[-1]})" if model else ", no model yet"
+    if not model and using:
+        signed += ": its chats can't answer until the person signs in inside it (Settings › Models there)"
     return (f"Sandbox {item.sandbox_id}: \"{item.name}\", {view['pack_name'].lower()}, {item.status}{where}{why}"
             f"{signed}.")
+
+
+def _files_line(item: Any) -> str:
+    """Its workspace, in its data folder, which the workspace file tools read and copy from without asking (SB6)."""
+    from row_bot import sandboxes
+    from row_bot.data_paths import display_path
+
+    return f"Its files: {display_path(sandboxes.files_folder(item.sandbox_id))}"
 
 
 def _chat_model() -> str:
@@ -1122,7 +1135,7 @@ def _chat_model() -> str:
         return get_current_model()
 
 
-def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str = "empty") -> str:
+def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str = "empty", open: bool = False) -> str:
     """A sandbox: a second Row-Bot on made-up data, to try things safely or film a demo in this chat's browser."""
     from row_bot import sandboxes
     from row_bot.providers.selection import parse_model_ref
@@ -1132,7 +1145,8 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
         return "This is a sandbox already: it starts no sandboxes of its own."
     if action == "list":
         found = sandboxes.list_sandboxes()
-        return "\n".join(_sandbox_line(item) for item in found) if found else "There are no sandboxes yet."
+        return "\n".join(f"{_sandbox_line(item)}\n{_files_line(item)}" for item in found) if found else \
+            "There are no sandboxes yet."
     try:
         if action == "create":
             # Made-up data on this computer: no approval to make or start one (SB4, Q2). The person's own sign-ins
@@ -1161,18 +1175,16 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
                 return f"Opened {item.name} in this chat's browser, signed in.\n{result}"
     except sandboxes.SandboxError as error:
         return str(error)
-    text = _sandbox_line(item)
-    if item.status == "running" and action in {"create", "start"}:
-        # Made or started to be used: it opens in this chat's browser, signed in, rather than a question about
-        # opening it (U15). A sign-in it hasn't written yet leaves it to action open.
+    using = item.status == "running" and action in {"create", "start"}
+    text = f"{_sandbox_line(item, using=using)}\n{_files_line(item)}"
+    if using and open:
+        # Opened only to watch or film it: its card in the chat has Open for the person (§5). A sign-in it hasn't
+        # written yet leaves it to action open.
         try:
             opened = browser_navigate(sandboxes.sign_in_url(item.sandbox_id))
-            text += f" Opened it in this chat's browser, signed in.\n{opened}"
+            text += f"\nOpened it in this chat's browser, signed in.\n{opened}"
         except sandboxes.SandboxError:
-            text += " Open it with action open in a moment: this chat's browser signs in to it."
-        if not sandboxes.has_model(item.sandbox_id):
-            text += (" It has no model yet: its chats can't answer until the person signs in inside it (Settings › "
-                     "Models there).")
+            text += "\nOpen it with action open in a moment: this chat's browser signs in to it."
     return text
 
 
@@ -1208,9 +1220,11 @@ _TOOLS: tuple[tuple[Any, str, str, type[BaseModel] | None], ...] = (
      _RecordInput),
     (sandbox, "sandbox",
      "A sandbox: a second Row-Bot on made-up data (a shop with its app, a charity's documents, paperwork, sample "
-     "code, or empty) to try a workflow safely or film a demo. create makes and starts a new one (the person is "
-     "asked once which of their sign-ins it may use). List first and reuse one that fits; create only when the "
-     "person needs a new one. open signs this chat's browser in to it; start, stop, reset (sign-ins kept), list.",
+     "code, or empty) to try a workflow safely or film a demo. create makes and starts a new one (the person "
+     "picks which sign-ins it may use); the chat shows it as a card with Open. List first and reuse one that fits; "
+     "create only when the person needs a new one. Its line names its files folder: read its made-up files there, "
+     "or copy them into the workspace, with the workspace file tools. open signs this chat's browser in to it, "
+     "only to watch or film it; start, stop, reset (sign-ins kept), list.",
      _SandboxInput),
 )
 

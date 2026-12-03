@@ -3804,6 +3804,49 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if "sandbox card fixture" in text:
+        # Sandbox in chat (§5): a sandbox step made a sandbox; its card is its Settings row. It is shown running
+        # without a second app: a process record that has already ended, so Stop and Delete end nothing.
+        from row_bot import sandboxes
+        from row_bot.threads import append_checkpoint_messages
+        from row_bot.tools.browser_tool import _files_line, _sandbox_line
+
+        class _Shown:
+            pid = 0
+
+            def poll(self) -> int:
+                return 0
+
+        call = predecessor._record("submit", config, "sandbox-card")
+        thread = call["conversation_id"]
+        identity = f"sandbox-card:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        result_id = fixture_id(identity + ":result")
+        args = {"action": "create", "name": "Café demo", "pack": "shop"}
+        try:
+            from row_bot.models import get_current_model
+
+            offered = {item["provider_id"] for item in sandboxes.offered_sign_ins()}
+            # Made as the sandbox step makes one: on this chat's model, with the sign-in the person picked.
+            item = sandboxes.create("Café demo", "shop", model=get_current_model(),
+                                    sign_ins=[name for name in ("openai",) if name in offered])
+            sandboxes._PROCESSES[item.sandbox_id] = _Shown()
+            sandboxes._set(item.sandbox_id, status="running", port=51234)
+            item = sandboxes.get(item.sandbox_id)
+            content = f"{_sandbox_line(item)}\n{_files_line(item)}"
+            append_checkpoint_messages(thread, [
+                AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                          tool_calls=[{"id": tool_id, "name": "sandbox", "args": args}]),
+                ToolMessage(id=result_id, tool_call_id=tool_id, name="sandbox", content=content)])
+            yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "sandbox", "args": args}
+            yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "sandbox", "args": args,
+                                "content": content}
+            final = ("Made **Café demo**: a made-up tea shop with its own web app, orders and an inbox. It's "
+                     "running; open it from its card when you want to watch.")
+            yield from _natural_final(call, thread, final, "sandbox-card")
+        finally:
+            call["quiesced"] = True
+        return
     if "self guide fixture" in text:
         # Row-Bot Self: a how-to answered from the guides (steps, Settings chips, a citation) after a setting
         # change it made, whose result ends with its Undo line (the step's card offers Undo).

@@ -691,16 +691,29 @@ export function keepUnchanged(
 }
 
 /**
+ * A card shown once in the chat, in the reply that last made or changed what
+ * it shows: a video project's draft, a sandbox (§5); "" for any other.
+ */
+function onceKey(card: TranscriptCard) {
+  return card.kind === 'video_project'
+    ? `video_project:${card.projectId}`
+    : card.kind === 'row_bot_sandbox'
+      ? `row_bot_sandbox:${card.sandboxId}`
+      : '';
+}
+
+/**
  * Finals first, across the whole transcript: working files fold under the
- * steps of the reply that made them; a video project's draft shows once, in
- * the reply that last made or changed it, and folds away in a reply that
- * presents its final; a final presented again marks the one already shown.
+ * steps of the reply that made them; a video project's draft (and a sandbox)
+ * shows once, in the reply that last made or changed it, and a draft folds
+ * away in a reply that presents its final; a final presented again marks the
+ * one already shown.
  */
 export function foldWorkingFiles(items: TranscriptItem[]): TranscriptItem[] {
   const newest = new Map<string, number>();
   items.forEach((item, index) => {
     for (const card of item.cards)
-      if (card.kind === 'video_project') newest.set(card.projectId, index);
+      if (onceKey(card)) newest.set(onceKey(card), index);
   });
   const presents = items.map(() => false);
   let start = 0;
@@ -740,8 +753,7 @@ export function foldWorkingFiles(items: TranscriptItem[]): TranscriptItem[] {
     }
     const cards: TranscriptCard[] = [];
     for (const card of item.cards) {
-      if (card.kind === 'video_project' && newest.get(card.projectId) !== index)
-        continue;
+      if (onceKey(card) && newest.get(onceKey(card)) !== index) continue;
       if (
         isWorkingCard(card) ||
         (card.kind === 'video_project' && presents[index])
@@ -783,13 +795,9 @@ export function foldLive(
     );
     shownCards = shownCards.filter((card) => card.kind !== 'video_project');
   }
-  const drafts = new Set(
-    shownCards.flatMap((card) =>
-      card.kind === 'video_project' ? [card.projectId] : [],
-    ),
-  );
+  const drafts = new Set(shownCards.map(onceKey).filter(Boolean));
   const moved = (card: TranscriptCard) =>
-    card.kind === 'video_project' && drafts.has(card.projectId);
+    !!onceKey(card) && drafts.has(onceKey(card));
   return {
     items: drafts.size
       ? items.map((item) =>
