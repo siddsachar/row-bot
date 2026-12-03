@@ -389,8 +389,14 @@ def window_start(tmp_path, monkeypatch):
 
     start.watchers = watchers
     yield start
+    # Close the stand-in windows and wait for their watchers here: a watcher woken later would open
+    # the browser into the next test's list.
     for window in made:
+        if window.returncode is None:
+            window.returncode = 0
         window.ended.set()
+    for watcher in watchers:
+        watcher.join(2)
 
 
 def test_a_window_that_loads_its_page_is_the_app_and_no_browser_opens(window_start):

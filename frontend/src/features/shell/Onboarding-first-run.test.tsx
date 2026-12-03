@@ -142,8 +142,10 @@ it('leaves the first run for Home when a model is chosen on another device', asy
     needs_model: false,
     default_model: 'model:ollama:qwen3.8:27b',
   };
-  fireEvent.focus(window);
-  await waitFor(() =>
-    expect(screen.getByLabelText('Current location')).toHaveTextContent(/^\/$/),
-  );
+  // The button can show before the effect that listens for focus has run (the 2 Dec nightly): focus again
+  // until the look-again happens.
+  await waitFor(() => {
+    fireEvent.focus(window);
+    expect(screen.getByLabelText('Current location')).toHaveTextContent(/^\/$/);
+  });
 });
