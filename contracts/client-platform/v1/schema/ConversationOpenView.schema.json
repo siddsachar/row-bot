@@ -1651,6 +1651,26 @@
       "title": "HeldMessage",
       "type": "object"
     },
+    "KeptOut": {
+      "additionalProperties": false,
+      "description": "A key or sign-in code Row-Bot removed from the person's message (V17): a key's provider and its name (\"\" for\na key of no one provider), or ``sign_in_code``.",
+      "properties": {
+        "name": {
+          "default": "",
+          "maxLength": 80,
+          "title": "Name",
+          "type": "string"
+        },
+        "provider_id": {
+          "default": "",
+          "maxLength": 80,
+          "title": "Provider Id",
+          "type": "string"
+        }
+      },
+      "title": "KeptOut",
+      "type": "object"
+    },
     "LinkedFrom": {
       "additionalProperties": false,
       "properties": {
@@ -3040,6 +3060,14 @@
           "minLength": 1,
           "title": "Id",
           "type": "string"
+        },
+        "kept_out": {
+          "items": {
+            "$ref": "#/$defs/KeptOut"
+          },
+          "maxItems": 8,
+          "title": "Kept Out",
+          "type": "array"
         },
         "linked_from": {
           "anyOf": [

@@ -31,7 +31,10 @@ def consume_admitted_draft(service: Any, conversation_id: str, text: str, attach
         refs = [str(item.get("attachment_ref") or "") for item in current["attachments"]]
         if not current["text"].strip() and not refs:
             return False
-        if current["text"].strip() != str(text or "").strip() or refs != list(attachment_refs):
+        # The sent text had any pasted key removed (V17): the draft it was typed in still has it.
+        from row_bot.pasted_keys import scrub
+        if (scrub(current["text"]).text.strip() != scrub(str(text or "")).text.strip()
+                or refs != list(attachment_refs)):
             return False
         threads.delete_thread_draft(conversation_id)
         _CONSUMED[conversation_id] = (current["revision"], _digest(current["text"], refs))

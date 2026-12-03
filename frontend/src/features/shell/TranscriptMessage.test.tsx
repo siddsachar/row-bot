@@ -305,6 +305,51 @@ it('says when the output limit cut a reply short', () => {
   expect(screen.queryByText('Cut short by the output limit')).toBeNull();
 });
 
+it('says under the person’s message which pasted key or code was kept out, and where a key goes (V17)', () => {
+  render(
+    <MemoryRouter>
+      <TranscriptMessage
+        row={{
+          ...ask,
+          blocks: [
+            {
+              id: 'b',
+              type: 'markdown',
+              text: 'My key: [OpenRouter key removed: Row-Bot kept it out of this chat. To use it, add it in Settings › Models]',
+            },
+          ],
+          kept_out: [
+            { provider_id: 'openrouter', name: 'OpenRouter' },
+            { provider_id: '', name: '' },
+            { provider_id: 'sign_in_code', name: '' },
+          ],
+        }}
+        conversationId="conversation-a"
+      />
+    </MemoryRouter>,
+  );
+  // The model reads where the key goes; the message shows it short.
+  expect(
+    screen.getByText('My key: [OpenRouter key removed]'),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText('OpenRouter key kept out of this chat'),
+  ).toHaveAttribute(
+    'title',
+    'It never reached this chat’s history, memory or the model.',
+  );
+  expect(
+    screen.getByRole('link', { name: 'Add it in Settings' }),
+  ).toHaveAttribute('href', '/settings/models?provider=openrouter');
+  expect(screen.getByText('Key kept out of this chat')).toBeInTheDocument();
+  expect(
+    screen.getByText('Sign-in code kept out of this chat'),
+  ).toHaveAttribute('title', 'Paste it into Claude’s sign-in instead.');
+  expect(
+    screen.getAllByRole('link', { name: 'Add it in Settings' }),
+  ).toHaveLength(1);
+});
+
 it('says quietly when a reply used a lesson in use (Learning)', () => {
   const { rerender } = render(
     <TranscriptMessage
