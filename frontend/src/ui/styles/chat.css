@@ -4823,17 +4823,19 @@ button.attachment-tile-face:hover {
   flex: none;
   color: var(--accent-solid);
 }
+/* A model whose provider isn't connected: its row connects it. */
+.model-picker-option[data-connect] {
+  color: var(--text-muted);
+  cursor: pointer;
+}
 .model-picker-connect {
   flex: none;
   padding: 2px 6px;
-  border: 0;
   border-radius: 5px;
-  background: none;
   color: var(--text-link);
   font: var(--weight-medium) var(--text-12) / 1 var(--font-sans);
-  cursor: pointer;
 }
-.model-picker-connect:hover {
+.model-picker-option[data-connect][aria-selected='true'] .model-picker-connect {
   background: var(--accent-subtle);
 }
 /* A row's star, beside its option: shown on the hovered or highlighted row,

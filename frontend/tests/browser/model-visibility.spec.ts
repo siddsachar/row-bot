@@ -6,7 +6,7 @@ import {
   screenshot,
   test,
 } from './evidence';
-import { clickNewChat } from './unified-helpers';
+import { blockFixtureServiceWorkers, clickNewChat } from './unified-helpers';
 
 // Your models: the starred ones, which every picker lists first. The fixture
 // puts twenty synthetic local models in the composer's picker and on the
@@ -195,4 +195,55 @@ test('Setup lists your models, then Row-Bot’s picks, then every model', async 
       .getByRole('heading', { name: 'Found on this computer' })
       .evaluate((element) => element.scrollIntoView({ block: 'start' }));
   await shoot(page, info, 'models-first-run');
+});
+
+test('a model to connect is a row like any other: its row and the keyboard open its provider (V7)', async ({
+  page,
+  context,
+}, info) => {
+  await fixture(page, '/__s8_fixture/models/seed?favourites=qwen3.8:27b');
+  // One starred model whose provider isn't connected yet, as a free model
+  // from a provider not signed in to lists in the picker.
+  await blockFixtureServiceWorkers(context);
+  await page.route('**/api/v1/handshake', async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    view.models = [
+      ...(view.models ?? []),
+      {
+        provider_id: 'openrouter',
+        model_ref: 'model:openrouter:synthetic/free-chat:free',
+        label: 'Free chat (free)',
+        available: false,
+        unavailable_reason: 'configuration_required',
+        favourite_rank: 2,
+      },
+    ];
+    await route.fulfill({ response, json: view });
+  });
+  await page.goto('/app-v2/');
+  await clickNewChat(page);
+  let list = await openPicker(page);
+  const row = list.getByRole('option', { name: /^Free chat \(free\)/ });
+  await expect(row).toContainText('Connect');
+  await expect(row).not.toHaveAttribute('aria-disabled');
+  await row.scrollIntoViewIfNeeded();
+  await row.hover();
+  await shoot(page, info, 'models-picker-connect');
+
+  // The row itself opens the provider's sheet.
+  await row.click();
+  await expect(page).toHaveURL(/\/settings\/models\?provider=openrouter/);
+
+  // The keyboard reaches it too: typed to, it's highlighted and Enter connects.
+  await page.goto('/app-v2/');
+  await clickNewChat(page);
+  list = await openPicker(page);
+  const search = page.getByRole('combobox', { name: 'Search models' });
+  await search.fill('Free chat');
+  await expect(
+    list.getByRole('option', { name: /^Free chat \(free\)/ }),
+  ).toHaveAttribute('aria-selected', 'true');
+  await search.press('Enter');
+  await expect(page).toHaveURL(/\/settings\/models\?provider=openrouter/);
 });
