@@ -23,7 +23,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# One request to the sandbox: (method, path, JSON body or None, headers) -> (status, JSON answer or None).
+# One request to the sandbox: (method, path, JSON body or None, headers) -> (status, JSON answer or None);
+# SandboxUnreachable when it didn't answer.
 Transport = Callable[[str, str, Any, dict[str, str]], tuple[int, Any]]
 
 # How long one send or answer follows the sandbox's turn before handing back "still working".
@@ -36,6 +37,13 @@ _SETTLED = {"stopped", "waiting_approval", "completed", "interrupted"}
 
 class SandboxChatError(Exception):
     """Something the person or Row-Bot should hear, in words."""
+
+
+class SandboxUnreachable(SandboxChatError):
+    """The sandbox didn't answer a request: what was sent may or may not have arrived."""
+
+    def __init__(self) -> None:
+        super().__init__("The sandbox didn't answer: is it still running?")
 
 
 @dataclass(frozen=True)
@@ -107,14 +115,27 @@ class SandboxClient:
         parsed = parse_model_ref(model_ref)
         if parsed is None:
             raise SandboxChatError("It has no model yet: its chats can't answer until the person signs in inside it.")
-        if not chat:
+        if chat:
+            # A new message withdraws what the chat waits on, so it would decide that for the person.
+            waits = [item.approval_id for item in self.waiting(chat)]
+            if waits:
+                raise SandboxChatError(f"It waits on the person ({', '.join(waits)}): use answer first.")
+        else:
             chat = str(self._command("/api/v1/conversations/commands", "conversation.create",
                                      {"title": _title(text)}, "0")["conversation_id"])
         revision = str(self._get(f"/api/v1/conversations/{chat}")["revision"])
-        self._command(f"/api/v1/conversations/{chat}/commands", "conversation.submit",
-                      {"submission_id": str(uuid.uuid4()), "text": text,
-                       "model_selection": {"provider_id": parsed[0], "model_ref": model_ref}}, revision)
-        return self.follow(chat, seconds=seconds)
+        try:
+            self._command(f"/api/v1/conversations/{chat}/commands", "conversation.submit",
+                          {"submission_id": str(uuid.uuid4()), "text": text,
+                           "model_selection": {"provider_id": parsed[0], "model_ref": model_ref}}, revision)
+        except SandboxUnreachable:
+            raise SandboxChatError(f"It may have got the message: send with chat {chat} and no message to check "
+                                   "before sending again.") from None
+        try:
+            return self.follow(chat, seconds=seconds)
+        except SandboxChatError:  # Never sent twice: not even by signing in again.
+            raise SandboxChatError(f"It got the message, but its reply couldn't be read: send with chat {chat} and "
+                                   "no message to read it; don't send the message again.") from None
 
     def follow(self, chat: str, *, seconds: float = FOLLOW_SECONDS) -> Exchange:
         """The chat once its turn ends or waits on the person, or as it is after *seconds* (still working)."""
@@ -156,9 +177,11 @@ def _refused(status: int, answer: Any) -> SandboxChatError:
     if status == 404 or code == "not_found":
         return SandboxChatError("The sandbox has no such chat or approval (any more).")
     if code == "generation_active":
-        return SandboxChatError("That chat is still answering: follow it with another send later.")
+        return SandboxChatError("That chat is still answering: send with this chat and no message to read its "
+                                "reply; don't send the message again.")
     if code in {"revision_conflict", "approval_not_pending"}:
-        return SandboxChatError("That changed in the sandbox meanwhile: list its waiting approvals and try again.")
+        return SandboxChatError("That changed in the sandbox meanwhile: send with its chat and no message to see "
+                                "what it waits on now.")
     return _Unauthorized() if status in {401, 403} else SandboxChatError(
         f"The sandbox refused that ({code or status}).")
 
@@ -206,7 +229,7 @@ def _http(origin: str) -> Transport:
         except urllib.error.HTTPError as error:
             status, raw = error.code, error.read(65536)
         except (OSError, urllib.error.URLError):
-            raise SandboxChatError("The sandbox didn't answer: is it still running?") from None
+            raise SandboxUnreachable() from None
         try:
             return status, json.loads(raw.decode("utf-8")) if raw else None
         except ValueError:

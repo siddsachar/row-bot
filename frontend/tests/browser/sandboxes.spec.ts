@@ -178,7 +178,7 @@ test('what a sandbox waits on is asked here in its name, and the answer goes bac
   await expect(
     group.getByRole('radio', { name: /Approve/ }),
   ).toHaveAccessibleDescription(
-    'It goes ahead, inside the sandbox, this once.',
+    "It goes ahead this once, in the sandbox, with whatever it's connected to.",
   );
   await expect(group.getByRole('radio', { name: /Deny/ })).toBeVisible();
   await views(page, info, 'sandbox-answer', card);

@@ -96,7 +96,7 @@ row_bot_status: 737
 row_bot_update_setting: 1079
 row_bot_verify_proposal: 459
 run_command: 642
-sandbox: 2037
+sandbox: 2156
 save_memory: 646
 search_conversations: 768
 search_memory: 506
@@ -133,4 +133,4 @@ workspace_read_file: 626
 workspace_write_file: 556
 youtube_search: 660
 youtube_transcript: 725
-TOTAL (135 tools): 97891
+TOTAL (135 tools): 98010

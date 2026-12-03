@@ -25,15 +25,17 @@ def _answer(text: str, message_id: str) -> tuple:
     return (("token", text), CheckpointCommit((AIMessage(id=message_id, content=text),), message_id), ("done", None))
 
 
-def _sandbox(client) -> sandbox_chat.SandboxClient:
-    """The host's client of the sandbox, over the test client (its session cookie kept)."""
+def _sandbox(client, fault=None) -> sandbox_chat.SandboxClient:
+    """The host's client of the sandbox, over the test client (its session cookie kept). *fault* sees each request
+    after the sandbox handled it, and may lose its answer (raise) or change it (return another)."""
 
     def request(method, path, body, headers):
         response = client.request(method, path, json=body, headers=headers)
         try:
-            return response.status_code, response.json()
+            answer = response.status_code, response.json()
         except ValueError:
-            return response.status_code, None
+            answer = response.status_code, None
+        return (fault and fault(method, path, body)) or answer
 
     made = sandbox_chat.SandboxClient(request, "http://localhost", sleep=lambda _seconds: time.sleep(0.05))
     made.handshake()
@@ -71,6 +73,11 @@ def test_what_its_chat_waits_on_comes_back_and_the_persons_choice_goes_through_i
         [waiting] = asked.waiting
         assert (waiting.kind, waiting.chat) == ("approval", asked.chat) and not asked.working
         assert sandbox.waiting() == [waiting], "every chat's, for answer"
+        # A new message there would withdraw it, deciding for the person: refused, and it still waits.
+        with pytest.raises(sandbox_chat.SandboxChatError,
+                           match=f"It waits on the person \\({waiting.approval_id}\\): use answer first"):
+            sandbox.send("Yes, go ahead.", MODEL, asked.chat)
+        assert sandbox.waiting() == [waiting] and len(fake.calls) == 1
 
         view = sandbox.approval(waiting.approval_id)
         sandbox.resolve(waiting.approval_id, view, approve=True)
@@ -101,6 +108,32 @@ def test_a_chat_still_answering_says_so_and_a_new_message_there_waits_its_turn(s
         assert sandbox.follow(busy.chat).reply == "Done."
 
 
+def test_a_message_that_may_have_arrived_is_never_sent_twice(service, monkeypatch):
+    fake = ScriptedAgentStream(_answer("Ran the Email replies workflow.", "ran"), _answer("Ran it again.", "again"))
+    service.stream_factory = fake.stream
+
+    def lost_answer(method, path, body):
+        if body and body.get("type") == "conversation.submit":
+            raise sandbox_chat.SandboxUnreachable()  # It arrived; its answer didn't.
+
+    with _client(service) as client:
+        with pytest.raises(sandbox_chat.SandboxChatError, match="It may have got the message") as raised:
+            _sandbox(client, lost_answer).send("Run the Email replies workflow now.", MODEL)
+        [chat] = [item["id"] for item in service.list_conversations()["items"]]
+        assert f"send with chat {chat} and no message to check before sending again" in str(raised.value)
+        sandbox = _sandbox(client)
+        assert sandbox.follow(chat).reply == "Ran the Email replies workflow."
+
+        # Signed out while its reply is read: signing in again never sends the message once more.
+        signed_out = _sandbox(client, lambda method, path, body: (401, {"code": "unauthorized"})
+                              if path.endswith("/transcript") else None)
+        monkeypatch.setattr(sandbox_chat, "client", lambda _sandbox_id: signed_out)
+        with pytest.raises(sandbox_chat.SandboxChatError, match="It got the message") as raised:
+            sandbox_chat.signed_in("box-1", lambda made: made.send("Run it again.", MODEL, chat))
+        assert "don't send the message again" in str(raised.value)
+        assert len(fake.calls) == 2, "each message went once"
+
+
 def test_a_sandbox_with_no_model_is_never_sent_anything(service):
     with _client(service) as client:
         with pytest.raises(sandbox_chat.SandboxChatError, match="no model yet"):
@@ -128,4 +161,5 @@ def test_a_question_it_asks_is_answered_with_the_persons_choice(service):
         assert [option["label"] for option in view["questions"][0]["options"]] == ["Warm", "Brief"]
         sandbox.resolve(waiting.approval_id, view, approve=True, answers=[{"choices": [0], "other": ""}])
         assert sandbox.follow(sent.chat).reply == "Warm replies drafted."
-        assert resumed == [{"tone": {"row_bot_answer": "answered", "answers": [{"choices": [0], "other": ""}]}}],             "the person's choice (Warm) is what it goes on with"
+        assert resumed == [{"tone": {"row_bot_answer": "answered", "answers": [{"choices": [0], "other": ""}]}}], \
+            "the person's choice (Warm) is what it goes on with"

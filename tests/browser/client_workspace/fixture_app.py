@@ -2705,9 +2705,9 @@ def _sb5_resume(config: dict, thread: str, asked: dict, resume_values: dict):
         value = next(iter(resume_values.values()))
         choice = answer(_sb5_card(), value.get("answers"))["answers"][0] if outcome(value) == "answered" else {}
         approved = choice.get("choices") == [0]
-        content = ("The person approved it.\n\"Caf\u00e9 demo\" sandbox replied: \u00abSent the reply to Ana "
-                   "Ortiz.\u00bb" if approved else "The person denied it.\n\"Caf\u00e9 demo\" sandbox replied: "
-                   "\u00abI won't send it.\u00bb") + "\nIts chat: sandbox-chat (send with this chat to go on there)."
+        content = ("The person approved it." if approved else "The person denied it.") + (
+            "\nIts chat: sandbox-chat (send with this chat to go on there).\n\"Caf\u00e9 demo\" sandbox replied: "
+            + ("\u00abSent the reply to Ana Ortiz.\u00bb" if approved else "\u00abI won't send it.\u00bb"))
         result_id = fixture_id(identity + ":result")
         append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=asked["id"], name="sandbox",
                                                         content=content)])
