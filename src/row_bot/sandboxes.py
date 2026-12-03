@@ -110,8 +110,8 @@ def _folder(sandbox_id: str) -> Path:
     return sandboxes_root() / sandbox_id
 
 
-def _save(sandbox: Sandbox) -> None:
-    path = _folder(sandbox.sandbox_id) / "sandbox.json"
+def _save(sandbox: Sandbox, folder: Path | None = None) -> None:
+    path = (folder or _folder(sandbox.sandbox_id)) / "sandbox.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(f"sandbox.json.{uuid.uuid4().hex[:6]}.part")
     partial.write_text(json.dumps(asdict(sandbox)), encoding="utf-8", newline="\n")
@@ -444,12 +444,13 @@ def _follow(sandbox_id: str, process: subprocess.Popen, port: int, secret: str) 
 
 def _set(sandbox_id: str, **changes: Any) -> None:
     with _LOCK:
-        sandbox = _load(_folder(sandbox_id) / "sandbox.json")
+        folder = _folder(sandbox_id)  # Written back where it was read, even if the data folder changes meanwhile.
+        sandbox = _load(folder / "sandbox.json")
         if sandbox is None:
             return
         for name, value in changes.items():
             setattr(sandbox, name, value)
-        _save(sandbox)
+        _save(sandbox, folder)
 
 
 def _end(sandbox_id: str) -> None:
