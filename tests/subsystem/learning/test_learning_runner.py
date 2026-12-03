@@ -204,6 +204,46 @@ def test_train_now_frees_row_bots_own_idle_chat_model_before_training_takes_the_
     assert card.asked == [False] and lease_module.training_holds()
 
 
+def test_train_now_releases_through_local_release_before_training_holds_the_card(setup, monkeypatch):
+    # local_release gives nothing back while Learning's lease says training_holds() (#1181), so Train now's release
+    # has to run before training claims the card. This goes through the real release with a fake Ollama.
+    from row_bot import local_release, models
+    from row_bot.local_runtime import server
+    from row_bot.runtime import executions
+
+    loaded = ["qwen3.8:27b"]
+    held_when_unloaded: list[bool] = []
+
+    def ollama(path, payload=None, *, timeout=4.0):
+        if path == "/api/ps":
+            return {"models": [{"name": name} for name in loaded]}
+        held_when_unloaded.append(lease_module.training_holds())
+        loaded.remove(payload["model"])
+        return {}
+
+    monkeypatch.setattr(models, "_ollama_http_json", ollama)
+    monkeypatch.setattr(models, "get_current_model", lambda: "model:ollama:qwen3.8:27b")
+    monkeypatch.setattr(server, "loaded", lambda: [])
+    monkeypatch.setattr(executions, "generation_registry", SimpleNamespace(active=lambda: ()))
+    local_release._forget()
+    try:
+        with local_release.answering("ollama", "qwen3.8:27b"):  # one chat on Row-Bot's own local model, now done
+            pass
+        job = _plan(setup)
+        setup.when.now = DAY
+        setup.supervisor.gpu_free = lambda: not loaded
+        setup.supervisor.release_idle = None  # the real release
+
+        assert setup.supervisor.train_now(job.id).state == "preparing"
+        assert held_when_unloaded == [False] and loaded == []
+
+        loaded.append("qwen3.8:27b")  # the person chats on it again while it trains
+        assert lease_module.training_holds() and local_release.release_idle_models() == []
+        assert loaded == ["qwen3.8:27b"]
+    finally:
+        local_release._forget()
+
+
 def test_train_now_never_frees_a_model_while_a_chat_is_answered(setup):
     job = _plan(setup)
     setup.when.now = DAY
