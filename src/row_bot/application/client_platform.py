@@ -412,6 +412,11 @@ def _withdraw_turn_approvals(conversation_id: str, generation_id: str = "", *,
     return withdrawn
 
 
+def _kept_out_view(removed: tuple[str, ...]) -> list[dict[str, Any]]:
+    from row_bot.pasted_keys import kept_out
+    return kept_out(removed)
+
+
 class ClientPlatformService:
     def __init__(self, stream_factory: Callable | None = None,
                  resume_factory: Callable | None = None,
@@ -489,13 +494,15 @@ class ClientPlatformService:
                         note: str = "", retry: bool = False, shown: dict[str, str] | None = None,
                         linked: dict[str, Any] | None = None, held: tuple[dict, ...] = (),
                         tapped_choice: dict[str, str] | None = None,
-                        video_panel: dict[str, str] | None = None) -> Any:
+                        video_panel: dict[str, str] | None = None,
+                        kept_out: list[dict[str, Any]] | None = None) -> Any:
         """Single admission path for every conversation turn.
 
         ``retry`` runs the person's last message again in place: the turn it replaces goes in the same write that
         admits the new one, after every check has passed (``threads.append_checkpoint_messages``). ``shown``: what
         the transcript shows instead of the text, and its note (the person's message sent from a page). ``held``:
-        with a note, the messages other conversations left for a workflow run, shown under its line."""
+        with a note, the messages other conversations left for a workflow run, shown under its line. ``kept_out``:
+        the keys and sign-in code removed from the person's message (V17, ``pasted_keys.kept_out``), shown under it."""
         from langchain_core.messages import HumanMessage
         from row_bot import threads
         from row_bot.models import get_current_model
@@ -568,6 +575,9 @@ class ClientPlatformService:
                 # The Video panel's request (C1): the person's own words, from one of its buttons. Never a note: the
                 # turn stays the person's request; this only says which button sent it.
                 public_metadata = {**public_metadata, "video_panel": dict(video_panel)}
+            if kept_out and text is not None:
+                public_metadata = {**public_metadata, "row_bot_ui": {
+                    **dict(public_metadata.get("row_bot_ui") or {}), "kept_out": [dict(item) for item in kept_out]}}
             first_message = text is not None and not note and not threads.get_latest_checkpoint_revision(conversation_id)
             # A retry finds the turn it replaces by what the chat shows of the person's message.
             retry_text = ((shown["text"] if shown else text)
@@ -1499,10 +1509,12 @@ class ClientPlatformService:
             return self.stop_conversation(target, str(payload.get("generation_id") or ""))
         if kind == "conversation.steer":
             from row_bot.agent_orchestrator import get_active_orchestration, route_parent_steering
+            from row_bot.pasted_keys import scrub
+            steering = scrub(str(payload.get("text") or ""))  # V17, as a sent message
             orchestration = get_active_orchestration(target)
             routed = route_parent_steering(parent_thread_id=target,
                 incoming_generation_id=str(payload.get("steering_id") or command["command_id"]),
-                content=str(payload.get("text") or "")) if orchestration else None
+                content=steering.text) if orchestration else None
             if not routed:
                 from row_bot.application.client_queue import enqueue
                 return enqueue(self, target, str(payload.get("steering_id") or command["command_id"]),
@@ -1643,7 +1655,8 @@ class ClientPlatformService:
                approval_context: dict | None = None, queue_record: dict | None = None,
                frozen_context: dict | None = None,
                runtime_surface: str = "normal_chat",
-               followup: Any = None) -> dict:
+               followup: Any = None, kept_out: tuple[str, ...] = ()) -> dict:
+        """Run a turn. ``kept_out``: what was already removed from a queued message's text (V17)."""
         if self.registry.active(conversation_id):
             raise ClientPlatformError("generation_active")
         if not resume:
@@ -1716,6 +1729,11 @@ class ClientPlatformService:
         text = str(payload.get("text") or "")
         if followup is not None:
             text = followup.prompt
+        elif not resume:
+            # A key or sign-in code the person pasted never reaches history, memory or the model (V17).
+            from row_bot.pasted_keys import scrub
+            cleaned = scrub(text)
+            text, kept_out = cleaned.text, (*kept_out, *cleaned.removed)
         attachment_refs = list(payload.get("attachment_refs") or ())
         page_id = str(payload.get("page_id") or "")
         if page_id and (resume or followup is not None or queue_record is not None or frozen_context is not None
@@ -1863,7 +1881,8 @@ class ClientPlatformService:
                 linked=({"text": followup.shown or followup.prompt, **(followup.linked_from or {})}
                         if followup is not None and followup.kind == "linked" else None),
                 held=followup.held if followup is not None else (),
-                tapped_choice=tapped, video_panel=panel)
+                tapped_choice=tapped, video_panel=panel,
+                kept_out=_kept_out_view(kept_out) if kept_out and followup is None else None)
         except BaseException:
             if page_id:
                 from row_bot import pages
