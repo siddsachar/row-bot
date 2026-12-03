@@ -598,8 +598,11 @@ export const CHANGE_NAMES: Record<LearningChangeView['change'], string> = {
 export function whyWords(change: LearningChangeView): string {
   const { why } = change;
   const parts: string[] = [];
+  const kept = why.held_back
+    ? ` (${why.held_back.toLocaleString()} kept back to test the change)`
+    : '';
   if (why.corrections)
-    parts.push(`you corrected Row-Bot ${timesWords(why.corrections)}`);
+    parts.push(`you corrected Row-Bot ${timesWords(why.corrections)}${kept}`);
   if (why.stops) parts.push(`you stopped it ${timesWords(why.stops)}`);
   if (why.retries)
     parts.push(`you asked it to try again ${timesWords(why.retries)}`);
@@ -689,11 +692,18 @@ export const VERDICT_LINES: Record<
 /**
  * The verdict line under a test's table. The table counts whole tasks, but the verdict reads every
  * try (each task runs 3 times): when the counts tie, the line says the difference was in the tries.
+ * A test of too few chats to tell any difference from chance says so instead (L-a).
  */
 export function verdictWords(
   test: NonNullable<LearningChangeView['test']>,
 ): string {
   const own = test.rows?.[0];
+  if (
+    test.too_small &&
+    own !== undefined &&
+    (test.verdict === 'no_difference' || test.verdict === 'worse')
+  )
+    return `Too small a test to tell: only ${plural(own.total, 'task')} like it that it hadn’t seen. Not used.`;
   const tie = own !== undefined && own.without === own.with_change;
   if (tie && test.verdict === 'worse')
     return 'Worse on its own kind of work: as many tasks passed, but they passed less often over repeated tries. Not used.';

@@ -5712,6 +5712,8 @@ class LearningChangeWhy(WireModel):
 
     chats: int = Field(ge=0)
     corrections: int = Field(ge=0)
+    # How many of the corrections were kept back to test the change (never shown to the drafting, E10).
+    held_back: int = Field(default=0, ge=0)
     stops: int = Field(ge=0)
     retries: int = Field(ge=0)
     denials: int = Field(ge=0)
@@ -5738,6 +5740,8 @@ class LearningChangeTest(WireModel):
     # "Testing used 85K tokens · Small test, so expect some variation."
     note: str = Field(max_length=300)
     small: bool
+    # Too few chats of its own kind of work to tell any difference from chance: "Too small a test to tell".
+    too_small: bool = False
     tested_at: str | None = Field(default=None, max_length=64)
     # Experiment details: the mean paired difference on its kind of work, in points, and its 95% interval.
     difference: float | None = None

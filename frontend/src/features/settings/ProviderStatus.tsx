@@ -73,10 +73,6 @@ const sourceLabels: Record<string, string> = {
   no_auth: 'No API key required',
   not_running: 'Not running',
 };
-/** The app whose sign-in a subscription can borrow. */
-const cliApps: Record<string, string> = {
-  codex: 'Codex',
-};
 /** The account a subscription signs in with (no key involved). */
 const subscriptionAccounts: Record<string, string> = {
   codex: 'ChatGPT',
@@ -86,11 +82,9 @@ function notConnectedDetail(card: ProviderLiveCard) {
   const account = subscriptionAccounts[card.provider_id] ?? card.display_name;
   return `Sign in with your ${account} account`;
 }
+// Another app's sign-in on this computer (Codex's) is never offered: Row-Bot's
+// chats can't use it, so ChatGPT is signed in to here (V3).
 function sourceLabel(card: ProviderLiveCard, place: PlaceWords) {
-  const app = cliApps[card.provider_id] ?? 'its own app';
-  if (card.source === 'external_cli') return `Uses your ${app} sign-in`;
-  if (card.source === 'external_cli_detected')
-    return `${app} is signed in on ${place.name}; not used yet`;
   if (card.source === 'local_daemon') return `Running on ${place.name}`;
   return sourceLabels[card.source];
 }
@@ -458,17 +452,6 @@ export default function ProviderStatus({
     if (card.provider_id === 'xai_oauth' && onSubscriptionOption)
       actions.push({
         label: 'Set up xAI sign-in',
-        icon: <KeyRound size={16} aria-hidden />,
-        onSelect: handOff(() => onSubscriptionOption(card.provider_id)),
-      });
-    if (
-      card.provider_id === 'codex' &&
-      card.external_reference_exists &&
-      !card.configured &&
-      onSubscriptionOption
-    )
-      actions.push({
-        label: `Use your ${cliApps[card.provider_id] ?? card.display_name} sign-in`,
         icon: <KeyRound size={16} aria-hidden />,
         onSelect: handOff(() => onSubscriptionOption(card.provider_id)),
       });

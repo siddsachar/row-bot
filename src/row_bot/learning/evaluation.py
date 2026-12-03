@@ -1249,6 +1249,9 @@ PERMUTATIONS = 10_000
 ANALYSIS_SEED = 20_261_022
 #: Fewer counted problems than this: no confirmatory test (reported as descriptive only).
 MIN_PROBLEMS = 30
+#: The fewest clusters (source chats; a pack task is its own) with which the paired permutation test could tell any
+#: difference from chance at all: its smallest two-sided p-value is 2 / 2**k, above 5% with 5 or fewer.
+MIN_CLUSTERS_TO_TELL = 6
 #: Non-inferiority margin: worse by at most 10 points.
 MARGIN = 0.10
 
@@ -1336,6 +1339,13 @@ def interval_verdict(analysis: Mapping[str, Any]) -> str:
     if high < 0:
         return "worse"
     return "unclear"
+
+
+def can_tell(analysis: Mapping[str, Any]) -> bool:
+    """Whether a paired analysis had enough clusters to tell any difference from chance (:data:`MIN_CLUSTERS_TO_TELL`);
+    a smaller test can't show a change is better or worse, whatever it found."""
+
+    return int(analysis.get("clusters") or 0) >= MIN_CLUSTERS_TO_TELL
 
 
 def _analysis(first: Sequence[CaseResult], second: Sequence[CaseResult], clusters: Mapping[str, str], *,
@@ -1893,10 +1903,11 @@ def audit_check(arms: Sequence[Arm], *, asked_by: str, client: ModelClient | Non
     ``verifiers`` leaves out hidden tasks checked any other way (``code_tests`` need a container
     for automatic runs, O21); ``on_progress(done, total)`` counts tasks, nothing more.
 
-    ``focus`` (a change's test, L3b) runs only some of the person's hidden work, chosen here: up to
-    ``own`` problems of its kind of work (held-out corrections first, then the newest) and up to
-    ``other`` of other kinds, each labelled with its kind of work (a problem whose episode had none is
-    classified from the person's own request, ``kinds``)."""
+    ``focus`` (a change's test, L3b) runs only some of the person's hidden work, chosen here: the problems
+    from the chats its evidence came from first, then up to ``own`` problems of its kind of work (held-out
+    corrections first, then the newest) and up to ``other`` of other kinds, each labelled with its kind of
+    work (a problem whose episode had none is classified from the person's own request, ``kinds``). A
+    problem no check could decide isn't run (``decidable``)."""
 
     from row_bot.learning.store import LearningStore
 
@@ -1914,7 +1925,8 @@ def audit_check(arms: Sequence[Arm], *, asked_by: str, client: ModelClient | Non
         drawn = vault.drawn_ids(leave_out)
         replay = [case for case in replay if case.decision_id not in drawn]
     if focus is not None:
-        replay = _focused(replay, focus)
+        judged = judge is not None and calibration is not None and calibration.reliable
+        replay = _focused(replay, focus, judged=judged)
         tasks = _per_pack(tasks, focus.packs)
     total = (len(tasks) + len(replay)) * len(arms) * max(1, int(repeats))
     done = [0]
@@ -1961,6 +1973,11 @@ class Focus:
     other: int = 4
     # The packs' hidden tasks: at most this many of each pack asked for (None: all of them).
     packs: int | None = None
+    # The chats the change's evidence came from, those kept back to test it included (None: not known). Their hidden
+    # problems are its own work first, whatever kind each was filed under, up to ``related`` of them (more than
+    # ``own`` when there are). Other work is no one kind: a change from it is tested on these alone when there are any.
+    conversations: frozenset[str] | None = None
+    related: int = 16
 
 
 def kind_label_of(case: ReplayCase) -> str:
@@ -1986,17 +2003,54 @@ def _per_pack(tasks: Sequence[PackTask], limit: int | None) -> list[PackTask]:
     return kept
 
 
-def _focused(replay: Sequence[ReplayCase], focus: Focus) -> list[ReplayCase]:
+def decidable(case: ReplayCase, *, judged: bool = False) -> bool:
+    """Whether a check can decide a replayed problem: a long written answer (an email, an update, a report) is
+    left unverified without a calibrated judge (``compare_action``), so running it would decide nothing."""
+
+    written = not case.reference.tool_calls and case.check == "exact_action" and len(case.reference.text) > SHORT_TEXT
+    return judged or not written
+
+
+def _related(case: ReplayCase, focus: Focus) -> bool:
+    return bool(focus.conversations) and (case.conversation_id or case.thread_id) in (focus.conversations or ())
+
+
+def _corrections_first(case: ReplayCase) -> tuple[bool, float, str]:
+    return case.reference_source != "corrected", -case.created_at, case.decision_id
+
+
+def _focused(replay: Sequence[ReplayCase], focus: Focus, *, judged: bool = False) -> list[ReplayCase]:
+    """The hidden problems a change's test runs: those from its own chats first (held-out corrections first,
+    then the newest), then others of its kind of work up to ``own``, then ``other`` of other kinds. A problem no
+    check can decide (:func:`decidable`) isn't run."""
+
     from row_bot.learning import kinds
 
-    labelled = [replace(case, kind_of_work=kind_label_of(case)) for case in replay]
     mine = kinds.label(focus.kind)
-    own = sorted((case for case in labelled if case.kind_of_work == mine),
-                 key=lambda case: (case.reference_source != "corrected", -case.created_at, case.decision_id))
-    others = sorted((case for case in labelled if case.kind_of_work != mine),
+    runnable = [case for case in replay if decidable(case, judged=judged)]
+    related = sorted((replace(case, kind_of_work=mine) for case in runnable if _related(case, focus)),
+                     key=_corrections_first)
+    rest = [replace(case, kind_of_work=kind_label_of(case)) for case in runnable if not _related(case, focus)]
+    own = related[: max(0, int(focus.own), int(focus.related))]
+    if not (related and focus.kind == kinds.OTHER):  # other work is no one kind: its own chats, when there are any
+        own += sorted((case for case in rest if case.kind_of_work == mine),
+                      key=_corrections_first)[: max(0, int(focus.own) - len(own))]
+    others = sorted((case for case in rest if case.kind_of_work != mine),
                     key=lambda case: (-case.created_at, case.decision_id))
-    chosen = own[: max(0, int(focus.own))] + others[: max(0, int(focus.other))]
+    chosen = own + others[: max(0, int(focus.other))]
     return sorted(chosen, key=lambda case: (case.created_at, case.decision_id))
+
+
+def unchecked_size(*, asked_by: str, store: Any | None = None, focus: Focus) -> int:
+    """How many hidden problems from a change's own chats (``focus.conversations``) no check can decide without a
+    judge, so a change's test doesn't run them (a count only, E10)."""
+
+    if not focus.conversations:
+        return 0
+    vault = _vault(store)
+    who = f"{_caller()}: {asked_by}".strip(": ")
+    return sum(1 for item in vault.replay_tasks(asked_by=who)
+               if _related(case := ReplayCase.from_content(item), focus) and not decidable(case))
 
 
 def _origin(corrected: bool | None) -> str | None:
@@ -2488,7 +2542,11 @@ __all__ = [
     "judge_trial",
     "trial_size",
     "Focus",
+    "MIN_CLUSTERS_TO_TELL",
+    "can_tell",
+    "decidable",
     "kind_label_of",
+    "unchecked_size",
     "freeze_check",
     "holm",
     "CalibrationCase",
