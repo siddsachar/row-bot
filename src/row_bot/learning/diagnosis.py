@@ -3,13 +3,14 @@
 Once a night in quiet hours (after Dream, under the lease, before training; ``runner``) Learning:
 
 1. **Groups issues by kind of work** (``kinds``) and what went wrong: the person corrected an answer
-   (Teach, or the next message, ``corrections``), a step (Teach on a step), stopped a turn, retried it,
-   turned down an action, or steps kept failing. Each issue keeps its evidence: which decisions, how
-   many chats, corrections against failures. Only the person's own work is captured at all (D27);
-   imported past chats (partial) count as evidence, never as hidden problems (O89).
+   (Teach, whatever its reason, or the next message, ``corrections``), a step (Teach on a step), stopped a
+   turn, retried it, turned down an action, or steps kept failing. Each issue keeps its evidence: which
+   decisions, how many chats, corrections against failures. Only the person's own work is captured at all
+   (D27); imported past chats (partial) count as evidence, never as hidden problems (O89).
 2. **Leaves out what is held for testing** (E10): any turn holding a held-out decision
-   (``LearningStore.held_out_ids``) and the redo after a held-out correction. This module never
-   imports the audit vault (``sealing`` refuses it).
+   (``LearningStore.held_out_ids``) and the turns that redid a held-out correction, up to the one the person
+   accepted (its reference). What the person said there is still counted, as kept back to test the change
+   (``Issue.held``), and never shown. This module never imports the audit vault (``sealing`` refuses it).
 3. **Deduplicates against changes already open, used or turned down** (evolution's proposals and
    this archive's attempts): nothing turned down is proposed again without new evidence.
 4. **Diagnoses each issue with one call** (``learning_diagnosis`` in the usage ledger, the default
@@ -64,8 +65,8 @@ CLAUDE_PLAN_WORDS = ("Learning's improvement work needs a model other than your 
                      "default model to let Learning look for things to improve.")
 NO_MODEL_WORDS = "Learning needs a default model to look for things to improve."
 
-Facet = Literal["corrected", "wrong_step", "ignored", "stopped", "retried", "denied", "failed"]
-FACETS: tuple[str, ...] = ("corrected", "wrong_step", "ignored", "stopped", "retried", "denied", "failed")
+Facet = Literal["corrected", "wrong_step", "stopped", "retried", "denied", "failed"]
+FACETS: tuple[str, ...] = ("corrected", "wrong_step", "stopped", "retried", "denied", "failed")
 # The person's own feedback (E9); a failed step is tool output.
 PERSON_KINDS = frozenset({"teach", "next_message_correction", "stop", "retry", "approval_denied"})
 Change = Literal["lesson", "way_of_working", "create_skill", "patch_skill", "train", "needs_examples", "wait"]
@@ -98,6 +99,7 @@ class Evidence:
     untrusted: bool = False
     note: str = ""
     category: str | None = None
+    answer: str = ""  # a Teach's "What should it have done?"
 
     @property
     def from_person(self) -> bool:
@@ -114,10 +116,32 @@ class Issue:
     single: str | None = None  # the one signal it holds (the ablation's single-signal arm)
     # The person's answers to quick questions about it (L4b): {question, answer, at}, their own feedback.
     answers: list[dict[str, Any]] = field(default_factory=list)
+    # The person's feedback on held-out work (E10): kept back to test the change, so counted but never shown and
+    # never used to decide whether there is enough to draft from.
+    held: list[Evidence] = field(default_factory=list)
 
     @property
     def key(self) -> str:
         return f"{self.kind}:{self.facet}" + (f":{self.single}" if self.single else "")
+
+    def why(self) -> dict[str, int]:
+        """What the person is told under Why, in counts: every chat and correction, those kept back to test the
+        change too. A reply corrected both with Teach and in the next message is one correction."""
+
+        everything = [*self.evidence, *self.held]
+        sources = Counter(item.source for item in everything)
+        corrected = {item.decision_id for item in everything if item.source in corrections.CORRECTING_KINDS}
+        shown = {item.decision_id for item in self.evidence if item.source in corrections.CORRECTING_KINDS}
+        return {
+            "chats": len({item.conversation_id for item in everything}),
+            "corrections": len(corrected),
+            "held_back": len(corrected - shown),
+            "stops": sources["stop"],
+            "retries": sources["retry"],
+            "denials": sources["approval_denied"],
+            "failures": sources["failed"],
+            "imported": sum(1 for item in everything if item.imported),
+        }
 
     def counts(self) -> dict[str, int]:
         sources = Counter(item.source for item in self.evidence)
@@ -164,20 +188,28 @@ class Issue:
 
 
 def _facet_of(signal: Signal) -> str:
+    # A Teach on an answer is a correction of it whatever reason the person picked ("Ignored my instructions"
+    # too): one issue with the next-message corrections of the same work, so one draft sees them all.
     if signal.kind == "teach":
-        return {"wrong_tool_or_step": "wrong_step", "ignored_instructions": "ignored"}.get(str(signal.category or ""),
-                                                                                            "corrected")
+        return "wrong_step" if signal.category == "wrong_tool_or_step" else "corrected"
     return {"next_message_correction": "corrected", "stop": "stopped", "retry": "retried",
             "approval_denied": "denied"}.get(signal.kind, "corrected")
 
 
-def _left_out(book: corrections.Book, held: set[str]) -> set[str]:
+def _left_out(book: corrections.Book, held: set[str], store: LearningStore, now: float) -> set[str]:
     """Episodes drafting may not look at (E10): any holding a held-out decision, and each turn that
-    redid a held-out correction (its corrected action)."""
+    redid a held-out correction up to the one the person accepted (its corrected action, the hidden
+    problem's reference), the redos they corrected again on the way included."""
 
-    out = {decision.episode_id for decision_id in held if (decision := book.decisions.get(decision_id))}
+    out: set[str] = set()
     for decision_id in held:
+        decision = book.decisions.get(decision_id)
+        if decision is None:
+            continue
+        out.add(decision.episode_id)
         out |= {episode.id for episode in book.followers.get(decision_id, ())}
+        chain, _accepted = corrections.redo_chain(store, decision, clock=lambda: now, book=book)
+        out |= {episode.id for episode in chain}
     return out
 
 
@@ -199,10 +231,11 @@ def collect(store: LearningStore, *, now: float, book: corrections.Book | None =
 
     book = book or corrections.Book(store)
     held = store.held_out_ids()
-    skipped_episodes = _left_out(book, held)
+    skipped_episodes = _left_out(book, held, store, now)
     since = now - LOOKBACK_DAYS * 86_400
     left: Counter[str] = Counter()
     found: list[Evidence] = []
+    kept: list[Evidence] = []  # the person's feedback on held-out work: counted, never shown
     for signal in book.signals:
         if not since <= signal.created_at <= now or not signal.decision_id:
             continue
@@ -210,16 +243,18 @@ def collect(store: LearningStore, *, now: float, book: corrections.Book | None =
         if decision is None:
             left["gone"] += 1
             continue
-        if decision.id in held or decision.episode_id in skipped_episodes:
-            left["held_out"] += 1
-            continue
         episode = book.episodes.get(decision.episode_id)
-        found.append(Evidence(
+        item = Evidence(
             signal.kind, _facet_of(signal), decision.id, decision.episode_id, decision.thread_id,
             decision.conversation_id or decision.thread_id, signal.created_at, signal.id,
             bool(episode is not None and episode.historical), decision.untrusted, str(signal.note or ""),
-            signal.category,
-        ))
+            signal.category, str(signal.answer or ""),
+        )
+        if decision.id in held or decision.episode_id in skipped_episodes:
+            left["held_out"] += 1
+            kept.append(item)
+            continue
+        found.append(item)
     signalled = {item.decision_id for item in found}
     for decision in book.decisions.values():
         if decision.kind != "tool_call" or decision.status not in ("error", "timeout"):
@@ -244,6 +279,11 @@ def collect(store: LearningStore, *, now: float, book: corrections.Book | None =
             continue
         key = (kind, item.facet)
         groups.setdefault(key, Issue(kind, item.facet)).evidence.append(item)
+    if not single:
+        for item in kept:
+            issue = groups.get((kind_of(book, book.episodes.get(item.episode_id)), item.facet))
+            if issue is not None:  # an issue is drafted from what it may show; this only counts with it
+                issue.held.append(item)
     from row_bot.learning import question
 
     answered = question.answers_for(store)
@@ -340,7 +380,6 @@ SYSTEM = system_prompt()
 _FACET_WORDS = {
     "corrected": "the person corrected Row-Bot's answer",
     "wrong_step": "the person said Row-Bot took a wrong step or used the wrong tool",
-    "ignored": "the person said Row-Bot ignored their instructions",
     "stopped": "the person stopped Row-Bot while it worked",
     "retried": "the person asked Row-Bot to try again",
     "denied": "the person turned down an action Row-Bot asked to take",
@@ -392,10 +431,12 @@ def describe(store: LearningStore, book: corrections.Book, issue: Issue, *, now:
     def _clip(text: str, limit: int = excerpt) -> str:
         return _clipped(text, limit)
 
-    counts = issue.counts()
+    counts = issue.why()
+    kept = (f"; {len(issue.held)} of them kept back to test the change, so not shown" if issue.held else "")
     lines = [f"Kind of work: {kinds.label(issue.kind)}.",
              f"What went wrong: {_FACET_WORDS.get(issue.facet, issue.facet)} "
-             f"({len(issue.evidence)} times in {counts['chats']} chats).", ""]
+             f"({len(issue.evidence) + len(issue.held)} times in {counts['chats']} chats{kept}).", ""]
+    hidden = _left_out(book, store.held_out_ids(), store, now) if examples.show_redo else set()
     if examples.order == "newest_first":
         ordered = sorted(issue.evidence, key=lambda item: -item.at)
     else:
@@ -417,6 +458,8 @@ def describe(store: LearningStore, book: corrections.Book, issue: Issue, *, now:
         if item.source == "teach":
             what = item.category.replace("_", " ") if item.category else "something was wrong"
             lines.append(f"   The person taught Row-Bot ({what}): {_clip(item.note) or '(no note)'}")
+            if item.answer:
+                lines.append(f"   The person said what it should have done: {_clip(item.answer)}")
         elif item.source == "next_message_correction":
             follower = book.next_episode(episode) if episode else None
             lines.append(f"   The person's next message: {_clip(book.text_of(follower)) if follower else '(not kept)'}")
@@ -430,7 +473,8 @@ def describe(store: LearningStore, book: corrections.Book, issue: Issue, *, now:
             lines.append("   No feedback from the person: the step failed.")
         if examples.show_redo and decision is not None and item.source in ("teach", "next_message_correction", "retry"):
             redo = corrections.accepted_redo(store, decision, clock=lambda: now, book=book)
-            first = corrections.first_call(book, redo) if redo is not None else None
+            # A redo the chat reached through a held-out correction is that hidden problem's reference (E10).
+            first = corrections.first_call(book, redo) if redo is not None and redo.id not in hidden else None
             if first is not None:
                 calls, answer = _output_text(store, first)
                 done = f"called {', '.join(calls)}" if calls else f"answered: {_clip(answer, 300)}"
@@ -552,17 +596,24 @@ def e9_problems(issue: Issue, found: Diagnosis) -> list[str]:
     return problems
 
 
-def _why(issue: Issue) -> dict[str, int]:
-    counts = issue.counts()
-    return {key: counts[key] for key in ("chats", "corrections", "stops", "retries", "denials", "failures",
-                                         "imported")}
+def issue_conversations(store: LearningStore, key: str, *, now: float) -> frozenset[str] | None:
+    """The chats an issue's evidence came from, those whose feedback was kept back to test its change too (E10:
+    the hidden problems from them are its own work, ``evaluation.Focus``); None when no such issue is found now."""
+
+    if not key or not store.exists():
+        return None
+    issues, _left = collect(store, now=now, single=key.count(":") >= 2)
+    issue = next((item for item in issues if item.key == key), None)
+    if issue is None:
+        return None
+    return frozenset(item.conversation_id for item in (*issue.evidence, *issue.held))
 
 
 def _propose(issue: Issue, found: Diagnosis, attempt_id: str, *, never_automatic: bool) -> dict[str, Any]:
     from row_bot import evolution
 
     learning = {"issue": issue.key, "attempt_id": attempt_id, "kind_of_work": issue.kind, "state": "waiting_to_test",
-                "never_automatic": never_automatic, "why": _why(issue), "facet": issue.facet}
+                "never_automatic": never_automatic, "why": issue.why(), "facet": issue.facet}
     proposal_type = _PROPOSAL_TYPE[found.change]
     title = found.title or found.skill_name or kinds.label(issue.kind)
     if found.change in ("lesson", "way_of_working"):
@@ -888,6 +939,7 @@ __all__ = [
     "drafts",
     "e9_problems",
     "forget_gone",
+    "issue_conversations",
     "kind_of",
     "last_night",
     "note_night",
