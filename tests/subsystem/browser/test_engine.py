@@ -449,7 +449,7 @@ def test_while_recording_the_page_keeps_the_recordings_size_whatever_the_pane_do
     settle()
     engine.set_viewport("desktop", 1, "chat-a")  # A desktop size chosen before gives way to the recording's.
     ended: list[str] = []
-    recorder = engine.start_recording(tmp_path / "rec.mp4", max_seconds=60, size_limit=10_000_000,
+    recorder = engine.start_recording(tmp_path / "rec.mp4", size_limit=10_000_000,
                                       on_end=lambda reason, _video: ended.append(reason), thread_id="chat-a")
     recording = {"width": 1440, "height": 810, "deviceScaleFactor": 2.0, "mobile": False}
     assert recorder.size == (2880, 1620), "twice over (C9): a video's zoom on it stays sharp"
@@ -484,7 +484,7 @@ def test_a_recording_of_a_phone_size_keeps_the_phone_shape(chromium, tmp_path):
 
     engine.act("chat-a", "Open", open_tab, settle=False)
     engine.set_viewport("phone", None, "chat-a")
-    recorder = engine.start_recording(tmp_path / "rec.mp4", max_seconds=60, size_limit=10_000_000,
+    recorder = engine.start_recording(tmp_path / "rec.mp4", size_limit=10_000_000,
                                       on_end=lambda *_: None, thread_id="chat-a")
     assert recorder.size == (1170, 2532), "390×844 at 3×, within 2880"
     engine.stop_recording("chat-a", "agent")

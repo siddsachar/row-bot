@@ -397,7 +397,7 @@ def _inputs(edit: VideoEdit, request: Request, ffmpeg: Any, folder: Path) -> lis
         _check(edit)
         if source.ref:
             name = f"input-{index}{'.png' if source.kind == 'image' else '.mp4'}"
-            (folder / name).write_bytes(source.read_bytes())
+            _copy_in(edit, source, ffmpeg, folder, name)
             path, identity = name, f"ref:{source.ref}"
         else:
             path = str(source.path)
@@ -409,6 +409,32 @@ def _inputs(edit: VideoEdit, request: Request, ffmpeg: Any, folder: Path) -> lis
         info = still_info(folder / path) if source.kind == "image" else probe_video(ffmpeg, path, folder)
         inputs.append(InputVideo(path=path, info=info, label=source.label, identity=identity))
     return inputs
+
+
+def _copy_in(edit: VideoEdit, source: Any, ffmpeg: Any, folder: Path, name: str) -> None:
+    """A chat file copied into the edit's folder as *name*; a long recording's parts joined there into one (V8)."""
+    from dataclasses import replace
+
+    from row_bot.video_editing import join_arguments
+
+    (folder / name).write_bytes(source.read_bytes())
+    if not source.later_parts:
+        return
+    stem = Path(name).stem
+    parts = [folder / name]
+    for number, ref in enumerate(source.later_parts, start=2):
+        _check(edit)
+        parts.append(folder / f"{stem}-part-{number}.mp4")
+        parts[-1].write_bytes(replace(source, ref=ref, later_parts=()).read_bytes())
+    listing = folder / f"{stem}-parts.txt"
+    listing.write_text("ffconcat version 1.0\n" + "".join(
+        "file '" + f"file:{part.resolve().as_posix()}".replace("'", "'\\''") + "'\n" for part in parts),
+        encoding="utf-8", newline="\n")
+    _set(edit, detail="Joining the recording's parts")
+    _run_process(edit, ffmpeg, join_arguments(listing.name, f"{stem}-joined.mp4"), folder, "Join recording parts")
+    os.replace(folder / f"{stem}-joined.mp4", folder / name)
+    for path in [*parts[1:], listing]:
+        path.unlink(missing_ok=True)
 
 
 def _covers(edit: VideoEdit, request: Request, ffmpeg: Any, folder: Path) -> dict[str, Any]:
@@ -439,7 +465,7 @@ def _covers(edit: VideoEdit, request: Request, ffmpeg: Any, folder: Path) -> dic
             continue
         if source.ref:
             path = f"cover-{index}.mp4"
-            (folder / path).write_bytes(source.read_bytes())
+            _copy_in(edit, source, ffmpeg, folder, path)
         else:
             path = str(source.path)
         found[name] = InputVideo(path=path, info=probe_video(ffmpeg, path, folder), label=source.label)

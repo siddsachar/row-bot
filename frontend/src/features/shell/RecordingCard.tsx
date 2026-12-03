@@ -109,11 +109,11 @@ export function RecordingCard({
             label={status.label}
             showLabel
           />
-          {view.status === 'recording' ? (
-            <span>Stops by itself at {clockWords(view.max_seconds)}</span>
-          ) : (
-            stopped && <span>{stopped}</span>
-          )}
+          {view.status === 'recording'
+            ? view.max_seconds > 0 && (
+                <span>Stops by itself at {clockWords(view.max_seconds)}</span>
+              )
+            : stopped && <span>{stopped}</span>}
         </span>
       </div>
       {view.status === 'recording' && (
@@ -129,21 +129,25 @@ export function RecordingCard({
           {error}
         </p>
       )}
-      {view.status === 'saved' && view.media_ref && (
-        <div className="recording-card-preview">
-          <MediaPreview
-            reference={view.media_ref}
-            mime={view.mime_type ?? 'video/mp4'}
-            label={subject}
-            downloadName={
-              view.kind === 'screen'
-                ? 'screen-recording.mp4'
-                : 'browser-recording.mp4'
-            }
-            size={view.size_bytes ?? undefined}
-          />
-        </div>
-      )}
+      {view.status === 'saved' &&
+        view.media_ref &&
+        [view.media_ref, ...view.later_parts].map((reference, index, all) => (
+          <div className="recording-card-preview" key={reference}>
+            <MediaPreview
+              reference={reference}
+              mime={view.mime_type ?? 'video/mp4'}
+              label={
+                all.length > 1
+                  ? `${subject}, part ${index + 1} of ${all.length}`
+                  : subject
+              }
+              downloadName={`${view.kind === 'screen' ? 'screen' : 'browser'}-recording${
+                all.length > 1 ? `-part-${index + 1}` : ''
+              }.mp4`}
+              size={all.length > 1 ? undefined : (view.size_bytes ?? undefined)}
+            />
+          </div>
+        ))}
     </div>
   );
 }
