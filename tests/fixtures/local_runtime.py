@@ -175,14 +175,19 @@ def fake_build(files: FakeFiles, *, version_exit: int = 0, tarball: bool = False
 
 
 def fake_model(files: FakeFiles, data: bytes = b"GGUF" + b"\x00" * 4096, *, served: bytes | None = None,
-               model_id: str = "qwen3.5-4b") -> models.Model:
-    """A catalog model whose pinned file is ``data`` (``served``: what the server sends instead)."""
+               model_id: str = "qwen3.5-4b", projector: bytes | None = None) -> models.Model:
+    """A catalog model whose pinned file is ``data`` (``served``: what the server sends instead), with
+    ``projector`` as its pinned vision projector when given."""
 
     real = models.get(model_id)
     assert real is not None
+    seeing = {} if projector is None else {"projector": f"{real.id}-mmproj-test.gguf",
+                                           "projector_size": len(projector), "projector_sha256": sha256(projector)}
     model = models.Model(real.id, real.name, real.repo, real.revision, f"{real.id}-test.gguf", len(data),
-                         sha256(data), real.billions, real.kv_bytes_per_token)
+                         sha256(data), real.billions, real.kv_bytes_per_token, **seeing)
     files.add(model.file, served if served is not None else data)
+    if projector is not None:
+        files.add(model.projector, projector)
     return model
 
 

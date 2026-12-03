@@ -2792,7 +2792,10 @@ class LocalModelOption(WireModel):
     # A smaller model of the generation before the default, offered where the default doesn't fit.
     older: bool
     installed: bool
-    # What pressing Download would fetch now (the build too when it isn't installed); 0 when ready.
+    # Downloaded with its vision projector: it reads the pictures added to a chat (5.4.1 V1).
+    sees_images: bool = False
+    # What pressing Download would fetch now (the build too when it isn't installed, the vision projector when
+    # an installed model hasn't got it); 0 when ready.
     download_bytes: int = Field(ge=0)
 
 
@@ -8002,6 +8005,9 @@ class LocalModelSettingsView(WireModel):
     thinking: LocalModelThinkingSettings
     reply_limit: LocalModelReplyLimitSettings
     sampling: LocalModelSamplingSettings
+    # Whether it reads the pictures added to a chat: Row-Bot's own models (their vision projector, 5.4.1 V1);
+    # None where Row-Bot doesn't know.
+    sees_images: bool | None = None
     # Row-Bot's own server after a window change: from its next start, restarted now, or once it is idle.
     applied: Literal["next_start", "restarted", "when_idle"] | None = None
     # LM Studio's answer to a reload, in words.

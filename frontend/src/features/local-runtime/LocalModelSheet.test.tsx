@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type { LocalModelSettingsView } from '../../api/types';
@@ -373,4 +379,23 @@ it('offers a way back when the settings cannot be read', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 
   await screen.findByRole('button', { name: /^Context:/ });
+});
+
+it('says whether Row-Bot’s own model sees images, and nothing for a server it doesn’t know', async () => {
+  open({ ...builtIn(), sees_images: false });
+  expect(await screen.findByText('Text only')).toBeVisible();
+  expect(
+    screen.getByText(
+      'It reads text only. To let it see pictures, download its image reader from its row in Settings › Models.',
+    ),
+  ).toBeVisible();
+  cleanup();
+
+  open({ ...builtIn(), sees_images: true });
+  expect(await screen.findByText('Sees images')).toBeVisible();
+  cleanup();
+
+  open({ ...lmStudio(), sees_images: null });
+  expect(await screen.findByText(/LM Studio loaded it/)).toBeVisible();
+  expect(screen.queryByText('Images')).toBeNull();
 });

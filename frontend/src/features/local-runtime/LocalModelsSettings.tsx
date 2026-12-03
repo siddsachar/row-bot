@@ -4,6 +4,7 @@ import {
   CircleStop,
   Download,
   HardDrive,
+  ImagePlus,
   Plus,
   Server,
   Trash2,
@@ -162,7 +163,10 @@ export default function LocalModelsSettings({
     });
   }
 
-  const update = downloaded.find((model) => model.download_bytes > 0);
+  // A newer llama.cpp build to download (a model's image reader alone is added from its row).
+  const update = view?.update_bytes
+    ? downloaded.find((model) => model.download_bytes > 0)
+    : undefined;
   const managed = view && managedShown && (
     <SettingsItem
       label="Download with Row-Bot (llama.cpp)"
@@ -242,6 +246,7 @@ export default function LocalModelsSettings({
                 <small>
                   {sizeWords(model.size_bytes)} ·{' '}
                   {readsWords(model.context_tokens)}
+                  {model.sees_images && ' · sees images'}
                 </small>
               </span>
               <span className="local-model-settings-actions">
@@ -252,6 +257,26 @@ export default function LocalModelsSettings({
                   size="sm"
                   onClosed={() => void local.reload()}
                 />
+                {here &&
+                  !model.sees_images &&
+                  model.download_bytes > 0 &&
+                  !update && (
+                    <IconButton
+                      label={`Let ${modelLabel(model)} see images: download its image reader (${sizeWords(model.download_bytes)})`}
+                      size="sm"
+                      disabled={busy || view.state === 'downloading'}
+                      onClick={() =>
+                        void act(() =>
+                          controller.installLocalModel(
+                            model.id,
+                            model.download_bytes,
+                          ),
+                        )
+                      }
+                    >
+                      <ImagePlus size={14} aria-hidden />
+                    </IconButton>
+                  )}
                 {here && (
                   <IconButton
                     label={`Remove ${modelLabel(model)}`}

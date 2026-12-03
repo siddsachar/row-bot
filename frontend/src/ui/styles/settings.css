@@ -5525,6 +5525,14 @@ button.settings-mcp-server-name:hover {
   gap: 8px;
   min-width: 0;
 }
+/* On a phone the size wraps under the name, which stays whole. */
+.local-model-settings-list li > span:first-child {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.local-model-settings-list strong {
+  white-space: nowrap;
+}
 .local-model-settings-list small {
   color: var(--text-muted);
   font-size: var(--text-12);

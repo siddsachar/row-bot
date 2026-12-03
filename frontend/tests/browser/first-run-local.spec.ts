@@ -98,7 +98,7 @@ test('On this computer: what is running first, every way to run models as an equ
     .click();
   await expect(
     page.getByText(
-      'Qwen3.8 27B · 2-bit · fits your NVIDIA GeForce RTX 4070 (12 GB) · reads 32K · 10.6 GB download',
+      'Qwen3.8 27B · 2-bit · fits your NVIDIA GeForce RTX 4070 (12 GB) · reads 32K · 11.5 GB download',
     ),
   ).toBeVisible();
   const row = page.locator('[data-way="row_bot"]');
@@ -111,17 +111,17 @@ test('On this computer: what is running first, every way to run models as an equ
   await reviewShots(page, '3b-choose-another-model', list);
   await list.getByRole('button', { name: /Qwen3.8 27B · 2-bit/ }).click();
 
-  await page.getByRole('button', { name: 'Download 10.6 GB' }).click();
+  await page.getByRole('button', { name: 'Download 11.5 GB' }).click();
   await expect(
     page
       .getByRole('status')
       .filter({ hasText: 'Downloading Qwen3.8 27B · 2-bit' }),
-  ).toContainText('4.2 GB of 10.6 GB');
+  ).toContainText('4.2 GB of 11.5 GB');
   await expect(
     page.getByRole('button', { name: 'Stop download; it resumes later' }),
   ).toBeVisible();
   await fixture(page, '/__e1_fixture/local-runtime/downloading?done=6.8');
-  await expect(page.getByText(/6\.8 GB of 10\.6 GB/)).toBeVisible();
+  await expect(page.getByText(/6\.8 GB of 11\.5 GB/)).toBeVisible();
   await screenshot(page, testInfo, 'downloading');
   await assertNoOverflow(page);
   await reviewShots(page, '4-download-progress', row);
