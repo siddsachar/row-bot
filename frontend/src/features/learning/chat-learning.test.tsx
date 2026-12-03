@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import type {
@@ -12,6 +13,11 @@ import type {
 import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
 import { Menu } from '../../ui/primitives';
+import {
+  SkillOfferContext,
+  useChatSkillOffers,
+  useSkillOffers,
+} from '../skills/skill-offers';
 import {
   TeachContext,
   useChatTeach,
@@ -229,6 +235,87 @@ it('a reply row isn’t drawn again with every word of a streaming reply while T
 
   expect(screen.getByText('Tick 0003.')).toBeVisible();
   expect(rowRenders).toBe(before);
+});
+
+it('a Teach, its Undo and the chat’s offers read again as a turn settles draw none of its replies again (L-b)', async () => {
+  const { controller } = controllerFor(learningSnapshot({ state: 'on' }));
+  let offers = { revision: 'r1', items: [] as unknown[] };
+  const skillOffers = vi.fn(async (id: string) => ({
+    conversation_id: id,
+    ...offers,
+  }));
+  const runtime = {
+    controller: { ...controller, skillOffers },
+  } as unknown as React.ContextType<typeof RuntimeContext>;
+  let replyRenders = 0;
+  // A transcript row: it reads Teach and the chat's offers.
+  const Reply = memo(function Reply() {
+    replyRenders += 1;
+    useSkillOffers();
+    const teach = useTeach();
+    return teach ? (
+      <button type="button" onClick={() => teach({ messageId: 'reply-1' })}>
+        Teach Row-Bot
+      </button>
+    ) : null;
+  });
+  function LongChat({ settled }: { settled: string }) {
+    const chat = useChatTeach('chat-a');
+    const chatOffers = useChatSkillOffers('chat-a', {
+      refreshKey: settled,
+      incognito: false,
+      title: 'Budget chat',
+    });
+    return (
+      <TeachContext.Provider value={chat.teach}>
+        <SkillOfferContext.Provider value={chatOffers.value}>
+          <Reply />
+        </SkillOfferContext.Provider>
+        {chat.sheet}
+      </TeachContext.Provider>
+    );
+  }
+  const view = (settled: string) => (
+    <MemoryRouter>
+      <RuntimeContext.Provider value={runtime}>
+        <OverlayProvider>
+          <LongChat settled={settled} />
+        </OverlayProvider>
+      </RuntimeContext.Provider>
+    </MemoryRouter>
+  );
+  const { rerender } = render(view('turn-1'));
+  const user = userEvent.setup();
+  const teach = await screen.findByRole('button', { name: 'Teach Row-Bot' });
+  await act(async () => undefined);
+  const drawn = replyRenders;
+
+  await user.click(teach);
+  const sheet = await screen.findByRole('dialog', { name: 'Teach Row-Bot' });
+  await user.click(within(sheet).getByRole('radio', { name: 'Wrong answer' }));
+  await user.click(within(sheet).getByRole('button', { name: 'Send' }));
+  expect(
+    await screen.findByText('Thanks. Row-Bot will learn from this.'),
+  ).toBeVisible();
+  await act(async () =>
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' })),
+  );
+  expect(
+    await screen.findByText('Removed. Row-Bot won’t learn from it.'),
+  ).toBeVisible();
+  rerender(view('turn-2'));
+  await act(async () => undefined);
+  expect(skillOffers).toHaveBeenCalledTimes(2);
+  expect(replyRenders).toBe(drawn);
+
+  // New offers still reach the replies.
+  offers = {
+    revision: 'r2',
+    items: [{ id: 'offer_1', message_id: 'reply-1' }],
+  };
+  rerender(view('turn-3'));
+  await act(async () => undefined);
+  expect(replyRenders).toBe(drawn + 1);
 });
 
 it('with Learning off a chat shows nothing of it', async () => {

@@ -6,6 +6,7 @@ import {
   useMemo,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -271,15 +272,26 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
     if (chosen) notice.action?.onAction();
     else notice.action?.onEnd?.();
   };
+  // What consumers get keeps its identity: the handlers act on what is shown
+  // now, so a notice or a dialog changes nothing a consumer reads. New ones
+  // with every notice drew a long chat's every reply again (L-b).
+  const handlers = useRef({ open, close, dismiss, notify });
+  useLayoutEffect(() => {
+    handlers.current = { open, close, dismiss, notify };
+  });
+  const overlays = useMemo(
+    () => ({
+      open: (overlay: Overlay) => handlers.current.open(overlay),
+      close: (returnFocusTo?: HTMLElement | null) =>
+        handlers.current.close(returnFocusTo),
+      dismiss: (key: string) => handlers.current.dismiss(key),
+      notify: (message: string, tone?: NoticeTone, action?: NoticeAction) =>
+        handlers.current.notify(message, tone, action),
+    }),
+    [],
+  );
   return (
-    <OverlayContext.Provider
-      value={{
-        open,
-        close,
-        dismiss,
-        notify,
-      }}
-    >
+    <OverlayContext.Provider value={overlays}>
       <Toast.Provider duration={NOTICE_MS} swipeDirection="right">
         <div className="overlay-layout">
           <div className="overlay-content">{children}</div>
