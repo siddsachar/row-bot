@@ -350,3 +350,30 @@ def test_a_search_takes_about_a_tenth_of_the_model_window(chats) -> None:
     for window in (1_000_000, None):  # a large window, or one not known: the ceiling
         _shown, footer = shown(window)
         assert "limited to 24,000 characters" in footer
+
+
+@pytest.mark.slow  # 206 chats
+def test_a_search_finds_an_answer_older_than_the_newest_two_hundred_chats(chats) -> None:
+    # G3: the search used to stop after the 200 newest chats, so an older answer was never found.
+    threads, search, _current, _tool = chats
+    _chat(threads, "trip", ["Which ferry did we take to the island?", "The 7:40 Bluewater ferry from pier 3."])
+    for number in range(205):
+        _chat(threads, f"later-{number}", [f"Note {number} about the garden.", "Noted."])
+
+    result = search("bluewater ferry")
+
+    assert _matches(result) == ["trip"]
+    assert "across 206 conversation(s)" in result
+
+
+@pytest.mark.parametrize(("said", "query"), [
+    ("My new iPhone arrived.", "iphone"),  # case as typed is not case as said
+    ("Der ÄRGER mit dem Vermieter ist vorbei.", "ärger"),  # beyond ASCII, SQLite folds no case
+    ("We were PLANNING the Lisbon trip.", "planned lisbon"),  # another word form, in capitals
+])
+def test_every_chat_holding_the_words_is_read_whatever_their_case(chats, said, query) -> None:
+    threads, search, _current, _tool = chats
+    _chat(threads, "found", [said, "Good."])
+    _chat(threads, "other", ["Nothing to see here.", "Right."])
+
+    assert _matches(search(query)) == ["found"]

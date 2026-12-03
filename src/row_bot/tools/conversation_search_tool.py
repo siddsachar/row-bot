@@ -61,7 +61,6 @@ _SEPARATOR = "\n\n---\n\n"
 _FENCE_SOURCE = "search_conversations"
 _FENCE_ROOM = len(fence(_FENCE_SOURCE, "", tuple(KNOWN_CATEGORIES)))  # the fence and its longest warning
 _FENCE_TAG = re.compile(r"</?\s*EXTERNAL_CONTENT\b[^>\n]*>?", re.IGNORECASE)  # as developer/project_notes.py
-_MAX_THREADS = 200  # safety cap on how many threads to scan
 _LIST_CHARS = 20_000  # list_conversations beyond this is read on with read_tool_output
 # When no message holds every keyword, the messages holding at least half of them come back as the closest,
 # most keywords first, then rarer ones (a model often asks with several alternative words at once).
@@ -167,6 +166,37 @@ def _pattern(keyword: str) -> re.Pattern[str]:
     if not derived:
         return re.compile(re.escape(keyword))
     return re.compile(re.escape(keyword) + r"|\b(?:" + "|".join(map(re.escape, derived)) + r")\b")
+
+
+def _stems(keyword: str) -> set[str]:
+    """What every text *keyword* matches holds: the keyword itself, or the start (all but the last letter) of
+    a plain form it is an inflection of; each of its word forms is built on one of them."""
+    return {keyword} | ({base[:-1] for base in _bases(keyword)} if keyword.isalpha() else set())
+
+
+def _chats_holding(keywords: list[str], need: int) -> set[str]:
+    """The chats whose latest saved state holds at least *need* of *keywords*, found in one SQL pass.
+
+    A loose first look, never a match: the raw saved state holds every message's text as written, and a
+    chat it rules out has no message the search could show. SQLite folds only ASCII letters, so a keyword
+    with any other letter is taken as held everywhere."""
+    from row_bot.threads import checkpointer
+
+    held, params = [], []
+    for keyword in dict.fromkeys(keywords):
+        stems = _stems(keyword)
+        if not all(stem.isascii() for stem in stems):
+            held.append("1")
+            continue
+        held.append("(" + " OR ".join("instr(t, ?) > 0" for _ in stems) + ")")
+        params += sorted(stems)
+    query = (
+        "SELECT thread_id FROM (SELECT thread_id, lower(CAST(checkpoint AS TEXT)) AS t FROM checkpoints c "
+        "WHERE checkpoint_ns = '' AND checkpoint_id = (SELECT MAX(checkpoint_id) FROM checkpoints "
+        "WHERE thread_id = c.thread_id AND checkpoint_ns = '')) WHERE " + " + ".join(held) + " >= ?"
+    )
+    with checkpointer.cursor(transaction=False) as cursor:
+        return {row[0] for row in cursor.execute(query, [*params, need])}
 
 
 def _has(lower: str, keyword: str) -> bool:
@@ -351,10 +381,16 @@ def _search_conversations(query: str, max_results: int = 15) -> str:
     pairs: list[dict] = []
     scanned: list[tuple[dict, list[dict]]] = []
     threads_scanned = 0
+    # Every chat is searched (G3): only those holding enough of the keywords to match, or to be among the
+    # closest, are read.
+    distinct = len(set(keywords))
+    holding = _chats_holding(keywords, distinct if distinct < 2 else math.ceil(distinct * _CLOSEST_MIN_SHARE))
 
-    for tid, name, _created_at, updated_at, *_cs_rest in threads[:_MAX_THREADS]:
-        messages = _get_thread_messages(tid, own=bool(own) and tid == own)
+    for tid, name, _created_at, updated_at, *_cs_rest in threads:
         threads_scanned += 1
+        if tid not in holding:
+            continue
+        messages = _get_thread_messages(tid, own=bool(own) and tid == own)
         found_alone, found_paired = _matches_in(messages, keywords)
         if found_alone or found_paired:
             seen = {"thread": name, "date": (updated_at or "")[:10], "fenced": _others_may_have_written(tid),
