@@ -122,8 +122,14 @@ it('lends a new sandbox only the sign-ins left switched on, and shows what each 
   });
   // Keys are copied; ChatGPT is lent while it runs, never copied (SB4).
   expect(lend).toHaveTextContent(
-    'Keys are copied into the sandbox and removed when it’s deleted; ChatGPT and Grok are lent while it runs, never copied.',
+    'Copied keys are removed when the sandbox is deleted. Others sign in inside it.',
   );
+  expect(
+    within(lend).getByText('ChatGPT / Codex').closest('label'),
+  ).toHaveTextContent('Lent while it runs, never copied');
+  expect(
+    within(lend).getByText('OpenAI API').closest('label'),
+  ).toHaveTextContent('Key copied in');
   expect(
     within(lend).getByRole('switch', { name: 'Lend OpenAI API' }),
   ).toBeChecked();

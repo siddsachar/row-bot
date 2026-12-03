@@ -591,7 +591,8 @@ def view(sandbox: Sandbox) -> dict[str, Any]:
             "pack_name": PACKS.get(sandbox.pack, sandbox.pack), "status": sandbox.status,
             "url": sandbox.url if sandbox.status == "running" else "", "problem": sandbox.problem,
             "needs_model": not has_model(sandbox.sandbox_id),
-            "sign_ins": [provider_display_label(item) for item in sandbox.sign_ins]}
+            "sign_ins": [provider_display_label(item) + (" (lent)" if item in LENT else "")
+                         for item in sandbox.sign_ins]}
 
 
 def is_sandbox(environ: dict[str, str] | None = None) -> bool:

@@ -47,9 +47,10 @@ test('Settings › Data makes a sandbox from a made-up pack, and deletes it afte
   await expect(section).toContainText('A second Row-Bot on made-up data');
   const form = section.getByRole('group', { name: 'New sandbox' });
   await form.getByLabel('Name').fill('Demo shop');
-  await form
-    .getByLabel('Starts with')
-    .selectOption({ label: 'A small shop, with its own web app and inbox' });
+  await form.getByLabel('Starts with').selectOption({ label: 'Small shop' });
+  await expect(form).toContainText(
+    'A made-up tea shop, with its own web app, orders and an inbox.',
+  );
   const lend = form.getByRole('group', { name: 'Sign-ins it may use' });
   await expect(
     lend.getByRole('switch', { name: 'Lend OpenAI API' }),
@@ -91,8 +92,10 @@ test('a new sandbox copies the API keys it may use and borrows a ChatGPT sign-in
       .getByRole('group', { name: 'New sandbox' });
     const lend = form.getByRole('group', { name: 'Sign-ins it may use' });
     await expect(lend).toContainText(
-      'Keys are copied into the sandbox and removed when it’s deleted; ChatGPT and Grok are lent while it runs, never copied.',
+      'Copied keys are removed when the sandbox is deleted. Others sign in inside it.',
     );
+    await expect(lend).toContainText('Lent while it runs, never copied');
+    await expect(lend).toContainText('Key copied in');
     await expect(
       lend.getByRole('switch', { name: 'Lend OpenAI API' }),
     ).toBeChecked();

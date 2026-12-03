@@ -6793,6 +6793,7 @@ class RowBotSandboxView(WireModel):
 class SandboxPackView(WireModel):
     pack: SandboxPack
     name: str = Field(max_length=80)
+    about: str = Field(default="", max_length=200)
 
 
 class RowBotSignInView(WireModel):

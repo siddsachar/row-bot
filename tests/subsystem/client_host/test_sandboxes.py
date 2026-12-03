@@ -147,7 +147,7 @@ def test_a_sandbox_starts_from_its_pack_runs_stops_resets_and_goes(fake_process,
 
     sandbox = sandboxes.create("", "shop")
     workspace = home / "data" / "sandboxes" / sandbox.sandbox_id / "workspace"
-    assert sandbox.name == "A small shop, with its own web app and inbox"
+    assert sandbox.name == "Small shop"
     assert sorted(str(path.relative_to(workspace)).replace("\\", "/") for path in workspace.rglob("*")
                   if path.is_file()) == sorted(FILES["shop"])
     # A shop has customers' emails to answer, so asking it to reply to one isn't a dead end (U15).
@@ -573,6 +573,7 @@ def test_a_chatgpt_sign_in_is_lent_never_copied_and_only_this_row_bot_renews(fak
     for secret in ("at-host", "rt-host", "id-host"):
         assert secret not in written and secret not in json.dumps(process.env), "no token is ever copied"
     assert sandboxes.model(box.sandbox_id) == "model:codex:gpt-5.5", "it answers with the chat's model at once"
+    assert sandboxes.view(box)["sign_ins"] == ["ChatGPT / Codex (lent)"], "its row says it's lent"
 
     _inside(monkeypatch, box, process.env)
     monkeypatch.setattr(codex, "refresh_codex_token", lambda *_a, **_k: pytest.fail("a sandbox never renews"))

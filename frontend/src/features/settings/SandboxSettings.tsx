@@ -3,6 +3,7 @@ import {
   ExternalLink,
   FlaskConical,
   Play,
+  Plus,
   RotateCcw,
   Square,
   Trash2,
@@ -42,16 +43,14 @@ const STATUS: Record<
  * back to its pack.
  */
 /**
- * How the sign-ins a new sandbox may use reach it (SB4): keys are copied and
- * removed on Delete; a ChatGPT or Grok sign-in is lent while it runs.
+ * The sign-ins section's line (SB4): copied keys go on Delete; each switch
+ * says how its sign-in reaches the sandbox (a key is copied in, a ChatGPT or
+ * Grok sign-in is lent while it runs).
  */
 function signInNote(signIns: { lent?: boolean }[]) {
-  const lent = signIns.filter((item) => item.lent).length;
-  if (lent === 0)
-    return 'Copied into the sandbox and removed when it’s deleted. Others sign in inside it.';
-  if (lent === signIns.length)
-    return 'Lent while it runs, never copied: your Row-Bot keeps renewing it. Others sign in inside it.';
-  return 'Keys are copied into the sandbox and removed when it’s deleted; ChatGPT and Grok are lent while it runs, never copied. Others sign in inside it.';
+  return signIns.some((item) => !item.lent)
+    ? 'Copied keys are removed when the sandbox is deleted. Others sign in inside it.'
+    : 'Others sign in inside it.';
 }
 
 export function SandboxSettings() {
@@ -298,7 +297,13 @@ export function SandboxSettings() {
             onChange={(event) => setName(event.target.value)}
           />
         </Field>
-        <Field label="Starts with" layout="row">
+        <Field
+          label="Starts with"
+          layout="row"
+          hint={
+            page.packs.find((item) => item.pack === pack)?.about || undefined
+          }
+        >
           <Select
             aria-label="Starts with"
             value={pack}
@@ -317,7 +322,14 @@ export function SandboxSettings() {
             <p>{signInNote(page.sign_ins)}</p>
             {page.sign_ins.map((item) => (
               <label key={item.provider_id} className="sandbox-sign-in">
-                <span>{item.name}</span>
+                <span>
+                  {item.name}
+                  <small>
+                    {item.lent
+                      ? 'Lent while it runs, never copied'
+                      : 'Key copied in'}
+                  </small>
+                </span>
                 <Toggle
                   label={`Lend ${item.name}`}
                   checked={!withheld.has(item.provider_id)}
@@ -347,6 +359,7 @@ export function SandboxSettings() {
             })
           }
         >
+          <Plus size={16} aria-hidden />
           New sandbox
         </Button>
       </div>
