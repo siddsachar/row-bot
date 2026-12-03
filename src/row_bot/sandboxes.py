@@ -13,9 +13,12 @@ launcher:
   the way Row-Bot's own data folder is to itself.
 - It never updates the install or counts installs, and starts no Ollama of its own: local
   models are the computer's.
-- A hosted model needs its own sign-in inside the sandbox. A person opens it through a one-time
-  sign-in link this Row-Bot asks it for with its launch secret, so only that window or
-  browser may change anything there.
+- It may use the person's sign-ins they chose when it was made (SB4): their API keys are copied
+  into the sandbox's own keychain entry then, kept through a reset, and removed when it is
+  deleted. The Claude plan sign-in is never offered: Anthropic's terms keep it to the person's
+  own Claude CLI. Anything else signs in inside the sandbox.
+- A person opens it through a one-time sign-in link this Row-Bot asks it for with its launch
+  secret, so only that window or browser may change anything there.
 - It shows a "Sandbox" mark.
 
 Reset brings it back to its pack, Stop ends its process, and Delete removes its folder. Every
@@ -46,7 +49,6 @@ logger = logging.getLogger(__name__)
 
 SANDBOX_ID = re.compile(r"box-[0-9a-f]{8}")
 Status = Literal["stopped", "starting", "running", "failed"]
-MAX_SANDBOXES = 5
 START_SECONDS = 120
 SANDBOX_ENV = "ROW_BOT_SANDBOX"
 # The real data folder, private to the sandbox (its file tools never read or change it).
@@ -78,6 +80,8 @@ class Sandbox:
     pid_birth: float = 0.0
     # The approval level its new chats start at: the level of the chat that made it ("" for Ask).
     approval: str = ""
+    # The person's sign-ins it may use (provider ids), copied into its own keychain entry when it was made.
+    sign_ins: tuple[str, ...] = ()
 
     @property
     def url(self) -> str:
@@ -121,7 +125,8 @@ def _load(path: Path) -> Sandbox | None:
                        pack=str(data.get("pack") or "empty"), created_at=float(data.get("created_at") or 0),
                        status=str(data.get("status") or "stopped"), port=int(data.get("port") or 0),
                        problem=str(data.get("problem") or "")[:300], pid=int(data.get("pid") or 0),
-                       pid_birth=float(data.get("pid_birth") or 0), approval=_level(data.get("approval")))
+                       pid_birth=float(data.get("pid_birth") or 0), approval=_level(data.get("approval")),
+                       sign_ins=tuple(str(item) for item in data.get("sign_ins") or [] if isinstance(item, str)))
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
@@ -163,9 +168,9 @@ def _level(value: Any) -> str:
     return "auto" if level == "full" else (level or "")
 
 
-# Its model sign-in: the model chosen, its providers and their saved credentials (keychain entries are kept by
-# the data folder's path). A reset keeps them, so a sandbox signs in once.
-_SIGN_IN = ("model_settings.json", "providers.json", "secure-secrets")
+# Its model sign-in: the model chosen, its providers and their saved credentials, and the keys it may use
+# (keychain entries are kept by the data folder's path). A reset keeps them, so a sandbox signs in once.
+_SIGN_IN = ("model_settings.json", "providers.json", "api_keys.json", "secure-secrets")
 
 
 def _seed(sandbox: Sandbox, *, keep_sign_in: bool = False) -> None:
@@ -197,24 +202,63 @@ def _seed(sandbox: Sandbox, *, keep_sign_in: bool = False) -> None:
 LOCAL_MODEL_PREFIX = "model:ollama:"
 
 
-def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "") -> Sandbox:
+def offered_sign_ins() -> list[dict[str, str]]:
+    """The person's sign-ins a new sandbox may use (SB4), by name: providers with an API key saved here. Never the
+    Claude plan (it has no key here: it's the person's own Claude CLI), nor a sign-in that renews itself (ChatGPT,
+    Grok), whose copy would wear out this Row-Bot's."""
+    from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV, get_provider_secret
+    from row_bot.providers.selection import provider_display_label
+    from row_bot.secret_store import SecretStoreError
+
+    found = []
+    for provider_id in sorted(PROVIDER_API_KEY_ENV):
+        try:
+            if get_provider_secret(provider_id):
+                found.append({"provider_id": provider_id, "name": provider_display_label(provider_id)})
+        except (SecretStoreError, OSError, ValueError):
+            continue
+    return found
+
+
+def _key_service(sandbox_id: str) -> str:
+    from row_bot.secret_store import service_name_for
+
+    return service_name_for(_folder(sandbox_id) / "data")
+
+
+def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "",
+           sign_ins: list[str] | tuple[str, ...] = ()) -> Sandbox:
     """A new sandbox, seeded with its pack; it starts with ``start``. Its new chats start at *approval*
-    (Hands-off becomes Auto; empty is Ask) and, given a model on this computer, with that model chosen."""
+    (Hands-off becomes Auto; empty is Ask). *sign_ins* (provider ids from ``offered_sign_ins()``) are the person's
+    sign-ins it may use, copied into its own keychain entry. Given a model on this computer, or one of those
+    sign-ins, it starts with that model chosen."""
+    from row_bot.api_keys import set_key_for_data_dir
+    from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV, get_provider_secret
+    from row_bot.providers.selection import parse_model_ref
     from row_bot.sandbox_packs import PACKS
 
     if pack not in PACKS:
         raise SandboxError(f"A sandbox starts with one of: {', '.join(PACKS)}.")
-    if len(list_sandboxes()) >= MAX_SANDBOXES:
-        raise SandboxError(f"At most {MAX_SANDBOXES} sandboxes: delete one first.")
+    chosen = list(dict.fromkeys(str(item) for item in sign_ins))
+    offered = {item["provider_id"] for item in offered_sign_ins()} if chosen else set()
+    if not set(chosen) <= offered:
+        raise SandboxError("A sandbox can use only your sign-ins listed here.")
     sandbox = Sandbox(sandbox_id=f"box-{uuid.uuid4().hex[:8]}",
                       name=re.sub(r"\s+", " ", str(name or "")).strip()[:60] or PACKS[pack], pack=pack,
-                      created_at=time.time(), approval=_level(approval))
+                      created_at=time.time(), approval=_level(approval), sign_ins=tuple(chosen))
     _seed(sandbox)
-    if str(model or "").startswith(LOCAL_MODEL_PREFIX):
-        (_folder(sandbox.sandbox_id) / "data" / "model_settings.json").write_text(
-            json.dumps({"model": model}), encoding="utf-8", newline="\n")
     _save(sandbox)
-    logger.info("Sandbox created (%s)", pack)
+    data = _folder(sandbox.sandbox_id) / "data"
+    try:
+        for provider_id in chosen:
+            set_key_for_data_dir(data, PROVIDER_API_KEY_ENV[provider_id], get_provider_secret(provider_id))
+    except Exception:
+        delete(sandbox.sandbox_id)
+        raise SandboxError("Your sign-ins couldn't be copied to the sandbox: try again in a moment.") from None
+    parsed = parse_model_ref(model)
+    if parsed and (parsed[0] in chosen or str(model).startswith(LOCAL_MODEL_PREFIX)):
+        (data / "model_settings.json").write_text(json.dumps({"model": model}), encoding="utf-8", newline="\n")
+    logger.info("Sandbox created (%s, %d sign-ins)", pack, len(chosen))
     return sandbox
 
 
@@ -365,10 +409,20 @@ def reset(sandbox_id: str) -> Sandbox:
 
 
 def delete(sandbox_id: str) -> None:
+    """Ended, its folder removed, and the copies of the person's sign-ins it had taken out of the keychain."""
+    from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV
+    from row_bot.secret_store import SecretStoreError, delete_secret
+
     with _LOCK:
-        if get(sandbox_id) is None:
+        sandbox = get(sandbox_id)
+        if sandbox is None:
             raise SandboxError("That sandbox is no longer here.")
         _end(sandbox_id)
+        for provider_id in sandbox.sign_ins:
+            try:
+                delete_secret(PROVIDER_API_KEY_ENV[provider_id], service=_key_service(sandbox_id))
+            except (SecretStoreError, KeyError):
+                logger.warning("A sandbox's copy of a sign-in could not be removed", exc_info=True)
         shutil.rmtree(_folder(sandbox_id), ignore_errors=True)
 
 
@@ -457,20 +511,15 @@ def has_model(sandbox_id: str) -> bool:
     return bool(model(sandbox_id))
 
 
-def reusable(pack: str) -> Sandbox | None:
-    """A sandbox with this pack and a model, a running one first: reusing it keeps its sign-in."""
-    found = [item for item in list_sandboxes() if item.pack == pack and has_model(item.sandbox_id)]
-    found.sort(key=lambda item: (item.status != "running", -item.created_at))
-    return found[0] if found else None
-
-
 def view(sandbox: Sandbox) -> dict[str, Any]:
+    from row_bot.providers.selection import provider_display_label
     from row_bot.sandbox_packs import PACKS
 
     return {"sandbox_id": sandbox.sandbox_id, "name": sandbox.name, "pack": sandbox.pack,
             "pack_name": PACKS.get(sandbox.pack, sandbox.pack), "status": sandbox.status,
             "url": sandbox.url if sandbox.status == "running" else "", "problem": sandbox.problem,
-            "needs_model": not has_model(sandbox.sandbox_id)}
+            "needs_model": not has_model(sandbox.sandbox_id),
+            "sign_ins": [provider_display_label(item) for item in sandbox.sign_ins]}
 
 
 def is_sandbox(environ: dict[str, str] | None = None) -> bool:

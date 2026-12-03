@@ -181,8 +181,6 @@ class _SandboxInput(BaseModel):
     name: str = Field(default="", description="For create: its name, e.g. Demo shop")
     pack: Literal["empty", "shop", "charity", "paperwork", "code"] = Field(
         default="empty", description="For create: the made-up data it starts with")
-    new: bool = Field(default=False, description="For create: a new one even if one with this pack is signed in "
-                                                 "(only when the person asks)")
 
 
 # ── Shared steps ──────────────────────────────────────────────────────────────
@@ -1046,16 +1044,39 @@ def browser_record(action: str, max_minutes: int = 5, beat: str = "live", note: 
     )
 
 
-def _sandbox_approval(what: str, name: str) -> dict:
-    return {
-        "tool": "sandbox",
-        "label": "Start a sandbox",
-        "question": f"{what} a sandbox ({name})?",
-        "description": ("Row-Bot will start a second Row-Bot on this computer, on made-up data with its own chats, "
-                        "settings and sign-ins. It can't see your own Row-Bot or its files, and it stops when "
-                        "Row-Bot quits."),
-        "args": {"sandbox": name},
-    }
+def _ask_sign_ins(offered: list[dict[str, str]], chat_provider: str) -> list[str]:
+    """Ask the person once which of their sign-ins a new sandbox may use (SB4): the provider ids they chose. Only
+    the person answers (a question is never an approval); nobody answering shares none."""
+    from langgraph.types import interrupt
+
+    from row_bot import questions
+
+    ids, names = [item["provider_id"] for item in offered], [item["name"] for item in offered]
+    kept = "Copied into the sandbox's own keychain and removed when it's deleted."
+    choices: list[tuple[dict[str, Any], list[str]]] = []
+    if len(offered) == 1:
+        choices.append(({"label": f"Use my {names[0]} key", "description": kept, "recommended": True}, ids))
+    else:
+        choices.append(({"label": "All my sign-ins", "description": ", ".join(names), "recommended": True}, ids))
+        if chat_provider in ids:
+            choices.append(({"label": f"Only {names[ids.index(chat_provider)]}", "description": kept},
+                            [chat_provider]))
+    choices.append(({"label": "None", "description": "It signs in on its own, inside the sandbox."}, []))
+    item = questions.card(questions.normalize([{
+        "header": "Sign-ins",
+        "question": "Which of your sign-ins may the new sandbox use? Its chats answer with them.",
+        "options": [option for option, _ids in choices]}]))
+    value = interrupt(item)
+    if questions.outcome(value) != "answered":
+        return []
+    try:
+        entry = questions.answer(item, value.get("answers"))["answers"][0]
+    except questions.QuestionError:
+        return []
+    if entry["choices"]:
+        return choices[entry["choices"][0]][1]
+    words = entry["other"].casefold()
+    return [provider for provider, name in zip(ids, names) if provider in words or name.casefold() in words]
 
 
 def _sandbox_line(item: Any) -> str:
@@ -1081,33 +1102,25 @@ def _chat_model() -> str:
         return get_current_model()
 
 
-def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str = "empty", new: bool = False) -> str:
+def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str = "empty") -> str:
     """A sandbox: a second Row-Bot on made-up data, to try things safely or film a demo in this chat's browser."""
     from row_bot import sandboxes
-    from row_bot.tools.approval_gate import approval_check, current_approval_mode, with_approval
+    from row_bot.providers.selection import parse_model_ref
+    from row_bot.tools.approval_gate import current_approval_mode
 
     if sandboxes.is_sandbox():
         return "This is a sandbox already: it starts no sandboxes of its own."
     if action == "list":
         found = sandboxes.list_sandboxes()
         return "\n".join(_sandbox_line(item) for item in found) if found else "There are no sandboxes yet."
-    line = ""
-    reused = None
-    if action == "create" and not new:
-        # One with this pack that's signed in already: reuse it rather than ask the person to sign in again.
-        reused = sandboxes.reusable(pack)
-        if reused is not None:
-            action, sandbox = "start", reused.sandbox_id
     try:
         if action == "create":
-            refusal, line = approval_check(
-                _sandbox_approval("Create and start", name or pack),
-                risks=("starts a second Row-Bot on this computer",),
-                blocked_message="BLOCKED: Starting a sandbox needs approval, and this chat is on Block.",
-                cancelled_message="The person didn't want a sandbox; none was made.")
-            if refusal:
-                return refusal
-            item = sandboxes.create(name, pack, approval=current_approval_mode(), model=_chat_model())
+            # Made-up data on this computer: no approval to make or start one (SB4, Q2). The person's own sign-ins
+            # are theirs to lend, so they're asked once which it may use.
+            model = _chat_model()
+            offered = sandboxes.offered_sign_ins()
+            chosen = _ask_sign_ins(offered, (parse_model_ref(model) or ("", ""))[0]) if offered else []
+            item = sandboxes.create(name, pack, approval=current_approval_mode(), model=model, sign_ins=chosen)
             sandboxes.start(item.sandbox_id)
             item = sandboxes.wait_running(item.sandbox_id, 90) or item
         else:
@@ -1117,12 +1130,6 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
             if action == "start" and item.status == "running":
                 pass
             elif action == "start":
-                refusal, line = approval_check(
-                    _sandbox_approval("Start", item.name), risks=("starts a second Row-Bot on this computer",),
-                    blocked_message="BLOCKED: Starting a sandbox needs approval, and this chat is on Block.",
-                    cancelled_message="The person didn't want the sandbox started.")
-                if refusal:
-                    return refusal
                 sandboxes.start(item.sandbox_id)
                 item = sandboxes.wait_running(item.sandbox_id, 90) or item
             elif action == "stop":
@@ -1135,9 +1142,6 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
     except sandboxes.SandboxError as error:
         return str(error)
     text = _sandbox_line(item)
-    if reused is not None:
-        text = (f"Reusing it: it has this pack and keeps its sign-in (reset brings its made-up data back; new=true "
-                f"makes another only if the person asks).\n{text}")
     if item.status == "running" and action in {"create", "start"}:
         # Made or started to be used: it opens in this chat's browser, signed in, rather than a question about
         # opening it (U15). A sign-in it hasn't written yet leaves it to action open.
@@ -1147,10 +1151,9 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
         except sandboxes.SandboxError:
             text += " Open it with action open in a moment: this chat's browser signs in to it."
         if not sandboxes.has_model(item.sandbox_id):
-            # Its own sign-in (decision 4): only the person signs in, so ask them; a demo needs real answers.
-            text += (" It has no model yet: ask the person to open it from Settings › Data › Sandboxes and sign in to a "
-                     "provider once; its chats can't answer until then.")
-    return with_approval(line, text) if line else text
+            text += (" It has no model yet: its chats can't answer until the person signs in inside it (Settings › "
+                     "Models there).")
+    return text
 
 
 _TOOLS: tuple[tuple[Any, str, str, type[BaseModel] | None], ...] = (
@@ -1184,8 +1187,9 @@ _TOOLS: tuple[tuple[Any, str, str, type[BaseModel] | None], ...] = (
      _RecordInput),
     (sandbox, "sandbox",
      "A sandbox: a second Row-Bot on made-up data (a shop with its app, a charity's documents, paperwork, sample "
-     "code, or empty) to try a workflow safely or film a demo. create starts one (asks first), reusing a signed-in "
-     "one with that pack; open signs this chat's browser in to it; stop, reset (sign-in kept), list.",
+     "code, or empty) to try a workflow safely or film a demo. create makes and starts a new one (the person is "
+     "asked once which of their sign-ins it may use; list first to reuse one); open signs this chat's browser in to "
+     "it; start, stop, reset (sign-ins kept), list.",
      _SandboxInput),
 )
 

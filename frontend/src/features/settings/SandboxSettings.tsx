@@ -19,6 +19,7 @@ import {
   Select,
   Skeleton,
   StatusDot,
+  Toggle,
 } from '../../ui/primitives';
 
 const STATUS: Record<
@@ -35,8 +36,10 @@ const STATUS: Record<
  * Sandboxes (5.3.1 B4) in Settings › Data: a second Row-Bot on its own data
  * folder, port and workspace, empty or with a made-up data pack, for trying a
  * workflow or skill before it touches real accounts, filming demos, or showing
- * Row-Bot without your data. Open signs the person's browser in with a
- * one-time link; Reset brings it back to its pack.
+ * Row-Bot without your data. A new one may use the sign-ins the person ticks
+ * (SB4: copied to its own keychain entry, kept by Reset, removed on Delete).
+ * Open signs the person's browser in with a one-time link; Reset brings it
+ * back to its pack.
  */
 export function SandboxSettings() {
   const { controller, platform } = useRuntime();
@@ -46,6 +49,8 @@ export function SandboxSettings() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState('');
+  // Sign-ins the person unticked for the next one: every one is ticked at first.
+  const [withheld, setWithheld] = useState<ReadonlySet<string>>(new Set());
 
   const starting = page?.items.some((item) => item.status === 'starting');
   useEffect(() => {
@@ -112,10 +117,10 @@ export function SandboxSettings() {
         <div>
           <h3 id="settings-snapshot-sandboxes">Sandboxes</h3>
           <p>
-            A second Row-Bot on made-up data, with its own chats, settings and
-            sign-ins: try a workflow before it touches real accounts, film a
-            demo, or show Row-Bot to someone. It can’t see your own Row-Bot or
-            its files, and it stops when Row-Bot quits.
+            A second Row-Bot on made-up data, with its own chats and settings:
+            try a workflow before it touches real accounts, film a demo, or show
+            Row-Bot to someone. It can’t see your own Row-Bot or its files, uses
+            only the sign-ins you choose, and stops when Row-Bot quits.
           </p>
         </div>
       </header>
@@ -130,6 +135,12 @@ export function SandboxSettings() {
                   <strong>{sandbox.name}</strong>
                   {sandbox.pack_name !== sandbox.name && (
                     <small>{sandbox.pack_name}</small>
+                  )}
+                  {sandbox.sign_ins.length > 0 && (
+                    <small>
+                      Uses your sign-in{sandbox.sign_ins.length > 1 ? 's' : ''}:{' '}
+                      {sandbox.sign_ins.join(', ')}
+                    </small>
                   )}
                 </span>
                 <StatusDot
@@ -252,7 +263,7 @@ export function SandboxSettings() {
                   sandbox.needs_model &&
                   sandbox.status === 'running' && (
                     <small className="sandbox-hint">
-                      No model yet: open it and sign in to a provider once, so
+                      No model yet: open it and sign in to a provider there, so
                       its chats can answer.
                     </small>
                   )}
@@ -261,46 +272,74 @@ export function SandboxSettings() {
           })}
         </ul>
       )}
-      {page.items.length < 5 && (
-        <div className="sandbox-new" role="group" aria-label="New sandbox">
-          <Field label="Name" layout="row">
-            <input
-              className="input"
-              aria-label="Name"
-              placeholder={
-                page.packs.find((item) => item.pack === pack)?.name ?? ''
-              }
-              maxLength={60}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </Field>
-          <Field label="Starts with" layout="row">
-            <Select
-              aria-label="Starts with"
-              value={pack}
-              onChange={(event) => setPack(event.target.value as SandboxPack)}
-            >
-              {page.packs.map((item) => (
-                <option key={item.pack} value={item.pack}>
-                  {item.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Button
-            disabled={busy === 'create'}
-            onClick={() =>
-              void run('create', async () => {
-                await controller.createRowBotSandbox({ name, pack });
-                setName('');
-              })
+      <div className="sandbox-new" role="group" aria-label="New sandbox">
+        <Field label="Name" layout="row">
+          <input
+            className="input"
+            aria-label="Name"
+            placeholder={
+              page.packs.find((item) => item.pack === pack)?.name ?? ''
             }
+            maxLength={60}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </Field>
+        <Field label="Starts with" layout="row">
+          <Select
+            aria-label="Starts with"
+            value={pack}
+            onChange={(event) => setPack(event.target.value as SandboxPack)}
           >
-            New sandbox
-          </Button>
-        </div>
-      )}
+            {page.packs.map((item) => (
+              <option key={item.pack} value={item.pack}>
+                {item.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {page.sign_ins.length > 0 && (
+          <fieldset className="sandbox-sign-ins">
+            <legend>Sign-ins it may use</legend>
+            <p>
+              Copied into the sandbox and removed when it’s deleted. Others sign
+              in inside it.
+            </p>
+            {page.sign_ins.map((item) => (
+              <label key={item.provider_id} className="sandbox-sign-in">
+                <span>{item.name}</span>
+                <Toggle
+                  label={`Lend ${item.name}`}
+                  checked={!withheld.has(item.provider_id)}
+                  onChange={(event) => {
+                    const next = new Set(withheld);
+                    if (event.target.checked) next.delete(item.provider_id);
+                    else next.add(item.provider_id);
+                    setWithheld(next);
+                  }}
+                />
+              </label>
+            ))}
+          </fieldset>
+        )}
+        <Button
+          disabled={busy === 'create'}
+          onClick={() =>
+            void run('create', async () => {
+              await controller.createRowBotSandbox({
+                name,
+                pack,
+                sign_ins: page.sign_ins
+                  .map((item) => item.provider_id)
+                  .filter((id) => !withheld.has(id)),
+              });
+              setName('');
+            })
+          }
+        >
+          New sandbox
+        </Button>
+      </div>
       {error && (
         <p role="alert" className="settings-error">
           {error}

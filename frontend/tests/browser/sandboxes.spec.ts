@@ -26,9 +26,21 @@ async function views(page: Page, info: TestInfo, name: string, focus: Locator) {
   await page.emulateMedia({ colorScheme: 'light' });
 }
 
+async function fixture(page: Page, path: string) {
+  const token = process.env.ROW_BOT_BROWSER_CONTROL_TOKEN;
+  const base = process.env.ROW_BOT_BROWSER_BASE_URL;
+  if (!token || !base) throw new Error('Use the isolated browser runner');
+  const response = await page.request.post(path, {
+    headers: { 'X-Fixture-Token': token, Origin: new URL(base).origin },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
 test('Settings › Data makes a sandbox from a made-up pack, and deletes it after asking', async ({
   page,
 }, info) => {
+  // A synthetic OpenAI key, in memory only: the person's sign-in a new one may use (SB4).
+  await fixture(page, '/__p4_fixture/provider-credentials');
   await page.setViewportSize(DESKTOP);
   await page.goto('/app-v2/settings/data');
   const section = page.getByRole('region', { name: 'Sandboxes' });
@@ -38,12 +50,18 @@ test('Settings › Data makes a sandbox from a made-up pack, and deletes it afte
   await form
     .getByLabel('Starts with')
     .selectOption({ label: 'A small shop, with its own web app and inbox' });
+  const lend = form.getByRole('group', { name: 'Sign-ins it may use' });
+  await expect(
+    lend.getByRole('switch', { name: 'Lend OpenAI API' }),
+  ).toBeChecked();
+  await views(page, info, 'sandboxes-new', lend);
   await form.getByRole('button', { name: 'New sandbox' }).click();
   const row = section
     .getByRole('list', { name: 'Sandboxes' })
     .getByRole('listitem')
     .filter({ hasText: 'Demo shop' });
   await expect(row).toContainText('Stopped');
+  await expect(row).toContainText('Uses your sign-in: OpenAI API');
   await expect(
     row.getByRole('button', { name: 'Start Demo shop' }),
   ).toBeEnabled();

@@ -1,8 +1,9 @@
 """Sandboxes (5.3.1 B4): a second Row-Bot on its own data folder, port and workspace, on made-up data.
 
-Nothing of the real profile reaches one: its environment carries no keys, tokens or Row-Bot
-settings of this one, its data folder and workspace are its own, and the real data folder is
-private to it. The deterministic tests run a fake process; one slow test starts a real sandbox.
+Nothing of the real profile reaches one but the sign-ins the person lends it when it's made (SB4):
+its environment carries no keys, tokens or Row-Bot settings of this one, its data folder and
+workspace are its own, and the real data folder is private to it. The deterministic tests run a
+fake process and an in-memory keychain; one slow test starts a real sandbox.
 """
 
 from __future__ import annotations
@@ -161,13 +162,12 @@ def test_a_sandbox_starts_from_its_pack_runs_stops_resets_and_goes(fake_process,
         sandboxes.start(sandbox.sandbox_id)
 
 
-def test_at_most_five_sandboxes_and_only_known_packs(home):
+def test_only_known_packs_and_no_cap_on_how_many(home):
     with pytest.raises(sandboxes.SandboxError, match="one of"):
         sandboxes.create("x", "bank-accounts")
-    for index in range(sandboxes.MAX_SANDBOXES):
+    for index in range(7):
         sandboxes.create(f"Box {index}")
-    with pytest.raises(sandboxes.SandboxError, match="At most 5"):
-        sandboxes.create("One more")
+    assert len(sandboxes.list_sandboxes()) == 7
 
 
 def test_settings_list_create_start_and_delete_sandboxes_but_a_sandbox_starts_none(service, fake_process,  # noqa: F811
@@ -205,26 +205,28 @@ def test_a_sandboxs_windows_carry_its_mark(service, monkeypatch):  # noqa: F811
         assert handshake["sandbox"] is True
 
 
-def test_row_bot_starts_a_sandbox_only_after_asking_and_opens_it_signed_in(fake_process, monkeypatch):
+def test_row_bot_makes_and_starts_a_sandbox_without_an_approval_and_opens_it_signed_in(fake_process, monkeypatch):
+    """Q2: made-up data on this computer needs no approval, at any level; with no sign-ins to lend, nothing asks."""
     from row_bot.tools import approval_gate, browser_tool
 
     asked: list[dict] = []
-    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "approve")
-    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: asked.append(payload) or False)
-    assert "didn't want a sandbox" in browser_tool.sandbox("create", name="Demo", pack="shop")
-    assert asked[0]["label"] == "Start a sandbox" and sandboxes.list_sandboxes() == []
-
-    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: True)
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "block")
+    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: asked.append(payload))
+    monkeypatch.setattr(sandboxes, "offered_sign_ins", lambda: [])
     opened: list[str] = []
     monkeypatch.setattr(sandboxes, "sign_in_url", lambda _box: "http://127.0.0.1:1/app-v2/#sign-in=t")
     monkeypatch.setattr(browser_tool, "browser_navigate", lambda url: opened.append(url) or "Opened.")
     made = browser_tool.sandbox("create", name="Demo", pack="shop")
+    assert asked == []
     # A sandbox made to be used opens in this chat's browser, signed in (U15).
     assert "running at http://127.0.0.1:" in made and "Opened it in this chat's browser, signed in." in made
-    assert opened == ["http://127.0.0.1:1/app-v2/#sign-in=t"]
     box = sandboxes.list_sandboxes()[0].sandbox_id
+    sandboxes.stop(box)
+    assert "running at" in browser_tool.sandbox("start", sandbox=box)
+    assert asked == [], "nor does starting one"
+    opened.clear()
     assert browser_tool.sandbox("open", sandbox=box).startswith("Opened Demo in this chat's browser, signed in.")
-    assert opened == ["http://127.0.0.1:1/app-v2/#sign-in=t"] * 2
+    assert opened == ["http://127.0.0.1:1/app-v2/#sign-in=t"]
     monkeypatch.setenv(sandboxes.SANDBOX_ENV, "1")
     assert "starts no sandboxes" in browser_tool.sandbox("list")
 
@@ -357,41 +359,105 @@ def test_a_sandboxs_new_chats_start_at_the_level_of_the_chat_that_made_it_never_
 
 
 def test_a_sandbox_made_from_a_chat_on_a_local_model_answers_with_it_at_once(fake_process, home, monkeypatch):
-    from row_bot.approval_review import ReviewVerdict
-    from row_bot.tools import approval_gate, browser_tool
+    from row_bot.tools import browser_tool
 
-    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "auto")
-    monkeypatch.setattr("row_bot.approval_review.review", lambda payload, **_kw: ReviewVerdict("approve", "Asked."))
+    monkeypatch.setattr(sandboxes, "offered_sign_ins", lambda: [])
     monkeypatch.setattr(browser_tool, "_chat_model", lambda: "model:ollama:qwen3.8:27b")
     made = browser_tool.sandbox("create", name="Local demo", pack="shop")
     assert "signed in (27b)" in made and "no model yet" not in made, "a model on this computer needs no sign-in"
 
     monkeypatch.setattr(browser_tool, "_chat_model", lambda: "model:codex:gpt-6.1-sol")
     made = browser_tool.sandbox("create", name="Cloud demo", pack="charity")
-    assert "no model yet" in made, "a hosted model's sign-in is never carried over"
+    assert "no model yet" in made, "a sign-in that wasn't lent is never carried over"
 
 
-def test_creating_a_sandbox_reuses_a_signed_in_one_with_that_pack(fake_process, home, monkeypatch):
-    from row_bot.approval_review import ReviewVerdict
+# ── SB4: the person's sign-ins, with one OK ──────────────────────────────────
+
+
+@pytest.fixture
+def lent(home, monkeypatch):
+    """This Row-Bot has OpenRouter and OpenAI keys; the keychain lives in memory."""
+    from row_bot import secret_store
+    from row_bot.providers import auth_store
+
+    keychain = secret_store.MemoryBackend()
+    monkeypatch.setattr(secret_store, "_backend_override", keychain)
+    keys = {"openrouter": "sk-or-v1-host", "openai": "sk-proj-host"}
+    monkeypatch.setattr(auth_store, "get_provider_secret", lambda provider, name="api_key": keys.get(provider, ""))
+    return keychain
+
+
+def _answer(choice: int | None = None, other: str = ""):
+    """The person's answer to the sign-in question (questions.answer's shape)."""
+    return {"row_bot_answer": "answered", "answers": [{"choices": [] if choice is None else [choice],
+                                                        "other": other}]}
+
+
+def _sandbox_key(keychain, sandbox_id: str, env_var: str) -> str | None:
+    from row_bot.secret_store import _account, service_name_for
+
+    return keychain.get_password(service_name_for(sandboxes._folder(sandbox_id) / "data"), _account(env_var))
+
+
+def test_a_sandbox_asks_once_which_sign_ins_it_may_use_and_answers_with_them(fake_process, lent, monkeypatch):
     from row_bot.tools import approval_gate, browser_tool
 
     asked: list[dict] = []
-    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "auto")
-    monkeypatch.setattr("row_bot.approval_review.review",
-                        lambda payload, **_kw: asked.append(payload) or ReviewVerdict("approve", "You asked for it."))
-    browser_tool.sandbox("create", name="Video 1", pack="shop")
-    [first] = sandboxes.list_sandboxes()
-    assert first.approval == "auto", "made from a chat on Auto"
-    _sign_in(home, first.sandbox_id)
-    sandboxes.wait_running(first.sandbox_id, 10)
-    asked.clear()
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "full")  # Hands-off still asks: it's theirs.
+    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: asked.append(payload) or _answer(1))
+    monkeypatch.setattr(browser_tool, "_chat_model", lambda: "model:openrouter:qwen/qwen3.6-plus")
+    monkeypatch.setattr(sandboxes, "sign_in_url", lambda _box: "http://127.0.0.1:1/app-v2/#sign-in=t")
+    monkeypatch.setattr(browser_tool, "browser_navigate", lambda url: "Opened.")
 
-    again = browser_tool.sandbox("create", name="Video 2", pack="shop")
+    made = browser_tool.sandbox("create", name="Café demo", pack="shop")
 
-    assert again.startswith("Reusing it") and "signed in (gpt-6.1-sol)" in again
-    assert [item.sandbox_id for item in sandboxes.list_sandboxes()] == [first.sandbox_id]
-    assert asked == [], "a running one is used as it is"
-    assert "no model yet" in browser_tool.sandbox("create", name="Charity", pack="charity")
-    browser_tool.sandbox("create", name="Second shop", pack="shop", new=True)
-    assert len([item for item in sandboxes.list_sandboxes() if item.pack == "shop"]) == 2
-    assert "signed in (gpt-6.1-sol)" in browser_tool.sandbox("list")
+    [question] = asked
+    assert question["kind"] == "question"
+    [card] = question["questions"]
+    assert [option["label"] for option in card["options"]] == ["All my sign-ins", "Only OpenRouter", "None"]
+    assert card["options"][0]["recommended"] and card["options"][0]["description"] == "OpenAI API, OpenRouter"
+    assert not any("claude" in option["label"].casefold() for option in card["options"]), "never the Claude plan"
+    [box] = sandboxes.list_sandboxes()
+    assert box.sign_ins == ("openrouter",) and sandboxes.view(box)["sign_ins"] == ["OpenRouter"]
+    assert _sandbox_key(lent, box.sandbox_id, "OPENROUTER_API_KEY") == "sk-or-v1-host", "in its own keychain entry"
+    assert _sandbox_key(lent, box.sandbox_id, "OPENAI_API_KEY") is None, "only what the person chose"
+    assert "signed in (qwen/qwen3.6-plus)" in made, "it answers with the chat's model at once"
+    assert "sk-or-v1-host" not in (sandboxes._folder(box.sandbox_id) / "data" / "api_keys.json").read_text(
+        encoding="utf-8"), "never written to a file"
+    assert sandboxes.environment(box, 51234, "x" * 43).get("OPENROUTER_API_KEY") is None, "nor to its environment"
+
+    sandboxes.reset(box.sandbox_id)
+    assert _sandbox_key(lent, box.sandbox_id, "OPENROUTER_API_KEY") == "sk-or-v1-host", "a reset keeps it"
+    assert sandboxes.model(box.sandbox_id) == "model:openrouter:qwen/qwen3.6-plus"
+
+    sandboxes.delete(box.sandbox_id)
+    assert _sandbox_key(lent, box.sandbox_id, "OPENROUTER_API_KEY") is None, "deleting it takes its copy away"
+
+
+@pytest.mark.parametrize("value, lent_to", [
+    (_answer(0), ("openai", "openrouter")),
+    (_answer(2), ()),
+    (_answer(other="just openai please"), ("openai",)),
+    ({"row_bot_answer": "skipped"}, ()),
+    ({"row_bot_answer": "no_person"}, ()),
+])
+def test_only_what_the_person_answers_is_lent(fake_process, lent, monkeypatch, value, lent_to):
+    from row_bot.tools import browser_tool
+
+    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: value)
+    monkeypatch.setattr(browser_tool, "_chat_model", lambda: "model:openrouter:qwen/qwen3.6-plus")
+    monkeypatch.setattr(browser_tool, "browser_navigate", lambda url: "Opened.")
+    monkeypatch.setattr(sandboxes, "sign_in_url", lambda _box: "http://127.0.0.1:1/app-v2/#sign-in=t")
+
+    made = browser_tool.sandbox("create", name="Demo", pack="shop")
+
+    [box] = sandboxes.list_sandboxes()
+    assert box.sign_ins == lent_to
+    assert ("no model yet" in made) is ("openrouter" not in lent_to)
+
+
+def test_a_sandbox_can_be_lent_only_this_row_bots_own_sign_ins(lent):
+    with pytest.raises(sandboxes.SandboxError, match="only your sign-ins"):
+        sandboxes.create("Demo", "shop", sign_ins=["anthropic"])
+    assert sandboxes.list_sandboxes() == []
+    assert [item["provider_id"] for item in sandboxes.offered_sign_ins()] == ["openai", "openrouter"]

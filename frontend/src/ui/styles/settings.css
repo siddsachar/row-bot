@@ -5439,6 +5439,40 @@ button.settings-mcp-server-name:hover {
 .sandbox-new .field {
   width: 100%;
 }
+/* The person's sign-ins a new one may use (SB4): one switch each, all on at
+   first, read like the form's other rows rather than a raised settings form. */
+.settings-page-content .sandbox-new fieldset.sandbox-sign-ins,
+.sandbox-sign-ins {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  margin: var(--space-2) 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.settings-page-content .sandbox-new fieldset.sandbox-sign-ins > legend,
+.sandbox-sign-ins > legend {
+  float: none;
+  margin: 0 0 var(--space-1);
+  padding: 0;
+  color: var(--text-primary);
+  font-size: inherit;
+  font-weight: var(--weight-semibold);
+}
+.sandbox-sign-ins p {
+  margin: 0 0 var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--type-size-metadata);
+}
+.sandbox-sign-in {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 36px;
+}
 @media (max-width: 767px) {
   .sandbox-row {
     grid-template-columns: minmax(0, 1fr) auto;

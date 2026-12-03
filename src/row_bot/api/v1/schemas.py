@@ -6786,6 +6786,8 @@ class RowBotSandboxView(WireModel):
     problem: str = Field(max_length=300)
     # No chat model chosen in it yet: the person opens it and signs in to a provider once (decision 4).
     needs_model: bool = False
+    # The person's sign-ins it may use, by name (SB4): copied into its own keychain entry when it was made.
+    sign_ins: list[str] = Field(max_length=64)
 
 
 class SandboxPackView(WireModel):
@@ -6793,9 +6795,17 @@ class SandboxPackView(WireModel):
     name: str = Field(max_length=80)
 
 
+class RowBotSignInView(WireModel):
+    """One of the person's sign-ins a new sandbox may use (SB4): an API key saved in this Row-Bot."""
+    provider_id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=80)
+
+
 class RowBotSandboxPage(WireModel):
-    items: list[RowBotSandboxView] = Field(max_length=5)
+    items: list[RowBotSandboxView] = Field(max_length=500)
     packs: list[SandboxPackView] = Field(max_length=8)
+    # The person's sign-ins a new one may use; never the Claude plan (Anthropic's terms keep it to their own CLI).
+    sign_ins: list[RowBotSignInView] = Field(max_length=64)
     # False inside a sandbox: a sandbox starts no sandboxes of its own.
     available: bool
 
@@ -7173,6 +7183,8 @@ class ProactiveBoundaryNoted(WireModel):
 class RowBotSandboxCreate(WireModel):
     name: str = Field(default="", max_length=60)
     pack: SandboxPack = "empty"
+    # The sign-ins the person ticked (provider ids from the page's ``sign_ins``).
+    sign_ins: list[str] = Field(default_factory=list, max_length=64)
 
 
 class RowBotSandboxLink(WireModel):
