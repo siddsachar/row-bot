@@ -580,7 +580,10 @@ export function settleFinishedSteps(
 /**
  * Display items for a transcript: tool result rows fold into their parent,
  * their charts and generated media hoist onto that parent, and consecutive
- * assistant rows that only called tools merge into one activity row.
+ * assistant rows that only called tools merge into one activity row. A result
+ * whose step is in an older part of a long chat is left out, as it is under
+ * its step: its raw text is never a message of its own, for anyone or any
+ * screen reader (V6); only a chart it made still shows.
  */
 export function buildTranscript(
   rows: readonly TranscriptRow[],
@@ -597,7 +600,12 @@ export function buildTranscript(
   }
   const items: TranscriptItem[] = [];
   for (const row of rows) {
-    if (row.role === 'tool' && row.trace_parent_id) continue;
+    if (
+      row.role === 'tool' &&
+      (row.trace_parent_id ||
+        !row.blocks.some((block) => block.type === 'chart'))
+    )
+      continue;
     const traces = row.traces ?? [];
     const item: TranscriptItem = {
       row,
