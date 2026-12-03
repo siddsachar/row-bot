@@ -82,6 +82,8 @@ class ProcessFeed {
   private readonly wanted = new Map<string, number>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private reading: AbortController | undefined;
+  /** Asked to read while a read was in flight: read once more after it. */
+  private again = false;
   private readonly onVisibility = () => {
     if (pageVisible()) this.schedule(0);
   };
@@ -158,7 +160,12 @@ class ProcessFeed {
 
   private async read() {
     if (!this.active || !pageVisible()) return;
-    this.reading?.abort();
+    // Never cancel a read in flight for a newer one: a stream of live events
+    // would cancel every read before it answered. Read once more after it.
+    if (this.reading) {
+      this.again = true;
+      return;
+    }
     const abort = new AbortController();
     this.reading = abort;
     try {
@@ -174,10 +181,17 @@ class ProcessFeed {
     } catch {
       if (abort.signal.aborted) return;
       this.publish({ ...this.state, loaded: true, error: true });
+    } finally {
+      if (this.reading === abort) this.reading = undefined;
     }
     for (const [processId, tries] of this.wanted)
       if (tries <= 1) this.wanted.delete(processId);
       else this.wanted.set(processId, tries - 1);
+    if (this.again) {
+      this.again = false;
+      this.schedule(0);
+      return;
+    }
     const busy = this.state.items.some(live) || this.wanted.size > 0;
     // A conversation's cards stop reading once everything there has ended.
     if (busy) this.schedule(this.pace(PROCESS_POLL_MS));
@@ -190,6 +204,8 @@ class ProcessFeed {
     this.stopLive = undefined;
     clearTimeout(this.timer);
     this.reading?.abort();
+    this.reading = undefined;
+    this.again = false;
     document.removeEventListener('visibilitychange', this.onVisibility);
     if (feeds.get(key(this.scope)) === this) feeds.delete(key(this.scope));
   }
