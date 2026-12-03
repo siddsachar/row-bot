@@ -7,7 +7,7 @@ import pytest
 
 from tests.contracts.client_platform.test_headless_lifecycle import platform  # noqa: F401
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 QWEN = "model:ollama:qwen3.8:27b"
 
