@@ -81,7 +81,7 @@ If training has waited two or more nights because the card had no room (your dis
 Each training run makes a new **version**: v1, v2 and so on. Before a version can be used, Row-Bot gets it ready on this computer:
 
 1. "Preparing v1 to run on this computer…", in three steps: combining what it learned with its starting model, building a ready-to-run file, and making the file smaller to run. This takes a few minutes.
-2. "Starting v1…" (or "Making v1 ready in Ollama…"): Row-Bot loads it where it runs and checks that it can answer and finish a task that uses a tool. For LM Studio, llama.cpp server or vLLM, it first says "Load v1 in …" with the one command to run, and **Check again**.
+2. "Starting v1…" (or "Making v1 ready in Ollama…"): Row-Bot loads it where it runs and checks that it can answer and finish a short task with a tool: the tool has to work and the answer has to use what it returned, so a version whose tool calls all fail doesn't pass, even when it gets the answer right by itself. For LM Studio, llama.cpp server or vLLM, it first says "Load v1 in …" with the one command to run, and **Check again**.
 3. "v1 is ready to compare": Row-Bot compares it with your main model before asking you to use it. Until then your main model answers everything.
 
 If a step fails, the card says why and what is kept, with **Try again**, **Try Ollama** or **Change where it runs**.

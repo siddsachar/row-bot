@@ -20,15 +20,18 @@ Where a version runs is the person's choice ("Runs in"):
   OpenAI-compatible endpoint with the matching profile once the model answers there.
 
 **Ready** means Row-Bot's own probe says the model is Agent-ready **and** one real Agent turn calls a
-tool and answers with its result (O26). Until then the version is not offered anywhere; Learning's
-personal models are never listed in the model picker before L2c2 offers a version itself.
+tool that works and answers with its result (O26; a version whose calls all fail doesn't pass, L-1).
+Until then the version is not offered anywhere; Learning's personal models are never listed in the
+model picker before L2c2 offers a version itself.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import os
+import re
 import shutil
 import sys
 import threading
@@ -87,6 +90,8 @@ CHECK_PROMPT = "Use the calculator to work out 1234 * 5678, then reply with just
 CHECK_ANSWER = "7006652"
 CHECK_TOOLS = ("calculator",)
 CHECK_SECONDS = 300.0
+# A number in a tool's result ("7,006,652", "19753.0"): the result holds the answer when one of them does.
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 CREATE_SECONDS = 1200.0
 
 Outcome = Literal["ready", "waiting_for_you", "failed"]
@@ -414,12 +419,15 @@ def agent_tool_turn(model_ref: str, *, timeout: float = CHECK_SECONDS, prompt: s
                     tools: tuple[str, ...] = CHECK_TOOLS, expected: str = CHECK_ANSWER) -> dict[str, Any]:
     """One real Agent turn with the model: Row-Bot's own prompt, runtime and the calculator tool, on a
     throwaway conversation that is never saved (no chat appears, Learning records nothing of it) and
-    is removed afterwards. Passes when a tool was called and the answer holds its result. A model's check
-    (C1 Part 4) asks its own small sample the same way (``prompt``, ``tools``, ``expected``)."""
+    is removed afterwards. Passes only when a tool call worked (its result no refusal or error, read as
+    the evaluation reads one) and both that result and the answer hold ``expected``: a model whose every
+    call fails fails, however right its own arithmetic (L-1). A model's check (C1 Part 4) asks its own
+    small sample the same way (``prompt``, ``tools``, ``expected``)."""
 
     from row_bot import agent
     from row_bot import threads
     from row_bot.cancellation import CancellationScope, use_cancellation_scope
+    from row_bot.learning.eval_worker import result_problem
     from row_bot.thread_cleanup import delete_thread
 
     thread_id = f"learning-check-{uuid.uuid4().hex[:12]}"
@@ -433,6 +441,8 @@ def agent_tool_turn(model_ref: str, *, timeout: float = CHECK_SECONDS, prompt: s
     timer = threading.Timer(timeout, scope.cancel, args=("time_limit",))
     timer.daemon = True
     calls: list[str] = []
+    worked: list[str] = []  # the results of the calls that worked
+    failed = 0
     answer, errors = "", []
     started = time.monotonic()
     timer.start()
@@ -444,6 +454,12 @@ def agent_tool_turn(model_ref: str, *, timeout: float = CHECK_SECONDS, prompt: s
                 name = getattr(payload, "runtime_name", "") or getattr(payload, "raw_name", "") or (
                     payload.get("name") if isinstance(payload, Mapping) else str(payload))
                 calls.append(str(name)[:64])
+            elif event == "tool_done" and isinstance(payload, Mapping):
+                content = payload.get("content")
+                if result_problem(str(payload.get("raw_name") or payload.get("name") or ""), content):
+                    failed += 1
+                else:
+                    worked.append(content if isinstance(content, str) else json.dumps(content, default=str))
             elif event == "done":
                 answer = str(payload or "")
             elif event in {"error", "terminal"}:
@@ -464,10 +480,17 @@ def agent_tool_turn(model_ref: str, *, timeout: float = CHECK_SECONDS, prompt: s
             threads._purge_thread_rows(thread_id)  # noqa: SLF001 - an unsaved conversation's checkpoints
         except Exception:
             logger.debug("Learning couldn't tidy its check conversation", exc_info=True)
-    digits = "".join(ch for ch in answer if ch.isdigit())
-    passed = bool(calls) and expected in digits and not errors
-    return {"ok": passed, "tool_calls": len(calls), "tools": calls[:5], "answered": expected in digits,
+    answered = expected in _digits(answer)
+    # The answer holds what a working call returned, not the model's own sum beside calls that all failed.
+    held = any(expected in _digits(number) for result in worked for number in _NUMBER.findall(result))
+    passed = bool(calls) and answered and held and not errors
+    return {"ok": passed, "tool_calls": len(calls), "tools": calls[:5], "answered": answered,
+            "tool_results": len(worked) + failed, "failed_results": failed, "result_held": held,
             "errors": errors[:3], "timed_out": stop.is_set(), "seconds": round(time.monotonic() - started, 1)}
+
+
+def _digits(text: str) -> str:
+    return "".join(ch for ch in str(text or "") if ch.isdigit())
 
 
 # ── Making a version ready ──────────────────────────────────────────────────
