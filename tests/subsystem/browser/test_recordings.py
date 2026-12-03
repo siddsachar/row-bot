@@ -425,6 +425,55 @@ def test_while_recording_clicks_and_typing_go_at_a_viewers_pace_with_the_pointer
         "each action logged on the control's box, never the words typed"
 
 
+def test_a_click_that_opens_a_page_ends_its_ring_there(browser, monkeypatch):
+    """A4: after "Learn more" opened its page, the ring stayed at the old spot over the new page for ~0.5 s. The
+    click logs the page it opened, which the video's marks end at, as they do at a page Row-Bot opens."""
+    import asyncio
+
+    from row_bot.video_screen import marks
+
+    acted: list[list] = []
+    clock = iter([2.0, 2.4])  # the click, then the page it opened
+
+    class _Capture:
+        def pointer(self, x, y, *, click=False):
+            return None
+
+        def act(self, kind, box=None, note=""):
+            at = next(clock)
+            acted.append([at, at, kind, *(box or (0.0, 0.0, 1.0, 1.0)), note])
+
+        def act_done(self):
+            acted[-1][1] = 2.3
+
+    class _Mouse:
+        async def move(self, x, y, steps=1):
+            return None
+
+    page = SimpleNamespace(mouse=_Mouse(), evaluate=lambda _js: _async((400, 200)), url="https://example.com/")
+
+    class _Locator:
+        async def bounding_box(self, timeout=None):
+            return {"x": 100, "y": 50, "width": 40, "height": 20}
+
+        async def click(self, **_kw):
+            page.url = "https://example.com/more"
+
+    session = browser_tool._session_manager.get_session("conversation-a")
+    monkeypatch.setattr(session, "inspect", lambda _thread, _ref: {"name": "Learn more", "role": "link"})
+    monkeypatch.setattr(session, "locate", lambda _tab, _ref: _async(_Locator()))
+    monkeypatch.setattr(browser_tool, "_run",
+                        lambda _session, _thread, _label, step, **_kw: asyncio.run(step(SimpleNamespace(page=page))))
+    monkeypatch.setattr(browser_tool, "_recording", lambda _thread: _Capture())
+    monkeypatch.setattr("row_bot.browser.recording.MOVE_SECONDS", 0)
+
+    browser_tool.browser_click("e1")
+
+    assert [action[2] for action in acted] == ["click", "open"] and acted[1][-1] == "https://example.com/more"
+    shown = marks(acted, 0.0, 6.0, camera="spotlight")
+    assert shown and all(mark[1] <= 2.4 for mark in shown), "no ring once the new page is there"
+
+
 async def _async(value):
     return value
 
