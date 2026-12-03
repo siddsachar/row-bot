@@ -157,3 +157,43 @@ test('a sandbox Row-Bot makes in a chat shows as its Settings row, with icon act
     page.getByRole('group', { name: 'Sandbox deleted' }),
   ).toContainText('This sandbox was deleted.');
 });
+
+test('what a sandbox waits on is asked here in its name, and the answer goes back to it', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill(
+    'Send the replies from the café sandbox. sandbox answer fixture',
+  );
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const card = page.getByRole('complementary', {
+    name: 'Row-Bot has a question',
+  });
+  await expect(card.getByRole('button', { name: 'Skip' })).toBeEnabled();
+  await expect(card.getByText('Sandbox', { exact: true })).toBeVisible();
+  const group = card.getByRole('group', {
+    name: 'Café demo sandbox asks: Send an email: Reply to Ana Ortiz: “Your order ships on Friday.”',
+  });
+  await expect(
+    group.getByRole('radio', { name: /Approve/ }),
+  ).toHaveAccessibleDescription(
+    'It goes ahead, inside the sandbox, this once.',
+  );
+  await expect(group.getByRole('radio', { name: /Deny/ })).toBeVisible();
+  await views(page, info, 'sandbox-answer', card);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'sandbox-answer-phone', card);
+  await page.setViewportSize(DESKTOP);
+
+  await group.getByRole('radio', { name: /Approve/ }).check();
+  await card.getByRole('button', { name: 'Answer' }).click();
+  const transcript = page.getByRole('log', { name: 'Conversation' });
+  await expect(
+    transcript.getByText(
+      'Approved. Café demo sandbox replied: “Sent the reply to Ana Ortiz.” It went to its made-up customer, inside the sandbox only.',
+    ),
+  ).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await views(page, info, 'sandbox-answered', transcript);
+});

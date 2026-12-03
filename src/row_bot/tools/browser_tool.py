@@ -175,15 +175,18 @@ class _RecordInput(BaseModel):
 
 
 class _SandboxInput(BaseModel):
-    action: Literal["list", "create", "start", "stop", "reset", "open"] = Field(
-        default="list", description="list, create (and start), start, stop, reset to its pack, or open in this "
-                                    "chat's browser, signed in")
+    action: Literal["list", "create", "start", "stop", "reset", "open", "send", "answer"] = Field(
+        default="list", description="list, create (and start), start, stop, reset to its pack, open in this "
+                                    "chat's browser, send to it, or answer what it waits on")
     sandbox: str = Field(default="", description="The sandbox (box-…), for every action but list and create")
     name: str = Field(default="", description="For create: its name, e.g. Demo shop")
     pack: Literal["empty", "shop", "charity", "paperwork", "code"] = Field(
         default="empty", description="For create: the made-up data it starts with")
     open: bool = Field(default=False, description="For create and start: also open it in this chat's browser, "
                                                   "only when the person wants to watch or film it")
+    message: str = Field(default="", description="For send: what to say to it; empty reads chat's reply so far")
+    chat: str = Field(default="", description="For send: its chat to go on in (from send); empty starts one")
+    approval: str = Field(default="", description="For answer: what it waits on (from send)")
 
 
 # ── Shared steps ──────────────────────────────────────────────────────────────
@@ -1124,6 +1127,96 @@ def _files_line(item: Any) -> str:
     return f"Its files: {display_path(sandboxes.files_folder(item.sandbox_id))}"
 
 
+def _exchange_text(item: Any, exchange: Any) -> str:
+    """A sandbox's reply, quoted with its name so it's never taken for Row-Bot's own words, and what it waits on."""
+    lines = [f'"{item.name}" sandbox replied: «{exchange.reply}»' if exchange.reply
+             else f'"{item.name}" sandbox has no reply yet.']
+    lines.append(f"Its chat: {exchange.chat} (send with this chat to go on there).")
+    if exchange.working:
+        lines.append("It's still working: send with this chat and no message to read its reply later.")
+    for waiting in exchange.waiting:
+        what = f": {waiting.what}" if waiting.what and waiting.what != waiting.title else ""
+        lines.append(f"It waits on the person, {waiting.kind} {waiting.approval_id}: {waiting.title}{what}. "
+                     f"answer with approval={waiting.approval_id} asks the person here; never decide it yourself.")
+    return "\n".join(lines)
+
+
+def _sandbox_send(item: Any, message: str, chat: str) -> str:
+    from row_bot import sandbox_chat, sandboxes
+
+    if item.status != "running":
+        return f"\"{item.name}\" isn't running: start it first."
+    model = sandboxes.model(item.sandbox_id)
+    if not model:
+        return f"\"{item.name}\" has no model yet: its chats can't answer until the person signs in inside it."
+    if not message.strip() and not chat.strip():
+        return "Say what to send (message), or name one of its chats to read its reply."
+    if message.strip():
+        exchange = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.send(message, model, chat.strip()))
+    else:
+        exchange = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.follow(chat.strip()))
+    return _exchange_text(item, exchange)
+
+
+def _sandbox_card(item: Any, view: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """The card that asks the person, in this chat, what the sandbox waits on: its own question with its own
+    options, or Approve and Deny. With True for a question."""
+    from row_bot import questions
+
+    def asks(words: str) -> str:
+        text = f"{item.name} sandbox asks: {words}"
+        return text if len(text) <= 300 else text[:299].rstrip() + "…"
+
+    if view.get("questions"):
+        asked = [{**question, "header": "Sandbox", "question": asks(str(question.get("question") or ""))}
+                 for question in view["questions"]]
+        return questions.card(questions.normalize(asked)), True
+    label = str(view.get("question") or view.get("action_label") or "an action")
+    detail = str(view.get("summary") or view.get("safe_argument_summary") or "")
+    return questions.card(questions.normalize([{
+        "header": "Sandbox", "question": asks(f"{label}: {detail}" if detail and detail != label else label),
+        "options": [{"label": "Approve", "description": "It goes ahead, inside the sandbox, this once."},
+                    {"label": "Deny", "description": "It doesn't; the sandbox's Row-Bot hears so."}]}])), False
+
+
+def _sandbox_answer(item: Any, approval_id: str) -> str:
+    """The person answers, in this chat, what one of the sandbox's chats waits on (SB5); never Row-Bot itself."""
+    from langgraph.types import interrupt
+
+    from row_bot import questions, sandbox_chat
+
+    approval_id = approval_id.strip()
+    if item.status != "running":
+        return f"\"{item.name}\" isn't running: what it waited on ended with it."
+    waiting = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.waiting())
+    found = next((entry for entry in waiting if entry.approval_id == approval_id), None)
+    if found is None:
+        return f'"{item.name}" sandbox waits on no {approval_id or "such approval"} now: send with its chat to see.'
+    view = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.approval(approval_id))
+    card, is_question = _sandbox_card(item, view)
+    value = interrupt(card)
+    if questions.outcome(value) not in {"answered", "skipped"}:
+        return f"Nobody answered, so it still waits: {approval_id}."
+    try:
+        entries = (questions.answer(card, value.get("answers"))["answers"]
+                   if questions.outcome(value) == "answered" else None)
+    except questions.QuestionError:
+        entries = None
+    said = ""
+    if is_question:
+        approve, answers = entries is not None, entries
+        done = "The person answered it" if approve else "The person skipped it"
+    else:
+        choice = entries[0] if entries else {"choices": [1], "other": ""}
+        approve, answers = choice["choices"] == [0], None
+        said = f' They said: "{choice["other"]}".' if choice.get("other") else ""
+        done = "The person approved it" if approve else "The person denied it"
+    sandbox_chat.signed_in(item.sandbox_id, lambda client: client.resolve(approval_id, view, approve=approve,
+                                                                           answers=answers))
+    exchange = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.follow(found.chat))
+    return f"{done}.{said}\n{_exchange_text(item, exchange)}"
+
+
 def _chat_model() -> str:
     """This chat's model (its own choice, else the default)."""
     from row_bot.models import get_current_model
@@ -1135,9 +1228,10 @@ def _chat_model() -> str:
         return get_current_model()
 
 
-def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str = "empty", open: bool = False) -> str:
+def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str = "empty", open: bool = False,
+            message: str = "", chat: str = "", approval: str = "") -> str:
     """A sandbox: a second Row-Bot on made-up data, to try things safely or film a demo in this chat's browser."""
-    from row_bot import sandboxes
+    from row_bot import sandbox_chat, sandboxes
     from row_bot.providers.selection import parse_model_ref
     from row_bot.tools.approval_gate import current_approval_mode
 
@@ -1173,7 +1267,11 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
             elif action == "open":
                 result = browser_navigate(sandboxes.sign_in_url(item.sandbox_id))
                 return f"Opened {item.name} in this chat's browser, signed in.\n{result}"
-    except sandboxes.SandboxError as error:
+            elif action == "send":
+                return _sandbox_send(item, message, chat)
+            elif action == "answer":
+                return _sandbox_answer(item, approval)
+    except (sandboxes.SandboxError, sandbox_chat.SandboxChatError) as error:
         return str(error)
     using = item.status == "running" and action in {"create", "start"}
     text = f"{_sandbox_line(item, using=using)}\n{_files_line(item)}"
@@ -1223,8 +1321,9 @@ _TOOLS: tuple[tuple[Any, str, str, type[BaseModel] | None], ...] = (
      "code, or empty) to try a workflow safely or film a demo. create makes and starts a new one (the person "
      "picks which sign-ins it may use); the chat shows it as a card with Open. List first and reuse one that fits; "
      "create only when the person needs a new one. Its line names its files folder: read its made-up files there, "
-     "or copy them into the workspace, with the workspace file tools. open signs this chat's browser in to it, "
-     "only to watch or film it; start, stop, reset (sign-ins kept), list.",
+     "or copy them into the workspace, with the workspace file tools. send talks to its Row-Bot (\"run the X "
+     "workflow now\") and returns its reply; answer asks the person here about what it waits on. open signs "
+     "this chat's browser in to it, only to watch or film it; start, stop, reset (sign-ins kept), list.",
      _SandboxInput),
 )
 

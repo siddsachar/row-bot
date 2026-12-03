@@ -1,0 +1,254 @@
+"""Row-Bot talks to one of its sandboxes the way a signed-in window does (SB7, SB5).
+
+The host holds each running sandbox's launch secret: with it the sandbox gives a one-time sign-in, which the
+host claims like the window it opens, and then it uses the sandbox's own client API. Nothing is added to the
+sandbox for this: its chats, approvals and questions are its own, with every check they have there (origin,
+session, revision and nonce). A message goes to one of its chats (a new one unless one is named) and the host
+follows the turn until it ends or waits on the person; an approval or question it waits on is answered with the
+person's own choice, which the ``sandbox`` tool asks for in the host's chat.
+"""
+from __future__ import annotations
+
+import http.cookiejar
+import json
+import logging
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+# One request to the sandbox: (method, path, JSON body or None, headers) -> (status, JSON answer or None).
+Transport = Callable[[str, str, Any, dict[str, str]], tuple[int, Any]]
+
+# How long one send or answer follows the sandbox's turn before handing back "still working".
+FOLLOW_SECONDS = 120.0
+REPLY_LIMIT = 4000
+# Well inside its read lane (two a second): a turn is read every second and a half.
+POLL_SECONDS = 1.5
+_SETTLED = {"stopped", "waiting_approval", "completed", "interrupted"}
+
+
+class SandboxChatError(Exception):
+    """Something the person or Row-Bot should hear, in words."""
+
+
+@dataclass(frozen=True)
+class Waiting:
+    """An approval or question one of the sandbox's chats waits on."""
+
+    approval_id: str
+    kind: str  # "approval" or "question"
+    title: str
+    what: str
+    chat: str
+
+
+@dataclass(frozen=True)
+class Exchange:
+    """Where a send or answer left the sandbox's chat."""
+
+    chat: str
+    reply: str
+    waiting: list[Waiting] = field(default_factory=list)
+    working: bool = False
+
+
+class SandboxClient:
+    """One signed-in client of one running sandbox."""
+
+    def __init__(self, request: Transport, origin: str, *, sleep: Callable[[float], None] = time.sleep,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self._request, self.origin = request, origin
+        self._sleep, self._clock = sleep, clock
+        self._session = ""
+        self._csrf = ""
+
+    # ── The protocol ──────────────────────────────────────────────────────────
+
+    def handshake(self) -> None:
+        status, answer = self._request("POST", "/api/v1/handshake", {"client_build": "row-bot-host"},
+                                       {"Origin": self.origin})
+        if status != 200 or not isinstance(answer, dict):
+            raise SandboxChatError("The sandbox didn't let Row-Bot in: try again in a moment.")
+        self._session, self._csrf = str(answer["client_session_id"]), str(answer["csrf_token"])
+
+    def _headers(self) -> dict[str, str]:
+        return {"Origin": self.origin, "X-Client-Session": self._session, "X-CSRF-Token": self._csrf}
+
+    def _get(self, path: str) -> Any:
+        status, answer = self._request("GET", path, None, self._headers())
+        if status == 429:  # Its read lane is full for a moment: once more, a little later.
+            self._sleep(POLL_SECONDS * 2)
+            status, answer = self._request("GET", path, None, self._headers())
+        if status != 200:
+            raise _refused(status, answer)
+        return answer
+
+    def _command(self, path: str, kind: str, payload: dict[str, Any], revision: str) -> Any:
+        body = {"command_id": str(uuid.uuid4()), "client_session_id": self._session, "type": kind,
+                "expected_revision": revision, "payload": payload}
+        status, answer = self._request("POST", path, body, {**self._headers(), "Idempotency-Key": str(uuid.uuid4())})
+        if status not in {200, 202}:
+            raise _refused(status, answer)
+        return answer
+
+    # ── What the tool does ────────────────────────────────────────────────────
+
+    def send(self, text: str, model_ref: str, chat: str = "", *, seconds: float = FOLLOW_SECONDS) -> Exchange:
+        """*text* to the chat named (else a new one), answered on *model_ref*; the turn followed."""
+        from row_bot.providers.selection import parse_model_ref
+
+        parsed = parse_model_ref(model_ref)
+        if parsed is None:
+            raise SandboxChatError("It has no model yet: its chats can't answer until the person signs in inside it.")
+        if not chat:
+            chat = str(self._command("/api/v1/conversations/commands", "conversation.create",
+                                     {"title": _title(text)}, "0")["conversation_id"])
+        revision = str(self._get(f"/api/v1/conversations/{chat}")["revision"])
+        self._command(f"/api/v1/conversations/{chat}/commands", "conversation.submit",
+                      {"submission_id": str(uuid.uuid4()), "text": text,
+                       "model_selection": {"provider_id": parsed[0], "model_ref": model_ref}}, revision)
+        return self.follow(chat, seconds=seconds)
+
+    def follow(self, chat: str, *, seconds: float = FOLLOW_SECONDS) -> Exchange:
+        """The chat once its turn ends or waits on the person, or as it is after *seconds* (still working)."""
+        deadline = self._clock() + seconds
+        while True:
+            page = self._get(f"/api/v1/conversations/{chat}/transcript")
+            generation = page.get("generation") if isinstance(page, dict) else None
+            settled = generation is None or generation.get("status") in _SETTLED
+            if settled or self._clock() >= deadline:
+                return Exchange(chat=chat, reply=_reply(page), waiting=self.waiting(chat), working=not settled)
+            self._sleep(POLL_SECONDS)
+
+    def waiting(self, chat: str = "") -> list[Waiting]:
+        """What its chats wait on: *chat*'s (with its helpers'), or every chat's."""
+        page = self._get("/api/v1/monitor/approvals")
+        found = []
+        for item in page.get("items") or []:
+            where = str(item.get("parent_conversation_id") or item.get("conversation_id") or "")
+            if not chat or chat in {item.get("conversation_id"), item.get("parent_conversation_id")}:
+                found.append(Waiting(str(item["id"]), str(item.get("kind") or "approval"),
+                                     str(item.get("title") or ""), str(item.get("what") or ""), where))
+        return found
+
+    def approval(self, approval_id: str) -> dict[str, Any]:
+        """What it asks, as its card shows it (ApprovalView)."""
+        return self._get(f"/api/v1/approvals/{approval_id}")
+
+    def resolve(self, approval_id: str, view: dict[str, Any], *, approve: bool,
+                answers: list[dict[str, Any]] | None = None) -> None:
+        payload: dict[str, Any] = {"decision": "approve" if approve else "reject", "nonce": view["nonce"],
+                                   "scope": "once"}
+        if answers is not None:
+            payload["answers"] = answers
+        self._command(f"/api/v1/approvals/{approval_id}/commands", "approval.resolve", payload, str(view["revision"]))
+
+
+def _refused(status: int, answer: Any) -> SandboxChatError:
+    code = str(answer.get("code") or "") if isinstance(answer, dict) else ""
+    if status == 404 or code == "not_found":
+        return SandboxChatError("The sandbox has no such chat or approval (any more).")
+    if code == "generation_active":
+        return SandboxChatError("That chat is still answering: follow it with another send later.")
+    if code in {"revision_conflict", "approval_not_pending"}:
+        return SandboxChatError("That changed in the sandbox meanwhile: list its waiting approvals and try again.")
+    return _Unauthorized() if status in {401, 403} else SandboxChatError(
+        f"The sandbox refused that ({code or status}).")
+
+
+class _Unauthorized(SandboxChatError):
+    def __init__(self) -> None:
+        super().__init__("The sandbox signed Row-Bot out: try again.")
+
+
+def _title(text: str) -> str:
+    words = " ".join(text.split())
+    return (words[:60].rsplit(" ", 1)[0] + "…") if len(words) > 60 else (words or "From Row-Bot")
+
+
+def _reply(page: Any) -> str:
+    """The sandbox's words since the last message sent to it."""
+    rows = page.get("rows") if isinstance(page, dict) else None
+    if not isinstance(rows, list):
+        return ""
+    last_user = max((index for index, row in enumerate(rows) if row.get("role") == "user"), default=-1)
+    parts = [str(block.get("text") or "") for row in rows[last_user + 1:] if row.get("role") == "assistant"
+             for block in row.get("blocks") or [] if block.get("type") in {"text", "markdown"}]
+    text = "\n\n".join(part.strip() for part in parts if part.strip())
+    return text if len(text) <= REPLY_LIMIT else text[:REPLY_LIMIT].rstrip() + " …"
+
+
+# ── One client per running sandbox ────────────────────────────────────────────
+
+_CLIENTS: dict[str, tuple[str, SandboxClient]] = {}
+_CLIENTS_LOCK = threading.Lock()
+
+
+def _http(origin: str) -> Transport:
+    """Requests to the sandbox on this computer, with its own cookies, never through a proxy."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def request(method: str, path: str, body: Any, headers: dict[str, str]) -> tuple[int, Any]:
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        sent = urllib.request.Request(origin + path, data=data, method=method, headers={
+            **headers, "Accept": "application/json", **({"Content-Type": "application/json"} if data else {})})
+        try:
+            with opener.open(sent, timeout=15) as response:
+                status, raw = response.status, response.read(4_000_000)
+        except urllib.error.HTTPError as error:
+            status, raw = error.code, error.read(65536)
+        except (OSError, urllib.error.URLError):
+            raise SandboxChatError("The sandbox didn't answer: is it still running?") from None
+        try:
+            return status, json.loads(raw.decode("utf-8")) if raw else None
+        except ValueError:
+            return status, None
+
+    return request
+
+
+def client(sandbox_id: str, *, transport: Callable[[str], Transport] = _http) -> SandboxClient:
+    """A signed-in client of the running sandbox, made once per run of it (a restart signs in again)."""
+    from row_bot import sandboxes
+
+    secret = sandboxes.running_secret(sandbox_id)
+    with _CLIENTS_LOCK:
+        kept = _CLIENTS.get(sandbox_id)
+        if kept is not None and kept[0] == secret:
+            return kept[1]
+        _CLIENTS.pop(sandbox_id, None)  # A stopped or restarted sandbox's session is no use.
+    item, invitation = sandboxes.sign_in_token(sandbox_id)
+    origin = item.url.split("/app-v2", 1)[0]
+    request = transport(origin)
+    status, answer = request("POST", "/api/access/invitations/claim",
+                             {"invitation": invitation, "display_name": "Row-Bot on this computer"},
+                             {"Origin": origin})
+    if status != 200 or not (isinstance(answer, dict) and answer.get("authenticated")):
+        raise SandboxChatError("The sandbox didn't let Row-Bot in: try again in a moment.")
+    made = SandboxClient(request, origin)
+    made.handshake()
+    with _CLIENTS_LOCK:
+        _CLIENTS[sandbox_id] = (secret, made)
+    return made
+
+
+def forget(sandbox_id: str) -> None:
+    with _CLIENTS_LOCK:
+        _CLIENTS.pop(sandbox_id, None)
+
+
+def signed_in(sandbox_id: str, act: Callable[[SandboxClient], Any]) -> Any:
+    """*act* with the sandbox's client; signed in again once if the sandbox signed Row-Bot out."""
+    try:
+        return act(client(sandbox_id))
+    except _Unauthorized:
+        forget(sandbox_id)
+        return act(client(sandbox_id))
