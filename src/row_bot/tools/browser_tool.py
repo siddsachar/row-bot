@@ -196,10 +196,14 @@ def _recording(thread_id: str) -> Any:
     return record.capture if record is not None and hasattr(record.capture, "pointer") else None
 
 
+def _address(tab: Any) -> str:
+    return str(getattr(getattr(tab, "page", None), "url", "") or "")
+
+
 def _opened(tab: Any, capture: Any, before: str) -> None:
     """While recording: a click that opened another page logs it, as opening one does, so the click's ring ends
     as the page changes rather than lingering over the new one (A4)."""
-    now = str(getattr(tab.page, "url", "") or "")
+    now = _address(tab)
     if now and now != before:
         capture.act("open", note=_history_url(now))
 
@@ -555,7 +559,7 @@ def browser_click(ref: str, double: bool = False, right: bool = False) -> str:
 
     async def step(tab: Any) -> str:
         locator = await session.locate(tab, ref)
-        before = str(getattr(tab.page, "url", "") or "")
+        before = _address(tab)
         try:
             pointed = capture is not None and await _point(tab, locator, capture, click=True, note=_what(info, ref))
             if double:
