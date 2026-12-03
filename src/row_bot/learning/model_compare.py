@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import Any
 
 from row_bot import learning as gate
-from row_bot.learning import kinds
+from row_bot.learning import kinds, lease
 
 logger = logging.getLogger(__name__)
 
@@ -489,8 +489,14 @@ class Comparer:
         state = releases.read_state(releases.version_dir(int(version), self._root))
         if state is None or state.phase != releases.READY or not state.model_ref:
             raise CompareError("not_ready")
-        with self._server_held(state.runtime):
-            return self._run(version, stop, state)
+        # The card is Learning's while it compares: Row-Bot doesn't give local models' memory back meanwhile
+        # (``local_release`` reads ``evaluation_holds``).
+        lease.claim_evaluation()
+        try:
+            with self._server_held(state.runtime):
+                return self._run(version, stop, state)
+        finally:
+            lease.release_evaluation()
 
     def _card(self) -> int | None:
         if self._card_mib is not None:
