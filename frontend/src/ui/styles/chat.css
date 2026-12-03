@@ -143,7 +143,8 @@
   font: var(--weight-semibold) var(--text-15) / 22px var(--font-sans);
   outline: none;
 }
-.conversation-model-chip {
+.conversation-model-chip,
+.conversation-waiting-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -159,10 +160,27 @@
   color: var(--text-muted);
   font: var(--text-12) / 1 var(--font-sans);
 }
-.conversation-model-chip > svg {
+.conversation-model-chip > svg,
+.conversation-waiting-chip > svg {
   flex: none;
 }
-.conversation-model-chip > span {
+/* What the chat waits for (V18): a press opens Conversation details. */
+.conversation-waiting-chip {
+  max-width: 280px;
+  color: var(--text-secondary);
+}
+button.conversation-waiting-chip {
+  cursor: pointer;
+}
+button.conversation-waiting-chip:hover {
+  background: var(--surface-hover);
+}
+.conversation-working-on .conversation-waiting-chip {
+  align-self: center;
+  margin-inline-start: 0;
+}
+.conversation-model-chip > span,
+.conversation-waiting-chip > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -255,8 +255,59 @@ export function WatchCard({
  * its last check, its changes and what it used, with Check now, Pause,
  * Extend and Stop, and "Make this a workflow" once it ends.
  */
-export function WaitsStrip({ conversationId }: { conversationId: string }) {
-  const { waits, ended, stop, control } = useWaits();
+/**
+ * What this chat waits for, in its header (V18): the first wait, how many
+ * more, and each with how it waits in the tooltip. A press opens Conversation
+ * details, which lists them with Stop. `waits` is the chat's own `useWaits()`,
+ * which the strip shares: one read of the waits for both.
+ */
+export function WaitingChip({
+  conversationId,
+  waits,
+  onOpen,
+}: {
+  conversationId: string;
+  waits: WaitView[];
+  onOpen?: () => void;
+}) {
+  const mine = waits.filter((wait) => wait.conversation_id === conversationId);
+  if (!conversationId || mine.length === 0) return null;
+  const text = `${mine[0].kind === 'watch' ? 'Watching' : 'Waiting for'} ${mine[0].label}${
+    mine.length > 1 ? ` +${mine.length - 1}` : ''
+  }`;
+  const detail = mine
+    .map((wait) => [wait.label, waitHow(wait)].filter(Boolean).join(': '))
+    .join('\n');
+  const content = (
+    <>
+      <Hourglass size={12} aria-hidden />
+      <span>{text}</span>
+    </>
+  );
+  return onOpen ? (
+    <button
+      type="button"
+      className="conversation-waiting-chip"
+      title={detail}
+      aria-label={`${text}. Show in Conversation details`}
+      onClick={onOpen}
+    >
+      {content}
+    </button>
+  ) : (
+    <span className="conversation-waiting-chip" title={detail}>
+      {content}
+    </span>
+  );
+}
+
+export function WaitsStrip({
+  conversationId,
+  waits: { waits, ended, stop, control },
+}: {
+  conversationId: string;
+  waits: ReturnType<typeof useWaits>;
+}) {
   const mine = [...waits, ...ended].filter(
     (wait) => wait.conversation_id === conversationId,
   );
