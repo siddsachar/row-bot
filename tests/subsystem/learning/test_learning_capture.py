@@ -317,6 +317,32 @@ def test_approvals_record_the_level_who_decided_and_the_outcome(writer, chats, l
     assert (denied.kind, denied.decision_id) == ("approval_denied", decisions[0].id)
 
 
+def test_an_approval_withdrawn_after_a_day_unanswered_expired_and_is_no_correction(writer, chats, learning_on):
+    # G2: the approval monitor withdraws a chat's approval nobody answered for a day. Nobody said no, so it isn't
+    # recorded as the person's denial and makes no approval_denied signal (which counts like a correction).
+    turn = _turn(writer, chats)
+    writer.approval(turn, payload={"tool": "shell", "label": "Run a command"}, mode="approve", response="expired",
+                    line="Approval: asked; withdrawn after a day without an answer")
+    writer.drain()
+
+    [decision] = _decisions(learning_on, subkind="approval")
+    assert (decision.approval_level, decision.decided_by, decision.approval_outcome, decision.status) == (
+        "ask", "monitor", "expired", "cancelled")
+    assert _store(learning_on).find("signal") == []
+
+
+def test_the_persons_own_no_still_records_denied_with_its_signal(writer, chats, learning_on):
+    turn = _turn(writer, chats)
+    writer.approval(turn, payload={"tool": "shell", "label": "Run a command"}, mode="approve", response=False,
+                    line="Approval: asked; denied by you")
+    writer.drain()
+
+    [decision] = _decisions(learning_on, subkind="approval")
+    assert (decision.decided_by, decision.approval_outcome, decision.status) == ("person", "denied", "denied")
+    [signal] = _store(learning_on).find("signal")
+    assert (signal.kind, signal.decision_id) == ("approval_denied", decision.id)
+
+
 def test_a_stop_by_the_person_is_a_signal_and_other_stops_are_not(writer, chats, learning_on):
     stopped = _turn(writer, chats, "chat-1")
     writer.model_call(stopped, messages=_request("Write an essay"), response=AIMessage(content="Once"))

@@ -158,6 +158,30 @@ def test_start_up_makes_the_store_while_learning_is_on_as_turning_it_on_does(dat
     assert learning_files(data_dir) == ["learning", "learning.db", "learning/blobs"]
 
 
+def test_on_a_new_profile_the_first_learning_change_saves_though_start_up_made_the_store_since(api):
+    # L-6: Settings read on a brand-new profile (no learning_config.json, no store), then start-up made Learning's
+    # store (on by default, O195). The first change failed: "Settings changed after you opened them", Retry
+    # failed again, and nothing was written.
+    client, headers, data, _ = api
+    opened = client.get(BASE, headers=headers).json()
+    assert opened["learning"]["has_data"] is False and learning_files(data) == []
+    learning.ensure_store()  # start-up's step, after the page read Settings
+
+    request = {"settings_revision": opened["revision"], "page": "learning", "field": "train_in_quiet_hours",
+               "value": True}
+    response = _execute(client, headers, request, _review(client, headers, request))
+    assert response.status_code == 200, response.text
+    receipt = response.json()
+    assert receipt["status"] == "completed" and receipt["snapshot"]["learning"]["has_data"] is True
+    assert json.loads((data / "learning_config.json").read_text(encoding="utf-8"))["train_in_quiet_hours"] is True
+
+    # A setting changed elsewhere since the page read it still makes its change stale.
+    save_learning_settings(data, train_in_quiet_hours=True, apply_mode="automatic")
+    stale = client.post(BASE + "/review", headers=headers, json={
+        **request, "settings_revision": receipt["snapshot"]["revision"], "field": "sources.my_chats", "value": False})
+    assert stale.status_code == 409 and stale.json()["code"] == "settings_changed"
+
+
 def test_start_up_makes_nothing_while_learning_is_off(data_dir):
     save_learning_settings(data_dir, enabled=False)
     learning.ensure_store()

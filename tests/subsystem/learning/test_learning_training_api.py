@@ -90,6 +90,47 @@ def _supervisor():
     return runner_module.get().supervisor
 
 
+def test_the_snapshot_never_counts_the_examples_and_says_they_are_being_counted(on, engine, monkeypatch):
+    # L-4: a cold count compiled every example on the request (over a minute on a profile of about a thousand
+    # chats), so GET /api/v1/learning answered that late and Home showed no Learning tab meanwhile. The count is
+    # made on its own thread; the snapshot says it's under way, then shows it, with the same meaning.
+    import threading
+    import time
+
+    from row_bot.learning.training import dataset as dataset_module
+    from row_bot.learning.training.planner import Planner
+
+    client, headers, _ = on
+    real = dataset_module.compile_dataset
+    release = threading.Event()
+    counted_on: list[str] = []
+
+    def slow(*args, **kwargs):
+        counted_on.append(threading.current_thread().name)
+        release.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(dataset_module, "compile_dataset", slow)
+    planner = Planner(jobs=_supervisor().jobs, engine=engine, roots=lambda: ())
+    runner_module.configure(planner=planner)
+
+    started = time.monotonic()
+    counting = _snapshot(client, headers)
+    assert time.monotonic() - started < 5
+    assert counting["training"]["runner"] == {"state": "nothing_to_do", "reason": "counting"}
+    assert counting["personal_model"]["examples"] is None
+    assert _training(client, headers)["runner"]["reason"] == "counting"  # Monitor's poll waits for it no more
+
+    release.set()
+    deadline = time.monotonic() + 10
+    while planner.counting() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    counted = _snapshot(client, headers)
+    assert counted["training"]["runner"] == {"state": "nothing_to_do", "reason": "no_data"}
+    assert counted["personal_model"]["examples"]["examples"] == 0 and counted["personal_model"]["examples"]["needed"] > 0
+    assert counted_on == ["learning-examples-count"]  # one count, never on a request
+
+
 def test_with_no_training_engine_the_snapshot_says_nothing_can_train_yet(on):
     client, headers, _ = on
     training = _snapshot(client, headers)["training"]

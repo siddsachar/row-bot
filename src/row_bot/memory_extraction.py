@@ -92,17 +92,21 @@ def set_active_thread(thread_id: str | None, previous_id: str | None = None) -> 
     Call this whenever the user switches threads.  *previous_id* (if given)
     is removed from the exclusion set so it becomes eligible for future
     extraction runs.
+
+    Not activity (L-3): a page that loads restores its conversation the same way a switch does,
+    and a deleted conversation's clean-up comes here too. Typing, sending and turns mark it.
     """
     with _active_lock:
         if previous_id and previous_id in _active_threads:
             _active_threads.discard(previous_id)
         if thread_id:
             _active_threads.add(thread_id)
-    mark_user_activity("thread switch")
 
 
 def mark_user_activity(reason: str = "user") -> None:
-    """Record foreground activity so heavy extraction can wait for idle."""
+    """Record the person's own action (typing, sending, a turn) so heavy background work waits for idle.
+
+    Learning's lease reads the same clock (``idle_seconds``): training pauses for it."""
     global _last_activity_ts
     with _activity_lock:
         _last_activity_ts = time.monotonic()

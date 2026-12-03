@@ -136,6 +136,10 @@ class Planner:
         # The last plan stopped at the count (too few examples, too narrow, nothing new): the next one runs as
         # soon as the count passes, not when the spacing allows (L-5).
         self._stopped = False
+        # The count made on its own thread for the screens (L-4), and when the last one started.
+        self._count_lock = threading.Lock()
+        self._counting: threading.Thread | None = None
+        self._count_started: float | None = None
 
     @property
     def root(self) -> Path:
@@ -189,13 +193,24 @@ class Planner:
     # ── The count the Personal model view shows ─────────────────────────
 
     def summary(self, *, compute: bool = True) -> dataset_module.DatasetSummary | None:
-        """How many examples there are (estimated lengths; nothing is written), cached for a while."""
+        """How many examples there are (estimated lengths; nothing is written), cached for a while.
 
+        Counting compiles every example (over a minute on a large profile). ``compute=False``, the screens' read
+        (L-4), never counts and never waits for a count: it returns the count as last made, and one that is
+        missing or old is made again on a thread of its own (:meth:`counting`), the screens told when it's done.
+        ``compute=True`` (the runner's own loop, planning) counts here when the cached count is old."""
+
+        cached = self._summary
+        if cached is not None and self.clock() - cached.at < SUMMARY_SECONDS:
+            return cached
+        if not compute:
+            self._count_later()
+            return cached
         with self._lock:
             cached = self._summary
-            if cached is not None and (not compute or self.clock() - cached.at < SUMMARY_SECONDS):
-                return cached
-            if not compute or not self.jobs.store.exists():
+            if cached is not None and self.clock() - cached.at < SUMMARY_SECONDS:
+                return cached  # counted meanwhile
+            if not self.jobs.store.exists():
                 return cached
             recipe = self.recipe()
             try:
@@ -210,11 +225,40 @@ class Planner:
                                                      at=float(self.clock()))
             return self._summary
 
+    def counting(self) -> bool:
+        """The screens' count is being made now, on its own thread ("Counting your examples…")."""
+
+        thread = self._counting
+        return thread is not None and thread.is_alive()
+
+    def _count_later(self) -> None:
+        """Make the count on a thread of its own: one at a time, and at most once every ``SUMMARY_SECONDS``
+        (one that found nothing to count, or failed, isn't tried again on every read)."""
+
+        with self._count_lock:
+            if self.counting() or not self.jobs.store.exists():
+                return
+            if self._count_started is not None and self.clock() - self._count_started < SUMMARY_SECONDS:
+                return
+            self._count_started = float(self.clock())
+            self._counting = threading.Thread(target=self._count, name="learning-examples-count", daemon=True)
+            self._counting.start()
+
+    def _count(self) -> None:
+        try:
+            self.summary(compute=True)
+        finally:
+            with self._count_lock:
+                self._counting = None
+            gate.changed()  # every screen reads Learning again: the count, or no longer counting (O127)
+
     def forget(self) -> None:
         with self._lock:
             self._summary = None
             self._planned_at = 0.0
             self._stopped = False
+        with self._count_lock:
+            self._count_started = None
 
     # ── Planning ─────────────────────────────────────────────────────────
 
