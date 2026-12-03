@@ -780,3 +780,42 @@ describe('finals first', () => {
     });
   });
 });
+
+describe('a tool result whose step is in an older part of a long chat (V6)', () => {
+  const orphan = (blocks: TranscriptRow['blocks']): TranscriptRow => ({
+    id: 'tool:checkpoint:t1',
+    role: 'tool',
+    tool_call_id: 'call-older',
+    blocks,
+  });
+  const reply: TranscriptRow = {
+    id: 'assistant:checkpoint:a2',
+    role: 'assistant',
+    blocks: [{ type: 'text', text: 'Here is the summary.' }],
+  };
+
+  it('never shows its raw text as a message of its own', () => {
+    const items = buildTranscript([
+      orphan([{ type: 'text', text: '{"status": "ok", "rows": 42}' }]),
+      reply,
+    ]);
+    expect(items.map((item) => item.row.id)).toEqual([reply.id]);
+  });
+
+  it('still shows a chart it made', () => {
+    const items = buildTranscript([
+      orphan([
+        {
+          type: 'chart',
+          figure_json: '{"data":[],"layout":{}}',
+          text: 'Revenue',
+        },
+      ] as TranscriptRow['blocks']),
+      reply,
+    ]);
+    expect(items.map((item) => item.row.id)).toEqual([
+      'tool:checkpoint:t1',
+      reply.id,
+    ]);
+  });
+});

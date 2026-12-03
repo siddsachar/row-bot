@@ -124,3 +124,18 @@ def test_a_chat_turn_makes_room_for_its_model_before_it_starts(platform, monkeyp
 
     assert platform.registry.get(receipt["execution_id"]).producer_done.wait(10)
     assert asked == ["model:fixture:fixture/model"], "the turn's own model, before the model is called"
+
+
+@pytest.mark.parametrize("hold", ["training_holds", "evaluation_holds"])
+def test_nothing_is_released_while_learning_trains_or_checks_a_version_on_the_card(card, monkeypatch, hold):
+    import sys
+
+    holding = SimpleNamespace(now=True)
+    monkeypatch.setitem(sys.modules, "row_bot.learning.lease", SimpleNamespace(**{hold: lambda: holding.now}))
+    _used(card)
+    card.llama.state = "running"
+
+    assert card.release.release_idle_models() == []
+    assert card.ollama.unloaded == [] and card.llama.stopped == 0
+    holding.now = False
+    assert card.release.release_idle_models() == [("ollama", "qwen3.8:27b"), ("llamacpp", "")]

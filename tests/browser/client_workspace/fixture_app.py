@@ -5980,6 +5980,8 @@ _E1_STUDIO = {"kind": "lmstudio", "label": "LM Studio", "port": 1234, "base_url"
 
 
 def _e1_view() -> dict:
+    from row_bot.local_runtime import models as catalog
+
     installed = set(_e1_state["installed"])
     build = bool(installed)
     if _u1_saved:  # U1's sheet: what an installed model reads, with the person's choice
@@ -5988,16 +5990,20 @@ def _e1_view() -> dict:
         windows = {model_id: local_runtime.model_context(model_id) for model_id in installed}
     else:
         windows = {}
+    # Each model comes with its image reader (5.4.1 V1); one downloaded before (U1's 9B) can add it.
+    seeing = set(_e1_state.get("seeing", installed))
+    reader = {model_id: catalog.get(model_id).projector_size for model_id, *_rest in _E1_MODELS}
     rows = [{"id": model_id, "name": name, "model_ref": f"model:custom_openai_llamacpp:{model_id}", "size_bytes": size,
              "fit": fit, "context_tokens": windows.get(model_id, window), "everyday": model_id == "qwen3.5-4b",
              "quantization": quant,
-             "older": older, "installed": model_id in installed,
-             "download_bytes": 0 if model_id in installed else size + (0 if build else _E1_BUILD)}
+             "older": older, "installed": model_id in installed, "sees_images": model_id in installed & seeing,
+             "download_bytes": (0 if model_id in seeing else reader[model_id]) if model_id in installed
+             else size + reader[model_id] + (0 if build else _E1_BUILD)}
             for model_id, name, quant, older, size, fit, window in _E1_MODELS]
     state = _e1_state["state"]
     download = None
     if state == "downloading":
-        total = _E1_BUILD + _E1_MODELS[2][4]
+        total = _E1_BUILD + _E1_MODELS[2][4] + reader[_E1_PICK]
         download = {"model_id": _E1_PICK, "acceleration": "cuda-13", "total_bytes": total,
                     "done_bytes": min(total, int(_e1_state["done"])), "phase": "downloading"}
     view = {
@@ -6140,7 +6146,8 @@ def u1_local_model_sheet(state: str, x_fixture_token: str = Header(default="")) 
         found = hardware.classify(builds.WINDOWS_X64, 32 * hardware.GIB, [card])
         hardware.peek = lambda: found
         install.installed_models = lambda root=None: [models.get("qwen3.5-9b")]
-        _e1_state.update(state="installed", installed=["qwen3.5-9b"], failure=None)
+        # Downloaded before 5.4.1: it reads text until its image reader is added.
+        _e1_state.update(state="installed", installed=["qwen3.5-9b"], failure=None, seeing=[])
         _e1_save_endpoint()
         server.save_endpoint()
         custom.save_custom_endpoint({"id": "lmstudio-1234", "name": "LM Studio", "base_url": _E1_STUDIO["base_url"],
@@ -6160,6 +6167,7 @@ def u1_local_model_sheet(state: str, x_fixture_token: str = Header(default="")) 
                                        if not (isinstance(item, dict) and item.get("id") == "lmstudio-1234")]
             custom.save_provider_config(cfg, expected_revision=revision)
         _e1_state.update(state="unavailable", done=0, installed=[], failure=None, found=[])
+        _e1_state.pop("seeing", None)
         if custom.get_custom_endpoint("llamacpp") is not None:
             custom.remove_managed_endpoint("llamacpp")
     else:

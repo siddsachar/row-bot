@@ -46,6 +46,7 @@ function view(
     quantization,
     older,
     installed: installed.includes(id),
+    sees_images: installed.includes(id),
     download_bytes: installed.includes(id)
       ? 0
       : size + (installed.length ? 0 : 0.6 * GB),
@@ -287,4 +288,33 @@ it('with nothing connected, says so and offers Add', async () => {
   expect(
     screen.getByRole('list', { name: 'Ways to run models on this computer' }),
   ).toBeVisible();
+});
+
+it('a model downloaded before it could see images offers its image reader; one that has it says so', async () => {
+  const before = view(['qwen3.8-27b-q2', 'qwen3.5-4b']);
+  before.models[1] = {
+    ...before.models[1],
+    sees_images: false,
+    download_bytes: 0.6 * GB,
+  };
+  mock.controller.localModelRuntime.mockResolvedValue(before);
+  mock.controller.installLocalModel.mockResolvedValue({
+    ...before,
+    state: 'downloading',
+  });
+  show();
+
+  const add = await screen.findByRole('button', {
+    name: 'Let Qwen3.5 4B see images: download its image reader (600 MB)',
+  });
+  expect(screen.getByText(/reads 32K · sees images/)).toBeVisible();
+  // Not an llama.cpp update: the build is current.
+  expect(screen.queryByRole('button', { name: /^Update/ })).toBeNull();
+  fireEvent.click(add);
+  await waitFor(() =>
+    expect(mock.controller.installLocalModel).toHaveBeenCalledWith(
+      'qwen3.5-4b',
+      0.6 * GB,
+    ),
+  );
 });

@@ -85,6 +85,11 @@ _WHY = {
     "input_invalid": "one of its settings isn't a value it accepts. Open its settings and check them.",
 }
 _UNEXPECTED = "something unexpected went wrong. Retry; if it happens again, Row-Bot's log has the details."
+# A package command that ended without confirming its change (A2): what failed. It is never sent again; Try again
+# starts a fresh plan, which sends a fresh one.
+_UNCONFIRMED = {"plugin.enable": "Couldn't turn on {name}: it didn't start.",
+                "plugin.disable": "Couldn't turn off {name}.",
+                "plugin.test": "{name}'s check didn't finish."}
 
 
 def _failure(record: dict, step: dict | None, code: object) -> str:
@@ -1764,7 +1769,7 @@ def _package_test(ctx: Context, record: dict, step: dict) -> str:
             step["message"] = "Add its settings, then finish setting it up."
             return "skipped"
         result = _plugin_command(ctx, record, step["id"] + ":check", "plugin.test")
-        if result.get("status") in {"accepted", "partial"}:
+        if result.get("status") == "accepted":
             return "running"
         _completed(result)
         if read_plugin_detail(_plugin_id(record), validate=ctx.validate)["health"]["status"] != "passed":
@@ -1858,7 +1863,7 @@ def _switch(ctx: Context, record: dict, step: dict) -> str:
         result = _skill_command(ctx, record, "enable:skill", "skill.preference", payload, review_skill_command, execute_skill_command)
     else:
         result = _plugin_command(ctx, record, step["id"] + ":package", "plugin.enable" if value else "plugin.disable")
-    if result.get("status") in {"accepted", "partial"}:
+    if result.get("status") == "accepted":
         return "running"
     _completed(result)
     return "done"
@@ -1874,8 +1879,15 @@ def _plugin_command(ctx: Context, record: dict, name: str, kind: str) -> dict:
         review = review_plugin_command(kind, payload, validate=ctx.validate)
         return {"command_id": str(uuid4()), "type": kind, "payload": {**payload, "action_digest": review["action_digest"]}}, review
     command, review = _once(record, name, build)
-    return execute_plugin_command(owner_id=ctx.owner_id, key=command["command_id"], command=command,
+    result = execute_plugin_command(owner_id=ctx.owner_id, key=command["command_id"], command=command,
         validate=ctx.validate, validate_review=_bound(review))
+    if result.get("status") == "partial":
+        # Sending it again only replays this receipt. One still in flight leaves the plan uncertain (reads
+        # reconcile it); one that ended says what failed.
+        raise PlanError(result.get("code") or "plugin_operation_unconfirmed",
+                        _UNCONFIRMED[kind].format(name=record["name"]) + " Try again; if it happens again, "
+                        "Row-Bot's log has the details.")
+    return result
 
 
 def _skill_command(ctx: Context, record: dict, name: str, kind: str, payload: dict, review_command, execute_command) -> dict:

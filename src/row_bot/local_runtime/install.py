@@ -149,6 +149,16 @@ def model_installed(model: models.Model, root: Path | None = None) -> bool:
             and file.stat().st_size == model.size)
 
 
+def projector_installed(model: models.Model, root: Path | None = None) -> bool:
+    """Whether ``model``'s vision projector is downloaded (5.4.1 V1): it reads images."""
+
+    record = _read_json(model_dir(model, root) / MODEL_RECORD)
+    file = model_dir(model, root) / model.projector
+    return (bool(model.projector) and isinstance(record, dict)
+            and record.get("projector_sha256") == model.projector_sha256 and file.is_file()
+            and file.stat().st_size == model.projector_size)
+
+
 def installed_models(root: Path | None = None) -> list[models.Model]:
     return [model for model in models.CATALOG if model_installed(model, root)]
 
@@ -157,12 +167,22 @@ def model_path(model: models.Model, root: Path | None = None) -> Path:
     return model_dir(model, root) / model.file
 
 
+def projector_path(model: models.Model, root: Path | None = None) -> Path | None:
+    """Its vision projector's file when it is downloaded, else None."""
+
+    return model_dir(model, root) / model.projector if projector_installed(model, root) else None
+
+
 def _build_items(build: builds.Build) -> list[Pinned]:
     return [Pinned(asset.url, asset.name, asset.size, asset.sha256) for asset in build.assets]
 
 
 def _model_item(model: models.Model) -> Pinned:
     return Pinned(model.url, model.file, model.size, model.sha256)
+
+
+def _projector_item(model: models.Model) -> Pinned:
+    return Pinned(model.projector_url, model.projector, model.projector_size, model.projector_sha256)
 
 
 def remaining_bytes(build: builds.Build | None, model: models.Model | None, root: Path | None = None) -> int:
@@ -174,6 +194,8 @@ def remaining_bytes(build: builds.Build | None, model: models.Model | None, root
         total += sum(item.size - on_disk(downloads_dir(root), item) for item in _build_items(build))
     if model is not None and not model_installed(model, root):
         total += model.size - on_disk(model_dir(model, root), _model_item(model))
+    if model is not None and model.projector and not projector_installed(model, root):
+        total += model.projector_size - on_disk(model_dir(model, root), _projector_item(model))
     return total
 
 
@@ -346,9 +368,14 @@ def publish_build(build: builds.Build, archives: Sequence[Path], root: Path | No
 
 
 def publish_model(model: models.Model, root: Path | None = None) -> None:
+    """Record ``model`` as installed, with its vision projector once that file is there too."""
+
+    projector = model_dir(model, root) / model.projector if model.projector else None
     _write_json(model_dir(model, root) / MODEL_RECORD, {
         "format": FORMAT, "id": model.id, "name": model.name, "source": model.source, "repo": model.repo,
         "revision": model.revision, "file": model.file, "sha256": model.sha256, "licence_id": model.licence_id,
+        **({"projector": model.projector, "projector_sha256": model.projector_sha256}
+           if projector is not None and projector.is_file() else {}),
     })
 
 
@@ -479,6 +506,20 @@ class Installer:
                     progress.done = start + max(0, size - offset)
 
                 fetcher.fetch(item, folder, progress=advance_model, check=self._check)
+                publish_model(model, self.root)
+                base += item.size - offset
+            # Its vision projector after it (a model installed before 5.4.1 gets it on its own), recorded once
+            # it is there: a download stopped here leaves the model installed, reading text.
+            if model.projector and not projector_installed(model, self.root):
+                progress.phase = "downloading"
+                item = _projector_item(model)
+                folder = model_dir(model, self.root)
+                offset = on_disk(folder, item)
+
+                def advance_projector(size: int, start: int = base, offset: int = offset) -> None:
+                    progress.done = start + max(0, size - offset)
+
+                fetcher.fetch(item, folder, progress=advance_projector, check=self._check)
                 publish_model(model, self.root)
             progress.done = progress.total
             if self.on_ready is not None:

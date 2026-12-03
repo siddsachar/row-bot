@@ -48,6 +48,8 @@ def _ready(model: models.Model) -> None:
     from row_bot.local_runtime import server
 
     server.save_endpoint()
+    # A projector added to a model that was running: the server starts again with it (now, or once idle).
+    server.apply_settings()
     try:
         from row_bot.providers.custom import probe_custom_endpoint
 
@@ -108,6 +110,8 @@ def snapshot() -> dict[str, Any]:
             "quantization": model.quantization,
             "older": model.older,
             "installed": model.id in installed_ids,
+            # It reads the pictures added to a chat: its vision projector is downloaded too (5.4.1 V1).
+            "sees_images": model.id in installed_ids and install.projector_installed(model),
             "download_bytes": install.remaining_bytes(build, model) if build is not None else 0,
         })
     if build is None:

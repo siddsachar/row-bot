@@ -479,6 +479,18 @@
       "title": "Schema Version",
       "type": "integer"
     },
+    "sees_images": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sees Images"
+    },
     "thinking": {
       "$ref": "#/$defs/LocalModelThinkingSettings"
     }

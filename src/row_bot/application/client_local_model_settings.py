@@ -139,6 +139,13 @@ def _sampling(provider_id: str, model_id: str, profile: str, saved: dict[str, An
             "fields": [name for name in SAMPLING_FIELDS if name not in unlisted]}
 
 
+def _sees_images(model_id: str) -> bool:
+    from row_bot.local_runtime import install, models
+
+    model = models.get(model_id)
+    return model is not None and install.projector_installed(model)
+
+
 def read_local_model_settings(model_ref: str, *, validate: Callable[[], None] = lambda: None) -> dict[str, Any]:
     """The sheet for one local model: what it reads and why, and what may be chosen. No network."""
     validate()
@@ -197,6 +204,8 @@ def read_local_model_settings(model_ref: str, *, validate: Callable[[], None] = 
         "reply_limit": {"value": saved.get("reply_limit"), "automatic": automatic_reply,
                         "choices": [size for size in REPLY_LIMITS if not window or size < window]},
         "sampling": _sampling(provider_id, model_id, profile, saved, thinking),
+        # Whether it reads images (5.4.1 V1): known for Row-Bot's own models (their vision projector), else None.
+        "sees_images": _sees_images(model_id) if engine == "built_in" else None,
     }
     validate()
     return result
