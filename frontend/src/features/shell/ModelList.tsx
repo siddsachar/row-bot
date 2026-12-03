@@ -304,7 +304,10 @@ export default function ModelList({
     return result;
   }, [current, found, leading, models, opened, query, recent]);
   const rows = sections.flatMap((section) => section.rows);
-  const enabled = rows.filter((row) => row.model.available);
+  // A model whose provider isn't connected yet is reached like any other: its
+  // row connects it (V7). Only a model with nothing to do is disabled.
+  const connects = (row: Row) => !row.model.available && !!onConnect;
+  const enabled = rows.filter((row) => row.model.available || connects(row));
   const activeRow =
     enabled.find((row) => row.key === active) ??
     (active === null
@@ -326,6 +329,7 @@ export default function ModelList({
   }, [activeRow?.key]);
   const choose = (row: Row) => {
     if (row.model.available) onChoose(row.model);
+    else if (onConnect) onConnect(row.model);
   };
   const toggleStar = (row: Row) => {
     if (!onVisibility) return;
@@ -408,7 +412,8 @@ export default function ModelList({
         role="option"
         className="model-picker-option"
         aria-selected={row.key === activeRow?.key}
-        aria-disabled={!row.model.available || undefined}
+        aria-disabled={(!row.model.available && !onConnect) || undefined}
+        data-connect={connects(row) ? 'true' : undefined}
         // A route row shows only where it runs; its name says which model.
         aria-label={
           row.parent ? `${row.parent.name} via ${provider}` : undefined
@@ -420,7 +425,8 @@ export default function ModelList({
         data-route={row.parent ? 'true' : undefined}
         onMouseDown={(event) => event.preventDefault()}
         onMouseMove={() => {
-          if (row.model.available && active !== row.key) setActive(row.key);
+          if ((row.model.available || connects(row)) && active !== row.key)
+            setActive(row.key);
         }}
         onClick={() => choose(row)}
       >
@@ -469,18 +475,10 @@ export default function ModelList({
             </span>
           )
         )}
-        {!row.model.available && onConnect ? (
-          <button
-            type="button"
-            className="model-picker-connect"
-            tabIndex={-1}
-            onClick={(event) => {
-              event.stopPropagation();
-              onConnect(row.model);
-            }}
-          >
-            Connect
-          </button>
+        {connects(row) ? (
+          // What choosing this row does; the row itself is the control, so
+          // keyboards, screen readers and automation reach it like any other.
+          <span className="model-picker-connect">Connect</span>
         ) : (
           isCurrent && (
             <Check

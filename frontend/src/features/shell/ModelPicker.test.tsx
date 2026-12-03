@@ -634,7 +634,37 @@ it('Connect on a model whose provider is not connected opens that provider', asy
       ],
     },
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  // The row itself connects it: no control nested in an option (V7).
+  const row = await screen.findByRole('option', { name: /Claude Opus 5\.5/ });
+  expect(row).not.toHaveAttribute('aria-disabled');
+  expect(within(row).queryByRole('button')).toBeNull();
+  fireEvent.click(row);
+  expect(onConnect).toHaveBeenCalledWith('anthropic');
+});
+
+it('the keyboard reaches a model to connect and Enter connects it (V7)', async () => {
+  const { onConnect } = show(
+    'model:codex:gpt-5.6-sol',
+    { state: 'ready' },
+    {
+      open: true,
+      models: [
+        {
+          provider_id: 'anthropic',
+          model_ref: 'model:anthropic:claude-opus-5-5',
+          label: 'Claude Opus 5.5 - Anthropic API',
+          available: false,
+          unavailable_reason: 'configuration_required',
+          billing: 'pay_per_use',
+        },
+      ],
+    },
+  );
+  const field = await screen.findByRole('combobox', { name: 'Search models' });
+  const row = screen.getByRole('option', { name: /Claude Opus 5\.5/ });
+  await act(async () => fireEvent.keyDown(field, { key: 'ArrowDown' }));
+  expect(row).toHaveAttribute('aria-selected', 'true');
+  await act(async () => fireEvent.keyDown(field, { key: 'Enter' }));
   expect(onConnect).toHaveBeenCalledWith('anthropic');
 });
 
