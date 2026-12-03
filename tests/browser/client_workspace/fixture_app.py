@@ -2706,7 +2706,7 @@ def _sb5_resume(config: dict, thread: str, asked: dict, answer):
     try:
         approved = answer is True or (isinstance(answer, dict) and answer.get("approved") is True)
         content = ("Approval: the person approved it." if approved
-                   else "Approval: the person denied it; the sandbox's Row-Bot hears so.") + (
+                   else "Approval: not approved, so the sandbox's Row-Bot was told no.") + (
             "\nIts chat: sandbox-chat (send with this chat to go on there).\n\"Caf\u00e9 demo\" sandbox replied: "
             + ("\u00abSent the reply to Ana Ortiz. / It went to the made-up customer only.\u00bb" if approved
                else "\u00abI won't send it.\u00bb"))

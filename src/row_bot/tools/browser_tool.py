@@ -1221,8 +1221,9 @@ def _sandbox_answer(item: Any, approval_id: str) -> str:
         approve, _line = approval_gate.person_approval(
             _sandbox_approval(item, view), binding=f"{item.sandbox_id}:{approval_id}:{view.get('nonce')}",
             reason="Only you answer what a sandbox waits on.")
+        # A no is the person's Deny, or a helper's card left a day: never said to be the person's own.
         done = ("Approval: the person approved it." if approve
-                else "Approval: the person denied it; the sandbox's Row-Bot hears so.")
+                else "Approval: not approved, so the sandbox's Row-Bot was told no.")
     sandbox_chat.signed_in(item.sandbox_id, lambda client: client.resolve(approval_id, view, approve=approve,
                                                                            answers=answers))
     exchange = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.follow(found.chat))
