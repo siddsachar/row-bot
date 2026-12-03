@@ -825,9 +825,22 @@ button.conversation-waiting-chip:hover {
   height: 10px;
   fill: currentColor;
 }
-/* An outline glyph: filled, scissors read as blots. */
-.turn-chip[data-kind='cut-short'] svg {
+/* Outline glyphs: filled, scissors and keys read as blots. */
+.turn-chip[data-kind='cut-short'] svg,
+.turn-chip[data-kind='kept-out'] svg {
   fill: none;
+}
+/* Its words can wrap on a phone: the pill grows instead of overlapping. */
+.turn-chip[data-kind='kept-out'] {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 24px;
+  padding-block: 5px;
+  border-radius: 12px;
+  line-height: 1.3;
+}
+.turn-chip[data-kind='kept-out'] a {
+  color: var(--text-link);
 }
 
 /* ------------------------------------------------------- tool activity */
