@@ -8832,10 +8832,20 @@ def l2c_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
     supervisor = runner.get().supervisor
     if action == "examples":  # name: "37" (needs more), "154" (enough) or "counting" (not counted yet, L-4)
         if name == "counting":
+            # A running Row-Bot with Learning on by default has its store: start-up makes it (O195), and this
+            # fixture never runs start-up. The count needs it.
+            from row_bot import learning
+
+            learning.ensure_store()
             planner.counts = None
         else:
+            counted = planner.counts is None
             count = int(name or 37)
             planner.counts = (count, 100, count if count < 100 else 0, 4 if count < 100 else 11)
+            if counted:  # as the planner's own count does when it's made: the screens read Learning again
+                from row_bot import learning
+
+                learning.changed()
     elif action == "narrow":  # L-8: 448 examples, 230 of them begin the same way
         planner.counts, planner.same = (448, 100, 0, 11), 230
     elif action == "card-held":

@@ -43,6 +43,68 @@ const ready = (version: number) =>
     }),
   });
 
+it('once the examples are counted the Personal model shows the count without a reload (L-4)', async () => {
+  // The count is made in the background; the training read polled meanwhile says when it's done, even when the
+  // live update that announces it was missed.
+  const model = installedModel();
+  let onServer = learningSnapshot({
+    state: 'on',
+    personal_model: { ...model, examples: null },
+    training: trainingRun({
+      runner: { state: 'nothing_to_do', reason: 'counting' },
+    }),
+  });
+  const counted = trainingRun({
+    runner: { state: 'nothing_to_do', reason: 'no_data' },
+  });
+  const learning = vi.fn(async () => onServer);
+  const controller = {
+    subscribe: () => () => {},
+    getSnapshot: () => ({
+      status: 'ready',
+      handshake: {
+        instance_id: 'instance',
+        client_session_id: 'counting-session',
+        application_capabilities: [],
+      },
+    }),
+    learning,
+    learningTraining: vi.fn(async () => onServer.training),
+    learningDownload: vi.fn(async () => downloadState()),
+    learningHardware: vi.fn(async () => NO_GPU),
+  } as unknown as ClientController;
+  render(
+    <RuntimeContext.Provider
+      value={{ controller, platform: createFakePlatform() }}
+    >
+      <MemoryRouter>
+        <OverlayProvider>
+          <PersonalModelScreen />
+        </OverlayProvider>
+      </MemoryRouter>
+    </RuntimeContext.Provider>,
+  );
+  expect(await screen.findByText('Counting your examples…')).toBeVisible();
+
+  onServer = learningSnapshot({
+    state: 'on',
+    personal_model: {
+      ...model,
+      examples: { examples: 37, needed: 100, new_examples: 37, left_out: 4 },
+    },
+    training: counted,
+  });
+  expect(
+    await screen.findByText(
+      /^Needs more examples · 37 of 100/,
+      {},
+      { timeout: 5000 },
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText('Counting your examples…')).toBeNull();
+  expect(learning).toHaveBeenCalledTimes(2);
+});
+
 it('a version made ready in the background shows at once, without a reload (O127)', async () => {
   const frames: ((frame: LiveFrame) => void)[] = [];
   const live = new LiveUpdates(

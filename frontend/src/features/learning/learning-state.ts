@@ -98,6 +98,11 @@ export function trainingLive(training: LearningTraining | null | undefined) {
   );
 }
 
+/** The examples are being counted (L-4): the count is made in the background, never on a read. */
+function counting(training: LearningTraining | null | undefined) {
+  return training?.runner.reason === 'counting';
+}
+
 function pageVisible() {
   return (
     typeof document === 'undefined' || document.visibilityState !== 'hidden'
@@ -369,18 +374,22 @@ class LearningStore {
       const training = await this.controller.learningTraining();
       const snapshot = this.view.snapshot;
       if (training && snapshot) {
-        this.publish({
-          ...this.view,
-          snapshot: { ...snapshot, training },
-          error: '',
-        });
         next = training;
+        if (counting(snapshot.training) && !counting(training)) {
+          // The examples were counted (L-4): their numbers come with the whole snapshot.
+          await this.reload();
+        } else
+          this.publish({
+            ...this.view,
+            snapshot: { ...snapshot, training },
+            error: '',
+          });
       }
     } catch {
       // The next read tries again; the last known run stays shown.
     }
     this.scheduleTraining(
-      trainingLive(next) || next?.state === 'waiting'
+      trainingLive(next) || next?.state === 'waiting' || counting(next)
         ? TRAINING_POLL_MS
         : TRAINING_IDLE_POLL_MS,
     );

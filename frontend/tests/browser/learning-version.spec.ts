@@ -254,6 +254,29 @@ test('the personal model: needs more examples, training, preparing, making ready
   await shoot(page, info, 'model-export-failed');
 });
 
+test('L-4: while the examples are counted the Personal model says so, then shows the count', async ({
+  page,
+}, info) => {
+  await turnOn(page);
+  await l2c(page, 'setup');
+  await l2c(page, 'examples', 'counting');
+  await openModel(page);
+  await expect(
+    training(page).getByText('Counting your examples…'),
+  ).toBeVisible();
+  await expect(training(page).getByText(/Needs more examples/)).toHaveCount(0);
+  await shoot(page, info, 'model-counting-examples');
+
+  // The count is made: the open view reads Learning again by itself and shows it, as it did before.
+  await l2c(page, 'examples', '37');
+  await expect(
+    training(page).getByText(/^Needs more examples · 37 of 100/),
+  ).toBeVisible();
+  await expect(training(page).getByText('Counting your examples…')).toHaveCount(
+    0,
+  );
+});
+
 test('training waits while another app holds the graphics card', async ({
   page,
 }, info) => {
