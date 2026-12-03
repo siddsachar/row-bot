@@ -334,6 +334,24 @@ export function trainingView(
           actions: ask,
           announce: `You stopped ${run}.`,
         };
+      // L-2: the runner says what it waits for now. Once you're done, that may be the graphics card.
+      const room =
+        training.runner.state === 'waiting' &&
+        (training.runner.reason === 'gpu_busy' ||
+          training.runner.reason === 'memory_busy')
+          ? training.runner.reason
+          : null;
+      if (room)
+        return {
+          title:
+            room === 'gpu_busy'
+              ? `${Run} paused at ${steps}. It continues when the graphics card is free.`
+              : `${Run} paused at ${steps}. It continues when this computer has the memory free.`,
+          detail: [WAITING_FOR[room], recovered].filter(Boolean).join(' '),
+          progress,
+          actions: trainNow,
+          announce: `${Run} paused.`,
+        };
       const when =
         training.pause_reason === 'learning_paused' ||
         training.pause_reason === 'learning_off'
@@ -368,6 +386,20 @@ export function trainingView(
       };
     }
     case 'evaluating':
+      // L-7: its version couldn't start, and the next one waits for you (never trained by itself).
+      if (training.runner.reason === 'couldnt_start') {
+        const name = training.version
+          ? `v${training.version}`
+          : 'the newest version';
+        return {
+          title: `The next version waits for you: ${name} couldn’t start.`,
+          detail: `Trained the same way, a new version would likely stop at the same check, so Row-Bot doesn’t train one by itself. Try ${name} again, or train a new version now.`,
+          actions: training.can_train_now
+            ? [{ label: 'Train a new version', action: 'train_now' }]
+            : [],
+          announce: 'The next version waits for you.',
+        };
+      }
       // The version's own card says how it is being prepared and made ready.
       if (
         training.version &&
@@ -434,6 +466,7 @@ export function trainingView(
           actions: [],
           announce: '',
         };
+      // L-5: the examples pass; Train now plans them at once instead of at the runner's next pass.
       if (reason === 'planning')
         return {
           title: examples?.examples
@@ -441,7 +474,7 @@ export function trainingView(
             : 'Getting your examples ready to train…',
           detail:
             'Then it trains tonight in quiet hours, or sooner with Train now.',
-          actions: [],
+          actions: trainNow,
           announce: '',
         };
       if (reason === 'up_to_date') {

@@ -308,6 +308,34 @@ def test_retrain_without_plans_a_new_version_and_dismiss_hides_a_line(on):
     assert _ok(_command(client, headers, "dismiss", item_id="retrain:v1"))["summary"] == "Dismissed."
 
 
+def test_retrain_without_names_what_it_waits_for_as_the_training_section_does(on):
+    # L-8: 448 examples were enough; 230 of them starting the same way was the block, not the count.
+    from row_bot.learning import versions
+    from row_bot.learning.training.dataset import DatasetSummary
+    from row_bot.learning.training.planner import PlanOutcome
+
+    client, headers, data = on
+    _ready_version(data)
+    count = {"summary": DatasetSummary(examples=448, needed=90, new_examples=0, left_out=0, at=0.0,
+                                       starts={"read_file": 230, "search_notes": 120, "": 98})}
+
+    class Planner:
+        def plan(self, *, force=False, retrain=False):
+            summary = count["summary"]
+            return PlanOutcome(reason="narrow_data" if summary.enough else "no_data", summary=summary)
+
+    runner_module.configure(planner=Planner())
+    receipt = _ok(_command(client, headers, "retrain_without", version=1))
+    assert receipt["summary"] == ("Needs more varied examples: 230 of 448 start the same way. Row-Bot retrains "
+                                  "without that chat once your examples cover more kinds of work.")
+    assert versions.retrain_waits(data)  # remembered: nothing more is asked of the person
+
+    count["summary"] = DatasetSummary(examples=46, needed=90, new_examples=0, left_out=0, at=0.0)
+    receipt = _ok(_command(client, headers, "retrain_without", version=1))
+    assert receipt["summary"] == ("Needs more examples: 46 of 90 so far. Row-Bot retrains without that chat once "
+                                  "there are enough.")
+
+
 def test_use_choices_are_part_of_the_revision(on):
     client, headers, data = on
     _ready_version(data)

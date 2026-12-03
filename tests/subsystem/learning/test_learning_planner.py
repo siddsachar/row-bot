@@ -162,6 +162,52 @@ def test_planning_waits_between_tries_and_the_count_is_cached(work, setup):
     assert planner.due()
 
 
+def test_a_plan_that_stopped_at_the_count_runs_as_soon_as_the_count_passes(work, setup, monkeypatch):
+    # L-5: planned once on a stale count (narrow), the next plan waited out the half-hour spacing while the
+    # view said "Getting 685 examples ready to train…" with nothing to press. It runs once the count passes.
+    from row_bot.learning import evaluation
+
+    monkeypatch.setattr(evaluation, "refresh_audit", lambda **_kwargs: {"added": 0})
+    planner, jobs, *_ = setup
+    clock: FakeClock = planner.clock
+    for index in range(5):
+        work.turn(f"chat-{index}", f"Question {index}", f"Answer {index}.")  # each begins with the calculator
+    assert planner.plan().reason == "narrow_data"
+    assert planner.plan().reason == "later"  # the count hasn't changed: automatic planning stays spaced
+
+    work.turn("chat-5", "Say hello", "Hello.", tool=False)
+    for index in range(6, 11):
+        work.turn(f"chat-{index}", f"Find note {index}", f"Note {index}.", tool_name="search_notes")
+    clock.advance(planner_module.SUMMARY_SECONDS)  # the count is read again (the view does this too)
+    assert planner.summary().varied
+
+    assert planner.due()  # ten minutes on, not half an hour
+    planned = planner.plan()
+    assert planned.job is not None and [job.version for job in jobs.all()] == [1]
+
+
+def test_a_plan_that_got_past_the_count_keeps_its_spacing(work, setup, monkeypatch):
+    # A failure past the count (here the compile) isn't something the count can clear: it waits.
+    from row_bot.learning import evaluation
+    from row_bot.learning.training import dataset as dataset_module
+
+    monkeypatch.setattr(evaluation, "refresh_audit", lambda **_kwargs: {"added": 0})
+    planner, jobs, *_ = setup
+    _turns(work, 4)
+    real = dataset_module.compile_dataset
+    calls = []
+
+    def failing(*args, **kwargs):
+        if kwargs.get("refresh_vault"):
+            calls.append(1)
+            raise dataset_module.DatasetError("measure_failed")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(dataset_module, "compile_dataset", failing)
+    assert planner.plan().reason == "failed"
+    assert not planner.due() and planner.plan().reason == "later" and calls == [1]
+
+
 def test_a_job_planned_without_rows_gets_them_when_it_starts(work, setup, tmp_path, monkeypatch):
     from row_bot.learning import evaluation
     from row_bot.learning.training.supervisor import TrainingError
@@ -205,10 +251,10 @@ def test_a_run_planned_under_an_older_recipe_starts_with_the_current_one_and_the
     assert jobs.get(job.id).steps_total == 3
 
 
-def test_a_version_that_couldnt_start_doesnt_hold_up_the_next_one(work, setup, monkeypatch):
-    # The preview's first pilot: v1 trained in another shape, then failed its ready check. Its run stays
-    # "evaluating" (Try again, Change where it runs, Delete), but the next version is planned, and what v1
-    # was trained on isn't counted as trained.
+def test_a_version_that_couldnt_start_holds_the_next_one_until_the_person_asks(work, setup, monkeypatch):
+    # L-7: v1 failed its ready check and its run stays "evaluating" (Try again, Change where it runs). Trained the
+    # same way, a new version usually fails the same check, and nothing would space the runs (what v1 was trained
+    # on isn't counted as trained), so automatic planning waits; the person's Train now plans v2.
     from row_bot.learning import evaluation
     from row_bot.learning.training import releases
 
@@ -227,7 +273,7 @@ def test_a_version_that_couldnt_start_doesnt_hold_up_the_next_one(work, setup, m
         (jobs_module.run_dir(first.id, planner.root) / "data" / "dataset.json").read_text(encoding="utf-8"),
         encoding="utf-8")
 
-    # A runtime that isn't there yet (waiting for the person) still holds the next version back.
+    # A runtime that isn't there yet (waiting for the person) holds the next version back, even when asked.
     releases.write_state(folder, releases.VersionState(version=1, phase=releases.WAITING, job_id=first.id,
                                                        failure="not_running"))
     real.forget()
@@ -236,7 +282,8 @@ def test_a_version_that_couldnt_start_doesnt_hold_up_the_next_one(work, setup, m
     releases.write_state(folder, releases.VersionState(version=1, phase=releases.RUNTIME_FAILED, job_id=first.id,
                                                        failure="tool_turn_failed", gguf="v1.gguf"))
     real.forget()
-    second = real.plan(force=True)
+    assert real.plan().reason == "current" and len(jobs.all()) == 1  # never by itself
+    second = real.plan(force=True)  # Train now
 
     assert second.job is not None and second.job.version == 2 and second.summary.new_examples == 4
     assert jobs.get(first.id).state == "evaluating"  # v1 stays as it is, with its ways out

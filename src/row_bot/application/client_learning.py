@@ -89,7 +89,7 @@ _RUNNER_REASONS = frozenset({
     "train_off", "hugging_face", "no_engine", "no_data", "quiet_hours", "after_dream", "now", "in_use", "chat",
     "workflow", "indexing", "dream", "you", "app_closed", "worker_stopped", "out_of_gpu_memory", "out_of_disk",
     "cannot_resume", "data_unreadable", "engine_error", "learning_off", "learning_paused", "extraction",
-    "planned", "planning", "up_to_date", "gpu_busy", "memory_busy", "comparing", "narrow_data",
+    "planned", "planning", "up_to_date", "gpu_busy", "memory_busy", "comparing", "narrow_data", "couldnt_start",
     # C1: training on Hugging Face.
     "hf_signed_out", "hf_no_model", "hf_unknown", "hf_first_run", "hf_over_cap", "hf_no_credit", "hf_network",
     "hf_busy", "hf_not_confirmed",
@@ -1191,10 +1191,10 @@ def _needs_you(settings: learning.LearningSettings) -> list[dict[str, Any]]:
             for item in items[:20] if item.get("type") in ("compare", "keep", "retrain")]
 
 
-def _no_training(runner: dict[str, Any]) -> dict[str, Any]:
+def _no_training(runner: dict[str, Any], *, can_train_now: bool = False) -> dict[str, Any]:
     return {"state": "none", "job_id": None, "version": None, "step": 0, "steps_total": None,
             "checkpoint_step": None, "seconds_left": None, "pause_reason": None, "resumes": None,
-            "failure": None, "recovered": None, "trigger": None, "can_train_now": False, "runner": runner}
+            "failure": None, "recovered": None, "trigger": None, "can_train_now": can_train_now, "runner": runner}
 
 
 def _training(settings: learning.LearningSettings) -> dict[str, Any]:
@@ -1215,7 +1215,10 @@ def _training(settings: learning.LearningSettings) -> dict[str, Any]:
         supervisor = runner.supervisor
         job = supervisor.jobs.current() if learning.store_exists() else None
         if job is None or job.state not in _SHOWN_STATES:
-            return _no_training(runner_view)
+            # L-5: the examples pass and the next run is about to be planned: Train now plans it at once.
+            return _no_training(runner_view, can_train_now=(
+                status.reason == "planning" and not settings.paused and settings.train_where == "this_computer"
+                and bool(supervisor.engine.ready())))
         state, reason = job.state, job.pause_reason
         remote = job.backend == "hugging_face"
         if state in LIVE and supervisor.live_job_id() != job.id and not remote:
@@ -1227,9 +1230,12 @@ def _training(settings: learning.LearningSettings) -> dict[str, Any]:
         resumes = None
         if state == "paused":
             resumes = "ask" if reason in HELD else "when_free" if job.trigger == "train_now" else "quiet_hours"
-        can_train_now = (
-            not settings.paused and supervisor.engine.ready()
-            and state in ("planned", "paused") and settings.train_where == "this_computer" and not remote
+        can_train_now = not settings.paused and (
+            (state in ("planned", "paused") and settings.train_where == "this_computer" and not remote
+             and supervisor.engine.ready())
+            # L-7: the newest version couldn't start; Train now plans a new one (it never does by itself).
+            or (status.reason == "couldnt_start"
+                and (settings.train_where == "hugging_face" or supervisor.engine.ready()))
         )
         failure = None
         if state == "failed":
@@ -1794,18 +1800,52 @@ def _target(action: str, command: dict[str, Any]) -> str:
     return "learning:settings"
 
 
+def _waits_words(outcome: Any, then: str) -> str:
+    """Why a plan the person asked for didn't happen, in the Personal model view's own words for that block
+    (L-8); ``then`` begins what happens once it clears ("Training starts", "Row-Bot retrains without that chat")."""
+
+    summary = outcome.summary
+    if outcome.reason == "narrow_data":
+        same = (f": {summary.same_start:,} of {summary.examples:,} start the same way"
+                if summary is not None and summary.same_start else "")
+        return f"Needs more varied examples{same}. {then} once your examples cover more kinds of work."
+    if outcome.reason == "no_data":
+        count = f": {summary.examples:,} of {summary.needed:,} so far" if summary is not None else ""
+        return f"Needs more examples{count}. {then} once there are enough."
+    if outcome.reason == "up_to_date":
+        return ("Your personal model has learned from everything so far. The next version trains once there are "
+                "enough new examples.")
+    if outcome.reason == "no_engine":
+        return "The training engine and starting model need downloading first."
+    return "Row-Bot couldn’t get your examples ready to train. Try again later."
+
+
 def _train(action: str, job_id: str) -> str:
     """The person's action on the current training run: what happened, in words."""
 
     from row_bot.learning import runner as runner_module
     from row_bot.learning.training.supervisor import TrainingError
 
-    supervisor = runner_module.get().supervisor
+    runner = runner_module.get()
+    supervisor = runner.supervisor
     try:
+        if action == "train_now":
+            # No run to train yet (L-5), or the newest version couldn't start (L-7): plan one now.
+            outcome = runner.plan_now()
+            if outcome is not None and outcome.job is None and outcome.reason not in ("current", "later"):
+                return _waits_words(outcome, "Training starts")
+            if outcome is not None and outcome.job is not None:
+                if outcome.job.backend == "hugging_face":
+                    runner_module.start_background()
+                    return f"v{outcome.job.version} is planned on Hugging Face."
+                job_id = outcome.job.id
         if action in ("train_now", "continue_training"):
             job = supervisor.train_now(job_id or None)
             if job.state == "waiting":
-                summary = "Training starts when Row-Bot is free."
+                # What it waits for (L-2): Row-Bot's own idle chat model was already asked to give the card back.
+                summary = ("Training starts when Row-Bot is free." if supervisor.lease.read().busy
+                           else "Training starts when the graphics card is free." if not supervisor.gpu_free()
+                           else "Training starts when this computer has the memory free.")
             elif job.recovered == "start_over":
                 summary = "Training starts again from the beginning."
             elif job.steps_done:
@@ -1975,7 +2015,9 @@ def _use_action(action: str, wire: dict[str, Any]) -> str:
             if outcome.job is None:
                 if outcome.reason == "current":
                     return "A new version is already planned. It trains without that chat."
-                return "Row-Bot retrains once there are enough examples without that chat."
+                # L-8: the real block, as the Training section words it (the Needs you line goes: it waits on
+                # the examples alone, and Row-Bot remembers the retrain).
+                return _waits_words(outcome, "Row-Bot retrains without that chat")
             return f"v{outcome.job.version} is planned without that chat. It trains during quiet hours."
         if action == "dismiss":
             versions.dismiss(wire["item_id"])

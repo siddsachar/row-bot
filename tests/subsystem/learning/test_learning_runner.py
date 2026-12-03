@@ -20,6 +20,9 @@ from row_bot.learning import lease as lease_module
 from row_bot.learning.lease import LeaseState, ResourceLease
 from row_bot.learning.runner import DREAM_GRACE_SECONDS, LearningRunner, QuietHours
 from row_bot.learning.store import LearningStore
+from row_bot.learning.training import planner as planner_module
+from row_bot.learning.training import recipes
+from row_bot.learning.training.dataset import DatasetSummary
 from row_bot.learning.training.supervisor import TrainingSupervisor
 from tests.fixtures.learning import FakeDataset, FakeEngine, FakeLease, save_learning_settings
 
@@ -161,6 +164,100 @@ def test_training_waits_while_another_app_holds_the_graphics_cards_memory(setup)
     assert setup.supervisor.wait_for(lambda job: job.state == "running").trigger == "train_now"
 
 
+class Card:
+    """The graphics card with Row-Bot's own chat model still loaded (Ollama keeps it half an hour after a chat),
+    and ``local_release``'s guard: nothing is released while training holds the card."""
+
+    def __init__(self) -> None:
+        self.own_model = True
+        self.other_app = False
+        self.asked: list[bool] = []  # whether training held the card when Row-Bot asked its model to go
+
+    def free(self) -> bool:
+        return not self.own_model and not self.other_app
+
+    def release(self) -> bool:
+        self.asked.append(lease_module.training_holds())
+        if lease_module.training_holds() or not self.own_model:
+            return False
+        self.own_model = False
+        return True
+
+
+def _card(setup) -> Card:
+    card = Card()
+    setup.supervisor.gpu_free = card.free
+    setup.supervisor.release_idle = card.release
+    return card
+
+
+def test_train_now_frees_row_bots_own_idle_chat_model_before_training_takes_the_card(setup):
+    # L-2: after one chat on a local model, Train now waited half an hour for Ollama's keep-alive.
+    job = _plan(setup)
+    setup.when.now = DAY
+    card = _card(setup)
+
+    started = setup.supervisor.train_now(job.id)
+
+    assert started.state == "preparing" and setup.supervisor.wait_for(lambda job: job.state == "running")
+    # Released before training held the card: the release's own guard would skip it afterwards.
+    assert card.asked == [False] and lease_module.training_holds()
+
+
+def test_train_now_never_frees_a_model_while_a_chat_is_answered(setup):
+    job = _plan(setup)
+    setup.when.now = DAY
+    card = _card(setup)
+    setup.lease.set(chat_local=True)
+
+    assert setup.supervisor.train_now(job.id).state == "waiting"
+    assert card.asked == [] and card.own_model
+    setup.lease.set(since_activity=30.0)  # the chat ended; the person is still here
+    assert (setup.runner.check().state, setup.runner.status().reason) == ("waiting", "gpu_busy")
+    assert card.asked == [] and setup.engine.commands == []
+
+    setup.lease.set(since_activity=900.0)  # nobody has used Row-Bot for a few minutes: Train now's run goes on
+    assert setup.runner.check().state == "training"
+    assert card.asked == [False]
+
+
+def test_a_train_now_run_paused_for_a_chat_continues_once_the_person_is_done(setup):
+    # L-2: it paused for the chat, then waited on the chat's model for half an hour ("paused while you use
+    # Row-Bot"). Once nobody has used Row-Bot for a few minutes, Row-Bot's own model goes and it continues.
+    job = _plan(setup)
+    setup.when.now = DAY
+    card = _card(setup)
+    card.own_model = False
+    setup.supervisor.train_now(job.id)
+    setup.supervisor.wait_for(lambda job: job.state == "running")
+    setup.lease.set(chat_local=True)
+    card.own_model = True  # the chat loads its model
+    setup.supervisor.watch()
+    setup.supervisor.wait_for(lambda job: job.state == "paused")
+    assert setup.supervisor.wait_idle(10)
+
+    setup.lease.set(since_activity=60.0)
+    assert (setup.runner.check().state, setup.runner.status().reason) == ("waiting", "in_use")
+    setup.lease.set(since_activity=900.0)
+    assert setup.runner.status().reason == "gpu_busy"  # what the view says until the runner's next pass
+    assert setup.runner.check().state == "training"
+    assert card.asked == [False]
+
+
+def test_automatic_training_keeps_the_quiet_hours_rule_for_row_bots_own_model(setup, monkeypatch):
+    # O51 is unchanged: an automatic run never frees the card this way (only after half an hour, in quiet hours).
+    from row_bot.learning.training import hardware
+
+    monkeypatch.setattr(hardware, "gpu_memory", lambda **_kwargs: None)  # never the real nvidia-smi
+    _plan(setup)
+    _journal(setup.root, datetime(2026, 10, 16, 1, 10))
+    setup.lease.set(since_activity=900.0)
+    card = _card(setup)
+
+    assert (setup.runner.check().state, setup.runner.status().reason) == ("waiting", "gpu_busy")
+    assert card.asked == [] and card.own_model
+
+
 def test_training_waits_while_other_apps_hold_the_computers_memory(setup):
     # O105: Windows charges what a run holds on the card to RAM and virtual memory too; Row-Bot waits for
     # that memory and never closes another app.
@@ -282,58 +379,87 @@ def test_dream_waits_while_training_holds_the_lease(monkeypatch):
     assert dream_cycle.is_dreaming() is False
 
 
-def test_a_version_that_couldnt_start_lets_the_runner_plan_the_next_one(setup):
+class CountedPlanner(planner_module.Planner):
+    """The real planner on a count the test sets; a plan the person asks for is planned without compiling."""
+
+    def __init__(self, setup, **counts) -> None:
+        super().__init__(setup.root, jobs=setup.supervisor.jobs, engine=setup.engine,
+                         recipe_for=lambda: recipes.load("16gb"), trained_ids=lambda: set())
+        self.count = DatasetSummary(**{"examples": 685, "needed": 90, "new_examples": 685, "left_out": 0, "at": 0.0,
+                                       "starts": {"search_notes": 300, "read_file": 200, "": 185}, **counts})
+        self.asked: list[bool] = []
+
+    def summary(self, *, compute: bool = True) -> DatasetSummary:
+        return self.count
+
+    def plan(self, *, force: bool = False, retrain: bool = False):
+        outcome = super().plan(force=force, retrain=retrain)
+        self.asked.append(force)
+        return outcome
+
+
+def test_a_version_that_couldnt_start_holds_the_next_one_until_the_person_asks(setup, monkeypatch):
+    # L-7: v2 was planned for quiet hours while v1, which failed its ready check, still waited for the person.
     from row_bot.learning.training import releases
 
     first = _plan(setup)
     for state in ("preparing", "running", "evaluating"):
         setup.supervisor.jobs.move(first.id, state)
     folder = releases.version_dir(1, setup.root)
-    planned: list = []
-
-    class Planner:
-        def due(self):
-            return True
-
-        def plan(self):
-            job = setup.supervisor.jobs.plan(steps_total=10, checkpoint_every=5)
-            planned.append(job)
-            return SimpleNamespace(job=job)
-
-        def summary(self, compute=True):
-            return SimpleNamespace(enough=True, varied=True, new_examples=0)
-
-        def recipe(self):
-            return SimpleNamespace(min_new_examples=50)
-
-    runner = LearningRunner(setup.supervisor, root=setup.root, hours=setup.runner.hours, planner=Planner())
+    planner = CountedPlanner(setup)
+    monkeypatch.setattr(planner_module, "lease", lambda job, compiled, root=None: 0)
+    monkeypatch.setattr(planner_module.dataset_module, "compile_dataset",
+                        lambda *args, **kwargs: SimpleNamespace(examples=685, id="ds_" + "a" * 32))
+    monkeypatch.setattr(planner_module.dataset_module, "summarize", lambda *args, **kwargs: planner.count)
+    runner = LearningRunner(setup.supervisor, root=setup.root, hours=setup.runner.hours, planner=planner)
     releases.write_state(folder, releases.VersionState(version=1, phase=releases.MAKING_READY, job_id=first.id))
-    assert runner.status().state == "trained"  # being made ready: nothing else is planned
+    assert (runner.status().state, runner.status().reason) == ("trained", None)  # being made ready
 
     releases.write_state(folder, releases.VersionState(version=1, phase=releases.RUNTIME_FAILED, job_id=first.id,
                                                        failure="tool_turn_failed"))
-    assert (runner.status().state, runner.status().reason) == ("nothing_to_do", "planning")  # not "up to date"
     _journal(setup.root, datetime(2026, 10, 16, 1, 10))
     setup.lease.set(since_activity=900.0)
-    assert runner.check().state == "training"
-    assert [job.version for job in planned] == [2] and setup.supervisor.jobs.get(first.id).state == "evaluating"
+    assert (runner.check().state, runner.status().reason) == ("trained", "couldnt_start")
+    assert len(setup.supervisor.jobs.all()) == 1 and planner.asked == []  # nothing planned by itself
+
+    outcome = runner.plan_now()  # Train now
+    assert outcome.job.version == 2 and planner.asked == [True]
+    assert setup.supervisor.jobs.get(first.id).state == "evaluating"  # v1 keeps its ways out
+    assert runner.plan_now() is None  # v2 is current: Train now trains it
 
 
 def test_examples_that_mostly_begin_the_same_way_say_so_instead_of_planning(setup):
     # FL13: enough examples, but nearly all begin the same way: nothing is planned, and the runner says why.
-    class Planner:
-        def due(self):
-            return False
-
-        def summary(self, compute=True):
-            return SimpleNamespace(enough=True, varied=False, new_examples=97)
-
-        def recipe(self):
-            return SimpleNamespace(min_new_examples=50)
-
-    runner = LearningRunner(setup.supervisor, root=setup.root, hours=setup.runner.hours, planner=Planner())
+    planner = CountedPlanner(setup, examples=97, new_examples=97, starts={"read_file": 93, "": 4})
+    runner = LearningRunner(setup.supervisor, root=setup.root, hours=setup.runner.hours, planner=planner)
 
     assert (runner.status().state, runner.status().reason) == ("nothing_to_do", "narrow_data")
+
+
+def test_once_the_examples_pass_train_now_plans_them_at_once(setup, monkeypatch):
+    # L-5: "Getting 685 examples ready to train…" had no button while automatic planning waited out its spacing.
+    planner = CountedPlanner(setup)
+    measured = {"ok": False}
+
+    def compile_dataset(*args, **kwargs):
+        if not measured["ok"]:
+            raise planner_module.dataset_module.DatasetError("measure_failed")
+        return SimpleNamespace(examples=685, id="ds_" + "a" * 32)
+
+    monkeypatch.setattr(planner_module, "lease", lambda job, compiled, root=None: 0)
+    monkeypatch.setattr(planner_module.dataset_module, "compile_dataset", compile_dataset)
+    monkeypatch.setattr(planner_module.dataset_module, "summarize", lambda *args, **kwargs: planner.count)
+    runner = LearningRunner(setup.supervisor, root=setup.root, hours=setup.runner.hours, planner=planner)
+    setup.when.now = DAY
+    assert planner.plan().reason == "failed"  # a moment ago: the next automatic pass is half an hour away
+    measured["ok"] = True
+
+    assert (runner.check().state, runner.status().reason) == ("nothing_to_do", "planning")
+    assert setup.supervisor.jobs.all() == []
+
+    planned = runner.plan_now()
+    assert planned.job is not None and planner.asked == [False, True]
+    assert setup.supervisor.train_now(planned.job.id).state == "preparing"
 
 
 def test_after_two_quiet_hours_nights_without_room_on_the_card_the_runner_says_so(setup, monkeypatch):
