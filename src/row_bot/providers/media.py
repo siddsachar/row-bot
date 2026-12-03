@@ -127,8 +127,24 @@ def bills_per_call(surface: str, selection: str) -> bool:
     return bool(media_api_key(provider_id))
 
 
-def media_model_options(surface: str, cloud_cache: dict[str, dict[str, Any]]) -> dict[str, str]:
-    """The image or video models a connected provider's own list offers, as {provider/model: label}."""
+# A key provider whose models a sign-in's plan also offers: the same model on the plan is not charged per call.
+_PLAN_FOR_KEY = {"xai": "xai_oauth", "openai": "codex"}
+
+
+def on_plan(surface: str, selection: str, cloud_cache: dict[str, dict[str, Any]]) -> str:
+    """*selection* ("provider/model"), or the same model on the person's plan when *selection* is on a metered
+    API key and a signed-in plan offers that model (V10): a Grok or ChatGPT plan before an xAI or OpenAI key."""
+    provider_id, _, model_id = str(selection or "").partition("/")
+    plan = _PLAN_FOR_KEY.get(provider_id)
+    meta = (IMAGE_PROVIDER_META if surface == "image" else VIDEO_PROVIDER_META).get(plan or "")
+    candidate = f"{plan}/{model_id}"
+    if meta and model_id and candidate in _listed(surface, cloud_cache) and _media_provider_available(plan, meta):
+        return candidate
+    return selection
+
+
+def _listed(surface: str, cloud_cache: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The image or video models the providers' own lists offer, as {provider/model: catalog entry}."""
     from row_bot.providers.selection import parse_model_ref
 
     provider_meta = IMAGE_PROVIDER_META if surface == "image" else VIDEO_PROVIDER_META if surface == "video" else {}
@@ -151,9 +167,14 @@ def media_model_options(surface: str, cloud_cache: dict[str, dict[str, Any]]) ->
         if not snapshot_supports_surface(snapshot, surface):
             continue
         entries[f"{provider_id}/{model_id}"] = dict(info)
+    return entries
 
+
+def media_model_options(surface: str, cloud_cache: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """The image or video models a connected provider's own list offers, as {provider/model: label}."""
+    provider_meta = IMAGE_PROVIDER_META if surface == "image" else VIDEO_PROVIDER_META if surface == "video" else {}
     options: dict[str, str] = {}
-    for config_value, info in sorted(entries.items(), key=lambda item: item[0]):
+    for config_value, info in sorted(_listed(surface, cloud_cache).items(), key=lambda item: item[0]):
         provider_id = str(info.get("provider") or config_value.split("/", 1)[0])
         meta = provider_meta.get(provider_id)
         if not meta or not _media_provider_available(provider_id, meta):
