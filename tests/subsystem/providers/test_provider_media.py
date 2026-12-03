@@ -186,3 +186,39 @@ def test_xai_api_key_media_options_stay_separate_from_oauth(monkeypatch):
 
     assert "xai/grok-imagine-image" in options
     assert "xai_oauth/grok-imagine-image" not in options
+
+
+def test_a_model_on_a_metered_key_runs_on_the_signed_in_plan_that_offers_it(monkeypatch):
+    """V10: with both an xAI key and a Grok plan, a chosen xAI-key model is made on the plan, which the tool's
+    "Provider:" line then names, and nothing is charged per call. A model the plan doesn't list stays on the key."""
+    import row_bot.api_keys as api_keys
+    import row_bot.models as models
+    import row_bot.providers.xai_oauth as xai_oauth
+    from row_bot.providers.catalog import model_info_from_metadata, model_info_to_cache_entry
+    from row_bot.providers.media import bills_per_call
+    from row_bot.tools import image_gen_tool, registry, video_gen_tool
+
+    chosen = {"video_gen": "xai/grok-imagine-video", "image_gen": "xai/grok-imagine-image"}
+    monkeypatch.setattr(registry, "get_tool_config", lambda tool, key, default=None: chosen.get(tool, default))
+    monkeypatch.setattr(api_keys, "get_key", lambda key: "xai-api-key" if key == "XAI_API_KEY" else "")
+    signed_in = {"value": True}
+    monkeypatch.setattr(xai_oauth, "xai_oauth_runtime_available",
+                        lambda *, refresh_if_needed=False: signed_in["value"])
+    models._cloud_model_cache.clear()
+    for provider_id in ("xai", "xai_oauth"):
+        for model_id in ("grok-imagine-video", "grok-imagine-image"):
+            info = model_info_from_metadata(provider_id, model_id, display_name=model_id)
+            models._cloud_model_cache[info.selection_ref] = model_info_to_cache_entry(info)
+    key_only = model_info_from_metadata("xai", "grok-imagine-image-pro", display_name="Pro")
+    models._cloud_model_cache[key_only.selection_ref] = model_info_to_cache_entry(key_only)
+
+    assert video_gen_tool._selection() == "xai_oauth/grok-imagine-video"
+    assert image_gen_tool._selection() == "xai_oauth/grok-imagine-image"
+    assert not bills_per_call("video", video_gen_tool._selection())
+
+    chosen["image_gen"] = "xai/grok-imagine-image-pro"  # the plan doesn't list it
+    assert image_gen_tool._selection() == "xai/grok-imagine-image-pro"
+
+    signed_in["value"] = False  # signed out of the plan: the key it is
+    assert video_gen_tool._selection() == "xai/grok-imagine-video"
+    assert bills_per_call("video", video_gen_tool._selection())

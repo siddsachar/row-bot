@@ -441,14 +441,15 @@ def _get_configured_selection() -> str:
     if scope is not None:
         return scope[0]
     val = registry.get_tool_config("video_gen", "model", None)
-    if val:
-        return val
-    tool = registry.get_tool("video_gen")
-    if tool:
-        val = tool.get_config("model", "")
-        if val:
-            return val
-    return ""
+    if not val:
+        tool = registry.get_tool("video_gen")
+        val = tool.get_config("model", "") if tool else ""
+    if not val:
+        return ""
+    from row_bot.models import _cloud_model_cache
+    from row_bot.providers.media import on_plan
+
+    return on_plan("video", val, _cloud_model_cache)  # The person's plan before a metered key (V10).
 
 
 def _unlisted_note() -> str:
