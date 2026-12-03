@@ -8,8 +8,10 @@ derived (never labelled raw output) and the manifest and release name the render
 
 from __future__ import annotations
 
+import contextvars
 import json
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -302,12 +304,13 @@ def test_the_manifest_and_the_release_name_the_rendering_and_count_derived_rows(
     dataset.write(served, tmp_path / "data")
     manifest = dataset.read_manifest(tmp_path / "data")
 
+    name = f"serving-v{shape.RENDERING_VERSION}@32768"
     assert manifest["rendering"] == {
-        "name": "serving-v1@32768", "version": shape.RENDERING_VERSION, "serve_context": 32_768, "profile": "small",
+        "name": name, "version": shape.RENDERING_VERSION, "serve_context": 32_768, "profile": "small",
         "rows": 1, "tools_deferred": 2, "calls_bridged": 1, "searches_added": 1, "system_rewritten": 1,
         "state_removed": 1, "pictures_removed": 0, "past_steps": {"kept": 0, "tool_not_offered": 0, "arguments_invalid": 0}}
     assert manifest["derived"] == 1 and manifest["derived_ids"] == [served.train[0].id]
-    assert served.data_spec().rendering == "serving-v1@32768"
+    assert served.data_spec().rendering == name
     # Kept as captured: nothing derived, and the data says so.
     assert captured.rendering == {"name": "captured", "version": 0}
     assert not captured.train[0].derived and captured.data_spec().rendering == "captured"
@@ -517,7 +520,7 @@ def test_row_bots_own_envelope_binds_its_core_groups_at_32k(data_dir):
     small = shape.envelope_for(32_768)
     window = shape.envelope_for(65_536)
 
-    assert small.profile == "small" and small.name == "serving-v1@32768"
+    assert small.profile == "small" and small.name == f"serving-v{shape.RENDERING_VERSION}@32768"
     assert {"workspace_read_file", "save_memory", "task_create"} <= small.bound
     assert small.defers("row_bot_status") and small.defers("calendar_create_event")
     assert not small.defers("tool_search") and not small.defers("read_tool_output")
@@ -539,6 +542,102 @@ def test_the_serving_shape_offers_rarely_used_tools_on_demand_as_serving_does(da
     assert small.defers("task_create") and not small.defers("save_memory") and "task_create" not in small.bound
     assert window.defers("task_create") and window.defers("youtube_search")  # a rarely used group
     assert not window.defers("save_memory")
+
+
+@pytest.fixture
+def served_at_recipe_context(data_dir, monkeypatch, reload_for_data_dir):
+    """Row-Bot's own tool assembly (``get_agent_graph``) for a personal model served at its recipe's 32K, over the
+    tools a turn enables: ``served(enabled)`` gives the bound tools by name, the tools offered on demand, and a
+    runner for calls in that turn. A faked local model; nothing reaches a provider."""
+
+    agent, _activation, skills = reload_for_data_dir(
+        data_dir, "row_bot.agent", "row_bot.skills_activation", "row_bot.skills")
+    skills.load_skills()
+    model = "row-bot-personal-v1:test"
+    readiness = SimpleNamespace(provider_id="ollama", runtime_model=model, capability_source="test", confidence="high",
+                                transport="ollama")
+    monkeypatch.setattr(agent, "get_context_size", lambda *args, **kwargs: 32_768)
+    monkeypatch.setattr(agent, "get_current_model", lambda: model)
+    monkeypatch.setattr(agent, "is_cloud_model", lambda name: False)
+    monkeypatch.setattr(agent, "get_cloud_provider", lambda name: None)
+    monkeypatch.setattr(agent, "_ensure_agent_mode_ready", lambda name: readiness)
+    monkeypatch.setattr(agent, "_get_llm_for_reasoning_plan", lambda *args, **kwargs: object())
+    monkeypatch.setattr(agent, "create_react_agent", lambda **kwargs: SimpleNamespace(**kwargs))
+    monkeypatch.setattr(agent, "_has_code_folder", lambda: False)
+    # Row-Bot's own tools only: no plugin, channel or app tools another test may have left registered.
+    monkeypatch.setattr("row_bot.plugins.registry.get_langchain_tools", lambda allow_names=None, refresh_mcp=True: [])
+    monkeypatch.setattr("row_bot.plugins.registry.get_destructive_names", lambda allow_names=None: set())
+    monkeypatch.setattr("row_bot.channels.registry.running_channels", lambda: [])
+    monkeypatch.setattr("row_bot.mcp_client.runtime.get_langchain_tools", lambda allow_names=None, refresh=True: [])
+    agent.clear_agent_cache()
+
+    def served(enabled: list[str]) -> SimpleNamespace:
+        turn = contextvars.copy_context()
+
+        def build():
+            agent._set_active_runtime_context(
+                thread_id="served-turn", runtime_surface="normal_chat", requested_runtime_mode="agent",
+                selected_runtime_mode="agent", approval_mode="approve", generation_id="served-turn-1",
+                model_override=model, enabled_tool_names=tuple(enabled))
+            graph = agent.get_agent_graph(list(enabled))
+            return graph.tools.tools_by_name, dict(agent._current_on_demand_tools_var.get())
+
+        bound, on_demand = turn.run(build)
+        return SimpleNamespace(bound=bound, on_demand=on_demand, run=turn.run)
+
+    yield served
+    agent.clear_agent_cache()
+
+
+def _search_result(content: str) -> dict:
+    return json.loads(content[content.index("{"):content.rindex("}") + 1])
+
+
+def test_a_rows_bridge_is_the_one_the_personal_model_is_served_with(served_at_recipe_context):
+    # L-1: served, the bridge lists Row-Bot's tools behind it by group ("calculator: calculate"); the rows listed
+    # them all under "other". Meeting the group's name for the first time, v1 called "calculator:calculate" through
+    # tool_invoke, a name no tool has. A row now shows the served catalog, finds the tool as the served search
+    # finds it, and calls it by a name the served bridge runs.
+    served = served_at_recipe_context(["calculator", "weather", "filesystem"])
+    search, invoke = served.bound["tool_search"], served.bound["tool_invoke"]
+    sent = [shape._openai_tool(tool) for tool in served.bound.values()]  # noqa: SLF001 - as the model is sent them
+    # A cloud main model had the tools behind the bridge bound: its calculator step, rendered as this model serves.
+    on_demand = [shape._openai_tool(tool) for _group, tool in served.on_demand.values()]  # noqa: SLF001
+    bridges = [index for index, tool in enumerate(sent) if tool["function"]["name"] in shape.BRIDGES]
+    captured = sent[:bridges[0]] + on_demand + sent[bridges[-1] + 1:]
+    messages = [
+        {"role": "user", "content": "Use the calculator: what is 15% of 640?"},
+        {"role": "assistant", "content": "", "tool_calls": [_tool_call("c1", "calculate", expression="640 * 15 / 100")],
+         "weight": 1},
+        {"role": "tool", "content": "640 * 15 / 100 = 96", "tool_call_id": "c1"},
+        {"role": "assistant", "content": "15% of 640 is 96.", "weight": 1},
+    ]
+
+    _, rendered, tools, _ = shape.render([], messages, captured, shape.envelope_for(32_768), agent=False)
+
+    # The tools the model is sent, in order: the same bound ones (ask_person among them), the same catalog.
+    assert [tool["function"]["name"] for tool in tools] == list(served.bound) and "ask_person" in served.bound
+    assert tools == sent and "\ncalculator: calculate\n" in search.description
+    [asked] = _calls(rendered[1])
+    assert asked[0] == "tool_search"
+    assert _search_result(rendered[2]["content"]) == json.loads(served.run(lambda: search.invoke(asked[1])))
+    [(bridge, call)] = _calls(rendered[3])
+    assert (bridge, call["name"]) == ("tool_invoke", "calculate")
+    assert served.run(lambda: invoke.invoke(call)) == "640 * 15 / 100 = 96"  # the served bridge runs the row's call
+
+
+def test_a_tool_whose_schema_changed_since_the_row_keeps_the_schema_its_call_was_made_with(data_dir):
+    # The served form of a schema is shown only for the tool the row offered; an older one is kept as it was.
+    older = _schema_tool("calculate", "expression", "precision")
+    messages = [{"role": "user", "content": "What is 2 ** 10?"},
+                {"role": "assistant", "content": "", "tool_calls": [_tool_call("c1", "calculate", expression="2 ** 10")],
+                 "weight": 1},
+                {"role": "tool", "content": "2 ** 10 = 1024", "tool_call_id": "c1"}]
+
+    _, rendered, _, _ = shape.render([], messages, [older], shape.envelope_for(32_768), agent=False)
+
+    [found] = _search_result(rendered[2]["content"])["results"]
+    assert found["name"] == "calculate" and found["input_schema"] == older["function"]["parameters"]
 
 
 def _schema_tool(name, *parameters):

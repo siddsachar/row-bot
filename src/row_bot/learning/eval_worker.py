@@ -108,8 +108,9 @@ _APP_PREFIXES = ("calendar_", "mail_", "issues_")
 _FILE_WRITERS = frozenset({"workspace_write_file", "write_file"})
 
 
-def _result_problem(name: str, content: Any) -> str:
-    """The refusal or error a tool result reports, as a short code ("" when it worked)."""
+def result_problem(name: str, content: Any) -> str:
+    """The refusal or error a tool result reports, as a short code ("" when it worked). The ready check
+    (``serving.agent_tool_turn``) reads results the same way."""
 
     text = content if isinstance(content, str) else json.dumps(content, default=str) if content else ""
     text = str(text or "")
@@ -189,7 +190,7 @@ class TurnRecord:
             raw = str(payload.get("raw_name") or payload.get("name") or "")
             name = self._names.get(str(payload.get("tool_call_id") or ""), raw) or raw
             content = payload.get("content")
-            problem = _result_problem(raw, content)
+            problem = result_problem(raw, content)
             if problem == "no_match":
                 self.empty_searches += 1
             self.results.append((name, problem))
@@ -1485,6 +1486,7 @@ __all__ = [
     "gather",
     "ledger_recorder",
     "person_tools",
+    "result_problem",
     "safe_tools",
     "stop_all",
     "worker_environment",

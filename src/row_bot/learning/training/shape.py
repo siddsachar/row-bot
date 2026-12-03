@@ -19,9 +19,12 @@ context (:func:`envelope_for`):
   TASKS and MEMORY guidance for the groups still bound.
 - **Turn context**: the "Current state:" block the small profile leaves out is removed.
 - **Tools**: the tools the profile binds stay; the rest go behind ``tool_search`` /
-  ``tool_invoke``, built by Row-Bot's own bridge over them (its catalog and its search). A chat that
-  has made media keeps the media tools it called, and ``present``, bound, as Row-Bot does (M7,
-  :func:`kept_media`).
+  ``tool_invoke``, built by Row-Bot's own bridge over them (its catalog and its search), each recorded
+  as serving records it: a built-in tool with its group, the group's name as the person sees it and
+  the schema serving shows; an app, plugin or Custom Tool with its source and group (L-1: rows listed
+  Row-Bot's tools under "other" where the served catalog says "calculator: calculate", and the served
+  model called "calculator:calculate"). A chat that has made media keeps the media tools it called,
+  and ``present``, bound, as Row-Bot does (M7, :func:`kept_media`).
 - **Calls**: a call to a tool now behind the bridge becomes ``tool_invoke(name, arguments)`` with
   the same id, so its tool result is kept as it was. Where the conversation hasn't found that tool
   yet, a ``tool_search`` step comes first, answered by the bridge's own search (fenced as Row-Bot
@@ -48,13 +51,16 @@ from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
 
-RENDERING_VERSION = 1
+# 2 (L-1): a row's bridge records Row-Bot's tools as serving does (group, its name, the served schema), and
+# ask_person stays bound as it is served.
+RENDERING_VERSION = 2
 SHAPES = ("serving", "captured")
 Profile = Literal["small", "window", "full"]
 
-#: Tools every serving profile binds when they're there: the bridges and the saved-output reader.
+#: Tools every serving profile binds when they're there: the bridges, the saved-output reader and asking the
+#: person a question (``questions.QUESTION_TOOL``, N4: every agent can, so serving never defers it; L-1).
 BRIDGES = ("tool_search", "tool_invoke")
-ALWAYS_BOUND = frozenset({*BRIDGES, "skill_search", "skill_load", "read_tool_output"})
+ALWAYS_BOUND = frozenset({*BRIDGES, "skill_search", "skill_load", "read_tool_output", "ask_person"})
 #: Row-Bot's own tools a later build retired, as a captured call reads today: old name -> (the group, today's
 #: tool, its arguments' new names). Only while that group has the new tool and not the old one (B1, #942).
 RETIRED_TOOLS: dict[str, tuple[str, str, dict[str, str]]] = {
@@ -103,8 +109,12 @@ class Envelope:
     dropped_headers: tuple[str, ...] = ()
     # Where a deferred tool comes from, for its search result ("core" when unknown).
     sources: Mapping[str, str] = field(default_factory=dict)
-    # The group a deferred built-in tool belongs to (its record's parent).
+    # The group a deferred tool belongs to (its record's parent): the served catalog lists Row-Bot's tools by it.
     parents: Mapping[str, str] = field(default_factory=dict)
+    # A built-in tool's group as the person sees it ("🧮 Calculator"): the served search finds the tool by it too.
+    labels: Mapping[str, str] = field(default_factory=dict)
+    # A built-in tool's schema: (as a captured row has it, as the served search shows it).
+    schemas: Mapping[str, tuple[Mapping[str, Any], Mapping[str, Any]]] = field(default_factory=dict, repr=False)
     # Retired tools as this build reads them: old name -> (today's tool, arguments' new names, its schema).
     retired: Mapping[str, tuple[str, Mapping[str, str], Mapping[str, Any]]] = field(default_factory=dict,
                                                                                repr=False)
@@ -150,19 +160,53 @@ class Stats:
 # ── Row-Bot's own envelope for a context ────────────────────────────────────
 
 
-def _tool_names(group: str) -> set[str]:
-    """The runtime names of one built-in group's tools (only groups that build locally)."""
+def _group_tools(group: str) -> list[Any]:
+    """One built-in group's tools (only groups that build locally)."""
 
     from row_bot.tools import registry
 
     tool = registry.get_tool(group)
     if tool is None:
-        return set()
+        return []
     try:
-        return {str(getattr(item, "name", "") or "") for item in tool.as_langchain_tools()} - {""}
+        return [item for item in tool.as_langchain_tools() if str(getattr(item, "name", "") or "")]
     except Exception:  # noqa: BLE001 - a group that can't build here (Developer without a folder)
         logger.debug("Learning couldn't list the %s tools for the serving shape", group, exc_info=True)
-        return set()
+        return []
+
+
+def _tool_names(group: str) -> set[str]:
+    """The runtime names of one built-in group's tools (only groups that build locally)."""
+
+    return {str(item.name) for item in _group_tools(group)}
+
+
+def _built_in() -> tuple[dict[str, str], dict[str, str], dict[str, tuple[dict[str, Any], dict[str, Any]]]]:
+    """Every built-in tool as serving's bridge records it (``agent``'s on-demand records): its group, the group's
+    name as the person sees it (``agent._tool_group_label``), and its schema as a captured row has it (the OpenAI
+    form) beside the one the served search shows (``discovery.effective_tool_schema``)."""
+
+    from row_bot.tools import registry
+    from row_bot.tools.discovery import effective_tool_schema
+
+    parents: dict[str, str] = {}
+    labels: dict[str, str] = {}
+    schemas: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    for owner in sorted(registry.get_all_tools(), key=lambda item: str(getattr(item, "name", "") or "")):
+        group = str(getattr(owner, "name", "") or "")
+        label = str(getattr(owner, "display_name", "") or "")
+        for item in _group_tools(group) if group else ():
+            name = str(item.name)
+            if name in parents:
+                continue
+            parents[name], labels[name] = group, label
+            try:
+                # As JSON, the way a captured row's schema reads back.
+                schemas[name] = (json.loads(json.dumps(_schema(_openai_tool(item))[2], default=str)),
+                                 json.loads(json.dumps(effective_tool_schema(item), default=str)))
+            except Exception:  # noqa: BLE001 - a schema that doesn't convert: the row's own is shown
+                logger.debug("Learning couldn't read the %s schema for the serving shape", name, exc_info=True)
+    return parents, labels, schemas
 
 
 def _retired() -> dict[str, tuple[str, dict[str, str], dict[str, Any]]]:
@@ -184,10 +228,11 @@ def _retired() -> dict[str, tuple[str, dict[str, str], dict[str, Any]]]:
     return found
 
 
-def _sources() -> dict[str, str]:
-    """Where external tools come from (MCP, plugins, custom tools), from local snapshots only."""
+def _sources() -> dict[str, tuple[str, str]]:
+    """Where external tools come from (MCP, plugins, custom tools) and their group, as serving records them
+    (``agent._collect_agent_tool_candidates``), from local snapshots only."""
 
-    found: dict[str, str] = {}
+    found: dict[str, tuple[str, str]] = {}
     try:
         from row_bot.plugins import registry as plugins
 
@@ -196,8 +241,11 @@ def _sources() -> dict[str, str]:
             plugin = str(record.get("plugin_id") or "plugin")
             tags = {str(tag).strip().lower() for tag in (record.get("tags") or [])}
             kind = "custom" if "custom-tool" in tags or plugin.startswith("custom-tool-") else "plugin"
+            source = f"{kind}:{plugin}"
+            if record.get("source") == "mcp" and record.get("server_name"):
+                source += f":mcp:{record['server_name']}"  # an app a plugin brings
             if name:
-                found[name] = f"{kind}:{plugin}"
+                found[name] = (source, str(record.get("parent_name") or plugin))
     except Exception:  # noqa: BLE001
         logger.debug("Learning couldn't read plugin tools for the serving shape", exc_info=True)
     try:
@@ -206,7 +254,7 @@ def _sources() -> dict[str, str]:
         for tool in mcp_runtime.get_langchain_tools(refresh=False):
             name = str(getattr(tool, "name", "") or "")
             if name:
-                found.setdefault(name, "mcp")
+                found.setdefault(name, ("mcp", "mcp"))
     except Exception:  # noqa: BLE001
         logger.debug("Learning couldn't read MCP tools for the serving shape", exc_info=True)
     return found
@@ -260,7 +308,11 @@ def _build(serve_context: int) -> Envelope:
         profile = "window"
     else:
         return Envelope(context, "full")
-    parents: dict[str, str] = {}
+    # Every built-in tool's group, its name and its served schema: the served catalog lists the tools behind the
+    # bridge by group ("calculator: calculate"), and a row's must list them the same way (L-1).
+    parents, labels, schemas = _built_in()
+    external = _sources()
+    parents.update({name: parent for name, (_source, parent) in external.items()})
     bound: set[str] = set()
     deferred: set[str] = set()
     # Serving offers the rarely used tools on demand on every window, inside the core groups too (B1).
@@ -268,15 +320,10 @@ def _build(serve_context: int) -> Envelope:
     rare_tools = set(getattr(agent, "RARELY_USED_TOOLS", ()))
     if profile == "small":
         for group in sorted(set(agent.SMALL_PROFILE_CORE_GROUPS) - rare_groups):
-            names = _tool_names(group)
-            parents.update({name: group for name in names & rare_tools})
-            bound |= names - rare_tools
-    for group in sorted(set(agent.ON_DEMAND_TOOL_GROUPS) | (rare_groups if profile == "window" else set())):
-        names = _tool_names(group)
-        parents.update({name: group for name in names})
-        if profile == "window":
-            deferred |= names
+            bound |= _tool_names(group) - rare_tools
     if profile == "window":
+        for group in sorted(set(agent.ON_DEMAND_TOOL_GROUPS) | rare_groups):
+            deferred |= _tool_names(group)
         deferred |= rare_tools
     root_guides = []
     for group, text in prompts.ROOT_TOOL_GUIDES:
@@ -306,7 +353,8 @@ def _build(serve_context: int) -> Envelope:
         root_guides=tuple(root_guides) if profile == "small" else (), guides=guides if profile == "small" else (),
         guide_index=index, dropped_texts=tuple(item for item in dropped if item) if profile == "small" else (),
         dropped_headers=headers if profile == "small" else (),
-        sources=_sources(), parents=parents, retired=_retired(),
+        sources={name: source for name, (source, _parent) in external.items()}, parents=parents, labels=labels,
+        schemas=schemas, retired=_retired(),
     )
 
 
@@ -338,13 +386,21 @@ def _openai_tool(tool: Any) -> dict[str, Any]:
 
 
 def _record(name: str, description: str, schema: Mapping[str, Any], envelope: Envelope) -> Any:
+    """A deferred tool's record in the row's bridge, as serving records it (``ExternalToolRecord.from_tool``)."""
+
     from row_bot.tools.discovery import ExternalToolRecord, normalize_catalog_text
 
+    source = envelope.sources.get(name, "core")
+    built_in = source == "core"
+    served = envelope.schemas.get(name) if built_in else None
+    if served is not None and served[0] == dict(schema):  # today's tool as captured: its schema as search shows it
+        schema = served[1]
     return ExternalToolRecord(
-        name=normalize_catalog_text(name), source=normalize_catalog_text(envelope.sources.get(name, "core")),
+        name=normalize_catalog_text(name), source=normalize_catalog_text(source),
         parent=normalize_catalog_text(envelope.parents.get(name, "")),
         description=normalize_catalog_text(description, description=True)[:180],
         input_schema=json.loads(json.dumps(dict(schema))), target=None,
+        label=normalize_catalog_text(envelope.labels.get(name, "") if built_in else "")[:80],
     )
 
 
