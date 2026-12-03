@@ -802,6 +802,17 @@
           "title": "Total",
           "type": "integer"
         },
+        "trade_off": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LearningTradeOff"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "verdict": {
           "anyOf": [
             {
@@ -966,6 +977,24 @@
           "maxLength": 64,
           "title": "Label",
           "type": "string"
+        },
+        "main_verdict": {
+          "anyOf": [
+            {
+              "enum": [
+                "better",
+                "same",
+                "worse",
+                "too_few"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Main Verdict"
         },
         "total": {
           "minimum": 0,
@@ -3231,6 +3260,109 @@
         "total"
       ],
       "title": "LearningTestingNow",
+      "type": "object"
+    },
+    "LearningTradeOff": {
+      "additionalProperties": false,
+      "description": "L-10: the offered kind of work where the main model did clearly better than the new version: both\nscores, and what the new version gives in return, from what the comparison measured or knows.",
+      "properties": {
+        "gains": {
+          "items": {
+            "enum": [
+              "faster",
+              "on_this_computer"
+            ],
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 1,
+          "title": "Gains",
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "document_lookups",
+            "structured_transforms",
+            "small_coding",
+            "tool_workflows"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "main_counted": {
+          "minimum": 0,
+          "title": "Main Counted",
+          "type": "integer"
+        },
+        "main_local": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Main Local"
+        },
+        "main_passed": {
+          "minimum": 0,
+          "title": "Main Passed",
+          "type": "integer"
+        },
+        "main_seconds_per_task": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Main Seconds Per Task"
+        },
+        "new_counted": {
+          "minimum": 0,
+          "title": "New Counted",
+          "type": "integer"
+        },
+        "new_passed": {
+          "minimum": 0,
+          "title": "New Passed",
+          "type": "integer"
+        },
+        "new_seconds_per_task": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "New Seconds Per Task"
+        },
+        "total": {
+          "minimum": 0,
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "total",
+        "new_passed",
+        "new_counted",
+        "main_passed",
+        "main_counted",
+        "gains"
+      ],
+      "title": "LearningTradeOff",
       "type": "object"
     },
     "LearningTraining": {

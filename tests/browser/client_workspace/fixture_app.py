@@ -8918,7 +8918,10 @@ def _l2c2_main() -> str:
 
 
 def _l2c2_comparison(verdict: str) -> dict:
-    """A finished comparison of v1 with the starting model and the main model."""
+    """A finished comparison of v1 with the starting model and the main model. ``better`` and
+    ``no_difference`` are saved as records from before L-10 were (read as version 2); ``trade_off`` is L-10's
+    real test, summed up by the product's own rule: the main model, on this computer too, passed every
+    document lookup and v1 is about 3 times faster."""
 
     import time
 
@@ -8933,36 +8936,53 @@ def _l2c2_comparison(verdict: str) -> dict:
     totals = {"document_lookups": 12, "structured_transforms": 10, "tool_workflows": 8, "own_work": 10}
     labels = {"document_lookups": "Document lookups", "structured_transforms": "Structured transforms",
               "tool_workflows": "Tool workflows", "own_work": "Your own work"}
+    arms = [
+        {"key": "base", "label": "the starting model", "role": "baseline", "ran": 40, "cached": 0,
+         "seconds_per_task": 6.2, "cloud_tokens_per_task": 0},
+        {"key": "v1", "label": "v1 (new)", "role": "new", "ran": 40, "cached": 0, "seconds_per_task": 4.8,
+         "cloud_tokens_per_task": 0},
+        {"key": "main", "label": main, "role": "main", "ran": 40, "cached": 40,
+         "seconds_per_task": 21.5, "cloud_tokens_per_task": 18_400},
+    ]
+    note = f"Testing used 590K tokens (and 1.1M on this computer); {main}\u2019s results were reused."
     if verdict == "no_difference":
         passed["document_lookups"]["v1"] = 7
-    rows = []
-    for kind, total in totals.items():
-        counted = {key: total for key in ("base", "v1", "main")}
-        if kind == "structured_transforms":
-            counted["v1"] = 9  # one task the personal model's runtime failed: left out of its count (O19)
-        better = verdict == "better" and kind == "document_lookups"
-        rows.append({"kind": kind, "label": labels[kind], "total": total, "passed": passed[kind],
-                     "counted": counted, "verdict": "better" if better else "same"})
-    overall = ({"verdict": "better", "recommend": "document_lookups",
-                "line": "Better at document lookups than the starting model: 10 of 12 passed, against 6."}
-               if verdict == "better" else
-               {"verdict": "no_difference", "recommend": None,
-                "line": "No clear difference from the starting model. Not used."})
+    if verdict == "trade_off":
+        passed = {"document_lookups": {"base": 12, "v1": 15, "main": 24},
+                  "structured_transforms": {"base": 8, "v1": 9, "main": 10},
+                  "tool_workflows": {"base": 12, "v1": 7, "main": 18},
+                  "own_work": {"base": 4, "v1": 5, "main": 8}}
+        totals = {"document_lookups": 24, "structured_transforms": 10, "tool_workflows": 24, "own_work": 10}
+        for arm, seconds in zip(arms, (7.0, 7.7, 26.0)):
+            arm.update({"seconds_per_task": seconds, "cloud_tokens_per_task": 0, "cached": 0, "local": True})
+        note = "Testing used 0 tokens (and 3.4M on this computer)."
+        tables = {key: {kind: [passed[kind][key], total] for kind, total in totals.items()}
+                  for key in ("base", "v1", "main")}
+        rows, overall = model_compare.summarize(arms, tables, new="v1", baseline="base",
+                                                baseline_label="the starting model")
+    else:
+        rows = []
+        for kind, total in totals.items():
+            counted = {key: total for key in ("base", "v1", "main")}
+            if kind == "structured_transforms":
+                counted["v1"] = 9  # one task the personal model's runtime failed: left out of its count (O19)
+            better = verdict == "better" and kind == "document_lookups"
+            rows.append({"kind": kind, "label": labels[kind], "total": total, "passed": passed[kind],
+                         "counted": counted, "verdict": "better" if better else "same"})
+        overall = ({"verdict": "better", "recommend": "document_lookups",
+                    "line": "Better at document lookups than the starting model: 10 of 12 passed, against 6."}
+                   if verdict == "better" else
+                   {"verdict": "no_difference", "recommend": None,
+                    "line": "No clear difference from the starting model. Not used."})
     table = {key: {labels[kind]: [passed[kind][key], totals[kind]] for kind in totals if kind != "own_work"}
              for key in ("base", "v1", "main")}
     return {
-        "format": model_compare.FORMAT, "schema_version": 1, "version": 1, "release_id": "rel_l2c2",
+        "format": model_compare.FORMAT, "version": 1, "release_id": "rel_l2c2",
+        "schema_version": model_compare.SCHEMA_VERSION if verdict == "trade_off" else 1,
         "compared_at": time.time() - 600, "seconds": 2950.0,
-        "arms": [
-            {"key": "base", "label": "the starting model", "role": "baseline", "ran": 40, "cached": 0,
-             "seconds_per_task": 6.2, "cloud_tokens_per_task": 0},
-            {"key": "v1", "label": "v1 (new)", "role": "new", "ran": 40, "cached": 0, "seconds_per_task": 4.8,
-             "cloud_tokens_per_task": 0},
-            {"key": "main", "label": main, "role": "main", "ran": 40, "cached": 40,
-             "seconds_per_task": 21.5, "cloud_tokens_per_task": 18_400},
-        ],
+        "arms": arms,
         "rows": rows, "overall": overall,
-        "note": f"Testing used 590K tokens (and 1.1M on this computer); {main}\u2019s results were reused.",
+        "note": note,
         "stopped": "", "left_out": [model_compare.CODING_NOTE], "baseline_unavailable": None,
         "main_unavailable": None,
         "details": {"visible": table, "hidden": {key: {"Your own work": [passed["own_work"][key], 10]}
@@ -9042,7 +9062,7 @@ def l2c2_learning(action: str, name: str = "", x_fixture_token: str = Header(def
         if not isinstance(comparisons, _FixtureComparisons) or comparisons.version is None:
             raise HTTPException(409, "Compare now first")
         comparisons._progress(comparisons.version, done=int(name or 0))  # noqa: SLF001
-    elif action == "compared":  # name: better | no_difference
+    elif action == "compared":  # name: better | no_difference | trade_off
         comparisons = runner.get().comparisons
         if isinstance(comparisons, _FixtureComparisons):
             comparisons.version = None

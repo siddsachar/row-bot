@@ -272,6 +272,40 @@ test('a result with no clear difference is said plainly, and nothing is used', a
   await shoot(page, info, 'no-clear-difference');
 });
 
+test('an offer the main model did better at shows the trade-off beside its button (L-10)', async ({
+  page,
+}, info) => {
+  test.setTimeout(180_000);
+  await readyV1(page);
+  // L-10's real test: v1 beat its starting model at document lookups, the main model (on this
+  // computer too) passed all 24 and took about 3 times as long a task.
+  await l2c2(page, 'compared', 'trade_off');
+  const tradeOff =
+    'Your main model passed 24 of 24 document lookups; v1 passed 15. v1 is about 3× faster.';
+  await openModel(page);
+  await expect(
+    versions(page).getByText(
+      'Better than the starting model at document lookups, worse at tool workflows. Your main model did better at document lookups.',
+    ),
+  ).toBeVisible();
+  await expect(versions(page).getByText(tradeOff)).toBeVisible();
+  const use = versions(page).getByRole('button', {
+    name: 'Use v1 for document lookups',
+  });
+  await expect(use).toHaveAccessibleDescription(tradeOff);
+  // The line and its button in view (the app scrolls inside its own pane on a phone).
+  await use.scrollIntoViewIfNeeded();
+  await shoot(page, info, 'versions-trade-off');
+
+  await openOverview(page);
+  await needs(page).getByRole('button', { name: 'Review' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Personal model v1' });
+  await expect(
+    sheet.getByRole('button', { name: 'Use v1 for document lookups' }),
+  ).toHaveAccessibleDescription(tradeOff);
+  await shoot(page, info, 'review-trade-off');
+});
+
 test('Export… lists the files it saves, and Advanced keeps the recommended values with Reset', async ({
   page,
 }, info) => {

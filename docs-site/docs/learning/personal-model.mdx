@@ -106,9 +106,24 @@ It compares three models at the same budget, on tasks none of them had seen and 
 - the version in use, or for a first version, the starting model it was trained from;
 - your main model.
 
-The **Versions** table shows, for each kind of work, the tasks each model passed out of the number in brackets, and a verdict for the new version: **Better**, **No clear difference**, **Worse** or **Too few tasks to tell**. It also shows **Time per task** and **Cloud tokens per task**. Coding tasks need Docker or Podman; without them they're left out, and the table says so.
+The **Versions** table shows, for each kind of work, the tasks each model passed out of the number in brackets, and a verdict for the new version against its starting model (or the version in use): **Better**, **No clear difference**, **Worse** or **Too few tasks to tell**. It also shows **Time per task** and **Cloud tokens per task**. Coding tasks need Docker or Podman; without them they're left out, and the table says so.
 
-When the comparison is done, Overview's Needs you shows "Personal model v1 is ready to compare" with **Review**. The review explains what was compared and sums it up ("Better at document lookups than its starting model: 21 of 24 passed, against 15."). Where a kind of work improved, it offers **Use v1 for document lookups** for the one that gained most, and **Not now**. Its **⋯** menu has **Use for another kind of work…**, **Export…** and **Experiment details**: the data it was trained on, the method and its settings, the versions, every test run, the budget and the files.
+When the comparison is done, Overview's Needs you shows "Personal model v1 is ready to compare" with **Review**. The review explains what was compared and sums it up, saying what the new version did better than: "Better at document lookups than the starting model: 21 of 24 passed, against 15. No clear difference from your main model at document lookups." Where a kind of work improved on the starting model, it offers **Use v1 for document lookups**, and **Not now**. It offers the kind of work that gained most, choosing one your main model didn't clearly do better at when there is one. Its **⋯** menu has **Use for another kind of work…**, **Export…** and **Experiment details**: the data it was trained on, the method and its settings, the versions, every test run, the budget and the files.
+
+### When Your Main Model Did Better
+
+Training can make a version better than its starting model and still leave it behind your main model. Row-Bot judges each kind of work against your main model by the same rule, and when your main model did clearly better at the kind of work it offers, the offer says so, in one line above **Use v1 for document lookups**:
+
+> Your main model passed 24 of 24 document lookups; v1 passed 15. v1 is about 3× faster.
+
+The line gives both scores and what the version gives in return, only from what the comparison measured or knows:
+
+- **faster**: your main model took at least 1.5 times as long per task in the comparison;
+- **runs on this computer**: your main model is a cloud model.
+
+If the version gives nothing in return (your main model also runs on this computer and the version isn't clearly faster), it isn't offered: "Your main model did better at document lookups, and v1 isn't clearly faster. Not used." You can still choose it with **Use for another kind of work…**. "Keep v1 for document lookups?" in Needs you shows the same line.
+
+A comparison made by an earlier version of Row-Bot is judged again by these rules from the numbers it saved, without running again.
 
 ## Use It, Keep It Or Undo
 

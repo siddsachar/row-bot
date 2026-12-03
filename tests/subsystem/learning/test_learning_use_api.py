@@ -131,6 +131,45 @@ def test_the_snapshot_shows_the_versions_their_comparison_and_needs_you(on):
     assert "row-bot-personal-v1" not in str(shown["personal_model"]["comparison"])  # no file names (O54)
 
 
+def test_the_snapshot_says_when_the_offer_is_a_trade_off_against_the_main_model(on):
+    """L-10: v1 beat its starting model at document lookups (15 of 24, against 12), the main model on this
+    computer passed 24 and took 26 s a task against v1's 7.7 s. The offer carries both scores and the speed."""
+
+    client, headers, data = on
+    _ready_version(data)
+    _compared(data)
+    path = model_compare.comparison_path(1, data)
+    record = model_compare._read_json(path)  # noqa: SLF001
+    assert record is not None
+    record["arms"][1]["seconds_per_task"], record["arms"][2]["seconds_per_task"] = 7.7, 26.0
+    record["arms"][2].update({"label": "qwen3.8:27b", "model_ref": "model:ollama:qwen3.8:27b"})
+    record["arms"][1]["model_ref"] = PERSONAL
+    record["rows"][0]["passed"] = {"base": 12, "v1": 15, "main": 24}
+    model_compare._write_json(path, record)  # noqa: SLF001
+
+    comparison = _snapshot(client, headers)["personal_model"]["comparison"]
+
+    assert comparison["recommend"] == "document_lookups"
+    assert (comparison["rows"][0]["verdict"], comparison["rows"][0]["main_verdict"]) == ("better", "worse")
+    assert comparison["trade_off"] == {
+        "kind": "document_lookups", "total": 24, "new_passed": 15, "new_counted": 24, "main_passed": 24,
+        "main_counted": 24, "new_seconds_per_task": 7.7, "main_seconds_per_task": 26.0, "main_local": True,
+        "gains": ["faster"]}
+    assert comparison["line"] == ("Better at document lookups than the starting model: 15 of 24 passed, against 12. "
+                                  "Your main model did better at document lookups.")
+
+
+def test_an_offer_the_main_model_doesnt_beat_has_no_trade_off(on):
+    client, headers, data = on
+    _ready_version(data)
+    _compared(data)  # v1 21 of 24, the main model 22: no clear difference
+
+    comparison = _snapshot(client, headers)["personal_model"]["comparison"]
+
+    assert comparison["recommend"] == "document_lookups" and comparison["trade_off"] is None
+    assert comparison["rows"][0]["main_verdict"] == "same"
+
+
 def test_use_starts_a_trial_and_keep_and_undo_answer_at_once(on):
     client, headers, data = on
     _ready_version(data)
