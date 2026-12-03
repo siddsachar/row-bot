@@ -37,6 +37,9 @@ _FORK_CHARS = 24_000
 _SCHEMA_LOCK = threading.Lock()
 _SCHEMA_READY: str | None = None
 _LOCK = threading.Lock()
+# Held from a delivery's busy check until its link records the turn, and by a turn's end before it reads the
+# link: a turn that ends at once would otherwise find no running link, lose its reply and run the message again.
+_DELIVERY = threading.RLock()
 # Turns a linked message started: generation id -> the chain's messages so far.
 _TURN_HOPS: dict[str, int] = {}
 # Conversations a turn started: generation id -> how many.
@@ -395,9 +398,13 @@ def _hops_of(generation_id: str) -> int:
 
 def _deliver(conversation_id: str, *, shown: dict[str, str] | None = None) -> bool:
     """Start the oldest waiting message's turn in a conversation, unless it's busy. True when one started."""
+    with _DELIVERY:
+        return _deliver_next(_service(), conversation_id, shown)
+
+
+def _deliver_next(service: Any, conversation_id: str, shown: dict[str, str] | None) -> bool:
     from row_bot.application import conversation_followups as followups
 
-    service = _service()
     if service.registry.active(conversation_id) or service._approval_waiting(conversation_id):
         return False
     with closing(_conn()) as conn, conn:
@@ -442,7 +449,7 @@ def after_turn(conversation_id: str, *, generation_id: str, status: str, reply: 
         _TURN_HOPS.pop(generation_id, None)
         _STARTS.pop(generation_id, None)
     if generation_id:
-        with closing(_conn()) as conn, conn:
+        with _DELIVERY, closing(_conn()) as conn, conn:
             row = conn.execute(f"{_SELECT} WHERE target_id = ? AND generation_id = ? AND status = 'running'",
                                (conversation_id, generation_id)).fetchone()
         if row is not None:
