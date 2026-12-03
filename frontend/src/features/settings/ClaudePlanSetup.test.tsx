@@ -555,6 +555,20 @@ it('could not check: Check again, or update Claude Code; never a terminal', asyn
   expect(onCheck).toHaveBeenCalledOnce();
 });
 
+it('in a sandbox made without the Claude plan: says so, with nothing to install or sign in', async () => {
+  await show(plan({ state: 'not_offered' }));
+  expect(
+    screen.getByText(
+      'Your Claude plan isn’t offered in this sandbox: it was left off when the sandbox was made.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(claudePlanSummary(plan({ state: 'not_offered' }))).toMatchObject({
+    label: 'Not in this sandbox',
+    detail: 'Left off when this sandbox was made',
+  });
+});
+
 it('an install already running when the dialog opens shows its progress', async () => {
   controller.claudeCodeInstall
     .mockResolvedValueOnce(progress({ received: 10, total: 100 }))

@@ -8145,9 +8145,11 @@ def create_router(
         body = await _body(request, dto.ClaudeCodeInstallRequest, 1024)
         from row_bot.providers.claude_install import claude_code_installer
         from row_bot.providers.claude_sign_in import claude_sign_ins
-        from row_bot.providers.claude_subscription import find_claude_code
+        from row_bot.providers.claude_subscription import claude_plan_offered, find_claude_code
 
         await call(dispatch_validation(request, current))
+        if not claude_plan_offered():  # a sandbox made without the Claude plan (SB4)
+            raise ProtocolError("claude_sign_in_unavailable", 409)
         if not body.update and await call(find_claude_code):
             raise ProtocolError("claude_code_present", 409)
         # A sign-in left open (a closed tab, another device) never holds an install or update back.
