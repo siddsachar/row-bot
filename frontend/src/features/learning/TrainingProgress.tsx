@@ -439,6 +439,15 @@ export function trainingView(
     }
     case 'none': {
       const reason = training.runner.reason;
+      // L-4: the count is made in the background, never while the view waits for it.
+      if (reason === 'counting')
+        return {
+          title: 'Counting your examples…',
+          detail:
+            'On a large profile this takes a minute or two. The count shows here when it’s done.',
+          actions: [],
+          announce: '',
+        };
       if (reason === 'no_data' && examples)
         return {
           title: `Needs more examples · ${examplesWords(examples.examples, examples.needed)}`,

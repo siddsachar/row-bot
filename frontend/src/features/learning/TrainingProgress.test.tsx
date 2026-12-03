@@ -367,6 +367,19 @@ it('says the next version waits for you when the newest couldn’t start, with a
   expect(io.run).toHaveBeenCalledWith('train_now', { job_id: 'job_1' });
 });
 
+it('says the examples are being counted while the count is made in the background (L-4)', () => {
+  withModel(
+    trainingRun({ runner: { state: 'nothing_to_do', reason: 'counting' } }),
+    { examples: null },
+  );
+  expect(
+    screen.getByText('Counting your examples…', SHOWN),
+  ).toBeInTheDocument();
+  // Never a guess at the count, or that there is nothing to train.
+  expect(screen.queryByText(/Needs more examples|Nothing to train/)).toBeNull();
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
 it('says a version has learned from everything so far', () => {
   withModel(
     trainingRun({ runner: { state: 'trained', reason: 'up_to_date' } }),

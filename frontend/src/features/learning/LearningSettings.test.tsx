@@ -71,7 +71,11 @@ const learningSettings = {
   has_data: false,
 } satisfies SettingsSnapshot['learning'];
 
-function show(io: LearningIO, onOpenLearning = vi.fn()) {
+function show(
+  io: LearningIO,
+  onOpenLearning = vi.fn(),
+  learningMutation = mutation('learning'),
+) {
   const view = render(
     <MemoryRouter>
       <OverlayProvider>
@@ -83,7 +87,7 @@ function show(io: LearningIO, onOpenLearning = vi.fn()) {
             ...learningSettings,
             enabled: io.snapshot?.state !== 'off',
           }}
-          learningMutation={mutation('learning')}
+          learningMutation={learningMutation}
           onSettingsChanged={vi.fn()}
           onOpenLearning={onOpenLearning}
         />
@@ -92,6 +96,67 @@ function show(io: LearningIO, onOpenLearning = vi.fn()) {
   );
   return { ...view, onOpenLearning };
 }
+
+it('a change refused as stale is made on Retry with the settings as saved now (L-6)', async () => {
+  // On a new profile the first change failed with "Settings changed after you opened them", and Retry sent the
+  // same old revision again: it failed every time until the page was reloaded.
+  const learningMutation = mutation('learning');
+  const now = {
+    revision: 'c'.repeat(64),
+    learning: { ...learningSettings, enabled: true, has_data: true },
+  } as unknown as SettingsSnapshot;
+  const saved = {
+    ...now,
+    learning: {
+      ...now.learning,
+      sources: { ...learningSettings.sources, past_chats: false },
+    },
+  } as unknown as SettingsSnapshot;
+  learningMutation.refreshSnapshot = vi.fn(async () => now);
+  vi.mocked(learningMutation.review)
+    .mockRejectedValueOnce({ code: 'settings_changed', status: 409 })
+    .mockImplementation(
+      async (request) =>
+        ({
+          ...request,
+          schema_version: 1,
+          operation: 'settings.update',
+        }) as never,
+    );
+  vi.mocked(learningMutation.execute).mockResolvedValue({
+    command_id: 'command',
+    status: 'completed',
+    snapshot: saved,
+  } as never);
+  show(fakeIO(learningSnapshot({ state: 'on' })), vi.fn(), learningMutation);
+
+  await userEvent.click(
+    screen.getByRole('switch', {
+      name: 'Also learn from the last 30 days of chats',
+    }),
+  );
+  expect(
+    await screen.findByText(
+      'Settings changed after you opened them. Load them again, then make your change.',
+    ),
+  ).toBeVisible();
+  expect(learningMutation.execute).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+  expect(learningMutation.refreshSnapshot).toHaveBeenCalledTimes(1);
+  expect(learningMutation.onSnapshot).toHaveBeenCalledWith(now);
+  const [request] = vi.mocked(learningMutation.execute).mock.calls[0];
+  expect(request).toMatchObject({
+    settings_revision: 'c'.repeat(64),
+    field: 'sources.past_chats',
+    value: false,
+  });
+  expect(learningMutation.onSnapshot).toHaveBeenLastCalledWith(saved);
+  expect(
+    screen.queryByText(/Settings changed after you opened them/),
+  ).toBeNull();
+});
 
 it('off: one card with Turn on Learning, How it works and Create skills while chatting', () => {
   show(fakeIO(learningSnapshot()));

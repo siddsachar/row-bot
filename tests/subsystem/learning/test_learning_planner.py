@@ -208,6 +208,48 @@ def test_a_plan_that_got_past_the_count_keeps_its_spacing(work, setup, monkeypat
     assert not planner.due() and planner.plan().reason == "later" and calls == [1]
 
 
+def test_the_screens_count_is_made_on_its_own_thread_and_never_waited_for(work, setup, monkeypatch):
+    # L-4: the screens' read compiled every example when the cached count was old (over a minute on a large
+    # profile). It reads the count as last made; a missing or old one is made on a thread of its own, one at a
+    # time, and one that failed isn't tried again on every read.
+    import threading
+    import time
+
+    from row_bot.learning.training import dataset as dataset_module
+
+    planner, *_ = setup
+    clock: FakeClock = planner.clock
+    _turns(work, 4)
+    real = dataset_module.compile_dataset
+    release = threading.Event()
+    calls: list[str] = []
+
+    def slow(*args, **kwargs):
+        calls.append(threading.current_thread().name)
+        release.wait(10)
+        if len(calls) == 2:
+            raise RuntimeError("the store went away")
+        return real(*args, **kwargs)
+
+    def counted() -> None:
+        deadline = time.monotonic() + 10
+        while planner.counting() and time.monotonic() < deadline:
+            time.sleep(0.02)
+
+    monkeypatch.setattr(dataset_module, "compile_dataset", slow)
+    assert planner.summary(compute=False) is None and planner.counting()
+    assert planner.summary(compute=False) is None  # neither waits for the count nor starts another
+    release.set()
+    counted()
+    assert planner.summary(compute=False).examples == 4 and calls == ["learning-examples-count"]
+
+    clock.advance(planner_module.SUMMARY_SECONDS)
+    old = planner.summary(compute=False)  # old: shown as it was while it's counted again
+    counted()
+    assert old.examples == 4 and len(calls) == 2  # that count failed: the old one stays
+    assert planner.summary(compute=False) is old and not planner.counting() and len(calls) == 2
+
+
 def test_a_job_planned_without_rows_gets_them_when_it_starts(work, setup, tmp_path, monkeypatch):
     from row_bot.learning import evaluation
     from row_bot.learning.training.supervisor import TrainingError
