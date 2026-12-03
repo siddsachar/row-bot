@@ -6207,11 +6207,12 @@ def create_router(
 
     def _sandbox_page() -> dict[str, Any]:
         from row_bot import sandboxes
-        from row_bot.sandbox_packs import PACKS
+        from row_bot.sandbox_packs import ABOUT, PACKS
 
         inside = sandboxes.is_sandbox()
         return {"items": [] if inside else [sandboxes.view(item) for item in sandboxes.list_sandboxes()],
-                "packs": [{"pack": pack, "name": name} for pack, name in PACKS.items()], "available": not inside}
+                "packs": [{"pack": pack, "name": name, "about": ABOUT.get(pack, "")} for pack, name in PACKS.items()], "available": not inside,
+                "sign_ins": [] if inside else sandboxes.offered_sign_ins()}
 
     def _wait_page() -> dict:
         from row_bot import waits
@@ -6585,8 +6586,15 @@ def create_router(
         await session(request, lane="mutation")
         from row_bot import sandboxes
 
-        body = await _body(request, dto.RowBotSandboxCreate, 4 * 1024)
-        created = await _sandbox_call(sandboxes.create, body.name, body.pack)
+        body = await _body(request, dto.RowBotSandboxCreate, 8 * 1024)
+
+        def made() -> Any:
+            from row_bot.models import get_current_model
+
+            # Its chats answer with this Row-Bot's model when its sign-in was lent.
+            return sandboxes.create(body.name, body.pack, model=get_current_model(), sign_ins=body.sign_ins)
+
+        created = await _sandbox_call(made)
         return await respond(request, dto.RowBotSandboxView, sandboxes.view(created))
 
     @router.post("/row-bot-sandboxes/{sandbox_id}/link")

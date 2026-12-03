@@ -21,6 +21,7 @@ function box(patch: Partial<RowBotSandboxView> = {}): RowBotSandboxView {
     status: 'running',
     url: 'http://127.0.0.1:51234/app-v2/',
     problem: '',
+    sign_ins: [],
     ...patch,
   };
 }
@@ -50,6 +51,7 @@ it('lists sandboxes with their state, opens a running one signed in, and confirm
   const { controller, platform } = setup({
     items: [box()],
     packs: PACKS,
+    sign_ins: [],
     available: true,
   });
   const list = await screen.findByRole('list', { name: 'Sandboxes' });
@@ -74,8 +76,16 @@ it('lists sandboxes with their state, opens a running one signed in, and confirm
 });
 
 it('makes a new sandbox from a pack', async () => {
-  const { controller } = setup({ items: [], packs: PACKS, available: true });
+  const { controller } = setup({
+    items: [],
+    packs: PACKS,
+    sign_ins: [],
+    available: true,
+  });
   const form = await screen.findByRole('group', { name: 'New sandbox' });
+  expect(
+    within(form).queryByRole('group', { name: 'Sign-ins it may use' }),
+  ).not.toBeInTheDocument();
   await userEvent.type(within(form).getByLabelText('Name'), 'Shop demo');
   await userEvent.selectOptions(
     within(form).getByLabelText('Starts with'),
@@ -87,6 +97,52 @@ it('makes a new sandbox from a pack', async () => {
   expect(controller.createRowBotSandbox).toHaveBeenCalledWith({
     name: 'Shop demo',
     pack: 'shop',
+    sign_ins: [],
+  });
+});
+
+it('lends a new sandbox only the sign-ins left switched on, and shows what each one uses', async () => {
+  const { controller } = setup({
+    items: [box({ sign_ins: ['OpenRouter'] })],
+    packs: PACKS,
+    sign_ins: [
+      { provider_id: 'openai', name: 'OpenAI API', lent: false },
+      { provider_id: 'openrouter', name: 'OpenRouter', lent: false },
+      { provider_id: 'codex', name: 'ChatGPT / Codex', lent: true },
+    ],
+    available: true,
+  });
+  const row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  expect(row).toHaveTextContent('Uses your sign-in: OpenRouter');
+  const form = screen.getByRole('group', { name: 'New sandbox' });
+  const lend = within(form).getByRole('group', {
+    name: 'Sign-ins it may use',
+  });
+  // Keys are copied; ChatGPT is lent while it runs, never copied (SB4).
+  expect(lend).toHaveTextContent(
+    'Copied keys are removed when the sandbox is deleted. Others sign in inside it.',
+  );
+  expect(
+    within(lend).getByText('ChatGPT / Codex').closest('label'),
+  ).toHaveTextContent('Lent while it runs, never copied');
+  expect(
+    within(lend).getByText('OpenAI API').closest('label'),
+  ).toHaveTextContent('Key copied in');
+  expect(
+    within(lend).getByRole('switch', { name: 'Lend OpenAI API' }),
+  ).toBeChecked();
+  await userEvent.click(
+    within(lend).getByRole('switch', { name: 'Lend OpenAI API' }),
+  );
+  await userEvent.click(
+    within(form).getByRole('button', { name: 'New sandbox' }),
+  );
+  expect(controller.createRowBotSandbox).toHaveBeenCalledWith({
+    name: '',
+    pack: 'shop',
+    sign_ins: ['openrouter', 'codex'],
   });
 });
 
@@ -100,6 +156,7 @@ it('names an unnamed sandbox after its pack, once, and suggests that name', asyn
       }),
     ],
     packs: PACKS,
+    sign_ins: [],
     available: true,
   });
   const row = (await screen.findAllByRole('listitem'))[0];
@@ -122,7 +179,12 @@ it('names an unnamed sandbox after its pack, once, and suggests that name', asyn
 });
 
 it('shows nothing inside a sandbox, which starts none of its own', async () => {
-  const { controller } = setup({ items: [], packs: PACKS, available: false });
+  const { controller } = setup({
+    items: [],
+    packs: PACKS,
+    sign_ins: [],
+    available: false,
+  });
   await vi.waitFor(() => expect(controller.rowBotSandboxes).toHaveBeenCalled());
   expect(
     screen.queryByRole('heading', { name: 'Sandboxes' }),

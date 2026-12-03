@@ -29,6 +29,7 @@ const mock = vi.hoisted(() => ({
     openRouterSignIn: vi.fn(),
     cancelOpenRouterSignIn: vi.fn(),
   },
+  platform: { openExternal: vi.fn(async () => null) },
 }));
 
 /** The parts of /system/updates the first run reads. */
@@ -44,7 +45,10 @@ vi.mock('../../runtime', async () => {
   const { createContext } = await import('react');
   return {
     RuntimeContext: createContext(null),
-    useRuntime: () => ({ controller: mock.controller }),
+    useRuntime: () => ({
+      controller: mock.controller,
+      platform: mock.platform,
+    }),
   };
 });
 
@@ -565,6 +569,9 @@ it('Try it free signs in to OpenRouter only when asked, then offers its free mod
   expect(
     await within(panel).findByText(/Finish signing in on the OpenRouter page/),
   ).toBeVisible();
+  // The page opens from this window, in its own browser (V3).
+  expect(mock.platform.openExternal).toHaveBeenCalledWith(flow('waiting').url);
+  expect(within(panel).queryByRole('alert')).toBeNull();
   expect(
     within(panel).getByRole('link', { name: 'Open the page again' }),
   ).toHaveAttribute('href', flow('waiting').url);

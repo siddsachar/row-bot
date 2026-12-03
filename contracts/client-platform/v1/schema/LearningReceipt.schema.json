@@ -245,6 +245,11 @@
           "default": null,
           "title": "Tested At"
         },
+        "too_small": {
+          "default": false,
+          "title": "Too Small",
+          "type": "boolean"
+        },
         "verdict": {
           "enum": [
             "better",
@@ -444,6 +449,12 @@
         "failures": {
           "minimum": 0,
           "title": "Failures",
+          "type": "integer"
+        },
+        "held_back": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Held Back",
           "type": "integer"
         },
         "imported": {

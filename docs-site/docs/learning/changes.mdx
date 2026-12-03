@@ -46,7 +46,7 @@ Each row shows the change's title, its kind, its kind of work and when it was dr
 
 **Review** opens the change in a side sheet (full screen on a phone):
 
-- **Why**: what Learning saw, in counts only, never anyone's words: "In 4 chats about document lookups, you corrected Row-Bot twice and a step failed once." It adds how many came from past chats Learning read. A lesson Row-Bot saved for itself during a chat says so.
+- **Why**: what Learning saw, in counts only, never anyone's words: "In 4 chats about document lookups, you corrected Row-Bot 4 times (2 kept back to test the change) and a step failed once." Every correction counts, whether you made it in your next message or with **Teach**. Some are kept back: Learning drafts the change without them and tests it on them. It adds how many came from past chats Learning read. A lesson Row-Bot saved for itself during a chat says so.
 - **What changes**: the lesson's or way of working's words, or a skill's before-and-after. **Edit** changes the words.
 - **Test result**: a table of tasks passed **Without** and **With** the change, out of the number in brackets. For example, "Document lookups it hadn't seen (24)": 15 without, 21 with; "Other tasks (80)": 80 and 80. A line under it says how many tokens testing used ("Testing used 85K tokens"), and "Small test, so expect some variation." when it was small.
 
@@ -73,7 +73,7 @@ Read-only, for those who want the numbers:
 
 ## How A Change Is Tested
 
-Row-Bot runs the same tasks with and without the change, at the same budget, on work it hasn't seen: your own work of that kind held back from drafting, corrections you made, and Row-Bot's own test tasks. It runs a few other kinds of work too, to check the change doesn't make them worse.
+Row-Bot runs the same tasks with and without the change, at the same budget, on work it hasn't seen: first your own work from the chats the change came from, held back from drafting, then more of that kind of work, corrections you made, and Row-Bot's own test tasks. It runs a few other kinds of work too, to check the change doesn't make them worse. A task with a long written answer, like an email or a report, can't be checked yet, so it isn't run; the line under the table says how many.
 
 A change counts as **better** only when it does better on its own kind of work and isn't clearly worse on the rest. The test result says which:
 
@@ -81,6 +81,7 @@ A change counts as **better** only when it does better on its own kind of work a
 - "No clear difference. Not used."
 - "Worse on its own kind of work. Not used."
 - "Better on its own kind of work but worse on other tasks. Not used."
+- "Too small a test to tell: only 5 tasks like it that it hadn't seen. Not used." when its tasks came from 5 chats or fewer, too few to tell any difference from chance. Learning looks again when you correct more work like it.
 
 The table counts whole tasks, but each task runs 3 times and the verdict reads every try. When the counts are the same with and without the change, the line says the difference was in the tries, for example "Worse on its own kind of work: as many tasks passed, but they passed less often over repeated tries. Not used."
 

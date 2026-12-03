@@ -395,7 +395,7 @@ def _testing_now() -> dict[str, Any] | None:
 _CHANGE_OF = {"lesson": "lesson", "behaviour": "way_of_working", "create_skill": "skill", "patch_skill": "skill"}
 _CHANGE_VERDICTS = frozenset({"better", "no_difference", "worse", "worse_elsewhere"})
 _KINDS = ("document_lookups", "structured_transforms", "small_coding", "tool_workflows", "other")
-_WHY = ("chats", "corrections", "stops", "retries", "denials", "failures", "imported")
+_WHY = ("chats", "corrections", "held_back", "stops", "retries", "denials", "failures", "imported")
 
 
 def _test_view(meta: dict[str, Any]) -> dict[str, Any] | None:
@@ -411,7 +411,8 @@ def _test_view(meta: dict[str, Any]) -> dict[str, Any] | None:
         return None if value is None else round(float(value) * 100, 1)
 
     return {"verdict": test["verdict"], "rows": rows, "note": _text(test.get("note"), 300),
-            "small": bool(test.get("small")), "tested_at": _iso(test.get("tested_at")),
+            "small": bool(test.get("small")), "too_small": bool(test.get("too_small")),
+            "tested_at": _iso(test.get("tested_at")),
             "difference": points(own.get("difference")), "low": points(own.get("low")),
             "high": points(own.get("high"))}
 

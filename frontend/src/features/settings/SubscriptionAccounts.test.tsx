@@ -10,6 +10,8 @@ import type {
   SubscriptionAccountsSnapshot,
   SubscriptionFlowSnapshot,
 } from '../../api/types';
+import type { ClientPlatform } from '../../platform';
+import { RuntimeContext } from '../../runtime';
 import SubscriptionAccounts, {
   SubscriptionAccountsSession,
   type SubscriptionAccountsProps,
@@ -651,4 +653,45 @@ it('tells a browser on another device what to paste for Grok (H5)', async () => 
   expect(
     screen.getByRole('button', { name: 'Connect with code' }),
   ).toBeEnabled();
+});
+
+it('opens the sign-in page from the window that pressed Connect, and clears one Row-Bot no longer has (V3)', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const platform = {
+      openExternal: vi.fn(async () => ({ status: 'ok', value: null })),
+    } as unknown as ClientPlatform;
+    const p = props({
+      compact: true,
+      initialProvider: 'codex',
+      initialAction: 'connect',
+    });
+    render(
+      <RuntimeContext.Provider value={{ platform } as never}>
+        <SubscriptionAccounts {...p} />
+      </RuntimeContext.Provider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    await screen.findByText('Waiting for you to sign in');
+    expect(platform.openExternal).toHaveBeenCalledWith(
+      'https://example.invalid/login',
+    );
+    // Row-Bot restarted meanwhile: the sign-in is gone, so Connect is back.
+    vi.mocked(p.readFlow).mockRejectedValue({
+      code: 'subscription_flow_unavailable',
+      status: 409,
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5100);
+    });
+    expect(
+      await screen.findByText(
+        'That sign-in has ended. Connect to start a new one.',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

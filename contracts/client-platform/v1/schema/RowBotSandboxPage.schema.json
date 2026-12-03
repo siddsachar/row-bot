@@ -41,6 +41,14 @@
           "title": "Sandbox Id",
           "type": "string"
         },
+        "sign_ins": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Sign Ins",
+          "type": "array"
+        },
         "status": {
           "enum": [
             "stopped",
@@ -64,14 +72,50 @@
         "pack_name",
         "status",
         "url",
-        "problem"
+        "problem",
+        "sign_ins"
       ],
       "title": "RowBotSandboxView",
+      "type": "object"
+    },
+    "RowBotSignInView": {
+      "additionalProperties": false,
+      "description": "One of the person's sign-ins a new sandbox may use (SB4): an API key saved in this Row-Bot, copied, or a\nChatGPT or Grok sign-in, lent while the sandbox runs (``lent``).",
+      "properties": {
+        "lent": {
+          "default": false,
+          "title": "Lent",
+          "type": "boolean"
+        },
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "provider_id": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Provider Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider_id",
+        "name"
+      ],
+      "title": "RowBotSignInView",
       "type": "object"
     },
     "SandboxPackView": {
       "additionalProperties": false,
       "properties": {
+        "about": {
+          "default": "",
+          "maxLength": 200,
+          "title": "About",
+          "type": "string"
+        },
         "name": {
           "maxLength": 80,
           "title": "Name",
@@ -107,7 +151,7 @@
       "items": {
         "$ref": "#/$defs/RowBotSandboxView"
       },
-      "maxItems": 5,
+      "maxItems": 500,
       "title": "Items",
       "type": "array"
     },
@@ -118,11 +162,20 @@
       "maxItems": 8,
       "title": "Packs",
       "type": "array"
+    },
+    "sign_ins": {
+      "items": {
+        "$ref": "#/$defs/RowBotSignInView"
+      },
+      "maxItems": 64,
+      "title": "Sign Ins",
+      "type": "array"
     }
   },
   "required": [
     "items",
     "packs",
+    "sign_ins",
     "available"
   ],
   "title": "RowBotSandboxPage",
