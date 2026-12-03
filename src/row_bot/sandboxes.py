@@ -584,6 +584,11 @@ def wait_running(sandbox_id: str, seconds: float) -> Sandbox | None:
     return sandbox
 
 
+def files_folder(sandbox_id: str) -> Path:
+    """Its made-up files: its workspace, which the host's file tools read and copy from (SB6)."""
+    return _folder(sandbox_id) / "workspace"
+
+
 def model(sandbox_id: str) -> str:
     """The chat model the sandbox has chosen (it signs in to a provider of its own, decision 4), or ""."""
     try:

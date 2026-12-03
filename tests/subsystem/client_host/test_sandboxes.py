@@ -226,8 +226,10 @@ def test_a_sandboxs_windows_carry_its_mark(service, monkeypatch):  # noqa: F811
         assert handshake["sandbox"] is True
 
 
-def test_row_bot_makes_and_starts_a_sandbox_without_an_approval_and_opens_it_signed_in(fake_process, monkeypatch):
-    """Q2: made-up data on this computer needs no approval, at any level; with no sign-ins to lend, nothing asks."""
+def test_row_bot_makes_and_starts_a_sandbox_without_an_approval_and_opens_it_only_to_watch(fake_process, home,
+                                                                                         monkeypatch):
+    """Q2: made-up data on this computer needs no approval, at any level; with no sign-ins to lend, nothing asks.
+    Its line names its files (SB6); it opens in this chat's browser only when asked to (§5: the card has Open)."""
     from row_bot.tools import approval_gate, browser_tool
 
     asked: list[dict] = []
@@ -238,13 +240,17 @@ def test_row_bot_makes_and_starts_a_sandbox_without_an_approval_and_opens_it_sig
     monkeypatch.setattr(sandboxes, "sign_in_url", lambda _box: "http://127.0.0.1:1/app-v2/#sign-in=t")
     monkeypatch.setattr(browser_tool, "browser_navigate", lambda url: opened.append(url) or "Opened.")
     made = browser_tool.sandbox("create", name="Demo", pack="shop")
-    assert asked == []
-    # A sandbox made to be used opens in this chat's browser, signed in (U15).
-    assert "running at http://127.0.0.1:" in made and "Opened it in this chat's browser, signed in." in made
+    assert asked == [] and opened == []
     box = sandboxes.list_sandboxes()[0].sandbox_id
+    assert made.startswith(f'Sandbox {box}: "Demo"') and "running at http://127.0.0.1:" in made
+    files = home / "data" / "sandboxes" / box / "workspace"
+    assert made.splitlines()[-1] == f"Its files: {files}" and files.is_dir(), "in this data folder, not a fixed one"
+    assert made.count("no model yet") == 1 and "no model yet: its chats can't answer until" in made
     sandboxes.stop(box)
-    assert "running at" in browser_tool.sandbox("start", sandbox=box)
+    started = browser_tool.sandbox("start", sandbox=box, open=True)
+    assert "running at" in started and "Opened it in this chat's browser, signed in." in started
     assert asked == [], "nor does starting one"
+    assert opened == ["http://127.0.0.1:1/app-v2/#sign-in=t"], "opened to watch it, when asked to"
     opened.clear()
     assert browser_tool.sandbox("open", sandbox=box).startswith("Opened Demo in this chat's browser, signed in.")
     assert opened == ["http://127.0.0.1:1/app-v2/#sign-in=t"]
@@ -672,3 +678,17 @@ def test_a_stopped_or_deleted_sandboxs_lending_token_is_refused(fake_process, ch
     assert lender(again).status_code == 403, "nor a deleted one"
     with pytest.raises(lent_sign_ins.SignInUnavailable):
         inside(refresh_if_needed=True)
+
+
+def test_a_sandbox_step_shows_that_sandboxs_card_and_a_list_or_another_tool_shows_none():
+    """§5: a step that made, started, stopped or reset one sandbox shows its card (its row in Settings), re-read by
+    id; a list of them, or another tool quoting the line, shows none."""
+    from row_bot.application.conversation_traces import specialize_tool_result
+
+    line = 'Sandbox box-0a1b2c3d: "Demo", small shop, running at http://127.0.0.1:5/app-v2/, no model yet.'
+    found = specialize_tool_result({"name": "sandbox", "content": f"{line}\nIts files: ~/x/workspace"})
+    assert (found.kind, found.sandbox_id) == ("row_bot_sandbox", "box-0a1b2c3d")
+    other = line.replace("box-0a1b2c3d", "box-0a1b2c3e")
+    assert specialize_tool_result({"name": "sandbox", "content": f"{line}\nIts files: a\n{other}\nIts files: b"}) is None
+    assert specialize_tool_result({"name": "browser_extract", "content": line}) is None
+    assert specialize_tool_result({"name": "sandbox", "content": "There are no sandboxes yet."}) is None

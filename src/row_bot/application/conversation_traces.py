@@ -28,11 +28,12 @@ TraceSpecializationKind = Literal[
     "skill_load", "delegated_agent", "media", "resource_created", "resource_bound", "setup_needed", "connect_apps",
     "background_process", "recording", "video_edit", "delivery", "sandbox_job", "sandbox_unprepared",
     "question_answered", "page", "request_corrected", "linked_conversation", "video_project", "setting_change",
+    "row_bot_sandbox",
 ]
 CARD_SPECIALIZATIONS = frozenset({
     "resource_created", "resource_bound", "setup_needed", "connect_apps", "background_process", "recording",
     "video_edit", "delivery", "sandbox_job", "sandbox_unprepared", "question_answered", "page",
-    "linked_conversation", "video_project", "setting_change",
+    "linked_conversation", "video_project", "setting_change", "row_bot_sandbox",
 })
 # A recording of Row-Bot's browser or of the screen a step started or stopped (F2): the result's
 # first line after its approval line names it, and the card follows it by that id.
@@ -55,6 +56,8 @@ _REQUEST_TO_FIX = re.compile(r"Error invoking tool '[^'\n]{1,180}' with kwargs |
 # Prepare sandbox (F18): the job a developer_prepare_sandbox step started or followed, by its handle line;
 # and a sandbox test run that failed for want of its tools, which the chat offers to prepare.
 _SANDBOX_JOB_LINE = re.compile(r"Sandbox job (prep-[0-9a-f]{8}): ")
+# A sandbox (a second Row-Bot on made-up data) a sandbox step made, started, stopped or reset: its card.
+_ROW_BOT_SANDBOX_LINE = re.compile(r"Sandbox (box-[0-9a-f]{8}): ")
 _SANDBOX_RUN_TOOLS = frozenset({"developer_run_detected_test", "developer_run_command"})
 _UNPREPARED_LINE = re.compile(r"^Sandbox not ready for tests: (pytest)?", re.MULTILINE)
 # A background process a step started (F1) or a command that carried on in the background (F6):
@@ -188,6 +191,8 @@ class TraceSpecialization:
     project_id: str = ""
     # setting_change (self system): {label, where, href, before, after}, from the result's own Undo line.
     setting_change: dict | None = None
+    # row_bot_sandbox: the sandbox its card re-reads by id and acts on, as its row in Settings does.
+    sandbox_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -787,9 +792,14 @@ def _video_project_specialization(name: str, content: Any) -> TraceSpecializatio
 
 
 def _sandbox_specialization(name: str, content: Any) -> TraceSpecialization | None:
-    """Prepare sandbox's job by its handle line, or the offer under a test run that lacked its tools."""
+    """Prepare sandbox's job by its handle line, or the offer under a test run that lacked its tools; or the
+    sandbox (a second Row-Bot) a sandbox step made or changed, by its line (one sandbox, not a list)."""
     if not isinstance(content, str):
         return None
+    if name == "sandbox":
+        match = _ROW_BOT_SANDBOX_LINE.match(content)
+        return TraceSpecialization(kind="row_bot_sandbox", sandbox_id=match.group(1)) \
+            if match and not _ROW_BOT_SANDBOX_LINE.search(content, match.end()) else None
     if name == "developer_prepare_sandbox":
         first, _newline, rest = content.partition("\n")
         if first.startswith("Approval: "):
@@ -991,6 +1001,7 @@ def _public_specialization(
             **({"page_id": specialization.page_id} if specialization.page_id else {}),
             **({"link_id": specialization.link_id} if specialization.link_id else {}),
             **({"project_id": specialization.project_id} if specialization.project_id else {}),
+            **({"sandbox_id": specialization.sandbox_id} if specialization.sandbox_id else {}),
             **({"setting_change": dict(specialization.setting_change)} if specialization.setting_change else {}),
             **({"outcome": specialization.outcome,
                 "answers": [dict(answer) for answer in specialization.answers]}

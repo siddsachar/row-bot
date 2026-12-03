@@ -1,37 +1,12 @@
 import { useEffect, useState } from 'react';
-import {
-  ExternalLink,
-  FlaskConical,
-  Play,
-  Plus,
-  RotateCcw,
-  Square,
-  Trash2,
-} from 'lucide-react';
+import { FlaskConical, Plus } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type { RowBotSandboxPage, RowBotSandboxView } from '../../api/types';
+import { useRuntime } from '../../runtime';
+import { Button, Field, Select, Skeleton, Toggle } from '../../ui/primitives';
+import { SandboxRow } from './SandboxRow';
 
 type SandboxPack = RowBotSandboxView['pack'];
-import { useRuntime } from '../../runtime';
-import {
-  Button,
-  Field,
-  IconButton,
-  Select,
-  Skeleton,
-  StatusDot,
-  Toggle,
-} from '../../ui/primitives';
-
-const STATUS: Record<
-  RowBotSandboxView['status'],
-  { label: string; tone: 'neutral' | 'info' | 'success' | 'danger' }
-> = {
-  stopped: { label: 'Stopped', tone: 'neutral' },
-  starting: { label: 'Starting', tone: 'info' },
-  running: { label: 'Running', tone: 'success' },
-  failed: { label: 'Didn’t start', tone: 'danger' },
-};
 
 /**
  * Sandboxes (5.3.1 B4) in Settings › Data: a second Row-Bot on its own data
@@ -61,13 +36,12 @@ function signInNote(signIns: { how?: keyof typeof SIGN_IN_HOW }[]) {
 }
 
 export function SandboxSettings() {
-  const { controller, platform } = useRuntime();
+  const { controller } = useRuntime();
   const [page, setPage] = useState<RowBotSandboxPage | null>(null);
   const [name, setName] = useState('');
   const [pack, setPack] = useState<SandboxPack>('shop');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [confirming, setConfirming] = useState('');
   // Sign-ins the person unticked for the next one: every one is ticked at first.
   const [withheld, setWithheld] = useState<ReadonlySet<string>>(new Set());
 
@@ -105,15 +79,12 @@ export function SandboxSettings() {
       setError(clientError(cause).message);
     } finally {
       setBusy('');
-      setConfirming('');
     }
   }
 
-  async function open(sandbox: RowBotSandboxView) {
-    await run(`open:${sandbox.sandbox_id}`, async () => {
-      const link = await controller.rowBotSandboxLink(sandbox.sandbox_id);
-      if (link) await platform.openExternal(link.url);
-    });
+  async function reread() {
+    const next = await controller.rowBotSandboxes();
+    if (next) setPage(next);
   }
 
   if (!page)
@@ -145,150 +116,13 @@ export function SandboxSettings() {
       </header>
       {page.items.length > 0 && (
         <ul className="sandbox-list" aria-label="Sandboxes">
-          {page.items.map((sandbox) => {
-            const status = STATUS[sandbox.status];
-            const working = busy.endsWith(sandbox.sandbox_id);
-            return (
-              <li key={sandbox.sandbox_id} className="sandbox-row">
-                <span className="sandbox-name">
-                  <strong>{sandbox.name}</strong>
-                  {sandbox.pack_name !== sandbox.name && (
-                    <small>{sandbox.pack_name}</small>
-                  )}
-                  {sandbox.sign_ins.length > 0 && (
-                    <small>
-                      Uses your sign-in{sandbox.sign_ins.length > 1 ? 's' : ''}:{' '}
-                      {sandbox.sign_ins.join(', ')}
-                    </small>
-                  )}
-                </span>
-                <StatusDot
-                  tone={status.tone}
-                  pulse={sandbox.status === 'starting'}
-                  label={status.label}
-                  showLabel
-                />
-                <span className="sandbox-actions">
-                  {sandbox.status === 'running' ? (
-                    <>
-                      <IconButton
-                        size="sm"
-                        label={`Open ${sandbox.name}`}
-                        disabled={working}
-                        onClick={() => void open(sandbox)}
-                      >
-                        <ExternalLink size={16} aria-hidden />
-                      </IconButton>
-                      <IconButton
-                        size="sm"
-                        label={`Stop ${sandbox.name}`}
-                        disabled={working}
-                        onClick={() =>
-                          void run(`stop:${sandbox.sandbox_id}`, () =>
-                            controller.actOnRowBotSandbox(
-                              sandbox.sandbox_id,
-                              'stop',
-                            ),
-                          )
-                        }
-                      >
-                        <Square size={16} aria-hidden />
-                      </IconButton>
-                    </>
-                  ) : (
-                    <IconButton
-                      size="sm"
-                      label={`Start ${sandbox.name}`}
-                      disabled={working || sandbox.status === 'starting'}
-                      onClick={() =>
-                        void run(`start:${sandbox.sandbox_id}`, () =>
-                          controller.actOnRowBotSandbox(
-                            sandbox.sandbox_id,
-                            'start',
-                          ),
-                        )
-                      }
-                    >
-                      <Play size={16} aria-hidden />
-                    </IconButton>
-                  )}
-                  {confirming === `reset:${sandbox.sandbox_id}` ||
-                  confirming === `delete:${sandbox.sandbox_id}` ? (
-                    <span
-                      className="sandbox-confirm"
-                      role="group"
-                      aria-label="Confirm"
-                    >
-                      <span>
-                        {confirming.startsWith('reset')
-                          ? 'Back to its pack? Its chats and changes go.'
-                          : 'Delete this sandbox and everything in it?'}
-                      </span>
-                      <Button
-                        variant={
-                          confirming.startsWith('reset')
-                            ? 'secondary'
-                            : 'danger'
-                        }
-                        disabled={working}
-                        onClick={() =>
-                          void run(confirming, () =>
-                            confirming.startsWith('reset')
-                              ? controller.actOnRowBotSandbox(
-                                  sandbox.sandbox_id,
-                                  'reset',
-                                )
-                              : controller.deleteRowBotSandbox(
-                                  sandbox.sandbox_id,
-                                ),
-                          )
-                        }
-                      >
-                        {confirming.startsWith('reset') ? 'Reset' : 'Delete'}
-                      </Button>
-                      <Button variant="ghost" onClick={() => setConfirming('')}>
-                        Cancel
-                      </Button>
-                    </span>
-                  ) : (
-                    <>
-                      <IconButton
-                        size="sm"
-                        label={`Reset ${sandbox.name}`}
-                        disabled={working}
-                        onClick={() =>
-                          setConfirming(`reset:${sandbox.sandbox_id}`)
-                        }
-                      >
-                        <RotateCcw size={16} aria-hidden />
-                      </IconButton>
-                      <IconButton
-                        size="sm"
-                        label={`Delete ${sandbox.name}`}
-                        disabled={working}
-                        onClick={() =>
-                          setConfirming(`delete:${sandbox.sandbox_id}`)
-                        }
-                      >
-                        <Trash2 size={16} aria-hidden />
-                      </IconButton>
-                    </>
-                  )}
-                </span>
-                {sandbox.problem && (
-                  <small className="sandbox-problem">{sandbox.problem}</small>
-                )}
-                {!sandbox.problem &&
-                  sandbox.needs_model &&
-                  sandbox.status === 'running' && (
-                    <small className="sandbox-hint">
-                      No model yet: open it and sign in to a provider there, so
-                      its chats can answer.
-                    </small>
-                  )}
-              </li>
-            );
-          })}
+          {page.items.map((sandbox) => (
+            <SandboxRow
+              key={sandbox.sandbox_id}
+              sandbox={sandbox}
+              onChanged={reread}
+            />
+          ))}
         </ul>
       )}
       <div className="sandbox-new" role="group" aria-label="New sandbox">

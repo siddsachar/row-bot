@@ -223,11 +223,17 @@ def outside_workspace_refusal(operation: str, paths: list[Path], *, tool: str = 
     Returns the refusal (None when it may run) and the approval line for the result. Row-Bot's data
     folder stays refused at every level.
     """
+    from row_bot.data_paths import sandbox_files
     from row_bot.tools.approval_gate import approval_check
 
     if any(is_private_data_path(path) for path in paths):
         return PRIVATE_DATA_PATH_REFUSAL, ""
     reading = operation in _READING_OPERATIONS
+    if reading:
+        # A sandbox's workspace and media are read without asking, as the workspace is (SB6).
+        paths = [path for path in paths if not sandbox_files(path)]
+        if not paths:
+            return None, ""
     names = [str(path) for path in paths]
     payload = {
         "tool": tool or f"workspace_{operation}",
@@ -367,10 +373,21 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
             common = Path(os.path.commonpath([str(folder) for folder in folders]))
         except ValueError:
             return "Error: these paths are on different drives; copy them with run_command instead."
-        # The decision is recorded on the result by the agent's tool wrapper.
-        refusal, _line = outside_workspace_refusal(operation, list(paths.values()), tool=card_tool)
-        if refusal:
-            return refusal
+        # The decision is recorded on the result by the agent's tool wrapper. A path in the workspace needs no
+        # asking, nor a copy's source in a sandbox's workspace or media (SB6): its outputs come out by a copy.
+        from row_bot.data_paths import sandbox_files
+
+        asking = [path for key, path in paths.items() if not _within(path, root_dir)
+                  and not (operation == "copy_file" and key == "source_path" and sandbox_files(path))]
+        if asking:
+            refusal, _line = outside_workspace_refusal(operation, asking, tool=card_tool)
+            if refusal:
+                return refusal
+        saving = paths.get(_SAVED_TO.get(operation, ""))
+        if saving is not None and _within(saving, root_dir):
+            # A copy from elsewhere into a new workspace folder ("Sandbox outputs/…") makes the folder, as it does
+            # from inside the workspace.
+            saving.parent.mkdir(parents=True, exist_ok=True)
         rooted = type(tool)(root_dir=str(common))
         given = dict(kwargs)
         for key, path in paths.items():

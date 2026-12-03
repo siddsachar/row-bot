@@ -10629,6 +10629,8 @@ class TraceSpecialization(WireModel):
         "video_project",
         # A setting Row-Bot changed: its card shows what changed and offers Undo.
         "setting_change",
+        # A sandbox a sandbox step made or changed: its card is its row in Settings › Data.
+        "row_bot_sandbox",
     ]
     skill_id: str = Field(default="", max_length=180)
     display_name: str = Field(default="", max_length=180)
@@ -10672,6 +10674,8 @@ class TraceSpecialization(WireModel):
     project_id: str = Field(default="", max_length=32, pattern=r"^(vid-[0-9a-f]{8})?$")
     # setting_change: what changed, in words, and its row; Undo sends the step's result message id.
     setting_change: SettingChange | None = None
+    # row_bot_sandbox: the card re-reads the sandbox by this id and acts on it as Settings does.
+    sandbox_id: str = Field(default="", max_length=32, pattern=r"^(box-[0-9a-f]{8})?$")
 
 
 class TranscriptTraceItem(WireModel):
