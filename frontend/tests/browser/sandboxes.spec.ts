@@ -167,33 +167,41 @@ test('what a sandbox waits on is asked here in its name, and the answer goes bac
     'Send the replies from the café sandbox. sandbox answer fixture',
   );
   await page.getByRole('button', { name: 'Send', exact: true }).click();
+  // The approval card the person knows, named for the sandbox: one click.
   const card = page.getByRole('complementary', {
-    name: 'Row-Bot has a question',
+    name: 'Approval required: Café demo sandbox asks: Send an email',
   });
-  await expect(card.getByRole('button', { name: 'Skip' })).toBeEnabled();
   await expect(card.getByText('Sandbox', { exact: true })).toBeVisible();
-  const group = card.getByRole('group', {
-    name: 'Café demo sandbox asks: Send an email: Reply to Ana Ortiz: “Your order ships on Friday.”',
-  });
-  await expect(
-    group.getByRole('radio', { name: /Approve/ }),
-  ).toHaveAccessibleDescription(
+  await expect(card).toContainText(
+    'Reply to Ana Ortiz: “Your order ships on Friday.”',
+  );
+  await expect(card).toContainText(
     "It goes ahead this once, in the sandbox, with whatever it's connected to.",
   );
-  await expect(group.getByRole('radio', { name: /Deny/ })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Deny' })).toBeEnabled();
   await views(page, info, 'sandbox-answer', card);
   await page.setViewportSize(PHONE);
   await views(page, info, 'sandbox-answer-phone', card);
   await page.setViewportSize(DESKTOP);
 
-  await group.getByRole('radio', { name: /Approve/ }).check();
-  await card.getByRole('button', { name: 'Answer' }).click();
+  await card.getByRole('button', { name: 'Approve' }).click();
   const transcript = page.getByRole('log', { name: 'Conversation' });
+  // Its reply is its own quoted card, under its name; Row-Bot's words stay its own.
+  const reply = transcript.getByRole('figure', {
+    name: 'Café demo sandbox replied',
+  });
+  await expect(reply.getByText('Sandbox', { exact: true })).toBeVisible();
+  await expect(reply.locator('blockquote p')).toHaveText([
+    'Sent the reply to Ana Ortiz.',
+    'It went to the made-up customer only.',
+  ]);
   await expect(
     transcript.getByText(
-      'Approved. Café demo sandbox replied: “Sent the reply to Ana Ortiz.” It went to its made-up customer, inside the sandbox only.',
+      'Done: the café sandbox sent its reply, to its made-up customer only.',
     ),
   ).toBeVisible();
   await expect(card).toHaveCount(0);
   await views(page, info, 'sandbox-answered', transcript);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'sandbox-answered-phone', transcript);
 });

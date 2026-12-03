@@ -5522,6 +5522,38 @@ button.settings-mcp-server-name:hover {
 .sandbox-card[data-state='removed'] .transcript-card-icon {
   color: var(--text-muted);
 }
+/* What a sandbox said back (§5): quoted under its name, apart from Row-Bot's own words. */
+.transcript-card.sandbox-reply {
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  margin: 0;
+}
+.sandbox-reply figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.sandbox-reply figcaption strong {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.sandbox-reply blockquote {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.sandbox-reply blockquote p {
+  margin: 0;
+}
+.approval-card-sandbox {
+  align-self: flex-start;
+  width: fit-content;
+}
 @media (max-width: 767px) {
   .sandbox-row {
     grid-template-columns: minmax(0, 1fr) auto;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   CircleDollarSign,
+  FlaskConical,
   Folder,
   HatGlasses,
   Infinity as AlwaysIcon,
@@ -838,11 +839,22 @@ export default function ApprovalCard({
       data-risk={risk}
     >
       <span className="approval-card-icon" aria-hidden>
-        {app ? <AppIcon icon={app.icon} size={24} /> : <ShieldAlert />}
+        {app ? (
+          <AppIcon icon={app.icon} size={24} />
+        ) : view?.sandbox ? (
+          <FlaskConical />
+        ) : (
+          <ShieldAlert />
+        )}
       </span>
       {view ? (
         <>
           <div className="approval-card-context">
+            {view.sandbox && (
+              <span className="question-card-chip approval-card-sandbox">
+                Sandbox
+              </span>
+            )}
             {app && <span className="approval-card-app">{app.name}</span>}
             <strong>{question}</strong>
             {conversationId && browserAction(view.action_label) && (
@@ -873,6 +885,9 @@ export default function ApprovalCard({
             )}
             {argument && (
               <code className="approval-card-argument">{argument}</code>
+            )}
+            {view.sandbox?.hint && (
+              <small className="approval-card-meta">{view.sandbox.hint}</small>
             )}
             <PriceNote price={view.price} />
             <ReviewerNote

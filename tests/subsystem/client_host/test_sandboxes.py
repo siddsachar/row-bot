@@ -803,32 +803,47 @@ def test_send_never_reaches_a_sandbox_without_a_model(fake_process, monkeypatch)
     assert talk.sent == []
 
 
-@pytest.mark.parametrize(("answer", "approved", "said"), [
-    ({"choices": [0], "other": ""}, True, "The person approved it."),
-    ({"choices": [1], "other": ""}, False, "The person denied it."),
-    ({"choices": [], "other": "Not to that customer"}, False, 'The person denied it. They said: "Not to that customer".'),
+@pytest.mark.parametrize("mode", ["approve", "auto", "full"])
+@pytest.mark.parametrize(("bound", "approved", "said"), [
+    (True, True, "Approval: the person approved it."),
+    (False, False, "Approval: the person denied it; the sandbox's Row-Bot hears so."),
+    (None, False, "Approval: the person denied it"),  # A plain True, as no person answer is: never an approval.
 ])
-def test_answer_asks_the_person_here_and_passes_on_only_their_choice(talking, monkeypatch, answer, approved, said):
-    from row_bot.tools import browser_tool
+def test_its_approval_is_the_persons_own_card_at_every_level_and_only_their_approval_goes_through(
+        talking, monkeypatch, mode, bound, approved, said):
+    from row_bot.tools import approval_gate, browser_tool
 
     box, talk = talking
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: mode)
     asked: list[dict] = []
-    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: asked.append(payload) or {
-        "row_bot_answer": "answered", "answers": [answer]})
+
+    def person(payload):
+        asked.append(payload)
+        return {"approved": True, "binding": payload["binding"]} if bound else (False if bound is False else True)
+
+    monkeypatch.setattr("langgraph.types.interrupt", person)
     result = browser_tool.sandbox("answer", sandbox=box, approval="appr-1")
-    [card] = asked[0]["questions"]
-    assert card["header"] == "Sandbox"
-    assert card["question"] == "Demo sandbox asks: Send an email: To customer@example.test"
-    assert [option["label"] for option in card["options"]] == ["Approve", "Deny"]
+    [card] = asked  # Asked even under Auto and Hands-off: only the person answers what a sandbox waits on.
+    assert card["question"] == "Demo sandbox asks: Send an email"
+    assert card["description"] == "To customer@example.test"
+    assert card["sandbox"] == {"name": "Demo",
+                               "hint": "It goes ahead this once, in the sandbox, with whatever it's connected to."}
+    assert card["person_only"] is True and card["binding"] == f"{box}:appr-1:{'n' * 32}"
     assert talk.resolved == [("appr-1", approved, None)]
     assert result.startswith(said) and '"Demo" sandbox replied: «Sent the reply.»' in result
 
 
 @pytest.mark.parametrize("value", [{"row_bot_answer": "timed_out"}, {"row_bot_answer": "no_person"}])
-def test_nobody_answering_leaves_it_waiting_and_row_bot_never_answers_by_itself(talking, monkeypatch, value):
+def test_nobody_answering_its_question_leaves_it_waiting_and_row_bot_never_answers_by_itself(
+        talking, monkeypatch, value):
     from row_bot.tools import browser_tool
 
     box, talk = talking
+    talk.view = {**talk.view, "questions": [{"header": "Tone", "question": "Which tone for the replies?",
+                                             "multi_select": False,
+                                             "options": [{"label": "Warm", "description": "", "recommended": True},
+                                                         {"label": "Brief", "description": "",
+                                                          "recommended": False}]}]}
     monkeypatch.setattr("langgraph.types.interrupt", lambda payload: value)
     assert browser_tool.sandbox("answer", sandbox=box, approval="appr-1") == (
         "Nobody answered, so it still waits: appr-1. Don't ask again unless the person brings it up.")

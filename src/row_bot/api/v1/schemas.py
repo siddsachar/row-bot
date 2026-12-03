@@ -9893,6 +9893,11 @@ class GenerationActivity(WireModel):
     bytes: int = Field(default=0, ge=0)
 
 
+class SandboxAsking(WireModel):
+    name: str = Field(min_length=1, max_length=80)
+    hint: str = Field(default="", max_length=160)
+
+
 class ApprovalRequired(WireModel):
     status: Literal["waiting_approval"]
     approval_id: OpaqueId | None = None
@@ -9920,6 +9925,8 @@ class ApprovalRequired(WireModel):
     setting_change: SettingChange | None = None
     # A paid picture or video: what it costs, roughly (D4).
     price: ApprovalPrice | None = None
+    # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
+    sandbox: SandboxAsking | None = None
 
 
 class GenerationError(WireModel):
@@ -10631,6 +10638,8 @@ class TraceSpecialization(WireModel):
         "setting_change",
         # A sandbox a sandbox step made or changed: its card is its row in Settings › Data.
         "row_bot_sandbox",
+        # What a sandbox said back to a send or answer: quoted on its own card, under the sandbox's name.
+        "sandbox_reply",
     ]
     skill_id: str = Field(default="", max_length=180)
     display_name: str = Field(default="", max_length=180)
@@ -10676,6 +10685,8 @@ class TraceSpecialization(WireModel):
     setting_change: SettingChange | None = None
     # row_bot_sandbox: the card re-reads the sandbox by this id and acts on it as Settings does.
     sandbox_id: str = Field(default="", max_length=32, pattern=r"^(box-[0-9a-f]{8})?$")
+    # sandbox_reply: the sandbox's words, quoted under its name (display_name).
+    reply: str = Field(default="", max_length=6000)
 
 
 class TranscriptTraceItem(WireModel):
@@ -11232,6 +11243,8 @@ class ApprovalView(WireModel):
     setting_change: SettingChange | None = None
     # A paid picture or video: what it costs, roughly (D4).
     price: ApprovalPrice | None = None
+    # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
+    sandbox: SandboxAsking | None = None
     policy_revision: Revision
     nonce: str = Field(min_length=32, max_length=256)
 

@@ -1,5 +1,6 @@
-"""A sandbox's approval, asked in the host's chat (SB5), is the person's decision about the sandbox's action,
-not about one of Row-Bot's own: denying it records no approval and no approval_denied signal in Learning."""
+"""A sandbox's approval, asked in the host's chat on the person's own card (SB5), is their decision about the
+sandbox's action, not one of Row-Bot's own: denying it records no approval and no approval_denied signal in
+Learning, and approving it is no approval of Row-Bot's own either."""
 
 from __future__ import annotations
 
@@ -36,7 +37,8 @@ class _Sandbox:
         return Exchange(chat, "I won't send it.")
 
 
-def test_denying_a_sandboxs_approval_is_no_denial_of_row_bots_own(learning_dir, monkeypatch):
+@pytest.mark.parametrize("approved", [False, True])
+def test_a_sandboxs_approval_is_the_persons_and_no_decision_of_row_bots_own(learning_dir, monkeypatch, approved):
     from row_bot import sandbox_chat, sandboxes
     from row_bot.tools import browser_tool
 
@@ -51,17 +53,15 @@ def test_denying_a_sandboxs_approval_is_no_denial_of_row_bots_own(learning_dir, 
         return browser_tool.sandbox(action, sandbox=sandbox, approval=approval)
 
     model = ScriptedModel(responses=[asks(call("sandbox", "s1", action="answer", sandbox="box-1", approval="appr-1")),
-                                     says("You denied it, so the sandbox didn't send the email.")], seen=[])
+                                     says("Done.")], seen=[])
     turns = AgentTurns(monkeypatch, model, [sandbox])
     events = turns.send("Answer what the Demo sandbox waits on")
     [interrupts] = [payload for kind, payload in events if kind == "interrupt"]
     [card] = interrupts
-    assert card["questions"][0]["header"] == "Sandbox"
-    deny = {"row_bot_answer": "answered", "answers": [{"choices": [1], "other": ""}]}
-    list(turns.agent.resume_stream_agent([], turns.config, True, interrupt_ids=[card["__interrupt_id"]],
-                                         resume_values={card["__interrupt_id"]: deny}))
+    assert card["sandbox"]["name"] == "Demo" and card["person_only"] is True
+    turns.answer(approved, events)  # The person's Approve or Deny on the card, bound to it by the chat
 
-    assert chats.resolved == [("appr-1", False)], "the person's Deny went to the sandbox"
+    assert chats.resolved == [("appr-1", approved)], "the person's answer went to the sandbox"
     assert capture.flush(10)
     store = LearningStore(learning_dir)
     assert store.find("episode"), "the turn itself was captured"

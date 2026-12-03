@@ -1201,7 +1201,8 @@
             "linked_conversation",
             "video_project",
             "setting_change",
-            "row_bot_sandbox"
+            "row_bot_sandbox",
+            "sandbox_reply"
           ],
           "title": "Kind",
           "type": "string"
@@ -1276,6 +1277,12 @@
           "maxLength": 64,
           "pattern": "^(rec-[0-9a-f]{8})?$",
           "title": "Recording Id",
+          "type": "string"
+        },
+        "reply": {
+          "default": "",
+          "maxLength": 6000,
+          "title": "Reply",
           "type": "string"
         },
         "resource_id": {

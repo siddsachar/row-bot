@@ -1161,26 +1161,28 @@ def _sandbox_send(item: Any, message: str, chat: str) -> str:
     return _exchange_text(item, exchange)
 
 
-def _sandbox_card(item: Any, view: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-    """The card that asks the person, in this chat, what the sandbox waits on: its own question with its own
-    options, or Approve and Deny. With True for a question."""
+def _sandbox_asks(item: Any, words: str, limit: int) -> str:
+    text = f"{item.name} sandbox asks: {words}"
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def _sandbox_question(item: Any, view: dict[str, Any]) -> dict[str, Any]:
+    """The sandbox's own question, with its own options, as a question card in this chat."""
     from row_bot import questions
 
-    def asks(words: str) -> str:
-        text = f"{item.name} sandbox asks: {words}"
-        return text if len(text) <= 300 else text[:299].rstrip() + "…"
+    return questions.card(questions.normalize([
+        {**question, "header": "Sandbox", "question": _sandbox_asks(item, str(question.get("question") or ""), 300)}
+        for question in view["questions"]]))
 
-    if view.get("questions"):
-        asked = [{**question, "header": "Sandbox", "question": asks(str(question.get("question") or ""))}
-                 for question in view["questions"]]
-        return questions.card(questions.normalize(asked)), True
-    label = str(view.get("question") or view.get("action_label") or "an action")
+
+def _sandbox_approval(item: Any, view: dict[str, Any]) -> dict[str, Any]:
+    """An approval the sandbox waits on, as the approval card the person knows, named for the sandbox."""
+    label = str(view.get("question") or view.get("action_label") or "An action")
     detail = str(view.get("summary") or view.get("safe_argument_summary") or "")
-    return questions.card(questions.normalize([{
-        "header": "Sandbox", "question": asks(f"{label}: {detail}" if detail and detail != label else label),
-        "options": [{"label": "Approve",
-                     "description": "It goes ahead this once, in the sandbox, with whatever it's connected to."},
-                    {"label": "Deny", "description": "It doesn't; the sandbox's Row-Bot hears so."}]}])), False
+    return {"tool": "sandbox", "label": label[:120], "question": _sandbox_asks(item, label, 240),
+            "description": detail if detail and detail != label else label, "args": {},
+            "sandbox": {"name": item.name,
+                        "hint": "It goes ahead this once, in the sandbox, with whatever it's connected to."}}
 
 
 def _sandbox_answer(item: Any, approval_id: str) -> str:
@@ -1198,28 +1200,33 @@ def _sandbox_answer(item: Any, approval_id: str) -> str:
         return (f'"{item.name}" sandbox waits on no {approval_id or "such approval"} now: send with its chat and no '
                 "message to see.")
     view = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.approval(approval_id))
-    card, is_question = _sandbox_card(item, view)
-    value = interrupt(card)
-    if questions.outcome(value) not in {"answered", "skipped"}:
-        return f"Nobody answered, so it still waits: {approval_id}. Don't ask again unless the person brings it up."
-    try:
-        entries = (questions.answer(card, value.get("answers"))["answers"]
-                   if questions.outcome(value) == "answered" else None)
-    except questions.QuestionError:
-        entries = None
-    said = ""
-    if is_question:
-        approve, answers = entries is not None, entries
-        done = "The person answered it" if approve else "The person skipped it"
+    answers = None
+    if view.get("questions"):
+        card = _sandbox_question(item, view)
+        value = interrupt(card)
+        if questions.outcome(value) not in {"answered", "skipped"}:
+            return (f"Nobody answered, so it still waits: {approval_id}. Don't ask again unless the person brings it "
+                    "up.")
+        try:
+            answers = (questions.answer(card, value.get("answers"))["answers"]
+                       if questions.outcome(value) == "answered" else None)
+        except questions.QuestionError:
+            answers = None
+        approve = answers is not None
+        done = "The person answered it." if approve else "The person skipped it."
     else:
-        choice = entries[0] if entries else {"choices": [1], "other": ""}
-        approve, answers = choice["choices"] == [0], None
-        said = f' They said: "{choice["other"]}".' if choice.get("other") else ""
-        done = "The person approved it" if approve else "The person denied it"
+        from row_bot.tools import approval_gate
+
+        # Only the person answers it, bound to exactly this card: no level, reviewer or allowance does.
+        approve, _line = approval_gate.person_approval(
+            _sandbox_approval(item, view), binding=f"{item.sandbox_id}:{approval_id}:{view.get('nonce')}",
+            reason="Only you answer what a sandbox waits on.")
+        done = ("Approval: the person approved it." if approve
+                else "Approval: the person denied it; the sandbox's Row-Bot hears so.")
     sandbox_chat.signed_in(item.sandbox_id, lambda client: client.resolve(approval_id, view, approve=approve,
                                                                            answers=answers))
     exchange = sandbox_chat.signed_in(item.sandbox_id, lambda client: client.follow(found.chat))
-    return f"{done}.{said}\n{_exchange_text(item, exchange)}"
+    return f"{done}\n{_exchange_text(item, exchange)}"
 
 
 def _chat_model() -> str:

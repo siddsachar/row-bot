@@ -37,3 +37,13 @@ def test_approval_context_has_truthful_unknown_risk_and_multi_action_scope():
     assert projected["risk_class"] == "unknown"
     assert projected["scope"] == "2 requested actions will be resolved together."
     assert projected["safe_argument_summary"] == ""
+
+
+def test_what_a_sandbox_waits_on_is_named_for_it_on_its_card():
+    asked = {"tool": "sandbox", "question": "Demo sandbox asks: Send an email", "description": "To a customer",
+             "args": {}, "sandbox": {"name": "Demo", "hint": "It goes ahead this once, in the sandbox."}}
+    projected = project_approval_context(asked)
+    assert projected["question"] == "Demo sandbox asks: Send an email"
+    assert projected["reason"] == "To a customer"
+    assert projected["sandbox"] == {"name": "Demo", "hint": "It goes ahead this once, in the sandbox."}
+    assert "sandbox" not in project_approval_context([asked, {"tool": "second"}]), "only a card of its own"

@@ -12294,6 +12294,7 @@ def create_router(
                 "x_post",
                 "setting_change",
                 "price",
+                "sandbox",
                 "policy_revision",
             )
             if k in view
