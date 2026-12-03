@@ -677,15 +677,17 @@ class VisionService:
         # On the chat model itself, keep its context size and lifetime so the
         # loaded runner (and its prompt cache) is reused, not reloaded.
         request = ollama_chat_request_settings(runtime_model) or {"keep_alive": "5m"}
-        response = client.chat(
-            model=runtime_model,
-            messages=[{
-                "role": "user",
-                "content": question,
-                "images": list(b64) if isinstance(b64, list) else [b64],
-            }],
-            **request,
-        )
+        from row_bot import local_release
+        with local_release.answering(local_release.OLLAMA, runtime_model):
+            response = client.chat(
+                model=runtime_model,
+                messages=[{
+                    "role": "user",
+                    "content": question,
+                    "images": list(b64) if isinstance(b64, list) else [b64],
+                }],
+                **request,
+            )
         return response["message"]["content"]
 
     def _analyze_cloud(self, b64: str, question: str) -> str:

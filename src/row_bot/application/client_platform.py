@@ -1852,6 +1852,9 @@ class ClientPlatformService:
             started_goal = None
             _buddy(conversation_id, "generation.started", "Thinking")
             try:
+                # A chat on one local runtime: Row-Bot's own model on the other leaves the card first (G15).
+                from row_bot.local_release import before_turn
+                before_turn(model_ref)
                 # The goal this turn works on, even if the model finishes it mid-turn.
                 started_goal = live_goal(conversation_id)
                 self.registry.check_dispatch(handle)
