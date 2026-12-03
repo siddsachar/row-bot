@@ -58,6 +58,9 @@ logger = logging.getLogger(__name__)
 
 COMPARISON_FILE = "comparison.json"
 PROGRESS_FILE = "comparing.json"
+#: Every run the comparison finished (``evaluation.RunJournal``: hashes, counts and codes), so an interrupted one
+#: goes on where it was (L-9); deleted once it is done.
+RUNS_FILE = "comparing_runs.jsonl"
 FORMAT = "row_bot.learning.version_comparison"
 #: 2 (L-10): each row's verdict against the main model (``main_verdict``), each model's ``local``, and the
 #: offer's ``trade_off``. A version 1 record is upgraded as it is read (``_from_v1``), from its own counts.
@@ -108,6 +111,10 @@ def comparison_path(version: int, root: Path | None = None) -> Path:
 
 def progress_path(version: int, root: Path | None = None) -> Path:
     return _versions_dir(root) / f"v{int(version)}" / PROGRESS_FILE
+
+
+def runs_path(version: int, root: Path | None = None) -> Path:
+    return _versions_dir(root) / f"v{int(version)}" / RUNS_FILE
 
 
 def _write_json(path: Path, value: Mapping[str, Any]) -> None:
@@ -576,8 +583,10 @@ class Comparer:
         from row_bot.learning.packs import PACKS, visible_tasks
 
         started = float(self.clock())
-        self._progress(version, state="running", phase="starting", done=0, total=0, started_at=started,
-                       reason=None, arms=[])
+        # Going on after an interruption (L-9), the page keeps its count until this run knows how far it got.
+        going_on = (read_progress(version, self._root) or {}).get("state") in ("running", "paused", "stopped", "failed")
+        self._progress(version, state="running", phase="starting", started_at=started, reason=None,
+                       **({} if going_on else {"done": 0, "total": 0, "arms": []}))
         main_ref = self._main()
         base_key, base_label, base_ref, base_release, base_reason = self._baseline(version, state.runtime)
         container = self._has_container()
@@ -636,17 +645,22 @@ class Comparer:
             worker_arms.pop("main", None)
             main_unavailable = "limit"
         total = runs * len(arms)
-        # The models in it, so its running line names them (the main model may have been left out above).
-        self._progress(version, phase="visible", done=0, total=total,
-                       arms=[{"key": item["key"], "label": item["label"], "role": item["role"]} for item in described])
         budget = evaluation.Budget(task_tokens=self.plan.task_tokens)
         cache = evaluation.ArmCache(self._root, clock=self.clock)
+        # The runs an interrupted attempt finished come back from here instead of running again (L-9), so the
+        # count starts where they reach.
+        journal = evaluation.RunJournal(runs_path(version, self._root))
+        kept = min(total, journal.count(arms, budget, eval_worker.RuntimeRunner.signature))
+        # The models in it, so its running line names them (the main model may have been left out above).
+        self._progress(version, phase="visible", done=kept, total=total,
+                       arms=[{"key": item["key"], "label": item["label"], "role": item["role"]} for item in described])
         done = [0]
         busy = self._busy
 
         def counted(_arm: str, _case: Any) -> None:
             done[0] += 1
-            self._progress(version, done=done[0])
+            if done[0] > kept:  # kept runs come back first: the count already includes them
+                self._progress(version, done=done[0])
             if stop.is_set() or (busy is not None and busy()):
                 raise _Interrupted("in_use" if not stop.is_set() else "stopped")
 
@@ -661,7 +675,8 @@ class Comparer:
                                                unsupported=set(unsupported) & {"main"})
             shown = evaluation.compare(arms, tasks=chosen, runner=runner, cache=cache, meter=meter, store=self.store,
                                        client=self._client, clock=self.clock, on_case=counted, budget=budget,
-                                       repeats=self.plan.visible_repeats, kind_key=family_key, order=order)
+                                       repeats=self.plan.visible_repeats, kind_key=family_key, order=order,
+                                       journal=journal)
             hidden = None
             if self.plan.hidden and not shown.stopped:
                 self._progress(version, phase="hidden")
@@ -673,7 +688,8 @@ class Comparer:
                     arms, asked_by=ASKED_BY, store=self.store, runner=runner, cache=cache, meter=meter,
                     client=self._client, clock=self.clock, packs=packs, verifiers=verifiers,
                     include_replay=self.plan.replay, budget=budget, on_progress=hidden_progress,
-                    repeats=self.plan.hidden_repeats, combine_with=shown, kind_key=family_key, order=order)
+                    repeats=self.plan.hidden_repeats, combine_with=shown, kind_key=family_key, order=order,
+                    journal=journal)
             write_backs = list(getattr(worker, "write_backs", []) or [])
         except _Interrupted as interrupted:
             self._progress(version, state="paused" if interrupted.reason == "in_use" else "stopped",
@@ -697,6 +713,7 @@ class Comparer:
                               base_reason=base_reason, base_label=base_label, main_unavailable=main_unavailable,
                               container=container, notes=notes, write_backs=write_backs, cache=cache)
         _write_json(comparison_path(version, self._root), result)
+        journal.clear()
         self._progress(version, state="done", done=done[0])
         self._record_tests(state, result)
         return result
@@ -938,8 +955,8 @@ class Comparisons:
     The quiet-hours runner calls :meth:`tick` once a minute. A comparison runs when Learning is on and
     not paused, the newest version is ready with no comparison yet, nothing is training, and nobody
     used Row-Bot for a few minutes (the lease, as training's quiet start); **Compare now** starts it at
-    once. Someone using Row-Bot meanwhile stops it at the next task (it starts again later: the main
-    model's results are kept). Learning turned off, paused or Row-Bot quitting stops it and its worker.
+    once. Someone using Row-Bot meanwhile stops it at the next task (it starts again later where it was:
+    every run it finished is kept, L-9). Learning turned off, paused or Row-Bot quitting stops it and its worker.
     """
 
     def __init__(self, root: Path | None = None, *, comparer: Comparer | None = None,
