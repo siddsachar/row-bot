@@ -50,7 +50,7 @@ import LearningHome, {
   LEARNING_VIEWS,
   type LearningView,
 } from '../learning/LearningHome';
-import { learningIsOn, useLearning } from '../learning/learning-state';
+import { learningTabShown, useLearning } from '../learning/learning-state';
 import { LearningIntro } from '../learning/LearningIntro';
 
 const homeTabs = [
@@ -107,9 +107,9 @@ export default function Home({
     [controller, navigate],
   );
   const [search, setSearch] = useSearchParams();
-  // Learning's tab shows only while Learning is on (D23).
+  // Learning's tab shows only while Learning is on (D23), and at once while a slow first read of it answers.
   const learning = useLearning();
-  const learningTab = learningIsOn(learning);
+  const learningTab = learningTabShown(learning);
   // One first-run note at a time: Learning's, then Proactive's once it is closed.
   const learningIntroOpen = learning?.snapshot
     ? learning.snapshot.introduce

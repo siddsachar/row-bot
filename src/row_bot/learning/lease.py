@@ -5,8 +5,10 @@ Heavy local work is a chat generating on a local model, Dream Cycle, reading doc
 other:
 
 - **The person always comes first.** A chat (on any model), a running workflow, reading
-  documents, or the person sending something in the last few minutes is *use*: training
-  pauses at its next step (D12) and never makes them wait. A chat on a **local** model
+  documents, or the person typing or sending something in the last few minutes is *use*:
+  training pauses at its next step (D12) and never makes them wait. Opening or reloading
+  the app, a conversation it restores or the person opens, and looking at Home or Learning
+  are not (L-3). A chat on a **local** model
   needs the same graphics card, so training stops at once instead and continues later
   from its newest checkpoint.
 - **Dream Cycle runs first in quiet hours**; training starts after it, and Dream waits
@@ -16,6 +18,9 @@ other:
   doesn't start while it runs, and it waits while training holds the lease (it reads
   :func:`training_holds` the same way). On a cloud model they don't meet.
 - **Training holds the lease** while its worker runs (``claim`` / ``release``).
+- **Checking a version** (its ready check, ``training/serving.py``) or **comparing one**
+  (``model_compare.py``) holds the card too (:func:`evaluation_holds`): Row-Bot doesn't give
+  local models' memory back meanwhile (``local_release`` reads it through ``sys.modules``).
 
 :class:`ResourceLease` reads what is running from the app's own records (the
 generation registry, the workflow runs, the document jobs, the person's last activity)
@@ -34,11 +39,13 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# After the person's last message or conversation switch, Row-Bot counts as in use this long.
+# After the person last typed, sent something or started a turn, Row-Bot counts as in use this long.
 RECENT_USE_SECONDS = 5 * 60.0
 
 _holder_lock = threading.Lock()
 _training_holds = False
+# Ready checks and comparisons running in this process (a count: a comparison may check a model too).
+_evaluations = 0
 
 
 def training_holds() -> bool:
@@ -59,6 +66,26 @@ def release_training() -> None:
         _training_holds = False
 
 
+def evaluation_holds() -> bool:
+    """Whether a personal-model version's ready check or a version comparison runs in this process now."""
+
+    return _evaluations > 0
+
+
+def claim_evaluation() -> None:
+    """A ready check or a comparison starts; its caller releases it in a ``finally``."""
+
+    global _evaluations
+    with _holder_lock:
+        _evaluations += 1
+
+
+def release_evaluation() -> None:
+    global _evaluations
+    with _holder_lock:
+        _evaluations = max(0, _evaluations - 1)
+
+
 @dataclass(frozen=True)
 class LeaseState:
     """What wants this computer now, besides training."""
@@ -69,7 +96,7 @@ class LeaseState:
     indexing: bool = False  # documents being read (embeddings, indexing)
     dream: bool = False  # Dream Cycle running
     extraction: bool = False  # memory extraction running on a local model (O41)
-    # Seconds since the person last sent something or switched conversations (None: unknown).
+    # Seconds since the person last typed, sent something or started a turn (None: unknown).
     since_activity: float | None = None
 
     @property
@@ -251,8 +278,11 @@ __all__ = [
     "LeaseState",
     "RECENT_USE_SECONDS",
     "ResourceLease",
+    "claim_evaluation",
     "claim_training",
+    "evaluation_holds",
     "model_is_local",
+    "release_evaluation",
     "release_training",
     "training_holds",
 ]

@@ -330,6 +330,67 @@ def test_a_check_turn_that_finds_the_tool_and_answers_with_its_result_passes(che
     assert (passed["tool_calls"], passed["tool_results"], passed["failed_results"]) == (3, 3, 1)
 
 
+class _HoldsVerifier(FakeVerifier):
+    """Notes whether Learning's lease says a check holds the card while each check runs."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        super().__init__()
+        self.fail = fail
+        self.held: list[bool] = []
+
+    def probe(self, model_ref, **kwargs):
+        from row_bot.learning import lease
+
+        self.held.append(lease.evaluation_holds())
+        return super().probe(model_ref, **kwargs)
+
+    def tool_turn(self, model_ref):
+        from row_bot.learning import lease
+
+        self.held.append(lease.evaluation_holds())
+        if self.fail:
+            raise RuntimeError("the model's runtime went away")
+        return super().tool_turn(model_ref)
+
+
+def test_a_versions_ready_check_holds_the_card_while_it_runs_and_not_after(version_files, data_dir, model_settings):
+    # Row-Bot gives local models' memory back when it is idle (local_release); never in the middle of a check.
+    from row_bot.learning import lease
+
+    assert lease.evaluation_holds() is False
+    verifier = _HoldsVerifier()
+    assert _serve_ollama(version_files, data_dir, ollama=FakeOllama(), verifier=verifier, saved=[]).state == "ready"
+    assert verifier.held == [True, True] and lease.evaluation_holds() is False
+
+    failing = _HoldsVerifier(fail=True)
+    with pytest.raises(RuntimeError):
+        _serve_ollama(version_files, data_dir, ollama=FakeOllama(), verifier=failing, saved=[])
+    assert failing.held == [True, True] and lease.evaluation_holds() is False
+
+
+def test_the_check_turn_holds_the_card_while_it_runs_and_not_after_even_when_it_fails(check_turn, monkeypatch):
+    # A model's check (C1 Part 4) runs the check turn without ``serve``.
+    from row_bot import agent
+    from row_bot.learning import lease
+
+    held: list[bool] = []
+
+    def stream(prompt, tools, config, stop_event=None):
+        held.append(lease.evaluation_holds())
+        yield from [*_called("calculate", "1234 * 5678 = 7006652"), ("done", "7006652")]
+
+    monkeypatch.setattr(agent, "stream_agent", stream)
+    assert serving.agent_tool_turn("model:x")["ok"] and held == [True] and lease.evaluation_holds() is False
+
+    def broken(prompt, tools, config, stop_event=None):
+        held.append(lease.evaluation_holds())
+        raise RuntimeError("the runtime went away")
+
+    monkeypatch.setattr(agent, "stream_agent", broken)
+    assert serving.agent_tool_turn("model:x")["ok"] is False
+    assert held == [True, True] and lease.evaluation_holds() is False
+
+
 # ── Row-Bot's own server (L2x, O75) ──────────────────────────────────────────
 
 

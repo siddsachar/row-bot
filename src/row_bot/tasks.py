@@ -5036,6 +5036,12 @@ def start_approval_monitor() -> None:
             except Exception as exc:
                 logger.error("Approval monitor error: %s", exc)
             try:
+                from row_bot.application.client_platform import client_platform_service
+
+                client_platform_service.withdraw_stale_approvals()  # A day without an answer (G2).
+            except Exception:
+                logger.warning("Could not withdraw the approvals nobody answered", exc_info=True)
+            try:
                 note_scheduler_alive()  # So a later start can tell which runs fell while closed (N9).
             except Exception:
                 logger.debug("Could not note the scheduler running", exc_info=True)

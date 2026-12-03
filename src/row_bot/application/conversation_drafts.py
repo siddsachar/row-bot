@@ -77,4 +77,8 @@ def save_draft(service: Any, conversation_id: str, value: dict, validate: Any = 
         result = read_draft(service, conversation_id)
         if result["text"] != value["text"] or result["attachments"] != attachments:
             raise ClientPlatformError("draft_save_failed")
-        return result
+    # The person is typing (or dictating, or attaching) in a chat: that is use (L-3), as sending is.
+    from row_bot.memory_extraction import mark_user_activity
+
+    mark_user_activity("typing")
+    return result

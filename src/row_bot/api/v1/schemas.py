@@ -5818,6 +5818,8 @@ class LearningRunnerStatus(WireModel):
         "planned", "planning", "up_to_date", "gpu_busy", "memory_busy", "comparing", "narrow_data",
         # The newest version couldn't start: the next one waits for the person's Train now (L-7).
         "couldnt_start",
+        # The examples are being counted (L-4): the count is never made on a screen's read.
+        "counting",
         "hf_signed_out", "hf_no_model", "hf_unknown", "hf_first_run", "hf_over_cap", "hf_no_credit", "hf_network",
         "hf_busy", "hf_not_confirmed",
     ] | None = None

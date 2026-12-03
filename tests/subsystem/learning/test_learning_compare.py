@@ -281,6 +281,35 @@ def test_someone_using_row_bot_stops_the_comparison_and_it_runs_again_later(read
     assert model_compare.read_progress(1, ready)["state"] == "paused"
 
 
+def test_a_comparison_holds_the_card_while_it_runs_and_not_after_even_when_it_stops(ready):
+    # Row-Bot gives local models' memory back when it is idle (local_release); never in the middle of a comparison.
+    from row_bot.learning import lease
+
+    held: list[bool] = []
+
+    class Watching(FakeWorker):
+        def run(self, task, arm, *, budget, timeout=0):
+            held.append(lease.evaluation_holds())
+            return super().run(task, arm, budget=budget, timeout=timeout)
+
+    comparer = _comparer(ready)
+    comparer._worker_factory = Watching  # noqa: SLF001
+    assert lease.evaluation_holds() is False
+    comparer.run(1)
+    assert held and all(held) and lease.evaluation_holds() is False
+
+    class Broken(FakeWorker):
+        def run(self, task, arm, *, budget, timeout=0):
+            held.append(lease.evaluation_holds())
+            raise RuntimeError("the worker went away")
+
+    held.clear()
+    comparer._worker_factory = Broken  # noqa: SLF001
+    with pytest.raises(RuntimeError):
+        comparer.run(1)
+    assert held == [True] and lease.evaluation_holds() is False
+
+
 def test_a_comparison_never_records_the_persons_work_or_writes_a_lesson(ready):
     store = LearningStore(ready)
 

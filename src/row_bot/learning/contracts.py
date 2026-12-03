@@ -465,7 +465,8 @@ DecisionKind = Literal["model_call", "tool_call", "approval"]
 DecisionStatus = Literal["pending", "ok", "error", "denied", "cancelled", "stopped", "timeout"]
 ExecutedOutput = Literal["raw", "repaired", "none"]
 ApprovalLevel = Literal["ask", "auto", "hands_off"]
-DecidedBy = Literal["person", "reviewer", "hands_off", "policy"]
+# "monitor": the approval monitor withdrew an approval nobody answered for a day (G2, outcome "expired").
+DecidedBy = Literal["person", "reviewer", "hands_off", "policy", "monitor"]
 ApprovalOutcome = Literal["approved", "denied", "expired", "cancelled"]
 
 

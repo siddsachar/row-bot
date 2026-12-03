@@ -558,6 +558,10 @@ class Capture:
         elif text.startswith(_REVIEWER_APPROVED):
             decided_by, outcome = "reviewer", "approved"
             reason = text[len(_REVIEWER_APPROVED):]
+        elif str(response or "").strip().casefold() == "expired":
+            # The approval monitor withdrew it after a day without an answer (G2): nobody said no, so it is no
+            # correction.
+            decided_by, outcome = "monitor", "expired"
         else:
             decided_by = "person"
             if response is True:
@@ -1043,7 +1047,8 @@ class Capture:
             "line": item.line or None,
         })
         fidelity = "redacted" if (q_changed or o_changed) else "exact"
-        status = {"approved": "ok", "denied": "denied", "cancelled": "cancelled"}.get(item.outcome, "ok")
+        status = {"approved": "ok", "denied": "denied", "cancelled": "cancelled", "expired": "cancelled"}.get(
+            item.outcome, "ok")
         decision = Decision(
             id=new_id("dec"),
             episode_id=turn.episode_id,

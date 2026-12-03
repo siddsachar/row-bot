@@ -8661,12 +8661,14 @@ class _FixturePlanner:
 
     def __init__(self) -> None:
         self.engine = None
-        self.counts = (37, 100, 37, 4)
+        self.counts: tuple[int, int, int, int] | None = (37, 100, 37, 4)
         self.same: int | None = None
 
     def summary(self, *, compute: bool = True):
         from row_bot.learning.training.dataset import DatasetSummary
 
+        if self.counts is None:
+            return None  # still being counted (L-4)
         examples, needed, new, left = self.counts
         same = self.same if self.same is not None else examples * 2 // 5
         rest = max(0, examples - same)
@@ -8684,6 +8686,9 @@ class _FixturePlanner:
                 and releases.latest_state(started=True) is not None):
             return "up_to_date"
         return None
+
+    def counting(self) -> bool:
+        return self.counts is None
 
     def due(self) -> bool:
         return False
@@ -8840,9 +8845,22 @@ def l2c_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
         return {"action": action}
     planner = _l2c["planner"]
     supervisor = runner.get().supervisor
-    if action == "examples":  # name: "37" (needs more) or "154" (enough)
-        count = int(name or 37)
-        planner.counts = (count, 100, count if count < 100 else 0, 4 if count < 100 else 11)
+    if action == "examples":  # name: "37" (needs more), "154" (enough) or "counting" (not counted yet, L-4)
+        if name == "counting":
+            # A running Row-Bot with Learning on by default has its store: start-up makes it (O195), and this
+            # fixture never runs start-up. The count needs it.
+            from row_bot import learning
+
+            learning.ensure_store()
+            planner.counts = None
+        else:
+            counted = planner.counts is None
+            count = int(name or 37)
+            planner.counts = (count, 100, count if count < 100 else 0, 4 if count < 100 else 11)
+            if counted:  # as the planner's own count does when it's made: the screens read Learning again
+                from row_bot import learning
+
+                learning.changed()
     elif action == "narrow":  # L-8: 448 examples, 230 of them begin the same way
         planner.counts, planner.same = (448, 100, 0, 11), 230
     elif action == "card-held":

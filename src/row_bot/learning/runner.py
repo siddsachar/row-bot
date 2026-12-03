@@ -25,7 +25,8 @@ looks at what is due, after Dream, in this order:
 
 Until the training engine and starting model are downloaded (L2b) and L2c gives it a dataset
 it finds nothing to do, and its :meth:`LearningRunner.status` says why (``no_engine``,
-``no_data``). It never runs while
+``no_data``). The status, which the screens read, never counts the examples: only this loop
+does (``counting`` until a count is made, L-4). It never runs while
 Learning is off or paused; it starts no thread and imports nothing until Learning is on.
 """
 
@@ -511,7 +512,11 @@ class LearningRunner:
             outcome = self.planner.plan()
             if outcome.job is not None:
                 return RunnerStatus("scheduled", "planned"), outcome.job
-        reason = self.planner.blocked(self.planner.summary(compute=True))
+        # Only this loop counts in place; a screen's read never does (L-4): it says so while the count is made.
+        summary = self.planner.summary(compute=act)
+        if summary is None and not act and self.planner.counting():
+            return RunnerStatus("nothing_to_do", "counting"), None
+        reason = self.planner.blocked(summary)
         if reason == "up_to_date":
             return RunnerStatus("trained", "up_to_date"), None
         # "planning": the count passes and the next pass plans it (at once after a wait for the count, L-5).
@@ -613,7 +618,9 @@ class LearningRunner:
                     return RunnerStatus("nothing_to_do", outcome.reason or "no_data")
                 job = outcome.job
             else:
-                summary = planner.summary(compute=True)
+                summary = planner.summary(compute=act)
+                if summary is None and not act and planner.counting():
+                    return RunnerStatus("nothing_to_do", "counting")
                 if summary is None or not summary.enough:
                     return RunnerStatus("nothing_to_do", "no_data")
                 if not summary.varied:
