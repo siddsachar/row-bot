@@ -2546,7 +2546,12 @@ it.each<SettingsLeafId>([
       subscribe: () => () => {},
       settingsSnapshot: async () => everyRow,
       // Data › Sandboxes reads its own list.
-      rowBotSandboxes: async () => ({ items: [], packs: [], available: true }),
+      rowBotSandboxes: async () => ({
+        items: [],
+        packs: [],
+        sign_ins: [],
+        available: true,
+      }),
       // System › Privacy reads install stats (N6) on its own.
       installCount: async () => ({
         available: true,

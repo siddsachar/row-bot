@@ -1,6 +1,12 @@
 {
   "additionalProperties": false,
   "properties": {
+    "about": {
+      "default": "",
+      "maxLength": 200,
+      "title": "About",
+      "type": "string"
+    },
     "name": {
       "maxLength": 80,
       "title": "Name",
