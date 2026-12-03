@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import re
 import tempfile
-import uuid
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from row_bot.integrations.safe import write_atomic
 
 MAX_SPEAK_CHARS = 20_000
 # A voice file's own speed stays near normal: Kokoro sounds harsh dragged out or rushed.
@@ -53,8 +53,10 @@ def wav_seconds(data: bytes) -> float:
 
 
 # Said the way people say them (R10): the voice read "Row-Bot" as "robot" and "5.3.3" as "five point three
-# three". The app's own name is the only name here: every other one is the person's (``pronunciations``).
-_SAID = ((re.compile(r"\bRow-Bot\b", re.IGNORECASE), "Row Bot"),
+# three". The app's own name is the only name here: every other one is the person's (``pronunciations``). Any
+# hyphen or none: "Rowbot" is said exactly as "robot". ("AI" needs nothing: the voice says it right, and a
+# respelling such as "ay eye" is what came out as "eye eye".)
+_SAID = ((re.compile(r"\bRow[-‐‑]?Bot\b", re.IGNORECASE), "Row Bot"),
          (re.compile(r"\bv?(\d+)\.(\d+)\.(\d+)\b"), lambda found: " point ".join(found.groups())))
 # The person's own pronunciations, taught once and used for every voice file after (M9). Read only here, when a
 # voice file is made: never shown to the model.
@@ -104,11 +106,8 @@ def remember_pronunciations(given: dict[str, str]) -> list[str]:
     kept.update({word: said for word, said in changes.items() if said})
     if len(kept) > MAX_PRONUNCIATIONS:
         raise SoundError(f"At most {MAX_PRONUNCIATIONS} pronunciations are kept: forget some first.")
-    path = _pronunciations_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.part")
-    partial.write_text(json.dumps(kept, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
-    os.replace(partial, path)
+    # Retried while Windows briefly holds the file ("Access is denied" twice in a real chat, 5.4.1 V2).
+    write_atomic(_pronunciations_path(), json.dumps(kept, ensure_ascii=False, indent=1))
     return list(changes)
 
 
@@ -125,19 +124,53 @@ def respelled(text: str, pronunciations: dict[str, str] | None = None) -> str:
     return spoken(text)
 
 
+def _spelt_back() -> dict[str, str]:
+    """How a word is said (casefolded) -> the word it spells: the saved pronunciations and Row-Bot's name."""
+    back = {"row bot": "Row-Bot"}
+    back.update({said.casefold(): word for word, said in saved_pronunciations().items()
+                 if said.casefold() != word.casefold()})
+    return back
+
+
 def written(segments: list[Segment]) -> list[Segment]:
     """A transcript with the saved pronunciations back as the words they spell: a voice file said "Kwen" for
-    Qwen, and its transcript and subtitles say Qwen."""
+    Qwen, and its transcript, subtitles and word times say Qwen."""
     from dataclasses import replace
 
-    back = {said.casefold(): word for word, said in saved_pronunciations().items()
-            if said.casefold() != word.casefold()}
-    if not back:
-        return segments
+    back = _spelt_back()
     pattern = re.compile("(?<!\\w)(?:" + "|".join(map(re.escape, sorted(back, key=len, reverse=True)))
                          + ")(?!\\w)", re.IGNORECASE)
-    return [replace(segment, text=pattern.sub(lambda found: back[found.group(0).casefold()], segment.text))
+    return [replace(segment, text=pattern.sub(lambda found: back[found.group(0).casefold()], segment.text),
+                    words=tuple(written_words(list(segment.words), back)))
             for segment in segments]
+
+
+def _bare(word: str) -> str:
+    return re.sub(r"^\W+|\W+$", "", word).casefold()
+
+
+def written_words(words: list[tuple[float, float, str]],
+                  back: dict[str, str] | None = None) -> list[tuple[float, float, str]]:
+    """Heard words with each respelling (one word or several: "Row Bot") back as the word it spells, over the
+    time of the words it took, its punctuation kept: captions show what was written, never how it was said."""
+    back = _spelt_back() if back is None else back
+    phrases = sorted(((tuple(_bare(part) for part in said.split()), word) for said, word in back.items()),
+                     key=lambda phrase: len(phrase[0]), reverse=True)
+    found: list[tuple[float, float, str]] = []
+    index = 0
+    while index < len(words):
+        for parts, word in phrases:
+            taken = words[index:index + len(parts)]
+            if parts and tuple(_bare(heard) for _start, _end, heard in taken) == parts:
+                before = re.match(r"^\W*", taken[0][2]).group(0)  # type: ignore[union-attr]
+                after = re.search(r"\W*$", taken[-1][2]).group(0)  # type: ignore[union-attr]
+                found.append((taken[0][0], taken[-1][1], before + word + after))
+                index += len(parts)
+                break
+        else:
+            found.append(words[index])
+            index += 1
+    return found
 
 
 def speak(text: str, *, voice: str = "", speed: float = 0.0, pronunciations: dict[str, str] | None = None) -> Speech:
@@ -270,7 +303,8 @@ def heard(shelf: Path, key: str, source: tuple[Path | None, bytes, str], start: 
 
     kept = shelf / f"{hashlib.sha256(key.encode()).hexdigest()[:32]}.json"
     try:
-        return [(float(start), float(end), str(word)) for start, end, word in json.loads(kept.read_text("utf-8"))]
+        return written_words([(float(start), float(end), str(word))
+                              for start, end, word in json.loads(kept.read_text("utf-8"))])
     except (OSError, ValueError, TypeError):
         pass
     path, data, suffix = source
@@ -281,11 +315,8 @@ def heard(shelf: Path, key: str, source: tuple[Path | None, bytes, str], start: 
         logging.getLogger(__name__).info("No words were heard in a sound")
         return None
     words = [word for segment in segments for word in segment.words]
-    shelf.mkdir(parents=True, exist_ok=True)
-    partial = kept.with_name(f"{kept.name}.{uuid.uuid4().hex[:6]}.part")
-    partial.write_text(json.dumps(words), encoding="utf-8", newline="\n")
-    os.replace(partial, kept)
-    return words
+    write_atomic(kept, json.dumps(words))  # As heard: shown with the pronunciations saved when it's read.
+    return written_words(words)
 
 
 def clock(seconds: float, *, millis: bool = False) -> str:

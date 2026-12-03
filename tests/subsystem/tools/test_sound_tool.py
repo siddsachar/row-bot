@@ -84,6 +84,63 @@ def test_the_voice_says_row_bot_and_version_numbers_as_people_do(chat, voice):
     assert voice[0]["text"] == "Row Bot 5 point 3 point 3 is here, and 5 point 4 point 0 follows."
     assert voice[1]["text"] == "Roe Bot ships today.", "the caller's pronunciation goes first"
 
+    # 5.4.1 V2: "Rowbot" is said exactly as "robot", and models often write the name with a non-breaking hyphen.
+    _speak("Rowbot, RowBot and Row‑Bot’s voice.", name="spellings")
+    assert voice[2]["text"] == "Row Bot, Row Bot and Row Bot’s voice."
+
+
+def test_a_pronunciation_is_saved_while_windows_briefly_holds_the_file(chat, voice, monkeypatch):
+    """5.4.1 V2: saving a pronunciation failed twice with "Access is denied" while the file was in use."""
+    import os
+
+    from row_bot import sound
+    from row_bot.integrations import safe
+    from row_bot.tools.sound_tool import _speak
+
+    real_replace, held = os.replace, []
+
+    def replace_once_held(source, target):
+        if not held:
+            held.append(target)
+            error = PermissionError(13, "Access is denied")
+            error.winerror = 5
+            raise error
+        real_replace(source, target)
+
+    monkeypatch.setattr(safe.os, "replace", replace_once_held)
+
+    taught = _speak("Meet Qwen.", name="intro", pronunciations={"Qwen": "Kwen"}, remember=True)
+
+    assert held and "Saved how to say Qwen" in taught
+    assert sound.saved_pronunciations() == {"Qwen": "Kwen"}
+    assert not [path for path in sound._pronunciations_path().parent.iterdir() if path.suffix in (".tmp", ".part")]
+
+
+def test_captions_heard_in_a_voice_show_the_written_words(chat, tmp_path, monkeypatch):
+    """5.4.1 V2: a narration's captions are the words heard in it; the respellings it was said with ("Kwen", the
+    app's name as two words) show as written, and a word taught later shows in captions heard before."""
+    from row_bot import sound, voice as voice_module
+
+    sound.remember_pronunciations({"Qwen": "Kwen"})
+    narration = tmp_path / "narration.wav"
+    narration.write_bytes(_wav(2.0, rate=16_000))
+    said = [sound.Segment(0.0, 2.0, "Meet Row Bot, and Kwen. Ollama runs.",
+                          ((0.0, 0.3, "Meet"), (0.3, 0.6, "Row"), (0.6, 0.9, "Bot,"), (0.9, 1.1, "and"),
+                           (1.1, 1.4, "Kwen."), (1.4, 1.7, "Oh-lama"), (1.7, 2.0, "runs.")))]
+    monkeypatch.setattr(voice_module, "get_voice_service", lambda: SimpleNamespace(
+        whisper_model_available=lambda: True, transcribe_words=lambda pcm: (said, "en")))
+    shelf = tmp_path / "words"
+
+    heard = sound.heard(shelf, "narration|narration.wav", (narration, b"", ".wav"))
+
+    assert heard == [(0.0, 0.3, "Meet"), (0.3, 0.9, "Row-Bot,"), (0.9, 1.1, "and"), (1.1, 1.4, "Qwen."),
+                     (1.4, 1.7, "Oh-lama"), (1.7, 2.0, "runs.")]
+    sound.remember_pronunciations({"Ollama": "Oh-lama"})
+    monkeypatch.setattr(voice_module, "get_voice_service", lambda: SimpleNamespace(
+        whisper_model_available=lambda: False))  # Heard once: read back from the shelf.
+    again = sound.heard(shelf, "narration|narration.wav", (narration, b"", ".wav"))
+    assert [word for _start, _end, word in again] == ["Meet", "Row-Bot,", "and", "Qwen.", "Ollama", "runs."]
+
 
 def test_a_name_taught_once_is_said_right_in_every_later_voice_file_and_video_line(chat, voice, monkeypatch):
     """M9 (22 Nov): narration needed "Roe-bot" written into the script, and a later file said it wrong again. A
