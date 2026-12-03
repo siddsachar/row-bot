@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import pytest
 
-from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
+from tests.subsystem.client_protocol.test_protocol_application import _client, service
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
+
+# ruff: noqa: F401, F811 -- the imported pytest fixture is requested by name.
 
 pytestmark = pytest.mark.subsystem
 
