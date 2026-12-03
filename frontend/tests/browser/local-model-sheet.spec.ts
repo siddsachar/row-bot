@@ -60,6 +60,13 @@ test('a model Row-Bot runs offers the windows that fit, with their memory, and s
 }, testInfo) => {
   await page.goto('/app-v2/settings/models');
   const local = page.locator('[data-setting-anchor="local-models"]');
+  // Downloaded before 5.4.1: its row offers its image reader (V1).
+  const reader = local.getByRole('button', {
+    name: 'Let Qwen3.5 9B see images: download its image reader (918 MB)',
+  });
+  await expect(reader).toBeVisible();
+  await reader.scrollIntoViewIfNeeded();
+  await bothSchemes(page, testInfo, 'desktop-local-row-image-reader');
   await local.getByRole('button', { name: 'Settings for Qwen3.5 9B' }).click();
 
   const dialog = sheet(page);
@@ -84,6 +91,9 @@ test('a model Row-Bot runs offers the windows that fit, with their memory, and s
   // The 9B answers without thinking unless a chat turns it on (D3).
   await expect(dialog).toContainText(
     'Automatic: off for this model. A chat’s own choice still wins.',
+  );
+  await expect(dialog).toContainText(
+    'It reads text only. To let it see pictures, download its image reader from its row in Settings › Models.',
   );
   await accessibility(page, testInfo, 'built-in-sheet-axe');
   await bothSchemes(page, testInfo, 'desktop-built-in-sheet');

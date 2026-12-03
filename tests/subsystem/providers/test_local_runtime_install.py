@@ -8,6 +8,7 @@ network or the real data folder.
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -293,3 +294,58 @@ def test_a_fetch_that_was_refused_reports_it_without_retrying(tmp_path):
         Fetcher(opener=refusing, retry_wait=0).fetch(item, tmp_path)
 
     assert refused.value.code == "refused" and asked == [item.url]
+
+
+# ── Its vision projector (5.4.1 V1) ─────────────────────────────────────────
+
+_PROJECTOR = b"GGUF" + b"\x02" * 2048
+
+
+def test_a_new_download_brings_the_model_with_its_vision_projector(tmp_path):
+    """5.4.1 V1: Row-Bot's own Qwen3.8 27B couldn't see images: only the model file was downloaded."""
+    with FakeFiles() as files:
+        build, model = fake_build(files), fake_model(files, projector=_PROJECTOR)
+        worker = _installer(tmp_path, files)
+        assert worker.plan(build, model) == build.size + model.size + len(_PROJECTOR)
+
+        worker.start(build, model, expected_bytes=build.size + model.size + len(_PROJECTOR))
+        progress = _finish(worker)
+
+    assert progress.phase == "finished" and progress.done == progress.total
+    assert install.model_installed(model, tmp_path) and install.projector_installed(model, tmp_path)
+    assert install.projector_path(model, tmp_path).read_bytes() == _PROJECTOR
+    assert install.remaining_bytes(build, model, tmp_path) == 0
+
+
+def test_a_model_installed_before_gets_its_projector_on_its_own_and_the_model_isnt_fetched_again(tmp_path):
+    with FakeFiles() as files:
+        build, model = fake_build(files), fake_model(files, projector=_PROJECTOR)
+        worker = _installer(tmp_path, files)
+        # As 5.4.0 installed it: the model file and its record, no projector.
+        worker.start(build, replace(model, projector="", projector_size=0, projector_sha256=""))
+        assert _finish(worker).phase == "finished"
+        assert install.model_installed(model, tmp_path) and not install.projector_installed(model, tmp_path)
+        assert install.projector_path(model, tmp_path) is None
+        assert install.remaining_bytes(build, model, tmp_path) == len(_PROJECTOR)
+
+        worker.start(build, model, expected_bytes=len(_PROJECTOR))
+        progress = _finish(worker)
+        asked = files.asked(model.file), files.asked(model.projector)
+
+    assert progress.phase == "finished" and progress.total == len(_PROJECTOR)
+    assert asked == ([None], [None]), "each file was fetched once"
+    assert install.projector_installed(model, tmp_path) and install.model_installed(model, tmp_path)
+
+
+def test_a_projector_that_fails_its_check_leaves_the_model_installed_reading_text(tmp_path):
+    with FakeFiles() as files:
+        build, model = fake_build(files), fake_model(files, projector=_PROJECTOR)
+        files.add(model.projector, b"GGUF" + b"\x03" * 2048)  # same size, other bytes
+        worker = _installer(tmp_path, files)
+        worker.start(build, model)
+        progress = _finish(worker)
+
+    assert progress.phase == "failed" and progress.reason == "mismatch"
+    assert install.model_installed(model, tmp_path) and not install.projector_installed(model, tmp_path)
+    assert not (install.model_dir(model, tmp_path) / model.projector).exists()
+    assert install.remaining_bytes(build, model, tmp_path) == len(_PROJECTOR)

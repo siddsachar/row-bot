@@ -98,6 +98,22 @@ three quantizations; and two smaller models of the generation before, **Qwen3.5 
 | `qwen3.5-9b` | `unsloth/Qwen3.5-9B-GGUF` @ `3885219b6810b007914f3a7950a8d1b469d598a5` | `Qwen3.5-9B-Q4_K_M.gguf` | 5,680,522,464 | `03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8` |
 | `qwen3.5-4b` | `unsloth/Qwen3.5-4B-GGUF` @ `e87f176479d0855a907a41277aca2f8ee7a09523` | `Qwen3.5-4B-Q4_K_M.gguf` | 2,740,937,888 | `00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4` |
 
+**Images (5.4.1).** Each model comes with its repository's 16-bit vision projector from the same
+revision (`mmproj-F16.gguf`), downloaded after the model file, so it reads the pictures added to a
+chat. Sizes and SHA-256 from `GET https://huggingface.co/api/models/<repo>/tree/<revision>` on
+3 Dec 2026. A model installed before 5.4.1 reads text until its image reader is downloaded (the
+picture button on its row in Settings › Models); a projector download that stops or fails leaves the
+model installed, reading text. llama-server gets it as the model's `mmproj` preset. It runs on the
+graphics card only where the model's window leaves room for it and its working memory (counted as its
+size again) beside llama.cpp's 1 GiB margin; otherwise on the processor (`no-mmproj-offload`), so
+reading an image is slower but the model never moves off the card.
+
+| Repository | File | Bytes | SHA-256 |
+|---|---|---|---|
+| `unsloth/Qwen3.8-27B-GGUF` (all three 27B builds) | `mmproj-F16.gguf` | 927,607,488 | `cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e` |
+| `unsloth/Qwen3.5-9B-GGUF` | `mmproj-F16.gguf` | 918,166,080 | `f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f` |
+| `unsloth/Qwen3.5-4B-GGUF` | `mmproj-F16.gguf` | 672,423,616 | `cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864` |
+
 Each file comes from `https://huggingface.co/<repo>/resolve/<revision>/<file>` (which redirects
 to Hugging Face's storage, `*.hf.co`). Qwen3.8 27B has the same architecture as Qwen3.5
 (`qwen3_5_text`: 64 layers, 16 of them full attention), which llama.cpp b12359 runs.
@@ -284,7 +300,7 @@ All under Row-Bot's data folder, never in the app or its installer folder:
 |---|---|
 | `runtimes/llamacpp/b12359-<build>/` | The unpacked build and `installed.json` (written last, after the binary answered `--version` here). |
 | `runtimes/llamacpp/downloads/` | Partial downloads (`*.part`) while a download runs or is stopped. |
-| `local_models/<id>/` | The model file and `model.json` (source, revision, licence). |
+| `local_models/<id>/` | The model file, its vision projector and `model.json` (source, revision, licence, and the projector once it is there). |
 | `runtime/local-runtime-server.json` | The running server's process record (for crash cleanup). |
 
 `runtimes` and `local_models` are left out of backups (gigabytes that can be downloaded again).

@@ -52,7 +52,10 @@ def test_the_state_recommends_a_model_with_its_size_and_asks_for_nothing(compute
     assert view["computer"] == "NVIDIA GeForce RTX 4070 (12 GB)"
     build = builds.select_build(builds.WINDOWS_X64, builds.CUDA_13)
     pick = next(row for row in view["models"] if row["id"] == "qwen3.8-27b-q2")
-    assert pick["download_bytes"] == build.size + models.get("qwen3.8-27b-q2").size
+    two_bit = models.get("qwen3.8-27b-q2")
+    # The build, the model and its vision projector (5.4.1 V1), so it sees images.
+    assert pick["download_bytes"] == build.size + two_bit.size + two_bit.projector_size
+    assert pick["sees_images"] is False
     assert pick["model_ref"] == "model:custom_openai_llamacpp:qwen3.8-27b-q2"
     assert (pick["quantization"], pick["older"]) == ("2-bit", False)
     nine = next(row for row in view["models"] if row["id"] == "qwen3.5-9b")
@@ -69,10 +72,11 @@ def test_download_starts_only_with_the_size_the_person_saw(computer):
 
     view = client_local_runtime.install_model(model.id, 123)
 
-    assert view["failure"] == {"reason": "size_changed", "download_bytes": build.size + model.size}
+    whole = build.size + model.size + model.projector_size
+    assert view["failure"] == {"reason": "size_changed", "download_bytes": whole}
     assert view["state"] == "failed" and computer["asked"] == []
 
-    client_local_runtime.install_model(model.id, build.size + model.size)
+    client_local_runtime.install_model(model.id, whole)
     client_local_runtime.installer().wait(30)
 
     # Only the pinned release asset was asked for (the fake network is offline).

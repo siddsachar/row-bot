@@ -4,7 +4,8 @@
 card, 3-bit for 16 GB, 2-bit for 12 GB (Unsloth's Dynamic GGUFs). Below that, or on the processor
 alone, a smaller model of the generation before (**Qwen3.5 9B or 4B**) is offered, labelled as such.
 Each is one GGUF file from a Hugging Face repository at an exact revision, with its size and SHA-256
-(the repository's own LFS records, ``docs/LOCAL_RUNTIME.md``). :func:`recommend` picks the best one that fits
+(the repository's own LFS records, ``docs/LOCAL_RUNTIME.md``), and its vision projector from the same
+revision (``mmproj``, 16-bit), which lets it read images. :func:`recommend` picks the best one that fits
 the graphics card at :data:`CONTEXT`; :func:`context_for` then gives each model the largest window it still
 runs at entirely on the card (D1); :func:`fit` says how a model would run on a computer at that window.
 """
@@ -93,10 +94,19 @@ class Model:
     # the 9B and 4B don't (lane E's local tau2 run, 23 Nov: the 9B with thinking off passed 8 points more
     # often and was 27% faster).
     thinks: bool = True
+    # Its vision projector (5.4.1 V1): the file llama.cpp reads images with, from the same repository and
+    # revision. Downloaded with the model; a model installed before it reads text until it is added.
+    projector: str = ""
+    projector_size: int = 0
+    projector_sha256: str = ""
 
     @property
     def url(self) -> str:
         return f"https://huggingface.co/{self.repo}/resolve/{self.revision}/{self.file}"
+
+    @property
+    def projector_url(self) -> str:
+        return f"https://huggingface.co/{self.repo}/resolve/{self.revision}/{self.projector}"
 
     @property
     def source(self) -> str:
@@ -120,9 +130,15 @@ class Model:
         return self.name if self.older or not self.quantization else f"{self.name} · {self.quantization}"
 
 
+# Each repository's 16-bit vision projector, one per model family (``mmproj-F16.gguf``).
+_PROJECTOR = "mmproj-F16.gguf"
+_QWEN38_PROJECTOR = {"projector": _PROJECTOR, "projector_size": 927_607_488,
+                     "projector_sha256": "cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e"}
+
+
 def _qwen38(quant: str, label: str, file: str, size: int, sha256: str) -> Model:
     return Model(f"qwen3.8-27b-{quant}", "Qwen3.8 27B", QWEN38_REPO, QWEN38_REVISION, file, size, sha256, 27.0,
-                 _KV_27B, quantization=label)
+                 _KV_27B, quantization=label, **_QWEN38_PROJECTOR)
 
 
 # Best first: the recommendation is the first that fits the graphics card.
@@ -136,13 +152,16 @@ CATALOG: tuple[Model, ...] = (
     Model("qwen3.5-9b", "Qwen3.5 9B", "unsloth/Qwen3.5-9B-GGUF", "3885219b6810b007914f3a7950a8d1b469d598a5",
           "Qwen3.5-9B-Q4_K_M.gguf", 5_680_522_464,
           "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8", 9.0, _KV_SMALL,
-          quantization="4-bit", older=True, thinks=False),
+          quantization="4-bit", older=True, thinks=False, projector=_PROJECTOR, projector_size=918_166_080,
+          projector_sha256="f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f"),
     Model("qwen3.5-4b", "Qwen3.5 4B", "unsloth/Qwen3.5-4B-GGUF", "e87f176479d0855a907a41277aca2f8ee7a09523",
           "Qwen3.5-4B-Q4_K_M.gguf", 2_740_937_888,
           "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", 4.0, _KV_SMALL,
           # Its weights on the card and in host memory come to 487 MiB more than its file (llama.cpp's buffer
           # lines: 2,603.5 + 497.3 MiB): its output layer is its embedding table, held in both places.
-          quantization="4-bit", older=True, fixed_bytes=768 * MIB, thinks=False),
+          quantization="4-bit", older=True, fixed_bytes=768 * MIB, thinks=False, projector=_PROJECTOR,
+          projector_size=672_423_616,
+          projector_sha256="cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864"),
 )
 _BY_ID = {model.id: model for model in CATALOG}
 
@@ -219,6 +238,15 @@ def context_for(model: Model, hardware: Hardware, chosen: int | None = None) -> 
         return CONTEXT
     return next((context for context in CONTEXTS if context <= model.native_context
                  and _on_card(model, hardware, context, FIT_MARGIN_BYTES)), CONTEXT)
+
+
+def projector_on_card(model: Model, hardware: Hardware, context: int) -> bool:
+    """Whether its vision projector runs on the graphics card at ``context`` (5.4.1 V1): only with room for it
+    and its working memory (counted as its size again) beside the model and llama.cpp's
+    :data:`FIT_MARGIN_BYTES`, so reading images never moves part of the model off the card. Otherwise it runs on
+    the processor: slower to read an image, never slower to answer. The model's own fit doesn't count it."""
+
+    return bool(model.projector) and _on_card(model, hardware, context, FIT_MARGIN_BYTES + 2 * model.projector_size)
 
 
 def fit(model: Model, hardware: Hardware, chosen: int | None = None) -> Fit:
