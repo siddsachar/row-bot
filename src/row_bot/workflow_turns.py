@@ -356,12 +356,15 @@ def _delivers(task: Mapping[str, Any], status: str) -> bool:
     return rule == "needs_me" and status in {"unsure", "failed"}
 
 
+# A Markdown heading, or a line that is only bold words: a section's title, not what was said (A3).
+_HEADING = re.compile(r"#{1,6}\s|(\*\*|__)[^*_]+(\*\*|__):?$")
+
+
 def _first_line(text: str) -> str:
-    for line in str(text or "").splitlines():
-        cleaned = line.strip().strip("#*_ ").strip()
-        if cleaned:
-            return cleaned[:240]
-    return ""
+    """The first line with words, after a heading when words follow it (a brief that opens "## Meetings")."""
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip().strip("#*_ ").strip()]
+    said = next((line for line in lines if not _HEADING.match(line)), lines[0] if lines else "")
+    return said.strip("#*_ ").strip()[:240]
 
 
 def _outbound_names() -> set[str]:

@@ -157,6 +157,18 @@ def test_a_runs_notice_quotes_its_answer_not_the_line_it_opened_with(workflows, 
     assert (done["status"], done["notice"]) == ("completed", answer)
 
 
+@pytest.mark.parametrize("heading", ["## Meetings & schedule", "**Meetings & schedule**"])
+def test_a_runs_notice_skips_an_answer_that_opens_with_a_heading(workflows, platform, heading):  # noqa: F811
+    """A3: a morning brief's notice said only "Meetings & schedule", its first section's title."""
+    said = "Two meetings today: design review at 10, then the 1:1 at 3."
+    fake = Recording(reply(f"{heading}\n\n{said}\n\n## Weather\n\nSunny.", ("token", f"{heading}\n\n{said}")))
+    task = create(workflows, "Brief me on my day.", name="Morning brief")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", said)
+
+
 def test_a_post_asks_on_its_full_card_and_the_run_ends_with_the_posts_link(workflows, platform):  # noqa: F811
     fake = Recording((("interrupt", X_POST),), posted())
     task = create(workflows)
