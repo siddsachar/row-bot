@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { nextLookWords, verdictWords } from './words';
+import { nextLookWords, tradeOffWords, verdictWords } from './words';
 
 it('says tonight only for a look at night, and today or tomorrow in the day (FL10)', () => {
   const morning = new Date(2026, 10, 27, 9, 0);
@@ -55,5 +55,45 @@ it('says the difference was in the tries when the table’s task counts tie', ()
   } as unknown as Parameters<typeof verdictWords>[0];
   expect(verdictWords(counted)).toBe(
     'Worse on its own kind of work. Not used.',
+  );
+});
+
+it('says a trade-off with both scores and only the gains the comparison measured (L-10)', () => {
+  const trade = {
+    kind: 'document_lookups' as const,
+    total: 24,
+    new_passed: 15,
+    new_counted: 24,
+    main_passed: 24,
+    main_counted: 24,
+    new_seconds_per_task: 7.7,
+    main_seconds_per_task: 26,
+    main_local: true,
+    gains: ['faster' as const],
+  };
+  expect(tradeOffWords(trade, 1)).toBe(
+    'Your main model passed 24 of 24 document lookups; v1 passed 15. v1 is about 3× faster.',
+  );
+  expect(
+    tradeOffWords(
+      {
+        ...trade,
+        main_seconds_per_task: 12,
+        new_counted: 23,
+        main_local: false,
+        gains: ['faster', 'on_this_computer'],
+      },
+      2,
+    ),
+  ).toBe(
+    'Your main model passed 24 of 24 document lookups; v2 passed 15 of 23. v2 is about 1.6× faster and runs on this computer.',
+  );
+  expect(
+    tradeOffWords(
+      { ...trade, main_local: false, gains: ['on_this_computer'] },
+      1,
+    ),
+  ).toBe(
+    'Your main model passed 24 of 24 document lookups; v1 passed 15. v1 runs on this computer.',
   );
 });

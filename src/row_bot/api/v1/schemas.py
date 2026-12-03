@@ -5237,6 +5237,26 @@ class LearningComparisonRow(WireModel):
     cells: list[LearningComparisonCell] = Field(max_length=3)
     # The new version against its baseline: better, no clear difference, worse, or too few tasks to tell.
     verdict: Literal["better", "same", "worse", "too_few"]
+    # The same against the main model (L-10); null when the main model wasn't compared.
+    main_verdict: Literal["better", "same", "worse", "too_few"] | None = None
+
+
+class LearningTradeOff(WireModel):
+    """L-10: the offered kind of work where the main model did clearly better than the new version: both
+    scores, and what the new version gives in return, from what the comparison measured or knows."""
+
+    kind: LearningKindOfWork
+    total: int = Field(ge=0)
+    new_passed: int = Field(ge=0)
+    new_counted: int = Field(ge=0)
+    main_passed: int = Field(ge=0)
+    main_counted: int = Field(ge=0)
+    new_seconds_per_task: float | None = Field(default=None, ge=0)
+    main_seconds_per_task: float | None = Field(default=None, ge=0)
+    # Whether the main model runs on this computer (null: unknown).
+    main_local: bool | None = None
+    # faster: at least 1.5 times, per task; on_this_computer: the main model is a cloud model.
+    gains: list[Literal["faster", "on_this_computer"]] = Field(min_length=1, max_length=2)
 
 
 class LearningComparison(WireModel):
@@ -5253,6 +5273,8 @@ class LearningComparison(WireModel):
     verdict: Literal["better", "mixed", "worse", "no_difference", "unclear"] | None = None
     line: str = Field(max_length=400)
     recommend: LearningKindOfWork | None = None
+    # Set when the main model did clearly better at the recommended kind of work (L-10).
+    trade_off: LearningTradeOff | None = None
     note: str = Field(max_length=400)
     coding_left_out: bool
     baseline_unavailable: bool

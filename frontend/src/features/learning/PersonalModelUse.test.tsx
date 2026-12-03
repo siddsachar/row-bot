@@ -21,6 +21,7 @@ import {
   fakeIO,
   learningSnapshot,
   noDifferenceComparison,
+  tradeOffComparison,
   trialUse,
 } from './test-data';
 
@@ -292,6 +293,109 @@ it('asks before using v1 (D24): Use v1 for document lookups starts a trial, with
   expect(io.run).toHaveBeenLastCalledWith('undo_use', {
     kind: 'document_lookups',
   });
+});
+
+const TRADE_OFF =
+  'Your main model passed 24 of 24 document lookups; v1 passed 15. v1 is about 3× faster.';
+
+it('an offer the main model did better at says so beside its button: both scores and what v1 gives in return (L-10)', async () => {
+  const user = userEvent.setup();
+  const io = onSnapshot();
+  wrap(
+    <VersionsSection
+      io={io}
+      model={comparedModel({ comparison: tradeOffComparison() })}
+      onReview={vi.fn()}
+    />,
+  );
+  const section = screen.getByRole('region', { name: 'Versions' });
+  // The overall line says what v1 beat, and that the main model did better.
+  expect(section).toHaveTextContent(
+    'Better than the starting model at document lookups, worse at tool workflows. Your main model did better at document lookups.',
+  );
+  expect(within(section).getByText(TRADE_OFF)).toBeVisible();
+  const use = within(section).getByRole('button', {
+    name: 'Use v1 for document lookups',
+  });
+  expect(use).toHaveAccessibleDescription(TRADE_OFF);
+  await user.click(use);
+  expect(io.run).toHaveBeenCalledWith('use_version', {
+    version: 1,
+    kind: 'document_lookups',
+  });
+});
+
+it('the review sheet puts the trade-off right above its Use button', async () => {
+  wrap(
+    <VersionReview
+      open
+      onOpenChange={vi.fn()}
+      io={onSnapshot()}
+      model={comparedModel()}
+      comparison={tradeOffComparison()}
+    />,
+  );
+  const sheet = await screen.findByRole('dialog', {
+    name: 'Personal model v1',
+  });
+  expect(
+    within(sheet).getByRole('button', { name: 'Use v1 for document lookups' }),
+  ).toHaveAccessibleDescription(TRADE_OFF);
+});
+
+it('an offer v1 matches or beats the main model at has no trade-off line', async () => {
+  // v1 passed 10 of 12 document lookups, the main model 11: no clear difference.
+  wrap(
+    <VersionsSection
+      io={onSnapshot()}
+      model={comparedModel()}
+      onReview={vi.fn()}
+    />,
+  );
+  const section = screen.getByRole('region', { name: 'Versions' });
+  expect(section).not.toHaveTextContent('Your main model passed');
+  expect(
+    within(section).getByRole('button', {
+      name: 'Use v1 for document lookups',
+    }),
+  ).not.toHaveAccessibleDescription();
+  wrap(
+    <VersionReview
+      open
+      onOpenChange={vi.fn()}
+      io={onSnapshot()}
+      model={comparedModel()}
+      comparison={comparisonState()}
+    />,
+  );
+  const sheet = await screen.findByRole('dialog', {
+    name: 'Personal model v1',
+  });
+  expect(sheet).not.toHaveTextContent('Your main model passed');
+});
+
+it('asking to keep v1 for work the main model did better at says so too', () => {
+  wrap(
+    <PersonalModelNeeds
+      io={onSnapshot({
+        personal_model: comparedModel({
+          comparison: tradeOffComparison({ reviewed: true }),
+          uses: [trialUse()],
+        }),
+        needs_you: [
+          {
+            id: 'keep:document_lookups',
+            type: 'keep',
+            version: 1,
+            kind: 'document_lookups',
+            title: 'Keep v1 for document lookups?',
+          },
+        ],
+      })}
+      onReview={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole('listitem')).toHaveTextContent(TRADE_OFF);
 });
 
 it('exports v1 to a folder, listing the files it saves', async () => {

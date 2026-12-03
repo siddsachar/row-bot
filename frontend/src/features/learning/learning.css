@@ -520,6 +520,11 @@
 .learning-review-actions .learning-review-more {
   margin-left: auto;
 }
+.learning-review-note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-secondary);
+}
 @media (max-width: 767px) {
   .drawer-panel.learning-review {
     inset: 0;
@@ -564,6 +569,11 @@
 .learning-compare-line {
   margin: 0;
   color: var(--text-primary);
+}
+/* L-10: an offer the main model did better at says so, beside its button. */
+.learning-trade-off {
+  margin: 0;
+  color: var(--text-secondary);
 }
 .learning-compare-rows {
   display: grid;

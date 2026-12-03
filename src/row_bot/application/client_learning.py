@@ -1035,6 +1035,33 @@ def _comparison_arms(items: Any) -> list[dict[str, Any]]:
     return arms[:8]
 
 
+def _trade_off_view(found: Any, recommend: str | None) -> dict[str, Any] | None:
+    """L-10: the offer where the main model did clearly better, with both scores and what the new version
+    gives in return; None for any other offer."""
+
+    if not isinstance(found, dict) or recommend is None or found.get("kind") != recommend:
+        return None
+    gains = [item for item in found.get("gains") or () if item in ("faster", "on_this_computer")]
+    if not gains:
+        return None
+
+    def seconds(value: Any) -> float | None:
+        number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        return float(value) if number and value >= 0 else None
+
+    return {
+        "kind": recommend, "total": max(0, int(found.get("total") or 0)),
+        "new_passed": max(0, int(found.get("new_passed") or 0)),
+        "new_counted": max(0, int(found.get("new_counted") or 0)),
+        "main_passed": max(0, int(found.get("main_passed") or 0)),
+        "main_counted": max(0, int(found.get("main_counted") or 0)),
+        "new_seconds_per_task": seconds(found.get("new_seconds_per_task")),
+        "main_seconds_per_task": seconds(found.get("main_seconds_per_task")),
+        "main_local": found["main_local"] if isinstance(found.get("main_local"), bool) else None,
+        "gains": list(dict.fromkeys(gains)),
+    }
+
+
 def _comparison_view(item: Any) -> dict[str, Any] | None:
     """A ready version's comparison: waiting, running (with its real denominator), paused, or its result."""
 
@@ -1053,7 +1080,8 @@ def _comparison_view(item: Any) -> dict[str, Any] | None:
         "version": item.version, "state": state,
         "done": max(0, int(progress.get("done") or 0)) if state != "done" else 0,
         "total": max(0, int(progress.get("total") or 0)) if state != "done" else 0,
-        "compared_at": None, "arms": [], "rows": [], "verdict": None, "line": "", "recommend": None, "note": "",
+        "compared_at": None, "arms": [], "rows": [], "verdict": None, "line": "", "recommend": None,
+        "trade_off": None, "note": "",
         "coding_left_out": False, "baseline_unavailable": False, "main_unavailable": None, "reviewed": False,
     }
     if result is None:
@@ -1072,13 +1100,15 @@ def _comparison_view(item: Any) -> dict[str, Any] | None:
             "cells": [{"key": key, "passed": max(0, int(value)), "counted": max(0, int(counted.get(key, row.get("total") or 0)))}
                       for key, value in (row.get("passed") or {}).items() if key in keys],
             "verdict": row.get("verdict") if row.get("verdict") in _VERDICTS else "too_few",
+            "main_verdict": row.get("main_verdict") if row.get("main_verdict") in _VERDICTS else None,
         })
     overall = result.get("overall") or {}
+    recommend = overall.get("recommend") if overall.get("recommend") in _ROW_KINDS - {"own_work"} else None
     view.update({
         "compared_at": _iso(result.get("compared_at")), "arms": arms, "rows": rows,
         "verdict": overall.get("verdict") if overall.get("verdict") in _OVERALL else "unclear",
         "line": _text(overall.get("line"), 400),
-        "recommend": overall.get("recommend") if overall.get("recommend") in _ROW_KINDS - {"own_work"} else None,
+        "recommend": recommend, "trade_off": _trade_off_view(overall.get("trade_off"), recommend),
         "note": _text(result.get("note"), 400), "coding_left_out": bool(result.get("left_out")),
         "baseline_unavailable": bool(result.get("baseline_unavailable")),
         "main_unavailable": result.get("main_unavailable") if result.get("main_unavailable") in (

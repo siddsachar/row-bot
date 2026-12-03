@@ -9,6 +9,7 @@ import type {
   LearningKindState,
   LearningOvernight,
   LearningSnapshot,
+  LearningTradeOff,
 } from '../../api/types';
 
 export type TeachCategory = NonNullable<LearningCommand['category']>;
@@ -344,6 +345,36 @@ export const MAIN_UNAVAILABLE: Record<string, string> = {
   limit:
     'Your main model wasn’t compared: what is left of this month’s Learning limit couldn’t cover its runs. The new version was compared with its starting model, on this computer.',
 };
+
+/** 26 s against 7.7 s → "about 3×"; 12 s against 7.5 s → "about 1.6×". */
+function speedWords(slower: number, faster: number) {
+  const ratio = slower / faster;
+  return `about ${ratio >= 2 ? Math.round(ratio) : ratio.toFixed(1)}×`;
+}
+
+/**
+ * L-10: an offer where the main model did better says so, with both scores and what the version
+ * gives in return (only what the comparison measured): "Your main model passed 24 of 24
+ * document lookups; v1 passed 15. v1 is about 3× faster."
+ */
+export function tradeOffWords(trade: LearningTradeOff, version: number) {
+  const name = `v${version}`;
+  const of =
+    trade.new_counted === trade.main_counted ? '' : ` of ${trade.new_counted}`;
+  const scores = `Your main model passed ${trade.main_passed} of ${trade.main_counted} ${kindPhrase(trade.kind)}; ${name} passed ${trade.new_passed}${of}.`;
+  const gains: string[] = [];
+  if (
+    trade.gains.includes('faster') &&
+    trade.main_seconds_per_task &&
+    trade.new_seconds_per_task
+  )
+    gains.push(
+      `is ${speedWords(trade.main_seconds_per_task, trade.new_seconds_per_task)} faster`,
+    );
+  if (trade.gains.includes('on_this_computer'))
+    gains.push('runs on this computer');
+  return gains.length ? `${scores} ${name} ${gains.join(' and ')}.` : scores;
+}
 
 /** Why the personal model's download stopped (designs/learning-ux.md §9). */
 export const DOWNLOAD_FAILURES: Record<string, string> = {
