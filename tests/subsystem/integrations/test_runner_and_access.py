@@ -584,6 +584,45 @@ def test_an_added_package_that_needs_a_key_is_not_checked_or_turned_on_before_it
     assert [(s["id"], s["state"]) for s in done["steps"]][-2:] == [("check", "skipped"), ("turn_on", "skipped")]
 
 
+def test_a_package_that_does_not_start_says_what_failed_and_trying_again_sends_a_fresh_command(monkeypatch):
+    """A2: turning it on ended unconfirmed (its start timed out). Sending that command again would only replay its
+    receipt, so the plan says what failed instead of waiting behind Continue; Try again sends a new command."""
+    from row_bot.application import client_plugin_lifecycle as lifecycle
+    from row_bot.application import plugin_commands
+    from row_bot.plugins import hermes_catalog
+    row = facts.finish(facts.entry("plugin", "kit", "Kit", lifecycle="available"))
+    checked = _package_commands(monkeypatch)
+    answer = plugin_commands.execute_plugin_command
+    turn_on: list[str] = []
+
+    def execute(*, command, **kwargs):
+        if command["type"] != "plugin.enable":
+            return answer(command=command, **kwargs)
+        turn_on.append(command["command_id"])
+        return {"command_id": command["command_id"], "status": "partial", "code": "plugin_operation_unconfirmed"}
+
+    monkeypatch.setattr(plugin_commands, "execute_plugin_command", execute)
+    monkeypatch.setattr(hermes_catalog, "inspect_package", lambda **_: _found())
+    monkeypatch.setattr(lifecycle, "review_plugin_lifecycle", lambda action, plugin_id, **_: {"changes": [], "revision": "r"})
+    monkeypatch.setattr(lifecycle, "execute_plugin_lifecycle", lambda command, **_: {"status": "completed"})
+    reference = {"kind": "plugin", "reference": "https://github.com/example/kit"}
+
+    def add():
+        plan = plans.compute(row, reference, intent="add")
+        paused = plans.start(ctx(), row, reference, digest=plan["digest"], intent="add")
+        review = next(s for s in paused["steps"] if s.get("review"))["review"]
+        return plans.resume(ctx(review_digest=review["digest"]), paused["plan_id"])
+
+    failed = add()
+    said = "Couldn't turn on Kit: it didn't start. Try again; if it happens again, Row-Bot's log has the details."
+    assert (failed["state"], failed["message"]) == ("failed", said)
+    assert [(s["id"], s["state"]) for s in failed["steps"]][-2:] == [("check", "done"), ("turn_on", "failed")]
+    assert checked == ["plugin.test"] and len(turn_on) == 1
+
+    again = add()
+    assert again["state"] == "failed" and len(turn_on) == 2 and turn_on[0] != turn_on[1]
+
+
 def _updating_kit(monkeypatch, origin, entries):
     """An installed package from ``origin`` with the catalog holding ``entries``; records what is read and sent."""
     from row_bot.application import client_plugin_lifecycle as lifecycle
