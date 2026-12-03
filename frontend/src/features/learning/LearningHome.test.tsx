@@ -715,6 +715,24 @@ it('Personal model: this computer says why it recommends a smaller model and wha
   ).toBeVisible();
 });
 
+it('Personal model: while the examples are counted it says so in place of the setup states (L-4)', () => {
+  show(
+    fakeIO(
+      on({
+        personal_model: installedModel({ examples: null }),
+        training: trainingRun({
+          runner: { state: 'nothing_to_do', reason: 'counting' },
+        }),
+      }),
+    ),
+    'model',
+  );
+  expect(screen.getByText('Counting your examples…')).toBeVisible();
+  expect(
+    screen.queryByRole('heading', { name: 'No personal model yet' }),
+  ).toBeNull();
+});
+
 it('Personal model: examples that mostly start the same way say training waits for more kinds of work (FL13)', () => {
   show(
     fakeIO(
