@@ -203,6 +203,53 @@ it('says so when the process is no longer listed', async () => {
   ).toBeInTheDocument();
 });
 
+type Page = Awaited<ReturnType<ProcessIo['load']>>;
+
+it('answers from a read in flight however often it is asked again, then reads once more', async () => {
+  const reads: {
+    signal: AbortSignal;
+    answer: (page: Page) => void;
+  }[] = [];
+  const processes: ProcessIo = {
+    ...io([view()]),
+    load: vi.fn<ProcessIo['load']>(
+      (_scope, signal) =>
+        new Promise<Page>((answer, fail) => {
+          reads.push({ signal, answer });
+          signal.addEventListener('abort', () =>
+            fail(new DOMException('Aborted', 'AbortError')),
+          );
+        }),
+    ),
+  };
+  renderCard(processes);
+  await waitFor(() => expect(reads).toHaveLength(1));
+
+  // Asked again and again while the first read is out (as live events do).
+  for (let ask = 0; ask < 3; ask += 1)
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise((settle) => setTimeout(settle, 0));
+    });
+  expect(reads).toHaveLength(1);
+  expect(reads[0].signal.aborted).toBe(false);
+
+  await act(async () =>
+    reads[0].answer({
+      items: [view()],
+      running: 1,
+      limit_per_conversation: 5,
+      limit_total: 12,
+    }),
+  );
+  expect(
+    await screen.findByRole('group', {
+      name: 'Background process npm run dev: Running · 1m 12s',
+    }),
+  ).toBeInTheDocument();
+  await waitFor(() => expect(reads).toHaveLength(2));
+});
+
 it('keeps counting while it runs, between reads too', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const started = Date.now() - 5000;
