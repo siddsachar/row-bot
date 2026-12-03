@@ -5816,6 +5816,8 @@ class LearningRunnerStatus(WireModel):
         "workflow", "indexing", "dream", "you", "app_closed", "worker_stopped", "out_of_gpu_memory", "out_of_disk",
         "cannot_resume", "data_unreadable", "engine_error", "learning_off", "learning_paused", "extraction",
         "planned", "planning", "up_to_date", "gpu_busy", "memory_busy", "comparing", "narrow_data",
+        # The newest version couldn't start: the next one waits for the person's Train now (L-7).
+        "couldnt_start",
         "hf_signed_out", "hf_no_model", "hf_unknown", "hf_first_run", "hf_over_cap", "hf_no_credit", "hf_network",
         "hf_busy", "hf_not_confirmed",
     ] | None = None

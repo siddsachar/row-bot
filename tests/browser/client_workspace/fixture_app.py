@@ -8640,25 +8640,50 @@ _L2C_EXAMPLES, _L2C_STEPS, _L2C_SECONDS, _L2C_GGUF = 154, 39, 28.1, 2_012_012_12
 
 
 class _FixturePlanner:
-    """Stands in for ``training.planner.Planner``: the example count the spec sets."""
+    """Stands in for ``training.planner.Planner``: the example count the spec sets, and how many begin the same
+    way (``same``; by default they cover several kinds of work). Automatic planning never comes due; a plan the
+    person asks for (Train now, Retrain without it) plans v-next from the count, or says what it waits for."""
 
     def __init__(self) -> None:
         self.engine = None
         self.counts = (37, 100, 37, 4)
+        self.same: int | None = None
 
     def summary(self, *, compute: bool = True):
         from row_bot.learning.training.dataset import DatasetSummary
 
         examples, needed, new, left = self.counts
-        return DatasetSummary(examples=examples, needed=needed, new_examples=new, left_out=left, at=0.0)
+        same = self.same if self.same is not None else examples * 2 // 5
+        rest = max(0, examples - same)
+        return DatasetSummary(examples=examples, needed=needed, new_examples=new, left_out=left, at=0.0,
+                              starts={"read_file": same, "search_notes": rest - rest // 2, "": rest // 2})
+
+    def blocked(self, summary, *, retrain: bool = False):
+        from row_bot.learning.training import releases
+
+        if summary is None or not summary.enough:
+            return "no_data"
+        if not summary.varied:
+            return "narrow_data"
+        if (summary.new_examples < self.recipe().min_new_examples and not retrain
+                and releases.latest_state(started=True) is not None):
+            return "up_to_date"
+        return None
 
     def due(self) -> bool:
         return False
 
     def plan(self, *, force: bool = False, retrain: bool = False):
+        from row_bot.learning import runner
         from row_bot.learning.training.planner import PlanOutcome
 
-        return PlanOutcome(reason="later", summary=self.summary())
+        summary = self.summary()
+        reason = "later" if not force else self.blocked(summary, retrain=retrain)
+        if reason is not None:
+            return PlanOutcome(reason=reason, summary=summary)
+        job = runner.get().supervisor.jobs.plan(steps_total=_L2C_STEPS, checkpoint_every=10,
+                                                dataset={"id": "ds_" + "e" * 32, "examples": summary.examples})
+        return PlanOutcome(job=job, summary=summary)
 
     def recipe(self):
         from row_bot.learning.training import recipes
@@ -8803,6 +8828,15 @@ def l2c_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
     if action == "examples":  # name: "37" (needs more) or "154" (enough)
         count = int(name or 37)
         planner.counts = (count, 100, count if count < 100 else 0, 4 if count < 100 else 11)
+    elif action == "narrow":  # L-8: 448 examples, 230 of them begin the same way
+        planner.counts, planner.same = (448, 100, 0, 11), 230
+    elif action == "card-held":
+        # L-2: a chat on a local model stopped Train now's run; once you're done, another app's model still holds
+        # the card (Row-Bot's own had nothing to give back).
+        supervisor.gpu_free = lambda: False
+        supervisor.release_idle = lambda: False
+        supervisor.stop_now("local_gpu")
+        supervisor.wait_idle(10)
     elif action == "train":  # v1 planned from 154 examples, started, at step 17 of 39
         job = supervisor.jobs.plan(steps_total=_L2C_STEPS, checkpoint_every=10,
                                    dataset={"id": "ds_" + "e" * 32, "examples": _L2C_EXAMPLES})
@@ -8824,6 +8858,7 @@ def l2c_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
         # (O105): Train now waits.
         if action == "gpu-busy":
             supervisor.gpu_free = lambda: False
+            supervisor.release_idle = lambda: False  # another app's model: Row-Bot has none of its own to give back
         else:
             supervisor.memory_free = lambda: False
         planner.counts = (_L2C_EXAMPLES, 100, _L2C_EXAMPLES, 11)

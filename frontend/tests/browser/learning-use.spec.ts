@@ -367,7 +367,42 @@ test('a deleted chat v1 was trained on asks to retrain without it', async ({
   ).toBeVisible();
   await shoot(page, info, 'retrain-without');
   await item.getByRole('button', { name: 'Retrain without it' }).click();
-  await expect(notice(page, /without that chat\.$/)).toBeVisible();
+  await expect(
+    notice(
+      page,
+      'v2 is planned without that chat. It trains during quiet hours.',
+    ),
+  ).toBeVisible();
+  await expect(item).toHaveCount(0);
+});
+
+test('L-8: Retrain without it names what training waits for, and leaves Needs you', async ({
+  page,
+}, info) => {
+  await readyV1(page);
+  await l2c2(page, 'compared', 'better');
+  await l2c2(page, 'retrain');
+  await l2c(page, 'narrow');
+  await openOverview(page);
+  const item = needs(page)
+    .getByRole('listitem')
+    .filter({ hasText: 'A deleted chat was used to train v1.' });
+  await item.getByRole('button', { name: 'Retrain without it' }).click();
+  await expect(
+    notice(
+      page,
+      'Needs more varied examples: 230 of 448 start the same way. Row-Bot retrains without that chat once your examples cover more kinds of work.',
+    ),
+  ).toBeVisible();
+  await expect(item).toHaveCount(0);
+  await shoot(page, info, 'retrain-waits-for-variety');
+  await openModel(page);
+  await expect(
+    page
+      .getByRole('region', { name: 'Training' })
+      .getByText('Needs more varied examples · 230 of 448 start the same way'),
+  ).toBeVisible();
+  await shoot(page, info, 'model-after-retrain-asked');
 });
 
 test('the chat says which replies the personal model gave, and when the main model finished one', async ({

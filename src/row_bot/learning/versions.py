@@ -31,6 +31,10 @@ logger = logging.getLogger(__name__)
 
 NEEDS_FILE = "needs_you.json"
 EXPORT_NAME = "row-bot-personal-v{version}"
+# In the Needs you file, beside what the person answered: when they last asked to retrain while it couldn't run.
+RETRAIN_ASKED = "asked:retrain"
+# What a retrain the person asked for can wait on by itself: more examples, or more kinds of work.
+WAITS_FOR_EXAMPLES = ("no_data", "narrow_data")
 
 
 class VersionError(ValueError):
@@ -357,15 +361,30 @@ def needs_you(root: Path | None = None, *, jobs: Any = None, now: float | None =
     return sorted(found, key=lambda entry: entry["at"], reverse=True)
 
 
+def retrain_waits(root: Path | None = None, *, jobs: Any = None) -> bool:
+    """The person asked to retrain without a deleted chat while the examples couldn't plan it, and no version
+    was planned since: the next one is planned as soon as they can, without waiting for new examples (L-8)."""
+
+    asked = dismissed(root).get(RETRAIN_ASKED)
+    if not asked or not gate.store_exists(root):
+        return False
+    planned = [job.created_at for job in (jobs or _jobs(root)).all() if job.state not in ("failed", "stopped")]
+    return asked > max(planned, default=0.0)
+
+
 def retrain_without(version: int, *, planner: Any, root: Path | None = None,
                     clock: Callable[[], float] = time.time) -> Any:
     """"Retrain without it": plan the next version now, without the deleted chat's examples (they are
-    already gone from the data). The Needs you line goes once a newer version is planned."""
+    already gone from the data). The Needs you line goes once it is planned, or once it waits only for
+    the examples (L-8): then nothing more is asked of the person, the Training section says what it waits
+    for, and the retrain is remembered (:func:`retrain_waits`)."""
 
     if get(version, root) is None:
         raise VersionError("version_missing")
     outcome = planner.plan(force=True, retrain=True)
-    if outcome.job is not None:
+    if outcome.job is None and outcome.reason in WAITS_FOR_EXAMPLES:
+        dismiss(RETRAIN_ASKED, root=root, clock=clock)
+    if outcome.job is not None or outcome.reason in WAITS_FOR_EXAMPLES:
         dismiss(f"retrain:v{int(version)}", root=root, clock=clock)
     return outcome
 
@@ -384,6 +403,7 @@ __all__ = [
     "needs_you",
     "offered",
     "ready_ref",
+    "retrain_waits",
     "retrain_without",
     "suggested_folder",
 ]
