@@ -200,6 +200,9 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
   const [error, setError] = useProviderSettingsValue(session, 'error', '');
   const [notice, setNotice] = useProviderSettingsValue(session, 'notice', '');
   const epoch = useRef(0);
+  // The sign-in page opens from the window that pressed Connect, in its own
+  // browser (V3); the "Open sign-in page" link stays for a blocked one.
+  const openPage = useContext(RuntimeContext)?.platform.openExternal;
   const locked = !!busy || !!pending || cancelling || !session.active;
   const account = snapshot?.accounts.find(
     (item) => item.provider_id === provider,
@@ -334,8 +337,9 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
           /* The conflict below is shown instead. */
         }
       }
-      setError(clientError(cause).message);
       setBusy('');
+      if (forgotten(cause)) return;
+      setError(clientError(cause).message);
       if (operation === 'start') props.onStarted?.(null);
       return;
     }
@@ -363,7 +367,12 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
       setCode('');
       setPending(null);
       session.resolved();
-      if (operation === 'start') props.onStarted?.(result.flow ?? null);
+      if (operation === 'start' && props.onStarted)
+        props.onStarted(result.flow ?? null);
+      else if (operation === 'start') {
+        const page = safeLogin(result.flow?.authorization_url ?? null);
+        if (page) void openPage?.(page);
+      }
       // A check that is still waiting says nothing (the status line does).
       setNotice(
         operation === 'check'
@@ -376,6 +385,7 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
       );
       if (generation === epoch.current) props.onSaved(result.accounts);
     } catch (cause) {
+      if (forgotten(cause)) return;
       const refused = clientError(cause);
       setError(refused.message);
       if (operation === 'start') props.onStarted?.(null);
@@ -410,6 +420,21 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
     // performDirect reads the current session; the guard runs it once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.autoStart, snapshot, locked, retained, provider]);
+  /**
+   * The server no longer has this sign-in (Row-Bot restarted, or it ended):
+   * it's cleared so Connect starts a new one (V3). False for any other refusal.
+   */
+  function forgotten(cause: unknown) {
+    if (clientError(cause).code !== 'subscription_flow_unavailable')
+      return false;
+    setFlow(null);
+    setPending(null);
+    setCode('');
+    session.resolved();
+    setError('');
+    setNotice('That sign-in has ended. Connect to start a new one.');
+    return true;
+  }
   async function readReceipt() {
     if (busy || !pending || !session.active) return;
     const abort = session.read();
@@ -502,7 +527,8 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
         }
       }
     } catch (cause) {
-      if (!abort.signal.aborted) setError(clientError(cause).message);
+      if (!abort.signal.aborted && !forgotten(cause))
+        setError(clientError(cause).message);
     } finally {
       session.finishRead(abort);
       setBusy('');

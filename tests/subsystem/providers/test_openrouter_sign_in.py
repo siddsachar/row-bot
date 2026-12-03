@@ -39,7 +39,8 @@ def openrouter(monkeypatch):
         return _Response()
 
     monkeypatch.setattr(httpx, "post", post)
-    monkeypatch.setattr(openrouter_sign_in, "_open_browser", state.opened.append)
+    # The window that pressed sign in opens the page (V3): Row-Bot itself never opens a browser.
+    monkeypatch.setattr("webbrowser.open", lambda url, *_a, **_k: state.opened.append(url))
     monkeypatch.setattr(credential_controls, "save_api_key", lambda provider, key, **_k: state.saved.append((provider, key)))
     monkeypatch.setattr(provider_settings_commands, "invalidate_provider_runtime", lambda: None)
     monkeypatch.setattr(model_catalog_cache, "provider_connection_changed", lambda *a, **k: None)
@@ -63,11 +64,11 @@ def _visit(url: str) -> tuple[int, str]:
         return error.code, error.read().decode()
 
 
-def test_on_this_computer_the_browser_opens_openrouter_and_its_code_becomes_the_saved_key(openrouter):
+def test_on_this_computer_openrouters_code_comes_back_by_loopback_and_becomes_the_saved_key(openrouter):
     flow = openrouter.module.start(owner_id="owner", device=_device())
 
     assert flow["phase"] == "waiting" and flow["route"] == "this_computer"
-    assert openrouter.opened == [flow["url"]]
+    assert openrouter.opened == [], "the window that pressed sign in opens the page, in its own browser"
     query = parse_qs(urlparse(flow["url"]).query)
     assert flow["url"].startswith("https://openrouter.ai/auth?")
     assert query["code_challenge_method"] == ["S256"]
@@ -154,3 +155,15 @@ def test_a_reached_free_limit_reads_as_a_plain_sentence(raw, reason):
     from row_bot.application.turn_failure import failure_reason
 
     assert failure_reason(raw).startswith(reason)
+
+
+def test_pressing_sign_in_again_picks_up_the_waiting_one(openrouter):
+    """One sign-in at a time (V3): a second press gets the same page back, so whichever tab the person finishes
+    in is the one that counts; another window's sign-in is its own, and a cancelled one gives way."""
+    first = openrouter.module.start(owner_id="owner", device=_device())
+    again = openrouter.module.start(owner_id="owner", device=_device())
+    assert (again["flow_id"], again["url"]) == (first["flow_id"], first["url"])
+
+    assert openrouter.module.start(owner_id="another-window", device=_device())["flow_id"] != first["flow_id"]
+    openrouter.module.cancel(owner_id="owner", flow_id=first["flow_id"])
+    assert openrouter.module.start(owner_id="owner", device=_device())["flow_id"] != first["flow_id"]

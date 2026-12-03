@@ -6,7 +6,10 @@ like a pasted one, so every OpenRouter model (its free ones too) then works.
 
 The browser comes back to a one-time loopback address when it runs on the
 computer Row-Bot runs on, and to Row-Bot's public HTTPS address from another
-device (a phone, a hosted Row-Bot). Nothing is sent before the person starts it.
+device (a phone, a hosted Row-Bot). The window that pressed sign in opens the
+page itself, so it opens in that browser, and pressing again picks up the
+waiting sign-in rather than starting a second one (V3). Nothing is sent before
+the person starts it.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ AUTH_URL = "https://openrouter.ai/auth"
 KEYS_URL = "https://openrouter.ai/api/v1/auth/keys"
 CALLBACK_PATH = "/api/v1/settings/providers/openrouter/sign-in/callback"
 TTL = 600  # Seconds a sign-in waits for the browser to come back.
+REUSE_SECONDS = 60  # A waiting sign-in with less left than this gives way to a new one.
 _DONE = {"done", "failed", "cancelled", "expired", "unavailable"}
 
 
@@ -65,9 +69,15 @@ def _auth_url(callback: str, challenge: str) -> str:
 
 
 def start(*, owner_id: str, device: Any) -> dict:
-    """Start a sign-in; the page to open comes back with it (this computer's browser opens it too)."""
+    """Start a sign-in, or pick up this window's waiting one; the page to open comes back with it."""
     from row_bot.application.client_account_oauth import public_callback_origin
 
+    with _LOCK:
+        _expire()
+        waiting = next((item for item in _FLOWS.values() if item.owner_id == owner_id and item.phase == "waiting"
+                        and TTL - (time.monotonic() - item.started) >= REUSE_SECONDS), None)
+        if waiting is not None:
+            return _snapshot(waiting)
     verifier, challenge = _pkce()
     flow = _Flow(str(uuid.uuid4()), owner_id, secrets.token_urlsafe(32), verifier,
                  "this_computer" if device.on_this_computer else "device")
@@ -87,8 +97,6 @@ def start(*, owner_id: str, device: Any) -> dict:
     with _LOCK:
         _expire()
         _FLOWS[flow.flow_id] = flow
-    if device.on_this_computer:
-        _open_browser(flow.url)
     return _snapshot(flow)
 
 
@@ -191,11 +199,6 @@ def _exchange(code: str, verifier: str) -> str:
     if not key:
         raise RuntimeError("OpenRouter returned no key")
     return key
-
-
-def _open_browser(url: str) -> None:
-    import webbrowser
-    webbrowser.open(url)
 
 
 class _Loopback6(HTTPServer):
