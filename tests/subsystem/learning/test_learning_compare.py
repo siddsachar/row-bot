@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections import Counter
 
 import pytest
 
@@ -279,6 +280,48 @@ def test_someone_using_row_bot_stops_the_comparison_and_it_runs_again_later(read
     assert stopped.value.code == "in_use" and FakeWorker.instances[-1].stopped
     assert model_compare.read_comparison(1, ready) is None
     assert model_compare.read_progress(1, ready)["state"] == "paused"
+
+
+def test_an_interrupted_comparison_goes_on_where_it_was_and_runs_no_finished_problem_again(ready, monkeypatch):
+    """L-9: paused in its hidden phase (the person used Row-Bot), a comparison started again ran its hidden problems
+    from scratch (about an hour lost) and its count fell back from 441 of 489 to near 0."""
+
+    def busy() -> bool:  # the person starts using Row-Bot after 40 hidden runs
+        return sum(task.startswith(HIDDEN_IDS) for task, _arm, _ in FakeWorker.instances[-1].asked) >= 40
+
+    comparer = _comparer(ready, plan=model_compare.Plan(visible_per_pack=2, hidden_repeats=2))
+    comparer._busy = busy  # noqa: SLF001
+    with pytest.raises(model_compare.CompareError) as paused:
+        comparer.run(1)
+    assert paused.value.code == "in_use"
+    first = list(FakeWorker.instances[-1].asked)
+    where = model_compare.read_progress(1, ready)
+    assert (where["state"], where["done"], where["total"]) == ("paused", len(first), 3 * (6 + 24 * 2))
+    kept = model_compare.runs_path(1, ready).read_text(encoding="utf-8")
+    assert not any(task in kept for task, _arm, _ in first)  # hashes, counts and codes: no task (E10)
+
+    written: list[dict] = []
+    write = model_compare._write_json  # noqa: SLF001
+
+    def recording(path, value):
+        if path == model_compare.progress_path(1, ready):
+            written.append(dict(value))
+        write(path, value)
+
+    monkeypatch.setattr(model_compare, "_write_json", recording)
+    comparer._busy = lambda: False  # noqa: SLF001
+    result = comparer.run(1)
+
+    runs = Counter((task, arm) for task, arm, _ in [*first, *FakeWorker.instances[-1].asked])
+    hidden = {key: count for key, count in runs.items() if key[0].startswith(HIDDEN_IDS)}
+    assert len(hidden) == 24 * 3 and set(hidden.values()) == {2}  # each hidden run once in all, none again
+    assert {count for key, count in runs.items() if key not in hidden} == {1}  # and each visible task
+    # The count went on from where it was, never back.
+    done = [item["done"] for item in written]
+    assert done[0] == where["done"] and done == sorted(done) and done[-1] == where["total"]
+    assert written[-1]["state"] == "done" and not model_compare.runs_path(1, ready).exists()
+    docs = next(row for row in result["rows"] if row["kind"] == "document_lookups")
+    assert docs["total"] == 2 + 8 and docs["passed"]["v1"] == docs["passed"]["main"] == 10
 
 
 def test_a_comparison_holds_the_card_while_it_runs_and_not_after_even_when_it_stops(ready):

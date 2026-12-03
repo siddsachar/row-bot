@@ -42,6 +42,7 @@ The metric definitions below are fixed points (E4): no strategy can change them.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -51,6 +52,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from row_bot import learning as gate
@@ -1158,22 +1160,16 @@ class ArmCache:
         return self._entries
 
     def get(self, key: str, task: PackTask) -> CaseResult | None:
-        found = self._load().get(key)
-        if found is None or found.get("status") not in ("passed", "failed", "budget"):
-            return None
-        self.hits += 1
-        return CaseResult(task.id, "pack", task.kind_of_work, found["status"], str(found.get("check") or ""),
-                          int(found.get("tokens") or 0), int(found.get("local_tokens") or 0),
-                          int(found.get("steps") or 0), float(found.get("seconds") or 0.0), "kept from an earlier test",
-                          str(found.get("cause") or ""), bool(found.get("guarded")))
+        found = _kept_case(self._load().get(key), task, "kept from an earlier test")
+        if found is not None:
+            self.hits += 1
+        return found
 
     def put(self, key: str, case: CaseResult) -> None:
-        if case.status not in ("passed", "failed", "budget"):
+        if case.status not in _KEPT:
             return  # an error or a stop is never kept: it runs again next time
         entries = self._load()
-        entries[key] = {"at": round(float(self.clock()), 3), "status": case.status, "check": case.check,
-                        "tokens": case.tokens, "local_tokens": case.local_tokens, "steps": case.steps,
-                        "seconds": case.seconds, "cause": case.cause, "guarded": case.guarded}
+        entries[key] = {"at": round(float(self.clock()), 3), **_kept_entry(case)}
         if len(entries) > _CACHE_ENTRIES:
             for old in sorted(entries, key=lambda item: entries[item]["at"])[: len(entries) - _CACHE_ENTRIES]:
                 entries.pop(old, None)
@@ -1189,6 +1185,103 @@ class ArmCache:
             self._dirty = False
         except OSError:
             logger.info("Learning couldn't keep its main-model results")
+
+
+_KEPT = ("passed", "failed", "budget")
+
+
+def _kept_entry(case: CaseResult) -> dict[str, Any]:
+    """What a kept result holds: counts and codes, never a task, its id or its text (E10)."""
+
+    return {"status": case.status, "check": case.check, "tokens": case.tokens, "local_tokens": case.local_tokens,
+            "steps": case.steps, "seconds": case.seconds, "cause": case.cause, "guarded": case.guarded}
+
+
+def _kept_case(found: Mapping[str, Any] | None, item: PackTask | ReplayCase, detail: str) -> CaseResult | None:
+    if found is None or found.get("status") not in _KEPT:
+        return None
+    task_id, suite = (item.id, "pack") if isinstance(item, PackTask) else (item.decision_id, "replay")
+    return CaseResult(task_id, suite, item.kind_of_work, found["status"], str(found.get("check") or ""),
+                      int(found.get("tokens") or 0), int(found.get("local_tokens") or 0), int(found.get("steps") or 0),
+                      float(found.get("seconds") or 0.0), detail, str(found.get("cause") or ""),
+                      bool(found.get("guarded")))
+
+
+def _sha(value: Any) -> str:
+    import hashlib
+
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+class RunJournal:
+    """Every run one comparison finished, every arm's, pack tasks and replayed decisions alike (L-9), so a
+    comparison that was interrupted (the person using Row-Bot, memory extraction taking the card, Row-Bot
+    quitting) goes on where it was instead of running them again. Each run is appended as it finishes; an error
+    or a stop isn't kept, so it runs again. Like the arm cache, its keys are hashes and its entries counts and
+    codes, never a task, its id or its text (E10). Only this module reads it; the comparison's owner deletes it
+    (:meth:`clear`) once the comparison is done."""
+
+    def __init__(self, path: Any) -> None:
+        self.path = Path(path)
+        self._entries: dict[str, dict[str, Any]] | None = None
+
+    @staticmethod
+    def mark(arm: Arm, budget: Budget, signature: str) -> str:
+        """Who ran and how: the arm (its model, guidance and serving shape), the budget, the metric and the runner."""
+
+        return _sha([arm.name, str(arm.model_ref or ""), list(arm.guidance), [list(item) for item in arm.lessons],
+                     [list(item) for item in arm.ways], arm.serve_context, arm.sees_images, METRIC_VERSION,
+                     budget.to_dict(), signature])
+
+    @staticmethod
+    def digest(item: PackTask | ReplayCase) -> str:
+        return _sha(item.to_dict() if isinstance(item, PackTask) else {"id": item.decision_id, **item.to_content()})
+
+    @staticmethod
+    def key(mark: str, digest: str, repeat: int) -> str:
+        return _sha([mark, digest, int(repeat)])
+
+    def _load(self) -> dict[str, dict[str, Any]]:
+        if self._entries is None:
+            self._entries = {}
+            try:
+                lines = self.path.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                lines = []
+            for line in lines:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue  # a line a crash cut short: that run goes again
+                if isinstance(entry, dict) and isinstance(entry.get("key"), str):
+                    self._entries[entry["key"]] = entry
+        return self._entries
+
+    def count(self, arms: Sequence[Arm], budget: Budget, signature: str) -> int:
+        """How many runs of these arms (at this budget, metric and runner) it holds."""
+
+        marks = {self.mark(arm, budget, signature) for arm in arms}
+        return sum(1 for entry in self._load().values() if entry.get("arm") in marks)
+
+    def get(self, key: str, item: PackTask | ReplayCase) -> CaseResult | None:
+        return _kept_case(self._load().get(key), item, "run before the comparison was interrupted")
+
+    def put(self, key: str, mark: str, case: CaseResult) -> None:
+        if case.status not in _KEPT:
+            return
+        entry = {"key": key, "arm": mark, **_kept_entry(case)}
+        self._load()[key] = entry
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8", newline="\n") as handle:
+                handle.write(json.dumps(entry, sort_keys=True) + "\n")
+        except OSError:
+            logger.info("Learning couldn't keep a comparison's run for its resume")
+
+    def clear(self) -> None:
+        self._entries = None
+        with contextlib.suppress(OSError):
+            self.path.unlink(missing_ok=True)
 
 
 # ── Comparisons ─────────────────────────────────────────────────────────────
@@ -1464,7 +1557,8 @@ def compare(arms: Sequence[Arm], *, tasks: Sequence[PackTask] = (), replay: Sequ
             suite: Literal["replay", "pack", "practice"] | None = None, runner: PackRunner | None = None,
             cache: ArmCache | None = None, on_case: Callable[[str, CaseResult], None] | None = None,
             repeats: int = 1, seed: int = ANALYSIS_SEED, kind_key: Callable[[str], str] | None = None,
-            pairs: Sequence[tuple[str, str]] = (), order: str = "interleaved") -> Comparison:
+            pairs: Sequence[tuple[str, str]] = (), order: str = "interleaved",
+            journal: RunJournal | None = None) -> Comparison:
     """Run every arm on the same pack tasks and replayed decisions, with the same budget.
 
     The first arm is the baseline the others are compared with. A judge is used only
@@ -1475,13 +1569,15 @@ def compare(arms: Sequence[Arm], *, tasks: Sequence[PackTask] = (), replay: Sequ
     and groups kinds of work with ``kind_key``. ``pairs`` ((baseline, arm) names) adds the analysis
     of more pairs than each arm against the first (an ablation's own contrasts). ``order="model"`` runs one
     arm's problems after the other's, for models that can't stay loaded together (the same results).
+    ``journal`` keeps every run as it finishes, so the same comparison interrupted and started again
+    doesn't run them again (L-9).
     """
 
     return _compare(arms, list(tasks), list(replay), client=client, judge=judge, calibration=calibration,
                     budget=budget, meter=meter, store=store, save=save, clock=clock, backend=backend,
                     suite=suite or ("replay" if replay and not tasks else "pack"), aggregate_only=False,
                     runner=runner, cache=cache, on_case=on_case, repeats=repeats, seed=seed, kind_key=kind_key,
-                    pairs=pairs, order=order)
+                    pairs=pairs, order=order, journal=journal)
 
 
 def _compare(arms: Sequence[Arm], tasks: list[PackTask], replay: list[ReplayCase], *, client: ModelClient | None,
@@ -1493,7 +1589,7 @@ def _compare(arms: Sequence[Arm], tasks: list[PackTask], replay: list[ReplayCase
              kind_key: Callable[[str], str] | None = None,
              pairs: Sequence[tuple[str, str]] = (),
              inspect: Callable[[Mapping[str, list[CaseResult]]], None] | None = None,
-             order: str = "interleaved") -> Comparison:
+             order: str = "interleaved", journal: RunJournal | None = None) -> Comparison:
     """``inspect`` sees every arm's per-problem results before they are dropped: only this module's own
     analyses pass it (the freeze evaluation), so no per-problem result leaves an audit run (E10)."""
 
@@ -1529,6 +1625,8 @@ def _compare(arms: Sequence[Arm], tasks: list[PackTask], replay: list[ReplayCase
     # when the models can't stay loaded together) every run of one arm, then the next arm's: the same runs, kept
     # in the same order per arm, so the results and their pairing are exactly the interleaved ones (C1).
     units = [(item, repeat) for item in items for repeat in range(repeats)]
+    marks = {arm.name: RunJournal.mark(arm, budget, signature) for arm in arms} if journal is not None else {}
+    digests = {id(item): RunJournal.digest(item) for item in items} if journal is not None else {}
 
     def run_one(arm: Arm, item: PackTask | ReplayCase, repeat: int) -> CaseResult:
         left = None if budget.arm_tokens is None else budget.arm_tokens - spent[arm.name]
@@ -1544,6 +1642,17 @@ def _compare(arms: Sequence[Arm], tasks: list[PackTask], replay: list[ReplayCase
             if on_case is not None:
                 on_case(arm.name, kept)
             return kept  # nothing spent: the result is from an earlier test (O31)
+        run_key = ""
+        if journal is not None:
+            run_key = RunJournal.key(marks[arm.name], digests[id(item)], repeat)
+            before = journal.get(run_key, item)
+            if before is not None:
+                # This comparison ran it before it was interrupted (L-9): spent then, and not run again.
+                spent[arm.name] += before.tokens
+                spent_local[arm.name] += before.local_tokens
+                if on_case is not None:
+                    on_case(arm.name, before)
+                return before
         if isinstance(item, PackTask) and runner is not None:
             result = runner.run(item, arm, budget=budget, meter=meter, arm_left=left)
         elif isinstance(item, PackTask):
@@ -1554,6 +1663,8 @@ def _compare(arms: Sequence[Arm], tasks: list[PackTask], replay: list[ReplayCase
                                      arm_left=left)
         if key is not None and cache is not None:
             cache.put(key, result)
+        if journal is not None:
+            journal.put(run_key, marks[arm.name], result)
         spent[arm.name] += result.tokens
         spent_local[arm.name] += result.local_tokens
         if on_case is not None:
@@ -1887,7 +1998,8 @@ def audit_check(arms: Sequence[Arm], *, asked_by: str, client: ModelClient | Non
                 seed: int = ANALYSIS_SEED, combine_with: Comparison | None = None,
                 kind_key: Callable[[str], str] | None = None, pairs: Sequence[tuple[str, str]] = (),
                 corrected: bool | None = None, focus: Focus | None = None,
-                leave_out: str | None = None, order: str = "interleaved") -> Comparison:
+                leave_out: str | None = None, order: str = "interleaved",
+                journal: RunJournal | None = None) -> Comparison:
     """Run the arms on the vault's hidden tasks. Only aggregates come back: counts per kind of
     work and tokens per arm, and the paired analysis; no task, id or text (E10).
 
@@ -1901,7 +2013,8 @@ def audit_check(arms: Sequence[Arm], *, asked_by: str, client: ModelClient | Non
     comparison of the same arms) adds the analysis of visible and hidden problems together, and
     ``pairs`` the analysis of more (baseline, arm) pairs.
     ``verifiers`` leaves out hidden tasks checked any other way (``code_tests`` need a container
-    for automatic runs, O21); ``on_progress(done, total)`` counts tasks, nothing more.
+    for automatic runs, O21); ``on_progress(done, total)`` counts tasks, nothing more. ``journal`` keeps
+    each run as it finishes (hashes, counts and codes only), so an interrupted check goes on where it was (L-9).
 
     ``focus`` (a change's test, L3b) runs only some of the person's hidden work, chosen here: the problems
     from the chats its evidence came from first, then up to ``own`` problems of its kind of work (held-out
@@ -1939,7 +2052,7 @@ def audit_check(arms: Sequence[Arm], *, asked_by: str, client: ModelClient | Non
     return _compare(arms, tasks, replay, client=client, judge=judge, calibration=calibration, budget=budget,
                     meter=meter, store=saved, save=save, clock=clock, backend=backend, suite="audit",
                     aggregate_only=True, runner=runner, cache=cache, on_case=counted, repeats=repeats, seed=seed,
-                    combine_with=combine_with, kind_key=kind_key, pairs=pairs, order=order)
+                    combine_with=combine_with, kind_key=kind_key, pairs=pairs, order=order, journal=journal)
 
 
 def audit_size(*, asked_by: str, store: Any | None = None, packs: Iterable[str] | None = None,
@@ -2566,6 +2679,7 @@ __all__ = [
     "ModelReply",
     "ReplayCase",
     "ReplaySet",
+    "RunJournal",
     "VARIANCE_NOTE",
     "audit_check",
     "audit_looks",

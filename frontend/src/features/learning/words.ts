@@ -698,11 +698,7 @@ export function verdictWords(
   test: NonNullable<LearningChangeView['test']>,
 ): string {
   const own = test.rows?.[0];
-  if (
-    test.too_small &&
-    own !== undefined &&
-    (test.verdict === 'no_difference' || test.verdict === 'worse')
-  )
+  if (own !== undefined && tooSmallToTell(test))
     return `Too small a test to tell: only ${plural(own.total, 'task')} like it that it hadn’t seen. Not used.`;
   const tie = own !== undefined && own.without === own.with_change;
   if (tie && test.verdict === 'worse')
@@ -710,6 +706,28 @@ export function verdictWords(
   if (tie && test.verdict === 'better')
     return 'Better on work it hadn’t seen: as many tasks passed, but they passed more often over repeated tries.';
   return VERDICT_LINES[test.verdict];
+}
+
+function tooSmallToTell(
+  test: NonNullable<LearningChangeView['test']>,
+): boolean {
+  return (
+    Boolean(test.too_small) &&
+    test.rows?.[0] !== undefined &&
+    (test.verdict === 'no_difference' || test.verdict === 'worse')
+  );
+}
+
+/**
+ * The note after the verdict line ("Testing used 1.6M tokens · Small test, so expect some variation.").
+ * When the line already says the test was too small to tell, the note doesn’t say it again.
+ */
+export function testNoteWords(
+  test: NonNullable<LearningChangeView['test']>,
+): string {
+  return tooSmallToTell(test)
+    ? test.note.replace(' · Small test, so expect some variation', '')
+    : test.note;
 }
 
 /** "Lesson for document lookups", "Way of working for tool workflows · How Row-Bot uses its tools". */

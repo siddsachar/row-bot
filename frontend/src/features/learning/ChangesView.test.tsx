@@ -274,6 +274,63 @@ it('a change that wasn’t better is listed under Not used with why', () => {
   expect(within(list).getByText('Turned down')).toBeVisible();
 });
 
+it('a test too small to tell doesn’t also say it was a small test; one that could tell still does', () => {
+  const test = {
+    verdict: 'no_difference' as const,
+    rows: [
+      { label: 'Other it hadn’t seen', total: 5, without: 2, with_change: 2 },
+      { label: 'Other tasks', total: 6, without: 4, with_change: 5 },
+    ],
+    note: 'Testing used 1.6M tokens · Small test, so expect some variation. 2 tasks from the same chats weren’t run: Learning can’t check long written answers yet.',
+    small: true,
+    too_small: true,
+  };
+  const notUsed = (id: string, title: string, too_small: boolean) =>
+    testedChange({
+      id,
+      title,
+      state: 'not_used',
+      not_used: 'not_better',
+      test: { ...test, too_small },
+    });
+  show(
+    fakeIO(
+      on({
+        changes: [
+          notUsed('p_small', 'Use the status card format', true),
+          notUsed('p_same', 'Name the file first', false),
+        ],
+      }),
+    ),
+    'changes',
+  );
+  fireEvent.click(screen.getByRole('radio', { name: 'Not used' }));
+
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Review Use the status card format' }),
+  );
+  let sheet = screen.getByRole('dialog', {
+    name: 'Use the status card format',
+  });
+  expect(
+    within(sheet).getByText(
+      'Too small a test to tell: only 5 tasks like it that it hadn’t seen. Not used. Testing used 1.6M tokens. 2 tasks from the same chats weren’t run: Learning can’t check long written answers yet.',
+    ),
+  ).toBeVisible();
+  expect(within(sheet).queryByText(/expect some variation/)).toBeNull();
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Close review' }));
+
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Review Name the file first' }),
+  );
+  sheet = screen.getByRole('dialog', { name: 'Name the file first' });
+  expect(
+    within(sheet).getByText(
+      /^No clear difference\. Not used\. Testing used 1\.6M tokens · Small test, so expect some variation\./,
+    ),
+  ).toBeVisible();
+});
+
 it('Overview shows the test running now, in tasks done', () => {
   show(
     fakeIO(
