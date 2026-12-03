@@ -41,6 +41,19 @@ const STATUS: Record<
  * Open signs the person's browser in with a one-time link; Reset brings it
  * back to its pack.
  */
+/**
+ * How the sign-ins a new sandbox may use reach it (SB4): keys are copied and
+ * removed on Delete; a ChatGPT or Grok sign-in is lent while it runs.
+ */
+function signInNote(signIns: { lent?: boolean }[]) {
+  const lent = signIns.filter((item) => item.lent).length;
+  if (lent === 0)
+    return 'Copied into the sandbox and removed when it’s deleted. Others sign in inside it.';
+  if (lent === signIns.length)
+    return 'Lent while it runs, never copied: your Row-Bot keeps renewing it. Others sign in inside it.';
+  return 'Keys are copied into the sandbox and removed when it’s deleted; ChatGPT and Grok are lent while it runs, never copied. Others sign in inside it.';
+}
+
 export function SandboxSettings() {
   const { controller, platform } = useRuntime();
   const [page, setPage] = useState<RowBotSandboxPage | null>(null);
@@ -301,10 +314,7 @@ export function SandboxSettings() {
         {page.sign_ins.length > 0 && (
           <fieldset className="sandbox-sign-ins">
             <legend>Sign-ins it may use</legend>
-            <p>
-              Copied into the sandbox and removed when it’s deleted. Others sign
-              in inside it.
-            </p>
+            <p>{signInNote(page.sign_ins)}</p>
             {page.sign_ins.map((item) => (
               <label key={item.provider_id} className="sandbox-sign-in">
                 <span>{item.name}</span>

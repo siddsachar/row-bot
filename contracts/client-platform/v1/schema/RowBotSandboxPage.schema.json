@@ -80,8 +80,13 @@
     },
     "RowBotSignInView": {
       "additionalProperties": false,
-      "description": "One of the person's sign-ins a new sandbox may use (SB4): an API key saved in this Row-Bot.",
+      "description": "One of the person's sign-ins a new sandbox may use (SB4): an API key saved in this Row-Bot, copied, or a\nChatGPT or Grok sign-in, lent while the sandbox runs (``lent``).",
       "properties": {
+        "lent": {
+          "default": false,
+          "title": "Lent",
+          "type": "boolean"
+        },
         "name": {
           "maxLength": 80,
           "minLength": 1,

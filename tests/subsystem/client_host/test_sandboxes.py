@@ -8,14 +8,23 @@ fake process and an in-memory keychain; one slow test starts a real sandbox.
 
 from __future__ import annotations
 
+import importlib
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
+from starlette.testclient import TestClient
 
 from row_bot import sandboxes
+from row_bot.access.config import AccessConfig
+from row_bot.access.middleware import AccessMiddleware
+from row_bot.access.routes import register_access_routes
+from row_bot.access.service import AccessService
+from row_bot.access.store import AccessStore
 from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
 
@@ -56,6 +65,7 @@ def fake_process(home, monkeypatch):
     yield started
     sandboxes._PROCESSES.clear()
     sandboxes._SECRETS.clear()
+    sandboxes._LENDS.clear()
 
 
 def test_a_sandbox_is_saved_while_windows_briefly_holds_its_file_open(home, monkeypatch):
@@ -404,7 +414,7 @@ def test_a_sandbox_asks_once_which_sign_ins_it_may_use_and_answers_with_them(fak
 
     asked: list[dict] = []
     monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "full")  # Hands-off still asks: it's theirs.
-    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: asked.append(payload) or _answer(1))
+    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: asked.append(payload) or _answer(0))
     monkeypatch.setattr(browser_tool, "_chat_model", lambda: "model:openrouter:qwen/qwen3.6-plus")
     monkeypatch.setattr(sandboxes, "sign_in_url", lambda _box: "http://127.0.0.1:1/app-v2/#sign-in=t")
     monkeypatch.setattr(browser_tool, "browser_navigate", lambda url: "Opened.")
@@ -414,8 +424,10 @@ def test_a_sandbox_asks_once_which_sign_ins_it_may_use_and_answers_with_them(fak
     [question] = asked
     assert question["kind"] == "question"
     [card] = question["questions"]
-    assert [option["label"] for option in card["options"]] == ["All my sign-ins", "Only OpenRouter", "None"]
-    assert card["options"][0]["recommended"] and card["options"][0]["description"] == "OpenAI API, OpenRouter"
+    assert [option["label"] for option in card["options"]] == ["Only OpenRouter", "All my sign-ins", "None"]
+    assert card["options"][0]["recommended"], "the least the chat needs"
+    assert card["options"][0]["description"] == "Copied into it and removed when it's deleted."
+    assert card["options"][1]["description"] == "OpenAI API, OpenRouter: copied into it and removed when it's deleted."
     assert not any("claude" in option["label"].casefold() for option in card["options"]), "never the Claude plan"
     [box] = sandboxes.list_sandboxes()
     assert box.sign_ins == ("openrouter",) and sandboxes.view(box)["sign_ins"] == ["OpenRouter"]
@@ -435,7 +447,7 @@ def test_a_sandbox_asks_once_which_sign_ins_it_may_use_and_answers_with_them(fak
 
 
 @pytest.mark.parametrize("value, lent_to", [
-    (_answer(0), ("openai", "openrouter")),
+    (_answer(1), ("openai", "openrouter")),
     (_answer(2), ()),
     (_answer(other="just openai please"), ("openai",)),
     ({"row_bot_answer": "skipped"}, ()),
@@ -461,3 +473,140 @@ def test_a_sandbox_can_be_lent_only_this_row_bots_own_sign_ins(lent):
         sandboxes.create("Demo", "shop", sign_ins=["anthropic"])
     assert sandboxes.list_sandboxes() == []
     assert [item["provider_id"] for item in sandboxes.offered_sign_ins()] == ["openai", "openrouter"]
+
+
+def test_the_claude_plan_is_never_offered_copied_or_lent(fake_process, lent, monkeypatch):
+    """With the person's Claude plan signed in here and the chat on it, a sandbox gets nothing of it."""
+    from row_bot.providers import claude_subscription
+    from row_bot.tools import browser_tool
+
+    monkeypatch.setattr(claude_subscription, "claude_subscription_runtime_available", lambda: True)
+    asked: list[dict] = []
+    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: asked.append(payload) or _answer(0))
+    monkeypatch.setattr(browser_tool, "_chat_model", lambda: "model:claude_subscription:claude-opus-4-8")
+    monkeypatch.setattr(browser_tool, "browser_navigate", lambda url: "Opened.")
+    monkeypatch.setattr(sandboxes, "sign_in_url", lambda _box: "http://127.0.0.1:1/app-v2/#sign-in=t")
+
+    assert "claude_subscription" not in {item["provider_id"] for item in sandboxes.offered_sign_ins()}
+    with pytest.raises(sandboxes.SandboxError, match="only your sign-ins"):
+        sandboxes.create("Demo", "shop", sign_ins=["claude_subscription"])
+    made = browser_tool.sandbox("create", name="Demo", pack="shop")
+
+    [card] = asked[0]["questions"]
+    assert [option["label"] for option in card["options"]] == ["All my sign-ins", "None"], "no Only <Claude plan>"
+    assert card["options"][-1]["description"].endswith("The Claude plan stays on this computer.")
+    [box] = sandboxes.list_sandboxes()
+    assert "claude_subscription" not in box.sign_ins
+    folder = sandboxes._folder(box.sandbox_id)
+    written = "".join(path.read_text(encoding="utf-8", errors="ignore") for path in folder.rglob("*") if path.is_file())
+    assert "claude_subscription" not in written and "claude-opus" not in written, "nor its model or settings"
+    assert "no model yet" in made
+    [process] = fake_process
+    assert "ROW_BOT_LENT_SIGN_INS" not in process.env
+
+
+# ── SB4: ChatGPT and Grok are lent while a sandbox runs, never copied ────────
+
+
+@pytest.fixture
+def chatgpt(home, monkeypatch):
+    """This Row-Bot is signed in to ChatGPT. Each read of its sign-in records whether it may renew; the loader a
+    sandbox runs is kept as ``inside``."""
+    from row_bot.providers import codex
+
+    renewals: list[bool] = []
+    inside = codex.codex_runtime_credentials
+
+    def host(*, refresh_if_needed=True, **_kwargs):
+        renewals.append(refresh_if_needed)
+        return codex.CodexTokenSet(access_token=f"at-host-{len(renewals)}", refresh_token="rt-host",
+                                   id_token="id-host", expires_at="2099-01-01T00:00:00+00:00",
+                                   account_id="acct-host", plan_type="plus")
+
+    monkeypatch.setattr(codex, "codex_runtime_credentials", host)
+    return renewals, inside
+
+
+@pytest.fixture
+def lender(tmp_path, monkeypatch):
+    """This Row-Bot's lending route, behind its access middleware, and a sandbox borrowing through it."""
+    from row_bot.providers import lent_sign_ins
+
+    app_module = importlib.import_module("row_bot.app")
+    config = AccessConfig.build(deployment_mode="desktop", allowed_hosts=("127.0.0.1",))
+    app = FastAPI()
+    registration = register_access_routes(app, service=AccessService(AccessStore(tmp_path / "mobile.db")),
+                                          config=config)
+    app.add_route(sandboxes.LEND_PATH, app_module._sandbox_sign_in_handler, methods=["POST"])
+    app.add_middleware(AccessMiddleware, config=config, session_authenticator=registration.authenticator)
+
+    def ask(token: str, provider_id: str = "codex", client=("127.0.0.1", 51000)):
+        return TestClient(app, base_url="http://127.0.0.1:8080", client=client).post(
+            sandboxes.LEND_PATH, json={"provider_id": provider_id}, headers={"Authorization": f"Bearer {token}"})
+
+    monkeypatch.setattr(lent_sign_ins, "_fetch", lambda _url, token, provider_id: ask(token, provider_id).json())
+    monkeypatch.setattr(lent_sign_ins, "_BORROWED", {})
+    return ask
+
+
+def _inside(monkeypatch, box, env: dict[str, str]) -> None:
+    """From here on this process reads its sign-ins as the sandbox does: its environment and providers file."""
+    from row_bot.providers import config, lent_sign_ins
+
+    monkeypatch.setenv(lent_sign_ins.LENT_ENV, env[lent_sign_ins.LENT_ENV])
+    monkeypatch.setattr(config, "CONFIG_PATH", sandboxes._folder(box.sandbox_id) / "data" / "providers.json")
+    lent_sign_ins._BORROWED.clear()
+
+
+def test_a_chatgpt_sign_in_is_lent_never_copied_and_only_this_row_bot_renews(fake_process, chatgpt, lender,
+                                                                              monkeypatch):
+    from row_bot.providers import codex, lent_sign_ins
+
+    renewals, inside = chatgpt
+    assert {"provider_id": "codex", "name": "ChatGPT / Codex", "lent": True} in sandboxes.offered_sign_ins()
+    box = sandboxes.create("Demo", "shop", model="model:codex:gpt-5.5", sign_ins=["codex"])
+    sandboxes.start(box.sandbox_id)
+    [process] = fake_process
+
+    written = "".join(path.read_text(encoding="utf-8", errors="ignore")
+                      for path in sandboxes._folder(box.sandbox_id).rglob("*") if path.is_file())
+    for secret in ("at-host", "rt-host", "id-host"):
+        assert secret not in written and secret not in json.dumps(process.env), "no token is ever copied"
+    assert sandboxes.model(box.sandbox_id) == "model:codex:gpt-5.5", "it answers with the chat's model at once"
+
+    _inside(monkeypatch, box, process.env)
+    monkeypatch.setattr(codex, "refresh_codex_token", lambda *_a, **_k: pytest.fail("a sandbox never renews"))
+    borrowed = inside(refresh_if_needed=True)
+    assert borrowed.access_token.startswith("at-host-") and borrowed.account_id == "acct-host"
+    assert borrowed.refresh_token == "" and borrowed.id_token == "", "never the refresh or ID token"
+    assert renewals[-1] is True, "this Row-Bot renews it before lending it"
+    assert "rt-host" not in process.env[lent_sign_ins.LENT_ENV]
+
+
+def test_a_stopped_or_deleted_sandboxs_lending_token_is_refused(fake_process, chatgpt, lender, monkeypatch):
+    from row_bot.providers import lent_sign_ins
+
+    _renewals, inside = chatgpt
+    box = sandboxes.create("Demo", "shop", sign_ins=["codex"])
+    sandboxes.start(box.sandbox_id)
+    first = json.loads(fake_process[-1].env[lent_sign_ins.LENT_ENV])["token"]
+    assert lender(first).status_code == 200
+    assert lender(first, "xai_oauth").status_code == 403, "only what the person lent it"
+    assert lender("not-its-token").status_code == 403
+    assert lender(first, client=("192.168.1.20", 51000)).status_code == 403, "from this computer only"
+
+    sandboxes.stop(box.sandbox_id)
+    assert lender(first).status_code == 403, "a stopped sandbox borrows nothing"
+    sandboxes.start(box.sandbox_id)
+    again = json.loads(fake_process[-1].env[lent_sign_ins.LENT_ENV])["token"]
+    assert again != first and lender(again).status_code == 200
+    sandboxes.stop_all()  # Row-Bot quitting
+    assert lender(again).status_code == 403, "quitting ends the lending, even mid-turn"
+    sandboxes.start(box.sandbox_id)
+    again = json.loads(fake_process[-1].env[lent_sign_ins.LENT_ENV])["token"]
+
+    _inside(monkeypatch, box, fake_process[-1].env)
+    sandboxes.delete(box.sandbox_id)
+    assert lender(again).status_code == 403, "nor a deleted one"
+    with pytest.raises(lent_sign_ins.SignInUnavailable):
+        inside(refresh_if_needed=True)

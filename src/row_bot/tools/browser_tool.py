@@ -1044,24 +1044,35 @@ def browser_record(action: str, max_minutes: int = 5, beat: str = "live", note: 
     )
 
 
-def _ask_sign_ins(offered: list[dict[str, str]], chat_provider: str) -> list[str]:
+def _ask_sign_ins(offered: list[dict[str, Any]], chat_provider: str) -> list[str]:
     """Ask the person once which of their sign-ins a new sandbox may use (SB4): the provider ids they chose. Only
-    the person answers (a question is never an approval); nobody answering shares none."""
+    the person answers (a question is never an approval); nobody answering lends none. The chat's own provider,
+    the least it needs to answer, is recommended. The Claude plan is never offered: it stays on this computer."""
     from langgraph.types import interrupt
 
     from row_bot import questions
 
     ids, names = [item["provider_id"] for item in offered], [item["name"] for item in offered]
-    kept = "Copied into the sandbox's own keychain and removed when it's deleted."
+    lent = {item["provider_id"] for item in offered if item.get("lent")}
+
+    def how(chosen: list[str]) -> str:
+        if not lent & set(chosen):
+            return "copied into it and removed when it's deleted"
+        if lent >= set(chosen):
+            return "lent while it runs, never copied: your Row-Bot keeps renewing it"
+        return "keys copied into it and removed when it's deleted; ChatGPT and Grok lent while it runs, never copied"
+
     choices: list[tuple[dict[str, Any], list[str]]] = []
-    if len(offered) == 1:
-        choices.append(({"label": f"Use my {names[0]} key", "description": kept, "recommended": True}, ids))
-    else:
-        choices.append(({"label": "All my sign-ins", "description": ", ".join(names), "recommended": True}, ids))
-        if chat_provider in ids:
-            choices.append(({"label": f"Only {names[ids.index(chat_provider)]}", "description": kept},
-                            [chat_provider]))
-    choices.append(({"label": "None", "description": "It signs in on its own, inside the sandbox."}, []))
+    if chat_provider in ids:
+        choices.append(({"label": f"Only {names[ids.index(chat_provider)]}",
+                         "description": f"{how([chat_provider]).capitalize()}.", "recommended": True},
+                        [chat_provider]))
+    if len(offered) > 1:
+        choices.append(({"label": "All my sign-ins", "description": f"{', '.join(names)}: {how(ids)}."}, ids))
+    elif chat_provider not in ids:
+        choices.append(({"label": f"My {names[0]} sign-in", "description": f"{how(ids).capitalize()}."}, ids))
+    stays = " The Claude plan stays on this computer." if chat_provider == "claude_subscription" else ""
+    choices.append(({"label": "None", "description": f"It signs in on its own, inside the sandbox.{stays}"}, []))
     item = questions.card(questions.normalize([{
         "header": "Sign-ins",
         "question": "Which of your sign-ins may the new sandbox use? Its chats answer with them.",
@@ -1188,8 +1199,8 @@ _TOOLS: tuple[tuple[Any, str, str, type[BaseModel] | None], ...] = (
     (sandbox, "sandbox",
      "A sandbox: a second Row-Bot on made-up data (a shop with its app, a charity's documents, paperwork, sample "
      "code, or empty) to try a workflow safely or film a demo. create makes and starts a new one (the person is "
-     "asked once which of their sign-ins it may use; list first to reuse one); open signs this chat's browser in to "
-     "it; start, stop, reset (sign-ins kept), list.",
+     "asked once which of their sign-ins it may use). List first and reuse one that fits; create only when the "
+     "person needs a new one. open signs this chat's browser in to it; start, stop, reset (sign-ins kept), list.",
      _SandboxInput),
 )
 

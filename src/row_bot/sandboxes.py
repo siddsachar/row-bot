@@ -15,8 +15,12 @@ launcher:
   models are the computer's.
 - It may use the person's sign-ins they chose when it was made (SB4): their API keys are copied
   into the sandbox's own keychain entry then, kept through a reset, and removed when it is
-  deleted. The Claude plan sign-in is never offered: Anthropic's terms keep it to the person's
-  own Claude CLI. Anything else signs in inside the sandbox.
+  deleted. A ChatGPT or Grok sign-in renews itself, so it is lent instead, never copied: while
+  the sandbox runs it asks this Row-Bot for a current access token with a lending token of its
+  own (``providers.lent_sign_ins``), and only this Row-Bot renews. Stopping or deleting the
+  sandbox, or quitting Row-Bot, ends the lending. The Claude plan sign-in is never offered:
+  Anthropic's terms keep it to the person's own Claude CLI. Anything else signs in inside the
+  sandbox.
 - A person opens it through a one-time sign-in link this Row-Bot asks it for with its launch
   secret, so only that window or browser may change anything there.
 - It shows a "Sandbox" mark.
@@ -60,6 +64,11 @@ _SECRET_NAME = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|CO
 _LOCK = threading.RLock()
 _PROCESSES: dict[str, subprocess.Popen] = {}
 _SECRETS: dict[str, str] = {}
+# Sign-ins lent rather than copied (SB4): each running sandbox's lending token, in memory only, so stopping or
+# deleting it, or quitting, ends the lending.
+LENT = ("codex", "xai_oauth")
+LEND_PATH = "/api/launcher/sandbox-sign-in"
+_LENDS: dict[str, str] = {}
 
 
 class SandboxError(ValueError):
@@ -202,22 +211,62 @@ def _seed(sandbox: Sandbox, *, keep_sign_in: bool = False) -> None:
 LOCAL_MODEL_PREFIX = "model:ollama:"
 
 
-def offered_sign_ins() -> list[dict[str, str]]:
-    """The person's sign-ins a new sandbox may use (SB4), by name: providers with an API key saved here. Never the
-    Claude plan (it has no key here: it's the person's own Claude CLI), nor a sign-in that renews itself (ChatGPT,
-    Grok), whose copy would wear out this Row-Bot's."""
+def offered_sign_ins() -> list[dict[str, Any]]:
+    """The person's sign-ins a new sandbox may use (SB4), by name: providers with an API key saved here, copied, and
+    a ChatGPT or Grok sign-in, lent (``lent``). Never the Claude plan: it's the person's own Claude CLI."""
     from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV, get_provider_secret
     from row_bot.providers.selection import provider_display_label
     from row_bot.secret_store import SecretStoreError
 
-    found = []
+    found: list[dict[str, Any]] = []
     for provider_id in sorted(PROVIDER_API_KEY_ENV):
         try:
             if get_provider_secret(provider_id):
-                found.append({"provider_id": provider_id, "name": provider_display_label(provider_id)})
+                found.append({"provider_id": provider_id, "name": provider_display_label(provider_id), "lent": False})
         except (SecretStoreError, OSError, ValueError):
             continue
+    for provider_id in LENT:
+        if host_sign_in(provider_id, renew=False) is not None:
+            found.append({"provider_id": provider_id, "name": provider_display_label(provider_id), "lent": True})
     return found
+
+
+def host_sign_in(provider_id: str, *, renew: bool) -> dict[str, Any] | None:
+    """This Row-Bot's own ChatGPT or Grok sign-in as a sandbox may have it: the access token and who it's for, and
+    when it ends, never the refresh or ID token. *renew* renews it first when it's about to end; only this Row-Bot
+    does. None when it isn't signed in."""
+    try:
+        if provider_id == "codex":
+            from row_bot.providers import codex
+
+            found = codex.codex_runtime_credentials(refresh_if_needed=renew)
+            values = {"access_token": found.access_token, "account": found.account_id}
+            metadata: dict[str, Any] = {"expires_at": found.expires_at, "plan_type": found.plan_type}
+        elif provider_id == "xai_oauth":
+            from row_bot.providers import xai_oauth
+
+            found = xai_oauth.xai_oauth_runtime_credentials(refresh_if_needed=renew)
+            values = {"access_token": found.access_token, "user_id": found.user_id, "account": found.account_id}
+            metadata = {"expires_at": found.expires_at, "scopes": list(found.scopes)}
+        else:
+            return None
+    except Exception:
+        logger.warning("A sign-in couldn't be read to lend it to a sandbox", exc_info=True)
+        return None
+    return {"values": values, "metadata": metadata} if found.access_token else None
+
+
+def lend(token: str, provider_id: str) -> dict[str, Any] | None:
+    """A running sandbox's borrowed sign-in: its lending token must match, and the sign-in be one the person lent
+    it. None when this Row-Bot isn't signed in to it now."""
+    given = str(token or "").encode("utf-8")
+    with _LOCK:
+        sandbox_id = next((held_by for held_by, held in _LENDS.items()
+                           if given and secrets.compare_digest(held.encode("utf-8"), given)), "")
+        sandbox = get(sandbox_id) if sandbox_id else None
+    if sandbox is None or provider_id not in LENT or provider_id not in sandbox.sign_ins:
+        raise SandboxError("That sandbox may not use this sign-in.")
+    return host_sign_in(provider_id, renew=True)
 
 
 def _key_service(sandbox_id: str) -> str:
@@ -234,6 +283,7 @@ def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "
     sign-ins, it starts with that model chosen."""
     from row_bot.api_keys import set_key_for_data_dir
     from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV, get_provider_secret
+    from row_bot.providers.config import normalize_provider_config, write_provider_metadata
     from row_bot.providers.selection import parse_model_ref
     from row_bot.sandbox_packs import PACKS
 
@@ -251,7 +301,11 @@ def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "
     data = _folder(sandbox.sandbox_id) / "data"
     try:
         for provider_id in chosen:
-            set_key_for_data_dir(data, PROVIDER_API_KEY_ENV[provider_id], get_provider_secret(provider_id))
+            if provider_id not in LENT:
+                set_key_for_data_dir(data, PROVIDER_API_KEY_ENV[provider_id], get_provider_secret(provider_id))
+        lent = {provider_id: _LENT_ENTRY[provider_id] for provider_id in chosen if provider_id in LENT}
+        if lent:  # Its providers know these are signed in; the tokens are borrowed while it runs.
+            write_provider_metadata(data / "providers.json", normalize_provider_config({"providers": lent}))
     except Exception:
         delete(sandbox.sandbox_id)
         raise SandboxError("Your sign-ins couldn't be copied to the sandbox: try again in a moment.") from None
@@ -262,12 +316,22 @@ def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "
     return sandbox
 
 
-def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] | None = None) -> dict[str, str]:
+# A lent sign-in as the sandbox's providers see it: signed in by Row-Bot, with no token of its own.
+_LENT_ENTRY = {
+    "codex": {"provider_id": "codex", "configured": True, "source": "oauth_device", "auth_method": "oauth_device"},
+    "xai_oauth": {"provider_id": "xai_oauth", "configured": True, "source": "oauth_pkce", "auth_method": "oauth_pkce"},
+}
+
+
+def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] | None = None,
+                lend: str = "") -> dict[str, str]:
     """The sandbox process's environment: this one's minus anything secret and Row-Bot's own settings, plus its
     own data folder, port, workspace and launch secret, updates and install counting off, its mark and the
-    level its new chats start at."""
+    level its new chats start at. Given a lending token, where it borrows its lent sign-ins."""
+    from row_bot.app_port import get_app_port
     from row_bot.approval_policy import SANDBOX_LEVEL_ENV
     from row_bot.data_paths import get_row_bot_data_dir
+    from row_bot.providers.lent_sign_ins import LENT_ENV
 
     source = dict(os.environ if base is None else base)
     kept = {name: value for name, value in source.items()
@@ -291,6 +355,9 @@ def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] |
     })
     if sandbox.approval:
         kept[SANDBOX_LEVEL_ENV] = sandbox.approval
+    if lend:
+        kept[LENT_ENV] = json.dumps({"url": f"http://127.0.0.1:{get_app_port()}{LEND_PATH}", "token": lend,
+                                     "providers": [item for item in sandbox.sign_ins if item in LENT]})
     from row_bot import with_code_on_path
 
     return with_code_on_path(kept)  # It runs ``-m row_bot.app`` from its workspace.
@@ -323,17 +390,20 @@ def start(sandbox_id: str) -> Sandbox:
             return sandbox
         _end_left_over(sandbox)  # Never two on one data folder.
         port, secret = _free_port(), secrets.token_urlsafe(32)
+        lend = secrets.token_urlsafe(32) if set(sandbox.sign_ins) & set(LENT) else ""
         folder = _folder(sandbox_id)
         log = open(folder / "sandbox.log", "ab")  # noqa: SIM115 - the process writes to it while it runs.
         try:
             process = subprocess.Popen(  # noqa: S603 - this Python, Row-Bot's own app module
                 [sys.executable, "-m", "row_bot.app"], cwd=str(folder / "workspace"),
-                env=environment(sandbox, port, secret), stdin=subprocess.DEVNULL, stdout=log,
+                env=environment(sandbox, port, secret, lend=lend), stdin=subprocess.DEVNULL, stdout=log,
                 stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         finally:
             log.close()
         _PROCESSES[sandbox_id], _SECRETS[sandbox_id] = process, secret
+        if lend:
+            _LENDS[sandbox_id] = lend
         from row_bot.background_processes import _birth
 
         sandbox.status, sandbox.port, sandbox.problem = "starting", port, ""
@@ -371,6 +441,7 @@ def _set(sandbox_id: str, **changes: Any) -> None:
 def _end(sandbox_id: str) -> None:
     process = _PROCESSES.pop(sandbox_id, None)
     _SECRETS.pop(sandbox_id, None)
+    _LENDS.pop(sandbox_id, None)  # Its lent sign-ins end with it.
     if process is None or process.poll() is not None:
         return
     import psutil
@@ -409,7 +480,8 @@ def reset(sandbox_id: str) -> Sandbox:
 
 
 def delete(sandbox_id: str) -> None:
-    """Ended, its folder removed, and the copies of the person's sign-ins it had taken out of the keychain."""
+    """Ended (its lent sign-ins with it), its folder removed, and the copies of the person's keys it had taken out
+    of the keychain."""
     from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV
     from row_bot.secret_store import SecretStoreError, delete_secret
 
@@ -418,7 +490,7 @@ def delete(sandbox_id: str) -> None:
         if sandbox is None:
             raise SandboxError("That sandbox is no longer here.")
         _end(sandbox_id)
-        for provider_id in sandbox.sign_ins:
+        for provider_id in (item for item in sandbox.sign_ins if item not in LENT):
             try:
                 delete_secret(PROVIDER_API_KEY_ENV[provider_id], service=_key_service(sandbox_id))
             except (SecretStoreError, KeyError):

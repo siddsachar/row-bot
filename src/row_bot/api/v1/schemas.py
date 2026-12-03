@@ -6796,9 +6796,11 @@ class SandboxPackView(WireModel):
 
 
 class RowBotSignInView(WireModel):
-    """One of the person's sign-ins a new sandbox may use (SB4): an API key saved in this Row-Bot."""
+    """One of the person's sign-ins a new sandbox may use (SB4): an API key saved in this Row-Bot, copied, or a
+    ChatGPT or Grok sign-in, lent while the sandbox runs (``lent``)."""
     provider_id: str = Field(min_length=1, max_length=80)
     name: str = Field(min_length=1, max_length=80)
+    lent: bool = False
 
 
 class RowBotSandboxPage(WireModel):

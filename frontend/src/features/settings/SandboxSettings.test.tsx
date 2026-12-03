@@ -106,8 +106,9 @@ it('lends a new sandbox only the sign-ins left switched on, and shows what each 
     items: [box({ sign_ins: ['OpenRouter'] })],
     packs: PACKS,
     sign_ins: [
-      { provider_id: 'openai', name: 'OpenAI API' },
-      { provider_id: 'openrouter', name: 'OpenRouter' },
+      { provider_id: 'openai', name: 'OpenAI API', lent: false },
+      { provider_id: 'openrouter', name: 'OpenRouter', lent: false },
+      { provider_id: 'codex', name: 'ChatGPT / Codex', lent: true },
     ],
     available: true,
   });
@@ -119,6 +120,10 @@ it('lends a new sandbox only the sign-ins left switched on, and shows what each 
   const lend = within(form).getByRole('group', {
     name: 'Sign-ins it may use',
   });
+  // Keys are copied; ChatGPT is lent while it runs, never copied (SB4).
+  expect(lend).toHaveTextContent(
+    'Keys are copied into the sandbox and removed when it’s deleted; ChatGPT and Grok are lent while it runs, never copied.',
+  );
   expect(
     within(lend).getByRole('switch', { name: 'Lend OpenAI API' }),
   ).toBeChecked();
@@ -131,7 +136,7 @@ it('lends a new sandbox only the sign-ins left switched on, and shows what each 
   expect(controller.createRowBotSandbox).toHaveBeenCalledWith({
     name: '',
     pack: 'shop',
-    sign_ins: ['openrouter'],
+    sign_ins: ['openrouter', 'codex'],
   });
 });
 
