@@ -1181,8 +1181,8 @@ _TOOLS: tuple[tuple[Any, str, str, type[BaseModel] | None], ...] = (
      "Show the page at a phone, tablet or desktop size to check a responsive layout.", _ViewportInput),
     (browser_record, "browser_record",
      "Record this chat's page in Row-Bot's browser to a video (asks first): start, do the steps (paced), mark "
-     "beats (live, work, cut), then stop. It records until stopped, however long. To record the whole screen use "
-     "computer_record.",
+     "beats (live, work, cut), then stop. It keeps recording until stopped, so stop it as soon as the steps are "
+     "done. To record the whole screen use computer_record.",
      _RecordInput),
     (sandbox, "sandbox",
      "A sandbox: a second Row-Bot on made-up data (a shop with its app, a charity's documents, paperwork, sample "

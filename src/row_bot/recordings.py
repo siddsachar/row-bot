@@ -585,7 +585,7 @@ def summary(record: Recording) -> str:
     if record.status == "recording":
         return (f"Recording {record.recording_id}: recording {what} in this chat "
                 + (f"(stops by itself after {record.max_seconds // 60} minutes)." if record.max_seconds
-                   else "until it's stopped."))
+                   else "until it's stopped. Stop it when the steps are done."))
     if record.status == "saving":
         return f"Recording {record.recording_id}: stopped; the video of {what} is being saved."
     if record.status == "saved":
@@ -595,7 +595,9 @@ def summary(record: Recording) -> str:
 
         # Its output first (W4): history masking keeps a result's first line.
         named = identity_of(record.media_ref)
-        return (f"Recording {record.recording_id}: " + (f"{named}\nSaved" if named else "saved")
+        early = "stopped early because the disk was full. " if record.stopped_by == "disk" else ""
+        return (f"Recording {record.recording_id}: "
+                + (f"{named}\n{early.capitalize()}Saved" if named else f"{early}{'Saved' if early else 'saved'}")
                 + f" {clock_words(record.duration_seconds)} of {what} ("
                 + (f"in {len(record.later_parts) + 1} parts, " if record.later_parts else "")
                 + f"{size_words(record.size_bytes)}) to this chat's files: present shows it to the person."
@@ -607,5 +609,5 @@ def summary(record: Recording) -> str:
         "nothing_recorded": "nothing was recorded",
     }.get(record.problem, "the video couldn't be saved")
     if record.stopped_by == "disk":
-        reason += " (it stopped when the disk had no room for more)"
+        return f"Recording {record.recording_id}: stopped early because the disk was full, and {reason}."
     return f"Recording {record.recording_id}: stopped, but {reason}."

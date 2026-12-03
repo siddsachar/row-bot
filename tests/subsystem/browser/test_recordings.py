@@ -71,7 +71,8 @@ def test_ask_asks_before_recording_and_says_what_is_recorded(browser):
     [asked] = browser.asked
     assert asked["question"] == "Record Row-Bot's browser in this chat?"
     assert "until it's stopped" in asked["description"] and "Password and card fields are hidden" in asked["description"]
-    assert result.startswith("Recording rec-") and "recording Row-Bot's browser in this chat until it's stopped." in result
+    assert result.startswith("Recording rec-") and (
+        "recording Row-Bot's browser in this chat until it's stopped. Stop it when the steps are done." in result)
     assert "drawn pointer" not in result
     [(conversation, show_pointer, size_limit, _capture)] = browser.captures
     assert (conversation, show_pointer, size_limit) == ("conversation-a", False, recordings.SIZE_LIMIT), \
@@ -450,6 +451,10 @@ def test_a_recording_in_parts_saves_each_part_and_its_working_files_go(browser, 
         "saved", "conversation-a:1", ["conversation-a:2", "conversation-a:3"])
     assert record.size_bytes == sum(len(data) for _name, _output, data in saved)
     assert "in 3 parts" in recordings.summary(record)
+    record.stopped_by = "disk"
+    assert recordings.summary(record).startswith(
+        f"Recording {record.recording_id}: stopped early because the disk was full. Saved "), \
+        "the model can say what it has, never a whole recording"
     assert recordings.view(record)["later_parts"] == ["conversation-a:2", "conversation-a:3"]
     assert recordings._load(recordings._record_path(record)).later_parts == record.later_parts
     assert not any(part.exists() for part in parts), "the capture's own files go"

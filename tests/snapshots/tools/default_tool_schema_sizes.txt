@@ -14,7 +14,7 @@ browser_download: 307
 browser_extract: 273
 browser_navigate: 447
 browser_press: 419
-browser_record: 1131
+browser_record: 1167
 browser_screenshot: 334
 browser_scroll: 461
 browser_select: 367
@@ -133,4 +133,4 @@ workspace_read_file: 626
 workspace_write_file: 556
 youtube_search: 660
 youtube_transcript: 725
-TOTAL (135 tools): 97022
+TOTAL (135 tools): 97058
