@@ -22,6 +22,7 @@ import {
   NOT_USED_WORDS,
   plural,
   testDetailWords,
+  testNoteWords,
   verdictWords,
   whyWords,
 } from './words';
@@ -251,7 +252,7 @@ export function ChangeReview({
       <>
         <ResultsTable change={change} />
         <p className="learning-muted">
-          {verdictWords(test)} {test.note}
+          {verdictWords(test)} {testNoteWords(test)}
         </p>
       </>
     ) : (

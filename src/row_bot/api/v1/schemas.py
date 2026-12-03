@@ -10745,6 +10745,13 @@ class ConversationLinkPage(WireModel):
     items: list[ConversationLinkView] = Field(max_length=50)
 
 
+class KeptOut(WireModel):
+    """A key or sign-in code Row-Bot removed from the person's message (V17): a key's provider and its name ("" for
+    a key of no one provider), or ``sign_in_code``."""
+    provider_id: str = Field(default="", max_length=80)
+    name: str = Field(default="", max_length=80)
+
+
 class TranscriptRow(WireModel):
     id: str = Field(min_length=1, max_length=1024)
     message_id: str | None = Field(default=None, max_length=256)
@@ -10771,6 +10778,8 @@ class TranscriptRow(WireModel):
     linked_from: LinkedFrom | None = None
     # A workflow run's line (note "continuation"): the messages other conversations left for that run.
     held: list[HeldMessage] = Field(default_factory=list, max_length=10)
+    # The person's message had a pasted key or sign-in code removed (V17): the chat says so under it.
+    kept_out: list[KeptOut] = Field(default_factory=list, max_length=8)
     # A workflow run's last line, when the run didn't finish: why, in plain words.
     run_failure: str | None = Field(default=None, max_length=512)
     # A delegated agent's approval announced in its parent conversation: the

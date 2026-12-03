@@ -4100,6 +4100,15 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if "kept out fixture" in text:
+        # V17: a key pasted into the message reaches the model already removed; the reply comes at once.
+        call = predecessor._record("submit", config, "v17")
+        try:
+            yield from _natural_final(call, call["conversation_id"], "Thanks: add it in Settings and I'll use it.",
+                                      "v17")
+        finally:
+            call["quiesced"] = True
+        return
     if "instant reply fixture" in text:
         # A turn that answers at once, before the app has refreshed after sending.
         from langchain_core.messages import HumanMessage
