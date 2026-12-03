@@ -70,6 +70,8 @@ class Media:
     ref: str = ""
     # A file outside the workspace, read in place (only once the person allowed it).
     outside: bool = False
+    # A long recording's later parts, after its first (``ref``): a video edit joins them (V8).
+    later_parts: tuple[str, ...] = ()
 
     def read_bytes(self, limit: int = MAX_IMAGE_BYTES) -> bytes:
         if self.ref:
@@ -446,7 +448,7 @@ def _own(text: str, conversation_id: str) -> list[Media] | None:
         if record.status != "saved" or not record.media_ref:
             raise SourceError(f"{text} has no saved video yet.")
         label = "Screen recording" if record.kind == "screen" else "Browser recording"
-        return [Media(label=label, kind="video", ref=record.media_ref)]
+        return [Media(label=label, kind="video", ref=record.media_ref, later_parts=tuple(record.later_parts))]
     named = re.fullmatch(r"(edit-[0-9a-f]{8})[/\\](.+)", text)
     if named:
         return [_edit_frame(named.group(1), named.group(2).strip(), conversation_id)]

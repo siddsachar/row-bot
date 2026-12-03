@@ -134,6 +134,14 @@ def concat_input_arguments(path: Path | str) -> list[str]:
             "-i", file_argument(path)]
 
 
+def join_arguments(listing: Path | str, output: str) -> list[str]:
+    """One ffmpeg run that joins a long recording's parts (V8), each an MP4 Row-Bot wrote, in the order its list
+    names them, into one video, copied as they are."""
+    return ["-hide_banner", "-nostdin", "-y", "-protocol_whitelist", "file", "-f", "concat", "-safe", "0",
+            "-format_whitelist", "concat,mov,mp4,m4a,3gp,3g2,mj2", "-i", file_argument(listing), "-c", "copy",
+            "-progress", "pipe:1", "-nostats", file_argument(output)]
+
+
 def sound_input_arguments(path: Path | str) -> list[str]:
     """Open a voice line or music file: local files only, as an audio or video container."""
     return ["-protocol_whitelist", "file", "-format_whitelist", SOUND_FORMATS, "-i", file_argument(path)]

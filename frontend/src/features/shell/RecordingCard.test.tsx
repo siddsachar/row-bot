@@ -41,9 +41,10 @@ function view(patch: Partial<RecordingView> = {}): RecordingView {
     started_at: '2026-10-14T10:00:00+00:00',
     ended_at: null,
     seconds: 42,
-    max_seconds: 300,
+    max_seconds: 0,
     stopped_by: '',
     media_ref: null,
+    later_parts: [],
     mime_type: null,
     size_bytes: null,
     problem: '',
@@ -107,7 +108,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('shows a recording in progress with its clock, its limit and Stop', async () => {
+it('shows a recording in progress with its clock and Stop, and no limit for the browser', async () => {
   const recordings = io([view()]);
   renderCard(recordings);
 
@@ -117,11 +118,51 @@ it('shows a recording in progress with its clock, its limit and Stop', async () 
   expect(
     within(card).getByText("Recording Row-Bot's browser"),
   ).toBeInTheDocument();
-  expect(within(card).getByText('Stops by itself at 5:00')).toBeInTheDocument();
+  expect(within(card).queryByText(/Stops by itself/)).not.toBeInTheDocument();
+  expect(
+    within(card).getByRole('button', { name: 'Stop' }),
+  ).toBeInTheDocument();
   expect(recordings.load).toHaveBeenCalledWith(
     'conversation-a',
     expect.anything(),
   );
+});
+
+it("shows a screen recording's time limit", async () => {
+  renderCard(io([view({ kind: 'screen', max_seconds: 300 })]));
+
+  const card = await screen.findByRole('group', {
+    name: 'Screen recording: Recording · 0:42',
+  });
+  expect(within(card).getByText('Stops by itself at 5:00')).toBeInTheDocument();
+});
+
+it('shows each part of a long recording with its own player (V8)', async () => {
+  renderCard(
+    io([
+      view({
+        status: 'saved',
+        stopped_by: 'agent',
+        seconds: 3725,
+        ended_at: '2026-10-14T11:02:05+00:00',
+        media_ref: 'conversation-a:part1',
+        later_parts: ['conversation-a:part2', 'conversation-a:part3'],
+        mime_type: 'video/mp4',
+        size_bytes: 520 * 1024 * 1024,
+      }),
+    ]),
+  );
+
+  const card = await screen.findByRole('group', {
+    name: 'Browser recording: 1:02:05 · 520.0 MB · 3 parts',
+  });
+  await waitFor(() => expect(card.querySelectorAll('video')).toHaveLength(3));
+  for (const reference of [
+    'conversation-a:part1',
+    'conversation-a:part2',
+    'conversation-a:part3',
+  ])
+    expect(mock.download).toHaveBeenCalledWith(reference, expect.anything());
 });
 
 it('keeps following the recording when the settled card replaces the live one', async () => {
@@ -233,8 +274,13 @@ it('names its states in plain words', () => {
   expect(
     recordingStatus(view({ status: 'failed', problem: 'too_large' }), 3).label,
   ).toBe('The video was too large to keep in the chat.');
-  expect(stoppedWords(view({ stopped_by: 'limit' }))).toBe(
-    'Stopped at its 5-minute limit',
+  expect(
+    stoppedWords(
+      view({ kind: 'screen', max_seconds: 300, stopped_by: 'limit' }),
+    ),
+  ).toBe('Stopped at its 5-minute limit');
+  expect(stoppedWords(view({ stopped_by: 'disk' }))).toBe(
+    'Stopped when the disk was nearly full',
   );
   expect(stoppedWords(view({ stopped_by: 'quit' }))).toBe(
     'Stopped when Row-Bot closed',

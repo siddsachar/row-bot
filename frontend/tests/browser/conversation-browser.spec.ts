@@ -186,7 +186,7 @@ test('a recording shows live with Stop, then as a working file in the chat', asy
   });
   await expect(live).toBeVisible();
   await expect(live).toContainText("Recording Row-Bot's browser");
-  await expect(live).toContainText('Stops by itself at 5:00');
+  await expect(live).not.toContainText('Stops by itself');
   // Buddy shows the recording as work while it lasts (when Buddy has loaded).
   await expect
     .poll(() => buddyStatus(page), { timeout: 20_000 })

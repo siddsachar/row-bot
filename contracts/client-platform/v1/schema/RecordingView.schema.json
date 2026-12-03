@@ -28,8 +28,16 @@
       "title": "Kind",
       "type": "string"
     },
+    "later_parts": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 1000,
+      "title": "Later Parts",
+      "type": "array"
+    },
     "max_seconds": {
-      "minimum": 1,
+      "minimum": 0,
       "title": "Max Seconds",
       "type": "integer"
     },
@@ -111,6 +119,7 @@
         "agent",
         "limit",
         "size",
+        "disk",
         "conversation",
         "quit",
         "closed",
@@ -131,6 +140,7 @@
     "max_seconds",
     "stopped_by",
     "media_ref",
+    "later_parts",
     "mime_type",
     "size_bytes",
     "problem"
