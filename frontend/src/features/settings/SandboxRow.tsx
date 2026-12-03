@@ -1,5 +1,12 @@
 import { useState, type ReactNode } from 'react';
-import { ExternalLink, Play, RotateCcw, Square, Trash2 } from 'lucide-react';
+import {
+  ExternalLink,
+  Play,
+  RotateCcw,
+  Square,
+  Trash2,
+  TriangleAlert,
+} from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type { RowBotSandboxView } from '../../api/types';
 import { useRuntime } from '../../runtime';
@@ -177,7 +184,8 @@ export function SandboxRow({
         !sandbox.problem &&
         sandbox.needs_model &&
         sandbox.status === 'running' && (
-          <small className="sandbox-hint">
+          <small className="sandbox-hint" data-tone="warning">
+            <TriangleAlert size={14} aria-hidden />
             No model yet: open it and sign in to a provider there, so its chats
             can answer.
           </small>

@@ -5420,6 +5420,17 @@ button.settings-mcp-server-name:hover {
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
 }
+/* Something to do before it can answer: in the warning tone, with its icon. */
+.sandbox-hint[data-tone='warning'] {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  color: var(--status-warning-text);
+}
+.sandbox-hint[data-tone='warning'] svg {
+  flex: none;
+  margin-top: 2px;
+}
 .sandbox-actions {
   display: inline-flex;
   align-items: center;
@@ -5518,9 +5529,11 @@ button.settings-mcp-server-name:hover {
   .transcript-card.sandbox-card {
     grid-template-columns: 20px minmax(0, 1fr) auto;
   }
+  /* On a phone the actions come last, under every line of text. */
   .sandbox-actions {
     grid-column: 1 / -1;
     flex-wrap: wrap;
+    order: 2;
   }
   .sandbox-card .sandbox-actions {
     grid-column: 2 / -1;

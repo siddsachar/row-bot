@@ -289,8 +289,9 @@ def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "
            sign_ins: list[str] | tuple[str, ...] = ()) -> Sandbox:
     """A new sandbox, seeded with its pack; it starts with ``start``. Its new chats start at *approval*
     (Hands-off becomes Auto; empty is Ask). *sign_ins* (provider ids from ``offered_sign_ins()``) are the person's
-    sign-ins it may use: keys copied into its own keychain entry, the rest lent or (the Claude plan) its own. Given a model on this computer, or one of those
-    sign-ins, it starts with that model chosen."""
+    sign-ins it may use: keys copied into its own keychain entry, the rest lent or (the Claude plan) its own. It
+    starts with *model* chosen when that is a model on this computer or of one of those sign-ins, else with the
+    first sign-in's own pick; with neither, it has no model until the person signs in inside it."""
     from row_bot.api_keys import set_key_for_data_dir
     from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV, get_provider_secret
     from row_bot.providers.config import normalize_provider_config, write_provider_metadata
@@ -320,10 +321,27 @@ def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "
         delete(sandbox.sandbox_id)
         raise SandboxError("Your sign-ins couldn't be copied to the sandbox: try again in a moment.") from None
     parsed = parse_model_ref(model)
-    if parsed and (parsed[0] in chosen or str(model).startswith(LOCAL_MODEL_PREFIX)):
+    if not (parsed and (parsed[0] in chosen or str(model).startswith(LOCAL_MODEL_PREFIX))):
+        model = _first_sign_in_model(chosen)
+    if model:
         (data / "model_settings.json").write_text(json.dumps({"model": model}), encoding="utf-8", newline="\n")
     logger.info("Sandbox created (%s, %d sign-ins)", pack, len(chosen))
     return sandbox
+
+
+def _first_sign_in_model(sign_ins: list[str]) -> str:
+    """The model the first of *sign_ins* that has one ready starts on (its provider's own pick), or ""."""
+    from row_bot.application.client_first_run import suggested_model
+
+    for provider_id in sign_ins:
+        try:
+            chosen = suggested_model(provider_id)
+        except Exception:
+            logger.warning("A sandbox's sign-in model couldn't be read", exc_info=True)
+            continue
+        if chosen:
+            return chosen
+    return ""
 
 
 # A lent sign-in as the sandbox's providers see it: signed in by Row-Bot, with no token of its own.

@@ -3824,8 +3824,12 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         result_id = fixture_id(identity + ":result")
         args = {"action": "create", "name": "Café demo", "pack": "shop"}
         try:
+            from row_bot.models import get_current_model
+
             offered = {item["provider_id"] for item in sandboxes.offered_sign_ins()}
-            item = sandboxes.create("Café demo", "shop", sign_ins=[name for name in ("openai",) if name in offered])
+            # Made as the sandbox step makes one: on this chat's model, with the sign-in the person picked.
+            item = sandboxes.create("Café demo", "shop", model=get_current_model(),
+                                    sign_ins=[name for name in ("openai",) if name in offered])
             sandboxes._PROCESSES[item.sandbox_id] = _Shown()
             sandboxes._set(item.sandbox_id, status="running", port=51234)
             item = sandboxes.get(item.sandbox_id)

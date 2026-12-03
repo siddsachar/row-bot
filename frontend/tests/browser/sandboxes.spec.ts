@@ -137,6 +137,7 @@ test('a sandbox Row-Bot makes in a chat shows as its Settings row, with icon act
   await expect(card).toContainText('Small shop');
   await expect(card).toContainText('Uses your sign-in: OpenAI API');
   await expect(card).toContainText('Running');
+  await expect(card).not.toContainText('No model yet');
   for (const action of ['Open', 'Stop', 'Reset', 'Delete'])
     await expect(
       card.getByRole('button', { name: `${action} Café demo` }),

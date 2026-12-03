@@ -471,8 +471,12 @@ def test_a_sandbox_asks_once_which_sign_ins_it_may_use_and_answers_with_them(fak
     ({"row_bot_answer": "no_person"}, ()),
 ])
 def test_only_what_the_person_answers_is_lent(fake_process, lent, monkeypatch, value, lent_to):
+    """What it may use is what the person picked; with any sign-in it answers at once, on the chat's model when that
+    is one of them, else on the first one's own pick."""
+    from row_bot.application import client_first_run
     from row_bot.tools import browser_tool
 
+    monkeypatch.setattr(client_first_run, "suggested_model", lambda provider: f"model:{provider}:its-pick")
     monkeypatch.setattr("langgraph.types.interrupt", lambda payload: value)
     monkeypatch.setattr(browser_tool, "_chat_model", lambda: "model:openrouter:qwen/qwen3.6-plus")
     monkeypatch.setattr(browser_tool, "browser_navigate", lambda url: "Opened.")
@@ -482,7 +486,10 @@ def test_only_what_the_person_answers_is_lent(fake_process, lent, monkeypatch, v
 
     [box] = sandboxes.list_sandboxes()
     assert box.sign_ins == lent_to
-    assert ("no model yet" in made) is ("openrouter" not in lent_to)
+    assert sandboxes.model(box.sandbox_id) == (
+        "model:openrouter:qwen/qwen3.6-plus" if "openrouter" in lent_to
+        else f"model:{lent_to[0]}:its-pick" if lent_to else "")
+    assert ("no model yet" in made) is (not lent_to), "a sandbox with a sign-in never waits for one"
 
 
 def test_a_sandbox_can_be_lent_only_this_row_bots_own_sign_ins(lent):
