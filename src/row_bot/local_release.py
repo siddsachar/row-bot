@@ -6,7 +6,9 @@ model that isn't loaded would load it first). Row-Bot's own llama.cpp server (Ru
 this process, so it is stopped as a whole.
 
 Nothing is released on a runtime while something is answered there: a request in flight, or a chat turn whose
-model runs on it. A release is short (a few seconds at most) and never raises.
+model runs on it; and nothing at all while Learning trains or checks a version on the card (its lease's
+``training_holds`` and ``evaluation_holds``, read through ``sys.modules`` so they cost nothing while Learning never
+loaded). A release is short (a few seconds at most) and never raises.
 
 - :func:`release_idle_models` gives the card back on both runtimes; Learning calls it when the person asks it to
   train now.
@@ -131,7 +133,17 @@ def _release_llamacpp() -> list[tuple[str, str]]:
     return released
 
 
+def _learning_holds() -> bool:
+    """Whether Learning is training, or checking or comparing a version, on the card now."""
+
+    lease = sys.modules.get("row_bot.learning.lease")
+    return any(bool(hold()) for name in ("training_holds", "evaluation_holds")
+               if (hold := getattr(lease, name, None)) is not None)
+
+
 def _release(runtimes: set[str]) -> list[tuple[str, str]]:
+    if _learning_holds():
+        return []  # Learning has the card and gives it back itself.
     try:
         turns = _turn_runtimes()
     except Exception:  # noqa: BLE001
