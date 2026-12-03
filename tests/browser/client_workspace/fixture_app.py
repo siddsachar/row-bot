@@ -5452,6 +5452,21 @@ def p4_mcp_runtime(x_fixture_token: str = Header(default="")) -> dict:
 
 
 @app.post("/__p4_fixture/subscriptions")
+@app.post("/__sb4_fixture/chatgpt-sign-in")
+def sb4_chatgpt_sign_in(on: int = 1, x_fixture_token: str = Header(default="")) -> dict:
+    """A synthetic ChatGPT sign-in next to the synthetic OpenAI key, in the in-memory keychain only, so a new
+    sandbox offers one sign-in to copy and one to lend (SB4); ``on=0`` signs it out again."""
+    p4_provider_credentials(x_fixture_token)
+    from row_bot.providers import codex
+    if on:
+        codex.save_codex_oauth_tokens(codex.CodexTokenSet(
+            access_token="synthetic-browser-access", refresh_token="synthetic-browser-refresh",
+            expires_at="2030-01-01T00:00:00+00:00", account_id="synthetic-browser-account"))
+    else:
+        codex.disconnect_codex_metadata()
+    return {"ready": True}
+
+
 def p4_subscriptions(x_fixture_token: str = Header(default="")) -> dict:
     """Real account publication with synthetic provider handshakes only."""
     p4_provider_credentials(x_fixture_token)
