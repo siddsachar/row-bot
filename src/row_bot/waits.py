@@ -402,6 +402,29 @@ def tick(now: float | None = None) -> int:
     return started
 
 
+def next_turn(conversation_id: str, now: float | None = None) -> str | None:
+    """For a caller that runs the conversation's turns itself (``row-bot run``, which has no ticker): the first of
+    its waits (watches aside) that has happened or run out, ended now, and the prompt of the turn :func:`tick` would
+    start for it; None while each still waits. A check keeps its interval."""
+    now = time.time() if now is None else now
+    for record in waiting(conversation_id):
+        if record["kind"] == "watch" or (record["every"] and record["next_at"] > now):
+            continue
+        try:
+            outcome = check(record, now)
+        except Exception:
+            _LOG.warning("A wait could not be checked", exc_info=True)
+            outcome = Outcome(False, "")
+        ran_out = not outcome.met and now >= record["until"]
+        if not outcome.met and not ran_out:
+            if record["every"]:
+                _update(record["id"], next_at=now + record["every"])
+            continue
+        _update(record["id"], status="ran_out" if ran_out else "done", result=outcome.words, ended_at=now)
+        return _prompt(record, outcome.words, ran_out=ran_out)[0]
+    return None
+
+
 def schedule(scheduler: Any) -> None:
     """At start-up: tick every few seconds while Row-Bot runs."""
     scheduler.add_job(tick, trigger="interval", seconds=TICK_SECONDS, id="row-bot-waits", replace_existing=True,

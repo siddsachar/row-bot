@@ -3,8 +3,9 @@
 Imported only after :func:`row_bot.headless.cli.prepare_process` has chosen the data folder. The task is sent
 as one message on a new conversation, as the app sends it (``agent.stream_agent`` with every tool a fresh
 profile has on), and the one follow-up the app would start after it runs too (it carries on a reply that
-stopped on its next step, or checks files the reply says it saved). Nobody is there to answer what stops for a
-person, so:
+stopped on its next step, or checks files the reply says it saved). A wait the model set (``wait_for``: a
+background job to finish, a time to come) starts its turn when it ends, as in the app, and the run waits for it
+within its ``--timeout``. Nobody is there to answer what stops for a person, so:
 
 - an action that needs approval is refused, as when the person says no, and the run goes on; its result says
   no person is available to approve it (``approval_gate.NO_PERSON_REFUSAL``). Under ``auto`` the reviewer
@@ -50,6 +51,8 @@ RUN_ENDPOINT_ID = "row-bot-run"
 FOLDER_IN_USE = "Quit Row-Bot (or stop its server) before a run uses this data folder."
 #: Answers to waiting approvals and questions one turn may need before the run gives up on it.
 MAX_ANSWERS = 50
+#: How often a run looks whether a wait the model set has ended.
+WAIT_POLL_SECONDS = 2.0
 _EXIT_BY_STATUS = {"done": EXIT_DONE, "refused": EXIT_REFUSED, "budget": EXIT_BUDGET,
                    "provider_error": EXIT_PROVIDER, "usage_error": EXIT_USAGE, "error": EXIT_ERROR}
 
@@ -260,11 +263,12 @@ def _new_conversation(model_ref: str, options: RunOptions) -> str:
 
 def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult | None = None) -> RunResult:
     """Run the task on the conversation *thread_id*: its turn, then the follow-up the app would start after it,
-    if any, answering what waits for a person as nobody can. The settled result. Unlike the app, a reply that
-    stops on its next step again after a carry-on that used tools gets another, when the stop check says a clear
-    YES (``MAX_CARRY_ONS`` in all); a file check stays once."""
+    if any, and the turn of each wait it sets once that wait ends, answering what waits for a person as nobody
+    can. The settled result. Unlike the app, a reply that stops on its next step again after a carry-on that used
+    tools gets another, when the stop check says a clear YES (``MAX_CARRY_ONS`` in all); a file check stays once."""
 
     import row_bot.agent as agent
+    from row_bot import waits
     from row_bot.application.conversation_followups import MAX_CARRY_ONS, followup_after, stopped_on_next_step
     from row_bot.tools import registry
     from row_bot.tools.approval_gate import nobody_to_ask
@@ -278,6 +282,7 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
     result = result if result is not None else RunResult()
     result.status = "running"
     prompt: str | None = options.task
+    carry_ons = 0
     try:
         with nobody_to_ask():
             while prompt is not None and result.status == "running":
@@ -303,17 +308,32 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
                 if result.status != "running":
                     break
                 again = result.turns > 1
-                if again and (result.tool_calls == tools_before or result.turns > MAX_CARRY_ONS):
-                    # A carry-on that ran nothing didn't take; the cap is a backstop. Say so if work is still owed.
-                    if stopped_on_next_step(result.last_reply or result.answer):
-                        result.reason = (f"stopped after {result.turns - 1} carry-on(s); the last reply still says "
-                                         "what it would do next")
-                    break
-                followup = followup_after(thread_id, result.answer, model_ref, headless=True, strict=again,
-                                          last_reply=result.last_reply)
-                if followup is not None and again and not followup.check_reply:
-                    followup = None  # A file check, once per run.
-                prompt = followup.prompt if followup is not None else None
+                followup, owed = None, False
+                if not _awaited(thread_id):  # A wait the model set carries on in its own turn.
+                    if again and (result.tool_calls == tools_before or carry_ons >= MAX_CARRY_ONS):
+                        # A follow-up that ran nothing didn't take; the cap is a backstop. Say if work is still owed.
+                        owed = stopped_on_next_step(result.last_reply or result.answer)
+                    else:
+                        followup = followup_after(thread_id, result.answer, model_ref, headless=True, strict=again,
+                                                  last_reply=result.last_reply)
+                        if followup is not None and again and not followup.check_reply:
+                            followup = None  # A file check, once per run.
+                if followup is not None:
+                    carry_ons += 1
+                    prompt = followup.prompt
+                    continue
+                # A wait the model set (a background job to finish, a time to come) starts its turn when it ends,
+                # as the app's ticker would start it: the run waits for it, within its --timeout.
+                prompt = _when_a_wait_ends(thread_id, stop)
+                if prompt is None and stop.is_set() and (awaited := _awaited(thread_id)):
+                    for record in awaited:
+                        waits.stop(record["id"], by="row-bot")
+                    labels = "; ".join(f"“{record['label']}”" for record in awaited)
+                    result.stop("budget", f"the run's --timeout of {options.timeout:g} seconds ran out while it "
+                                f"waited for {labels}")
+                elif prompt is None and owed:
+                    result.reason = (f"stopped after {carry_ons} carry-on(s); the last reply still says what it "
+                                     "would do next")
     finally:
         if timer is not None:
             timer.cancel()
@@ -324,6 +344,27 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
     elif result.status == "running":
         result.status = "done"
     return result
+
+
+def _awaited(thread_id: str) -> list[dict[str, Any]]:
+    """The conversation's waits the run waits for: a watch reports changes for a day, so it isn't one."""
+    from row_bot import waits
+
+    return [record for record in waits.waiting(thread_id) if record["kind"] != "watch"]
+
+
+def _when_a_wait_ends(thread_id: str, stop: threading.Event) -> str | None:
+    """The prompt of the turn the conversation's first wait to end starts, looked for every few seconds; None
+    when nothing is waited for, or once *stop* is set."""
+    from row_bot import waits
+
+    while _awaited(thread_id):
+        prompt = waits.next_turn(thread_id)
+        if prompt is not None:
+            return prompt
+        if stop.wait(WAIT_POLL_SECONDS):
+            return None
+    return None
 
 
 def _consume(events: Iterable[tuple[str, Any]], result: RunResult) -> list[dict[str, Any]]:
