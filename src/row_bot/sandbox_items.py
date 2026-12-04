@@ -336,6 +336,14 @@ def _proposed_skill(name: str) -> tuple[Any, str, str] | None:
             own = _host_skill(str(payload.get("target_skill") or payload.get("name") or ""))
             if own is None or own.source != "user":
                 continue
+            if evolution.learning_draft(proposal):
+                from row_bot.learning import changes
+
+                # Learning's edit is a whole text written on what the skill said then (L-c): never over later words.
+                if changes.skill_changed_since_test(proposal):
+                    raise SandboxItemError(f'Skill edit "{proposal.get("id")}" was written for an older version of '
+                                           f'"{own.display_name}": the person tests it again on what the skill says '
+                                           "now (Test again) before it can be brought.")
             meta = {"name": own.name, "display_name": own.display_name, "icon": own.icon,
                     "description": own.description, "version": own.version, "author": "User",
                     "enabled_by_default": True, **({"tags": list(own.tags)} if own.tags else {}),
@@ -426,9 +434,21 @@ def _keep_skill(client: SandboxClient, sandbox_id: str, name: str) -> Keep:
     if here is not None and here.source != "user":
         raise SandboxItemError(f'"{here.display_name}" is a built-in skill here, which a copy can\'t replace.')
     before = _skill_fields(here) if here else None
+    notes = _changed_since(sandbox_id, "skill", skill_name, before)
+    if _still_proposed(skill_name):
+        notes.append("The proposal for it is still waiting here; dismiss it if this replaces it.")
     return Keep("skill", skill_name, before is None, _changes(_SKILL_FIELDS, before, fields),
-                {"name": skill_name, **fields}, _digest(before),
-                _changed_since(sandbox_id, "skill", skill_name, before))
+                {"name": skill_name, **fields}, _digest(before), notes)
+
+
+def _still_proposed(skill_name: str) -> bool:
+    """A skill proposal here not applied yet that makes or changes this skill."""
+    from row_bot import evolution
+
+    return any(proposal.get("proposal_type") in {"create_skill", "patch_skill"} and any(
+        _same(str(given), skill_name) for given in (payload.get("name"), payload.get("target_skill")) if given)
+        for proposal in evolution.list_proposals(include_terminal=False)
+        for payload in [proposal.get("payload") or {}])
 
 
 def _write_skill(keep: Keep) -> None:

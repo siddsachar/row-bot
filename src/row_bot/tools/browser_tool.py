@@ -186,13 +186,12 @@ class _SandboxInput(BaseModel):
                                                   "only when the person wants to watch or film it")
     message: str = Field(default="", description="For send: what to say to it; empty, with chat, reads its reply so "
                                                  "far")
-    chat: str = Field(default="", description="For send: a chat id from an earlier send; empty goes on in the chat "
-                                              "send last used in this sandbox; new starts another")
+    chat: str = Field(default="", description="For send: a chat id from an earlier send; empty goes on in the last "
+                                              "chat used; new starts another")
     approval: str = Field(default="", description="For answer: the id of what it waits on, from send (appr-…)")
     bring: list[str] = Field(default_factory=list, max_length=20, description=(
-        "For create and bring: workflow:<name>, skill:<name> (the person's own; one proposed and not applied yet, "
-        "by its name or proposal id; or a skill folder's workspace path), agent:<name>, mcp:<name> (an MCP server) "
-        "or file:<workspace path>"))
+        "For create and bring: workflow:<name>, skill:<name> (the person's own, a proposed one by name or proposal "
+        "id, or a skill folder's workspace path), agent:<name>, mcp:<name> (an MCP server) or file:<workspace path>"))
     item: str = Field(default="", description="For keep: workflow:<name>, skill:<name> or agent:<name>")
 
 

@@ -186,6 +186,20 @@ def test_a_skill_proposed_here_or_a_skill_folder_in_the_workspace_is_brought_wit
         assert skills.get_skill("order_notes").instructions.strip() == (
             "Write one line per new order: who, what, when.\n\nFlag rush orders.")
 
+        # Learning's edit was written on what the skill said before: bringing it (then keeping it) would write over
+        # the later words, which Learning itself refuses until the person tests it again (L-c).
+        proposals.append({"id": "prop-learned", "proposal_type": "patch_skill", "status": "ready", "payload": {
+            "target_skill": "order_notes", "updated_instructions": "Write one line per order.",
+            "learning": {"skill_base": "what the skill said when Learning drafted this"}}})
+        [said] = sandbox_items.bring(BOX, ["skill:prop-learned"], lambda _id, act: act(box))
+        assert said == ('skill:prop-learned: Skill edit "prop-learned" was written for an older version of "Order '
+                        'notes": the person tests it again on what the skill says now (Test again) before it can be '
+                        "brought.")
+
+        # Kept back while its proposal still waits here: the card says so, so it isn't used twice.
+        keep = sandbox_items.keep_preview(BOX, "skill:order_notes", lambda _id, act: act(_sandbox(client)))
+        assert "The proposal for it is still waiting here; dismiss it if this replaces it." in keep.notes
+
 
 def test_text_with_a_key_in_it_is_never_brought_or_kept(service, library, monkeypatch):  # noqa: F811
     from row_bot import tasks
