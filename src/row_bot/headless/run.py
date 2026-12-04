@@ -108,6 +108,10 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
     except FolderInUse as exc:
         result.stop("usage_error", str(exc))
     finally:
+        # A server the task started keeps running after the run, for whatever checks the task next.
+        processes = sys.modules.get("row_bot.background_processes")
+        if processes is not None and (left := processes.release_running()):
+            logger.info("%d background process(es) the run started keep running after it", left)
         if log is not None:
             logging.getLogger().removeHandler(log)
             log.close()

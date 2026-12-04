@@ -819,6 +819,18 @@ def stop_all(*, by: StoppedBy = "quit", timeout: float = 10.0) -> int:
     return stop_many(records, by=by, timeout=timeout)
 
 
+def release_running() -> int:
+    """At the end of a headless ``row-bot run``, everything still running keeps running after Row-Bot exits
+    (a server the task started, for whatever checks the task next); the app stops them all when it quits
+    (:func:`stop_all`). Until Row-Bot next starts on the same data folder, which stops them as left over. The
+    number released."""
+    from row_bot.developer import runtime
+
+    with _LOCK:
+        running = [record for record in _RECORDS.values() if record.running and record.tracked is not None]
+    return sum(1 for record in running if runtime.release_tracked_process(record.tracked))
+
+
 def delete_conversation_logs(conversation_id: str) -> int:
     """Forget a deleted conversation's processes and remove their logs; returns 1 when a folder was removed."""
     with _LOCK:

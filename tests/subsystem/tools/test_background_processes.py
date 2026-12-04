@@ -244,6 +244,34 @@ def test_quitting_stops_every_process_and_records_why(launched, tmp_path):
     assert processes.stop_all(by="quit") == 0
 
 
+def test_a_headless_run_leaves_the_server_its_task_started_running_after_it(launched, tmp_path, monkeypatch):
+    """A ``row-bot run`` task's server keeps running after the run, for whatever checks the task next; what has
+    ended is left alone, and nothing is stopped. Only a run releases: the app stops every process when it quits
+    (above), and ``test_background_process_lifecycle`` checks both with real processes."""
+    from row_bot.headless import run as headless
+    from row_bot.headless.cli import RunOptions
+
+    released: list[FakeTracked] = []
+    monkeypatch.setattr(runtime, "release_tracked_process", lambda state: released.append(state) or True)
+
+    def drive(_thread_id, _model_ref, _options, result):
+        _start("run", tmp_path, "pip install .")
+        launched[-1].exit(0)
+        _start("run", tmp_path, "python -m http.server 8000")
+        result.status = "done"
+
+    monkeypatch.setattr(headless, "_setup", lambda _options, _data_dir: "model:test")
+    monkeypatch.setattr(headless, "_new_conversation", lambda _model_ref, _options: "run")
+    monkeypatch.setattr(headless, "drive", drive)
+    result = headless.run(RunOptions(task="Serve the package", workspace=tmp_path, model="test"),
+                          data_dir=tmp_path / "data", throwaway=False)
+
+    assert result.status == "done"
+    _, server = launched
+    assert released == [server] and not server.stop_requested
+    assert [record.status for record in processes.list_processes("run")] == ["running", "finished"]
+
+
 def test_a_restart_reads_finished_processes_and_stops_what_a_crash_left(launched, tmp_path, monkeypatch):
     finished = _start("conversation-a", tmp_path, name="Tests")
     launched[0].emit("all passed\n")
