@@ -3127,7 +3127,7 @@
           "items": {
             "$ref": "#/$defs/SandboxKeepChange"
           },
-          "maxItems": 20,
+          "maxItems": 200,
           "title": "Changes",
           "type": "array"
         },
@@ -3155,6 +3155,14 @@
         "new": {
           "title": "New",
           "type": "boolean"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8,
+          "title": "Notes",
+          "type": "array"
         }
       },
       "required": [
@@ -3169,21 +3177,22 @@
     },
     "SandboxKeepChange": {
       "additionalProperties": false,
+      "description": "One row of a keep card, in full: a field, or one step or line of one.",
       "properties": {
         "after": {
           "default": "",
-          "maxLength": 240,
+          "maxLength": 16000,
           "title": "After",
           "type": "string"
         },
         "before": {
           "default": "",
-          "maxLength": 240,
+          "maxLength": 16000,
           "title": "Before",
           "type": "string"
         },
         "label": {
-          "maxLength": 40,
+          "maxLength": 60,
           "minLength": 1,
           "title": "Label",
           "type": "string"

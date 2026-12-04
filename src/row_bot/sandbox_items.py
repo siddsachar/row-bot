@@ -1,15 +1,21 @@
 """Bring this Row-Bot's workflows, skills, agents and files into a sandbox, and keep one back (X2).
 
-Both ways copy only what an item is: never keys, chats, memory, run history, delivery targets or webhook secrets.
-Into a sandbox, the host reads the item with its own functions and makes it in the sandbox through the sandbox's own
-commands (``task.create``, ``skill.import``, ``profile.mutate``), as its window would, with the reviews and checks it
-has there; a file is copied into its workspace. A workflow arrives paused, so its schedule never runs there by
-itself. Back out, the host reads the item from the sandbox the same way and works out what would change here; the
-``sandbox`` tool shows that on the person's own card, and only their approval writes it, with the host's own
-functions, exactly as the card showed it.
+Both ways copy only what an item says and does: never keys, chats, memory, run history, delivery targets or webhook
+secrets, and text with what looks like a key isn't copied at all. Into a sandbox, the host reads the item with its
+own functions and makes it there through the sandbox's own commands (``task.create``, ``skill.import``,
+``profile.mutate``), as its window would, with the reviews and checks it has there; one the sandbox has already is
+updated, never doubled. A workflow arrives paused, so its schedule never runs there by itself. A file is copied into
+its workspace.
+
+Back out, the host reads the item from the sandbox the same way and works out what would change here, line by line,
+in full. What decides what an item may do stays this Row-Bot's own (its approval level, what an agent can do, a
+workflow's model, whether it's on and where it delivers): the card says when the sandbox's differs, and never copies
+it. The ``sandbox`` tool shows the change on the person's own card, and only their approval writes it, with the
+host's own functions, exactly as the card showed it.
 """
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import logging
@@ -27,9 +33,12 @@ logger = logging.getLogger(__name__)
 
 KINDS = ("workflow", "skill", "agent", "file")
 KEPT_KINDS = ("workflow", "skill", "agent")
-# The most a card says of one field before and after.
-SHOWN = 240
+# The most one card shows in full: a bigger change is made smaller in the sandbox first.
+CHANGE_CHARACTERS = 16_000
+CHANGE_ROWS = 200
 _FILE_BYTES = 50 * 1024 * 1024
+_LEVELS = {"approve": "Ask", "auto": "Auto", "full": "Hands-off", "block": "Blocked", "inherit": "the chat's level"}
+_CAN = {"read_only": "only read", "write_capable": "change files", "orchestrator": "change files and run helpers"}
 
 
 class SandboxItemError(SandboxChatError):
@@ -38,6 +47,8 @@ class SandboxItemError(SandboxChatError):
 
 @dataclass(frozen=True)
 class Change:
+    """One row of the card: a field, or one step or line of one, before and after (in full)."""
+
     label: str
     before: str
     after: str
@@ -51,10 +62,12 @@ class Keep:
     name: str
     new: bool
     changes: list[Change]
-    # The item's fields as the sandbox has them, as written here.
+    # The item's fields as written here: the sandbox's, with what stays this Row-Bot's own.
     fields: dict[str, Any] = field(repr=False)
     # Where the host's copy was when the card was made: a change here since then asks again.
     here: str = ""
+    # What the card says besides the changes: what isn't copied, and a change here since it was brought in.
+    notes: list[str] = field(default_factory=list)
 
     def binding(self, sandbox_id: str) -> str:
         shown = json.dumps([sandbox_id, self.kind, self.name, self.fields, self.here], sort_keys=True, default=str)
@@ -74,11 +87,59 @@ def _same(a: str, b: str) -> bool:
     return " ".join(str(a).split()).casefold() == " ".join(str(b).split()).casefold()
 
 
+def _no_keys(kind: str, name: str, *texts: Any, verb: str) -> None:
+    """Text with what looks like a key (V17's shapes) never travels: the item isn't copied."""
+    from row_bot.pasted_keys import SIGN_IN_CODE, scrub
+
+    for text in texts:
+        for value in text if isinstance(text, (list, tuple)) else [text]:
+            if any(found != SIGN_IN_CODE for found in scrub(str(value or "")).removed):
+                raise SandboxItemError(f'{kind.capitalize()} "{name}" has what looks like a key, so it wasn\'t '
+                                       f"{verb}.")
+
+
+def _digest(value: Any) -> str:
+    return "" if value is None else hashlib.sha256(json.dumps(value, sort_keys=True, default=str)
+                                                    .encode("utf-8")).hexdigest()
+
+
+# ── What was brought, so keep can tell a change here since ──────────────────
+
+
+def _record_path(sandbox_id: str) -> Path:
+    from row_bot import sandboxes
+
+    return sandboxes.files_folder(sandbox_id).parent / "brought.json"
+
+
+def _brought(sandbox_id: str) -> dict[str, str]:
+    try:
+        saved = json.loads(_record_path(sandbox_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return saved if isinstance(saved, dict) else {}
+
+
+def _remember(sandbox_id: str, kind: str, name: str, compared: dict[str, Any]) -> None:
+    record = {**_brought(sandbox_id), f"{kind}:{name.casefold()}": _digest(compared)}
+    path = _record_path(sandbox_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+
+
+def _changed_since(sandbox_id: str, kind: str, name: str, compared: dict[str, Any] | None) -> list[str]:
+    brought = _brought(sandbox_id).get(f"{kind}:{name.casefold()}")
+    if compared is None or not brought or brought == _digest(compared):
+        return []
+    return ["It changed in your Row-Bot since it was brought in: “before” is how it is now."]
+
+
 # ── Workflows ────────────────────────────────────────────────────────────────
 
-_WORKFLOW_FIELDS = (("name", "Name"), ("description", "Description"), ("icon", "Icon"), ("prompts", "Steps"),
-                    ("schedule", "Schedule"), ("at", "Runs at"), ("timezone", "Time zone"),
-                    ("notify_only", "Reminder only"), ("notify_label", "Reminder"))
+# What a workflow says and when: whether it's on and where it delivers stay this Row-Bot's.
+_WORKFLOW_FIELDS = (("description", "Description"), ("icon", "Icon"), ("prompts", "Step"), ("schedule", "Schedule"),
+                    ("at", "Runs at"), ("timezone", "Time zone"), ("notify_only", "Reminder only"),
+                    ("notify_label", "Reminder"))
 
 
 def _host_workflow(name: str) -> Any:
@@ -90,23 +151,21 @@ def _host_workflow(name: str) -> Any:
     return get_task_editor(str(found["id"])) if found else None
 
 
+def _host_workflow_settings(task_id: str) -> Any:
+    from row_bot.application.task_settings_controls import get_task_settings
+
+    return get_task_settings(task_id).fields
+
+
 def _workflow_fields(snapshot_fields: Any) -> dict[str, Any]:
     fields = asdict(snapshot_fields) if not isinstance(snapshot_fields, dict) else dict(snapshot_fields)
     fields["prompts"] = list(fields.get("prompts") or [])
+    fields["channels"] = None if fields.get("channels") is None else list(fields["channels"])
     return fields
 
 
-def _bring_workflow(client: SandboxClient, name: str) -> str:
-    snapshot = _host_workflow(name)
-    if snapshot is None:
-        raise SandboxItemError(f'There\'s no workflow "{name}" here.')
-    if _sandbox_workflow_id(client, snapshot.fields.name):
-        return f'Workflow "{snapshot.fields.name}" is there already.'
-    fields = _workflow_fields(snapshot.fields)
-    # Paused, so its schedule never runs there by itself; no delivery targets of this Row-Bot's.
-    fields.update(enabled=False, channels=None)
-    client.command("/api/v1/tasks/commands", "task.create", {"fields": fields})
-    return f'Brought workflow "{snapshot.fields.name}" (paused there; send "run it now" to try it).'
+def _compared(fields: dict[str, Any], labels: tuple[tuple[str, str], ...]) -> dict[str, Any]:
+    return {key: fields.get(key) for key, _label in labels}
 
 
 def _sandbox_workflow_id(client: SandboxClient, name: str) -> str:
@@ -114,17 +173,54 @@ def _sandbox_workflow_id(client: SandboxClient, name: str) -> str:
     return next((str(item["id"]) for item in page.get("items") or [] if _same(item.get("name", ""), name)), "")
 
 
-def _keep_workflow(client: SandboxClient, name: str) -> Keep:
+def _bring_workflow(client: SandboxClient, sandbox_id: str, name: str) -> str:
+    snapshot = _host_workflow(name)
+    if snapshot is None:
+        raise SandboxItemError(f'There\'s no workflow "{name}" here.')
+    fields = _workflow_fields(snapshot.fields)
+    title = fields["name"]
+    _no_keys("workflow", title, fields["prompts"], fields["description"], fields["notify_label"], verb="brought")
+    there = _sandbox_workflow_id(client, title)
+    if there:  # The sandbox's copy becomes this one; it stays as paused, and delivers, as it was there.
+        current = client.get(f"/api/v1/tasks/{quote(there)}/editing")
+        fields.update(enabled=current["fields"]["enabled"], channels=current["fields"]["channels"])
+        client.command("/api/v1/tasks/commands", "task.update",
+                       {"task_id": there, "task_revision": current["revision"], "fields": fields})
+        said = f'Workflow "{title}" was there already: updated it to this Row-Bot\'s copy.'
+    else:
+        # Paused, so its schedule never runs there by itself; no delivery targets of this Row-Bot's.
+        client.command("/api/v1/tasks/commands", "task.create", {"fields": {**fields, "enabled": False,
+                                                                             "channels": None}})
+        said = f'Brought workflow "{title}" (paused there: send "run the {title} workflow now" to try it).'
+    _remember(sandbox_id, "workflow", title, _compared(_workflow_fields(snapshot.fields), _WORKFLOW_FIELDS))
+    return said
+
+
+def _keep_workflow(client: SandboxClient, sandbox_id: str, name: str) -> Keep:
     task_id = _sandbox_workflow_id(client, name)
     if not task_id:
         raise SandboxItemError(f'The sandbox has no workflow "{name}".')
     there = _workflow_fields(client.get(f"/api/v1/tasks/{quote(task_id)}/editing")["fields"])
-    here = _host_workflow(name)
+    _no_keys("workflow", there["name"], there["prompts"], there["description"], there["notify_label"], verb="kept")
+    here = _host_workflow(there["name"])
     before = _workflow_fields(here.fields) if here else None
-    # Whether it runs, and where it delivers, stay as they are here: a new one arrives paused.
-    there.update(enabled=before["enabled"] if before else False, channels=before["channels"] if before else None)
+    timed = bool(there.get("schedule") or there.get("at"))
+    # Whether it runs, and where it delivers, stay as they are here: a new one with a schedule arrives off.
+    there.update(enabled=before["enabled"] if before else not timed, channels=before["channels"] if before else None)
+    notes = _changed_since(sandbox_id, "workflow", there["name"], _compared(before, _WORKFLOW_FIELDS)
+                           if before else None)
+    if before is None and timed:
+        notes.append("It arrives turned off: turn it on in Workflows when you want it to run.")
+    settings = client.get(f"/api/v1/tasks/{quote(task_id)}/settings")["fields"]
+    held = _host_workflow_settings(here.id) if here else None
+    level = str(settings.get("approval_mode") or "")
+    if level and level != (held.approval_mode if held else "inherit"):
+        notes.append(f"Not copied: its approval level in the sandbox ({_LEVELS.get(level, level)}).")
+    model = str(settings.get("model_override") or "")
+    if model and model != (str(held.model_override or "") if held else ""):
+        notes.append(f"Not copied: its model in the sandbox ({model.split(':')[-1]}).")
     return Keep("workflow", there["name"], before is None, _changes(_WORKFLOW_FIELDS, before, there), there,
-                here.revision if here else "")
+                here.revision if here else "", notes)
 
 
 def _write_workflow(keep: Keep) -> None:
@@ -147,7 +243,8 @@ def _write_workflow(keep: Keep) -> None:
 # ── Skills ───────────────────────────────────────────────────────────────────
 
 _SKILL_FIELDS = (("display_name", "Name"), ("icon", "Icon"), ("description", "Description"),
-                 ("instructions", "Instructions"), ("tags", "Tags"), ("version", "Version"))
+                 ("instructions", "Instructions"), ("tags", "Tags"), ("activation", "Used when"),
+                 ("version", "Version"))
 
 
 def _host_skill(name: str) -> Any:
@@ -158,23 +255,11 @@ def _host_skill(name: str) -> Any:
                  if _same(skill.name, name) or _same(skill.display_name, name)), None)
 
 
-def _bring_skill(client: SandboxClient, name: str) -> str:
-    skill = _host_skill(name)
-    if skill is None or skill.source != "user" or skill.path is None:
-        raise SandboxItemError(f'There\'s no skill "{name}" of the person\'s own here (built-in skills are there '
-                               "already).")
-    try:
-        content = (Path(skill.path) / "SKILL.md").read_text(encoding="utf-8")
-    except OSError:
-        raise SandboxItemError(f'The skill "{skill.display_name}" couldn\'t be read here.') from None
-    if _sandbox_skill(client, skill.name):
-        return f'Skill "{skill.display_name}" is there already.'
-    revision = str(client.get("/api/v1/settings/skills?limit=1")["revision"])
-    payload = {"revision": revision, "content": content}
-    review = client.review("/api/v1/settings/skills/review", {"action": "skill.import", "payload": payload})
-    client.command("/api/v1/settings/skills/commands", "skill.import",
-                   {**payload, "review_id": review["review_id"]})
-    return f'Brought skill "{skill.display_name}".'
+def _skill_fields(skill: Any) -> dict[str, Any]:
+    get = skill.get if isinstance(skill, dict) else lambda key: getattr(skill, key)
+    return {"display_name": get("display_name"), "icon": get("icon"), "description": get("description"),
+            "instructions": get("instructions"), "tags": list(get("tags") or []),
+            "activation": dict(get("activation") or {}), "version": str(get("version") or "1.0")}
 
 
 def _sandbox_skill(client: SandboxClient, name: str) -> dict[str, Any] | None:
@@ -183,30 +268,58 @@ def _sandbox_skill(client: SandboxClient, name: str) -> dict[str, Any] | None:
                   if _same(item.get("id", ""), name) or _same(item.get("display_name", ""), name)), None)
     if found is None:
         return None
-    return client.get(f"/api/v1/settings/skills/items/{quote(str(found['id']))}")["skill"]
+    return {**client.get(f"/api/v1/settings/skills/items/{quote(str(found['id']))}")["skill"],
+            "revision": found.get("revision")}
 
 
-def _skill_fields(skill: Any) -> dict[str, Any]:
-    get = skill.get if isinstance(skill, dict) else lambda key: getattr(skill, key)
-    return {"display_name": get("display_name"), "icon": get("icon"), "description": get("description"),
-            "instructions": get("instructions"), "tags": list(get("tags") or []),
-            "activation": dict(get("activation") or {}), "version": str(get("version") or "1.0")}
+def _bring_skill(client: SandboxClient, sandbox_id: str, name: str) -> str:
+    skill = _host_skill(name)
+    if skill is None or skill.source != "user" or skill.path is None:
+        raise SandboxItemError(f'There\'s no skill "{name}" of the person\'s own here (built-in skills are there '
+                               "already).")
+    fields = _skill_fields(skill)
+    _no_keys("skill", skill.display_name, fields["instructions"], fields["description"], verb="brought")
+    revision = str(client.get("/api/v1/settings/skills?limit=1")["revision"])
+    there = _sandbox_skill(client, skill.name)
+    if there is not None:
+        if there.get("source") != "user":
+            raise SandboxItemError(f'"{skill.display_name}" is a built-in skill there, which a copy can\'t replace.')
+        edit = {key: value for key, value in fields.items() if key != "icon" or value}
+        payload = {"revision": revision, "name": str(there["id"]), "skill_revision": there["revision"],
+                   "fields": edit}
+        review = client.review("/api/v1/settings/skills/review", {"action": "skill.edit", "payload": payload})
+        client.command("/api/v1/settings/skills/commands", "skill.edit", {**payload, "review_id": review["review_id"]})
+        said = f'Skill "{skill.display_name}" was there already: updated it to this Row-Bot\'s copy.'
+    else:
+        try:
+            content = (Path(skill.path) / "SKILL.md").read_text(encoding="utf-8")
+        except OSError:
+            raise SandboxItemError(f'The skill "{skill.display_name}" couldn\'t be read here.') from None
+        payload = {"revision": revision, "content": content}
+        review = client.review("/api/v1/settings/skills/review", {"action": "skill.import", "payload": payload})
+        client.command("/api/v1/settings/skills/commands", "skill.import",
+                       {**payload, "review_id": review["review_id"]})
+        said = f'Brought skill "{skill.display_name}".'
+    _remember(sandbox_id, "skill", skill.name, fields)
+    return said
 
 
-def _keep_skill(client: SandboxClient, name: str) -> Keep:
+def _keep_skill(client: SandboxClient, sandbox_id: str, name: str) -> Keep:
     there = _sandbox_skill(client, name)
     if there is None:
         raise SandboxItemError(f'The sandbox has no skill "{name}".')
     if there.get("source") != "user":
         raise SandboxItemError(f'"{there.get("display_name")}" is a built-in skill there: nothing to keep.')
     skill_name = str(there["id"])
+    fields = _skill_fields(there)
+    _no_keys("skill", fields["display_name"], fields["instructions"], fields["description"], verb="kept")
     here = _host_skill(skill_name)
     if here is not None and here.source != "user":
         raise SandboxItemError(f'"{here.display_name}" is a built-in skill here, which a copy can\'t replace.')
     before = _skill_fields(here) if here else None
-    fields = {"name": skill_name, **_skill_fields(there)}
-    return Keep("skill", skill_name, before is None, _changes(_SKILL_FIELDS, before, fields), fields,
-                _digest(before))
+    return Keep("skill", skill_name, before is None, _changes(_SKILL_FIELDS, before, fields),
+                {"name": skill_name, **fields}, _digest(before),
+                _changed_since(sandbox_id, "skill", skill_name, before))
 
 
 def _write_skill(keep: Keep) -> None:
@@ -224,9 +337,12 @@ def _write_skill(keep: Keep) -> None:
 
 # ── Agents ───────────────────────────────────────────────────────────────────
 
+# What an agent says and how it works: what it can do and its approval level stay this Row-Bot's.
 _AGENT_FIELDS = (("display_name", "Name"), ("description", "Description"), ("when_to_use", "When to use"),
-                 ("instructions", "Instructions"), ("capability", "Can"), ("skills", "Skills"),
-                 ("context_mode", "Context"), ("workspace_mode", "Workspace"), ("approval_mode", "Approval"))
+                 ("instructions", "Instructions"), ("skills", "Skills"), ("context_mode", "Context"),
+                 ("workspace_mode", "Workspace"))
+_AGENT_KEYS = ("slug", "display_name", "description", "when_to_use", "capability", "skills", "context_mode",
+               "workspace_mode", "approval_mode", "enabled")
 
 
 def _host_agent(name: str) -> dict[str, Any] | None:
@@ -241,25 +357,7 @@ def _agent_fields(profile: dict[str, Any]) -> dict[str, Any]:
     from row_bot.application.client_goal_profile_commands import _profile_public
 
     public = _profile_public(profile)
-    return {**{key: public[key] for key in ("slug", "display_name", "description", "when_to_use", "capability",
-                                             "skills", "context_mode", "workspace_mode", "approval_mode",
-                                             "enabled")},
-            "instructions": str(profile.get("instructions") or "")}
-
-
-def _bring_agent(client: SandboxClient, name: str) -> str:
-    profile = _host_agent(name)
-    if profile is None or profile.get("source") == "builtin":
-        raise SandboxItemError(f'There\'s no agent "{name}" of the person\'s own here (built-in agents are there '
-                               "already).")
-    if _sandbox_agent(client, str(profile["slug"])):
-        return f'Agent "{profile["display_name"]}" is there already.'
-    payload = {"profile_id": None, "revision": "none", "operation": "create", "fields": _agent_fields(profile),
-               "target_slug": None, "target_name": None}
-    review = client.review("/api/v1/settings/profiles/review", payload)
-    client.command("/api/v1/settings/profiles/commands", "profile.mutate",
-                   {**payload, "review_id": review["review_id"]})
-    return f'Brought agent "{profile["display_name"]}".'
+    return {**{key: public[key] for key in _AGENT_KEYS}, "instructions": str(profile.get("instructions") or "")}
 
 
 def _sandbox_agent(client: SandboxClient, name: str) -> dict[str, Any] | None:
@@ -268,24 +366,59 @@ def _sandbox_agent(client: SandboxClient, name: str) -> dict[str, Any] | None:
                  if _same(item.get("slug", ""), name) or _same(item.get("display_name", ""), name)), None)
 
 
-def _keep_agent(client: SandboxClient, name: str) -> Keep:
+def _bring_agent(client: SandboxClient, sandbox_id: str, name: str) -> str:
+    profile = _host_agent(name)
+    if profile is None or profile.get("source") == "builtin":
+        raise SandboxItemError(f'There\'s no agent "{name}" of the person\'s own here (built-in agents are there '
+                               "already).")
+    fields = _agent_fields(profile)
+    _no_keys("agent", profile["display_name"], fields["instructions"], fields["description"],
+             fields["when_to_use"], verb="brought")
+    there = _sandbox_agent(client, str(profile["slug"]))
+    if there is not None:
+        if there.get("source") == "builtin":
+            raise SandboxItemError(f'"{there["display_name"]}" is a built-in agent there, which a copy can\'t '
+                                   "replace.")
+        payload = {"profile_id": there["id"], "revision": str(there["revision"]), "operation": "edit",
+                   "fields": {**fields, "enabled": there["enabled"]}, "target_slug": None, "target_name": None}
+        said = f'Agent "{profile["display_name"]}" was there already: updated it to this Row-Bot\'s copy.'
+    else:
+        payload = {"profile_id": None, "revision": "none", "operation": "create", "fields": fields,
+                   "target_slug": None, "target_name": None}
+        said = f'Brought agent "{profile["display_name"]}".'
+    review = client.review("/api/v1/settings/profiles/review", payload)
+    client.command("/api/v1/settings/profiles/commands", "profile.mutate", {**payload, "review_id": review["review_id"]})
+    _remember(sandbox_id, "agent", str(profile["slug"]), _compared(fields, _AGENT_FIELDS))
+    return said
+
+
+def _keep_agent(client: SandboxClient, sandbox_id: str, name: str) -> Keep:
     there = _sandbox_agent(client, name)
     if there is None:
         raise SandboxItemError(f'The sandbox has no agent "{name}".')
     if there.get("source") == "builtin":
         raise SandboxItemError(f'"{there.get("display_name")}" is a built-in agent there: nothing to keep.')
     instructions = client.get(f"/api/v1/settings/profiles/items/{quote(str(there['id']))}/instructions")
-    fields = {key: there[key] for key in ("slug", "display_name", "description", "when_to_use", "capability",
-                                          "skills", "context_mode", "workspace_mode", "approval_mode", "enabled")}
-    fields["instructions"] = str(instructions.get("instructions") or "")
+    fields = {**{key: there[key] for key in _AGENT_KEYS}, "instructions": str(instructions.get("instructions") or "")}
+    _no_keys("agent", fields["display_name"], fields["instructions"], fields["description"], fields["when_to_use"],
+             verb="kept")
     here = _host_agent(str(there["slug"]))
     if here is not None and here.get("source") == "builtin":
         raise SandboxItemError(f'"{here["display_name"]}" is a built-in agent here, which a copy can\'t replace.')
     before = _agent_fields(here) if here else None
-    if before:  # Whether it's on stays as it is here.
-        fields["enabled"] = before["enabled"]
+    # What it can do, its approval level and whether it's on stay this Row-Bot's; a new one starts read only.
+    held = before or {"capability": "read_only", "approval_mode": "inherit", "enabled": True}
+    notes = _changed_since(sandbox_id, "agent", str(there["slug"]),
+                           _compared(before, _AGENT_FIELDS) if before else None)
+    if fields["approval_mode"] != held["approval_mode"]:
+        notes.append(f"Not copied: its approval level in the sandbox "
+                     f"({_LEVELS.get(fields['approval_mode'], fields['approval_mode'])}).")
+    if fields["capability"] != held["capability"]:
+        notes.append(f"Not copied: what it can do in the sandbox (it can {_CAN.get(fields['capability'], '')}). "
+                     f"Here it can {_CAN.get(held['capability'], '')}.")
+    fields.update(capability=held["capability"], approval_mode=held["approval_mode"], enabled=held["enabled"])
     return Keep("agent", str(fields["slug"]), before is None, _changes(_AGENT_FIELDS, before, fields), fields,
-                str(here.get("revision") or "") if here else "")
+                str(here.get("revision") or "") if here else "", notes)
 
 
 def _write_agent(keep: Keep) -> None:
@@ -301,8 +434,13 @@ def _write_agent(keep: Keep) -> None:
 # ── Files ────────────────────────────────────────────────────────────────────
 
 
+def _linked(path: Path) -> bool:
+    return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
+
+
 def _bring_file(sandbox_id: str, relative: str) -> str:
-    """A file or folder of the workspace, copied into the sandbox's workspace at the same place."""
+    """A file or folder of the workspace, copied into the sandbox's workspace at the same place; never through a
+    link, and never anything outside the workspace."""
     from row_bot import sandboxes
     from row_bot.approval_rules import workspace_root
 
@@ -310,14 +448,18 @@ def _bring_file(sandbox_id: str, relative: str) -> str:
     if not root:
         raise SandboxItemError("There's no workspace folder here to bring files from.")
     base = Path(root).resolve()
-    source = (base / relative).resolve()
-    if source != base and base not in source.parents or not source.exists():
+    asked = base / relative
+    source = asked.resolve()
+    if (source != base and base not in source.parents) or not source.exists() or any(
+            _linked(part) for part in [asked, *asked.parents] if part == base or base in part.parents):
         raise SandboxItemError(f'"{relative}" isn\'t in the workspace here.')
-    target = sandboxes.files_folder(sandbox_id) / source.relative_to(base)
-    size = sum(item.stat().st_size for item in source.rglob("*") if item.is_file()) if source.is_dir() \
-        else source.stat().st_size
+    inside = [item for item in source.rglob("*")] if source.is_dir() else []
+    if any(_linked(item) for item in inside):
+        raise SandboxItemError(f'"{relative}" has links in it, so it wasn\'t brought.')
+    size = sum(item.stat().st_size for item in inside if item.is_file()) if source.is_dir() else source.stat().st_size
     if size > _FILE_BYTES:
         raise SandboxItemError(f'"{relative}" is too big to bring (over 50 MB).')
+    target = sandboxes.files_folder(sandbox_id) / source.relative_to(base)
     target.parent.mkdir(parents=True, exist_ok=True)
     if source.is_dir():
         shutil.copytree(source, target, dirs_exist_ok=True)
@@ -328,9 +470,9 @@ def _bring_file(sandbox_id: str, relative: str) -> str:
 
 # ── Both ways ────────────────────────────────────────────────────────────────
 
-_BRING: dict[str, Callable[[SandboxClient, str], str]] = {
+_BRING: dict[str, Callable[[SandboxClient, str, str], str]] = {
     "workflow": _bring_workflow, "skill": _bring_skill, "agent": _bring_agent}
-_KEEP: dict[str, Callable[[SandboxClient, str], Keep]] = {
+_KEEP: dict[str, Callable[[SandboxClient, str, str], Keep]] = {
     "workflow": _keep_workflow, "skill": _keep_skill, "agent": _keep_agent}
 _WRITE: dict[str, Callable[[Keep], None]] = {
     "workflow": _write_workflow, "skill": _write_skill, "agent": _write_agent}
@@ -346,12 +488,13 @@ def bring(sandbox_id: str, refs: list[str], signed_in: Callable[[str, Callable[[
             if kind == "file":
                 lines.append(_bring_file(sandbox_id, name))
             else:
-                lines.append(signed_in(sandbox_id, lambda client, kind=kind, name=name: _BRING[kind](client, name)))
+                lines.append(signed_in(sandbox_id, lambda client, kind=kind, name=name:
+                                       _BRING[kind](client, sandbox_id, name)))
         except SandboxChatError as error:
             lines.append(f"{ref}: {error}")
         except Exception:
             logger.warning("A sandbox bring failed", exc_info=True)
-            lines.append(f"{ref}: it couldn't be brought.")
+            lines.append(f"{ref}: it couldn't be brought. Tell the person rather than retrying.")
     return lines
 
 
@@ -359,7 +502,12 @@ def keep_preview(sandbox_id: str, ref: str, signed_in: Callable[[str, Callable[[
     kind, name = parse(ref)
     if kind not in KEPT_KINDS:
         raise SandboxItemError("Files come out with the workspace file tools' copy, not keep.")
-    return signed_in(sandbox_id, lambda client: _KEEP[kind](client, name))
+    keep = signed_in(sandbox_id, lambda client: _KEEP[kind](client, sandbox_id, name))
+    shown = sum(len(change.before) + len(change.after) for change in keep.changes)
+    if len(keep.changes) > CHANGE_ROWS or shown > CHANGE_CHARACTERS:
+        raise SandboxItemError(f'Its changes are too big to show on one card: change {kind} "{keep.name}" in '
+                               "smaller steps.")
+    return keep
 
 
 def write(keep: Keep) -> None:
@@ -372,31 +520,54 @@ def _changed_here() -> SandboxItemError:
                             "would change now.")
 
 
-def _digest(value: Any) -> str:
-    return "" if value is None else hashlib.sha256(json.dumps(value, sort_keys=True, default=str)
-                                                    .encode("utf-8")).hexdigest()
-
-
 def _words(value: Any) -> str:
-    """A field's value as its card says it, on one line and cut to fit."""
+    """A field's value as its card says it, on one line."""
     if isinstance(value, bool):
         return "yes" if value else "no"
+    if isinstance(value, dict):
+        value = "; ".join(f"{key}: {', '.join(map(str, items))}" for key, items in value.items() if items)
     if isinstance(value, (list, tuple)):
-        value = " / ".join(str(item).strip() for item in value if str(item).strip())
-    text = " ".join(str(value or "").split())
-    return text if len(text) <= SHOWN else text[:SHOWN - 1].rstrip() + "…"
+        value = ", ".join(str(item).strip() for item in value if str(item).strip())
+    return " ".join(str(value or "").split())
+
+
+def _lines(label: str, before: list[str], after: list[str]) -> list[Change]:
+    """Steps or lines that changed, one row each: changed, added or removed (unchanged ones aren't listed)."""
+    step = label == "Step"
+    rows = []
+    for operation, old_start, old_end, new_start, new_end in difflib.SequenceMatcher(
+            None, before, after, autojunk=False).get_opcodes():
+        if operation == "equal":
+            continue
+        paired = min(old_end - old_start, new_end - new_start)
+        for offset in range(paired):
+            number = new_start + offset + 1
+            rows.append(Change(f"Step {number}" if step else f"{label}, line {number}",
+                               before[old_start + offset], after[new_start + offset]))
+        for index in range(new_start + paired, new_end):
+            rows.append(Change(f"Added step {index + 1}" if step else f"Added to {label.lower()}, line {index + 1}",
+                               "", after[index]))
+        for index in range(old_start + paired, old_end):
+            rows.append(Change(f"Removed step {index + 1}" if step
+                               else f"Removed from {label.lower()}, line {index + 1}", before[index], ""))
+    return [row for row in rows if row.before.strip() or row.after.strip()]
 
 
 def _changes(labels: tuple[tuple[str, str], ...], before: dict[str, Any] | None,
              after: dict[str, Any]) -> list[Change]:
-    """Each field that differs, in words; a new item lists what it has."""
-    changes = []
+    """Each field that differs, in full: steps and multi-line text a line at a time; a new item lists what it has."""
+    changes: list[Change] = []
     for key, label in labels:
         old = before.get(key) if before else None
         new = after.get(key)
         if before is not None and old == new:
             continue
-        if before is None and new in (None, "", [], False):
+        if before is None and new in (None, "", [], {}, False):
+            continue
+        if key == "prompts" or (isinstance(new, str) and isinstance(old or "", str) and "\n" in f"{old or ''}{new}"):
+            split = (lambda value: list(value or [])) if key == "prompts" else \
+                (lambda value: str(value or "").splitlines())
+            changes.extend(_lines(label, split(old), split(new)))
             continue
         changes.append(Change(label, _words(old) if before is not None else "", _words(new)))
     return changes

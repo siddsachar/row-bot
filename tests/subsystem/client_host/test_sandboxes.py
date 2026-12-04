@@ -864,8 +864,9 @@ def keeping(talking, monkeypatch):
 
     box, _talk = talking
     keep = sandbox_items.Keep("workflow", "Email replies", False, [sandbox_items.Change(
-        "Steps", "Read the new orders.", "Read the new orders. / Sign each reply.")],
-        {"name": "Email replies", "prompts": ["Read the new orders.", "Sign each reply."]}, "a" * 64)
+        "Added step 2", "", "Sign each reply.")],
+        {"name": "Email replies", "prompts": ["Read the new orders.", "Sign each reply."]}, "a" * 64,
+        ["Not copied: its approval level in the sandbox (Hands-off)."])
     written: list = []
     monkeypatch.setattr(sandbox_items, "keep_preview", lambda sandbox_id, ref, signed_in: keep)
     monkeypatch.setattr(sandbox_items, "write", written.append)
@@ -894,9 +895,11 @@ def test_keep_shows_the_person_what_would_change_at_every_level_and_only_their_a
     assert browser_tool.sandbox("keep", sandbox=box, item="workflow:Email replies") == said
     [card] = asked  # Even under Auto and Hands-off: it changes the real Row-Bot.
     assert card["question"] == 'Use workflow "Email replies" in your Row-Bot?'
+    assert card["description"] == "What changes in your Row-Bot, from the Demo sandbox:"
     assert card["sandbox_keep"] == {"name": "Demo", "kind": "workflow", "item": "Email replies", "new": False,
-                                    "changes": [{"label": "Steps", "before": "Read the new orders.",
-                                                 "after": "Read the new orders. / Sign each reply."}]}
+                                    "changes": [{"label": "Added step 2", "before": "",
+                                                 "after": "Sign each reply."}],
+                                    "notes": ["Not copied: its approval level in the sandbox (Hands-off)."]}
     assert card["person_only"] is True and card["binding"] == keep.binding(box)
     assert written == ([keep] if bound else [])
 

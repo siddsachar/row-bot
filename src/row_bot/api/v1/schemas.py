@@ -9899,9 +9899,11 @@ class SandboxAsking(WireModel):
 
 
 class SandboxKeepChange(WireModel):
-    label: str = Field(min_length=1, max_length=40)
-    before: str = Field(default="", max_length=240)
-    after: str = Field(default="", max_length=240)
+    """One row of a keep card, in full: a field, or one step or line of one."""
+
+    label: str = Field(min_length=1, max_length=60)
+    before: str = Field(default="", max_length=16000)
+    after: str = Field(default="", max_length=16000)
 
 
 class SandboxKeep(WireModel):
@@ -9911,7 +9913,9 @@ class SandboxKeep(WireModel):
     kind: Literal["workflow", "skill", "agent"]
     item: str = Field(min_length=1, max_length=160)
     new: bool
-    changes: list[SandboxKeepChange] = Field(max_length=20)
+    changes: list[SandboxKeepChange] = Field(max_length=200)
+    # What isn't copied (its approval level there, what it can do there), and a change here since it was brought.
+    notes: list[str] = Field(default_factory=list, max_length=8)
 
 
 class ApprovalRequired(WireModel):

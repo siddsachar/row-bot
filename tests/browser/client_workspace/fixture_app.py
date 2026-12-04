@@ -2693,9 +2693,13 @@ def _x2_card() -> dict:
     from row_bot.tools.browser_tool import _keep_card
 
     keep = Keep("workflow", "Email replies", False, [
-        Change("Steps", "Read the new orders. / Draft a reply to each.",
-               "Read the new orders. / Draft a reply to each, signed by the shop. / Flag any refund request."),
-        Change("Schedule", "daily:09:00", "daily:08:30")], {}, "a" * 64)
+        Change("Step 2", "Draft a reply to each.", "Draft a reply to each, signed by the shop."),
+        Change("Added step 3", "", "Flag any refund request."),
+        Change("Added step 4", "", "When a customer asks about a late order, " + "check the courier page, "
+               "say when it should arrive and apologise once, " * 4 + "and never offer a refund without asking "
+               "the owner."),
+        Change("Schedule", "daily:09:00", "daily:08:30")], {}, "a" * 64,
+        ["Not copied: its approval level in the sandbox (Hands-off)."])
     return {**_keep_card(SimpleNamespace(name="Caf\u00e9 demo"), keep), "person_only": True,
             "binding": keep.binding("box-0a1b2c3d")}
 

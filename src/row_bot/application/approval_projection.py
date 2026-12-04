@@ -198,13 +198,15 @@ def _sandbox_keep_card(keep: Any) -> dict[str, Any] | None:
     if not isinstance(keep, Mapping) or keep.get("kind") not in {"workflow", "skill", "agent"}:
         return None
     name, item = _text(keep.get("name"), 80), _text(keep.get("item"), 160)
-    changes = [{"label": _text(change.get("label"), 40), "before": _text(change.get("before"), 240),
-                "after": _text(change.get("after"), 240)}
-               for change in keep.get("changes") or [] if isinstance(change, Mapping)][:20]
+    # In full: the person approves every word of it (the tool refuses a change too big for one card).
+    changes = [{"label": _text(change.get("label"), 60), "before": _text(change.get("before"), 16000),
+                "after": _text(change.get("after"), 16000)}
+               for change in keep.get("changes") or [] if isinstance(change, Mapping)][:200]
     if not name or not item:
         return None
+    notes = [_text(note, 300) for note in keep.get("notes") or [] if _text(note, 300)][:8]
     return {"name": name, "kind": keep["kind"], "item": item, "new": keep.get("new") is True,
-            "changes": [change for change in changes if change["label"]]}
+            "changes": [change for change in changes if change["label"]], "notes": notes}
 
 
 def _price_card(price: Any) -> dict[str, Any] | None:

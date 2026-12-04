@@ -49,14 +49,17 @@ def test_what_a_sandbox_waits_on_is_named_for_it_on_its_card():
     assert "sandbox" not in project_approval_context([asked, {"tool": "second"}]), "only a card of its own"
 
 
-def test_keeping_a_sandboxs_item_shows_each_change_checked_and_only_on_a_card_of_its_own():
-    changes = [{"label": "Steps", "before": "Read the orders.", "after": "Read the orders. / " + "x" * 400}]
+def test_keeping_a_sandboxs_item_shows_every_change_in_full_and_only_on_a_card_of_its_own():
+    long = "Draft a reply to each. " * 40 + "Never offer a refund."
+    changes = [{"label": "Step 2", "before": "Draft a reply to each.", "after": long}]
     asked = {"tool": "sandbox", "question": 'Use workflow "Email replies" in your Row-Bot?', "args": {},
              "sandbox_keep": {"name": "Demo", "kind": "workflow", "item": "Email replies", "new": False,
-                              "changes": changes + [{"label": ""}] * 30}}
+                              "changes": changes + [{"label": ""}] * 3,
+                              "notes": ["Not copied: its approval level in the sandbox (Hands-off)."]}}
     keep = project_approval_context(asked)["sandbox_keep"]
     assert (keep["name"], keep["kind"], keep["item"], keep["new"]) == ("Demo", "workflow", "Email replies", False)
-    assert [change["label"] for change in keep["changes"]] == ["Steps"] and len(keep["changes"][0]["after"]) == 240
+    assert keep["changes"] == changes, "every word the person approves, past any short cut"
+    assert keep["notes"] == ["Not copied: its approval level in the sandbox (Hands-off)."]
     assert "sandbox_keep" not in project_approval_context({**asked, "sandbox_keep": {**asked["sandbox_keep"],
                                                                                       "kind": "plugin"}})
     assert "sandbox_keep" not in project_approval_context([asked, {"tool": "second"}])

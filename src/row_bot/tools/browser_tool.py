@@ -176,9 +176,7 @@ class _RecordInput(BaseModel):
 
 class _SandboxInput(BaseModel):
     action: Literal["list", "create", "start", "stop", "reset", "open", "send", "answer", "bring", "keep"] = Field(
-        default="list", description="list, create (and start), start, stop, reset to its pack, open in this "
-                                    "chat's browser, send to it, answer what it waits on, bring this Row-Bot's "
-                                    "things into it, or keep one of its own here")
+        default="list", description="What to do; the tool description says what each does")
     sandbox: str = Field(default="", description="The sandbox (box-…), for every action but list and create")
     name: str = Field(default="", description="For create: its name, e.g. Demo shop")
     pack: Literal["empty", "shop", "charity", "paperwork", "code"] = Field(
@@ -191,9 +189,8 @@ class _SandboxInput(BaseModel):
                                               "empty starts a new one")
     approval: str = Field(default="", description="For answer: the id of what it waits on, from send (appr-…)")
     bring: list[str] = Field(default_factory=list, max_length=20, description=(
-        "For create and bring: what to copy in from this Row-Bot, each workflow:<name>, skill:<name>, "
-        "agent:<name> or file:<workspace path>"))
-    item: str = Field(default="", description="For keep: workflow:<name>, skill:<name> or agent:<name> in it")
+        "For create and bring: workflow:<name>, skill:<name>, agent:<name> or file:<workspace path>"))
+    item: str = Field(default="", description="For keep: workflow:<name>, skill:<name> or agent:<name>")
 
 
 # ── Shared steps ──────────────────────────────────────────────────────────────
@@ -1177,14 +1174,15 @@ def _sandbox_bring(item: Any, refs: list[str]) -> str:
 
 
 def _keep_card(item: Any, keep: Any) -> dict[str, Any]:
-    """Keeping one of a sandbox's items here, as the person's card: what would change, field by field."""
+    """Keeping one of a sandbox's items here, as the person's card: every change in full, and what isn't copied."""
     what = f'{keep.kind} "{keep.name}"'
     label = f"Use {what} in your Row-Bot"
     changes = [{"label": change.label, "before": change.before, "after": change.after} for change in keep.changes]
     return {"tool": "sandbox", "label": label[:120], "question": f"{label[:200]}?",
-            "description": ("New here" if keep.new else "Changes here") + f", from the {item.name} sandbox.",
+            "description": ("New in your Row-Bot" if keep.new else "What changes in your Row-Bot")
+            + f", from the {item.name} sandbox:",
             "args": {}, "sandbox_keep": {"name": item.name, "kind": keep.kind, "item": keep.name, "new": keep.new,
-                                         "changes": changes}}
+                                         "changes": changes, "notes": list(keep.notes)}}
 
 
 def _sandbox_keep(item: Any, ref: str) -> str:
@@ -1204,8 +1202,9 @@ def _sandbox_keep(item: Any, ref: str) -> str:
     if not approve:
         return f"Not kept: it wasn't approved, so this Row-Bot's {what} is as it was."
     sandbox_items.write(keep)
-    return f"Kept {what} in this Row-Bot" + (" (new; a new workflow arrives paused)." if keep.new and
-                                              keep.kind == "workflow" else " (new)." if keep.new else ".")
+    off = keep.new and keep.kind == "workflow" and not keep.fields.get("enabled")
+    return f"Kept {what} in this Row-Bot" + (" (new, and off until the person turns it on in Workflows)." if off
+                                              else " (new)." if keep.new else ".")
 
 
 def _sandbox_asks(item: Any, words: str, limit: int) -> str:
@@ -1400,7 +1399,7 @@ _TOOLS: tuple[tuple[Any, str, str, type[BaseModel] | None], ...] = (
      "the person here about what it waits on. bring (or create with bring) copies this Row-Bot's workflows, "
      "skills, agents or workspace files into it, never keys, chats or memory; a workflow arrives paused, so "
      "send \"run the X workflow now\" to try it. keep copies a workflow, skill or agent made or changed in it back "
-     "here: the person sees what would change and decides. open signs this chat's browser in to it, only to watch "
+     "here when the person wants it here: the person sees what would change and decides. open signs this chat's browser in to it, only to watch "
      "or film it; start, stop, reset (sign-ins kept), list.",
      _SandboxInput),
 )
