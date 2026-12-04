@@ -1328,13 +1328,14 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
                 item = sandboxes.wait_running(item.sandbox_id, 90) or item
             elif action == "stop":
                 item = sandboxes.stop(item.sandbox_id)
-            elif action == "reset":
-                item = sandboxes.reset(item.sandbox_id)
-            elif action == "save":
-                # Stopping it for the copy would end a turn or withdraw an approval it waits on.
+            elif action in {"reset", "save"}:
+                # Stopping it would end a turn there, or withdraw an approval it waits on.
                 if item.status == "running" and sandbox_chat.signed_in(item.sandbox_id, lambda client: client.busy()):
                     raise sandbox_chat.SandboxBusy()
-                item = sandboxes.save_starting_point(item.sandbox_id)
+                if action == "reset":
+                    item = sandboxes.reset(item.sandbox_id)
+                else:
+                    item = sandboxes.save_starting_point(item.sandbox_id)
                 item = sandboxes.wait_running(item.sandbox_id, 90) or item
             elif action == "open":
                 result = browser_navigate(sandboxes.sign_in_url(item.sandbox_id))

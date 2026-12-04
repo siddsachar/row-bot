@@ -439,10 +439,19 @@ def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_proce
     assert sorted(path.name for path in point.iterdir()) == ["threads.db"]
 
     usage = namedtuple("usage", "total used free")
-    monkeypatch.setattr(shutil, "disk_usage", lambda _path: usage(10, 10, 0))
-    with pytest.raises(sandboxes.SandboxError, match="There isn't room to save it: about 0.1 GB is needed."):
-        sandboxes.save_starting_point(box)
+    with monkeypatch.context() as full:
+        full.setattr(shutil, "disk_usage", lambda _path: usage(10, 10, 0))
+        with pytest.raises(sandboxes.SandboxError, match="There isn't room to save it: about 0.1 GB is needed."):
+            sandboxes.save_starting_point(box)
     assert (point / "threads.db").read_bytes() == b"chats", "the saved one stays"
+
+    # A reset keeps the keys and tokens it has then, as it keeps its sign-in: a starting point never takes them.
+    (data / "plugin_secrets.json").write_text('{"mailer": "set since"}', encoding="utf-8")
+    sandboxes.reset(box)
+    assert (data / "plugin_secrets.json").read_text(encoding="utf-8") == '{"mailer": "set since"}'
+    assert (data / "gmail" / "token.json").is_file() and (data / "threads.db").read_bytes() == b"chats"
+    sandboxes.reset(box, to_pack=True)
+    assert (data / "plugin_secrets.json").is_file() and not (data / "threads.db").exists()
 
 
 def test_settings_saves_a_starting_point_and_goes_back_to_the_pack(service, fake_process,  # noqa: F811
@@ -843,8 +852,9 @@ def test_save_never_stops_a_sandbox_in_the_middle_of_something(talking):
     from row_bot.tools import browser_tool
 
     box, talk = talking
-    assert browser_tool.sandbox("save", sandbox=box) == (
-        "The sandbox is busy, so that wasn't done. Tell the person rather than retrying.")
+    for action in ("save", "reset"):
+        assert browser_tool.sandbox(action, sandbox=box) == (
+            "The sandbox is busy, so that wasn't done. Tell the person rather than retrying.")
     assert sandboxes.get(box).status == "running" and not sandboxes.get(box).saved_at
     talk.waits = []
     assert "reset goes back to its saved starting point" in browser_tool.sandbox("save", sandbox=box)

@@ -188,6 +188,14 @@ def _level(value: Any) -> str:
 _SIGN_IN = ("model_settings.json", "providers.json", "api_keys.json", "secure-secrets")
 
 
+def _sign_ins() -> set[str]:
+    """Its data folder's sign-ins, keys and tokens: what a backup leaves out, and its model sign-in. Both a reset
+    and a starting point keep them as they are then (X3), so no starting point holds one."""
+    from row_bot.profile_restore import SECRET_ENTRIES
+
+    return set(_SIGN_IN) | SECRET_ENTRIES
+
+
 # What "Save as starting point" keeps (X3): its data folder and workspace, and what was brought in (X2).
 _STARTING_POINT = "starting-point"
 _BROUGHT = "brought.json"
@@ -203,7 +211,7 @@ def _seed(sandbox: Sandbox, *, keep_sign_in: bool = False) -> None:
     kept = folder / "kept-sign-in"
     shutil.rmtree(kept, ignore_errors=True)
     if keep_sign_in:
-        for name in _SIGN_IN:
+        for name in _sign_ins():
             if (folder / "data" / name).exists():
                 kept.mkdir(exist_ok=True)
                 os.replace(folder / "data" / name, kept / name)
@@ -524,7 +532,7 @@ def stop(sandbox_id: str) -> Sandbox:
 
 def reset(sandbox_id: str, *, to_pack: bool = False) -> Sandbox:
     """Stopped, and back to its saved starting point, else (or *to_pack*, which forgets that point) to its pack:
-    its chats, settings and workspace changes since go; its model sign-in stays."""
+    its chats, settings and workspace changes since go; its sign-ins, keys and tokens stay."""
     sandbox = stop(sandbox_id)
     if to_pack and sandbox.saved_at:
         shutil.rmtree(_folder(sandbox_id) / _STARTING_POINT, ignore_errors=True)
@@ -539,13 +547,11 @@ def save_starting_point(sandbox_id: str) -> Sandbox:
     again replaces it. Never its sign-in or any other secret (what a backup leaves out): a reset keeps the sign-in
     it has then. A running sandbox stops for the copy (its databases closed) and starts again. Refused, before
     anything stops, when the drive hasn't room for the copy."""
-    from row_bot.profile_restore import SECRET_ENTRIES
-
     sandbox = get(sandbox_id)
     if sandbox is None:
         raise SandboxError("That sandbox is no longer here.")
     folder = _folder(sandbox_id)
-    left_out = set(_SIGN_IN) | SECRET_ENTRIES
+    left_out = _sign_ins()
 
     def kept(where: str, names: list[str]) -> list[str]:
         return [name for name in names if Path(where) == folder / "data" and name in left_out]
