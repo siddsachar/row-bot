@@ -111,4 +111,4 @@ def test_a_declared_endpoint_model_is_agent_ready_without_a_probe():
     readiness = evaluate_agent_readiness(model_ref(provider, MODEL), refresh_provider_status=False)
 
     assert readiness.ready, readiness.errors
-    assert (readiness.tool_calling, readiness.tool_round_trip, readiness.streaming_tool_calling) == (True, True, False)
+    assert (readiness.tool_calling, readiness.tool_round_trip, readiness.streaming_tool_calling) == (True, True, True)

@@ -1749,31 +1749,6 @@ def test_provider_transcript_normalizer_strips_reasoning_for_custom_artifacts(tm
     assert ai_messages[-1].content == "Done"
 
 
-def test_provider_transcript_normalizer_strips_reasoning_for_unsupported_custom_endpoint(tmp_path, monkeypatch):
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
-    import row_bot.agent as agent
-    import row_bot.providers.config as provider_config
-    from row_bot.providers.custom import save_custom_endpoint
-    from langchain_core.messages import AIMessage, HumanMessage
-
-    monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
-    save_custom_endpoint({
-        "id": "generic",
-        "base_url": "http://127.0.0.1:8000/v1",
-        "auth_required": False,
-        "supports_reasoning_replay": False,
-    })
-
-    messages = [
-        HumanMessage(content="hi"),
-        AIMessage(content="hello", additional_kwargs={"reasoning_content": "native reasoning"}),
-    ]
-
-    result = agent._normalize_provider_facing_messages(messages, provider_id="custom_openai_generic")
-
-    assert result[1].additional_kwargs == {}
-
-
 def test_provider_transcript_normalizer_preserves_reasoning_for_supported_custom_endpoint(tmp_path, monkeypatch):
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     import row_bot.agent as agent

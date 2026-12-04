@@ -184,6 +184,8 @@ def _endpoint_model(options: RunOptions, key: str | None) -> str:
         "transport": API_STYLES[options.api_style], "auth_required": bool(key), "api_key": key or "",
         "capability_probe": False,
     }
+    if options.reasoning_effort:
+        endpoint["reasoning_effort"] = options.reasoning_effort
     if options.context_window:
         endpoint["manual_capabilities"] = {"context_window": options.context_window}
     custom.save_custom_endpoint(endpoint)

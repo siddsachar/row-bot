@@ -278,12 +278,6 @@ def _custom_endpoint_supports_reasoning_replay(provider_id: str | None) -> bool:
     return bool(endpoint and endpoint.get("supports_reasoning_replay"))
 
 
-def _provider_supports_reasoning_fields(provider_id: str | None) -> bool:
-    if str(provider_id or "").startswith("custom_openai_"):
-        return _custom_endpoint_supports_reasoning_replay(provider_id)
-    return True
-
-
 def _provider_transcript_diagnostics(messages: list[BaseMessage]) -> dict[str, object]:
     tool_call_ids: list[str] = []
     tool_result_ids: list[str] = []
@@ -533,7 +527,6 @@ def _normalize_provider_facing_messages(
     """
 
     before = _provider_transcript_diagnostics(messages)
-    provider_supports_reasoning = _provider_supports_reasoning_fields(provider_id)
     use_anthropic_messages = (
         bool(anthropic_messages)
         if anthropic_messages is not None
@@ -569,7 +562,9 @@ def _normalize_provider_facing_messages(
     for message in messages:
         if isinstance(message, AIMessage):
             additional_kwargs = dict(getattr(message, "additional_kwargs", None) or {})
-            strip_reasoning = (not provider_supports_reasoning) or _message_has_custom_tool_artifact(message)
+            # Kept for every provider (a custom endpoint's transport sends them back within a turn still calling
+            # tools), except beside a custom endpoint's text tool-call artifacts.
+            strip_reasoning = _message_has_custom_tool_artifact(message)
             if strip_reasoning:
                 for key in ("reasoning_content", "reasoning_details", "reasoning"):
                     if key in additional_kwargs:
