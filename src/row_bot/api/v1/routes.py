@@ -12297,6 +12297,7 @@ def create_router(
                 "setting_change",
                 "price",
                 "sandbox",
+                "sandbox_keep",
                 "policy_revision",
             )
             if k in view

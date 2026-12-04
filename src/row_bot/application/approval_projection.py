@@ -107,6 +107,9 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     if isinstance(sandbox, Mapping) and _text(sandbox.get("name"), 80):
         # What one of the person's sandboxes waits on (SB5): the card names the sandbox, with its hint.
         projected["sandbox"] = {"name": _text(sandbox.get("name"), 80), "hint": _text(sandbox.get("hint"), 160)}
+    keep = _sandbox_keep_card(item.get("sandbox_keep")) if len(items) == 1 else None
+    if keep:  # Keeping a sandbox's item here (X2): what would change, field by field.
+        projected["sandbox_keep"] = keep
     price = _price_card(item.get("price")) if len(items) == 1 else None
     if price:  # A paid picture or video: what it costs, roughly (D4).
         projected["price"] = price
@@ -188,6 +191,22 @@ def _setting_change_card(change: Mapping[str, Any]) -> dict[str, Any] | None:
     return {"label": label, "where": _text(change.get("where"), 200),
             "href": href if _SETTINGS_HREF.fullmatch(href) else "",
             "before": _text(change.get("before"), 240), "after": after}
+
+
+def _sandbox_keep_card(keep: Any) -> dict[str, Any] | None:
+    """A keep preview as its card shows it, checked; None without a sandbox, a kind or an item."""
+    if not isinstance(keep, Mapping) or keep.get("kind") not in {"workflow", "skill", "agent"}:
+        return None
+    name, item = _text(keep.get("name"), 80), _text(keep.get("item"), 160)
+    # In full: the person approves every word of it (the tool refuses a change too big for one card).
+    changes = [{"label": _text(change.get("label"), 60), "before": _text(change.get("before"), 16000),
+                "after": _text(change.get("after"), 16000)}
+               for change in keep.get("changes") or [] if isinstance(change, Mapping)][:200]
+    if not name or not item:
+        return None
+    notes = [_text(note, 300) for note in keep.get("notes") or [] if _text(note, 300)][:8]
+    return {"name": name, "kind": keep["kind"], "item": item, "new": keep.get("new") is True,
+            "changes": [change for change in changes if change["label"]], "notes": notes}
 
 
 def _price_card(price: Any) -> dict[str, Any] | None:

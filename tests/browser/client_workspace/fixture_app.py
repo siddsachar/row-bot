@@ -2682,6 +2682,65 @@ def _sb5_card() -> dict:
             "binding": "box-0a1b2c3d:appr-1:" + "n" * 32}
 
 
+# Keep (X2): a workflow changed in the sandbox comes back only on the person's card, showing each change.
+_X2_ARGS = {"action": "keep", "sandbox": "box-0a1b2c3d", "item": "workflow:Email replies"}
+
+
+def _x2_card() -> dict:
+    from types import SimpleNamespace
+
+    from row_bot.sandbox_items import Change, Keep
+    from row_bot.tools.browser_tool import _keep_card
+
+    keep = Keep("workflow", "Email replies", False, [
+        Change("Step 2", "Draft a reply to each.", "Draft a reply to each, signed by the shop."),
+        Change("Added step 3", "", "Flag any refund request."),
+        Change("Added step 4", "", "When a customer asks about a late order, " + "check the courier page, "
+               "say when it should arrive and apologise once, " * 4 + "and never offer a refund without asking "
+               "the owner."),
+        Change("Schedule", "daily:09:00", "daily:08:30")], {}, "a" * 64,
+        ["Not copied: its approval level in the sandbox (Hands-off)."])
+    return {**_keep_card(SimpleNamespace(name="Caf\u00e9 demo"), keep), "person_only": True,
+            "binding": keep.binding("box-0a1b2c3d")}
+
+
+def _x2_stream(config: dict):
+    from row_bot.threads import append_checkpoint_messages
+
+    call = predecessor._record("submit", config, "x2-keep")
+    thread = call["conversation_id"]
+    identity = f"x2:{call['generation_id']}"
+    tool_id = fixture_id(identity + ":tool")
+    try:
+        append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+            tool_calls=[{"id": tool_id, "name": "sandbox", "args": _X2_ARGS}])])
+        yield "tool_call", {"tool_call_id": tool_id, "name": "sandbox", "args": _X2_ARGS}
+        yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **_x2_card()}]
+    finally:
+        call["quiesced"] = True
+
+
+def _x2_resume(config: dict, thread: str, asked: dict, answer):
+    from row_bot.threads import append_checkpoint_messages
+
+    call = predecessor._record("resume", config, "x2-kept")
+    identity = f"x2-resume:{call['generation_id']}:{call['sequence']}"
+    try:
+        approved = answer is True or (isinstance(answer, dict) and answer.get("approved") is True)
+        content = ('Kept workflow "Email replies" in this Row-Bot.' if approved else
+                   "Not kept: it wasn't approved, so this Row-Bot's workflow \"Email replies\" is as it was.")
+        result_id = fixture_id(identity + ":result")
+        append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=asked["id"], name="sandbox",
+                                                        content=content)])
+        yield "tool_done", {"tool_call_id": asked["id"], "message_id": result_id, "name": "sandbox",
+                            "args": asked["args"], "content": content}
+        final = ("Your Email replies workflow now signs each reply and flags refund requests; it runs at 8:30."
+                 if approved else "Left your Email replies workflow as it was.")
+        yield from _natural_final(call, thread, final, "x2")
+    finally:
+        call["quiesced"] = True
+
+
 def _sb5_stream(config: dict):
     from row_bot.threads import append_checkpoint_messages
 
@@ -2751,7 +2810,8 @@ def _n4_resume(enabled_tools: list[str], config: dict, approved: bool, *, interr
                  if getattr(message, "tool_calls", None)), None)
     asked = last.tool_calls[0] if last is not None else {}
     if asked.get("name") == "sandbox":
-        yield from _sb5_resume(config, thread, asked, approved)
+        resume = _x2_resume if asked.get("args", {}).get("action") == "keep" else _sb5_resume
+        yield from resume(config, thread, asked, approved)
         return
     if asked.get("name") != "ask_person" or not resume_values:
         yield from _s5_resume(enabled_tools, config, approved, interrupt_ids=interrupt_ids, stop_event=stop_event)
@@ -3864,6 +3924,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield from _natural_final(call, thread, final, "followup")
         finally:
             call["quiesced"] = True
+        return
+    if "sandbox keep fixture" in text:
+        yield from _x2_stream(config)
         return
     if "sandbox answer fixture" in text:
         yield from _sb5_stream(config)
