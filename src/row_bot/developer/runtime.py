@@ -10,6 +10,7 @@ import logging
 import signal
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -78,6 +79,10 @@ _PROCESS_LIMIT = 32
 _OUTPUT_LIMIT = 256 * 1024
 _OUTPUT_ENTRY_LIMIT = 1024
 _REMOTE_STOP_TIMEOUT = 8
+# Once a process has exited, its output readers end at the end of its pipes, however long a stalled computer keeps
+# them from the CPU. Waiting only 5 s for them lost a finished command's output (CI flakes, 4 Dec); this bound only
+# guards against a reader that never ends.
+_READERS_GRACE = 60.0
 logger = logging.getLogger(__name__)
 
 
@@ -395,8 +400,9 @@ def _watch_tracked_process(state: TrackedProcess) -> None:
         state.process.wait(timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         closed = False
+    deadline = time.monotonic() + _READERS_GRACE
     for thread in state.threads:
-        thread.join(timeout=5)
+        thread.join(timeout=max(0.0, deadline - time.monotonic()))
     readers_done = all(not thread.is_alive() for thread in state.threads)
     if readers_done and not state.process.stdin.closed:
         _close_owned_stream(state.process.stdin)
