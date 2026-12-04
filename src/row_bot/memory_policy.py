@@ -643,10 +643,24 @@ _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(r"(?<![\w])\+?\d[\d ()-]{8,}\d(?![\w])")
 
 
+def _redact_phone_match(match: re.Match[str]) -> str:
+    """Keep valid ISO dates; a captured hour also needs the following :MM."""
+    value = match.group(0)
+    date_like = re.fullmatch(r"\d{4}-\d{2}-\d{2}(?: \d{2})?", value)
+    if date_like and (len(value) == 10 or re.match(r":[0-5]\d(?!\d)", match.string[match.end():])):
+        try:
+            datetime.fromisoformat(value.replace(" ", "T", 1))
+        except ValueError:
+            pass
+        else:
+            return value
+    return "[phone]"
+
+
 def recalled_text(content: str, query: str) -> str:
     """What of one memory a turn is shown: the sentences about what it asks (else how it starts), within
     ``RECALLED_MEMORY_CHARS``, with emails and phone numbers left out (search_memory reads it all)."""
-    text = _PHONE.sub("[phone]", _EMAIL.sub("[email]", " ".join(str(content or "").split())))
+    text = _PHONE.sub(_redact_phone_match, _EMAIL.sub("[email]", " ".join(str(content or "").split())))
     if len(text) <= RECALLED_MEMORY_CHARS:
         return text
     wanted = set(_terms(query))
