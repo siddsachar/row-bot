@@ -31,10 +31,13 @@ EVENT = {"id": "AAMkEv1", "subject": "Team sync", "start": {"dateTime": "2026-10
 
 
 @pytest.fixture
-def outlook(tmp_path, monkeypatch):
+def outlook(tmp_path, monkeypatch, reload_for_data_dir):
     """Signed in to Outlook (a saved refresh token only), with Graph faked, the person asked through a fake
-    card (``asked``; ``answer`` is their reply) and the computer in London."""
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "profile"))
+    card (``asked``; ``answer`` is their reply) and the computer in London.
+
+    Saving tool settings first checks the tasks database for an unfinished settings change, so that database is
+    this test's own: on a shared one, a change another test left unfinished refused the save (CI flakes, 4 Dec)."""
+    reload_for_data_dir(tmp_path / "profile", "row_bot.tasks")
     secret_store._set_backend_for_tests(MemoryKeyring())
     monkeypatch.setattr(outlook_tool, "_zone", lambda: "Europe/London")
     asked: list[dict] = []
