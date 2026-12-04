@@ -272,12 +272,13 @@ def _still_working(conversation_id: str, reply: str, model_ref: str, *, unchecke
 
 
 def followup_after(conversation_id: str, reply: str, model_ref: str, *, headless: bool = False,
-                   strict: bool = False) -> Followup | None:
+                   strict: bool = False, last_reply: str = "") -> Followup | None:
     """The one follow-up the app would start after a completed turn that ended with *reply*, decided now (the
     stop check included), or None. For a caller that runs its own turns (``row-bot run``, *headless*: its
     carry-on doesn't send the model to a person). The app never starts one after a follow-up; a caller that
     does passes *strict*, so the stop check must say YES."""
-    _carry_on(conversation_id, status="completed", assistant_text=reply, followup_kind="")
+    _carry_on(conversation_id, status="completed", assistant_text=reply, followup_kind="",
+              last_reply=last_reply)
     followup = take(conversation_id)
     if followup is None or (followup.check_reply and not _still_working(
             conversation_id, followup.check_reply, model_ref, unchecked=followup.unchecked, strict=strict)):
