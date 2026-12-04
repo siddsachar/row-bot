@@ -392,10 +392,22 @@ def _build_query(latest_user_text: str, recent_user_texts: list[str]) -> str:
     for piece in pieces:
         if not piece:
             continue
-        if len(query) + len(piece) + 1 > AUTO_RECALL_MAX_QUERY_CHARS:
+        remaining = AUTO_RECALL_MAX_QUERY_CHARS - len(query) - bool(query)
+        if remaining <= 0:
             break
-        query = f"{query} {piece}".strip()
+        query = f"{query} {_start_and_end(piece, remaining)}".strip()
     return query[:AUTO_RECALL_MAX_QUERY_CHARS]
+
+
+def _start_and_end(text: str, limit: int) -> str:
+    """A message longer than ``limit`` keeps its start and its end: a pasted document is usually
+    introduced at the top or asked about at the bottom ("... summarise this for my manager")."""
+    if len(text) <= limit:
+        return text
+    if limit < 3:
+        return text[:limit]
+    start = (limit - 1) // 2
+    return f"{text[:start]} {text[-(limit - 1 - start):]}"
 
 
 def build_auto_recall(

@@ -7,6 +7,8 @@ recency and tier carried a third of the bar. These tests pin the behaviour that 
 
 from __future__ import annotations
 
+import pytest
+
 
 def _modules(tmp_path, monkeypatch, reload_for_data_dir):
     (kg,) = reload_for_data_dir(tmp_path / "data", "row_bot.knowledge_graph")
@@ -195,3 +197,64 @@ def test_a_request_for_a_suggestion_shows_a_few_more_memories(tmp_path, monkeypa
 
     assert len(plain.selected) == policy.AUTO_RECALL_MAX_MEMORIES
     assert len(asked.selected) == policy.AUTO_RECALL_OPEN_MAX_MEMORIES
+
+
+def test_a_long_request_still_retrieves_memories(tmp_path, monkeypatch, reload_for_data_dir):
+    kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    preference = kg.save_entity("preference", "Garden paths", "The owner prefers gravel garden paths.")
+    seen = []
+    _meaning(kg, monkeypatch, {preference["id"]: 0.9}, mean=0.4)
+    original = kg.retrieve_memory_candidates
+
+    def retrieve(query, **kwargs):
+        seen.append(query)
+        return original(query, **kwargs)
+
+    monkeypatch.setattr(kg, "retrieve_memory_candidates", retrieve)
+    decision = _recall(policy, "Plan my garden paths. " + "Detailed requirements. " * 150)
+
+    assert [m["id"] for m in decision.selected] == [preference["id"]]
+    assert seen and 0 < len(seen[0]) <= policy.AUTO_RECALL_MAX_QUERY_CHARS
+
+
+def test_a_short_follow_up_keeps_context_from_a_long_previous_request(tmp_path, monkeypatch, reload_for_data_dir):
+    _kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    query = _recall(policy, "try now", ["The garden paths need gravel. " * 150]).query
+
+    assert query.startswith("try now The garden paths need gravel.")
+    assert len(query) <= policy.AUTO_RECALL_MAX_QUERY_CHARS
+
+
+@pytest.mark.parametrize("length", [1_999, 2_000, 2_001, 8_000])
+def test_recall_query_stays_within_the_character_limit(tmp_path, monkeypatch, reload_for_data_dir, length):
+    _kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    message = ("Garden paths need gravel. " * 400)[:length].strip()
+
+    query = _recall(policy, message).query
+
+    if length <= policy.AUTO_RECALL_MAX_QUERY_CHARS:
+        assert query == message
+    else:
+        assert len(query) == policy.AUTO_RECALL_MAX_QUERY_CHARS
+        assert query.startswith(message[:900]) and query.endswith(message[-900:])
+
+
+def test_a_question_at_the_end_of_a_long_paste_reaches_the_memory_search(
+        tmp_path, monkeypatch, reload_for_data_dir):
+    kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    manager = kg.save_entity("person", "Dana", "The user's manager; prefers three-line summaries.")
+    seen = []
+    _meaning(kg, monkeypatch, {manager["id"]: 0.9}, mean=0.4)
+    original = kg.retrieve_memory_candidates
+
+    def retrieve(query, **kwargs):
+        seen.append(query)
+        return original(query, **kwargs)
+
+    monkeypatch.setattr(kg, "retrieve_memory_candidates", retrieve)
+    paste = "Quarterly logistics report. " + "Shipment volumes held steady across regions. " * 120
+    decision = _recall(policy, paste + "\n\nSummarise this for Dana, my manager.")
+
+    assert seen and seen[0].startswith("Quarterly logistics report.")
+    assert seen[0].endswith("Summarise this for Dana, my manager.")
+    assert [m["id"] for m in decision.selected] == [manager["id"]]
