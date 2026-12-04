@@ -251,10 +251,11 @@ test('what a sandbox waits on is asked here in its name, and the answer goes bac
     name: 'Café demo sandbox replied',
   });
   await expect(reply.getByText('Sandbox', { exact: true })).toBeVisible();
-  await expect(reply.locator('blockquote p')).toHaveText([
-    'Sent the reply to Ana Ortiz.',
-    'It went to the made-up customer only.',
-  ]);
+  // Its lines are lines again, one under the other.
+  await expect(reply.locator('blockquote p')).toHaveText(
+    'Sent the reply to Ana Ortiz.It went to the made-up customer only.',
+  );
+  await expect(reply.locator('blockquote br')).toHaveCount(1);
   await expect(
     transcript.getByText(
       'Done: the café sandbox sent its reply, to its made-up customer only.',

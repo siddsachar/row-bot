@@ -217,6 +217,18 @@ def _workflow_box(fields: dict, settings: dict | None = None) -> _Box:
                                                                               "model_override": None}}})
 
 
+def test_an_item_named_with_the_icon_a_list_shows_before_it_is_still_found(service, library):  # noqa: F811
+    """F2: "✉️ Email replies" is how a list shows the workflow "Email replies"; a file's name is taken as it is."""
+    from row_bot.application.task_controls import create_saved_task, get_task_editor
+
+    create_saved_task(replace(_host_workflow().fields, icon="✉️", channels=None),
+                      stable_task_id="host-email", validate=lambda: None)
+    there = {**vars(get_task_editor("host-email").fields), "prompts": ["Read the new orders."], "channels": None}
+    keep = _keep(_workflow_box(there), "workflow:✉️ Email replies")
+    assert (keep.name, keep.new) == ("Email replies", False), "this Row-Bot's own, not a new one"
+    assert sandbox_items.parse("file:✉️ notes.md") == ("file", "✉️ notes.md")
+
+
 def test_keep_shows_each_changed_step_in_full_and_writes_only_that_leaving_on_off_delivery_and_level(
         service, library):  # noqa: F811
     from row_bot.application.task_controls import create_saved_task, get_task_editor

@@ -20,6 +20,7 @@ import hashlib
 import json
 import logging
 import shutil
+import unicodedata
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -78,13 +79,27 @@ def parse(ref: str) -> tuple[str, str]:
     """``"workflow:Email replies"`` → ("workflow", "Email replies")."""
     kind, _, name = str(ref or "").partition(":")
     kind, name = kind.strip().casefold(), name.strip()
+    name = name if kind == "file" else _without_icon(name)
     if kind not in KINDS or not name:
         raise SandboxItemError(f'"{ref}" isn\'t one of: workflow:<name>, skill:<name>, agent:<name>, file:<path>.')
     return kind, name
 
 
+def _without_icon(name: str) -> str:
+    """A name without the icon a list shows before it: "✉️ Email replies" → "Email replies"."""
+    text = str(name).strip()
+    while text and (text[0].isspace() or unicodedata.category(text[0])[0] == "S"
+                    or unicodedata.category(text[0]) in {"Mn", "Me", "Cf"}):
+        text = text[1:]
+    return text
+
+
+def _bare(name: str) -> str:
+    return " ".join(_without_icon(name).split()).casefold()
+
+
 def _same(a: str, b: str) -> bool:
-    return " ".join(str(a).split()).casefold() == " ".join(str(b).split()).casefold()
+    return _bare(a) == _bare(b)
 
 
 def _no_keys(kind: str, name: str, *texts: Any, verb: str) -> None:
