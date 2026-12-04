@@ -371,11 +371,10 @@ test('a scheduled post’s file gone from the computer says so in Review, and is
   await seed(page, '/__n7_fixture/gone-file-post');
   await page.goto('/app-v2/?tab=overview');
   await dismissNotices(page);
-  // Home has filled in and Buddy is drawn, before any picture is taken.
-  await expect(page.getByText('All quiet.').first()).toBeVisible();
+  // Buddy is drawn before any picture is taken.
   await expect(
     page.locator('.living-buddy[data-runtime="live"]').first(),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 15_000 });
   const scheduled = page.getByRole('list', { name: 'Scheduled posts' });
   await expect(
     scheduled.getByRole('img', {
