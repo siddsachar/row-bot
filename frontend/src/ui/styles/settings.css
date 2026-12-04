@@ -5554,6 +5554,105 @@ button.settings-mcp-server-name:hover {
   align-self: flex-start;
   width: fit-content;
 }
+/* Keeping a sandbox's item here: each step or line that changes, before → after. */
+.approval-card-keep {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 4px 0 0;
+}
+.approval-card-keep > div {
+  display: contents;
+}
+.approval-card-keep dt {
+  color: var(--text-secondary);
+}
+.approval-card-keep dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  /* Shortened until the whole change is shown. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.approval-card-keep[data-whole] {
+  max-height: min(60vh, 520px);
+  overflow: auto;
+  padding-right: 4px;
+}
+.approval-card-keep[data-whole] dd {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+  white-space: pre-wrap;
+}
+.approval-card-keep .approval-card-after {
+  font-weight: var(--weight-regular);
+}
+.approval-card-keep .approval-card-after strong {
+  font-size: inherit;
+  font-weight: var(--weight-semibold);
+  background: var(--accent-subtle);
+  border-radius: 3px;
+}
+/* The old value muted, so before and after tell apart at a glance. */
+.approval-card-keep .approval-card-before,
+.approval-card-keep .approval-card-arrow {
+  color: var(--text-secondary);
+}
+.approval-card-keep .approval-card-before[data-removed] {
+  text-decoration: line-through;
+}
+.approval-card-whole {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-link);
+  font: inherit;
+  font-size: var(--text-13);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.approval-card-held {
+  color: var(--text-secondary);
+}
+.approval-card[data-kind='sandbox-keep'] .approval-card-actions {
+  align-items: center;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-actions {
+  flex-wrap: nowrap;
+  width: 100%;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-actions
+  > .button {
+  flex: 1;
+}
+/* On a phone: the old value, muted, above the new one, with no arrow. */
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-keep {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-keep
+  dd {
+  margin-bottom: 8px;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-keep
+  .approval-card-before {
+  display: block;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-keep
+  .approval-card-arrow {
+  display: none;
+}
 @media (max-width: 767px) {
   .sandbox-row {
     grid-template-columns: minmax(0, 1fr) auto;

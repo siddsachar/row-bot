@@ -205,3 +205,63 @@ test('what a sandbox waits on is asked here in its name, and the answer goes bac
   await page.setViewportSize(PHONE);
   await views(page, info, 'sandbox-answered-phone', transcript);
 });
+
+test('a workflow changed in a sandbox comes back only on the person’s card, showing each change', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill(
+    'Use the café sandbox’s Email replies in my Row-Bot. sandbox keep fixture',
+  );
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const card = page.getByRole('complementary', {
+    name: 'Use workflow “Email replies” in your Row-Bot',
+  });
+  await expect(card.getByText('Sandbox', { exact: true })).toBeVisible();
+  await expect(card).toContainText(
+    'What changes in your Row-Bot, from the Café demo sandbox:',
+  );
+  // A row per step that changed, the added words emphasised; the schedule in words.
+  await expect(card.locator('dt')).toHaveText([
+    'Step 2',
+    'Added step 3',
+    'Added step 4',
+    'Schedule',
+  ]);
+  await expect(card.locator('dd').first().locator('strong')).toHaveText(
+    ', signed by the shop',
+  );
+  await expect(card.locator('dd').nth(3)).toHaveText(
+    /^Every day at 9:00.* → Every day at 8:30/,
+  );
+  await expect(card).toContainText(
+    'Not copied: its approval level in the sandbox (Hands-off).',
+  );
+  await expect(card.getByRole('button', { name: 'Not now' })).toBeEnabled();
+  await views(page, info, 'sandbox-keep', card);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'sandbox-keep-phone', card);
+  await page.setViewportSize(DESKTOP);
+
+  // Every word the person approves is one click away: a long step's end shows once the whole change does.
+  const longRow = card.locator('dd').nth(2);
+  const cut = () =>
+    longRow.evaluate((node) => node.scrollHeight > node.clientHeight + 1);
+  expect(await cut()).toBe(true);
+  await card.getByRole('button', { name: 'Show the whole change' }).click();
+  expect(await cut()).toBe(false);
+  await expect(longRow).toContainText(
+    'never offer a refund without asking the owner.',
+  );
+  await views(page, info, 'sandbox-keep-whole', card);
+
+  await card.getByRole('button', { name: /Use it/ }).click();
+  const transcript = page.getByRole('log', { name: 'Conversation' });
+  await expect(
+    transcript.getByText(
+      'Your Email replies workflow now signs each reply and flags refund requests; it runs at 8:30.',
+    ),
+  ).toBeVisible();
+  await expect(card).toHaveCount(0);
+});

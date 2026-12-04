@@ -9898,6 +9898,26 @@ class SandboxAsking(WireModel):
     hint: str = Field(default="", max_length=160)
 
 
+class SandboxKeepChange(WireModel):
+    """One row of a keep card, in full: a field, or one step or line of one."""
+
+    label: str = Field(min_length=1, max_length=60)
+    before: str = Field(default="", max_length=16000)
+    after: str = Field(default="", max_length=16000)
+
+
+class SandboxKeep(WireModel):
+    """Keeping one of a sandbox's workflows, skills or agents here (X2): what would change, field by field."""
+
+    name: str = Field(min_length=1, max_length=80)
+    kind: Literal["workflow", "skill", "agent"]
+    item: str = Field(min_length=1, max_length=160)
+    new: bool
+    changes: list[SandboxKeepChange] = Field(max_length=200)
+    # What isn't copied (its approval level there, what it can do there), and a change here since it was brought.
+    notes: list[str] = Field(default_factory=list, max_length=8)
+
+
 class ApprovalRequired(WireModel):
     status: Literal["waiting_approval"]
     approval_id: OpaqueId | None = None
@@ -9927,6 +9947,7 @@ class ApprovalRequired(WireModel):
     price: ApprovalPrice | None = None
     # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
     sandbox: SandboxAsking | None = None
+    sandbox_keep: SandboxKeep | None = None
 
 
 class GenerationError(WireModel):
@@ -11245,6 +11266,7 @@ class ApprovalView(WireModel):
     price: ApprovalPrice | None = None
     # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
     sandbox: SandboxAsking | None = None
+    sandbox_keep: SandboxKeep | None = None
     policy_revision: Revision
     nonce: str = Field(min_length=32, max_length=256)
 

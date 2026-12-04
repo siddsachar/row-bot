@@ -38,6 +38,7 @@ import {
 } from '../../ui/primitives';
 import { absoluteTime, humanizeToken, relativeTime } from '../../ui/format';
 import { PHONE_LAYOUT, useMedia } from '../../ui/use-media';
+import SandboxKeepCard from './SandboxKeepCard';
 import FolderSetupCard from './FolderSetupCard';
 import { BrowserThumbnail } from '../browser/BrowserThumbnail';
 import { ComputerThumbnail } from './ComputerStep';
@@ -734,6 +735,21 @@ export default function ApprovalCard({
           </p>
         )}
       </aside>
+    );
+  // Keeping one of a sandbox's workflows, skills or agents here (X2).
+  const keep = view?.sandbox_keep ?? null;
+  if (keep)
+    return (
+      <SandboxKeepCard
+        keep={keep}
+        settled={!view || busy || Boolean(resolution)}
+        phone={phone}
+        keyboard={keyboard}
+        shortcut={shortcut}
+        resolution={resolution}
+        error={error}
+        onDecide={(decision) => void resolve(decision)}
+      />
     );
   // A setting Row-Bot would change, or a tool it would turn on: the change in
   // words with its row, one primary button, and icons for Settings and Not now.

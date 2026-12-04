@@ -163,3 +163,24 @@ def test_a_question_it_asks_is_answered_with_the_persons_choice(service):
         assert sandbox.follow(sent.chat).reply == "Warm replies drafted."
         assert resumed == [{"tone": {"row_bot_answer": "answered", "answers": [{"choices": [0], "other": ""}]}}], \
             "the person's choice (Warm) is what it goes on with"
+
+
+def test_a_command_its_lane_turns_away_for_a_moment_is_sent_again_unchanged_and_never_more_than_a_few_times():
+    """A 429 means the sandbox did nothing yet: the same command (same idempotency key) goes again a little later."""
+    sent, waits = [], []
+
+    def request(method, path, body, headers):
+        sent.append((body, headers.get("Idempotency-Key")))
+        return (429, {"code": "rate_limited"}) if len(sent) < 3 else (202, {"ok": True})
+
+    client = sandbox_chat.SandboxClient(request, "http://localhost", sleep=waits.append)
+    assert client.command("/api/v1/tasks/commands", "task.create", {"fields": {}}) == {"ok": True}
+    assert len(sent) == 3 and all(item == sent[0] for item in sent), "the same command, the same key"
+    assert len(waits) == 2
+
+    sent.clear()
+    client = sandbox_chat.SandboxClient(lambda *args: (sent.append(args), (429, {"code": "rate_limited"}))[1],
+                                        "http://localhost", sleep=lambda _seconds: None)
+    with pytest.raises(sandbox_chat.SandboxBusy, match="Tell the person rather than retrying"):
+        client.command("/api/v1/tasks/commands", "task.create", {"fields": {}})
+    assert len(sent) == 1 + sandbox_chat.FULL_RETRIES
