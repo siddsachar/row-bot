@@ -31,7 +31,7 @@ from row_bot.sandbox_chat import SandboxBusy, SandboxChatError, SandboxClient
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("workflow", "skill", "agent", "mcp", "file")
+KINDS = ("workflow", "skill", "agent", "mcp", "plugin", "file")
 KEPT_KINDS = ("workflow", "skill", "agent")
 # The most one card shows in full: a bigger change is made smaller in the sandbox first.
 CHANGE_CHARACTERS = 16_000
@@ -547,6 +547,23 @@ def _bring_mcp(client: SandboxClient, sandbox_id: str, name: str) -> str:
     return said
 
 
+def _plugin_pointer(name: str) -> str:
+    """A plugin isn't brought: adding one downloads it, which the person agrees to in the sandbox itself."""
+    from row_bot.plugins import state
+
+    try:
+        package = state.get_plugin_package_state("-".join(name.casefold().split()))
+    except ValueError:
+        package = {}
+    if not package or package.get("removed"):
+        raise SandboxItemError(f'There\'s no plugin "{name}" here.')
+    version = f" version {package['version']}" if package.get("version") else ""
+    where = str(package.get("source_identity") or "")
+    where = f" from {where}" if where.startswith("https://") else ""
+    return (f'Plugin "{name}" isn\'t brought: the person adds it in the sandbox from Apps & Skills{where}'
+            f"{version}.")
+
+
 # ── Files ────────────────────────────────────────────────────────────────────
 
 
@@ -603,6 +620,8 @@ def bring(sandbox_id: str, refs: list[str], signed_in: Callable[[str, Callable[[
             kind, name = parse(ref)
             if kind == "file":
                 lines.append(_bring_file(sandbox_id, name))
+            elif kind == "plugin":
+                lines.append(_plugin_pointer(name))
             else:
                 lines.append(signed_in(sandbox_id, lambda client, kind=kind, name=name:
                                        _BRING[kind](client, sandbox_id, name)))

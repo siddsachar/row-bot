@@ -83,12 +83,12 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
     monkeypatch.setattr(sandbox_items, "_host_agent", lambda name: host["agent"])
     with _client(service) as client:
         box = _sandbox(client)
-        refs = ["workflow:Email replies", "skill:order_notes", "agent:shop_helper", "plugin:mailer"]
+        refs = ["workflow:Email replies", "skill:order_notes", "agent:shop_helper", "channel:mailer"]
         assert sandbox_items.bring(BOX, refs, lambda _id, act: act(box)) == [
             'Brought workflow "Email replies" (paused there: send "run the Email replies workflow now" to try it).',
             'Brought skill "Order notes".',
             'Brought agent "Shop helper".',
-            'plugin:mailer: "plugin:mailer" isn\'t one of: workflow:<name>, skill:<name>, agent:<name>, '
+            'channel:mailer: "channel:mailer" isn\'t one of: workflow:<name>, skill:<name>, agent:<name>, '
             "mcp:<name>, file:<path>.",
         ]
         [made] = tasks.list_tasks()
@@ -387,7 +387,8 @@ def test_an_mcp_server_is_brought_turned_off_without_its_keys_sign_in_folder_or_
 def test_an_mcp_server_that_cant_travel_without_its_keys_or_this_row_bots_files_isnt_brought(
         server, said, monkeypatch):
     monkeypatch.setattr(sandbox_items, "_host_mcp", lambda name: ("github", server))
-    [line] = sandbox_items.bring(BOX, ["mcp:github"], lambda _id, act: act(None))  # Refused before it asks the sandbox.
+    # Refused before it asks the sandbox anything.
+    [line] = sandbox_items.bring(BOX, ["mcp:github"], lambda _id, act: act(None))
     assert said in line
 
 
@@ -395,8 +396,26 @@ def test_an_mcp_server_running_from_files_this_row_bot_installed_isnt_brought(tm
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
     server = _host_server(command="node", args=[str(tmp_path / "mcp_packages" / "abc" / "cli.js")])
     monkeypatch.setattr(sandbox_items, "_host_mcp", lambda name: ("github", server))
-    [line] = sandbox_items.bring(BOX, ["mcp:github"], lambda _id, act: act(None))  # Refused before it asks the sandbox.
+    # Refused before it asks the sandbox anything.
+    [line] = sandbox_items.bring(BOX, ["mcp:github"], lambda _id, act: act(None))
     assert "runs from files this Row-Bot installed" in line
+
+
+def test_a_plugin_is_never_brought_but_named_with_where_the_person_adds_it_there(monkeypatch):
+    """Adding a plugin downloads it, which the person agrees to in the sandbox itself: bring only points there,
+    and never names a folder of this computer."""
+    from row_bot.plugins import state
+
+    packages = {"mailer": {"version": "1.2.0", "source_identity": "https://github.com/example/mailer"},
+                "notes": {"version": "0.3.0", "source_identity": "C:/Users/someone/plugins/notes"}}
+    monkeypatch.setattr(state, "get_plugin_package_state", lambda plugin_id: packages.get(plugin_id, {}))
+    signed_in = lambda _id, _act: pytest.fail("nothing reaches the sandbox")  # noqa: E731
+    assert sandbox_items.bring(BOX, ["plugin:mailer", "plugin:notes", "plugin:weather"], signed_in) == [
+        'Plugin "mailer" isn\'t brought: the person adds it in the sandbox from Apps & Skills from '
+        "https://github.com/example/mailer version 1.2.0.",
+        'Plugin "notes" isn\'t brought: the person adds it in the sandbox from Apps & Skills version 0.3.0.',
+        'plugin:weather: There\'s no plugin "weather" here.',
+    ]
 
 
 def test_a_brought_workflow_delivers_to_a_made_up_target_for_each_of_its_channels_and_never_back(
