@@ -454,6 +454,28 @@ def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_proce
     assert (data / "plugin_secrets.json").is_file() and not (data / "threads.db").exists()
 
 
+def test_a_save_waits_out_a_file_held_for_a_moment(fake_process, home, monkeypatch):
+    """On Windows a virus scan can hold a file just copied, so the copy's rename is refused for a moment."""
+    import os
+
+    box = sandboxes.create("Demo", "shop").sandbox_id
+    (_sign_in(home, box) / "threads.db").write_bytes(b"chats")
+    rename, refused, paused = os.replace, [], []
+
+    def held(src, dst):
+        if os.path.basename(dst) == "starting-point" and len(refused) < 2:
+            refused.append(dst)
+            raise PermissionError(13, "Access is denied")
+        rename(src, dst)
+
+    monkeypatch.setattr(os, "replace", held)
+    monkeypatch.setattr(sandboxes, "_pause", paused.append)
+    sandboxes.save_starting_point(box)
+    assert len(refused) == 2 and paused == [0.1, 0.2]
+    point = home / "data" / "sandboxes" / box / "starting-point" / "data" / "threads.db"
+    assert point.read_bytes() == b"chats" and sandboxes.get(box).saved_at
+
+
 def test_settings_saves_a_starting_point_and_goes_back_to_the_pack(service, fake_process,  # noqa: F811
                                                                     monkeypatch):
     with _client(service) as client:

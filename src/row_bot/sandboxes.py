@@ -199,6 +199,20 @@ def _sign_ins() -> set[str]:
 # What "Save as starting point" keeps (X3): its data folder and workspace, and what was brought in (X2).
 _STARTING_POINT = "starting-point"
 _BROUGHT = "brought.json"
+_pause = time.sleep  # Replaced in tests.
+
+
+def _move_in(partial: Path, point: Path) -> None:
+    """*partial* renamed to *point*. On Windows a file just copied can be held for a moment (a virus scan, the
+    search indexer), which refuses the rename: tried again a few times before giving up."""
+    for attempt in range(10):
+        try:
+            os.replace(partial, point)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            _pause(0.1 * (attempt + 1))
 
 
 def _seed(sandbox: Sandbox, *, keep_sign_in: bool = False) -> None:
@@ -571,7 +585,7 @@ def save_starting_point(sandbox_id: str) -> Sandbox:
         if (folder / _BROUGHT).is_file():
             shutil.copy2(folder / _BROUGHT, partial / _BROUGHT)
         shutil.rmtree(point, ignore_errors=True)
-        os.replace(partial, point)
+        _move_in(partial, point)
         _set(sandbox_id, saved_at=time.time())
     if was_running:
         start(sandbox_id)
