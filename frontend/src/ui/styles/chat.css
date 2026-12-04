@@ -2989,7 +2989,12 @@ button.conversation-waiting-chip:hover {
 }
 /* The media viewer: the picture or video as large as the window allows, its
    name in a slim header and its download below it. */
+/* Opened from a drawer too (a run's outbox file), the viewer sits above it. */
+.overlay-backdrop:has(+ .dialog.media-lightbox) {
+  z-index: 73;
+}
 .dialog.media-lightbox {
+  z-index: 74;
   width: min(calc(100vw - 32px), 1600px);
   height: min(calc(100dvh - 32px), 1200px);
   max-height: none;

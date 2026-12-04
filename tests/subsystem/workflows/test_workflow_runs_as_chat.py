@@ -482,9 +482,11 @@ def real_delivery(platform):  # noqa: F811
 
 def test_in_a_sandbox_a_run_delivers_to_its_made_up_outbox_and_says_which_file(
         platform, real_delivery, workflows, tmp_path, monkeypatch):  # noqa: F811
-    """X5: in a sandbox's own process a workflow's delivery is written to its outbox, never sent to anyone, and the
-    run's "What it did" names the file."""
+    """X5: in a sandbox's own process a workflow's delivery is written to its outbox, never sent to anyone, a
+    made-up target made for each channel it needs; the run's "What it did" names each file and opens it."""
     from row_bot import sandbox_outbox
+    from row_bot.application.attachments import read_attachment
+    from row_bot.application.task_delivery_controls import _snapshot
     from row_bot.channels import registry
     from tests.fixtures.channels import FakeChannel
 
@@ -498,13 +500,20 @@ def test_in_a_sandbox_a_run_delivers_to_its_made_up_outbox_and_says_which_file(
     monkeypatch.setenv("ROW_BOT_WORKSPACE", str(workspace))
     monkeypatch.setenv("ROW_BOT_SANDBOX_OF", str(tmp_path / "host"))
     assert sandbox_outbox.register_channels()
+    assert [item["label"] for item in _snapshot()["channels"]] == ["Made-up email", "Made-up Telegram", "Telegram"]
     task_id = workflows.create_task("Daily read", prompts=["Read what's new."],
-                                    channels=["made-up-telegram", "telegram"], apply_default_skills=False)
+                                    channels=["made-up-slack", "telegram"], apply_default_skills=False)
+    assert "Made-up Slack" in [item["label"] for item in _snapshot()["channels"]], "made when a workflow needs it"
 
     report = run(workflows, platform, Recording(reply("Two new posts.")), workflows.get_task(task_id))
 
     assert report["status"] == "completed" and real.messages == [], "nothing reaches anyone"
-    results = [item["result"] for item in json.loads(report["actions_json"])]
-    assert len(results) == 2 and all(line.startswith("Sent to the made-up outbox: outbox/") for line in results)
-    first = (workspace / results[0].split(": ", 1)[1]).read_text(encoding="utf-8")
-    assert first.startswith("# Daily read") and "Two new posts." in first
+    actions = json.loads(report["actions_json"])
+    assert [item["result"].split(" ", 1)[0] for item in actions] == ["Sent", "Sent"]
+    slack = next(item for item in actions if "made-up-slack" in item["result"])
+    name = slack["result"].removeprefix("Sent to the made-up outbox: ")
+    assert name.startswith("outbox/") and name.endswith(".md")
+    written = (workspace / name).read_text(encoding="utf-8")
+    assert written.startswith("# Daily read") and "Made-up Slack" in written and "Two new posts." in written
+    metadata, data = read_attachment(slack["file"])  # One tap from the run: the file itself, in its chat.
+    assert data.decode("utf-8") == written and metadata["mime_type"] == "text/markdown"

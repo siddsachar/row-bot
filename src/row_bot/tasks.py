@@ -2881,6 +2881,8 @@ def get_task_channels(task: dict) -> list:
     channel_names = get_effective_task_channel_names(task)
     if not channel_names:
         return []
+    from row_bot import sandbox_outbox
+    sandbox_outbox.register_channels(channel_names)  # A sandbox's made-up targets, made as its workflows need them.
     selected = set(channel_names)
     return [ch for ch in _ch_reg.running_channels() if ch.name in selected]
 

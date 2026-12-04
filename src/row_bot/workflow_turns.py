@@ -324,16 +324,18 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
         try:
             with sandbox_outbox.collecting() as written:
                 delivery_status, delivery_detail = tasks._deliver_to_channels(dict(task), text)
-            # In a sandbox, each made-up delivery is a line of what the run did, with its file (X5).
+            # In a sandbox, each made-up delivery is a line of what the run did, its file one tap away (X5).
             done = [*done, *({"tool": "made_up_outbox", "title": "Made-up outbox",
-                              "result": sandbox_outbox.sent_line(name), "link": ""} for name in written)]
+                              "result": sandbox_outbox.sent_line(name), "link": "",
+                              "file": sandbox_outbox.attach(thread_id, name)} for name in written)]
         except Exception as exc:
             logger.warning("Delivering workflow run %s failed", run_id, exc_info=True)
             delivery_status, delivery_detail = "delivery_failed", f"Delivery failed: {exc}"
     if status == "completed" and delivery_status == "delivery_failed":
         status = "completed_delivery_failed"
     tasks._finish_run(run_id, status, status_message=delivery_detail, notice=notice[:512],
-                      actions=[{key: item[key] for key in ("tool", "title", "result", "link")} for item in done])
+                      actions=[{key: item.get(key) or "" for key in ("tool", "title", "result", "link", "file")}
+                               for item in done])
     if status == "failed":
         _service().conversation_changed(thread_id, reread=True)  # Its chat says why under the run's line.
     if task is None:

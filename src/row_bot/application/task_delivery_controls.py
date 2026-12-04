@@ -11,9 +11,10 @@ from row_bot.application.client_platform import ClientPlatformError
 
 
 def _snapshot() -> dict:
-    from row_bot import tasks
+    from row_bot import sandbox_outbox, tasks
     from row_bot.channels import registry
 
+    sandbox_outbox.register_channels()  # In a sandbox: the made-up targets its workflows deliver to.
     selected = tasks.get_workflow_default_channels()
     channels = []
     for channel in registry.configured_channels()[:32]:

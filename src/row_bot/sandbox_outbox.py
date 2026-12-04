@@ -2,8 +2,8 @@
 sends is written to the ``outbox`` folder of its workspace instead. Nothing reaches anyone; the person reads it
 there. Outside a sandbox nothing here does anything.
 
-A sandbox offers two made-up delivery targets, "Made-up Telegram" and "Made-up email"; a workflow brought in
-from this Row-Bot gets the one matching where it delivers here.
+A sandbox offers made-up delivery targets: "Made-up Telegram" and "Made-up email" always, and one for each other
+channel a workflow there delivers to ("Made-up Slack"), made when a brought workflow needs it.
 """
 
 from __future__ import annotations
@@ -19,9 +19,11 @@ from row_bot.channels.base import Channel, ChannelCapabilities
 
 FOLDER = "outbox"
 SENT = "Sent to the made-up outbox"
-# Where a workflow delivers here -> its made-up target in a sandbox.
-MADE_UP_TARGETS = {"telegram": "made-up-telegram", "email": "made-up-email"}
-_LABELS = {"made-up-telegram": "Made-up Telegram", "made-up-email": "Made-up email"}
+PREFIX = "made-up-"
+ALWAYS = ("made-up-telegram", "made-up-email")
+# How a channel is named in a made-up target's label; any other is its name, capitalised ("matrix" -> "Matrix").
+_NAMES = {"telegram": "Telegram", "email": "email", "slack": "Slack", "discord": "Discord", "sms": "SMS",
+          "whatsapp": "WhatsApp"}
 _written: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("sandbox_outbox_written", default=None)
 
 
@@ -51,12 +53,25 @@ def write(kind: str, to: str, subject: str, body: str) -> str:
         count += 1
         path = outbox / f"{stamp} {slug} {count}.md"
     path.write_text(f"# {subject or '(no subject)'}\n\n{kind} · to {to or 'you'} · {stamp}\n\n{body}\n",
-                    encoding="utf-8")
+                    encoding="utf-8", newline="\n")
     name = f"{FOLDER}/{path.name}"
     written = _written.get()
     if written is not None:
         written.append(name)
     return name
+
+
+def attach(conversation_id: str, name: str) -> str:
+    """One outbox file, as a file of the run's conversation the person opens in the app; "" when it can't be."""
+    from row_bot.application.attachments import register_attachment
+
+    outbox = folder()
+    try:
+        data = (outbox.parent / name).read_bytes() if outbox is not None else b""
+        return str(register_attachment(conversation_id, name.rsplit("/", 1)[-1], data,
+                                       text_type="text/markdown")["attachment_ref"]) if data else ""
+    except Exception:  # noqa: BLE001 - the line still names the file
+        return ""
 
 
 def sent_line(name: str) -> str:
@@ -74,10 +89,16 @@ def collecting() -> Iterator[list[str]]:
         _written.reset(token)
 
 
+def label(name: str) -> str:
+    """A made-up target's name as the person reads it: "Made-up Slack"."""
+    channel = name.removeprefix(PREFIX)
+    return f"Made-up {_NAMES.get(channel) or channel.replace('-', ' ').replace('_', ' ').capitalize()}"
+
+
 def made_up_channels(names: list[str] | None) -> list[str] | None:
-    """A brought workflow's delivery in a sandbox: the made-up target matching each of its channels here
-    (None, "as the sandbox's own default", when it delivers nowhere that has one)."""
-    found = [MADE_UP_TARGETS[name] for name in names or [] if name in MADE_UP_TARGETS]
+    """A brought workflow's delivery in a sandbox: the made-up target for each channel it delivers to here
+    (None, "as the sandbox's own default", when it delivers nowhere but the app)."""
+    found = [name if name.startswith(PREFIX) else (PREFIX + name)[:64] for name in names or [] if name]
     return list(dict.fromkeys(found)) or None
 
 
@@ -93,7 +114,7 @@ class MadeUpChannel(Channel):
 
     @property
     def display_name(self) -> str:
-        return _LABELS[self._name]
+        return label(self._name)
 
     @property
     def capabilities(self) -> ChannelCapabilities:
@@ -126,13 +147,18 @@ class MadeUpChannel(Channel):
         write(self.display_name, str(target), title.removeprefix("📋 ").strip(), rest.strip() or title)
 
 
-def register_channels() -> bool:
-    """In a sandbox's own process, add its made-up delivery targets; elsewhere nothing."""
+def register_channels(names: list[str] | None = None) -> bool:
+    """In a sandbox's own process, add its made-up delivery targets: Telegram and email, each one its workflows
+    deliver to, and ``names``; elsewhere nothing."""
     if not active():
         return False
+    from row_bot import tasks
     from row_bot.channels import registry
 
-    for name in _LABELS:
-        if registry.get(name) is None:
+    wanted = [*ALWAYS, *(names or [])]
+    for task in tasks.list_tasks():
+        wanted.extend(task.get("channels") or [])
+    for name in dict.fromkeys(wanted):
+        if isinstance(name, str) and name.startswith(PREFIX) and registry.get(name) is None:
             registry.register(MadeUpChannel(name))
     return True

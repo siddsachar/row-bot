@@ -10,6 +10,7 @@ import { clientError } from '../../api/errors';
 import {
   ChevronDown,
   ExternalLink,
+  FileText,
   Folder,
   FolderOpen,
   MessageSquare,
@@ -17,9 +18,11 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { Button, IconButton, InlineEmpty, Skeleton } from '../../ui/primitives';
+import { useOverlay } from '../../ui/overlays';
 import { humanizeToken, parseTimestamp } from '../../ui/format';
 import { When, runStatus } from '../home/home-format';
 import ApprovalCard from '../shell/ApprovalCard';
+import { openMediaViewer } from '../shell/MediaPreview';
 import { approvalTag } from '../shell/approval-levels';
 import { wallTimeOf } from './schedule-zones';
 
@@ -89,6 +92,7 @@ export default function TaskRun({
   chatId = null,
 }: TaskRunProps) {
   const phone = layout === 'phone';
+  const overlay = useOverlay();
   const [review, setReview] = useState<TaskRunReview | null>(null);
   const [history, setHistory] = useState<TaskRunPage | null>(null);
   const [selected, setSelected] = useState<TaskRunSummary | null>(null);
@@ -344,6 +348,22 @@ export default function TaskRun({
             <li key={index}>
               <span className="task-run-action-title">{action.title}</span>
               <span className="task-run-action-result">{action.result}</span>
+              {action.file && (
+                // A file the run made (a sandbox's made-up outbox): read in the app, one tap.
+                <IconButton
+                  size="sm"
+                  label={`Open ${fileName(action.result)}`}
+                  onClick={() =>
+                    openMediaViewer(overlay, {
+                      reference: action.file ?? '',
+                      mime: 'text/markdown',
+                      name: fileName(action.result),
+                    })
+                  }
+                >
+                  <FileText size={14} aria-hidden />
+                </IconButton>
+              )}
               {action.link && (
                 <a
                   href={action.link}
@@ -698,6 +718,11 @@ export default function TaskRun({
 }
 
 /** When a run started, on a phone's run row: "Today 8:00", "Yesterday 8:00", "Tue 8:00", "3 Nov". */
+/** The file a run's line names ("Sent to the made-up outbox: outbox/x.md" -> "x.md"). */
+function fileName(result: string): string {
+  return result.split('/').pop()?.trim() || result;
+}
+
 export function runTime(value: string, now = new Date()): string {
   const date = parseTimestamp(value);
   if (!date) return 'Unknown time';
