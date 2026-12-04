@@ -144,6 +144,15 @@
 .browser-status .button {
   flex: none;
 }
+/* A question's options, alike: they wrap under each other in a narrow pane. */
+.browser-status-choices {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  max-width: 55%;
+}
 /* The composer's Stop at the status line's size (touch keeps its larger target). */
 @media (pointer: fine) {
   .browser-status .browser-stop.button {

@@ -128,7 +128,9 @@ it('reads a sandbox reply as Markdown: bold, and a quoted email as a quote, neve
       reply="**Reply to Maya** - subject: Re: Where is my order? / > Hi Maya, / > It ships on Friday."
     />,
   );
-  const reply = screen.getByRole('figure', { name: 'Café demo sandbox replied' });
+  const reply = screen.getByRole('figure', {
+    name: 'Café demo sandbox replied',
+  });
   expect(within(reply).getByText('Reply to Maya').tagName).toBe('STRONG');
   expect(reply.querySelector('blockquote blockquote')).toHaveTextContent(
     'Hi Maya,It ships on Friday.',
