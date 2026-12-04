@@ -3125,7 +3125,7 @@ export class ClientController {
     this.query(() => this.transport.createRowBotSandbox?.(body));
   actOnRowBotSandbox = (
     sandboxId: string,
-    action: 'start' | 'stop' | 'reset',
+    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
   ) => this.query(() => this.transport.actOnRowBotSandbox?.(sandboxId, action));
   rowBotSandboxLink = (sandboxId: string) =>
     this.query(() => this.transport.rowBotSandboxLink?.(sandboxId));

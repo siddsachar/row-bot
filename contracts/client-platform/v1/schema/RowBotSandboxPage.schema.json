@@ -41,6 +41,18 @@
           "title": "Sandbox Id",
           "type": "string"
         },
+        "saved_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Saved At"
+        },
         "sign_ins": {
           "items": {
             "type": "string"

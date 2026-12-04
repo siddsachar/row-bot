@@ -109,7 +109,7 @@ def _digest(value: Any) -> str:
 def _record_path(sandbox_id: str) -> Path:
     from row_bot import sandboxes
 
-    return sandboxes.files_folder(sandbox_id).parent / "brought.json"
+    return sandboxes.files_folder(sandbox_id).parent / sandboxes._BROUGHT
 
 
 def _brought(sandbox_id: str) -> dict[str, str]:
