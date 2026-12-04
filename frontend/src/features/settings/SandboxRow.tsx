@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import {
-  BookmarkPlus,
   ExternalLink,
+  Flag,
   Play,
   RotateCcw,
   Square,
@@ -11,7 +11,7 @@ import {
 import { clientError } from '../../api/errors';
 import type { RowBotSandboxView } from '../../api/types';
 import { useRuntime } from '../../runtime';
-import { Button, IconButton, StatusDot } from '../../ui/primitives';
+import { Button, Hint, IconButton, StatusDot } from '../../ui/primitives';
 
 const STATUS: Record<
   RowBotSandboxView['status'],
@@ -35,7 +35,6 @@ function savedWhen(seconds: number): string {
 
 const CONFIRM = {
   reset: 'Back to its pack? Its chats and changes go.',
-  point: 'Back to its starting point? Its chats and changes since go.',
   save: 'Replace its starting point with how it is now?',
   delete: 'Delete this sandbox and everything in it?',
 } as const;
@@ -122,22 +121,32 @@ export function SandboxRow({
         // Asked on a line of its own, the other actions out of the way.
         <span className="sandbox-row-confirm" role="group" aria-label="Confirm">
           <span>
-            {CONFIRM[confirming === 'reset' && saved ? 'point' : confirming]}
+            {confirming === 'reset' && saved
+              ? `Reset ${sandbox.name}? Chats and changes since the starting point go.`
+              : CONFIRM[confirming]}
           </span>
           <Button variant="ghost" onClick={() => setConfirming('')}>
             Cancel
           </Button>
           {confirming === 'reset' && saved > 0 && (
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={() => void run(act('reset-to-pack'))}
-            >
-              Back to the pack
-            </Button>
+            <Hint label="Also forgets the saved starting point">
+              <Button
+                variant="ghost"
+                disabled={busy}
+                onClick={() => void run(act('reset-to-pack'))}
+              >
+                Start from the pack
+              </Button>
+            </Hint>
           )}
           <Button
-            variant={confirming === 'delete' ? 'danger' : 'secondary'}
+            variant={
+              confirming === 'delete'
+                ? 'danger'
+                : confirming === 'reset' && saved
+                  ? 'primary'
+                  : 'secondary'
+            }
             disabled={busy}
             onClick={() =>
               void run(
@@ -151,7 +160,9 @@ export function SandboxRow({
               ? 'Delete'
               : confirming === 'save'
                 ? 'Save'
-                : 'Reset'}
+                : saved
+                  ? 'Reset to starting point'
+                  : 'Reset'}
           </Button>
         </span>
       ) : (
@@ -206,7 +217,7 @@ export function SandboxRow({
               saved ? setConfirming('save') : void run(act('save'))
             }
           >
-            <BookmarkPlus size={16} aria-hidden />
+            <Flag size={16} aria-hidden />
           </IconButton>
           <IconButton
             size="sm"

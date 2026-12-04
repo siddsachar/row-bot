@@ -225,18 +225,18 @@ it('saves a starting point at once, asks before replacing it, and resets to it o
     'Back to its pack? Its chats and changes go.',
   );
   expect(
-    within(row).queryByRole('button', { name: 'Back to the pack' }),
+    within(row).queryByRole('button', { name: 'Start from the pack' }),
   ).not.toBeInTheDocument();
   await userEvent.click(within(row).getByRole('button', { name: 'Cancel' }));
 
   // Saved: the row says when, and Reset goes back there unless the person picks the pack.
-  controller.rowBotSandboxes.mockResolvedValue({
+  vi.mocked(controller.rowBotSandboxes).mockResolvedValue({
     items: [box({ status: 'stopped', url: '', saved_at: 1_796_000_000 })],
     packs: PACKS,
     sign_ins: [],
     available: true,
   });
-  controller.actOnRowBotSandbox.mockClear();
+  vi.mocked(controller.actOnRowBotSandbox).mockClear();
   await userEvent.click(
     within(row).getByRole('button', { name: 'Start Demo shop' }),
   );
@@ -263,10 +263,10 @@ it('saves a starting point at once, asks before replacing it, and resets to it o
     }),
   );
   expect(within(row).getByRole('group', { name: 'Confirm' })).toHaveTextContent(
-    'Back to its starting point? Its chats and changes since go.',
+    'Reset Demo shop? Chats and changes since the starting point go.',
   );
   await userEvent.click(
-    within(row).getByRole('button', { name: 'Back to the pack' }),
+    within(row).getByRole('button', { name: 'Start from the pack' }),
   );
   expect(controller.actOnRowBotSandbox).toHaveBeenLastCalledWith(
     'box-0a0b0c0d',
