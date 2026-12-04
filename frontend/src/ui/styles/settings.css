@@ -5596,6 +5596,11 @@ button.settings-mcp-server-name:hover {
   background: var(--accent-subtle);
   border-radius: 3px;
 }
+/* The old value muted, so before and after tell apart at a glance. */
+.approval-card-keep .approval-card-before,
+.approval-card-keep .approval-card-arrow {
+  color: var(--text-secondary);
+}
 .approval-card-keep .approval-card-before[data-removed] {
   text-decoration: line-through;
 }

@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from row_bot.sandbox_chat import SandboxChatError, SandboxClient
+from row_bot.sandbox_chat import SandboxBusy, SandboxChatError, SandboxClient
 
 logger = logging.getLogger(__name__)
 
@@ -520,6 +520,8 @@ def bring(sandbox_id: str, refs: list[str], signed_in: Callable[[str, Callable[[
             else:
                 lines.append(signed_in(sandbox_id, lambda client, kind=kind, name=name:
                                        _BRING[kind](client, sandbox_id, name)))
+        except SandboxBusy:
+            lines.append(f"{ref}: it couldn't be brought. Tell the person rather than retrying.")
         except SandboxChatError as error:
             lines.append(f"{ref}: {error}")
         except Exception:

@@ -181,6 +181,6 @@ def test_a_command_its_lane_turns_away_for_a_moment_is_sent_again_unchanged_and_
     sent.clear()
     client = sandbox_chat.SandboxClient(lambda *args: (sent.append(args), (429, {"code": "rate_limited"}))[1],
                                         "http://localhost", sleep=lambda _seconds: None)
-    with pytest.raises(sandbox_chat.SandboxChatError, match="rate_limited"):
+    with pytest.raises(sandbox_chat.SandboxBusy, match="Tell the person rather than retrying"):
         client.command("/api/v1/tasks/commands", "task.create", {"fields": {}})
     assert len(sent) == 1 + sandbox_chat.FULL_RETRIES

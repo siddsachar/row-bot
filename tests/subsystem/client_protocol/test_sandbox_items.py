@@ -323,3 +323,15 @@ def test_a_change_too_big_for_one_card_is_refused_rather_than_shown_in_part(serv
                 "/api/v1/settings/skills/items/order_notes": {"skill": detail}})
     with pytest.raises(sandbox_items.SandboxItemError, match="too big to show on one card"):
         _keep(box, "skill:order_notes")
+
+
+def test_an_item_the_sandbox_is_still_too_busy_for_says_to_tell_the_person_not_to_retry():
+    from row_bot.sandbox_chat import SandboxBusy
+
+    def signed_in(_id, _act):
+        raise SandboxBusy()
+
+    assert sandbox_items.bring(BOX, ["workflow:Email replies", "skill:order_notes"], signed_in) == [
+        "workflow:Email replies: it couldn't be brought. Tell the person rather than retrying.",
+        "skill:order_notes: it couldn't be brought. Tell the person rather than retrying.",
+    ]

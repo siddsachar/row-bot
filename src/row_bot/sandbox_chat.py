@@ -41,6 +41,13 @@ class SandboxChatError(Exception):
     """Something the person or Row-Bot should hear, in words."""
 
 
+class SandboxBusy(SandboxChatError):
+    """Its lane stayed full after a few tries: nothing was done, and trying again at once won't help."""
+
+    def __init__(self) -> None:
+        super().__init__("The sandbox is busy, so that wasn't done. Tell the person rather than retrying.")
+
+
 class SandboxUnreachable(SandboxChatError):
     """The sandbox didn't answer a request: what was sent may or may not have arrived."""
 
@@ -194,6 +201,8 @@ class SandboxClient:
 
 def _refused(status: int, answer: Any) -> SandboxChatError:
     code = str(answer.get("code") or "") if isinstance(answer, dict) else ""
+    if status == 429:
+        return SandboxBusy()
     if status == 404 or code == "not_found":
         return SandboxChatError("The sandbox has no such chat or approval (any more).")
     if code == "generation_active":
