@@ -1576,6 +1576,12 @@ SMALL_PROFILE_TOKENS = 32_768
 SMALL_PROFILE_CORE_GROUPS = frozenset({
     "filesystem", "shell", "web_search", "duckduckgo", "url_reader", "memory", "task", "developer",
 })
+# Opt-in compact tool schemas: local actions and recall stay bound; other
+# authorized tools use the existing discovery bridge and approval wrappers.
+LOW_LATENCY_CORE_GROUPS = frozenset({
+    "filesystem", "shell", "memory", "conversation_search", "calculator",
+})
+LOW_LATENCY_CORE_TOOLS = frozenset({"ask_person", "read_tool_output"})
 _SMALL_PROFILE_RECALL_WINDOW = 13_000  # memory_policy's smallest recall block (400 tokens)
 _SMALL_PROFILE_RECALL_MEMORIES = 3
 
@@ -6896,6 +6902,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     )
     # A profile's own tool list is bound as chosen; otherwise rarely used tools are offered on demand.
     defer_rarely_used = normalized_allowlist is None
+    low_latency = normalized_allowlist is None and os.environ.get("ROW_BOT_LOW_LATENCY") == "1"
     # 32K or less: core tools bound, the rest through tool search (WP A5, F43).
     small_profile = _small_context_profile(effective_context)
     defer_to_core = small_profile and normalized_allowlist is None
@@ -7032,6 +7039,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
         f"skills:{skill_fingerprint}",
         f"apps_off:{sorted(app_scope.get('off_servers') or [])}:{sorted(app_scope.get('off_tools') or [])}",
         f"small_window:{small_window}:{small_profile}:{defer_to_core}:{has_code_folder}",
+        f"low_latency:{low_latency}",
         f"sticky_media:{sorted(sticky_media.groups)}:{sorted(sticky_media.tools)}",
     })
     # Designer tool schemas are scoped to the captured project, not whichever
@@ -7159,6 +7167,8 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                 entry for entry in eager_core_entries
                 if not sticky_media.binds(str(entry["parent"]), str(getattr(entry["tool"], "name", "")))
                 and ((small_window and entry["parent"] in ON_DEMAND_TOOL_GROUPS)
+                     or (low_latency and entry["parent"] not in LOW_LATENCY_CORE_GROUPS
+                         and str(getattr(entry["tool"], "name", "")) not in LOW_LATENCY_CORE_TOOLS)
                      or (defer_to_core and entry["parent"] not in SMALL_PROFILE_CORE_GROUPS)
                      or (defer_rarely_used and (entry["parent"] in RARELY_USED_TOOL_GROUPS
                                                 or str(getattr(entry["tool"], "name", "")) in RARELY_USED_TOOLS)))

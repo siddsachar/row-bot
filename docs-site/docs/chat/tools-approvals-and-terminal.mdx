@@ -15,6 +15,19 @@ With **Only the ones a request needs (recommended)** in Settings › Tools, the 
 
 Discovery does not widen permissions. The selected provider, Agent Profile, workspace policy, approval mode, and execution budget still apply. Live and reopened traces group results under the real integration name. See [Progressive Tools And Skills](/docs/guides/progressive-tools-and-skills) for the complete flow and the eager compatibility option.
 
+### Optional compact tool schemas
+
+For a process launched with `ROW_BOT_LOW_LATENCY=1`, fewer built-in tool schemas
+are sent on every model call. Files, shell, memory, conversation search and
+calculator tools stay eligible for direct use; other authorized tools remain
+available through the existing discovery flow. Small-context restrictions,
+explicit Agent Profile tool lists and approval rules still apply. The setting
+is off by default; unset it to restore the ordinary tool selection.
+
+This reduces schema size, but tasks that need deferred tools may need an extra
+discovery step. It does not change recall ranking or history retrieval, and is
+not a guarantee of faster answers for every task or model.
+
 ## How Tool Use Appears
 
 <Screenshot id="chat-tool-trace" alt="Row-Bot conversation with a folded tool step and its results." caption="Tool steps fold into one line per turn; open one to see each call, what came back, and whether approval was needed." />

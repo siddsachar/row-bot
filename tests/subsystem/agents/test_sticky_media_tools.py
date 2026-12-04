@@ -22,10 +22,11 @@ STICKY_SET = {"edit_video", "video", "speak", "make_music", "transcribe", "send_
 SOUND_LEFT_OUT = {"exclude_servers": [], "exclude_tools": ["sound"], "focus": [], "skills": []}
 
 
-@pytest.fixture
-def chat(plain_chat):  # noqa: F811 -- the B1 budget test's plain chat
+@pytest.fixture(params=["0", "1"])
+def chat(plain_chat, monkeypatch, request):  # noqa: F811 -- the B1 budget test's plain chat
     from row_bot import threads
 
+    monkeypatch.setenv("ROW_BOT_LOW_LATENCY", request.param)
     threads.create_thread("Media", thread_id=plain_chat.thread_id, seed_default_skills=False)
     return plain_chat
 
