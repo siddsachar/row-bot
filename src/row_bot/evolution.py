@@ -1546,6 +1546,11 @@ def _preview_for_gate(proposal: dict[str, Any]) -> str:
     if proposal.get("proposal_type") == "send_feedback":
         draft = preview.get("feedback_draft") if isinstance(preview.get("feedback_draft"), dict) else {}
         return str(draft.get("body") or "")[:3000]
+    if proposal.get("proposal_type") == "create_skill":  # Read as words on the person's card, never as data (F10).
+        name = str(preview.get("display_name") or preview.get("skill_name") or "")
+        lines = [f"Adds the skill “{name}”: {str(preview.get('description') or '').strip()}",
+                 "", "Its instructions:", str(preview.get("instructions_preview") or "").strip()]
+        return "\n".join(lines)[:3000]
     return json.dumps(preview, indent=2, ensure_ascii=False)[:3000]
 
 

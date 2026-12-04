@@ -656,4 +656,8 @@ def test_applying_a_skill_in_chat_asks_with_the_approval_card(evolution_env, mon
         apply_tool.func(proposal_id=proposal_id)
 
     assert asked and asked[0]["tool"] == "row_bot_apply_proposal"
+    # The card reads as words, never as the proposal's data (F10).
+    assert asked[0]["description"] == (
+        "Adds the skill “Weekly bread order”: Send the weekly bread order to the bakery.\n\n"
+        "Its instructions:\nUse the mail tool to send the order to the bakery's order address.")
     assert evolution_env.skills.get_skill("weekly_bread_order") is None  # saved only once the person says yes
