@@ -175,7 +175,8 @@ class _RecordInput(BaseModel):
 
 
 class _SandboxInput(BaseModel):
-    action: Literal["list", "create", "start", "stop", "reset", "open", "send", "answer", "bring", "keep"] = Field(
+    action: Literal["list", "create", "start", "stop", "reset", "save", "open", "send", "answer", "bring",
+                    "keep"] = Field(
         default="list", description="What to do; the tool description says what each does")
     sandbox: str = Field(default="", description="The sandbox (box-…), for every action but list and create")
     name: str = Field(default="", description="For create: its name, e.g. Demo shop")
@@ -1119,8 +1120,9 @@ def _sandbox_line(item: Any, *, using: bool = False) -> str:
     signed = f", signed in ({model.split(':')[-1]})" if model else ", no model yet"
     if not model and using:
         signed += ": its chats can't answer until the person signs in inside it (Settings › Models there)"
+    saved = "; reset goes back to its saved starting point" if item.saved_at else ""
     return (f"Sandbox {item.sandbox_id}: \"{item.name}\", {view['pack_name'].lower()}, {item.status}{where}{why}"
-            f"{signed}.")
+            f"{signed}{saved}.")
 
 
 def _files_line(item: Any) -> str:
@@ -1328,6 +1330,9 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
                 item = sandboxes.stop(item.sandbox_id)
             elif action == "reset":
                 item = sandboxes.reset(item.sandbox_id)
+            elif action == "save":
+                item = sandboxes.save_starting_point(item.sandbox_id)
+                item = sandboxes.wait_running(item.sandbox_id, 90) or item
             elif action == "open":
                 result = browser_navigate(sandboxes.sign_in_url(item.sandbox_id))
                 return f"Opened {item.name} in this chat's browser, signed in.\n{result}"
@@ -1399,8 +1404,9 @@ _TOOLS: tuple[tuple[Any, str, str, type[BaseModel] | None], ...] = (
      "the person here about what it waits on. bring (or create with bring) copies this Row-Bot's workflows, "
      "skills, agents or workspace files into it, never keys, chats or memory; a workflow arrives paused, so "
      "send \"run the X workflow now\" to try it; bring replaces its copy, so keep first what the person wants from it. keep copies a workflow, skill or agent made or changed in it back "
-     "here when the person wants it here: the person sees what would change and decides. open signs this chat's browser in to it, only to watch "
-     "or film it; start, stop, reset (sign-ins kept), list.",
+     "here when the person wants it here: the person sees what would change and decides. open signs this chat's "
+     "browser in to it, only to watch or film it. save keeps it as it is now as its starting point (saving again "
+     "replaces it); reset goes back there, else to its pack, keeping its sign-ins; start, stop, list.",
      _SandboxInput),
 )
 

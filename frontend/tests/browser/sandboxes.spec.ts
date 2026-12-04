@@ -71,6 +71,28 @@ test('Settings › Data makes a sandbox from a made-up pack, and deletes it afte
   await views(page, info, 'sandboxes-phone', section);
   await page.setViewportSize(DESKTOP);
 
+  // X3: saved as its starting point, Reset goes back there, or to the pack when picked.
+  await row
+    .getByRole('button', { name: 'Save Demo shop as its starting point' })
+    .click();
+  await expect(row).toContainText('Starting point saved');
+  await row
+    .getByRole('button', { name: 'Reset Demo shop to its starting point' })
+    .click();
+  const confirm = row.getByRole('group', { name: 'Confirm' });
+  await expect(confirm).toContainText(
+    'Back to its starting point? Its chats and changes since go.',
+  );
+  await expect(
+    confirm.getByRole('button', { name: 'Back to the pack' }),
+  ).toBeVisible();
+  await views(page, info, 'sandboxes-saved-reset', section);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'sandboxes-saved-reset-phone', section);
+  await page.setViewportSize(DESKTOP);
+  await confirm.getByRole('button', { name: 'Back to the pack' }).click();
+  await expect(row).not.toContainText('Starting point saved');
+
   await row.getByRole('button', { name: 'Delete Demo shop' }).click();
   await expect(row.getByRole('group', { name: 'Confirm' })).toContainText(
     'Delete this sandbox and everything in it?',
@@ -138,7 +160,7 @@ test('a sandbox Row-Bot makes in a chat shows as its Settings row, with icon act
   await expect(card).toContainText('Uses your sign-in: OpenAI API');
   await expect(card).toContainText('Running');
   await expect(card).not.toContainText('No model yet');
-  for (const action of ['Open', 'Stop', 'Reset', 'Delete'])
+  for (const action of ['Open', 'Stop', 'Save', 'Reset', 'Delete'])
     await expect(
       card.getByRole('button', { name: `${action} Café demo` }),
     ).toBeVisible();

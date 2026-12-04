@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import {
+  BookmarkPlus,
   ExternalLink,
   Play,
   RotateCcw,
@@ -22,11 +23,30 @@ const STATUS: Record<
   failed: { label: 'Didn’t start', tone: 'danger' },
 };
 
+/** When its starting point was saved, in a few words: "4 Dec, 14:02". */
+function savedWhen(seconds: number): string {
+  return new Date(seconds * 1000).toLocaleString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+const CONFIRM = {
+  reset: 'Back to its pack? Its chats and changes go.',
+  point: 'Back to its starting point? Its chats and changes since go.',
+  save: 'Replace its starting point with how it is now?',
+  delete: 'Delete this sandbox and everything in it?',
+} as const;
+
 /**
  * One sandbox (5.3.1 B4), as Settings › Data lists it and as its card in a
  * chat shows it (§5): its name, pack and the sign-ins it uses, running or
  * stopped, and icon actions. Open signs the person's browser in with a
- * one-time link; Reset (back to its pack) and Delete ask first. After each
+ * one-time link; Save keeps it as it is as its starting point (X3), Reset goes back
+ * there (else to its pack, or to the pack when the person picks that), and Reset, Delete
+ * and replacing a starting point ask first. After each
  * action ``onChanged`` reads the sandboxes again.
  */
 export function SandboxRow({
@@ -48,10 +68,15 @@ export function SandboxRow({
 }) {
   const { controller, platform } = useRuntime();
   const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState<'' | 'reset' | 'delete'>('');
+  const [confirming, setConfirming] = useState<
+    '' | 'reset' | 'save' | 'delete'
+  >('');
   const [error, setError] = useState('');
   const status = STATUS[sandbox.status];
   const id = sandbox.sandbox_id;
+  const saved = sandbox.saved_at ?? 0;
+  const act = (action: 'reset' | 'reset-to-pack' | 'save') => () =>
+    controller.actOnRowBotSandbox(id, action);
 
   async function run(work: () => Promise<unknown>) {
     setBusy(true);
@@ -85,6 +110,7 @@ export function SandboxRow({
             {sandbox.sign_ins.join(', ')}
           </small>
         )}
+        {saved > 0 && <small>Starting point saved {savedWhen(saved)}</small>}
       </span>
       <StatusDot
         tone={status.tone}
@@ -96,25 +122,36 @@ export function SandboxRow({
         // Asked on a line of its own, the other actions out of the way.
         <span className="sandbox-row-confirm" role="group" aria-label="Confirm">
           <span>
-            {confirming === 'reset'
-              ? 'Back to its pack? Its chats and changes go.'
-              : 'Delete this sandbox and everything in it?'}
+            {CONFIRM[confirming === 'reset' && saved ? 'point' : confirming]}
           </span>
           <Button variant="ghost" onClick={() => setConfirming('')}>
             Cancel
           </Button>
+          {confirming === 'reset' && saved > 0 && (
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void run(act('reset-to-pack'))}
+            >
+              Back to the pack
+            </Button>
+          )}
           <Button
-            variant={confirming === 'reset' ? 'secondary' : 'danger'}
+            variant={confirming === 'delete' ? 'danger' : 'secondary'}
             disabled={busy}
             onClick={() =>
-              void run(() =>
-                confirming === 'reset'
-                  ? controller.actOnRowBotSandbox(id, 'reset')
-                  : controller.deleteRowBotSandbox(id),
+              void run(
+                confirming === 'delete'
+                  ? () => controller.deleteRowBotSandbox(id)
+                  : act(confirming),
               )
             }
           >
-            {confirming === 'reset' ? 'Reset' : 'Delete'}
+            {confirming === 'delete'
+              ? 'Delete'
+              : confirming === 'save'
+                ? 'Save'
+                : 'Reset'}
           </Button>
         </span>
       ) : (
@@ -159,7 +196,21 @@ export function SandboxRow({
           )}
           <IconButton
             size="sm"
-            label={`Reset ${sandbox.name}`}
+            label={`Save ${sandbox.name} as its starting point`}
+            disabled={busy || sandbox.status === 'starting'}
+            onClick={() =>
+              saved ? setConfirming('save') : void run(act('save'))
+            }
+          >
+            <BookmarkPlus size={16} aria-hidden />
+          </IconButton>
+          <IconButton
+            size="sm"
+            label={
+              saved
+                ? `Reset ${sandbox.name} to its starting point`
+                : `Reset ${sandbox.name}`
+            }
             disabled={busy}
             onClick={() => setConfirming('reset')}
           >

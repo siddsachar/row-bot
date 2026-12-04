@@ -198,3 +198,78 @@ it('shows nothing inside a sandbox, which starts none of its own', async () => {
     screen.queryByRole('heading', { name: 'Sandboxes' }),
   ).not.toBeInTheDocument();
 });
+
+it('saves a starting point at once, asks before replacing it, and resets to it or back to the pack', async () => {
+  const { controller } = setup({
+    items: [box({ status: 'stopped', url: '' })],
+    packs: PACKS,
+    sign_ins: [],
+    available: true,
+  });
+  let row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  await userEvent.click(
+    within(row).getByRole('button', {
+      name: 'Save Demo shop as its starting point',
+    }),
+  );
+  expect(controller.actOnRowBotSandbox).toHaveBeenCalledWith(
+    'box-0a0b0c0d',
+    'save',
+  );
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'Reset Demo shop' }),
+  );
+  expect(within(row).getByRole('group', { name: 'Confirm' })).toHaveTextContent(
+    'Back to its pack? Its chats and changes go.',
+  );
+  expect(
+    within(row).queryByRole('button', { name: 'Back to the pack' }),
+  ).not.toBeInTheDocument();
+  await userEvent.click(within(row).getByRole('button', { name: 'Cancel' }));
+
+  // Saved: the row says when, and Reset goes back there unless the person picks the pack.
+  controller.rowBotSandboxes.mockResolvedValue({
+    items: [box({ status: 'stopped', url: '', saved_at: 1_796_000_000 })],
+    packs: PACKS,
+    sign_ins: [],
+    available: true,
+  });
+  controller.actOnRowBotSandbox.mockClear();
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'Start Demo shop' }),
+  );
+  row = within(screen.getByRole('list', { name: 'Sandboxes' })).getByRole(
+    'listitem',
+  );
+  expect(row).toHaveTextContent('Starting point saved');
+  await userEvent.click(
+    within(row).getByRole('button', {
+      name: 'Save Demo shop as its starting point',
+    }),
+  );
+  expect(within(row).getByRole('group', { name: 'Confirm' })).toHaveTextContent(
+    'Replace its starting point with how it is now?',
+  );
+  await userEvent.click(within(row).getByRole('button', { name: 'Save' }));
+  expect(controller.actOnRowBotSandbox).toHaveBeenLastCalledWith(
+    'box-0a0b0c0d',
+    'save',
+  );
+  await userEvent.click(
+    within(row).getByRole('button', {
+      name: 'Reset Demo shop to its starting point',
+    }),
+  );
+  expect(within(row).getByRole('group', { name: 'Confirm' })).toHaveTextContent(
+    'Back to its starting point? Its chats and changes since go.',
+  );
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'Back to the pack' }),
+  );
+  expect(controller.actOnRowBotSandbox).toHaveBeenLastCalledWith(
+    'box-0a0b0c0d',
+    'reset-to-pack',
+  );
+});

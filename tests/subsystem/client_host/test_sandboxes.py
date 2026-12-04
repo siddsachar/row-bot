@@ -376,6 +376,62 @@ def test_a_reset_brings_the_pack_back_but_keeps_the_sandboxs_sign_in(fake_proces
     assert (data / "providers.json").is_file() and (data / "secure-secrets" / "codex.bin").read_bytes() == b"sealed"
 
 
+def test_save_keeps_it_as_it_is_so_reset_goes_back_there_with_the_sign_in_it_has_then(fake_process, home,
+                                                                                        monkeypatch):
+    """X3: "Save as starting point" keeps its chats, settings and files as they are (a running one stops for the
+    copy and starts again); Reset goes back there, never to the sign-in it had then; Back to the pack forgets it."""
+    from row_bot.tools import browser_tool
+
+    sandbox = sandboxes.create("Demo shop", "shop")
+    box = sandbox.sandbox_id
+    data, workspace = _sign_in(home, box), home / "data" / "sandboxes" / box / "workspace"
+    (data / "threads.db").write_bytes(b"the demo's chats")
+    (workspace / "notes.txt").write_text("set up for the demo", encoding="utf-8")
+    sandboxes.start(box)
+    sandboxes.wait_running(box, 10)
+
+    saved = browser_tool.sandbox("save", sandbox=box)
+    assert "running" in saved and "; reset goes back to its saved starting point.\nIts files: " in saved
+    first, again = fake_process
+    assert first.ended and not again.ended, "stopped for the copy, then started again"
+    assert sandboxes.view(sandboxes.get(box))["saved_at"]
+
+    (data / "threads.db").write_bytes(b"a take's chats")
+    (workspace / "notes.txt").unlink()
+    (workspace / "take-1.mp4").write_bytes(b"video")
+    _sign_in(home, box, "model:openai:gpt-5.5")  # Signed in again since: the reset keeps this one.
+    assert sandboxes.reset(box).status == "stopped"
+    assert (data / "threads.db").read_bytes() == b"the demo's chats"
+    assert (workspace / "notes.txt").read_text(encoding="utf-8") == "set up for the demo"
+    assert not (workspace / "take-1.mp4").exists()
+    assert sandboxes.model(box) == "model:openai:gpt-5.5", "a starting point never holds a sign-in"
+
+    # Saving again replaces it; Back to the pack forgets it.
+    (workspace / "notes.txt").write_text("second take's set-up", encoding="utf-8")
+    sandboxes.save_starting_point(box)
+    sandboxes.reset(box)
+    assert (workspace / "notes.txt").read_text(encoding="utf-8") == "second take's set-up"
+    back = sandboxes.reset(box, to_pack=True)
+    assert back.saved_at == 0 and sandboxes.view(back)["saved_at"] is None
+    assert not (workspace / "notes.txt").exists() and not (data / "threads.db").exists()
+    assert (workspace / "app" / "index.html").is_file() and sandboxes.model(box) == "model:openai:gpt-5.5"
+    assert "starting point" not in browser_tool.sandbox("list")
+
+
+def test_settings_saves_a_starting_point_and_goes_back_to_the_pack(service, fake_process,  # noqa: F811
+                                                                    monkeypatch):
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        box = client.post("/api/v1/row-bot-sandboxes", headers=headers,
+                          json={"name": "Demo", "pack": "shop"}).json()["sandbox_id"]
+        assert client.get("/api/v1/row-bot-sandboxes", headers=headers).json()["items"][0]["saved_at"] is None
+        saved = client.post(f"/api/v1/row-bot-sandboxes/{box}/save", headers=headers)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["saved_at"] and saved.json()["status"] == "stopped", "a stopped one stays stopped"
+        back = client.post(f"/api/v1/row-bot-sandboxes/{box}/reset-to-pack", headers=headers)
+        assert back.status_code == 200 and back.json()["saved_at"] is None
+
+
 def test_a_sandboxs_new_chats_start_at_the_level_of_the_chat_that_made_it_never_hands_off(home):
     from row_bot.approval_policy import SANDBOX_LEVEL_ENV, starting_level
 
