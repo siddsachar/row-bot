@@ -19,11 +19,12 @@ import difflib
 import hashlib
 import json
 import logging
+import re
 import shutil
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -37,6 +38,7 @@ KEPT_KINDS = ("workflow", "skill", "agent")
 CHANGE_CHARACTERS = 16_000
 CHANGE_ROWS = 200
 _FILE_BYTES = 50 * 1024 * 1024
+_SKILL_BYTES = 64 * 1024  # As a skill import takes.
 _LEVELS = {"approve": "Ask", "auto": "Auto", "full": "Hands-off", "block": "Blocked", "inherit": "the chat's level"}
 _CAN = {"read_only": "only read", "write_capable": "change files", "orchestrator": "change files and run helpers"}
 
@@ -308,11 +310,93 @@ def _sandbox_skill(client: SandboxClient, name: str) -> dict[str, Any] | None:
             "revision": found.get("revision")}
 
 
-def _bring_skill(client: SandboxClient, sandbox_id: str, name: str) -> str:
+def _proposed_skill(name: str) -> tuple[Any, str, str] | None:
+    """A skill proposed here and not applied yet: a new one by its name or the proposal's id, or a change to one of
+    the person's own by the proposal's id (its name is the skill's own). The skill as applying it would write it,
+    its SKILL.md, and where it came from."""
+    from row_bot import evolution, skills
+
+    for proposal in evolution.list_proposals(include_terminal=False):
+        kind, payload = proposal.get("proposal_type"), proposal.get("payload") or {}
+        names = (proposal.get("id"), *((payload.get("name"), payload.get("display_name"))
+                                       if kind == "create_skill" else ()))
+        if kind not in {"create_skill", "patch_skill"} or not any(_same(str(given), name) for given in names
+                                                                  if given):
+            continue
+        if kind == "create_skill":
+            meta = {"name": evolution.normalize_skill_name(str(payload.get("name") or "")),
+                    "display_name": str(payload.get("display_name") or ""),
+                    "icon": str(payload.get("icon") or "sparkles"),
+                    "description": str(payload.get("description") or ""),
+                    "version": str(payload.get("version") or "1.0"), "author": "User", "enabled_by_default": True}
+            if payload.get("tags"):
+                meta["tags"] = [str(tag) for tag in payload["tags"]]
+            instructions = str(payload.get("instructions") or "")
+        else:
+            own = _host_skill(str(payload.get("target_skill") or payload.get("name") or ""))
+            if own is None or own.source != "user":
+                continue
+            if evolution.learning_draft(proposal):
+                from row_bot.learning import changes
+
+                # Learning's edit is a whole text written on what the skill said then (L-c): never over later words.
+                if changes.skill_changed_since_test(proposal):
+                    raise SandboxItemError(f'Skill edit "{proposal.get("id")}" was written for an older version of '
+                                           f'"{own.display_name}": the person tests it again on what the skill says '
+                                           "now (Test again) before it can be brought.")
+            meta = {"name": own.name, "display_name": own.display_name, "icon": own.icon,
+                    "description": own.description, "version": own.version, "author": "User",
+                    "enabled_by_default": True, **({"tags": list(own.tags)} if own.tags else {}),
+                    **({"activation": dict(own.activation)} if own.activation else {})}
+            instructions = evolution._updated_instructions_for_patch(own, payload)  # noqa: SLF001 - as applied
+        content = f"---\n{skills._build_ordered_frontmatter(meta)}---\n\n{instructions}\n"  # noqa: SLF001
+        skill = skills._parse_skill_text(content, Path(meta["name"]) / "SKILL.md", "user")  # noqa: SLF001
+        if skill is not None:
+            return skill, content, " (the proposed version, not applied in this Row-Bot)"
+    return None
+
+
+def _workspace_skill(relative: str) -> tuple[Any, str, str] | None:
+    """A skill folder (or its SKILL.md) in the workspace: the skill, its SKILL.md and where it came from."""
+    from row_bot import skills
+    from row_bot.approval_rules import workspace_root
+
+    if not workspace_root():
+        return None
+    try:
+        base, source = _in_workspace(relative)
+    except SandboxItemError:
+        return None
+    path = source / "SKILL.md" if source.is_dir() else source
+    if path.name != "SKILL.md" or not path.is_file() or _linked(path):
+        return None
+    if path.stat().st_size > _SKILL_BYTES:
+        raise SandboxItemError(f'"{relative}" is too big for a skill.')
+    content = path.read_text(encoding="utf-8-sig")
+    skill = skills._parse_skill_text(content, path, "user")  # noqa: SLF001 - as the skills list reads one
+    if skill is None:
+        raise SandboxItemError(f'"{relative}" isn\'t a skill: its SKILL.md has no name and description.')
+    return skill, content, f" (from the workspace's {path.relative_to(base).parent.as_posix()})"
+
+
+def _skill_to_bring(name: str) -> tuple[Any, str, str]:
+    """The skill a bring names: the person's own, else one proposed here and not applied yet, else a skill folder
+    in the workspace; with its SKILL.md and where it came from."""
     skill = _host_skill(name)
-    if skill is None or skill.source != "user" or skill.path is None:
-        raise SandboxItemError(f'There\'s no skill "{name}" of the person\'s own here (built-in skills are there '
-                               "already).")
+    if skill is not None and skill.source == "user" and skill.path is not None:
+        try:
+            return skill, (Path(skill.path) / "SKILL.md").read_text(encoding="utf-8"), ""
+        except OSError:
+            raise SandboxItemError(f'The skill "{skill.display_name}" couldn\'t be read here.') from None
+    found = _proposed_skill(name) or _workspace_skill(name)
+    if found is None:
+        raise SandboxItemError(f'There\'s no skill "{name}" here: none of the person\'s own, none proposed, and no '
+                               "skill folder by that path in the workspace (built-in skills are there already).")
+    return found
+
+
+def _bring_skill(client: SandboxClient, sandbox_id: str, name: str) -> str:
+    skill, content, came_from = _skill_to_bring(name)
     fields = _skill_fields(skill)
     _no_keys("skill", skill.display_name, fields["instructions"], fields["description"], verb="brought")
     revision = str(client.get("/api/v1/settings/skills?limit=1")["revision"])
@@ -327,10 +411,6 @@ def _bring_skill(client: SandboxClient, sandbox_id: str, name: str) -> str:
         review = client.review("/api/v1/settings/skills/review", {"action": "skill.edit", "payload": payload})
         client.command("/api/v1/settings/skills/commands", "skill.edit", {**payload, "review_id": review["review_id"]})
     else:
-        try:
-            content = (Path(skill.path) / "SKILL.md").read_text(encoding="utf-8")
-        except OSError:
-            raise SandboxItemError(f'The skill "{skill.display_name}" couldn\'t be read here.') from None
         payload = {"revision": revision, "content": content}
         review = client.review("/api/v1/settings/skills/review", {"action": "skill.import", "payload": payload})
         client.command("/api/v1/settings/skills/commands", "skill.import",
@@ -338,7 +418,7 @@ def _bring_skill(client: SandboxClient, sandbox_id: str, name: str) -> str:
         said = f'Brought skill "{skill.display_name}".'
     after = _sandbox_skill(client, skill.name)
     _remember(sandbox_id, "skill", skill.name, fields, _skill_fields(after) if after else None)
-    return said
+    return said[:-1] + came_from + "." if came_from else said
 
 
 def _keep_skill(client: SandboxClient, sandbox_id: str, name: str) -> Keep:
@@ -354,9 +434,21 @@ def _keep_skill(client: SandboxClient, sandbox_id: str, name: str) -> Keep:
     if here is not None and here.source != "user":
         raise SandboxItemError(f'"{here.display_name}" is a built-in skill here, which a copy can\'t replace.')
     before = _skill_fields(here) if here else None
+    notes = _changed_since(sandbox_id, "skill", skill_name, before)
+    if _still_proposed(skill_name):
+        notes.append("The proposal for it is still waiting here; dismiss it if this replaces it.")
     return Keep("skill", skill_name, before is None, _changes(_SKILL_FIELDS, before, fields),
-                {"name": skill_name, **fields}, _digest(before),
-                _changed_since(sandbox_id, "skill", skill_name, before))
+                {"name": skill_name, **fields}, _digest(before), notes)
+
+
+def _still_proposed(skill_name: str) -> bool:
+    """A skill proposal here not applied yet that makes or changes this skill."""
+    from row_bot import evolution
+
+    return any(proposal.get("proposal_type") in {"create_skill", "patch_skill"} and any(
+        _same(str(given), skill_name) for given in (payload.get("name"), payload.get("target_skill")) if given)
+        for proposal in evolution.list_proposals(include_terminal=False)
+        for payload in [proposal.get("payload") or {}])
 
 
 def _write_skill(keep: Keep) -> None:
@@ -524,8 +616,7 @@ def _mcp_fields(name: str, cfg: dict[str, Any]) -> tuple[dict[str, Any], list[st
         raise SandboxItemError(f'MCP server "{name}" has what looks like a key, so it wasn\'t brought. Tell the '
                                "person; don't copy it another way.")
     named = [str(value) for value in [*(fields.get("args") or []), *(fields.get("env") or {}).values()] if value]
-    if any(Path(part).expanduser().is_absolute() for value in named for part in (value, value.partition("=")[2])
-           if part):
+    if any(_names_a_folder(part) for value in named for part in (value, value.partition("=")[2]) if part):
         raise SandboxItemError(f'MCP server "{name}" names folders on this computer, which a sandbox mustn\'t '
                                "reach: add it in the sandbox with folders of its own.")
     if cfg.get("auth"):
@@ -594,10 +685,8 @@ def _linked(path: Path) -> bool:
     return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
 
 
-def _bring_file(sandbox_id: str, relative: str) -> str:
-    """A file or folder of the workspace, copied into the sandbox's workspace at the same place; never through a
-    link, and never anything outside the workspace."""
-    from row_bot import sandboxes
+def _in_workspace(relative: str) -> tuple[Path, Path]:
+    """(the workspace, what *relative* names in it), never through a link and never outside it."""
     from row_bot.approval_rules import workspace_root
 
     root = workspace_root()
@@ -609,6 +698,26 @@ def _bring_file(sandbox_id: str, relative: str) -> str:
     if (source != base and base not in source.parents) or not source.exists() or any(
             _linked(part) for part in [asked, *asked.parents] if part == base or base in part.parents):
         raise SandboxItemError(f'"{relative}" isn\'t in the workspace here.')
+    return base, source
+
+
+_SWITCH = re.compile(r"/[A-Za-z?]{1,2}(?:[:=].*)?")  # /c, /Q, /v:on: a Windows program's switch
+
+
+def _names_a_folder(part: str) -> bool:
+    """A path from a drive's or the system's root (``C:/data``, a backslash then ``data``, ``/data``, ``~/data``), on
+    either system; a switch like ``/c`` isn't one."""
+    rooted = (Path(part).expanduser().is_absolute() or bool(PureWindowsPath(part).anchor)
+              or PurePosixPath(part).is_absolute())
+    return rooted and not _SWITCH.fullmatch(part)
+
+
+def _bring_file(sandbox_id: str, relative: str) -> str:
+    """A file or folder of the workspace, copied into the sandbox's workspace at the same place; never through a
+    link, and never anything outside the workspace."""
+    from row_bot import sandboxes
+
+    base, source = _in_workspace(relative)
     inside = [item for item in source.rglob("*")] if source.is_dir() else []
     if any(_linked(item) for item in inside):
         raise SandboxItemError(f'"{relative}" has symbolic links or junctions in it, so it wasn\'t brought.')
