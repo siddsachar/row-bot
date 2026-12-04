@@ -1546,6 +1546,21 @@ def _preview_for_gate(proposal: dict[str, Any]) -> str:
     if proposal.get("proposal_type") == "send_feedback":
         draft = preview.get("feedback_draft") if isinstance(preview.get("feedback_draft"), dict) else {}
         return str(draft.get("body") or "")[:3000]
+    if proposal.get("proposal_type") == "create_skill":  # Read as words on the person's card, never as data (F10).
+        name = str(preview.get("display_name") or preview.get("skill_name") or "")
+        lines = [f"Adds the skill “{name}”: {str(preview.get('description') or '').strip()}"]
+        overlaps = [str(item.get("display_name") or item.get("name") or "") for item in preview.get("overlaps") or []
+                    if isinstance(item, dict)]
+        if any(overlaps):
+            lines.append(f"It overlaps: {', '.join(item for item in overlaps if item)}.")
+        if preview.get("suggested_enabled"):
+            lines.append("It's turned on as soon as it's added.")
+        shown = str(preview.get("instructions_preview") or "").strip()
+        if len(str(preview.get("instructions_preview") or "")) >= 1200:  # The preview is the first part only.
+            shown += (f"… (the first 1,200 characters; about {int(preview.get('estimated_tokens') or 0):,} tokens "
+                      "in all)")
+        lines += ["", "Its instructions:", shown]
+        return "\n".join(lines)[:3000]
     return json.dumps(preview, indent=2, ensure_ascii=False)[:3000]
 
 

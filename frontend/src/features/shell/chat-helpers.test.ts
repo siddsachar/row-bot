@@ -148,6 +148,10 @@ describe('tool activity', () => {
     expect(approvalQuestion('developer_import_sandbox_changes')).toBe(
       'Apply the sandbox changes?',
     );
+    // F10: never "Allow Row bot apply proposal?".
+    expect(approvalQuestion('row_bot_apply_proposal')).toBe(
+      'Apply a proposed change?',
+    );
     // An app's tool reads as a verb only when its title begins with one.
     const app = { item_id: 'mcp:x', name: 'GitHub', icon: 'letter:G' };
     expect(approvalQuestion('mcp_x', { ...app, tool: 'Get commit' })).toBe(

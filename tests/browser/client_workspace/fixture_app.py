@@ -2684,6 +2684,11 @@ _N4_PAGES = {"header": "Pages", "question": "Which pages go in the beta?", "mult
              "options": [{"label": "Plans", "description": "The plan list and its filters."},
                          {"label": "Ledger", "description": "Spending by month."},
                          {"label": "Docs", "description": "The help pages."}]}
+# No option recommended (F14): the browser pane offers each alike.
+_N4_EVEN = {"header": "Sign-ins", "question": "Which of your sign-ins may the new sandbox use?",
+            "options": [{"label": "My Claude (your Claude plan) sign-in",
+                         "description": "Through your Claude app's own sign-in, never copied."},
+                        {"label": "None", "description": "It signs in on its own, inside the sandbox."}]}
 _N4_APPROVALS: list[str] = []
 _N4_WORKFLOWS: list[str] = []  # The conversations of workflow runs waiting on a question.
 
@@ -2810,7 +2815,7 @@ def _n4_stream(text: str, config: dict):
     from row_bot.questions import card, normalize
     from row_bot.threads import append_checkpoint_messages
 
-    asked = [_N4_BETA, _N4_PAGES] if "steps" in text else [_N4_BETA]
+    asked = [_N4_BETA, _N4_PAGES] if "steps" in text else [_N4_EVEN] if "even" in text else [_N4_BETA]
     call = predecessor._record("submit", config, "n4-question")
     thread = call["conversation_id"]
     identity = f"n4:{call['generation_id']}"
@@ -4149,6 +4154,34 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                                  "description": "Delete file: notes/old-draft.md", "args": args,
                                  "review": {"decision": "ask",
                                             "reason": "You asked to tidy the notes, not to delete any."}}]
+        finally:
+            call["quiesced"] = True
+        return
+    if "apply proposal fixture" in text:
+        # F10: applying a skill proposal asks in words (the real card text), never with the proposal's data.
+        from row_bot.evolution import _preview_for_gate
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "apply-proposal")
+        thread = call["conversation_id"]
+        identity = f"apply-proposal:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        args = {"proposal_id": "proposal_20261204_132102_e2164392"}
+        description = _preview_for_gate({"proposal_type": "create_skill", "preview": {
+            "skill_name": "linen_shop_replies", "display_name": "Linen Shop Email Replies",
+            "description": "Turn a customer email into a short, polite reply in The Linen Shop's calm, plain voice.",
+            "instructions_preview": "## The voice\n- Calm, warm, plain. No exclamation marks.\n- 80 words or fewer.\n"
+                                    "- Sign off: “— The Linen Shop team”.\n\n## Process\n"
+                                    "1. Identify what happened and what the customer wants.\n2. Answer that, "
+                                    "and nothing else."}})
+        try:
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "row_bot_apply_proposal", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "row_bot_apply_proposal", "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
+                                 "tool": "row_bot_apply_proposal",
+                                 "label": "Apply proposal: Create skill: Linen Shop Email Replies",
+                                 "description": description,
+                                 "args": {**args, "proposal_type": "create_skill"}}]
         finally:
             call["quiesced"] = True
         return

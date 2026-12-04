@@ -144,6 +144,23 @@
 .browser-status .button {
   flex: none;
 }
+/* A question's options: beside it when they fit, else on their own line under it, so a long option never covers
+   the question; they wrap under each other in a narrow pane. */
+.browser-status[data-choices] {
+  flex-wrap: wrap;
+}
+.browser-status[data-choices] .browser-status-text {
+  flex: 1 1 14rem;
+}
+.browser-status-choices {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  max-width: 100%;
+  margin-left: auto;
+}
 /* The composer's Stop at the status line's size (touch keeps its larger target). */
 @media (pointer: fine) {
   .browser-status .browser-stop.button {

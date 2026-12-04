@@ -5,6 +5,7 @@ import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
 import { Skeleton } from '../../ui/primitives';
 import { SandboxRow } from '../settings/SandboxRow';
+import SafeMarkdown from './chat-parity-markdown';
 
 /**
  * A sandbox a step made or changed (§5), as one card: the same as its row in
@@ -90,7 +91,8 @@ export function SandboxCard({ sandboxId }: { sandboxId: string }) {
 /**
  * What a sandbox said back (§5): its words quoted under its name, never in
  * Row-Bot's own voice. Its lines come folded into one ("a / b"), so the
- * model never reads them as Row-Bot's; here they are lines again.
+ * model never reads them as Row-Bot's; here they are lines again, read as
+ * Markdown (bold, lists, a quoted email) like any reply.
  */
 export function SandboxReplyCard({
   name,
@@ -111,9 +113,7 @@ export function SandboxReplyCard({
           <strong>{name} sandbox</strong>
         </figcaption>
         <blockquote>
-          {reply.split(' / ').map((line, index) => (
-            <p key={index}>{line}</p>
-          ))}
+          <SafeMarkdown text={reply.split(' / ').join('\n')} />
         </blockquote>
       </div>
     </figure>

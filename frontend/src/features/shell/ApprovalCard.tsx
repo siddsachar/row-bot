@@ -894,7 +894,11 @@ export default function ApprovalCard({
             ) : (
               <span
                 className="approval-card-reason"
-                data-fields={fieldsWritten(view) || undefined}
+                data-fields={
+                  fieldsWritten(view) ||
+                  reasonWords(view).includes('\n') ||
+                  undefined
+                }
               >
                 {reasonWords(view)}
               </span>

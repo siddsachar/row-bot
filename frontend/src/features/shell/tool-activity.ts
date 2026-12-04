@@ -139,6 +139,11 @@ const EXACT: Record<string, Verb> = {
     Cpu,
   ),
   row_bot_update_setting: verb('Changed a setting', 'Changing a setting', Cpu),
+  row_bot_apply_proposal: verb(
+    'Applied a proposed change',
+    'Applying a proposed change',
+    Cpu,
+  ),
   generate_image: verb('Generated an image', 'Generating an image', Image),
   edit_image: verb('Edited an image', 'Editing an image', Image),
   analyze_image: verb('Looked at an image', 'Looking at an image', Image),

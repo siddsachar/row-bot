@@ -5,7 +5,7 @@ import type { ClientController } from '../../api/controller';
 import type { RowBotSandboxPage, RowBotSandboxView } from '../../api/types';
 import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
-import { SandboxCard } from './SandboxCard';
+import { SandboxCard, SandboxReplyCard } from './SandboxCard';
 import { cardOf, tracedCards } from './TranscriptCards';
 
 function box(patch: Partial<RowBotSandboxView> = {}): RowBotSandboxView {
@@ -119,4 +119,22 @@ it('makes one card per sandbox from a sandbox step', () => {
     typeof tracedCards
   >[0];
   expect(tracedCards(groups)).toEqual([card]);
+});
+
+it('reads a sandbox reply as Markdown: bold, and a quoted email as a quote, never raw marks', () => {
+  render(
+    <SandboxReplyCard
+      name="Café demo"
+      reply="**Reply to Maya** - subject: Re: Where is my order? / > Hi Maya, / > It ships on Friday."
+    />,
+  );
+  const reply = screen.getByRole('figure', {
+    name: 'Café demo sandbox replied',
+  });
+  expect(within(reply).getByText('Reply to Maya').tagName).toBe('STRONG');
+  expect(reply.querySelector('blockquote blockquote')).toHaveTextContent(
+    'Hi Maya,It ships on Friday.',
+  );
+  expect(reply).not.toHaveTextContent('**');
+  expect(reply).not.toHaveTextContent('>');
 });
