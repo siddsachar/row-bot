@@ -11167,8 +11167,10 @@ class XPostMedia(WireModel):
     kind: Literal["image", "gif", "video"]
     thumbnail: str = Field(default="", max_length=32768, pattern=r"^(data:image/jpeg;base64,[A-Za-z0-9+/=]+)?$")
     silent: bool = False  # A video with nothing to hear.
-    # Its Library › Media reference, to open it before it goes; "" for a file on this computer.
+    # What opens it to check before it goes, by its post and its place in it (never its path), while the post
+    # waits; "" when it can't be opened.
     ref: str = Field(default="", max_length=256, pattern=r"^([A-Za-z0-9_-]+:[0-9a-f-]{36})?$")
+    missing: bool = False  # A scheduled post's file that is no longer on this computer.
     mime: str = Field(default="", max_length=100, pattern=r"^([a-z]+/[a-z0-9.+-]+)?$")
 
 

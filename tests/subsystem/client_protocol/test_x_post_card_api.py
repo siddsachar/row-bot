@@ -379,8 +379,7 @@ def test_a_video_with_nothing_to_hear_says_no_sound_on_its_card_and_in_review(se
     plain = x_posting.approval_payload(account, "post", "Watch the demo", "", narrated)
     assert not plain["x_post"]["media"][0]["silent"] and "no sound" not in plain["description"]
 
-    assert payload["x_post"]["media"][0]["ref"] == "", "a file on this computer: its path never reaches the card"
-    # A file from Library › Media carries its reference and type, so the card and Review open it to check.
+    # A file from Library › Media keeps its type and its silence, on the card and in Review.
     from row_bot import threads
     from row_bot.application.attachments import register_attachment
 
@@ -388,7 +387,7 @@ def test_a_video_with_nothing_to_hear_says_no_sound_on_its_card_and_in_review(se
     saved = register_attachment(chat, "demo.mp4", (tmp_path / "demo.mp4").read_bytes())
     library = x_posting.media_facts([saved["attachment_ref"]])
     shown = x_posting.approval_payload(account, "post", "Watch the demo", "", library)["x_post"]["media"][0]
-    assert (shown["ref"], shown["mime"], shown["silent"]) == (saved["attachment_ref"], "video/mp4", True)
+    assert (shown["mime"], shown["silent"]) == ("video/mp4", True)
 
     when = (datetime.now() + timedelta(hours=2)).replace(second=0, microsecond=0)
     x_posting.schedule(account, "post", "Watch the demo", "", library, when)
@@ -398,5 +397,137 @@ def test_a_video_with_nothing_to_hear_says_no_sound_on_its_card_and_in_review(se
         _, headers = bootstrap(client)
         listed = client.get("/api/v1/monitor/scheduled-posts", headers=headers).json()
     [post] = listed["items"]
-    assert [(item["name"], item["silent"], item["ref"], item["mime"]) for item in post["media"]] == [
-        ("demo.mp4", True, saved["attachment_ref"], "video/mp4")]
+    assert [(item["name"], item["silent"], item["mime"]) for item in post["media"]] == [
+        ("demo.mp4", True, "video/mp4")]
+
+
+def test_every_file_of_a_waiting_post_opens_by_its_post_and_place_and_nothing_else_does(service, tmp_path,  # noqa: F811
+                                                                                         monkeypatch):
+    """The owner's scheduled posts (4 Dec): their files opened nothing in Review and showed no picture. Every file
+    of a post opens in the viewer through the attachment route, whatever its source (a picture the chat made, named
+    by where it was saved; a file on this computer), by its post and its place in it: the server reads the file it
+    keeps for that post, only while the card waits for an answer or the post for its time. The client never sends
+    or sees a path; a file gone says so; an answered, sent or cancelled post, or one or a place that doesn't
+    exist, opens nothing, so a reference can't read any other file."""
+    from datetime import datetime, timedelta
+
+    from PIL import Image
+
+    from row_bot import tool_outputs, x_accounts
+    from row_bot.api.v1.routes import create_client_platform_app
+    from row_bot.application.attachments import register_attachment
+    from row_bot.tools import approval_gate, x_posting
+    from row_bot.tools.x_tool import XTool
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "profile"))
+    fake = FakeXApi()
+    install(monkeypatch, fake, ROWBOT)
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "ask")
+    tool = XTool()
+    monkeypatch.setattr(tool, "get_config", lambda key, default=None: default)
+    account = x_accounts.resolve("@rowbot_ai", required=True)
+    made, computer = tmp_path / "gen_0001.png", tmp_path / "card.png"
+    Image.new("RGB", (800, 450), "teal").save(made)
+    Image.new("RGB", (800, 450), "navy").save(computer)
+    chat: list[str] = []
+
+    class Paused(Exception):
+        pass
+
+    def stream(_text, _enabled, _config, *, stop_event):
+        card: dict = {}
+
+        def pause(payload):
+            card.update(payload)
+            raise Paused
+        with monkeypatch.context() as patch:
+            patch.setattr(x_posting, "_ask", pause)
+            patch.setattr(tool_outputs, "current_thread_id", lambda: chat[0])
+            with pytest.raises(Paused):
+                tool._x_post("post", text="Launch day", account="@rowbot_ai", media_paths=[str(made), str(computer)])
+        yield "interrupt", [{"__interrupt_id": "x-card", **card}]
+
+    def resume(_enabled, _config, approved, *, interrupt_ids=None, stop_event=None):
+        yield "done", "Not posted."
+
+    service.stream_factory, service.resume_factory = stream, resume
+    app = create_client_platform_app(service, choices=lambda: {"models": [], "capabilities": []},
+                                     session_authenticator=person_window)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 12345)) as client:
+        _, headers = bootstrap(client)
+
+        def opened(reference: str) -> tuple[int, bytes, str]:
+            response = client.get(f"/api/v1/attachments/{reference}", headers=headers)
+            return response.status_code, response.content, response.headers.get("content-type", "")
+
+        created = client.post("/api/v1/conversations/commands", headers={**headers, "Idempotency-Key": str(uuid4())},
+                              json={"command_id": str(uuid4()), "client_session_id": headers["X-Client-Session"],
+                                    "type": "conversation.create", "expected_revision": "0",
+                                    "payload": {"title": "Launch post"}})
+        chat.append(created.json()["conversation_id"])
+        register_attachment(chat[0], "Launch picture.png", made.read_bytes())
+        submitted = _post(client, headers, chat[0], "conversation.submit", {
+            "submission_id": str(uuid4()), "text": "Post the launch",
+            "model_selection": {"provider_id": "fixture", "model_ref": "fixture::model"}})
+        handle = service.registry.get(submitted.json()["execution_id"])
+        assert handle.producer_done.wait(5)
+
+        # The card, while it waits: a picture the chat made, by its chat name, and a file on this computer.
+        view = client.get(f"/api/v1/approvals/{handle.approval_id}", headers=headers).json()
+        assert str(tmp_path) not in json.dumps(view), "never a path"
+        on_card = view["x_post"]["media"]
+        assert [(item["name"], item["mime"]) for item in on_card] == [("Launch picture.png", "image/png"),
+                                                                      ("card.png", "image/png")]
+        for item, source in zip(on_card, (made, computer)):
+            assert opened(item["ref"]) == (200, source.read_bytes(), "image/png")
+        # Answered (not approved here), the card's files open no more.
+        resolved = client.post(f"/api/v1/approvals/{handle.approval_id}/commands",
+                               headers={**headers, "Idempotency-Key": str(uuid4())}, json={
+                                   "command_id": str(uuid4()), "client_session_id": headers["X-Client-Session"],
+                                   "type": "approval.resolve", "expected_revision": view["revision"],
+                                   "payload": {"decision": "reject", "nonce": view["nonce"]}})
+        assert resolved.status_code == 202, resolved.text
+        assert service.registry.get(resolved.json()["execution_id"]).producer_done.wait(5)
+        assert [opened(item["ref"])[0] for item in on_card] == [404, 404]
+
+        # Scheduled, each opens from Review by its post and its place in it.
+        media = x_posting.media_facts([str(made), str(computer)], chat[0])
+        later = (datetime.now() + timedelta(hours=2)).replace(second=0, microsecond=0)
+        kept = x_posting.schedule(account, "post", "Launch day", "", media, later)
+        cancelled = x_posting.schedule(account, "post", "Launch day, again", "", media, later)
+        sent = x_posting.schedule(account, "post", "Launch day, now", "", media[1:],
+                                  (datetime.now() - timedelta(minutes=1)).replace(second=0, microsecond=0))
+
+        def review() -> dict[str, list[dict]]:
+            listed = client.get("/api/v1/monitor/scheduled-posts", headers=headers).json()["items"]
+            assert str(tmp_path) not in json.dumps(listed), "never a path"
+            return {post["id"]: post["media"] for post in listed}
+
+        waiting = review()
+        files = waiting[kept["id"]]
+        assert [(item["name"], item["missing"]) for item in files] == [("Launch picture.png", False),
+                                                                      ("card.png", False)]
+        assert all(item["thumbnail"].startswith("data:image/jpeg;base64,") for item in files), "each shows small"
+        for item, source in zip(files, (made, computer)):
+            assert opened(item["ref"]) == (200, source.read_bytes(), "image/png")
+        assert files[0]["ref"] != waiting[cancelled["id"]][0]["ref"], "each post's own"
+
+        # A post cancelled or sent opens nothing; nor does a post or a place in one that doesn't exist.
+        assert client.delete(f"/api/v1/monitor/scheduled-posts/{cancelled['id']}", headers=headers).status_code == 200
+        x_posting.send_due()
+        [went] = fake.posted_by("111")
+        assert went["text"].startswith("Launch day, now")
+        assert opened(waiting[cancelled["id"]][0]["ref"])[0] == 404
+        assert opened(waiting[sent["id"]][0]["ref"])[0] == 404
+        assert opened(x_posting._file_ref(f"post:{kept['id']}", 2))[0] == 404
+        assert opened(x_posting._file_ref("post:xs-000000000000", 0))[0] == 404
+        assert opened("xpost:00000000-0000-4000-8000-000000000000")[0] == 404
+
+        # Changed since it was approved, it isn't the file the post sends; gone, Review says so.
+        Image.new("RGB", (800, 450), "maroon").save(computer)
+        assert opened(files[1]["ref"])[0] == 404
+        computer.unlink()
+        gone = review()[kept["id"]][1]
+        assert (gone["name"], gone["ref"], gone["missing"], gone["thumbnail"]) == ("card.png", "", True, "")
+        assert opened(files[1]["ref"])[0] == 404
+        assert opened(files[0]["ref"]) == (200, made.read_bytes(), "image/png"), "the other still opens"

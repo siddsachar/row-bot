@@ -1514,6 +1514,33 @@ it('Review shows each post or email waiting to go out in full, sets one aside, a
             },
           ],
         },
+        {
+          id: 'xs-0123456789ac',
+          account_id: '111',
+          username: 'rowbot_ai',
+          action: 'post',
+          text: 'Evening post with a card.',
+          post_at: '2026-09-26T19:00',
+          media: [
+            {
+              name: 'launch-card.png',
+              size: 4096,
+              sha256: '0123456789ac',
+              kind: 'image' as const,
+              thumbnail: 'data:image/jpeg;base64,AAAA',
+              ref: 'xpost:00000000-0000-4000-8000-000000000002',
+              mime: 'image/png',
+            },
+            {
+              name: 'old-card.png',
+              size: 0,
+              sha256: '0123456789ad',
+              kind: 'image' as const,
+              missing: true,
+              mime: 'image/png',
+            },
+          ],
+        },
       ],
     }),
     onCancelScheduledPost: cancel,
@@ -1545,20 +1572,38 @@ it('Review shows each post or email waiting to go out in full, sets one aside, a
   ).toBeVisible();
 
   const scheduled = list('Scheduled posts');
-  expect(within(scheduled).getByText(/^Today, .* · @rowbot_ai$/)).toBeVisible();
+  expect(
+    within(scheduled).getAllByText(/^Today, .* · @rowbot_ai$/),
+  ).toHaveLength(2);
   // Its video plays silent on X too: said before it goes (3 Nov).
   expect(within(scheduled).getByText('Its video has no sound')).toBeVisible();
   // Its video opens full size from here, to check before it goes.
   expect(
     within(scheduled).getByRole('button', { name: 'Open demo.mp4' }),
   ).toBeVisible();
+  // A picture from this computer opens too, shown small; one gone from the
+  // computer says so, and is no button that does nothing.
+  expect(
+    within(scheduled).getByRole('button', { name: 'Open launch-card.png' }),
+  ).toBeVisible();
+  expect(
+    within(scheduled).getByRole('img', {
+      name: 'old-card.png: file no longer on this computer',
+    }),
+  ).toBeVisible();
+  expect(
+    within(scheduled).getByText('File no longer on this computer'),
+  ).toBeVisible();
+  expect(
+    within(scheduled).queryByRole('button', { name: 'Open old-card.png' }),
+  ).toBeNull();
   await act(async () => {
     fireEvent.click(
-      within(scheduled).getByRole('button', { name: 'Cancel this post' }),
+      within(scheduled).getAllByRole('button', { name: 'Cancel this post' })[0],
     );
   });
   expect(cancel).toHaveBeenCalledWith('xs-0123456789ab');
-  expect(screen.queryByRole('list', { name: 'Scheduled posts' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Open demo.mp4' })).toBeNull();
 });
 
 it('edits a scheduled post in place: its text and which pictures go, at the same time', async () => {

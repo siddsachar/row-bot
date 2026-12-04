@@ -145,6 +145,8 @@ _HANDLE = re.compile(r"^[A-Za-z0-9_]{1,50}$")
 _TARGET_URL = re.compile(r"^https://x\.com/[A-Za-z0-9_]+/status/[0-9]+$")
 _THUMBNAIL = re.compile(r"^data:image/jpeg;base64,[A-Za-z0-9+/=]+$")
 _SLOT = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d)?$")
+_POST_FILE = re.compile(r"^(xpost:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$")
+_MIME = re.compile(r"^([a-z]+/[A-Za-z0-9.+-]{1,100})?$")
 
 
 def _x_post_card(post: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -168,9 +170,13 @@ def _x_post_card(post: Mapping[str, Any]) -> dict[str, Any] | None:
                 or not re.fullmatch(r"[0-9a-f]{12}", str(entry.get("sha256") or ""))
                 or entry.get("kind") not in {"image", "gif", "video"}):
             return None
+        ref, mime = str(entry.get("ref") or ""), str(entry.get("mime") or "")
         media.append({"name": _text(entry.get("name"), 256), "size": size, "sha256": entry["sha256"],
                       "kind": entry["kind"],
-                      "thumbnail": thumbnail if len(thumbnail) <= 32768 and _THUMBNAIL.fullmatch(thumbnail) else ""})
+                      "thumbnail": thumbnail if len(thumbnail) <= 32768 and _THUMBNAIL.fullmatch(thumbnail) else "",
+                      # What opens it full size while the card waits, and a video with nothing to hear.
+                      "ref": ref if _POST_FILE.fullmatch(ref) else "", "mime": mime if _MIME.fullmatch(mime) else "",
+                      "silent": entry.get("silent") is True})
     limit = post.get("limit")
     return {"account_id": account_id, "username": username, "name": _text(post.get("name"), 80), "action": action,
             "text": post["text"], "target_id": target_id, "target_url": target_url,
