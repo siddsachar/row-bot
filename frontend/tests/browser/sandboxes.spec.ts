@@ -71,6 +71,31 @@ test('Settings › Data makes a sandbox from a made-up pack, and deletes it afte
   await views(page, info, 'sandboxes-phone', section);
   await page.setViewportSize(DESKTOP);
 
+  // X3: saved as its starting point, Reset goes back there, or to the pack when picked.
+  await row
+    .getByRole('button', { name: 'Save Demo shop as its starting point' })
+    .click();
+  await expect(row).toContainText('Starting point saved');
+  await row
+    .getByRole('button', { name: 'Reset Demo shop to its starting point' })
+    .click();
+  const confirm = row.getByRole('group', { name: 'Confirm' });
+  await expect(confirm).toContainText(
+    'Reset Demo shop? Chats and changes since the starting point go.',
+  );
+  await expect(
+    confirm.getByRole('button', { name: 'Start from the pack' }),
+  ).toBeVisible();
+  await expect(
+    confirm.getByRole('button', { name: 'Reset to starting point' }),
+  ).toBeVisible();
+  await views(page, info, 'sandboxes-saved-reset', section);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'sandboxes-saved-reset-phone', section);
+  await page.setViewportSize(DESKTOP);
+  await confirm.getByRole('button', { name: 'Start from the pack' }).click();
+  await expect(row).not.toContainText('Starting point saved');
+
   await row.getByRole('button', { name: 'Delete Demo shop' }).click();
   await expect(row.getByRole('group', { name: 'Confirm' })).toContainText(
     'Delete this sandbox and everything in it?',
@@ -138,14 +163,49 @@ test('a sandbox Row-Bot makes in a chat shows as its Settings row, with icon act
   await expect(card).toContainText('Uses your sign-in: OpenAI API');
   await expect(card).toContainText('Running');
   await expect(card).not.toContainText('No model yet');
-  for (const action of ['Open', 'Stop', 'Reset', 'Delete'])
+  for (const action of ['Open', 'Stop', 'Save', 'Reset', 'Delete'])
     await expect(
       card.getByRole('button', { name: `${action} Café demo` }),
     ).toBeVisible();
   await views(page, info, 'sandbox-card', card);
   await page.setViewportSize(PHONE);
   await views(page, info, 'sandbox-card-phone', card);
+  // A finger's size for each action on a phone.
+  for (const button of await card.getByRole('button').all()) {
+    const box = await button.boundingBox();
+    expect(box?.width ?? 0).toBeGreaterThanOrEqual(40);
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(40);
+  }
   await page.setViewportSize(DESKTOP);
+
+  // X3: saving a running one restarts it, and its tooltip says so.
+  await card
+    .getByRole('button', { name: /^Save Café demo as its starting point/ })
+    .hover();
+  await expect(page.getByRole('tooltip')).toContainText(
+    'Save Café demo as its starting point. Restarts the sandbox.',
+  );
+  await screenshot(page, info, 'sandbox-card-save-tooltip-light');
+  await page.mouse.move(0, 0);
+  // Stopped first, so the copy starts no second app here.
+  await card.getByRole('button', { name: 'Stop Café demo' }).click();
+  await expect(card).toContainText('Stopped');
+  await card
+    .getByRole('button', { name: 'Save Café demo as its starting point' })
+    .click();
+  await expect(card).toContainText('Starting point saved');
+  await card
+    .getByRole('button', { name: 'Reset Café demo to its starting point' })
+    .click();
+  const choices = card.getByRole('group', { name: 'Confirm' });
+  await expect(choices).toContainText(
+    'Reset Café demo? Chats and changes since the starting point go.',
+  );
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'sandbox-card-saved-reset-phone', card);
+  await page.setViewportSize(DESKTOP);
+  await views(page, info, 'sandbox-card-saved-reset', card);
+  await choices.getByRole('button', { name: 'Cancel' }).click();
 
   await card.getByRole('button', { name: 'Delete Café demo' }).click();
   await expect(card.getByRole('group', { name: 'Confirm' })).toContainText(

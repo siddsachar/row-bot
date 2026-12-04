@@ -376,6 +376,120 @@ def test_a_reset_brings_the_pack_back_but_keeps_the_sandboxs_sign_in(fake_proces
     assert (data / "providers.json").is_file() and (data / "secure-secrets" / "codex.bin").read_bytes() == b"sealed"
 
 
+def test_save_keeps_it_as_it_is_so_reset_goes_back_there_with_the_sign_in_it_has_then(fake_process, home,
+                                                                                        monkeypatch):
+    """X3: "Save as starting point" keeps its chats, settings and files as they are (a running one stops for the
+    copy and starts again); Reset goes back there, never to the sign-in it had then; Back to the pack forgets it."""
+    from row_bot import sandbox_chat
+    from row_bot.tools import browser_tool
+
+    idle = _Talk()
+    idle.waits = []  # Nothing it's in the middle of.
+    monkeypatch.setattr(sandbox_chat, "client", lambda _sandbox_id, **_kwargs: idle)
+    sandbox = sandboxes.create("Demo shop", "shop")
+    box = sandbox.sandbox_id
+    data, workspace = _sign_in(home, box), home / "data" / "sandboxes" / box / "workspace"
+    (data / "threads.db").write_bytes(b"the demo's chats")
+    (workspace / "notes.txt").write_text("set up for the demo", encoding="utf-8")
+    sandboxes.start(box)
+    sandboxes.wait_running(box, 10)
+
+    saved = browser_tool.sandbox("save", sandbox=box)
+    assert "running" in saved and "; reset goes back to its saved starting point.\nIts files: " in saved
+    first, again = fake_process
+    assert first.ended and not again.ended, "stopped for the copy, then started again"
+    assert sandboxes.view(sandboxes.get(box))["saved_at"]
+
+    (data / "threads.db").write_bytes(b"a take's chats")
+    (workspace / "notes.txt").unlink()
+    (workspace / "take-1.mp4").write_bytes(b"video")
+    _sign_in(home, box, "model:openai:gpt-5.5")  # Signed in again since: the reset keeps this one.
+    assert sandboxes.reset(box).status == "stopped"
+    assert (data / "threads.db").read_bytes() == b"the demo's chats"
+    assert (workspace / "notes.txt").read_text(encoding="utf-8") == "set up for the demo"
+    assert not (workspace / "take-1.mp4").exists()
+    assert sandboxes.model(box) == "model:openai:gpt-5.5", "a starting point never holds a sign-in"
+
+    # Saving again replaces it; Back to the pack forgets it.
+    (workspace / "notes.txt").write_text("second take's set-up", encoding="utf-8")
+    sandboxes.save_starting_point(box)
+    sandboxes.reset(box)
+    assert (workspace / "notes.txt").read_text(encoding="utf-8") == "second take's set-up"
+    back = sandboxes.reset(box, to_pack=True)
+    assert back.saved_at == 0 and sandboxes.view(back)["saved_at"] is None
+    assert not (workspace / "notes.txt").exists() and not (data / "threads.db").exists()
+    assert (workspace / "app" / "index.html").is_file() and sandboxes.model(box) == "model:openai:gpt-5.5"
+    assert "starting point" not in browser_tool.sandbox("list")
+
+
+def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_process, home, monkeypatch):
+    """What a backup leaves out (keys, channel and app sign-ins, the browser's cookies) is never in it; a drive
+    without room refuses before anything stops."""
+    import shutil
+    from collections import namedtuple
+
+    box = sandboxes.create("Demo", "shop").sandbox_id
+    data = _sign_in(home, box)
+    (data / "plugin_secrets.json").write_text('{"mailer": "made-up"}', encoding="utf-8")
+    (data / "gmail").mkdir()
+    (data / "gmail" / "token.json").write_text("{}", encoding="utf-8")
+    (data / "threads.db").write_bytes(b"chats")
+    sandboxes.save_starting_point(box)
+    point = home / "data" / "sandboxes" / box / "starting-point" / "data"
+    assert sorted(path.name for path in point.iterdir()) == ["threads.db"]
+
+    usage = namedtuple("usage", "total used free")
+    with monkeypatch.context() as full:
+        full.setattr(shutil, "disk_usage", lambda _path: usage(10, 10, 0))
+        with pytest.raises(sandboxes.SandboxError, match="There isn't room to save it: about 0.1 GB is needed."):
+            sandboxes.save_starting_point(box)
+    assert (point / "threads.db").read_bytes() == b"chats", "the saved one stays"
+
+    # A reset keeps the keys and tokens it has then, as it keeps its sign-in: a starting point never takes them.
+    (data / "plugin_secrets.json").write_text('{"mailer": "set since"}', encoding="utf-8")
+    sandboxes.reset(box)
+    assert (data / "plugin_secrets.json").read_text(encoding="utf-8") == '{"mailer": "set since"}'
+    assert (data / "gmail" / "token.json").is_file() and (data / "threads.db").read_bytes() == b"chats"
+    sandboxes.reset(box, to_pack=True)
+    assert (data / "plugin_secrets.json").is_file() and not (data / "threads.db").exists()
+
+
+def test_a_save_waits_out_a_file_held_for_a_moment(fake_process, home, monkeypatch):
+    """On Windows a virus scan can hold a file just copied, so the copy's rename is refused for a moment."""
+    import os
+
+    box = sandboxes.create("Demo", "shop").sandbox_id
+    (_sign_in(home, box) / "threads.db").write_bytes(b"chats")
+    rename, refused, paused = os.replace, [], []
+
+    def held(src, dst):
+        if os.path.basename(dst) == "starting-point" and len(refused) < 2:
+            refused.append(dst)
+            raise PermissionError(13, "Access is denied")
+        rename(src, dst)
+
+    monkeypatch.setattr(os, "replace", held)
+    monkeypatch.setattr(sandboxes, "_pause", paused.append)
+    sandboxes.save_starting_point(box)
+    assert len(refused) == 2 and paused == [0.1, 0.2]
+    point = home / "data" / "sandboxes" / box / "starting-point" / "data" / "threads.db"
+    assert point.read_bytes() == b"chats" and sandboxes.get(box).saved_at
+
+
+def test_settings_saves_a_starting_point_and_goes_back_to_the_pack(service, fake_process,  # noqa: F811
+                                                                    monkeypatch):
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        box = client.post("/api/v1/row-bot-sandboxes", headers=headers,
+                          json={"name": "Demo", "pack": "shop"}).json()["sandbox_id"]
+        assert client.get("/api/v1/row-bot-sandboxes", headers=headers).json()["items"][0]["saved_at"] is None
+        saved = client.post(f"/api/v1/row-bot-sandboxes/{box}/save", headers=headers)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["saved_at"] and saved.json()["status"] == "stopped", "a stopped one stays stopped"
+        back = client.post(f"/api/v1/row-bot-sandboxes/{box}/reset-to-pack", headers=headers)
+        assert back.status_code == 200 and back.json()["saved_at"] is None
+
+
 def test_a_sandboxs_new_chats_start_at_the_level_of_the_chat_that_made_it_never_hands_off(home):
     from row_bot.approval_policy import SANDBOX_LEVEL_ENV, starting_level
 
@@ -732,6 +846,9 @@ class _Talk:
     def waiting(self, chat=""):
         return list(self.waits)
 
+    def busy(self):
+        return bool(self.waits)
+
     def approval(self, approval_id):
         return self.view
 
@@ -750,6 +867,20 @@ def talking(fake_process, monkeypatch):
     sandboxes.start(box.sandbox_id)
     assert sandboxes.wait_running(box.sandbox_id, 5).status == "running"
     return box.sandbox_id, talk
+
+
+def test_save_never_stops_a_sandbox_in_the_middle_of_something(talking):
+    """Stopping it for the copy would end a chat's turn or withdraw the approval it waits on (as send never does)."""
+    from row_bot.tools import browser_tool
+
+    box, talk = talking
+    for action in ("save", "reset"):
+        assert browser_tool.sandbox(action, sandbox=box) == (
+            "The sandbox is busy, so that wasn't done. Tell the person rather than retrying.")
+    assert sandboxes.get(box).status == "running" and not sandboxes.get(box).saved_at
+    talk.waits = []
+    assert "reset goes back to its saved starting point" in browser_tool.sandbox("save", sandbox=box)
+    assert sandboxes.get(box).saved_at
 
 
 def test_send_talks_to_its_row_bot_and_quotes_the_reply_with_its_name(talking):

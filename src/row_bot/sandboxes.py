@@ -94,6 +94,8 @@ class Sandbox:
     approval: str = ""
     # The person's sign-ins it may use (provider ids), copied into its own keychain entry when it was made.
     sign_ins: tuple[str, ...] = ()
+    # When "Save as starting point" last kept it as it was (X3), or 0: Reset goes back there, else to its pack.
+    saved_at: float = 0.0
 
     @property
     def url(self) -> str:
@@ -138,7 +140,8 @@ def _load(path: Path) -> Sandbox | None:
                        status=str(data.get("status") or "stopped"), port=int(data.get("port") or 0),
                        problem=str(data.get("problem") or "")[:300], pid=int(data.get("pid") or 0),
                        pid_birth=float(data.get("pid_birth") or 0), approval=_level(data.get("approval")),
-                       sign_ins=tuple(str(item) for item in data.get("sign_ins") or [] if isinstance(item, str)))
+                       sign_ins=tuple(str(item) for item in data.get("sign_ins") or [] if isinstance(item, str)),
+                       saved_at=float(data.get("saved_at") or 0))
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
@@ -185,25 +188,61 @@ def _level(value: Any) -> str:
 _SIGN_IN = ("model_settings.json", "providers.json", "api_keys.json", "secure-secrets")
 
 
+def _sign_ins() -> set[str]:
+    """Its data folder's sign-ins, keys and tokens: what a backup leaves out, and its model sign-in. Both a reset
+    and a starting point keep them as they are then (X3), so no starting point holds one."""
+    from row_bot.profile_restore import SECRET_ENTRIES
+
+    return set(_SIGN_IN) | SECRET_ENTRIES
+
+
+# What "Save as starting point" keeps (X3): its data folder and workspace, and what was brought in (X2).
+_STARTING_POINT = "starting-point"
+_BROUGHT = "brought.json"
+_pause = time.sleep  # Replaced in tests.
+
+
+def _move_in(partial: Path, point: Path) -> None:
+    """*partial* renamed to *point*. On Windows a file just copied can be held for a moment (a virus scan, the
+    search indexer), which refuses the rename: tried again a few times before giving up."""
+    for attempt in range(10):
+        try:
+            os.replace(partial, point)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            _pause(0.1 * (attempt + 1))
+
+
 def _seed(sandbox: Sandbox, *, keep_sign_in: bool = False) -> None:
-    """Its workspace with the pack's made-up files, and a fresh data folder (with its sign-in, if kept)."""
+    """Its workspace and data folder from its saved starting point, else the pack's made-up files and a fresh data
+    folder; its sign-in kept, if asked."""
     from row_bot.sandbox_packs import FILES
 
     folder = _folder(sandbox.sandbox_id)
+    point = folder / _STARTING_POINT
     kept = folder / "kept-sign-in"
     shutil.rmtree(kept, ignore_errors=True)
     if keep_sign_in:
-        for name in _SIGN_IN:
+        for name in _sign_ins():
             if (folder / "data" / name).exists():
                 kept.mkdir(exist_ok=True)
                 os.replace(folder / "data" / name, kept / name)
     for name in ("data", "workspace"):
         shutil.rmtree(folder / name, ignore_errors=True)
         (folder / name).mkdir(parents=True, exist_ok=True)
+    (folder / _BROUGHT).unlink(missing_ok=True)
     if kept.is_dir():
         for item in kept.iterdir():
             os.replace(item, folder / "data" / item.name)
         kept.rmdir()
+    if sandbox.saved_at and point.is_dir():
+        for name in ("data", "workspace"):
+            shutil.copytree(point / name, folder / name, symlinks=True, dirs_exist_ok=True)
+        if (point / _BROUGHT).is_file():
+            shutil.copy2(point / _BROUGHT, folder / _BROUGHT)
+        return
     for relative, text in FILES.get(sandbox.pack, {}).items():
         target = folder / "workspace" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -505,11 +544,52 @@ def stop(sandbox_id: str) -> Sandbox:
     return get(sandbox_id)  # type: ignore[return-value]
 
 
-def reset(sandbox_id: str) -> Sandbox:
-    """Stopped, and back to its pack: its chats, settings and workspace changes go; its model sign-in stays."""
+def reset(sandbox_id: str, *, to_pack: bool = False) -> Sandbox:
+    """Stopped, and back to its saved starting point, else (or *to_pack*, which forgets that point) to its pack:
+    its chats, settings and workspace changes since go; its sign-ins, keys and tokens stay."""
     sandbox = stop(sandbox_id)
+    if to_pack and sandbox.saved_at:
+        shutil.rmtree(_folder(sandbox_id) / _STARTING_POINT, ignore_errors=True)
+        _set(sandbox_id, saved_at=0.0)
+        sandbox.saved_at = 0.0
     _seed(sandbox, keep_sign_in=True)
     return sandbox
+
+
+def save_starting_point(sandbox_id: str) -> Sandbox:
+    """Kept as it is now (X3): its data folder and workspace, where Reset goes back to; one per sandbox, so saving
+    again replaces it. Never its sign-in or any other secret (what a backup leaves out): a reset keeps the sign-in
+    it has then. A running sandbox stops for the copy (its databases closed) and starts again. Refused, before
+    anything stops, when the drive hasn't room for the copy."""
+    sandbox = get(sandbox_id)
+    if sandbox is None:
+        raise SandboxError("That sandbox is no longer here.")
+    folder = _folder(sandbox_id)
+    left_out = _sign_ins()
+
+    def kept(where: str, names: list[str]) -> list[str]:
+        return [name for name in names if Path(where) == folder / "data" and name in left_out]
+
+    needed = sum(path.stat().st_size for name in ("data", "workspace") for path in (folder / name).rglob("*")
+                 if path.is_file() and not path.is_symlink()
+                 and not (name == "data" and path.relative_to(folder / "data").parts[0] in left_out))
+    if needed > shutil.disk_usage(folder).free:
+        raise SandboxError(f"There isn't room to save it: about {max(needed / 1e9, 0.1):.1f} GB is needed.")
+    was_running = sandbox.status in {"running", "starting"}
+    with _LOCK:
+        stop(sandbox_id)
+        point, partial = folder / _STARTING_POINT, folder / f"{_STARTING_POINT}.part"
+        shutil.rmtree(partial, ignore_errors=True)
+        shutil.copytree(folder / "data", partial / "data", symlinks=True, ignore=kept)
+        shutil.copytree(folder / "workspace", partial / "workspace", symlinks=True)
+        if (folder / _BROUGHT).is_file():
+            shutil.copy2(folder / _BROUGHT, partial / _BROUGHT)
+        shutil.rmtree(point, ignore_errors=True)
+        _move_in(partial, point)
+        _set(sandbox_id, saved_at=time.time())
+    if was_running:
+        start(sandbox_id)
+    return get(sandbox_id)  # type: ignore[return-value]
 
 
 def delete(sandbox_id: str) -> None:
@@ -644,6 +724,7 @@ def view(sandbox: Sandbox) -> dict[str, Any]:
             "pack_name": PACKS.get(sandbox.pack, sandbox.pack), "status": sandbox.status,
             "url": sandbox.url if sandbox.status == "running" else "", "problem": sandbox.problem,
             "needs_model": not has_model(sandbox.sandbox_id),
+            "saved_at": sandbox.saved_at or None,
             "sign_ins": ["Claude (your plan)" if item == CLAUDE_PLAN
                          else provider_display_label(item) + (" (lent)" if item in LENT else "")
                          for item in sandbox.sign_ins]}

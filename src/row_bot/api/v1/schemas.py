@@ -6802,6 +6802,8 @@ class RowBotSandboxView(WireModel):
     needs_model: bool = False
     # The person's sign-ins it may use, by name (SB4): copied into its own keychain entry when it was made.
     sign_ins: list[str] = Field(max_length=64)
+    # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to its pack.
+    saved_at: float | None = None
 
 
 class SandboxPackView(WireModel):

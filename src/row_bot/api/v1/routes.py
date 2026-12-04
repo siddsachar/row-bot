@@ -6612,7 +6612,9 @@ def create_router(
         await session(request, lane="mutation")
         from row_bot import sandboxes
 
-        run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset}.get(action)
+        run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset,
+               "reset-to-pack": lambda sandbox_id: sandboxes.reset(sandbox_id, to_pack=True),
+               "save": sandboxes.save_starting_point}.get(action)
         if run is None:
             raise ProtocolError("row_bot_sandbox_unavailable", 404)
         result = await _sandbox_call(run, _row_bot_sandbox_id(sandbox_id))
