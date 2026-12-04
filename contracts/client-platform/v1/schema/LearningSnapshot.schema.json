@@ -342,6 +342,17 @@
           "title": "Setting",
           "type": "string"
         },
+        "skill": {
+          "default": "",
+          "maxLength": 200,
+          "title": "Skill",
+          "type": "string"
+        },
+        "skill_changed": {
+          "default": false,
+          "title": "Skill Changed",
+          "type": "boolean"
+        },
         "snoozed": {
           "default": false,
           "title": "Snoozed",

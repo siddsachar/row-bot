@@ -149,6 +149,102 @@ it('Edit marks a change edited, and its review asks to test again before use', a
   });
 });
 
+const skillEdit = (overrides = {}) =>
+  testedChange({
+    id: 'proposal_skill',
+    change: 'skill',
+    title: 'Read the newest rota',
+    skill: 'Rota lookup',
+    diff: '-1. Open the rota file.\n+1. Open the newest approved rota file.',
+    ...overrides,
+  });
+
+it('Use of a skill edit whose skill changed since its test is refused with why', async () => {
+  const io = fakeIO(on({ changes: [skillEdit()] }));
+  io.run = vi.fn(async () => {
+    throw { code: 'learning_skill_changed' };
+  });
+  show(io, 'changes');
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Review Read the newest rota' }),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Use this change' }));
+  });
+  expect(
+    await screen.findByText(
+      'The skill changed after this was tested. Test again to try the change on what it says now.',
+    ),
+  ).toBeVisible();
+});
+
+it('a skill edit whose skill changed since its test waits to be tested again on what the skill says now', async () => {
+  const io = fakeIO(
+    on({ changes: [skillEdit({ state: 'edited', skill_changed: true })] }),
+  );
+  show(io, 'changes');
+
+  const list = screen.getByRole('list', { name: 'Changes being tested' });
+  expect(within(list).getByText('Skill changed: test again')).toBeVisible();
+  fireEvent.click(
+    within(list).getByRole('button', { name: 'Review Read the newest rota' }),
+  );
+  const sheet = screen.getByRole('dialog', { name: 'Read the newest rota' });
+  expect(
+    within(sheet).getByText(
+      'The skill “Rota lookup” changed after this was tested. Test again to try the change on what it says now.',
+    ),
+  ).toBeVisible();
+  expect(
+    within(sheet).queryByRole('button', { name: 'Use this change' }),
+  ).toBeNull();
+  await act(async () => {
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Test again' }));
+  });
+  expect(io.run).toHaveBeenCalledWith('test_change', {
+    change_id: 'proposal_skill',
+  });
+});
+
+it('a skill edit in use whose skill changed after it went in offers no Undo, and its review says why', () => {
+  const used = skillEdit({
+    state: 'in_use',
+    used_by: 'automatic',
+    used_at: new Date(Date.now() - 3_600_000).toISOString(),
+    skill_changed: true,
+  });
+  const io = fakeIO(
+    on({
+      changes: [used],
+      overnight: overnight({ tested: 1, ready: 1, used: 1 }),
+    }),
+  );
+  const view = show(io);
+  expect(
+    screen.getByText(/^Put “Read the newest rota” into use by itself/),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Undo Read the newest rota' }),
+  ).toBeNull();
+  view.unmount();
+
+  show(io, 'changes');
+  const list = screen.getByRole('list', { name: 'Changes in use' });
+  expect(
+    within(list).queryByRole('button', { name: 'Undo Read the newest rota' }),
+  ).toBeNull();
+  fireEvent.click(
+    within(list).getByRole('button', { name: 'Review Read the newest rota' }),
+  );
+  const sheet = screen.getByRole('dialog', { name: 'Read the newest rota' });
+  expect(
+    within(sheet).getByText(
+      'The skill “Rota lookup” changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.',
+    ),
+  ).toBeVisible();
+  expect(within(sheet).queryByRole('button', { name: 'Undo' })).toBeNull();
+});
+
 it('Edit opens the words to change and saves them as an edit', async () => {
   const io = fakeIO(on({ changes: [testedChange()] }));
   show(io, 'changes');

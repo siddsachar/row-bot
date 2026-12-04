@@ -647,6 +647,18 @@ export const CHANGE_STATE_WORDS: Record<
   not_used: 'Not used',
 };
 
+/**
+ * A skill edit whose skill changed since (L-c): after its test, it waits to be tested again on what the
+ * skill says now; once in use, Undo would remove the later changes too. Null for any other change.
+ */
+export function skillChangedWords(change: LearningChangeView): string | null {
+  if (!change.skill_changed) return null;
+  const skill = change.skill ? `The skill “${change.skill}”` : 'The skill';
+  return change.state === 'in_use'
+    ? `${skill} changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.`
+    : `${skill} changed after this was tested. Test again to try the change on what it says now.`;
+}
+
 /** A lesson's state on its row (designs §7). */
 export const LESSON_STATUS: Record<
   | 'not_tested'

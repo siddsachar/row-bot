@@ -5778,6 +5778,11 @@ class LearningChangeView(WireModel):
     snoozed: bool = False
     # A lesson Row-Bot saved for itself during a chat, being tested.
     agent_saved: bool = False
+    # A skill edit: the skill it changes, by the name Skills shows.
+    skill: str = Field(default="", max_length=200)
+    # A skill edit whose skill changed after it was tested (edited: test it again on what the skill says now), or
+    # after it went in (in use: Undo would remove those changes too, so the skill is changed in Skills instead).
+    skill_changed: bool = False
 
 
 class LearningTestingNow(WireModel):

@@ -289,3 +289,83 @@ test('Lessons: in use with how often it was used, a saved one to test; a reply s
   await expect(page.getByText('Used a lesson')).toBeVisible();
   await shoot(page, info, 'chat-used-a-lesson');
 });
+
+test('a skill edit never writes over later changes to its skill: Use and Undo say why (L-c)', async ({
+  page,
+}, info) => {
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      owner: 'learning-changes',
+      fixture: 'Undo, then Use, each refused because the skill changed',
+      signature:
+        'Failed to load resource: the server responded with a status of 409 (Conflict)',
+      count: 2,
+    }),
+  });
+  await turnOn(page);
+  await l3b(page, 'skill_edits');
+  await open(page, 'changes');
+
+  // In use by itself: its review offers Undo while the skill says what Learning wrote.
+  await page.getByRole('radio', { name: 'In use' }).click();
+  await page
+    .getByRole('list', { name: 'Changes in use' })
+    .getByRole('button', { name: 'More for Name who can unblock' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Review' }).click();
+  const used = page.getByRole('dialog', { name: 'Name who can unblock' });
+  await expect(used.getByRole('button', { name: 'Undo' })).toBeVisible();
+
+  // The person adds a step to each skill in Skills; Undo would remove it, so it's refused and says why.
+  await l3b(page, 'skills_edited');
+  await used.getByRole('button', { name: 'Undo' }).click();
+  await expect(
+    notice(
+      page,
+      'The skill changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.',
+    ),
+  ).toBeVisible();
+  await expect(
+    used.getByText(
+      'The skill “Stand-up notes” changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.',
+    ),
+  ).toBeVisible();
+  await expect(used.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+  await shoot(page, info, 'review-skill-changed-in-use');
+  await used.getByRole('button', { name: 'Close review' }).click();
+  await expect(
+    page
+      .getByRole('list', { name: 'Changes in use' })
+      .getByRole('button', { name: 'Undo Name who can unblock' }),
+  ).toHaveCount(0);
+
+  // Ready, tested on the skill as it was: Use is refused and it waits to be tested on what the skill says now.
+  await page.getByRole('radio', { name: 'Ready' }).click();
+  await page
+    .getByRole('list', { name: 'Changes ready to review' })
+    .getByRole('button', { name: 'Review Read the newest rota' })
+    .click();
+  const ready = page.getByRole('dialog', { name: 'Read the newest rota' });
+  await ready.getByRole('button', { name: 'Use this change' }).click();
+  await expect(
+    notice(
+      page,
+      'The skill changed after this was tested. Test again to try the change on what it says now.',
+    ),
+  ).toBeVisible();
+  await expect(
+    ready.getByText(
+      'The skill “Rota lookup” changed after this was tested. Test again to try the change on what it says now.',
+    ),
+  ).toBeVisible();
+  await expect(ready.getByRole('button', { name: 'Test again' })).toBeVisible();
+  await shoot(page, info, 'review-skill-changed');
+  await ready.getByRole('button', { name: 'Close review' }).click();
+  await page.getByRole('radio', { name: 'Testing' }).click();
+  await expect(
+    page
+      .getByRole('list', { name: 'Changes being tested' })
+      .getByText('Skill changed: test again'),
+  ).toBeVisible();
+});

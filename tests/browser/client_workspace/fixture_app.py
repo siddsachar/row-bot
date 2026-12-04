@@ -8003,6 +8003,65 @@ def _l3b_too_small() -> None:
                      "failures": 0, "imported": 0})
 
 
+# L-c: two of the person's skills, each with a skill edit Learning drafted against what it says.
+_LC_SKILLS = {
+    "rota_lookup": ("Rota lookup", "Find who is on shift.", "1. Open the rota file.\n2. Say who is on shift."),
+    "standup_notes": ("Stand-up notes", "Write the day's stand-up notes.",
+                      "1. List what was finished.\n2. List what is blocked."),
+}
+
+
+def _lc_forget_skills() -> None:
+    import shutil
+
+    from row_bot import skills
+
+    folders = [skills.USER_SKILLS_DIR / name for name in _LC_SKILLS]
+    if any(folder.exists() for folder in folders):
+        for folder in folders:
+            shutil.rmtree(folder, ignore_errors=True)
+        skills.load_skills()
+
+
+def _lc_skill_edit(name: str, title: str, work: str, updated: str) -> str:
+    from row_bot import evolution
+
+    learning = {"issue": f"{work}:l-c-{name}", "attempt_id": None, "kind_of_work": work, "state": "tested",
+                "never_automatic": False, "skill_base": evolution.skill_instructions_digest(name),
+                "why": {"chats": 3, "corrections": 3, "stops": 0, "retries": 0, "denials": 0, "failures": 0,
+                        "imported": 0},
+                "test": _l3b_test(f"{work.replace('_', ' ').capitalize()} it hadn’t seen", 8, 4, 7)}
+    return str(evolution.create_proposal(
+        insight_ids=[], proposal_type="patch_skill", title=title, rationale="Fixture.", status="ready", dedupe=False,
+        payload={"target_skill": name, "updated_instructions": updated, "learning": learning})["id"])
+
+
+def _lc_skill_edits() -> None:
+    """A Ready edit of "Rota lookup" and one of "Stand-up notes" that automatic mode put into use."""
+
+    from row_bot import skills
+    from row_bot.learning import changes
+
+    _lc_forget_skills()
+    for name, (shown, description, instructions) in _LC_SKILLS.items():
+        skills.create_skill(name=name, display_name=shown, icon="📋", description=description,
+                            instructions=instructions)
+    _lc_skill_edit("rota_lookup", "Read the newest rota", "document_lookups",
+                   "1. Open the newest approved rota file.\n2. Say who is on shift and which file you read.")
+    used = _lc_skill_edit("standup_notes", "Name who can unblock", "tool_workflows",
+                          "1. List what was finished.\n2. List what is blocked and who can unblock it.")
+    changes.use(used, by="automatic")
+
+
+def _lc_skills_edited() -> None:
+    """The person adds a step to each skill in Skills, after Learning's edits were tested and went in."""
+
+    from row_bot import skills
+
+    for name, step in (("rota_lookup", "3. Mention anyone on call."), ("standup_notes", "3. Keep it under ten lines.")):
+        skills.update_skill(name=name, instructions=f"{skills.get_skill(name).instructions}\n{step}")
+
+
 def _l3b_saved_lesson() -> None:
     from row_bot import knowledge_graph
 
@@ -8021,6 +8080,7 @@ def _l3b_restore() -> None:
             except Exception:  # noqa: BLE001
                 pass
     _l3a_forget_drafts()
+    _lc_forget_skills()
     for row in knowledge_graph.list_entity_summaries("self_knowledge", limit=200):
         knowledge_graph.delete_entity(str(row["id"]))
     for name in (learning.WAYS_OF_WORKING_FILE, learning.LESSONS_FILE):
@@ -8037,11 +8097,15 @@ def _l3b_restore() -> None:
 def l3b_learning(action: str, x_fixture_token: str = Header(default="")) -> dict:
     """Learning (preview) for the L3b spec: changes in each state (tested, ready, edited, in use by itself, not
     used, waiting), last night's tests, a test running now, a lesson Row-Bot saved for itself, a chat whose
-    reply used a lesson, and a change whose test was too small to tell (L-a). Nothing reaches a model, a GPU or a
-    download: tests are written as their results."""
+    reply used a lesson, a change whose test was too small to tell (L-a), and skill edits whose skills the person
+    changes afterwards (L-c). Nothing reaches a model, a GPU or a download: tests are written as their results."""
     predecessor._authorize(x_fixture_token)
     if action == "changes":
         _l3b_changes()
+    elif action == "skill_edits":
+        _lc_skill_edits()
+    elif action == "skills_edited":
+        _lc_skills_edited()
     elif action == "testing":
         _l3b_testing()
     elif action == "saved_lesson":

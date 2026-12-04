@@ -386,6 +386,8 @@
     "learning_revision_conflict": 409,
     "learning_save_unconfirmed": 503,
     "learning_settings_unavailable": 409,
+    "learning_skill_changed": 409,
+    "learning_skill_changed_in_use": 409,
     "learning_training_changed": 409,
     "learning_unavailable": 404,
     "learning_version_busy": 409,

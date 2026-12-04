@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import logging
 import platform
@@ -1497,6 +1498,31 @@ def _resolve_skill(name: str):
     except Exception:
         logger.debug("Failed to resolve skill %s", name, exc_info=True)
         return None
+
+
+def instructions_digest(instructions: str) -> str:
+    """A sha256 that stands for a skill's instructions as its SKILL.md reads them (surrounding blank space
+    aside)."""
+
+    return hashlib.sha256(str(instructions or "").strip().encode("utf-8")).hexdigest()
+
+
+def skill_instructions_digest(name: str) -> str | None:
+    """What a skill's instructions say now, as :func:`instructions_digest`, read from its SKILL.md (None: there
+    is no such skill, or its file can't be read). A skill edit replaces the whole text, so Learning compares
+    this with what it was written against before using it, and with what it wrote before undoing it."""
+
+    skill = _resolve_skill(name)
+    if skill is None or not getattr(skill, "path", None):
+        return None
+    from row_bot.skills import _parse_skill_text
+
+    path = Path(skill.path) / "SKILL.md"
+    try:
+        parsed = _parse_skill_text(path.read_text(encoding="utf-8-sig"), path, skill.source)
+    except OSError:
+        return None
+    return instructions_digest(parsed.instructions) if parsed is not None else None
 
 
 def _updated_instructions_for_patch(skill: Any, payload: dict[str, Any]) -> str:

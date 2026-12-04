@@ -50,6 +50,7 @@ _CHANGE_ERRORS = {
     "empty": "invalid_learning_command", "too_long": "invalid_learning_command",
     "unknown_slot": "invalid_learning_command", "slot_full": "learning_change_refused",
     "apply_failed": "learning_change_changed", "running": "learning_change_busy",
+    "skill_changed": "learning_skill_changed", "skill_changed_since_use": "learning_skill_changed_in_use",
 }
 # Using the personal model (L2c2): its comparison, trial, keep and undo, Export…, Delete version,
 # Advanced and Retrain without it. Every one of them is the person's own choice (D24).
@@ -463,6 +464,10 @@ def _changes() -> list[dict[str, Any]]:
         text = payload.get("text") or payload.get("description") or payload.get("updated_instructions") or ""
         kind = str(meta.get("kind_of_work") or "other")
         reason = str(meta.get("state") or "")
+        # A skill edit whose skill changed after it was tested (Use refused it: test again), or after it went in
+        # (Undo would remove those changes too) (L-c).
+        skill_changed = (state == "edited" and bool(meta.get("skill_changed_at"))) or (
+            state == "in_use" and changes.skill_changed_since_use(proposal))
         found.append({
             "id": _text(proposal.get("id"), 128),
             "change": change,
@@ -483,6 +488,8 @@ def _changes() -> list[dict[str, Any]]:
                          if state == "not_used" else None),
             "snoozed": bool(meta.get("snoozed_at")) and state == "ready",
             "agent_saved": meta.get("origin") == "agent_saved",
+            "skill": _text(changes.skill_of(proposal), 200),
+            "skill_changed": skill_changed,
         })
     return found[:50]
 

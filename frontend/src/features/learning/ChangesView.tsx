@@ -21,6 +21,7 @@ import {
   kindLabel,
   NOT_USED_WORDS,
   plural,
+  skillChangedWords,
   testDetailWords,
   testNoteWords,
   verdictWords,
@@ -70,6 +71,8 @@ function statusOf(change: LearningChangeView): {
       label: change.used_by === 'automatic' ? 'In use · by itself' : 'In use',
     };
   if (change.state === 'ready') return { tone: 'info', label: 'Ready' };
+  if (change.state === 'edited' && change.skill_changed)
+    return { tone: 'neutral', label: 'Skill changed: test again' };
   if (change.state === 'not_used')
     return {
       tone: 'neutral',
@@ -229,6 +232,7 @@ export function ChangeReview({
     change:
       change.change === 'skill' && change.diff ? change.diff : change.text,
     edited: change.state === 'edited',
+    note: skillChangedWords(change) ?? undefined,
     results: {
       rows: (test?.rows ?? []).map((row) => ({
         label: row.label,
@@ -262,7 +266,8 @@ export function ChangeReview({
           : 'Not tested yet. Row-Bot tests each change on work it hasn’t seen during quiet hours, before offering it.'}
       </p>
     );
-    if (change.state === 'in_use')
+    // Its skill changed after it went in: Undo would remove those changes too, so the sheet says so instead.
+    if (change.state === 'in_use' && !change.skill_changed)
       primary = { label: 'Undo', onSelect: act('undo_change') };
     else if (change.state === 'waiting_to_test' || change.state === 'edited')
       primary = { label: 'Test now', onSelect: act('test_change') };
@@ -426,7 +431,7 @@ export function ChangesView({
                 change.created_at ? ` · ${relativeTime(change.created_at)}` : ''
               }`}
               action={
-                change.state === 'in_use' ? (
+                change.state === 'in_use' && !change.skill_changed ? (
                   <Button
                     className="small"
                     aria-label={`Undo ${change.title}`}
@@ -446,7 +451,7 @@ export function ChangesView({
                 )
               }
               menu={
-                change.state === 'in_use'
+                change.state === 'in_use' && !change.skill_changed
                   ? [{ label: 'Review', onSelect: () => onOpen(change.id) }]
                   : undefined
               }
@@ -527,14 +532,16 @@ export function UsedByItself({
             Put “{change.title}” into use by itself (
             {CHANGE_NAMES[change.change].toLowerCase()})
           </span>
-          <Button
-            variant="ghost"
-            className="small"
-            aria-label={`Undo ${change.title}`}
-            onClick={() => void run('undo_change', change)}
-          >
-            Undo
-          </Button>
+          {!change.skill_changed && (
+            <Button
+              variant="ghost"
+              className="small"
+              aria-label={`Undo ${change.title}`}
+              onClick={() => void run('undo_change', change)}
+            >
+              Undo
+            </Button>
+          )}
         </li>
       ))}
     </ul>
