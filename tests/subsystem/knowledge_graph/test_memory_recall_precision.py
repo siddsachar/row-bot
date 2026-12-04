@@ -226,11 +226,35 @@ def test_a_short_follow_up_keeps_context_from_a_long_previous_request(tmp_path, 
 
 
 @pytest.mark.parametrize("length", [1_999, 2_000, 2_001, 8_000])
-def test_recall_query_keeps_a_bounded_prefix_at_the_character_limit(
-        tmp_path, monkeypatch, reload_for_data_dir, length):
+def test_recall_query_stays_within_the_character_limit(tmp_path, monkeypatch, reload_for_data_dir, length):
     _kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
-    message = ("Garden paths need gravel. " * 400)[:length]
+    message = ("Garden paths need gravel. " * 400)[:length].strip()
 
     query = _recall(policy, message).query
 
-    assert query == message[:2_000]
+    if length <= policy.AUTO_RECALL_MAX_QUERY_CHARS:
+        assert query == message
+    else:
+        assert len(query) == policy.AUTO_RECALL_MAX_QUERY_CHARS
+        assert query.startswith(message[:900]) and query.endswith(message[-900:])
+
+
+def test_a_question_at_the_end_of_a_long_paste_reaches_the_memory_search(
+        tmp_path, monkeypatch, reload_for_data_dir):
+    kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    manager = kg.save_entity("person", "Dana", "The user's manager; prefers three-line summaries.")
+    seen = []
+    _meaning(kg, monkeypatch, {manager["id"]: 0.9}, mean=0.4)
+    original = kg.retrieve_memory_candidates
+
+    def retrieve(query, **kwargs):
+        seen.append(query)
+        return original(query, **kwargs)
+
+    monkeypatch.setattr(kg, "retrieve_memory_candidates", retrieve)
+    paste = "Quarterly logistics report. " + "Shipment volumes held steady across regions. " * 120
+    decision = _recall(policy, paste + "\n\nSummarise this for Dana, my manager.")
+
+    assert seen and seen[0].startswith("Quarterly logistics report.")
+    assert seen[0].endswith("Summarise this for Dana, my manager.")
+    assert [m["id"] for m in decision.selected] == [manager["id"]]
