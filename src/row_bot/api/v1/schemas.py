@@ -8448,6 +8448,8 @@ class TaskRunAction(WireModel):
     title: str = Field(min_length=1, max_length=256)
     result: str = Field(max_length=512)
     link: str | None = Field(default=None, max_length=2048)
+    # A file of the run's conversation it made (a sandbox's made-up outbox, X5), opened in the app.
+    file: str | None = Field(default=None, max_length=256)
 
 
 class TaskRunSummary(WireModel):
@@ -10068,6 +10070,8 @@ class MediaAvailable(WireModel):
         "audio/flac",
         "audio/aac",
         "application/pdf",
+        "text/markdown",
+        "text/plain",
         "application/octet-stream",
     ]
     # The prompt a media tool made it from, on one line (5.3.3): it names the output in the chat's Outputs.
@@ -10346,6 +10350,8 @@ class AttachmentView(WireModel):
         "audio/flac",
         "audio/aac",
         "application/pdf",
+        "text/markdown",
+        "text/plain",
         "application/octet-stream",
     ]
     size_bytes: int = Field(ge=1, le=MAX_ATTACHMENT_BYTES)

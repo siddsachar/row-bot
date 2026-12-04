@@ -208,9 +208,13 @@ def _bring_workflow(client: SandboxClient, sandbox_id: str, name: str) -> str:
         client.command("/api/v1/tasks/commands", "task.update",
                        {"task_id": there, "task_revision": current["revision"], "fields": fields})
     else:
-        # Paused, so its schedule never runs there by itself; no delivery targets of this Row-Bot's.
-        client.command("/api/v1/tasks/commands", "task.create", {"fields": {**fields, "enabled": False,
-                                                                             "channels": None}})
+        # Paused, so its schedule never runs there by itself. Where it delivers here becomes the sandbox's
+        # matching made-up target (its outbox, X5), never one of this Row-Bot's.
+        from row_bot import sandbox_outbox, tasks
+
+        delivers = tasks.get_effective_task_channel_names({"channels": fields["channels"]})
+        client.command("/api/v1/tasks/commands", "task.create", {"fields": {
+            **fields, "enabled": False, "channels": sandbox_outbox.made_up_channels(delivers)}})
         said = f'Brought workflow "{title}" (paused there: send "run the {title} workflow now" to try it).'
     _remember(sandbox_id, "workflow", title, _compared(_workflow_fields(snapshot.fields), _WORKFLOW_FIELDS),
               _there_workflow(client, title))

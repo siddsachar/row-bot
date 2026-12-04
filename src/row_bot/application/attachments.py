@@ -38,6 +38,9 @@ PUBLIC_MIME_TYPES = frozenset(
         "audio/flac",
         "audio/aac",
         "application/pdf",
+        # Only a file Row-Bot wrote itself is text (``text_type``): a sandbox's outbox file (X5).
+        "text/markdown",
+        "text/plain",
         "application/octet-stream",
     }
 )
@@ -176,10 +179,24 @@ def _numbered(name: str, taken: set[str]) -> str:
         number += 1
 
 
+_TEXT_TYPES = frozenset({"text/markdown", "text/plain"})
+
+
+def _is_text(data: bytes) -> bool:
+    try:
+        decoded = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return "\x00" not in decoded
+
+
 def register_attachment(conversation_id: str, name: str, data: bytes,
                         mime_type: str = "application/octet-stream", *, role: str = "", output_id: str = "",
-                        version: int = 1, made_from: tuple[str, ...] | list[str] = ()) -> dict:
+                        version: int = 1, made_from: tuple[str, ...] | list[str] = (), text_type: str = "") -> dict:
     """Persist one bounded immutable file and its reference in thread media.
+
+    *text_type* is Row-Bot's own word that a file it wrote is text ("text/markdown" or "text/plain"), so the
+    app shows it as text; it holds only for bytes that are UTF-8 text, and never comes from a client.
 
     Each output in a chat has its own name: a file whose name another output holds is kept as name-2,
     name-3, … (the returned ``name`` says which), so five generated videos are five files a tool can name.
@@ -232,6 +249,8 @@ def register_attachment(conversation_id: str, name: str, data: bytes,
             if data.startswith(b"ID3") or (len(data) >= 2 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0)
             else "application/pdf"
             if data.startswith(b"%PDF-")
+            else text_type
+            if text_type in _TEXT_TYPES and _is_text(data)
             else "application/octet-stream"
         )
         metadata = {"attachment_ref": ref, "name": name, "mime_type": detected,

@@ -95,7 +95,7 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
         fields = get_task_editor(made["id"]).fields
         assert fields.prompts == ("Read the new orders.", "Draft a reply to each.")
         assert fields.schedule == "daily:09:00" and fields.enabled is False, "paused: it never runs there by itself"
-        assert fields.channels is None, "none of this Row-Bot's delivery targets"
+        assert fields.channels == ("made-up-telegram-owner",), "a made-up target, none of this Row-Bot's"
         skills.load_skills()
         assert skills.get_skill("order_notes").instructions.strip() == "Write one line per new order: who, what, when."
         agent = agent_profiles.get_agent_profile("shop_helper", enabled_only=False)
@@ -335,3 +335,35 @@ def test_an_item_the_sandbox_is_still_too_busy_for_says_to_tell_the_person_not_t
         "workflow:Email replies: it couldn't be brought. Tell the person rather than retrying.",
         "skill:order_notes: it couldn't be brought. Tell the person rather than retrying.",
     ]
+
+
+def test_a_brought_workflow_delivers_to_a_made_up_target_for_each_of_its_channels_and_never_back(
+        service, library, monkeypatch):  # noqa: F811
+    """X5: a brought workflow keeps delivering with no setup, each channel to its own made-up target in the
+    sandbox's outbox; keep never copies one back."""
+    from row_bot import tasks
+    from row_bot.application.task_controls import create_saved_task, get_task_editor
+
+    host = replace(_host_workflow(), fields=replace(_host_workflow().fields, channels=("telegram", "slack")))
+    own = sandbox_items._host_workflow
+    monkeypatch.setattr(sandbox_items, "_host_workflow", lambda name: host)
+    with _client(service) as client:
+        box = _sandbox(client)
+        sandbox_items.bring(BOX, ["workflow:Email replies"], lambda _id, act: act(box))
+    [made] = tasks.list_tasks()
+    assert get_task_editor(made["id"]).fields.channels == ("made-up-telegram", "made-up-slack")
+    tasks.delete_task(made["id"])
+    monkeypatch.setattr(sandbox_items, "_host_workflow", own)  # Keep reads this Row-Bot's own workflow.
+
+    create_saved_task(host.fields, stable_task_id="host-email", validate=lambda: None)
+    there = {**vars(host.fields), "prompts": ["Read the new orders."], "channels": ["made-up-telegram"]}
+    keep = _keep(_workflow_box(there), "workflow:Email replies")
+    assert keep.fields["channels"] == ["telegram", "slack"], "where it delivers stays this Row-Bot's"
+    sandbox_items.write(keep)
+    assert get_task_editor("host-email").fields.channels == ("telegram", "slack")
+
+    fresh = {**there, "name": "Stock check"}
+    box = _Box({"/api/v1/tasks?": {"items": [{"id": "box-stock", "name": "Stock check"}]},
+                "/api/v1/tasks/box-stock/editing": {"fields": fresh},
+                "/api/v1/tasks/box-stock/settings": {"fields": {"approval_mode": "", "model_override": None}}})
+    assert _keep(box, "workflow:Stock check").fields["channels"] is None, "a new one arrives with no made-up target"

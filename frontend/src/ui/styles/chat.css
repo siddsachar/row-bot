@@ -2989,7 +2989,12 @@ button.conversation-waiting-chip:hover {
 }
 /* The media viewer: the picture or video as large as the window allows, its
    name in a slim header and its download below it. */
+/* Opened from a drawer too (a run's outbox file), the viewer sits above it. */
+.overlay-backdrop:has(+ .dialog.media-lightbox) {
+  z-index: 73;
+}
 .dialog.media-lightbox {
+  z-index: 74;
   width: min(calc(100vw - 32px), 1600px);
   height: min(calc(100dvh - 32px), 1200px);
   max-height: none;
@@ -3050,6 +3055,25 @@ button.conversation-waiting-chip:hover {
 .media-lightbox .media-preview[data-fill] > video {
   width: 100%;
   background: #000;
+}
+/* A text file reads like a page: the full width, from the top, scrolling inside. */
+.media-lightbox .media-preview[data-fill][data-kind='text'] {
+  align-items: stretch;
+  justify-content: flex-start;
+}
+.media-lightbox .media-preview[data-fill][data-kind='text'] > .code-block {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+}
+.media-lightbox
+  .media-preview[data-fill][data-kind='text']
+  > .code-block
+  .code-sample {
+  flex: 1;
+  max-height: none;
 }
 /* The header's close is the only one: no second Close in a footer. */
 .media-lightbox > .dialog-footer {

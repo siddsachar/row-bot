@@ -1,6 +1,19 @@
 {
   "additionalProperties": false,
   "properties": {
+    "file": {
+      "anyOf": [
+        {
+          "maxLength": 256,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "File"
+    },
     "link": {
       "anyOf": [
         {
