@@ -205,3 +205,38 @@ test('what a sandbox waits on is asked here in its name, and the answer goes bac
   await page.setViewportSize(PHONE);
   await views(page, info, 'sandbox-answered-phone', transcript);
 });
+
+test('a workflow changed in a sandbox comes back only on the person’s card, showing each change', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  await newConversation(page);
+  await composer(page).fill(
+    'Use the café sandbox’s Email replies in my Row-Bot. sandbox keep fixture',
+  );
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const card = page.getByRole('complementary', {
+    name: 'Use workflow “Email replies” in your Row-Bot',
+  });
+  await expect(card.getByText('Sandbox', { exact: true })).toBeVisible();
+  await expect(card).toContainText('Changes here, from the Café demo sandbox.');
+  await expect(card.locator('dt')).toHaveText(['Steps', 'Schedule']);
+  // The schedule in words, as Workflows says it.
+  await expect(card.locator('dd').nth(1)).toHaveText(
+    /^Every day at 9:00.* → Every day at 8:30/,
+  );
+  await expect(card.getByRole('button', { name: 'Not now' })).toBeEnabled();
+  await views(page, info, 'sandbox-keep', card);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'sandbox-keep-phone', card);
+  await page.setViewportSize(DESKTOP);
+
+  await card.getByRole('button', { name: /Use it/ }).click();
+  const transcript = page.getByRole('log', { name: 'Conversation' });
+  await expect(
+    transcript.getByText(
+      'Your Email replies workflow now signs each reply and flags refund requests; it runs at 8:30.',
+    ),
+  ).toBeVisible();
+  await expect(card).toHaveCount(0);
+});

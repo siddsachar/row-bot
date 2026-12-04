@@ -38,6 +38,7 @@ import {
 } from '../../ui/primitives';
 import { absoluteTime, humanizeToken, relativeTime } from '../../ui/format';
 import { PHONE_LAYOUT, useMedia } from '../../ui/use-media';
+import { scheduleWords } from '../home/home-format';
 import FolderSetupCard from './FolderSetupCard';
 import { BrowserThumbnail } from '../browser/BrowserThumbnail';
 import { ComputerThumbnail } from './ComputerStep';
@@ -83,6 +84,13 @@ function ReviewerNote({ reason }: { reason?: string }) {
       The reviewer asked you: {reason}
     </small>
   );
+}
+
+/** A kept field's value in words: a workflow's schedule as Workflows says it ("Every day at 9:00 AM"). */
+function keepWords(label: string, value = ''): string {
+  if (label === 'Schedule') return value ? scheduleWords(value, null) : '';
+  if (label === 'Runs at') return value ? scheduleWords(null, value) : '';
+  return value;
 }
 
 /** Dollars as the card says them: "$0.40", or "under $0.01" for a fraction of a cent. */
@@ -761,24 +769,25 @@ export default function ApprovalCard({
             sandbox.
           </small>
           <dl className="approval-card-keep">
-            {keep.changes.map((change) => (
-              <div key={change.label}>
-                <dt>{change.label}</dt>
-                <dd className="approval-card-change">
-                  {change.before && (
-                    <>
-                      <span className="approval-card-before">
-                        {change.before}
-                      </span>
-                      <span aria-label="becomes"> → </span>
-                    </>
-                  )}
-                  <span className="approval-card-after">
-                    {change.after || '(empty)'}
-                  </span>
-                </dd>
-              </div>
-            ))}
+            {keep.changes.map((change) => {
+              const before = keepWords(change.label, change.before);
+              return (
+                <div key={change.label}>
+                  <dt>{change.label}</dt>
+                  <dd className="approval-card-change">
+                    {before && (
+                      <>
+                        <span className="approval-card-before">{before}</span>
+                        <span aria-label="becomes"> → </span>
+                      </>
+                    )}
+                    <span className="approval-card-after">
+                      {keepWords(change.label, change.after) || '(empty)'}
+                    </span>
+                  </dd>
+                </div>
+              );
+            })}
           </dl>
         </div>
         <div className="approval-card-actions">
