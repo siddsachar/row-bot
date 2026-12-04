@@ -36,7 +36,7 @@ import { RecordingIoContext, recordingLive, useRecordings } from './recordings';
 import { VideoEditIoContext, editLive, useVideoEdits } from './video-edits';
 import { VideoEditCard } from './VideoEditCard';
 import { DeliveryCard } from './DeliveryCard';
-import { SandboxCard } from './SandboxCard';
+import { SandboxCard, SandboxReplyCard } from './SandboxCard';
 import { SandboxJobCard } from './SandboxJobCard';
 import { SandboxPrepareOffer } from './SandboxPrepare';
 import { PageCard } from '../pages/PageCard';
@@ -92,6 +92,8 @@ export type TranscriptCard =
   | { kind: 'sandbox_offer'; reason: string }
   /** A sandbox (a second Row-Bot on made-up data) a step made or changed: its Settings row (§5). */
   | { kind: 'row_bot_sandbox'; sandboxId: string }
+  /** What a sandbox said back to a send or answer, quoted under its name (§5). */
+  | { kind: 'sandbox_reply'; callId: string; name: string; reply: string }
   /** A page a step made or changed, with Open (N5). */
   | { kind: 'page'; pageId: string }
   /** A video project a step made or changed, with Open (5.3.1 B3). */
@@ -184,6 +186,13 @@ export function cardOf(
     } satisfies TranscriptCard;
   if (value.kind === 'page' && value.page_id)
     return { kind: 'page', pageId: value.page_id } satisfies TranscriptCard;
+  if (value.kind === 'sandbox_reply' && value.display_name && value.reply)
+    return {
+      kind: 'sandbox_reply',
+      callId,
+      name: value.display_name,
+      reply: value.reply,
+    } satisfies TranscriptCard;
   if (value.kind === 'row_bot_sandbox' && value.sandbox_id)
     return {
       kind: 'row_bot_sandbox',
@@ -249,7 +258,9 @@ export function cardKey(card: TranscriptCard) {
                             ? 'sandbox_offer'
                             : card.kind === 'row_bot_sandbox'
                               ? `row_bot_sandbox:${card.sandboxId}`
-                              : `connect:${card.target}`;
+                              : card.kind === 'sandbox_reply'
+                                ? `sandbox_reply:${card.callId}`
+                                : `connect:${card.target}`;
 }
 
 export function tracedCards(groups: TranscriptTraceGroup[]): TranscriptCard[] {
@@ -835,6 +846,8 @@ function CardView({
     <SandboxPrepareOffer conversationId={conversation} reason={card.reason} />
   ) : card.kind === 'row_bot_sandbox' ? (
     <SandboxCard sandboxId={card.sandboxId} />
+  ) : card.kind === 'sandbox_reply' ? (
+    <SandboxReplyCard name={card.name} reply={card.reply} />
   ) : card.kind === 'answer' ? (
     <AnsweredCard card={card} />
   ) : card.kind === 'setting' ? (

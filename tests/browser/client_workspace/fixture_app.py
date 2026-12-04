@@ -2664,6 +2664,64 @@ _N4_APPROVALS: list[str] = []
 _N4_WORKFLOWS: list[str] = []  # The conversations of workflow runs waiting on a question.
 
 
+# Sandbox in chat (SB5): an approval a sandbox's chat waits on is asked in the person's chat on the approval card,
+# named for the sandbox; the answer goes back and the sandbox's reply returns on its own quoted card. The sandbox's
+# side is scripted.
+_SB5_ARGS = {"action": "answer", "sandbox": "box-0a1b2c3d", "approval": "appr-1"}
+
+
+def _sb5_card() -> dict:
+    from types import SimpleNamespace
+
+    from row_bot.tools.browser_tool import _sandbox_approval
+
+    view = {"action_label": "Send an email", "question": "", "questions": [],
+            "summary": "Reply to Ana Ortiz: \u201cYour order ships on Friday.\u201d"}
+    # As person_approval asks it: only the person answers, bound to this card.
+    return {**_sandbox_approval(SimpleNamespace(name="Caf\u00e9 demo"), view), "person_only": True,
+            "binding": "box-0a1b2c3d:appr-1:" + "n" * 32}
+
+
+def _sb5_stream(config: dict):
+    from row_bot.threads import append_checkpoint_messages
+
+    call = predecessor._record("submit", config, "sb5-answer")
+    thread = call["conversation_id"]
+    identity = f"sb5:{call['generation_id']}"
+    tool_id = fixture_id(identity + ":tool")
+    try:
+        append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+            tool_calls=[{"id": tool_id, "name": "sandbox", "args": _SB5_ARGS}])])
+        yield "tool_call", {"tool_call_id": tool_id, "name": "sandbox", "args": _SB5_ARGS}
+        yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **_sb5_card()}]
+    finally:
+        call["quiesced"] = True
+
+
+def _sb5_resume(config: dict, thread: str, asked: dict, answer):
+    from row_bot.threads import append_checkpoint_messages
+
+    call = predecessor._record("resume", config, "sb5-answered")
+    identity = f"sb5-resume:{call['generation_id']}:{call['sequence']}"
+    try:
+        approved = answer is True or (isinstance(answer, dict) and answer.get("approved") is True)
+        content = ("Approval: the person approved it." if approved
+                   else "Approval: not approved, so the sandbox's Row-Bot was told no.") + (
+            "\nIts chat: sandbox-chat (send with this chat to go on there).\n\"Caf\u00e9 demo\" sandbox replied: "
+            + ("\u00abSent the reply to Ana Ortiz. / It went to the made-up customer only.\u00bb" if approved
+               else "\u00abI won't send it.\u00bb"))
+        result_id = fixture_id(identity + ":result")
+        append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=asked["id"], name="sandbox",
+                                                        content=content)])
+        yield "tool_done", {"tool_call_id": asked["id"], "message_id": result_id, "name": "sandbox",
+                            "args": asked["args"], "content": content}
+        final = ("Done: the caf\u00e9 sandbox sent its reply, to its made-up customer only." if approved
+                 else "Denied: the caf\u00e9 sandbox didn't send it.")
+        yield from _natural_final(call, thread, final, "sb5")
+    finally:
+        call["quiesced"] = True
+
+
 def _n4_stream(text: str, config: dict):
     from row_bot.questions import card, normalize
     from row_bot.threads import append_checkpoint_messages
@@ -2692,6 +2750,9 @@ def _n4_resume(enabled_tools: list[str], config: dict, approved: bool, *, interr
     last = next((message for message in reversed(get_latest_checkpoint_messages(thread))
                  if getattr(message, "tool_calls", None)), None)
     asked = last.tool_calls[0] if last is not None else {}
+    if asked.get("name") == "sandbox":
+        yield from _sb5_resume(config, thread, asked, approved)
+        return
     if asked.get("name") != "ask_person" or not resume_values:
         yield from _s5_resume(enabled_tools, config, approved, interrupt_ids=interrupt_ids, stop_event=stop_event)
         return
@@ -3803,6 +3864,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield from _natural_final(call, thread, final, "followup")
         finally:
             call["quiesced"] = True
+        return
+    if "sandbox answer fixture" in text:
+        yield from _sb5_stream(config)
         return
     if "sandbox card fixture" in text:
         # Sandbox in chat (§5): a sandbox step made a sandbox; its card is its Settings row. It is shown running

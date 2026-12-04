@@ -191,6 +191,28 @@
       "title": "ApprovalSetup",
       "type": "object"
     },
+    "SandboxAsking": {
+      "additionalProperties": false,
+      "properties": {
+        "hint": {
+          "default": "",
+          "maxLength": 160,
+          "title": "Hint",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "SandboxAsking",
+      "type": "object"
+    },
     "SettingChange": {
       "additionalProperties": false,
       "description": "A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes.",
@@ -581,6 +603,17 @@
       "maxLength": 1024,
       "title": "Safe Argument Summary",
       "type": "string"
+    },
+    "sandbox": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SandboxAsking"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "scope": {
       "default": "",

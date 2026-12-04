@@ -103,6 +103,10 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
         card = _setting_change_card(change)
         if card:  # The change in words, with its row (self system).
             projected["setting_change"] = card
+    sandbox = item.get("sandbox") if len(items) == 1 else None
+    if isinstance(sandbox, Mapping) and _text(sandbox.get("name"), 80):
+        # What one of the person's sandboxes waits on (SB5): the card names the sandbox, with its hint.
+        projected["sandbox"] = {"name": _text(sandbox.get("name"), 80), "hint": _text(sandbox.get("hint"), 160)}
     price = _price_card(item.get("price")) if len(items) == 1 else None
     if price:  # A paid picture or video: what it costs, roughly (D4).
         projected["price"] = price

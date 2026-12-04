@@ -86,3 +86,36 @@ export function SandboxCard({ sandboxId }: { sandboxId: string }) {
     />
   );
 }
+
+/**
+ * What a sandbox said back (§5): its words quoted under its name, never in
+ * Row-Bot's own voice. Its lines come folded into one ("a / b"), so the
+ * model never reads them as Row-Bot's; here they are lines again.
+ */
+export function SandboxReplyCard({
+  name,
+  reply,
+}: {
+  name: string;
+  reply: string;
+}) {
+  return (
+    <figure
+      className="transcript-card sandbox-reply"
+      aria-label={`${name} sandbox replied`}
+    >
+      <FlaskConical className="transcript-card-icon" aria-hidden />
+      <div className="transcript-card-text">
+        <figcaption>
+          <span className="question-card-chip">Sandbox</span>
+          <strong>{name} sandbox</strong>
+        </figcaption>
+        <blockquote>
+          {reply.split(' / ').map((line, index) => (
+            <p key={index}>{line}</p>
+          ))}
+        </blockquote>
+      </div>
+    </figure>
+  );
+}

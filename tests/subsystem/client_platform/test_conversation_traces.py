@@ -264,6 +264,7 @@ def test_skill_specialization_exposes_only_reviewed_bounded_metadata():
         "project_id": "",
         "setting_change": None,
         "sandbox_id": "",
+        "reply": "",
     }
     assert private not in repr(specialized)
 

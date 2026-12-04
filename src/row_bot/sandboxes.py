@@ -543,10 +543,27 @@ def stop_all() -> int:
 
 def sign_in_url(sandbox_id: str) -> str:
     """The sandbox's address with a one-time sign-in, for a window, a browser or Row-Bot's browser to open."""
+    from urllib.parse import quote
+
+    sandbox, token = sign_in_token(sandbox_id)
+    return f"{sandbox.url}#sign-in={quote(token, safe='')}"
+
+
+def running_secret(sandbox_id: str) -> str:
+    """The launch secret of the sandbox's current run: it changes with each start."""
     sandbox = get(sandbox_id)
     secret = _SECRETS.get(sandbox_id, "")
     if sandbox is None or sandbox.status != "running" or not secret:
         raise SandboxError("Start the sandbox first.")
+    return secret
+
+
+def sign_in_token(sandbox_id: str) -> tuple[Sandbox, str]:
+    """A one-time sign-in the running sandbox gives its launcher (two minutes), with the sandbox."""
+    secret = running_secret(sandbox_id)
+    sandbox = get(sandbox_id)
+    if sandbox is None:
+        raise SandboxError("That sandbox is no longer here.")
     request = urllib.request.Request(f"http://127.0.0.1:{sandbox.port}/api/launcher/sign-in", data=b"",
                                      method="POST", headers={"Authorization": f"Bearer {secret}"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -558,9 +575,7 @@ def sign_in_url(sandbox_id: str) -> str:
     token = str(answer.get("invitation") or "") if isinstance(answer, dict) else ""
     if not token:
         raise SandboxError("The sandbox didn't give a sign-in: try again in a moment.")
-    from urllib.parse import quote
-
-    return f"{sandbox.url}#sign-in={quote(token, safe='')}"
+    return sandbox, token
 
 
 def running_ports() -> set[int]:
