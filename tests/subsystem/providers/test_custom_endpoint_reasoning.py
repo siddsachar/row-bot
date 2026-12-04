@@ -21,7 +21,7 @@ from row_bot.providers import custom
 from tests.helpers.fake_chat_endpoint import MODEL, ScriptedReply, fake_chat_endpoint, text
 from tests.helpers.learning_turns import AgentTurns
 
-pytestmark = pytest.mark.subsystem
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 LOOKED: list[str] = []
 PLAN = "Plan: look in src first, then count what is there."
