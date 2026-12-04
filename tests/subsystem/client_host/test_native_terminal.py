@@ -321,8 +321,10 @@ def test_windows_powershells_version_is_read_without_starting_it(monkeypatch) ->
     from row_bot import terminal_pty
 
     path = shutil.which("powershell")
+    # PowerShell's own answer is the expected value; 120 s is a ceiling for a stalled runner, where a start took
+    # over 30 s (CI flakes, 4 Dec), not a speed budget.
     asked = subprocess.run([path, "-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"],
-                           capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+                           capture_output=True, text=True, timeout=120, check=True).stdout.strip()
     started = []
     monkeypatch.setattr(terminal_pty, "detect_shell", lambda: (path, "powershell"))
     monkeypatch.setattr(terminal_pty.subprocess, "run", lambda *args, **kwargs: started.append(args))
