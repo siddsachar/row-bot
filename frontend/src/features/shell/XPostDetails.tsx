@@ -102,6 +102,7 @@ export function MediaTile({
       <Hint label={why}>
         <span
           className="x-post-media-still"
+          data-missing={item.missing ? '' : undefined}
           role="img"
           aria-label={why}
           tabIndex={0}

@@ -1369,11 +1369,16 @@ button.conversation-waiting-chip:hover {
   background: none;
   cursor: zoom-in;
 }
-/* A file on this computer: shown, with why it doesn't open, never a button. */
+/* Nothing to open: shown, with why, never a button. */
 .x-post-media-still {
   display: grid;
   flex: none;
   border-radius: 8px;
+}
+/* A file gone from the computer reads as absent at a glance. */
+.x-post-media-still[data-missing] > * {
+  border-style: dashed;
+  opacity: 0.6;
 }
 .x-post-media-still:focus-visible > * {
   outline: 2px solid var(--focus-ring);
