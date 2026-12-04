@@ -640,6 +640,44 @@ def test_a_tested_change_is_reviewed_used_and_undone_through_the_api(api, no_cha
     assert refused.status_code == 409 and refused.json()["code"] == "learning_change_changed"
 
 
+def test_a_skill_edit_over_later_changes_to_its_skill_is_refused_and_shown_through_the_api(
+        api, no_channels, reload_for_data_dir):
+    # L-c: Use of a skill edit whose skill may have changed since its test is refused and the change waits for Test
+    # again; Undo of one whose skill changed after it went in is refused and it stays in use. Both say which skill.
+    from row_bot import evolution
+
+    client, headers, data, _ = api
+    _turn_on(client, headers)
+    (skills,) = reload_for_data_dir(data, "row_bot.skills")
+    skills.create_skill(name="rota_lookup", display_name="Rota lookup", icon="calendar",
+                        description="Find who is on shift.", instructions="1. Open the rota file.")
+    learning_block = {"issue": "document_lookups:corrected", "attempt_id": None, "kind_of_work": "document_lookups",
+                      "state": "tested", "never_automatic": False, "why": {"chats": 2, "corrections": 2}}
+
+    def skill_edit() -> str:  # drafted before Learning recorded what the skill said
+        return evolution.create_proposal(
+            insight_ids=[], proposal_type="patch_skill", title="Read the newest rota", rationale="r", status="ready",
+            dedupe=False, payload={"target_skill": "rota_lookup", "learning": learning_block,
+                                   "updated_instructions": "1. Open the newest approved rota file."})["id"]
+
+    ready = skill_edit()
+    refused = _command(client, headers, "use_change", change_id=ready)
+    assert refused.status_code == 409 and refused.json()["code"] == "learning_skill_changed"
+    [view] = _snapshot(client, headers)["changes"]
+    assert (view["state"], view["skill"], view["skill_changed"]) == ("edited", "Rota lookup", True)
+
+    in_use = skill_edit()
+    applied = evolution.apply_proposal(in_use, require_approval=False, approved_by_user=True)
+    evolution.update_learning(in_use, {"rollback_ref": applied["action_run"]["rollback_ref"]}, status="applied")
+    assert not next(item for item in _snapshot(client, headers)["changes"] if item["id"] == in_use)["skill_changed"]
+    skills.update_skill(name="rota_lookup", instructions="1. Open the newest approved rota file.\n2. Say who.")
+    view = next(item for item in _snapshot(client, headers)["changes"] if item["id"] == in_use)
+    assert (view["state"], view["skill_changed"]) == ("in_use", True)
+    refused = _command(client, headers, "undo_change", change_id=in_use)
+    assert refused.status_code == 409 and refused.json()["code"] == "learning_skill_changed_in_use"
+    assert skills.get_skill("rota_lookup").instructions.endswith("2. Say who.")
+
+
 def test_how_row_bot_learns_shows_the_method_its_trials_and_history_and_undoes_a_switch(api, no_channels):
     # L4a (designs/learning-ux.md §6): the method in use in plain words, each trial with its denominators, the
     # history, and Undo of the last switch a trial made (then nothing more to undo).

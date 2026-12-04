@@ -487,6 +487,9 @@
   border-left: 3px solid var(--border-strong);
   background: var(--surface-sunken);
   border-radius: var(--radius-control);
+  /* A skill edit's before/after keeps its lines: the person sees each step it adds or removes. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .learning-results {
   width: 100%;

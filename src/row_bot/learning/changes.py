@@ -33,6 +33,11 @@ L3a drafts **lessons**, **ways of working** and **skill** creates or patches as 
 **E9 at use time**: a change's words may not add recipients, links, credentials or permissions
 (``evolution.injection_problems``), checked again when it is used and after every Edit.
 
+**A skill edit never writes over later changes to its skill** (L-c): it is a whole new text for the skill,
+written against what the skill said when it was drafted. If the skill changed since, by the person, an agent or
+a sandbox, Use refuses it and it waits for Test again; if the skill changed after it went in, Undo refuses too
+(putting the backup back would remove those changes) and the person changes the skill in Skills instead.
+
 What the person's changes are lives with evolution's proposals (``controlled_evolution.json``) and the
 ways-of-working file, both outside ``learning.db``: changes in use stay in use while Learning is off or
 paused and after "Delete learning data" (UX §8). ``learning.db`` keeps the provenance: each lesson's
@@ -80,7 +85,7 @@ _TYPES = {"lesson": "lesson", "behaviour": "way_of_working", "create_skill": "sk
 class ChangeError(ValueError):
     """A refused action; ``code`` is stable (``not_found``, ``not_ready``, ``edited``, ``not_in_use``,
     ``e9``, ``never_automatic``, ``running``, ``claude_plan``, ``empty``, ``too_long``, ``unknown_slot``,
-    ``slot_full``, ``apply_failed``)."""
+    ``slot_full``, ``apply_failed``, ``skill_changed``, ``skill_changed_since_use``)."""
 
     def __init__(self, code: str, detail: str = "") -> None:
         self.code = code
@@ -235,6 +240,51 @@ def e9_problems(proposal: Mapping[str, Any]) -> list[str]:
     """E9 at use time: what the change's words would add (recipient, url, credential, permission)."""
 
     return _evolution().injection_problems(words_of(proposal))
+
+
+# ── A skill edit and later changes to its skill (L-c) ───────────────────────
+
+
+def _skill_now(proposal: Mapping[str, Any]) -> str | None:
+    return _evolution().skill_instructions_digest(str((proposal.get("payload") or {}).get("target_skill") or ""))
+
+
+def skill_changed_since_test(proposal: Mapping[str, Any]) -> bool:
+    """A skill edit (``patch_skill``) is a whole new text for its skill, written against what the skill said
+    when it was drafted, or when the person last asked to test it on what the skill says now (``skill_base``).
+    True when the skill says something else now, or nothing recorded what it said (drafted before Learning kept
+    it): using it would write over the later words."""
+
+    if proposal.get("proposal_type") != "patch_skill":
+        return False
+    base = block(proposal).get("skill_base")
+    return not base or base != _skill_now(proposal)
+
+
+def skill_changed_since_use(proposal: Mapping[str, Any]) -> bool:
+    """A skill edit in use whose skill changed after it went in: Undo, which puts the backup back, would remove
+    those changes too. What Learning wrote is ``skill_written``; a change used before Learning kept that wrote
+    its own text, so that is what the skill says while nothing changed it."""
+
+    if proposal.get("proposal_type") != "patch_skill":
+        return False
+    written = block(proposal).get("skill_written") or _evolution().instructions_digest(
+        str((proposal.get("payload") or {}).get("updated_instructions") or ""))
+    return written != _skill_now(proposal)
+
+
+def skill_of(proposal: Mapping[str, Any]) -> str:
+    """The skill a skill edit changes, by the name Skills shows ("" for any other change)."""
+
+    if proposal.get("proposal_type") != "patch_skill":
+        return ""
+    from row_bot import skills
+
+    name = str((proposal.get("payload") or {}).get("target_skill") or "")
+    if not skills.skills_loaded():
+        skills.load_skills()
+    found = skills.get_skill(name)
+    return found.display_name if found is not None else name
 
 
 # ── What is in use now ──────────────────────────────────────────────────────
@@ -875,6 +925,11 @@ def use(change_id: str, *, by: str = "person", store: Any = None, clock: Callabl
     if by == "automatic" and meta.get("never_automatic"):
         raise ChangeError("never_automatic")
     now = float(clock())
+    if skill_changed_since_test(proposal):
+        # Using it would write over the skill's later words: it waits for the person's Test again, never used
+        # by itself.
+        _evolution().update_learning(change_id, {"state": EDITED, "skill_changed_at": now}, status="draft")
+        raise ChangeError("skill_changed")
     saved = _store_or_none(store)
     kind = change_kind(proposal)
     payload = proposal.get("payload") or {}
@@ -907,6 +962,8 @@ def use(change_id: str, *, by: str = "person", store: Any = None, clock: Callabl
         if not applied.get("ok"):
             raise ChangeError("apply_failed", str(applied.get("message") or "")[:200])
         values["rollback_ref"] = str((applied.get("action_run") or {}).get("rollback_ref") or "")
+        if proposal.get("proposal_type") == "patch_skill":
+            values["skill_written"] = _skill_now(proposal)  # Undo checks the skill still says this
     updated = _evolution().update_learning(change_id, values, status="applied")
     _evolution().record_proposal_outcome(change_id, "applied", feedback=values["used_by"])
     _attempt_kept(saved, meta, True)
@@ -950,6 +1007,8 @@ def undo(change_id: str, *, store: Any = None, clock: Callable[[], float] = time
         except Exception:  # noqa: BLE001
             logger.info("Learning couldn't switch off the skill it created")
     else:
+        if skill_changed_since_use(proposal):
+            raise ChangeError("skill_changed_since_use")  # it stays in use, and the skill as it is now
         _restore_skill(str(payload.get("target_skill") or ""), str(meta.get("rollback_ref") or ""))
     _evolution().update_learning(change_id, {"state": UNDONE, "undone_at": now})
     _evolution().reject_proposal(change_id, "undone")
@@ -1044,7 +1103,12 @@ def test_again(change_id: str) -> dict[str, Any]:
     proposal = get(change_id)
     if view_state(proposal) not in ("edited", "waiting_to_test"):
         raise ChangeError("not_ready")
-    return _evolution().update_learning(change_id, {"state": WAITING, "queued_at": time.time()}) or proposal
+    values: dict[str, Any] = {"state": WAITING, "queued_at": time.time()}
+    if block(proposal).get("skill_changed_at"):
+        # Its skill changed after it was tested, and the person asked to try it on what the skill says now:
+        # from here Use checks the skill against that.
+        values.update({"skill_base": _skill_now(proposal), "skill_changed_at": None})
+    return _evolution().update_learning(change_id, values) or proposal
 
 
 def draft_saved_lesson(memory_id: str, *, clock: Callable[[], float] = time.time) -> dict[str, Any]:
@@ -1344,6 +1408,9 @@ __all__ = [
     "progress",
     "relink_lesson",
     "rest_of",
+    "skill_changed_since_test",
+    "skill_changed_since_use",
+    "skill_of",
     "test_again",
     "test_waiting",
     "testing",

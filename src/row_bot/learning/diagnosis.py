@@ -625,8 +625,9 @@ def _propose(issue: Issue, found: Diagnosis, attempt_id: str, *, never_automatic
                    "description": found.skill_description, "instructions": found.instructions,
                    "learning": learning}
     else:
+        # A whole new text for the skill, written against what it says now: Use checks it still says that (L-c).
         payload = {"target_skill": found.skill_name, "updated_instructions": found.instructions,
-                   "learning": learning}
+                   "learning": {**learning, "skill_base": evolution.skill_instructions_digest(found.skill_name)}}
     return evolution.create_proposal(insight_ids=[], proposal_type=proposal_type, title=title,
                                      rationale=found.finding, risk="low", confidence=0.5, payload=payload,
                                      verification_plan="Learning tests it on work it hasn't seen (L3b).",

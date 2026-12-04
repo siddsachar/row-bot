@@ -3172,6 +3172,14 @@ const CATALOG: Record<string, Entry> = {
     'Row-Bot is testing a change right now. It says here when it’s done.',
     'none',
   ],
+  learning_skill_changed: [
+    'The skill changed after this was tested. Test again to try the change on what it says now.',
+    'none',
+  ],
+  learning_skill_changed_in_use: [
+    'The skill changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.',
+    'none',
+  ],
   learning_method_changed: [
     'How Row-Bot learns changed meanwhile, so there’s nothing to undo. It shows the method in use now.',
     'none',

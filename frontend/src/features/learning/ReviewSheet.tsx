@@ -19,6 +19,8 @@ export type ReviewChange = {
   change: string;
   /** The text was edited since it was tested: test again before using it. */
   edited?: boolean;
+  /** Why it can't be used (or undone) as it is, when it isn't just edited: its skill changed since. */
+  note?: string;
   results: {
     rows: { label: string; total: number; without: number; with: number }[];
     /** "Testing used 85K tokens · Small test, so expect some variation." */
@@ -77,6 +79,8 @@ export default function ReviewSheet({
   const shown = useRef<HTMLElement>(null);
   const noteId = useId();
   const note = custom ? primary?.note : undefined;
+  const status =
+    change.note ?? (change.edited ? 'Edited: test again before using.' : '');
   useEffect(() => {
     // Opened from the … menu below: bring the details into view.
     if (detailsOpen) shown.current?.scrollIntoView?.({ block: 'start' });
@@ -115,9 +119,7 @@ export default function ReviewSheet({
             <blockquote className="learning-review-quote">
               {change.change}
             </blockquote>
-            {change.edited && (
-              <p role="status">Edited: test again before using.</p>
-            )}
+            {status && <p role="status">{status}</p>}
             {onEdit && (
               <div>
                 <Button variant="ghost" className="small" onClick={onEdit}>

@@ -36,6 +36,7 @@ Each row shows the change's title, its kind, its kind of work and when it was dr
 | **Waiting to be tested** | Drafted. Row-Bot tests it in quiet hours, or now with **Test now**. |
 | **Testing** | Being tested now. |
 | **Edited: test again** | You edited it, so it needs a new test before it can be used. |
+| **Skill changed: test again** | A skill edit whose skill changed after it was tested, so it needs a new test on what the skill says now. |
 | **In use** | You chose to use it. |
 | **In use · by itself** | It passed its test and went into use under **Use changes that pass their tests**. |
 | **Not better** | Its test found no clear gain, or it did worse. |
@@ -62,6 +63,11 @@ The **⋯** menu holds **Don't suggest this again** and **Experiment details**.
 - **Undo**, on a change in use, takes it back out at once: "Undone. Row-Bot works as it did before." Undo is also on its row in **Changes › In use**.
 
 A skill change can't be edited here; edit the skill itself in Settings › Skills.
+
+A skill edit replaces the skill's whole text, so it never goes in over later changes to that skill, whether you, an agent or a sandbox made them:
+
+- If the skill changed after the edit was tested, **Use this change** is refused: "The skill “Rota lookup” changed after this was tested. Test again to try the change on what it says now." The edit moves to **Testing**, and its before-and-after shows what it would do to the skill as it is now.
+- If the skill changed after the edit went in, **Undo** would remove those later changes too, so it isn't offered: "The skill “Rota lookup” changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead."
 
 ### Experiment Details
 
@@ -92,7 +98,7 @@ Tests use your default model, and their tokens count against the **Monthly limit
 **Using changes** in Settings › Learning decides what happens once a change passes:
 
 - **Ask me first** (the default): it waits in **Ready** for you.
-- **Use changes that pass their tests**: a lesson, way of working or skill edit that passes goes into use by itself. Overview's **Overnight** lists each one with **Undo**, and the morning notification mentions it. A change drawn only from what tools or web pages returned never goes into use by itself.
+- **Use changes that pass their tests**: a lesson, way of working or skill edit that passes goes into use by itself. Overview's **Overnight** lists each one with **Undo**, and the morning notification mentions it. A change drawn only from what tools or web pages returned never goes into use by itself, and neither does a skill edit whose skill changed after it was drafted: it waits for you to test it again.
 
 In both modes, a new personal-model version always asks.
 
@@ -108,4 +114,5 @@ Changes in use live where Row-Bot keeps that kind of thing: lessons as memories,
 
 - **Nothing is ready**: "Row-Bot proposes a change only after testing it on work it hasn't seen." Most nights find nothing new, and that's normal.
 - **A change keeps saying Testing**: tests stop while you use Row-Bot and carry on when you're away, or with **Test now**.
-- **Use is refused**: the change was edited and needs testing again, or its words would add something a change may not.
+- **Use is refused**: the change was edited and needs testing again, its skill changed after it was tested, or its words would add something a change may not.
+- **No Undo on a skill edit in use**: the skill changed after the edit went in. Change the skill in Settings › Skills instead.
