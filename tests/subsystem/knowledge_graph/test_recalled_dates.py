@@ -11,7 +11,7 @@ def policy(tmp_path, reload_for_data_dir):
 
 @pytest.mark.parametrize("value", [
     "2026-12-07", "2028-02-29", "2026-12-07 11:30",
-    "2026-12-07 23:59:02+00:00", "2026-12-07T11:30:00Z",
+    "2026-12-07 23:59:02+00:00", "2026-12-07T11:30:00Z", "2026-12-21 - 2027-01-04", "2026-12-21 - 2027-01-04 09:00",
 ])
 def test_valid_iso_dates_and_timestamps_survive_recall(policy, value):
     text = f"Approval effective {value}."
@@ -26,7 +26,7 @@ def test_phone_numbers_including_date_like_groups_stay_redacted(policy, value):
     assert policy.recalled_text(f"Call {value}.", "contact") == "Call [phone]."
 
 
-@pytest.mark.parametrize("value", ["2026-02-29", "2026-13-01", "2026-12-07 25:30"])
+@pytest.mark.parametrize("value", ["2026-02-29", "2026-13-01", "2026-12-07 25:30", "2026-12-21 - 2027-13-04"])
 def test_invalid_calendar_dates_do_not_get_an_exemption(policy, value):
     text = policy.recalled_text(f"Record {value}.", "record")
     assert "[phone]" in text and value not in text

@@ -643,18 +643,25 @@ _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(r"(?<![\w])\+?\d[\d ()-]{8,}\d(?![\w])")
 
 
+_ISO_DATES = re.compile(r"(\d{4}-\d{2}-\d{2})(?: ?- ?(\d{4}-\d{2}-\d{2}))?(?: (\d{2}))?")
+
+
 def _redact_phone_match(match: re.Match[str]) -> str:
-    """Keep valid ISO dates; a captured hour also needs the following :MM."""
+    """Keep valid ISO dates, and a range of two ("2026-12-21 - 2027-01-04"); a captured hour also needs the
+    following :MM."""
     value = match.group(0)
-    date_like = re.fullmatch(r"\d{4}-\d{2}-\d{2}(?: \d{2})?", value)
-    if date_like and (len(value) == 10 or re.match(r":[0-5]\d(?!\d)", match.string[match.end():])):
-        try:
-            datetime.fromisoformat(value.replace(" ", "T", 1))
-        except ValueError:
-            pass
-        else:
-            return value
-    return "[phone]"
+    dates = _ISO_DATES.fullmatch(value)
+    if dates is None:
+        return "[phone]"
+    first, second, hour = dates.groups()
+    if hour is not None and (int(hour) > 23 or not re.match(r":[0-5]\d(?!\d)", match.string[match.end():])):
+        return "[phone]"
+    try:
+        for day in filter(None, (first, second)):
+            datetime.strptime(day, "%Y-%m-%d")
+    except ValueError:
+        return "[phone]"
+    return value
 
 
 def recalled_text(content: str, query: str) -> str:
