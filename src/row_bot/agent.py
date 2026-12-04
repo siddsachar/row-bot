@@ -6344,7 +6344,7 @@ RARELY_USED_TOOLS = frozenset({
     "agent_profiles", "agent_profile_save", "agent_promote", "agent_retry",
     "row_bot_create_skill", "row_bot_patch_skill", "row_bot_send_feedback", "row_bot_apply_proposal",
     "row_bot_reject_proposal", "row_bot_verify_proposal", "row_bot_review_skill_library", "row_bot_fix",
-    "browser_record", "sandbox", "browser_viewport", "browser_upload", "browser_download", "browser_select",
+    "browser_record", "browser_viewport", "browser_upload", "browser_download", "browser_select",
     "row_bot_update_setting", "agent_message", "agent_stop", "read_terminal", "clone_repository",
     "link_memories", "explore_connections", "list_memories", "task_run_now", "task_delete", "export_to_pdf",
     "list_conversations",

@@ -261,6 +261,16 @@ def test_row_bot_makes_and_starts_a_sandbox_without_an_approval_and_opens_it_onl
     assert "starts no sandboxes" in browser_tool.sandbox("list")
 
 
+def test_help_says_how_each_action_works_and_makes_or_starts_nothing(fake_process, home):
+    """The tool's short description sends the model to help for how each action works (5.4.1 steering)."""
+    from row_bot.tools import browser_tool
+
+    told = browser_tool.sandbox("help")
+    for action in ("create", "start", "stop", "list", "send", "answer", "bring", "keep", "open", "save", "reset"):
+        assert action in told
+    assert sandboxes.list_sandboxes() == []
+
+
 @pytest.mark.slow
 def test_a_real_sandbox_starts_signs_a_browser_in_and_stops(home):
     sandbox = sandboxes.create("Real", "empty")
