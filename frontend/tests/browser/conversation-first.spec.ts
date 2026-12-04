@@ -94,8 +94,14 @@ test('an app the work needs shows a Connect card that opens its consent sheet', 
   page,
 }, testInfo) => {
   await newConversation(page);
+  // The publisher line waits for the app's catalog details; a busy fixture server answered them 8 s late.
+  const details = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/api/v1/integrations/detail',
+  );
   // Figma: no other spec in this fixture backend connects it (an app already added gets no Connect card).
   await send(page, 'Find my design file connect fixture Figma');
+  expect((await details).ok()).toBe(true);
   const card = page.getByRole('group', {
     name: 'Apps to connect',
     exact: true,

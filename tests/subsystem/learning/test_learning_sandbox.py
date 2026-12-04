@@ -13,6 +13,10 @@ from row_bot.learning.sandbox import Sandbox, SandboxError, container_command, r
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
+# The limit for runs that must finish: a ceiling for a stalled runner, not a speed budget. A passing run takes well
+# under a second; a 10 s limit timed out on a stalled CI runner before the child wrote a byte (CI flakes, 4 Dec).
+FINISHES = 60
+
 
 def test_a_sandbox_is_a_fresh_folder_outside_the_data_folder_and_goes_away(data_dir) -> None:
     with Sandbox() as box:
@@ -39,7 +43,7 @@ def test_code_runs_with_the_network_off(data_dir) -> None:
             box.write("raw.py", f"import _socket\ns = _socket.socket()\ns.connect(('127.0.0.1', {port}))\n")
             box.write("lookup.py", "import socket\nsocket.getaddrinfo('example.com', 443)\n")
             for script in ("reach.py", "raw.py", "lookup.py"):
-                result = run_python(box, script, backend="local", timeout=10)
+                result = run_python(box, script, backend="local", timeout=FINISHES)
                 assert not result.passed and "the network is off in this sandbox" in result.stderr_tail, script
         listener.settimeout(0.2)
         with pytest.raises(OSError):
@@ -53,13 +57,13 @@ def test_code_cannot_start_other_processes(data_dir) -> None:
         box.write("spawn.py", "import subprocess, sys\nsubprocess.run([sys.executable, '-c', 'print(1)'])\n")
         box.write("system.py", "import os\nos.system('echo hi')\n")
         for script in ("spawn.py", "system.py"):
-            result = run_python(box, script, backend="local", timeout=10)
+            result = run_python(box, script, backend="local", timeout=FINISHES)
             assert not result.passed and "starting processes is off" in result.stderr_tail
         if sys.platform == "win32":
             # Below the interpreter's guard, the job object allows one process only.
             box.write("winapi.py", "import _winapi\n_winapi.CreateProcess(None, 'cmd.exe /c echo hi', None, None, "
                                    "False, 0, None, None, None)\n")
-            result = run_python(box, "winapi.py", backend="local", timeout=10)
+            result = run_python(box, "winapi.py", backend="local", timeout=FINISHES)
             assert not result.passed and "quota" in result.stderr_tail.lower()
 
 
@@ -69,7 +73,7 @@ def test_nothing_from_the_environment_reaches_the_code(data_dir, monkeypatch) ->
     with Sandbox() as box:
         box.write("env.py", "import os\nassert 'OPENAI_API_KEY' not in os.environ\nassert 'HTTPS_PROXY' not in "
                             "os.environ\nassert os.environ['PATH'] == ''\nprint('clean')\n")
-        result = run_python(box, "env.py", backend="local", timeout=10)
+        result = run_python(box, "env.py", backend="local", timeout=FINISHES)
     assert result.passed and "clean" in result.stdout_tail
 
 
@@ -79,7 +83,7 @@ def test_unittest_results_come_back_counted(data_dir) -> None:
         box.write("check_tests.py", "import unittest\nfrom solution import double\n\n\nclass T(unittest.TestCase):\n"
                                     "    def test_one(self):\n        self.assertEqual(double(2), 4)\n\n"
                                     "    def test_two(self):\n        self.assertEqual(double(3), 7)\n")
-        result = run_python(box, "check_tests.py", backend="local", timeout=10)
+        result = run_python(box, "check_tests.py", backend="local", timeout=FINISHES)
     assert (result.passed, result.tests, result.failures, result.timed_out) == (False, 2, 1, False)
 
 

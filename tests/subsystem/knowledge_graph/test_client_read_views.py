@@ -61,7 +61,10 @@ def test_cold_read_does_not_create_or_import_owners(tmp_path, monkeypatch):
     assert not target.exists()
 
 
-def test_full_library_paging_and_private_projection(saved):
+def test_full_library_paging_and_private_projection(saved, monkeypatch):
+    # Paging and what's kept private, not the read's time budget: a stalled CI runner took over 2 s on a page that
+    # reads in 40 ms here, and the page came back unavailable (CI flakes, 4 Dec).
+    monkeypatch.setattr(views, "_QUERY_SECONDS", 600.0)
     found, cursor = [], None
     while True:
         page = views.list_saved_entities(limit=80, cursor=cursor)

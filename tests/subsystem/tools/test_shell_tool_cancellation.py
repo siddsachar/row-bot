@@ -14,6 +14,30 @@ class _Record:
     process_id = "proc-0123abcd"
 
 
+def test_a_finished_commands_output_arrives_however_late_its_reader_runs(monkeypatch, tmp_path) -> None:
+    """CI flakes, 4 Dec: on a stalled runner the output reader got no CPU for over 5 s after the command ended, the
+    process counted as done without it, and the command came back with no output. The reader here runs 5.5 s late."""
+    import time
+
+    from row_bot.developer import runtime
+
+    append, late = runtime.TrackedProcess.append, []
+
+    def starved(self, channel, value):
+        if value and not late:
+            late.append(value)
+            time.sleep(5.5)
+        return append(self, channel, value)
+
+    monkeypatch.setattr(runtime.TrackedProcess, "append", starved)
+    session = shell_tool.ShellSession(str(tmp_path))
+
+    result = session.run_command("echo reader-caught-up")
+
+    assert late, "the reader was held back"
+    assert (result["exit_code"], result["output"]) == (0, "reader-caught-up")
+
+
 def test_shell_session_reports_cancelled_command(monkeypatch, tmp_path) -> None:
     from row_bot import background_processes
 
