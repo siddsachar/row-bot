@@ -9,6 +9,7 @@ exactly what it showed with the host's own functions, and nothing if this Row-Bo
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from dataclasses import replace
 
 import pytest
@@ -383,6 +384,14 @@ def test_an_mcp_server_is_brought_turned_off_without_its_keys_sign_in_folder_or_
     (_host_server(source={"kind": "plugin", "plugin_id": "mailer"}), "comes with a plugin"),
     (_host_server(bundle={"id": "github.mcpb"}), "was added from a bundle file"),
     (_host_server(env={"LOG_LEVEL": "info", "EXTRA": "sk-proj-" + "a1B2" * 8}), "has what looks like a key"),
+    (_host_server(env={"DATABASE_URL": "postgresql://shop:hunter2@db.example/shop"}), "has what looks like a key"),
+    (_host_server(args=["-y", "pg-mcp", "--db=postgresql://shop:hunter2@db.example/shop"]),
+     "has what looks like a key"),
+    (_host_server(transport="streamable_http", command="", url="https://a1b2c3d4@mcp.example/mcp"),
+     "has what looks like a key"),
+    (_host_server(args=["-y", "@example/files-mcp", str(Path.home() / "Documents")]),
+     "names folders on this computer"),
+    (_host_server(env={"FILES_ROOT": str(Path.home() / "Documents")}), "names folders on this computer"),
 ])
 def test_an_mcp_server_that_cant_travel_without_its_keys_or_this_row_bots_files_isnt_brought(
         server, said, monkeypatch):
@@ -407,13 +416,19 @@ def test_a_plugin_is_never_brought_but_named_with_where_the_person_adds_it_there
     from row_bot.plugins import state
 
     packages = {"mailer": {"version": "1.2.0", "source_identity": "https://github.com/example/mailer"},
-                "notes": {"version": "0.3.0", "source_identity": "C:/Users/someone/plugins/notes"}}
+                "notes": {"version": "0.3.0", "source_identity": "C:/Users/someone/plugins/notes"},
+                # A private repository's link can carry a token: then where it's from isn't said.
+                "private": {"source_identity": "https://ghp_a1b2c3@github.com/example/private"},
+                "query": {"source_identity": "https://example.com/plugin.zip?token=a1b2c3"}}
     monkeypatch.setattr(state, "get_plugin_package_state", lambda plugin_id: packages.get(plugin_id, {}))
     signed_in = lambda _id, _act: pytest.fail("nothing reaches the sandbox")  # noqa: E731
-    assert sandbox_items.bring(BOX, ["plugin:mailer", "plugin:notes", "plugin:weather"], signed_in) == [
+    refs = ["plugin:mailer", "plugin:notes", "plugin:private", "plugin:query", "plugin:weather"]
+    assert sandbox_items.bring(BOX, refs, signed_in) == [
         'Plugin "mailer" isn\'t brought: the person adds it in the sandbox from Apps & Skills from '
         "https://github.com/example/mailer version 1.2.0.",
         'Plugin "notes" isn\'t brought: the person adds it in the sandbox from Apps & Skills version 0.3.0.',
+        'Plugin "private" isn\'t brought: the person adds it in the sandbox from Apps & Skills.',
+        'Plugin "query" isn\'t brought: the person adds it in the sandbox from Apps & Skills.',
         'plugin:weather: There\'s no plugin "weather" here.',
     ]
 

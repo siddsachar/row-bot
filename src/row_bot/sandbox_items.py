@@ -25,7 +25,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from row_bot.sandbox_chat import SandboxBusy, SandboxChatError, SandboxClient
 
@@ -97,6 +97,16 @@ def _no_keys(kind: str, name: str, *texts: Any, verb: str) -> None:
             if any(found != SIGN_IN_CODE for found in scrub(str(value or "")).removed):
                 raise SandboxItemError(f'{kind.capitalize()} "{name}" has what looks like a key, so it wasn\'t '
                                        f"{verb}. Tell the person; don't copy it another way.")
+
+
+def _signed_link(value: str) -> bool:
+    """A link with a password in it (``postgres://user:pass@host``), or a name in a web address
+    (``https://<token>@github.com``): either can be a key."""
+    try:
+        link = urlsplit(value.strip())
+        return bool(link.password or (link.scheme in {"http", "https"} and link.username))
+    except ValueError:
+        return False
 
 
 def _digest(value: Any) -> str:
@@ -505,8 +515,19 @@ def _mcp_fields(name: str, cfg: dict[str, Any]) -> tuple[dict[str, Any], list[st
             left_out.append(key)
         if values:
             fields[part] = values
-    _no_keys("MCP server", name, fields.get("command"), fields.get("args") or [], fields.get("url"),
-             list((fields.get("env") or {}).values()), list((fields.get("headers") or {}).values()), verb="brought")
+    said = [fields.get("command"), fields.get("url"), *(fields.get("args") or []),
+            *(fields.get("env") or {}).values(), *(fields.get("headers") or {}).values()]
+    _no_keys("MCP server", name, said, verb="brought")
+    # Each value, and what follows "=" in one ("--db=postgres://…"), as the server will read it.
+    parts = [str(part) for value in said if value for part in (value, str(value).partition("=")[2]) if part]
+    if any(_signed_link(part) for part in parts):
+        raise SandboxItemError(f'MCP server "{name}" has what looks like a key, so it wasn\'t brought. Tell the '
+                               "person; don't copy it another way.")
+    named = [str(value) for value in [*(fields.get("args") or []), *(fields.get("env") or {}).values()] if value]
+    if any(Path(part).expanduser().is_absolute() for value in named for part in (value, value.partition("=")[2])
+           if part):
+        raise SandboxItemError(f'MCP server "{name}" names folders on this computer, which a sandbox mustn\'t '
+                               "reach: add it in the sandbox with folders of its own.")
     if cfg.get("auth"):
         left_out.append("its sign-in")
     return fields, left_out
@@ -559,7 +580,9 @@ def _plugin_pointer(name: str) -> str:
         raise SandboxItemError(f'There\'s no plugin "{name}" here.')
     version = f" version {package['version']}" if package.get("version") else ""
     where = str(package.get("source_identity") or "")
-    where = f" from {where}" if where.startswith("https://") else ""
+    link = urlsplit(where)
+    where = f" from {where}" if link.scheme == "https" and not (
+        _signed_link(where) or link.username or link.query or link.fragment) else ""
     return (f'Plugin "{name}" isn\'t brought: the person adds it in the sandbox from Apps & Skills{where}'
             f"{version}.")
 
