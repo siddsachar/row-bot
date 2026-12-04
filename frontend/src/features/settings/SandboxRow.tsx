@@ -120,50 +120,52 @@ export function SandboxRow({
       {confirming ? (
         // Asked on a line of its own, the other actions out of the way.
         <span className="sandbox-row-confirm" role="group" aria-label="Confirm">
-          <span>
+          <span className="sandbox-row-question">
             {confirming === 'reset' && saved
               ? `Reset ${sandbox.name}? Chats and changes since the starting point go.`
               : CONFIRM[confirming]}
           </span>
-          <Button variant="ghost" onClick={() => setConfirming('')}>
-            Cancel
-          </Button>
-          {confirming === 'reset' && saved > 0 && (
-            <Hint label="Also forgets the saved starting point">
-              <Button
-                variant="ghost"
-                disabled={busy}
-                onClick={() => void run(act('reset-to-pack'))}
-              >
-                Start from the pack
-              </Button>
-            </Hint>
-          )}
-          <Button
-            variant={
-              confirming === 'delete'
-                ? 'danger'
-                : confirming === 'reset' && saved
-                  ? 'primary'
-                  : 'secondary'
-            }
-            disabled={busy}
-            onClick={() =>
-              void run(
+          <span className="sandbox-row-choices">
+            <Button variant="ghost" onClick={() => setConfirming('')}>
+              Cancel
+            </Button>
+            {confirming === 'reset' && saved > 0 && (
+              <Hint label="Also forgets the saved starting point">
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => void run(act('reset-to-pack'))}
+                >
+                  Start from the pack
+                </Button>
+              </Hint>
+            )}
+            <Button
+              variant={
                 confirming === 'delete'
-                  ? () => controller.deleteRowBotSandbox(id)
-                  : act(confirming),
-              )
-            }
-          >
-            {confirming === 'delete'
-              ? 'Delete'
-              : confirming === 'save'
-                ? 'Save'
-                : saved
-                  ? 'Reset to starting point'
-                  : 'Reset'}
-          </Button>
+                  ? 'danger'
+                  : confirming === 'reset' && saved
+                    ? 'primary'
+                    : 'secondary'
+              }
+              disabled={busy}
+              onClick={() =>
+                void run(
+                  confirming === 'delete'
+                    ? () => controller.deleteRowBotSandbox(id)
+                    : act(confirming),
+                )
+              }
+            >
+              {confirming === 'delete'
+                ? 'Delete'
+                : confirming === 'save'
+                  ? 'Save'
+                  : saved
+                    ? 'Reset to starting point'
+                    : 'Reset'}
+            </Button>
+          </span>
         </span>
       ) : (
         <span className="sandbox-actions">

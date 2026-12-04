@@ -5446,10 +5446,19 @@ button.settings-mcp-server-name:hover {
   gap: var(--space-1) var(--space-2);
   order: 1;
 }
-.sandbox-row-confirm > span {
-  margin-right: auto;
+/* The question takes the room the choices leave, so all sit on one line
+   when they fit and the choices move under it, together, when they don't. */
+.sandbox-row-question {
+  flex: 1 1 16rem;
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
+}
+.sandbox-row-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-2);
+  margin-left: auto;
 }
 .sandbox-new {
   display: flex;
