@@ -735,6 +735,91 @@ export default function ApprovalCard({
         )}
       </aside>
     );
+  // Keeping one of a sandbox's workflows, skills or agents here (X2): what
+  // would change, field by field, with Use it and Not now.
+  const keep = view?.sandbox_keep ?? null;
+  if (keep) {
+    const what = `${keep.kind} “${keep.item}”`;
+    const settled = !view || busy || Boolean(resolution);
+    return (
+      <aside
+        className="approval-card"
+        data-kind="sandbox-keep"
+        data-layout={phone ? 'phone' : undefined}
+        aria-label={`Use ${what} in your Row-Bot`}
+      >
+        <span className="approval-card-icon" aria-hidden>
+          <FlaskConical />
+        </span>
+        <div className="approval-card-context">
+          <span className="question-card-chip approval-card-sandbox">
+            Sandbox
+          </span>
+          <strong>Use {what} in your Row-Bot?</strong>
+          <small className="approval-card-meta">
+            {keep.new ? 'New here' : 'Changes here'}, from the {keep.name}{' '}
+            sandbox.
+          </small>
+          <dl className="approval-card-keep">
+            {keep.changes.map((change) => (
+              <div key={change.label}>
+                <dt>{change.label}</dt>
+                <dd className="approval-card-change">
+                  {change.before && (
+                    <>
+                      <span className="approval-card-before">
+                        {change.before}
+                      </span>
+                      <span aria-label="becomes"> → </span>
+                    </>
+                  )}
+                  <span className="approval-card-after">
+                    {change.after || '(empty)'}
+                  </span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+        <div className="approval-card-actions">
+          <IconButton
+            label="Not now"
+            disabled={settled}
+            onClick={() => void resolve('reject')}
+          >
+            <X size={16} aria-hidden />
+          </IconButton>
+          <Button
+            variant="primary"
+            aria-keyshortcuts={
+              shortcut ? 'Control+Enter Meta+Enter' : undefined
+            }
+            disabled={settled}
+            onClick={() => void resolve('approve')}
+          >
+            Use it
+            {keyboard && shortcut && (
+              <span aria-hidden className="approval-card-kbd">
+                <Kbd keys="Mod+Enter" />
+              </span>
+            )}
+          </Button>
+        </div>
+        {resolution && (
+          <p role="status" className="approval-card-status">
+            {resolution !== 'Approval submitted.'
+              ? `Not kept: your ${keep.kind} stays as it was.`
+              : `Keeping ${what}…`}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="approval-card-status">
+            {error}
+          </p>
+        )}
+      </aside>
+    );
+  }
   // A setting Row-Bot would change, or a tool it would turn on: the change in
   // words with its row, one primary button, and icons for Settings and Not now.
   const change = view?.setting_change ?? hint?.setting_change ?? null;

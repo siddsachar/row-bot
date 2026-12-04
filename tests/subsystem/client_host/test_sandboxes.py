@@ -854,6 +854,85 @@ def test_nobody_answering_its_question_leaves_it_waiting_and_row_bot_never_answe
     assert asked == [] and talk.resolved == [], "only what it waits on is ever asked"
 
 
+# ── X2: bring this Row-Bot's things in, and keep one of the sandbox's back ──────────────────────────────────────
+
+
+@pytest.fixture
+def keeping(talking, monkeypatch):
+    """A workflow changed in the running sandbox, and what keeping it writes here."""
+    from row_bot import sandbox_items
+
+    box, _talk = talking
+    keep = sandbox_items.Keep("workflow", "Email replies", False, [sandbox_items.Change(
+        "Steps", "Read the new orders.", "Read the new orders. / Sign each reply.")],
+        {"name": "Email replies", "prompts": ["Read the new orders.", "Sign each reply."]}, "a" * 64)
+    written: list = []
+    monkeypatch.setattr(sandbox_items, "keep_preview", lambda sandbox_id, ref, signed_in: keep)
+    monkeypatch.setattr(sandbox_items, "write", written.append)
+    return box, keep, written
+
+
+@pytest.mark.parametrize("mode", ["approve", "auto", "full"])
+@pytest.mark.parametrize(("bound", "said"), [
+    (True, 'Kept workflow "Email replies" in this Row-Bot.'),
+    (False, "Not kept: it wasn't approved, so this Row-Bot's workflow \"Email replies\" is as it was."),
+    (None, "Not kept: it wasn't approved, so this Row-Bot's workflow \"Email replies\" is as it was."),
+])
+def test_keep_shows_the_person_what_would_change_at_every_level_and_only_their_approval_writes_it(
+        keeping, monkeypatch, mode, bound, said):
+    from row_bot.tools import approval_gate, browser_tool
+
+    box, keep, written = keeping
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: mode)
+    asked: list[dict] = []
+
+    def person(payload):
+        asked.append(payload)
+        return {"approved": True, "binding": payload["binding"]} if bound else (False if bound is False else True)
+
+    monkeypatch.setattr("langgraph.types.interrupt", person)
+    assert browser_tool.sandbox("keep", sandbox=box, item="workflow:Email replies") == said
+    [card] = asked  # Even under Auto and Hands-off: it changes the real Row-Bot.
+    assert card["question"] == 'Use workflow "Email replies" in your Row-Bot?'
+    assert card["sandbox_keep"] == {"name": "Demo", "kind": "workflow", "item": "Email replies", "new": False,
+                                    "changes": [{"label": "Steps", "before": "Read the new orders.",
+                                                 "after": "Read the new orders. / Sign each reply."}]}
+    assert card["person_only"] is True and card["binding"] == keep.binding(box)
+    assert written == ([keep] if bound else [])
+
+
+def test_keep_asks_nothing_when_it_is_the_same_here_and_bring_needs_it_running(keeping, monkeypatch):
+    from dataclasses import replace
+
+    from row_bot import sandbox_items
+    from row_bot.tools import browser_tool
+
+    box, keep, written = keeping
+    monkeypatch.setattr(sandbox_items, "keep_preview", lambda sandbox_id, ref, signed_in: replace(keep, changes=[]))
+    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: pytest.fail("nothing to ask"))
+    assert browser_tool.sandbox("keep", sandbox=box, item="workflow:Email replies") == (
+        'This Row-Bot\'s workflow "Email replies" is the same already: nothing to keep.')
+    assert written == []
+    assert "Say what to bring" in browser_tool.sandbox("bring", sandbox=box)
+    sandboxes.stop(box)
+    assert "isn't running: start it first" in browser_tool.sandbox("bring", sandbox=box, bring=["skill:x"])
+    assert "isn't running: start it first" in browser_tool.sandbox("keep", sandbox=box, item="skill:x")
+
+
+def test_create_with_bring_brings_them_in_once_it_runs(fake_process, home, monkeypatch):
+    from row_bot import sandbox_chat, sandbox_items
+    from row_bot.tools import browser_tool
+
+    monkeypatch.setattr(sandbox_chat, "client", lambda _sandbox_id, **_kwargs: _Talk())
+    monkeypatch.setattr(browser_tool, "_chat_model", lambda: "model:ollama:qwen3.8:27b")
+    brought: list = []
+    monkeypatch.setattr(sandbox_items, "bring", lambda sandbox_id, refs, signed_in: brought.append(refs) or [
+        f"Brought {ref}." for ref in refs])
+    said = browser_tool.sandbox("create", name="Shop", pack="shop", bring=["workflow:Email replies"])
+    assert brought == [["workflow:Email replies"]]
+    assert said.startswith("Sandbox box-") and said.endswith("Brought workflow:Email replies.")
+
+
 def test_its_question_is_asked_here_with_its_own_options_and_the_answer_passed_on(talking, monkeypatch):
     from row_bot.tools import browser_tool
 

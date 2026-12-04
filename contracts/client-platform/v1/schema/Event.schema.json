@@ -414,6 +414,17 @@
           ],
           "default": null
         },
+        "sandbox_keep": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SandboxKeep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "scope": {
           "default": "",
           "maxLength": 1024,
@@ -2313,6 +2324,82 @@
         "name"
       ],
       "title": "SandboxAsking",
+      "type": "object"
+    },
+    "SandboxKeep": {
+      "additionalProperties": false,
+      "description": "Keeping one of a sandbox's workflows, skills or agents here (X2): what would change, field by field.",
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/SandboxKeepChange"
+          },
+          "maxItems": 20,
+          "title": "Changes",
+          "type": "array"
+        },
+        "item": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Item",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "workflow",
+            "skill",
+            "agent"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "new": {
+          "title": "New",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "item",
+        "new",
+        "changes"
+      ],
+      "title": "SandboxKeep",
+      "type": "object"
+    },
+    "SandboxKeepChange": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "default": "",
+          "maxLength": 240,
+          "title": "After",
+          "type": "string"
+        },
+        "before": {
+          "default": "",
+          "maxLength": 240,
+          "title": "Before",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "SandboxKeepChange",
       "type": "object"
     },
     "SettingChange": {

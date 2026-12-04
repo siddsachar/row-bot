@@ -89,7 +89,7 @@ class SandboxClient:
     def _headers(self) -> dict[str, str]:
         return {"Origin": self.origin, "X-Client-Session": self._session, "X-CSRF-Token": self._csrf}
 
-    def _get(self, path: str) -> Any:
+    def get(self, path: str) -> Any:
         status, answer = self._request("GET", path, None, self._headers())
         if status == 429:  # Its read lane is full for a moment: once more, a little later.
             self._sleep(POLL_SECONDS * 2)
@@ -98,11 +98,20 @@ class SandboxClient:
             raise _refused(status, answer)
         return answer
 
-    def _command(self, path: str, kind: str, payload: dict[str, Any], revision: str) -> Any:
-        body = {"command_id": str(uuid.uuid4()), "client_session_id": self._session, "type": kind,
+    def command(self, path: str, kind: str, payload: dict[str, Any], revision: str = "0") -> Any:
+        """One of its commands, as its own window sends it (the command id is its idempotency key)."""
+        command_id = str(uuid.uuid4())
+        body = {"command_id": command_id, "client_session_id": self._session, "type": kind,
                 "expected_revision": revision, "payload": payload}
-        status, answer = self._request("POST", path, body, {**self._headers(), "Idempotency-Key": str(uuid.uuid4())})
+        status, answer = self._request("POST", path, body, {**self._headers(), "Idempotency-Key": command_id})
         if status not in {200, 202}:
+            raise _refused(status, answer)
+        return answer
+
+    def review(self, path: str, body: dict[str, Any]) -> Any:
+        """One of its reviews: what a command would change, with the review id that command needs."""
+        status, answer = self._request("POST", path, body, self._headers())
+        if status != 200:
             raise _refused(status, answer)
         return answer
 
@@ -121,11 +130,11 @@ class SandboxClient:
             if waits:
                 raise SandboxChatError(f"It waits on the person ({', '.join(waits)}): use answer first.")
         else:
-            chat = str(self._command("/api/v1/conversations/commands", "conversation.create",
+            chat = str(self.command("/api/v1/conversations/commands", "conversation.create",
                                      {"title": _title(text)}, "0")["conversation_id"])
-        revision = str(self._get(f"/api/v1/conversations/{chat}")["revision"])
+        revision = str(self.get(f"/api/v1/conversations/{chat}")["revision"])
         try:
-            self._command(f"/api/v1/conversations/{chat}/commands", "conversation.submit",
+            self.command(f"/api/v1/conversations/{chat}/commands", "conversation.submit",
                           {"submission_id": str(uuid.uuid4()), "text": text,
                            "model_selection": {"provider_id": parsed[0], "model_ref": model_ref}}, revision)
         except SandboxUnreachable:
@@ -141,7 +150,7 @@ class SandboxClient:
         """The chat once its turn ends or waits on the person, or as it is after *seconds* (still working)."""
         deadline = self._clock() + seconds
         while True:
-            page = self._get(f"/api/v1/conversations/{chat}/transcript")
+            page = self.get(f"/api/v1/conversations/{chat}/transcript")
             generation = page.get("generation") if isinstance(page, dict) else None
             settled = generation is None or generation.get("status") in _SETTLED
             if settled or self._clock() >= deadline:
@@ -150,7 +159,7 @@ class SandboxClient:
 
     def waiting(self, chat: str = "") -> list[Waiting]:
         """What its chats wait on: *chat*'s (with its helpers'), or every chat's."""
-        page = self._get("/api/v1/monitor/approvals")
+        page = self.get("/api/v1/monitor/approvals")
         found = []
         for item in page.get("items") or []:
             where = str(item.get("parent_conversation_id") or item.get("conversation_id") or "")
@@ -161,7 +170,7 @@ class SandboxClient:
 
     def approval(self, approval_id: str) -> dict[str, Any]:
         """What it asks, as its card shows it (ApprovalView)."""
-        return self._get(f"/api/v1/approvals/{approval_id}")
+        return self.get(f"/api/v1/approvals/{approval_id}")
 
     def resolve(self, approval_id: str, view: dict[str, Any], *, approve: bool,
                 answers: list[dict[str, Any]] | None = None) -> None:
@@ -169,7 +178,7 @@ class SandboxClient:
                                    "scope": "once"}
         if answers is not None:
             payload["answers"] = answers
-        self._command(f"/api/v1/approvals/{approval_id}/commands", "approval.resolve", payload, str(view["revision"]))
+        self.command(f"/api/v1/approvals/{approval_id}/commands", "approval.resolve", payload, str(view["revision"]))
 
 
 def _refused(status: int, answer: Any) -> SandboxChatError:
