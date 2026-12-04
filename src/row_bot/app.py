@@ -986,6 +986,9 @@ async def _run_startup_sequence():
     # import lock (RM4).
     with _startup_phase("channel_module_import"):
         channel_warnings = await asyncio.to_thread(_load_channel_modules)
+    from row_bot import sandbox_outbox
+
+    sandbox_outbox.register_channels()  # A sandbox's made-up delivery targets (X5); elsewhere nothing.
     _schedule_background_task(_prewarm_apps_background(), name="row-bot-apps-prewarm")
     for channel_warning in channel_warnings:
         _startup_warning(channel_warning, source="channels")

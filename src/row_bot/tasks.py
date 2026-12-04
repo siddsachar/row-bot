@@ -2915,6 +2915,10 @@ def _deliver_to_channel(task: dict, text: str, *, validate: Callable[[], None] |
     target = task.get("delivery_target")
     if not channel:
         return "", ""
+    from row_bot import sandbox_outbox
+    if sandbox_outbox.active():  # In a sandbox every delivery is made up: its outbox, never anyone (X5).
+        _check_workflow_effect(validate)
+        return "delivered", sandbox_outbox.sent_line(sandbox_outbox.write(str(channel), "you", task["name"], text))
     try:
         from row_bot.channels import registry as _ch_reg
         prefix = f"📋 {task['name']}\n\n"
@@ -2983,6 +2987,13 @@ def _deliver_to_channels(task: dict, text: str, *, validate: Callable[[], None] 
     prefix = f"📋 {task['name']}\n\n"
     delivered_to: list[str] = []
     failed: list[str] = []
+    from row_bot import sandbox_outbox
+    if sandbox_outbox.active():  # In a sandbox every delivery is made up: its outbox, never anyone (X5).
+        for ch in channels:
+            _check_workflow_effect(validate)
+            delivered_to.append(sandbox_outbox.sent_line(sandbox_outbox.write(ch.display_name, "you", task["name"],
+                                                                              text)))
+        return "delivered", "; ".join(delivered_to)
 
     for ch in channels:
         try:

@@ -471,3 +471,40 @@ def test_a_run_the_main_model_cant_answer_is_finished_by_the_backup_model(workfl
     record = latest(workflows, task["id"])
     assert models == ["model:ollama:qwen3:8b", backup_ref]
     assert (record["status"], record["notice"]) == ("completed", "Here is today's research.")
+
+
+@pytest.fixture
+def real_delivery(platform):  # noqa: F811
+    """The real delivery, taken before ``workflows`` stands in for it."""
+    from row_bot import tasks
+    return tasks._deliver_to_channels
+
+
+def test_in_a_sandbox_a_run_delivers_to_its_made_up_outbox_and_says_which_file(
+        platform, real_delivery, workflows, tmp_path, monkeypatch):  # noqa: F811
+    """X5: in a sandbox's own process a workflow's delivery is written to its outbox, never sent to anyone, and the
+    run's "What it did" names the file."""
+    from row_bot import sandbox_outbox
+    from row_bot.channels import registry
+    from tests.fixtures.channels import FakeChannel
+
+    monkeypatch.setattr(workflows, "_deliver_to_channels", real_delivery)
+    monkeypatch.setattr(registry, "_channels", {})
+    monkeypatch.setattr(registry, "_channel_sources", {})
+    real = FakeChannel(name="telegram", display_name="Telegram", default_target="owner")
+    real._running = True
+    registry.register(real)
+    workspace = tmp_path / "box" / "workspace"
+    monkeypatch.setenv("ROW_BOT_WORKSPACE", str(workspace))
+    monkeypatch.setenv("ROW_BOT_SANDBOX_OF", str(tmp_path / "host"))
+    assert sandbox_outbox.register_channels()
+    task_id = workflows.create_task("Daily read", prompts=["Read what's new."],
+                                    channels=["made-up-telegram", "telegram"], apply_default_skills=False)
+
+    report = run(workflows, platform, Recording(reply("Two new posts.")), workflows.get_task(task_id))
+
+    assert report["status"] == "completed" and real.messages == [], "nothing reaches anyone"
+    results = [item["result"] for item in json.loads(report["actions_json"])]
+    assert len(results) == 2 and all(line.startswith("Sent to the made-up outbox: outbox/") for line in results)
+    first = (workspace / results[0].split(": ", 1)[1]).read_text(encoding="utf-8")
+    assert first.startswith("# Daily read") and "Two new posts." in first

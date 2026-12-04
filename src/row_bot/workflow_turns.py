@@ -26,6 +26,8 @@ import threading
 from datetime import datetime
 from typing import Any, Mapping
 
+from row_bot import sandbox_outbox
+
 logger = logging.getLogger(__name__)
 
 KIND = "workflow"
@@ -320,7 +322,11 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
         if reply and status in {"completed", "unsure"}:
             text += "\n\n" + reply
         try:
-            delivery_status, delivery_detail = tasks._deliver_to_channels(dict(task), text)
+            with sandbox_outbox.collecting() as written:
+                delivery_status, delivery_detail = tasks._deliver_to_channels(dict(task), text)
+            # In a sandbox, each made-up delivery is a line of what the run did, with its file (X5).
+            done = [*done, *({"tool": "made_up_outbox", "title": "Made-up outbox",
+                              "result": sandbox_outbox.sent_line(name), "link": ""} for name in written)]
         except Exception as exc:
             logger.warning("Delivering workflow run %s failed", run_id, exc_info=True)
             delivery_status, delivery_detail = "delivery_failed", f"Delivery failed: {exc}"

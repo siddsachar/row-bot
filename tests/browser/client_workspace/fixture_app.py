@@ -9632,6 +9632,68 @@ def n9_reset(x_fixture_token: str = Header(default="")) -> dict:
     return {"ok": True}
 
 
+_X5_TASK = "Order replies"
+_X5_FILE = "outbox/2026-12-04 090212 made-up-telegram-order-replies.md"
+
+
+@app.post("/__x5_fixture/outbox")
+def x5_outbox(x_fixture_token: str = Header(default="")) -> dict:
+    """As a sandbox shows it (X5): its two made-up delivery targets, a brought workflow delivering to the made-up
+    Telegram, and a finished run whose delivery went to the made-up outbox. Nothing is scheduled or run."""
+    from datetime import datetime, timedelta
+
+    predecessor._authorize(x_fixture_token)
+    from row_bot import sandbox_outbox, tasks
+    from row_bot.channels import registry
+
+    for name in ("made-up-telegram", "made-up-email"):
+        if registry.get(name) is None:
+            registry.register(sandbox_outbox.MadeUpChannel(name))
+    for task in tasks.list_tasks():
+        if task["name"] == _X5_TASK:
+            tasks.delete_task(task["id"])
+    task_id = tasks.create_task(
+        _X5_TASK, description="Drafts a reply to each new order.", icon="\U0001f4e6",
+        prompts=["Draft a reply to each new order in orders/."], schedule="daily:09:00", enabled=False,
+        channels=["made-up-telegram"], apply_default_skills=False)
+    thread_id = tasks._prepare_task_thread(tasks.get_task(task_id))
+    started = datetime.now() - timedelta(minutes=20)
+    actions = [{"tool": "made_up_outbox", "title": "Made-up outbox",
+                "result": sandbox_outbox.sent_line(_X5_FILE), "link": ""}]
+    conn = tasks._get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO task_runs (id,task_id,thread_id,started_at,finished_at,status,status_message,steps_total,"
+            "steps_done,task_name,task_icon,notice,actions_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("x5-delivered", task_id, thread_id, started.isoformat(), (started + timedelta(minutes=2)).isoformat(),
+             "completed", sandbox_outbox.sent_line(_X5_FILE), 1, 1, _X5_TASK, "\U0001f4e6", "Finished.",
+             json.dumps(actions)))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"task_id": task_id}
+
+
+@app.post("/__x5_fixture/reset")
+def x5_reset(x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot import tasks
+    from row_bot.channels import registry
+
+    for task in tasks.list_tasks():
+        if task["name"] == _X5_TASK:
+            tasks.delete_task(task["id"])
+    for name in ("made-up-telegram", "made-up-email"):
+        registry.unregister(name)
+    conn = tasks._get_conn()
+    try:
+        conn.execute("DELETE FROM task_runs WHERE id LIKE 'x5-%'")
+        conn.commit()
+    finally:
+        conn.close()
+    return {"ok": True}
+
+
 @app.post("/__n4_fixture/helper")
 def n4_helper(payload: dict, x_fixture_token: str = Header(default="")) -> dict:
     """A helper this chat started, waiting on its question (a record: nothing runs)."""
