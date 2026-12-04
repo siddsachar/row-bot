@@ -655,10 +655,31 @@ _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(r"(?<![\w])\+?\d[\d ()-]{8,}\d(?![\w])")
 
 
+_ISO_DATES = re.compile(r"(\d{4}-\d{2}-\d{2})(?: ?- ?(\d{4}-\d{2}-\d{2}))?(?: (\d{2}))?")
+
+
+def _redact_phone_match(match: re.Match[str]) -> str:
+    """Keep valid ISO dates, and a range of two ("2026-12-21 - 2027-01-04"); a captured hour also needs the
+    following :MM."""
+    value = match.group(0)
+    dates = _ISO_DATES.fullmatch(value)
+    if dates is None:
+        return "[phone]"
+    first, second, hour = dates.groups()
+    if hour is not None and (int(hour) > 23 or not re.match(r":[0-5]\d(?!\d)", match.string[match.end():])):
+        return "[phone]"
+    try:
+        for day in filter(None, (first, second)):
+            datetime.strptime(day, "%Y-%m-%d")
+    except ValueError:
+        return "[phone]"
+    return value
+
+
 def recalled_text(content: str, query: str) -> str:
     """What of one memory a turn is shown: the sentences about what it asks (else how it starts), within
     ``RECALLED_MEMORY_CHARS``, with emails and phone numbers left out (search_memory reads it all)."""
-    text = _PHONE.sub("[phone]", _EMAIL.sub("[email]", " ".join(str(content or "").split())))
+    text = _PHONE.sub(_redact_phone_match, _EMAIL.sub("[email]", " ".join(str(content or "").split())))
     if len(text) <= RECALLED_MEMORY_CHARS:
         return text
     wanted = set(_terms(query))
