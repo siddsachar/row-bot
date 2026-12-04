@@ -25,13 +25,13 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from row_bot.sandbox_chat import SandboxBusy, SandboxChatError, SandboxClient
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("workflow", "skill", "agent", "file")
+KINDS = ("workflow", "skill", "agent", "mcp", "plugin", "file")
 KEPT_KINDS = ("workflow", "skill", "agent")
 # The most one card shows in full: a bigger change is made smaller in the sandbox first.
 CHANGE_CHARACTERS = 16_000
@@ -79,7 +79,8 @@ def parse(ref: str) -> tuple[str, str]:
     kind, _, name = str(ref or "").partition(":")
     kind, name = kind.strip().casefold(), name.strip()
     if kind not in KINDS or not name:
-        raise SandboxItemError(f'"{ref}" isn\'t one of: workflow:<name>, skill:<name>, agent:<name>, file:<path>.')
+        raise SandboxItemError(f'"{ref}" isn\'t one of: workflow:<name>, skill:<name>, agent:<name>, mcp:<name>, '
+                               "file:<path>.")
     return kind, name
 
 
@@ -96,6 +97,16 @@ def _no_keys(kind: str, name: str, *texts: Any, verb: str) -> None:
             if any(found != SIGN_IN_CODE for found in scrub(str(value or "")).removed):
                 raise SandboxItemError(f'{kind.capitalize()} "{name}" has what looks like a key, so it wasn\'t '
                                        f"{verb}. Tell the person; don't copy it another way.")
+
+
+def _signed_link(value: str) -> bool:
+    """A link with a password in it (``postgres://user:pass@host``), or a name in a web address
+    (``https://<token>@github.com``): either can be a key."""
+    try:
+        link = urlsplit(value.strip())
+        return bool(link.password or (link.scheme in {"http", "https"} and link.username))
+    except ValueError:
+        return False
 
 
 def _digest(value: Any) -> str:
@@ -465,6 +476,117 @@ def _write_agent(keep: Keep) -> None:
     agent_profiles.save_agent_profile(_profile_payload(here, keep.fields))
 
 
+# ── MCP servers ──────────────────────────────────────────────────────────────
+
+# What a server is and how it starts. Its keys and sign-in, its input values, its folder, what its tools may do
+# without asking, and the package this Row-Bot installed for it stay here: the sandbox adds its own, there.
+_MCP_KEYS = ("transport", "command", "args", "url", "env", "headers", "connect_timeout", "tool_timeout",
+             "output_limit", "requirements", "inputs", "label")
+
+
+def _host_mcp(name: str) -> tuple[str, dict[str, Any]] | None:
+    from row_bot.mcp_client import config
+
+    return next(((key, cfg) for key, cfg in config.get_servers().items()
+                 if _same(key, name) or _same(cfg.get("label") or "", name)), None)
+
+
+def _mcp_fields(name: str, cfg: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """The server as the sandbox's import takes it, and the names of the keys it left out."""
+    from row_bot.data_paths import get_row_bot_data_dir
+    from row_bot.integrations import inputs
+
+    source = cfg.get("source") if isinstance(cfg.get("source"), dict) else {}
+    if source.get("kind") == "plugin":
+        raise SandboxItemError(f'MCP server "{name}" comes with a plugin: it can\'t be brought on its own.')
+    if cfg.get("bundle"):
+        raise SandboxItemError(f'MCP server "{name}" was added from a bundle file: add it in the sandbox the same '
+                               "way.")
+    data = str(get_row_bot_data_dir().resolve()).casefold()
+    if any(data in str(part).casefold() for part in [cfg.get("command"), *(cfg.get("args") or [])]):
+        raise SandboxItemError(f'MCP server "{name}" runs from files this Row-Bot installed: add it in the sandbox '
+                               "from Apps & Skills instead.")
+    fields = {key: cfg[key] for key in _MCP_KEYS if cfg.get(key) not in (None, "", [], {})}
+    left_out = []
+    for part in ("env", "headers"):
+        values = dict(fields.pop(part, None) or {})
+        for key in [key for key in values if inputs.secretish(key)]:
+            del values[key]
+            left_out.append(key)
+        if values:
+            fields[part] = values
+    said = [fields.get("command"), fields.get("url"), *(fields.get("args") or []),
+            *(fields.get("env") or {}).values(), *(fields.get("headers") or {}).values()]
+    _no_keys("MCP server", name, said, verb="brought")
+    # Each value, and what follows "=" in one ("--db=postgres://…"), as the server will read it.
+    parts = [str(part) for value in said if value for part in (value, str(value).partition("=")[2]) if part]
+    if any(_signed_link(part) for part in parts):
+        raise SandboxItemError(f'MCP server "{name}" has what looks like a key, so it wasn\'t brought. Tell the '
+                               "person; don't copy it another way.")
+    named = [str(value) for value in [*(fields.get("args") or []), *(fields.get("env") or {}).values()] if value]
+    if any(Path(part).expanduser().is_absolute() for value in named for part in (value, value.partition("=")[2])
+           if part):
+        raise SandboxItemError(f'MCP server "{name}" names folders on this computer, which a sandbox mustn\'t '
+                               "reach: add it in the sandbox with folders of its own.")
+    if cfg.get("auth"):
+        left_out.append("its sign-in")
+    return fields, left_out
+
+
+def _sandbox_mcp(client: SandboxClient, name: str) -> tuple[str, str]:
+    """The sandbox's MCP settings revision, and its server named so (its id, or "")."""
+    page = client.get(f"/api/v1/settings/mcp/configuration?query={quote(name)}&limit=50")
+    found = next((str(item["server_id"]) for item in page.get("items") or [] if _same(item.get("name", ""), name)),
+                 "")
+    return str(page.get("revision") or ""), found
+
+
+def _bring_mcp(client: SandboxClient, sandbox_id: str, name: str) -> str:
+    found = _host_mcp(name)
+    if found is None:
+        raise SandboxItemError(f'There\'s no MCP server "{name}" here.')
+    key, cfg = found
+    fields, left_out = _mcp_fields(key, cfg)
+    revision, there = _sandbox_mcp(client, key)
+    if not revision:
+        raise SandboxItemError("Its MCP settings can't be changed right now.")
+    if there:  # Its copy becomes this one, keeping its own keys and choices.
+        edit = {part: value for part, value in fields.items()
+                if part in {"transport", "command", "args", "url", "env", "headers", "connect_timeout",
+                            "tool_timeout", "output_limit"}}
+        intent = {"operation": "edit", "server_id": there, "fields": {"name": key, **edit}}
+        said = f'MCP server "{key}" was there already: updated it to this Row-Bot\'s copy (turned off).'
+    else:
+        intent = {"operation": "import", "import_json": json.dumps({"mcpServers": {key: fields}})}
+        said = f'Brought MCP server "{key}" (turned off there: the person turns it on in its Settings).'
+    review = client.review("/api/v1/settings/mcp/configuration/review",
+                           {"configuration_revision": revision, "intent": intent})
+    client.command("/api/v1/settings/mcp/commands", "mcp.configuration.save",
+                   {"configuration_revision": revision, "intent": intent, "nonce": review["nonce"]})
+    if left_out:
+        said += f" Not copied: {', '.join(left_out)}; the person adds them there if it needs them."
+    return said
+
+
+def _plugin_pointer(name: str) -> str:
+    """A plugin isn't brought: adding one downloads it, which the person agrees to in the sandbox itself."""
+    from row_bot.plugins import state
+
+    try:
+        package = state.get_plugin_package_state("-".join(name.casefold().split()))
+    except ValueError:
+        package = {}
+    if not package or package.get("removed"):
+        raise SandboxItemError(f'There\'s no plugin "{name}" here.')
+    version = f" version {package['version']}" if package.get("version") else ""
+    where = str(package.get("source_identity") or "")
+    link = urlsplit(where)
+    where = f" from {where}" if link.scheme == "https" and not (
+        _signed_link(where) or link.username or link.query or link.fragment) else ""
+    return (f'Plugin "{name}" isn\'t brought: the person adds it in the sandbox from Apps & Skills{where}'
+            f"{version}.")
+
+
 # ── Files ────────────────────────────────────────────────────────────────────
 
 
@@ -505,7 +627,7 @@ def _bring_file(sandbox_id: str, relative: str) -> str:
 # ── Both ways ────────────────────────────────────────────────────────────────
 
 _BRING: dict[str, Callable[[SandboxClient, str, str], str]] = {
-    "workflow": _bring_workflow, "skill": _bring_skill, "agent": _bring_agent}
+    "workflow": _bring_workflow, "skill": _bring_skill, "agent": _bring_agent, "mcp": _bring_mcp}
 _KEEP: dict[str, Callable[[SandboxClient, str, str], Keep]] = {
     "workflow": _keep_workflow, "skill": _keep_skill, "agent": _keep_agent}
 _WRITE: dict[str, Callable[[Keep], None]] = {
@@ -521,6 +643,8 @@ def bring(sandbox_id: str, refs: list[str], signed_in: Callable[[str, Callable[[
             kind, name = parse(ref)
             if kind == "file":
                 lines.append(_bring_file(sandbox_id, name))
+            elif kind == "plugin":
+                lines.append(_plugin_pointer(name))
             else:
                 lines.append(signed_in(sandbox_id, lambda client, kind=kind, name=name:
                                        _BRING[kind](client, sandbox_id, name)))

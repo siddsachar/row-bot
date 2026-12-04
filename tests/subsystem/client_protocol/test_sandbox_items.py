@@ -9,6 +9,7 @@ exactly what it showed with the host's own functions, and nothing if this Row-Bo
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from dataclasses import replace
 
 import pytest
@@ -83,13 +84,13 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
     monkeypatch.setattr(sandbox_items, "_host_agent", lambda name: host["agent"])
     with _client(service) as client:
         box = _sandbox(client)
-        refs = ["workflow:Email replies", "skill:order_notes", "agent:shop_helper", "plugin:mailer"]
+        refs = ["workflow:Email replies", "skill:order_notes", "agent:shop_helper", "channel:mailer"]
         assert sandbox_items.bring(BOX, refs, lambda _id, act: act(box)) == [
             'Brought workflow "Email replies" (paused there: send "run the Email replies workflow now" to try it).',
             'Brought skill "Order notes".',
             'Brought agent "Shop helper".',
-            'plugin:mailer: "plugin:mailer" isn\'t one of: workflow:<name>, skill:<name>, agent:<name>, '
-            "file:<path>.",
+            'channel:mailer: "channel:mailer" isn\'t one of: workflow:<name>, skill:<name>, agent:<name>, '
+            "mcp:<name>, file:<path>.",
         ]
         [made] = tasks.list_tasks()
         fields = get_task_editor(made["id"]).fields
@@ -334,6 +335,101 @@ def test_an_item_the_sandbox_is_still_too_busy_for_says_to_tell_the_person_not_t
     assert sandbox_items.bring(BOX, ["workflow:Email replies", "skill:order_notes"], signed_in) == [
         "workflow:Email replies: it couldn't be brought. Tell the person rather than retrying.",
         "skill:order_notes: it couldn't be brought. Tell the person rather than retrying.",
+    ]
+
+
+def _host_server(**changes) -> dict:
+    return {"name": "github", "enabled": True, "transport": "stdio", "command": "npx",
+            "args": ["-y", "@example/github-mcp@1.4.0"], "cwd": "C:/Users/someone/projects",
+            "env": {"GITHUB_TOKEN": "ghp_" + "a1B2" * 9, "LOG_LEVEL": "info"},
+            "requirements": [{"id": "node", "kind": "runtime"}],
+            "auth": {"mode": "api_key", "credential_ref": "mcp-github"},
+            "tools": {"run_without_asking": ["delete_repo"]}, "input_values": {"folder": "C:/Users/someone"},
+            "source": {"kind": "registry", "id": "io.example/github"}, **changes}
+
+
+def test_an_mcp_server_is_brought_turned_off_without_its_keys_sign_in_folder_or_choices(
+        service, library, monkeypatch):  # noqa: F811
+    """3b: the server's config goes through the sandbox's own reviewed save, turned off; its keys, sign-in,
+    input values, folder and what its tools may do without asking stay here. A second bring updates it."""
+    from row_bot.mcp_client import config
+
+    monkeypatch.setattr(config, "CONFIG_PATH", library / "mcp_servers.json")  # The sandbox's MCP settings.
+    monkeypatch.setattr(config, "DATA_DIR", library)
+    monkeypatch.setattr(config, "_config_cache", None)
+    host = {"github": _host_server()}
+    monkeypatch.setattr(sandbox_items, "_host_mcp", lambda name: ("github", host["github"]))
+    with _client(service) as client:
+        box = _sandbox(client)
+        assert sandbox_items.bring(BOX, ["mcp:github"], lambda _id, act: act(box)) == [
+            'Brought MCP server "github" (turned off there: the person turns it on in its Settings). Not copied: '
+            "GITHUB_TOKEN, its sign-in; the person adds them there if it needs them."]
+        there = config.load_config()["servers"]["github"]
+        assert there["enabled"] is False
+        assert (there["command"], there["args"]) == ("npx", ["-y", "@example/github-mcp@1.4.0"])
+        assert there["env"] == {"LOG_LEVEL": "info"}, "never a key"
+        assert there["requirements"] == [{"id": "node", "kind": "runtime"}]
+        assert "auth" not in there and "input_values" not in there and there["cwd"] is None
+        assert there["tools"]["run_without_asking"] == [], "what its tools may do stays the sandbox's own"
+
+        host["github"] = _host_server(args=["-y", "@example/github-mcp@1.5.0"])
+        box = _sandbox(client)
+        assert sandbox_items.bring(BOX, ["mcp:github"], lambda _id, act: act(box))[0].startswith(
+            'MCP server "github" was there already: updated it to this Row-Bot\'s copy (turned off).')
+        assert list(config.load_config()["servers"]) == ["github"], "updated, never doubled"
+        assert config.load_config()["servers"]["github"]["args"] == ["-y", "@example/github-mcp@1.5.0"]
+
+
+@pytest.mark.parametrize(("server", "said"), [
+    (_host_server(source={"kind": "plugin", "plugin_id": "mailer"}), "comes with a plugin"),
+    (_host_server(bundle={"id": "github.mcpb"}), "was added from a bundle file"),
+    (_host_server(env={"LOG_LEVEL": "info", "EXTRA": "sk-proj-" + "a1B2" * 8}), "has what looks like a key"),
+    (_host_server(env={"DATABASE_URL": "postgresql://shop:hunter2@db.example/shop"}), "has what looks like a key"),
+    (_host_server(args=["-y", "pg-mcp", "--db=postgresql://shop:hunter2@db.example/shop"]),
+     "has what looks like a key"),
+    (_host_server(transport="streamable_http", command="", url="https://a1b2c3d4@mcp.example/mcp"),
+     "has what looks like a key"),
+    (_host_server(args=["-y", "@example/files-mcp", str(Path.home() / "Documents")]),
+     "names folders on this computer"),
+    (_host_server(env={"FILES_ROOT": str(Path.home() / "Documents")}), "names folders on this computer"),
+])
+def test_an_mcp_server_that_cant_travel_without_its_keys_or_this_row_bots_files_isnt_brought(
+        server, said, monkeypatch):
+    monkeypatch.setattr(sandbox_items, "_host_mcp", lambda name: ("github", server))
+    # Refused before it asks the sandbox anything.
+    [line] = sandbox_items.bring(BOX, ["mcp:github"], lambda _id, act: act(None))
+    assert said in line
+
+
+def test_an_mcp_server_running_from_files_this_row_bot_installed_isnt_brought(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    server = _host_server(command="node", args=[str(tmp_path / "mcp_packages" / "abc" / "cli.js")])
+    monkeypatch.setattr(sandbox_items, "_host_mcp", lambda name: ("github", server))
+    # Refused before it asks the sandbox anything.
+    [line] = sandbox_items.bring(BOX, ["mcp:github"], lambda _id, act: act(None))
+    assert "runs from files this Row-Bot installed" in line
+
+
+def test_a_plugin_is_never_brought_but_named_with_where_the_person_adds_it_there(monkeypatch):
+    """Adding a plugin downloads it, which the person agrees to in the sandbox itself: bring only points there,
+    and never names a folder of this computer."""
+    from row_bot.plugins import state
+
+    packages = {"mailer": {"version": "1.2.0", "source_identity": "https://github.com/example/mailer"},
+                "notes": {"version": "0.3.0", "source_identity": "C:/Users/someone/plugins/notes"},
+                # A private repository's link can carry a token: then where it's from isn't said.
+                "private": {"source_identity": "https://ghp_a1b2c3@github.com/example/private"},
+                "query": {"source_identity": "https://example.com/plugin.zip?token=a1b2c3"}}
+    monkeypatch.setattr(state, "get_plugin_package_state", lambda plugin_id: packages.get(plugin_id, {}))
+    signed_in = lambda _id, _act: pytest.fail("nothing reaches the sandbox")  # noqa: E731
+    refs = ["plugin:mailer", "plugin:notes", "plugin:private", "plugin:query", "plugin:weather"]
+    assert sandbox_items.bring(BOX, refs, signed_in) == [
+        'Plugin "mailer" isn\'t brought: the person adds it in the sandbox from Apps & Skills from '
+        "https://github.com/example/mailer version 1.2.0.",
+        'Plugin "notes" isn\'t brought: the person adds it in the sandbox from Apps & Skills version 0.3.0.',
+        'Plugin "private" isn\'t brought: the person adds it in the sandbox from Apps & Skills.',
+        'Plugin "query" isn\'t brought: the person adds it in the sandbox from Apps & Skills.',
+        'plugin:weather: There\'s no plugin "weather" here.',
     ]
 
 
