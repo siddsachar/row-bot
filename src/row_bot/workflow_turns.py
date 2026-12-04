@@ -196,8 +196,8 @@ def _send(task: Mapping[str, Any], thread_id: str, run_id: str, index: int, *, t
 def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str = "", answer: str = "") -> None:
     """A turn in a conversation ended: move its workflow run on, if one is going there.
 
-    *answer* is what the model wrote after its last tool call: the run's notice quotes it, not the progress
-    line the turn opened with (G19).
+    *answer* is what the model wrote after its last tool call (its notes for the next run aside): the run's
+    notice quotes it and its channels get it, not the progress lines the turn opened with (G19, F4).
 
     Runs in the turn's own producer before the turn is finished, so the next message is
     scheduled in time to follow it; the run's end (delivery, notices) runs in the background.
@@ -320,7 +320,8 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
         if status == "failed" and tasks.switches_off_if_this_run_fails(task):
             text += "\n" + tasks.OFF_AFTER_FAILURES_LINE  # One added line, never a message of its own.
         if reply and status in {"completed", "unsure"}:
-            text += "\n\n" + reply
+            # The answer, not the turn's progress lines ("Let me take a look…") before it (F4).
+            text += "\n\n" + (answer or reply)
         try:
             with sandbox_outbox.collecting() as written:
                 delivery_status, delivery_detail = tasks._deliver_to_channels(dict(task), text)
