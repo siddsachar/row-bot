@@ -138,6 +138,55 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
         assert agent["instructions"] == "Answer from the order list; never promise a refund."
 
 
+REFUND_SKILL = """---
+name: refund_check
+display_name: Refund check
+description: Checks a refund against the shop's rules.
+---
+
+Refund only within 30 days, and only to the card that paid.
+"""
+
+
+def test_a_skill_proposed_here_or_a_skill_folder_in_the_workspace_is_brought_without_applying_it(
+        service, library, monkeypatch):  # noqa: F811
+    from row_bot import approval_rules, evolution, skills
+
+    new = {"id": "prop-new", "proposal_type": "create_skill", "status": "ready", "payload": {
+        "name": "order_notes", "display_name": "Order notes", "description": "Notes on each new order.",
+        "instructions": "Write one line per new order: who, what, when."}}
+    change = {"id": "prop-change", "proposal_type": "patch_skill", "status": "ready",
+              "payload": {"target_skill": "order_notes", "append": "Flag rush orders."}}
+    proposals = [new]
+    monkeypatch.setattr(evolution, "list_proposals", lambda **_kwargs: list(proposals))
+    monkeypatch.setattr(evolution, "apply_proposal", lambda *a, **k: pytest.fail("a proposal is never applied here"))
+    workspace = library / "work"
+    (workspace / "skills" / "refund_check").mkdir(parents=True)
+    (workspace / "skills" / "refund_check" / "SKILL.md").write_text(REFUND_SKILL, encoding="utf-8")
+    monkeypatch.setattr(approval_rules, "workspace_root", lambda: str(workspace))
+    with _client(service) as client:
+        box = _sandbox(client)
+        refs = ["skill:Order notes", "skill:skills/refund_check", "skill:shipping_rules"]
+        assert sandbox_items.bring(BOX, refs, lambda _id, act: act(box)) == [
+            'Brought skill "Order notes" (the proposed version, not applied in this Row-Bot).',
+            "Brought skill \"Refund check\" (from the workspace's skills/refund_check).",
+            'skill:shipping_rules: There\'s no skill "shipping_rules" here: none of the person\'s own, none '
+            "proposed, and no skill folder by that path in the workspace (built-in skills are there already).",
+        ]
+        skills.load_skills()
+        assert skills.get_skill("order_notes").instructions.strip() == "Write one line per new order: who, what, when."
+        assert skills.get_skill("refund_check").description == "Checks a refund against the shop's rules."
+
+        # A proposed change to one of the person's own skills is named by its proposal: its name is the skill's.
+        proposals.append(change)
+        box = _sandbox(client)
+        [said] = sandbox_items.bring(BOX, ["skill:prop-change"], lambda _id, act: act(box))
+        assert said.endswith("(the proposed version, not applied in this Row-Bot).")
+        skills.load_skills()
+        assert skills.get_skill("order_notes").instructions.strip() == (
+            "Write one line per new order: who, what, when.\n\nFlag rush orders.")
+
+
 def test_text_with_a_key_in_it_is_never_brought_or_kept(service, library, monkeypatch):  # noqa: F811
     from row_bot import tasks
 
@@ -392,6 +441,10 @@ def test_an_mcp_server_is_brought_turned_off_without_its_keys_sign_in_folder_or_
     (_host_server(args=["-y", "@example/files-mcp", str(Path.home() / "Documents")]),
      "names folders on this computer"),
     (_host_server(env={"FILES_ROOT": str(Path.home() / "Documents")}), "names folders on this computer"),
+    # From the drive's root on Windows, or the system's: on either system.
+    (_host_server(args=["-y", "@example/files-mcp", "\\shop\\orders"]), "names folders on this computer"),
+    (_host_server(args=["-y", "@example/files-mcp", "--root=/srv/shop"]), "names folders on this computer"),
+    (_host_server(env={"FILES_ROOT": "D:orders"}), "names folders on this computer"),
 ])
 def test_an_mcp_server_that_cant_travel_without_its_keys_or_this_row_bots_files_isnt_brought(
         server, said, monkeypatch):
@@ -399,6 +452,14 @@ def test_an_mcp_server_that_cant_travel_without_its_keys_or_this_row_bots_files_
     # Refused before it asks the sandbox anything.
     [line] = sandbox_items.bring(BOX, ["mcp:github"], lambda _id, act: act(None))
     assert said in line
+
+
+def test_a_windows_programs_switch_isnt_taken_for_a_folder(monkeypatch):
+    server = _host_server(command="cmd", args=["/c", "npx", "-y", "@example/github-mcp"])
+    monkeypatch.setattr(sandbox_items, "_host_mcp", lambda name: ("github", server))
+    asked: list[str] = []
+    sandbox_items.bring(BOX, ["mcp:github"], lambda _id, act: asked.append("the sandbox"))
+    assert asked == ["the sandbox"], "not refused: it went on to the sandbox"
 
 
 def test_an_mcp_server_running_from_files_this_row_bot_installed_isnt_brought(tmp_path, monkeypatch):

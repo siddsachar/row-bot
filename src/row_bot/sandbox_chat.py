@@ -210,12 +210,16 @@ class SandboxClient:
         self.command(f"/api/v1/approvals/{approval_id}/commands", "approval.resolve", payload, str(view["revision"]))
 
 
+class NoSuchChat(SandboxChatError):
+    """The chat (or approval) isn't in the sandbox any more: a reset clears its chats."""
+
+
 def _refused(status: int, answer: Any) -> SandboxChatError:
     code = str(answer.get("code") or "") if isinstance(answer, dict) else ""
     if status == 429:
         return SandboxBusy()
     if status == 404 or code == "not_found":
-        return SandboxChatError("The sandbox has no such chat or approval (any more).")
+        return NoSuchChat("The sandbox has no such chat or approval (any more).")
     if code == "generation_active":
         return SandboxChatError("That chat is still answering: send with this chat and no message to read its "
                                 "reply; don't send the message again.")
