@@ -318,6 +318,18 @@ test('a question with no recommended option offers each alike above the page, no
       'My Claude (your Claude plan) sign-in',
       'None',
     ]);
+    // A long option never covers the question: each sits beside it or under it.
+    const question = await status
+      .getByText('Which of your sign-ins', { exact: false })
+      .boundingBox();
+    for (const button of await status.getByRole('button').all()) {
+      const box = await button.boundingBox();
+      expect(question && box).toBeTruthy();
+      expect(
+        box!.y >= question!.y + question!.height - 1 ||
+          box!.x >= question!.x + question!.width - 1,
+      ).toBe(true);
+    }
     await everywhere(
       page,
       info,

@@ -1251,7 +1251,8 @@ button.conversation-waiting-chip:hover {
 .turn-notice-text span {
   color: var(--text-secondary);
 }
-/* An app tool's labelled fields keep their own line breaks (B332): the card shows the first lines, Details all. */
+/* An app tool's labelled fields (B332), and any reason written in lines (a proposed skill's instructions), keep
+   their own line breaks: the card shows the first lines, Details all. */
 .approval-card-reason[data-fields] {
   display: -webkit-box;
   overflow: hidden;

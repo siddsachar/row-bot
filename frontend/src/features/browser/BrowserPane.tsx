@@ -758,7 +758,12 @@ function PaneStatus({
           ? options.map((_option, index) => index)
           : [];
     return (
-      <div className="browser-status" data-tone="accent" role="status">
+      <div
+        className="browser-status"
+        data-tone="accent"
+        data-choices={choices.length > 0 || undefined}
+        role="status"
+      >
         <KeyRound size={16} aria-hidden className="browser-status-icon" />
         <span className="browser-status-text">
           <strong>Row-Bot is waiting for you.</strong> {asked.question.question}

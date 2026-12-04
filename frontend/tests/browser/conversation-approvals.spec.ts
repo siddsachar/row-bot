@@ -213,6 +213,11 @@ test('applying a skill proposal asks in words, never with its data', async ({
     'Adds the skill “Linen Shop Email Replies”: Turn a customer email into a short, polite reply',
   );
   await expect(card).toContainText('Its instructions:');
+  // Its instructions keep their own lines, so a heading never runs on from the line before it.
+  await expect(card.locator('.approval-card-reason')).toHaveCSS(
+    'white-space',
+    'pre-wrap',
+  );
   await expect(card).not.toContainText('"skill_name"');
   await views(page, info, 'apply-proposal-card');
   await page.setViewportSize(PHONE);
