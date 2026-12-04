@@ -248,6 +248,25 @@ def _close_process_containment(state: TrackedProcess) -> bool:
         return state.containment_closed
 
 
+def release_tracked_process(state: TrackedProcess) -> bool:
+    """Leave this owned process, with everything it started, running after Row-Bot's own process exits (the
+    end of a headless ``row-bot run``): its containment no longer ends it with Row-Bot. Called last, as Row-Bot
+    exits; the app never calls it, so quitting the app still ends every process. False if it has ended or
+    couldn't be released (it then ends with Row-Bot, as before)."""
+    with state.lifetime_lock:
+        if state.containment_closed is not None or state.process.poll() is not None:
+            return False
+        try:
+            if state.verify_receipt:
+                state.process.stdin.write(b"release\n")
+                state.process.stdin.flush()
+            if state.job is not None and not state.job.release():
+                return False
+        except (OSError, ValueError):
+            return False
+        return True
+
+
 def stop_tracked_process(state: TrackedProcess) -> None:
     """Request cleanup of this exact owned process, without arbitrary PID input."""
     with state.lock:

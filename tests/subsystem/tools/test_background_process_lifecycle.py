@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import os
 import socket
+import subprocess
 import sys
 import time
+from pathlib import Path
 
 import psutil
 import pytest
@@ -45,6 +47,29 @@ server.bind(("127.0.0.1", 0))
 server.listen()
 print(f"Serving on http://127.0.0.1:{server.getsockname()[1]}/", flush=True)
 time.sleep(600)
+"""
+
+# A server that writes a lot: it would block on a full pipe, or die writing to a closed one, if nothing read it.
+CHATTY = """
+import sys, time
+beats = sys.argv[1]
+for beat in range(60000):
+    print("x" * 1000, flush=True)
+    with open(beats, "w") as out:
+        out.write(str(beat))
+    time.sleep(0.01)
+"""
+
+# Row-Bot's own process: it starts the server as a background process, then exits, released (as a headless run
+# ends) or not (as the app's process ends).
+HOST = """
+import sys
+from row_bot import background_processes as processes
+chatty, beats, folder, mode = sys.argv[1:5]
+record = processes.start("run", [sys.executable, chatty, beats], command="chatty server", folder=folder)
+print(record.pid, flush=True)
+if mode == "release":
+    processes.release_running()
 """
 
 
@@ -202,3 +227,46 @@ def test_stop_finishes_when_macos_refuses_to_signal_a_group_that_already_ended(t
     assert processes.wait(record, 30)
     assert record.outcome == "stopped"
     assert not processes.owns_local_origin(record.urls[0])
+
+
+def _server_after_row_bot_exits(tmp_path, mode: str) -> tuple[int, Path]:
+    scripts = {name: tmp_path / f"{name}.py" for name in ("chatty", "host")}
+    scripts["chatty"].write_text(CHATTY, encoding="utf-8", newline="\n")
+    scripts["host"].write_text(HOST, encoding="utf-8", newline="\n")
+    beats = tmp_path / "beats.txt"
+    host = subprocess.run([sys.executable, str(scripts["host"]), str(scripts["chatty"]), str(beats),
+                           str(tmp_path), mode], capture_output=True, text=True, timeout=60,
+                          env={**os.environ, "ROW_BOT_DATA_DIR": str(tmp_path / "host-data")})
+    assert host.returncode == 0, host.stderr
+    return int(host.stdout.split()[0]), beats
+
+
+def _beat(beats: Path) -> int:
+    try:
+        return int(beats.read_text(encoding="utf-8") or 0)
+    except (OSError, ValueError):
+        return -1
+
+
+def test_a_server_a_headless_run_started_keeps_running_and_writing_after_the_run_exits(tmp_path):
+    """The end of a ``row-bot run`` releases what is running (``headless.run``): the server outlives the run's
+    process, and its output, with nobody reading it any more, never blocks or ends it."""
+    server, beats = _server_after_row_bot_exits(tmp_path, "release")
+    try:
+        time.sleep(2)  # Far more output than a pipe holds.
+        before = _beat(beats)
+        time.sleep(1)
+        assert psutil.pid_exists(server) and not _gone(server, timeout=0.1)
+        assert _beat(beats) > before >= 0, "still writing, so nothing blocks it"
+    finally:
+        _kill(server)
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="On macOS the app's quit (stop_all) ends them; no containment")
+def test_without_a_release_a_server_ends_with_row_bots_process(tmp_path):
+    """The app never releases: its process ending (even without Quit's stop_all) still ends what it started."""
+    server, _beats = _server_after_row_bot_exits(tmp_path, "keep")
+    try:
+        assert _gone(server)
+    finally:
+        _kill(server)
