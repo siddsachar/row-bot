@@ -392,9 +392,10 @@ def _build_query(latest_user_text: str, recent_user_texts: list[str]) -> str:
     for piece in pieces:
         if not piece:
             continue
-        if len(query) + len(piece) + 1 > AUTO_RECALL_MAX_QUERY_CHARS:
+        remaining = AUTO_RECALL_MAX_QUERY_CHARS - len(query) - bool(query)
+        if remaining <= 0:
             break
-        query = f"{query} {piece}".strip()
+        query = f"{query} {piece[:remaining]}".strip()
     return query[:AUTO_RECALL_MAX_QUERY_CHARS]
 
 
