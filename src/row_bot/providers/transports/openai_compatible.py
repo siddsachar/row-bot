@@ -35,6 +35,10 @@ _REFUSED: dict[tuple[str, str], set[str]] = {}
 _REFUSED_LOCK = threading.Lock()
 _REPLAY_FIELDS = ("reasoning_content", "reasoning_details", "reasoning")
 
+
+class EmptyAnswerError(RuntimeError):
+    """A server elsewhere sent no text and no tool call, twice in a row: the step ends with no answer."""
+
 OPENAI_COMPATIBLE_READ_TIMEOUT_ENV = "ROW_BOT_OPENAI_COMPATIBLE_READ_TIMEOUT"
 DEFAULT_OPENAI_COMPATIBLE_READ_TIMEOUT = 900.0
 OPENAI_COMPATIBLE_CONNECT_TIMEOUT = 10.0
@@ -461,7 +465,7 @@ class ChatOpenAICompatible(BaseChatModel):
         if not (content.strip() or tool_calls) and not _runs_on_this_computer(self.endpoint):
             name = str(self.endpoint.get("display_name") or self.endpoint.get("name") or "The endpoint")
             if asked_again:
-                raise RuntimeError(f"{name} sent an empty answer twice for {self.model_name}, so Row-Bot stopped "
+                raise EmptyAnswerError(f"{name} sent an empty answer twice for {self.model_name}, so Row-Bot stopped "
                                    "this step. Try again, or try another model or host.")
             logger.warning("custom_openai_stream: empty answer; asking once more provider=%s model=%s",
                            self.endpoint.get("provider_id") or "custom", self.model_name)

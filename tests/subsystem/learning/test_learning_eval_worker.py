@@ -583,3 +583,52 @@ def test_the_runner_asks_for_turns_only_for_practice_tasks_and_keeps_a_passing_o
 
     assert kept.turn is not None and sample.turn is None
     assert [asked[3] for asked in worker.asked] == [{"turn": True}, {}]
+
+
+def test_an_endpoint_elsewhere_that_answers_empty_twice_fails_the_task_and_is_counted(data_dir, monkeypatch):
+    """A custom endpoint elsewhere that sends no answer is asked once more, then its error ends the turn. In an
+    evaluation that is the same failed, counted "no answer" a local model's empty turn is, never a model-call
+    error dropped from the comparison."""
+
+    import row_bot.providers.config as provider_config
+    import row_bot.providers.runtime as runtime
+    from row_bot import models, secret_store
+    from langchain_core.tools import tool
+
+    from row_bot.learning.evaluation import CaseResult
+    from row_bot.providers import custom, usage_ledger
+    from row_bot.tools import registry
+    from tests.helpers.fake_chat_endpoint import MODEL, ScriptedReply, fake_chat_endpoint
+    from tests.helpers.learning_turns import AgentTurns
+
+    @tool
+    def look(path: str) -> str:
+        """List a folder."""
+        return ""
+
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", data_dir / "providers.json")
+    monkeypatch.setattr(secret_store, "_backend_override", secret_store.MemoryBackend())
+    monkeypatch.setattr(models, "adopt_saved_default", lambda ref: None)
+    monkeypatch.setattr(registry, "set_tool_config", lambda *args, **kwargs: None)
+    monkeypatch.setattr(eval_worker, "_ledger_rows", lambda after: ([], 0))
+    monkeypatch.setattr(eval_worker, "_forget_task", lambda thread_id: None)
+    for name in ("on_chat_model_start", "on_llm_end", "on_llm_error", "raise_error"):
+        monkeypatch.setattr(usage_ledger.UsageLedgerCallback, name, getattr(usage_ledger.UsageLedgerCallback, name))
+    gate = eval_worker._TaskGate()  # noqa: SLF001 - the worker's own gate, on the usage ledger's callback
+    eval_worker._install_gate(gate)  # noqa: SLF001
+    task = next(item for item in visible_tasks() if item.pack == "document_lookups")
+
+    with fake_chat_endpoint([ScriptedReply()]) as fake:
+        custom.save_custom_endpoint({"id": "elsewhere", "base_url": fake.url, "transport": "openai_chat",
+                                     "auth_required": False})
+        model = runtime.create_chat_model(MODEL, provider_id=custom.custom_provider_id("elsewhere"))
+        usage_ledger.attach_usage_ledger(model, provider_id=custom.custom_provider_id("elsewhere"), model_name=MODEL)
+        turns = AgentTurns(monkeypatch, model, [look])
+        spec = {"arms": [{"name": "main", "model_ref": turns.model_ref}], "code_backend": "local"}
+        message = {"id": 1, "task": task.to_dict(), "arm": "main", "budget": {"task_tokens": 100_000}, "timeout": 30}
+        frame = eval_worker._run_task(message, spec, [], gate, data_dir)  # noqa: SLF001
+
+    assert len(fake.agent_requests()) == 2, "asked once more, then the turn ended"
+    case = frame["case"]
+    assert (case["status"], case["detail"], case["cause"]) == ("failed", "the turn ended without an answer", "no_answer")
+    assert CaseResult(task.id, "pack", task.kind_of_work, case["status"], case["check"]).counted

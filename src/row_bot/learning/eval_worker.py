@@ -1003,6 +1003,8 @@ class _TaskGate:
         # The failed model calls' own errors (the provider's text, not the turn's friendly line), so
         # a runtime's refusal of the model's malformed tool call is told apart from an outage (O70).
         self.errors: list[str] = []
+        # An endpoint elsewhere answered empty twice: the turn ended without an answer, as one on this computer does.
+        self.empty_answer = False
         # A practice task asked for its turn (L4b): the last model call's request and reply as sent.
         self.keep_turn = False
         self.request: dict[str, Any] | None = None
@@ -1015,6 +1017,7 @@ class _TaskGate:
         self.sent = {}
         self.estimated = 0
         self.errors = []
+        self.empty_answer = False
         self.keep_turn = keep_turn
         self.request = self.reply = None
 
@@ -1056,7 +1059,10 @@ class _TaskGate:
         return {**self.request, "reply": self.reply, "purpose": "agent"}
 
     def failed(self, error: BaseException) -> None:
+        from row_bot.providers.transports.openai_compatible import EmptyAnswerError
+
         self.errors.append(str(error)[:2000])
+        self.empty_answer = self.empty_answer or isinstance(error, EmptyAnswerError)
 
     @property
     def malformed_call(self) -> bool:
@@ -1281,6 +1287,8 @@ def _run_task(message: Mapping[str, Any], spec: Mapping[str, Any], tools: list[s
     elif outcome["status"] == "error" and gate.malformed_call:
         # The runtime refused the model's own malformed tool call: the model wrote it, so it failed (O70).
         status, detail = "failed", MALFORMED_DETAIL
+    elif outcome["status"] == "error" and gate.empty_answer:
+        status, detail = "failed", "the turn ended without an answer"  # counted, as a local model's empty turn is
     elif outcome["status"] == "error":
         status, detail = "error", "the model call failed: " + "; ".join(outcome["errors"])[:200]
         logging.getLogger(__name__).info("An evaluation turn failed: %s", "; ".join(outcome["errors"])[:500])
