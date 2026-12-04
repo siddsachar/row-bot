@@ -347,6 +347,8 @@ def test_a_run_waits_for_the_wait_its_model_set_then_carries_on_and_answers(monk
     assert "What you said to do then: Report the build." in result.prompts[1]
     assert (result.status, result.exit_code, result.answer) == ("done", EXIT_DONE, "The build is done: 3 tests pass.")
     assert waits.waiting(turns.thread_id) == []
+    # A published trace shows that turn came from Row-Bot's wait, not from the task.
+    assert result.waits == [{"label": "the build has had time to finish", "outcome": "happened"}]
 
 
 def test_the_time_limit_ends_a_run_that_still_waits_with_a_plain_reason(monkeypatch, tmp_path, polls):
@@ -383,6 +385,7 @@ def test_the_time_limit_ends_a_run_that_still_waits_with_a_plain_reason(monkeypa
                              "“the build has had time to finish”")
     assert result.prompts == ["Build it"]
     assert waits.waiting(turns.thread_id) == [], "a run that gave up leaves no wait to start a turn later"
+    assert result.waits == [{"label": "the build has had time to finish", "outcome": "timed_out"}]
 
 
 def test_a_run_with_nothing_to_wait_for_ends_at_once(monkeypatch, tmp_path, polls):

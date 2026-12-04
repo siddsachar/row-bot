@@ -72,6 +72,9 @@ class RunResult:
     refused_actions: list[dict[str, str]] = field(default_factory=list)
     unanswered_questions: int = 0
     prompts: list[str] = field(default_factory=list)
+    # The waits the model set, as each ended: ``happened`` or ``ran_out`` (each started a turn), or
+    # ``timed_out`` (the run's --timeout came first).
+    waits: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def exit_code(self) -> int:
@@ -324,10 +327,11 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
                     continue
                 # A wait the model set (a background job to finish, a time to come) starts its turn when it ends,
                 # as the app's ticker would start it: the run waits for it, within its --timeout.
-                prompt = _when_a_wait_ends(thread_id, stop)
+                prompt = _when_a_wait_ends(thread_id, stop, result)
                 if prompt is None and stop.is_set() and (awaited := _awaited(thread_id)):
                     for record in awaited:
                         waits.stop(record["id"], by="row-bot")
+                        result.waits.append({"label": record["label"], "outcome": "timed_out"})
                     labels = "; ".join(f"“{record['label']}”" for record in awaited)
                     result.stop("budget", f"the run's --timeout of {options.timeout:g} seconds ran out while it "
                                 f"waited for {labels}")
@@ -353,14 +357,17 @@ def _awaited(thread_id: str) -> list[dict[str, Any]]:
     return [record for record in waits.waiting(thread_id) if record["kind"] != "watch"]
 
 
-def _when_a_wait_ends(thread_id: str, stop: threading.Event) -> str | None:
-    """The prompt of the turn the conversation's first wait to end starts, looked for every few seconds; None
-    when nothing is waited for, or once *stop* is set."""
+def _when_a_wait_ends(thread_id: str, stop: threading.Event, result: RunResult) -> str | None:
+    """The prompt of the turn the conversation's first wait to end starts (the wait recorded in *result*), looked
+    for every few seconds; None when nothing is waited for, or once *stop* is set."""
     from row_bot import waits
 
     while _awaited(thread_id):
-        prompt = waits.next_turn(thread_id)
-        if prompt is not None:
+        ended = waits.next_turn(thread_id)
+        if ended is not None:
+            prompt, record = ended
+            result.waits.append({"label": record["label"],
+                                 "outcome": "ran_out" if record["status"] == "ran_out" else "happened"})
             return prompt
         if stop.wait(WAIT_POLL_SECONDS):
             return None
@@ -495,6 +502,7 @@ def _write_outputs(options: RunOptions, result: RunResult, thread_id: str, start
         "turns": result.turns,
         "refused_actions": result.refused_actions,
         "unanswered_questions": result.unanswered_questions,
+        "waits": result.waits,
         "usage": usage,
         "harness_text": text,
         "started_at": _iso(started),
@@ -505,7 +513,7 @@ def _write_outputs(options: RunOptions, result: RunResult, thread_id: str, start
         messages, session_id=thread_id or "row-bot-run", agent_version=__version__, model_name=result.model,
         prompts=result.prompts, usage=usage, agent_extra={"harness_text": text},
         extra={"status": result.status, "exit_code": result.exit_code, "reason": result.reason,
-               "approval": options.approval, "refused_actions": result.refused_actions},
+               "approval": options.approval, "refused_actions": result.refused_actions, "waits": result.waits},
     )
     _write(folder / "trajectory.json", json.dumps(trajectory, ensure_ascii=False, indent=1, default=str))
     _write(folder / "answer.md", result.answer)

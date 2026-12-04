@@ -402,10 +402,11 @@ def tick(now: float | None = None) -> int:
     return started
 
 
-def next_turn(conversation_id: str, now: float | None = None) -> str | None:
+def next_turn(conversation_id: str, now: float | None = None) -> tuple[str, dict[str, Any]] | None:
     """For a caller that runs the conversation's turns itself (``row-bot run``, which has no ticker): the first of
-    its waits (watches aside) that has happened or run out, ended now, and the prompt of the turn :func:`tick` would
-    start for it; None while each still waits. A check keeps its interval."""
+    its waits (watches aside) that has happened or run out, ended now: the prompt of the turn :func:`tick` would
+    start for it, and the wait as it ended (``status`` ``done`` or ``ran_out``). None while each still waits. A
+    check keeps its interval."""
     now = time.time() if now is None else now
     for record in waiting(conversation_id):
         if record["kind"] == "watch" or (record["every"] and record["next_at"] > now):
@@ -421,7 +422,7 @@ def next_turn(conversation_id: str, now: float | None = None) -> str | None:
                 _update(record["id"], next_at=now + record["every"])
             continue
         _update(record["id"], status="ran_out" if ran_out else "done", result=outcome.words, ended_at=now)
-        return _prompt(record, outcome.words, ran_out=ran_out)[0]
+        return _prompt(record, outcome.words, ran_out=ran_out)[0], get(record["id"]) or record
     return None
 
 
