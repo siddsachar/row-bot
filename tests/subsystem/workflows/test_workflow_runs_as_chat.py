@@ -157,6 +157,29 @@ def test_a_runs_notice_quotes_its_answer_not_the_line_it_opened_with(workflows, 
     assert (done["status"], done["notice"]) == ("completed", answer)
 
 
+def test_a_runs_channels_get_its_answer_not_the_lines_it_worked_through(workflows, platform, monkeypatch):  # noqa: F811
+    """F4: the delivered message opened with "Let me take a look at what's in the inbox." and each step's line,
+    and the replies it drafted were cut off when it kept its notes for the next run after writing them."""
+    from row_bot.agent import ToolCallPayload
+    opening = "Let me take a look at what's in the inbox."
+    answer = "Reply to Maya: thanks for waiting, I'm checking order 1042 now."
+    notes = "Notes for the next run are updated."  # Live tokens carry no break between steps.
+    read = ToolCallPayload("Read file", raw_name="workspace_read_file", call_id="read-1")
+    keep = ToolCallPayload("Update workflow", raw_name="task_update", call_id="notes-1")
+    fake = Recording(reply(f"{opening}\n\n{answer}\n\n{notes}", ("token", opening), ("tool_call", read),
+                           ("tool_done", {"tool_call_id": "read-1", "name": "Read file"}), ("token", answer),
+                           ("tool_call", keep), ("tool_done", {"tool_call_id": "notes-1", "name": "Update workflow"}),
+                           ("token", notes)))
+    delivered: list[str] = []
+    monkeypatch.setattr(workflows, "_deliver_to_channels", lambda task, text, **_: (delivered.append(text), ("", ""))[1])
+    task = create(workflows, "Draft replies to the inbox.", name="Email replies")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", answer)
+    assert delivered == [f"Finished · nothing was posted or sent\n\n{answer}\n\n{notes}"]
+
+
 @pytest.mark.parametrize("heading", ["## Meetings & schedule", "**Meetings & schedule**"])
 def test_a_runs_notice_skips_an_answer_that_opens_with_a_heading(workflows, platform, heading):  # noqa: F811
     """A3: a morning brief's notice said only "Meetings & schedule", its first section's title."""

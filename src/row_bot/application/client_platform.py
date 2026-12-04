@@ -217,6 +217,18 @@ def _buddy(conversation_id: str, event_type: str, label: str, **payload: Any) ->
         _LOG.debug("Buddy event failed for %s", conversation_id, exc_info=True)
 
 
+def _keeps_notes(event: tuple, calls: set[str]) -> bool:
+    """Whether a tool event is a task_update, how a workflow's run keeps its notes for the next run. It
+    doesn't end the run's answer: the notes are often kept after it's written (F4)."""
+    payload = event[1] if len(event) > 1 else None
+    if event[0] == "tool_call":
+        if getattr(payload, "runtime_name", "") != "task_update":
+            return False
+        calls.add(str(getattr(payload, "call_id", "") or ""))
+        return True
+    return isinstance(payload, dict) and str(payload.get("tool_call_id") or "") in calls
+
+
 def _buddy_follows(conversation_id: str, event: tuple, handle: Any = None) -> None:
     kind, payload = event[0], event[1] if len(event) > 1 else None
     if kind == "tool_call":
@@ -1910,9 +1922,13 @@ class ClientPlatformService:
 
         def producer() -> None:
             from row_bot.application.conversation_followups import after_platform_turn, live_goal
+            from row_bot.agent import _append_step_words
             status = "interrupted"
             final_text = ""
             last_reply = ""  # What the model wrote after its last tool call.
+            run_answer: list[str] = []  # The same for a workflow's run, which its notes for the next run don't end (F4).
+            notes_calls: set[str] = set()
+            after_notes = False  # The words after its notes are a new step, a new paragraph.
             used_tools = False
             error_text = ""  # A provider limit here makes a goal wait (B244).
             started_goal = None
@@ -2011,9 +2027,16 @@ class ClientPlatformService:
                         self.observe_event(conversation_id, event, handle)
                         _buddy_follows(conversation_id, event, handle)
                         if event[0] == "token":
-                            last_reply += str(event[1] or "") if len(event) > 1 else ""
+                            piece = str(event[1] or "") if len(event) > 1 else ""
+                            last_reply += piece
+                            if piece:
+                                _append_step_words(run_answer, piece, after_notes)
+                                after_notes = False
                         elif event[0] in {"tool_call", "tool_done"}:
                             last_reply = ""  # A progress line before a tool isn't how the turn ended (F7).
+                            after_notes = _keeps_notes(event, notes_calls)
+                            if not after_notes:
+                                run_answer = []
                             used_tools = True
                         if event[0] == "done":
                             status = "completed"
@@ -2064,7 +2087,7 @@ class ClientPlatformService:
                     # A workflow's run moves on when its turn ends: its next message, or its outcome (F31).
                     from row_bot.workflow_turns import after_turn as after_workflow_turn
                     after_workflow_turn(conversation_id, status=status, reply=final_text, error_text=error_text,
-                                        answer=last_reply)
+                                        answer="".join(run_answer))
                 self.finish_execution(handle, status)
                 with _turn_end_step(conversation_id, "linked conversations"):
                     # The reply to a message from another conversation goes back to it, and the next waiting
