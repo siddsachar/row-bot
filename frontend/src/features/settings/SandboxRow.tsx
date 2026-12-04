@@ -196,7 +196,11 @@ export function SandboxRow({
           )}
           <IconButton
             size="sm"
-            label={`Save ${sandbox.name} as its starting point`}
+            label={
+              sandbox.status === 'running'
+                ? `Save ${sandbox.name} as its starting point. Restarts the sandbox.`
+                : `Save ${sandbox.name} as its starting point`
+            }
             disabled={busy || sandbox.status === 'starting'}
             onClick={() =>
               saved ? setConfirming('save') : void run(act('save'))

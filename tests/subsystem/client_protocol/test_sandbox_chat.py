@@ -69,8 +69,10 @@ def test_what_its_chat_waits_on_comes_back_and_the_persons_choice_goes_through_i
     service.stream_factory, service.resume_factory = fake.stream, fake.resume
     with _client(service) as client:
         sandbox = _sandbox(client)
+        assert not sandbox.busy()
         asked = sandbox.send("Run the Email replies workflow now.", MODEL)
         [waiting] = asked.waiting
+        assert sandbox.busy(), "a chat waiting on the person: stopping it would withdraw that"
         assert (waiting.kind, waiting.chat) == ("approval", asked.chat) and not asked.working
         assert sandbox.waiting() == [waiting], "every chat's, for answer"
         # A new message there would withdraw it, deciding for the person: refused, and it still waits.
@@ -83,6 +85,7 @@ def test_what_its_chat_waits_on_comes_back_and_the_persons_choice_goes_through_i
         sandbox.resolve(waiting.approval_id, view, approve=True)
         done = sandbox.follow(asked.chat)
         assert done.reply == "Sent the reply to the customer." and done.waiting == []
+        assert not sandbox.busy()
         assert fake.calls[1]["approved"] is True
 
         with pytest.raises(sandbox_chat.SandboxChatError):  # Its nonce and revision were spent.
@@ -101,6 +104,7 @@ def test_a_chat_still_answering_says_so_and_a_new_message_there_waits_its_turn(s
         sandbox._clock = lambda: float(next(clock))
         busy = sandbox.send("Film a long demo.", MODEL, seconds=90)
         assert busy.working and busy.waiting == []
+        assert sandbox.busy(), "a chat still answering"
         with pytest.raises(sandbox_chat.SandboxChatError, match="still answering"):
             sandbox.send("And another.", MODEL, busy.chat)
         barrier.release.set()

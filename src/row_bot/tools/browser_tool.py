@@ -1331,6 +1331,9 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
             elif action == "reset":
                 item = sandboxes.reset(item.sandbox_id)
             elif action == "save":
+                # Stopping it for the copy would end a turn or withdraw an approval it waits on.
+                if item.status == "running" and sandbox_chat.signed_in(item.sandbox_id, lambda client: client.busy()):
+                    raise sandbox_chat.SandboxBusy()
                 item = sandboxes.save_starting_point(item.sandbox_id)
                 item = sandboxes.wait_running(item.sandbox_id, 90) or item
             elif action == "open":
@@ -1405,8 +1408,9 @@ _TOOLS: tuple[tuple[Any, str, str, type[BaseModel] | None], ...] = (
      "skills, agents or workspace files into it, never keys, chats or memory; a workflow arrives paused, so "
      "send \"run the X workflow now\" to try it; bring replaces its copy, so keep first what the person wants from it. keep copies a workflow, skill or agent made or changed in it back "
      "here when the person wants it here: the person sees what would change and decides. open signs this chat's "
-     "browser in to it, only to watch or film it. save keeps it as it is now as its starting point (saving again "
-     "replaces it); reset goes back there, else to its pack, keeping its sign-ins; start, stop, list.",
+     "browser in to it, only to watch or film it. save and reset only when the person asks: save makes the sandbox "
+     "as it is now its starting point (saving again replaces it); reset goes back to that starting point, or to its "
+     "pack if it has none, keeping its sign-ins. start, stop, list.",
      _SandboxInput),
 )
 

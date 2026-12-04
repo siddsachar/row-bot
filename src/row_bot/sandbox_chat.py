@@ -186,6 +186,17 @@ class SandboxClient:
                                      str(item.get("title") or ""), str(item.get("what") or ""), where))
         return found
 
+    def busy(self) -> bool:
+        """It's in the middle of something stopping it would break: a chat answering or waiting on the person
+        (an approval or question), or a workflow running."""
+        if self.waiting():
+            return True
+        chats = self.get("/api/v1/conversations?limit=200").get("items") or []
+        if any(chat.get("generation_state") or chat.get("activity_state") in {"active", "attention"}
+               for chat in chats):
+            return True
+        return any(task.get("active_run") for task in self.get("/api/v1/tasks?limit=100").get("items") or [])
+
     def approval(self, approval_id: str) -> dict[str, Any]:
         """What it asks, as its card shows it (ApprovalView)."""
         return self.get(f"/api/v1/approvals/{approval_id}")

@@ -380,8 +380,12 @@ def test_save_keeps_it_as_it_is_so_reset_goes_back_there_with_the_sign_in_it_has
                                                                                         monkeypatch):
     """X3: "Save as starting point" keeps its chats, settings and files as they are (a running one stops for the
     copy and starts again); Reset goes back there, never to the sign-in it had then; Back to the pack forgets it."""
+    from row_bot import sandbox_chat
     from row_bot.tools import browser_tool
 
+    idle = _Talk()
+    idle.waits = []  # Nothing it's in the middle of.
+    monkeypatch.setattr(sandbox_chat, "client", lambda _sandbox_id, **_kwargs: idle)
     sandbox = sandboxes.create("Demo shop", "shop")
     box = sandbox.sandbox_id
     data, workspace = _sign_in(home, box), home / "data" / "sandboxes" / box / "workspace"
@@ -416,6 +420,29 @@ def test_save_keeps_it_as_it_is_so_reset_goes_back_there_with_the_sign_in_it_has
     assert not (workspace / "notes.txt").exists() and not (data / "threads.db").exists()
     assert (workspace / "app" / "index.html").is_file() and sandboxes.model(box) == "model:openai:gpt-5.5"
     assert "starting point" not in browser_tool.sandbox("list")
+
+
+def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_process, home, monkeypatch):
+    """What a backup leaves out (keys, channel and app sign-ins, the browser's cookies) is never in it; a drive
+    without room refuses before anything stops."""
+    import shutil
+    from collections import namedtuple
+
+    box = sandboxes.create("Demo", "shop").sandbox_id
+    data = _sign_in(home, box)
+    (data / "plugin_secrets.json").write_text('{"mailer": "made-up"}', encoding="utf-8")
+    (data / "gmail").mkdir()
+    (data / "gmail" / "token.json").write_text("{}", encoding="utf-8")
+    (data / "threads.db").write_bytes(b"chats")
+    sandboxes.save_starting_point(box)
+    point = home / "data" / "sandboxes" / box / "starting-point" / "data"
+    assert sorted(path.name for path in point.iterdir()) == ["threads.db"]
+
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda _path: usage(10, 10, 0))
+    with pytest.raises(sandboxes.SandboxError, match="There isn't room to save it: about 0.1 GB is needed."):
+        sandboxes.save_starting_point(box)
+    assert (point / "threads.db").read_bytes() == b"chats", "the saved one stays"
 
 
 def test_settings_saves_a_starting_point_and_goes_back_to_the_pack(service, fake_process,  # noqa: F811
@@ -788,6 +815,9 @@ class _Talk:
     def waiting(self, chat=""):
         return list(self.waits)
 
+    def busy(self):
+        return bool(self.waits)
+
     def approval(self, approval_id):
         return self.view
 
@@ -806,6 +836,19 @@ def talking(fake_process, monkeypatch):
     sandboxes.start(box.sandbox_id)
     assert sandboxes.wait_running(box.sandbox_id, 5).status == "running"
     return box.sandbox_id, talk
+
+
+def test_save_never_stops_a_sandbox_in_the_middle_of_something(talking):
+    """Stopping it for the copy would end a chat's turn or withdraw the approval it waits on (as send never does)."""
+    from row_bot.tools import browser_tool
+
+    box, talk = talking
+    assert browser_tool.sandbox("save", sandbox=box) == (
+        "The sandbox is busy, so that wasn't done. Tell the person rather than retrying.")
+    assert sandboxes.get(box).status == "running" and not sandboxes.get(box).saved_at
+    talk.waits = []
+    assert "reset goes back to its saved starting point" in browser_tool.sandbox("save", sandbox=box)
+    assert sandboxes.get(box).saved_at
 
 
 def test_send_talks_to_its_row_bot_and_quotes_the_reply_with_its_name(talking):

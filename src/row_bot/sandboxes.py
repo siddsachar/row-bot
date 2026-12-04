@@ -536,21 +536,31 @@ def reset(sandbox_id: str, *, to_pack: bool = False) -> Sandbox:
 
 def save_starting_point(sandbox_id: str) -> Sandbox:
     """Kept as it is now (X3): its data folder and workspace, where Reset goes back to; one per sandbox, so saving
-    again replaces it. Its sign-in isn't part of it: a reset keeps the one it has then. A running sandbox stops
-    for the copy (its databases closed) and starts again."""
+    again replaces it. Never its sign-in or any other secret (what a backup leaves out): a reset keeps the sign-in
+    it has then. A running sandbox stops for the copy (its databases closed) and starts again. Refused, before
+    anything stops, when the drive hasn't room for the copy."""
+    from row_bot.profile_restore import SECRET_ENTRIES
+
     sandbox = get(sandbox_id)
     if sandbox is None:
         raise SandboxError("That sandbox is no longer here.")
+    folder = _folder(sandbox_id)
+    left_out = set(_SIGN_IN) | SECRET_ENTRIES
+
+    def kept(where: str, names: list[str]) -> list[str]:
+        return [name for name in names if Path(where) == folder / "data" and name in left_out]
+
+    needed = sum(path.stat().st_size for name in ("data", "workspace") for path in (folder / name).rglob("*")
+                 if path.is_file() and not path.is_symlink()
+                 and not (name == "data" and path.relative_to(folder / "data").parts[0] in left_out))
+    if needed > shutil.disk_usage(folder).free:
+        raise SandboxError(f"There isn't room to save it: about {max(needed / 1e9, 0.1):.1f} GB is needed.")
     was_running = sandbox.status in {"running", "starting"}
     with _LOCK:
         stop(sandbox_id)
-        folder = _folder(sandbox_id)
         point, partial = folder / _STARTING_POINT, folder / f"{_STARTING_POINT}.part"
         shutil.rmtree(partial, ignore_errors=True)
-        sign_in = set(_SIGN_IN)
-        shutil.copytree(folder / "data", partial / "data", symlinks=True,
-                        ignore=lambda where, names: [name for name in names
-                                                     if Path(where) == folder / "data" and name in sign_in])
+        shutil.copytree(folder / "data", partial / "data", symlinks=True, ignore=kept)
         shutil.copytree(folder / "workspace", partial / "workspace", symlinks=True)
         if (folder / _BROUGHT).is_file():
             shutil.copy2(folder / _BROUGHT, partial / _BROUGHT)
