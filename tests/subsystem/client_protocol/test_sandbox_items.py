@@ -70,7 +70,7 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
         service, library, monkeypatch):  # noqa: F811
     """The host and this sandbox share one test database, so the host's own items are read from fakes here."""
     from row_bot import agent_profiles, skills, tasks
-    from row_bot.application.task_controls import get_task_editor
+    from row_bot.application.task_controls import get_task_editor, update_saved_task
 
     skill_folder = library / "host-skill"
     skill_folder.mkdir()
@@ -118,6 +118,24 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
         agent = agent_profiles.get_agent_profile("shop_helper", enabled_only=False)
         assert agent["instructions"] == "Answer from the order list; never promise a refund."
 
+        # Changed in the sandbox since: bring replaces those changes, and says so.
+        update_saved_task(again["id"], replace(fields, prompts=("Read the orders.",)),
+                          expected_revision=get_task_editor(again["id"]).revision, validate=lambda: None)
+        assert skills.update_skill("order_notes", instructions="Changed in the sandbox.") is not None
+        agent_profiles.save_agent_profile({**agent, "instructions": "Changed in the sandbox."})
+        box = _sandbox(client)  # Each bring signs in afresh, so its commands have their own lane.
+        assert sandbox_items.bring(BOX, refs[:3], lambda _id, act: act(box)) == [
+            'Workflow "Email replies" was there already, with changes of its own: replaced them with this '
+            "Row-Bot's copy.",
+            "Skill \"Order notes\" was there already, with changes of its own: replaced them with this Row-Bot's copy.",
+            "Agent \"Shop helper\" was there already, with changes of its own: replaced them with this Row-Bot's copy.",
+        ]
+        assert get_task_editor(again["id"]).fields.prompts[1] == "Draft a reply to each, signed by the shop."
+        skills.load_skills()
+        assert skills.get_skill("order_notes").instructions.strip() == "One line per order."
+        agent = agent_profiles.get_agent_profile("shop_helper", enabled_only=False)
+        assert agent["instructions"] == "Answer from the order list; never promise a refund."
+
 
 def test_text_with_a_key_in_it_is_never_brought_or_kept(service, library, monkeypatch):  # noqa: F811
     from row_bot import tasks
@@ -128,7 +146,8 @@ def test_text_with_a_key_in_it_is_never_brought_or_kept(service, library, monkey
     with _client(service) as client:
         box = _sandbox(client)
         assert sandbox_items.bring(BOX, ["workflow:Email replies"], lambda _id, act: act(box)) == [
-            'workflow:Email replies: Workflow "Email replies" has what looks like a key, so it wasn\'t brought.']
+            'workflow:Email replies: Workflow "Email replies" has what looks like a key, so it wasn\'t brought. '
+            "Tell the person; don't copy it another way."]
         assert tasks.list_tasks() == []
     there = {**vars(_host_workflow().fields), "prompts": [f"Post with {key}."], "channels": None}
     with pytest.raises(sandbox_items.SandboxItemError, match="has what looks like a key, so it wasn't kept"):
@@ -136,6 +155,17 @@ def test_text_with_a_key_in_it_is_never_brought_or_kept(service, library, monkey
                     "/api/v1/tasks/box-email/editing": {"fields": there}}), "workflow:Email replies")
 
 
+def _folder_link(link, target) -> None:
+    """A link to a folder: a junction on Windows (no developer mode needed), a symbolic link elsewhere."""
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+@pytest.mark.platform
 def test_bring_copies_a_workspace_file_and_nothing_outside_the_workspace_or_through_a_link(library, monkeypatch):
     from row_bot import approval_rules
 
@@ -156,15 +186,12 @@ def test_bring_copies_a_workspace_file_and_nothing_outside_the_workspace_or_thro
         'file:../work-other/secret.txt: "../work-other/secret.txt" isn\'t in the workspace here.',
     ]
     assert (box / "orders" / "today.csv").read_text(encoding="utf-8") == "id,item\n1,mug\n"
-    try:
-        os.symlink(library / "work-other", workspace / "linked", target_is_directory=True)
-    except OSError:
-        pytest.skip("This computer doesn't let a test make links")
+    _folder_link(workspace / "linked", library / "work-other")
     (workspace / "reports").mkdir()
-    os.symlink(library / "work-other" / "secret.txt", workspace / "reports" / "secret.txt")
+    _folder_link(workspace / "reports" / "outside", library / "work-other")
     assert sandbox_items.bring(BOX, ["file:linked/secret.txt", "file:reports"], signed_in) == [
         'file:linked/secret.txt: "linked/secret.txt" isn\'t in the workspace here.',
-        'file:reports: "reports" has links in it, so it wasn\'t brought.',
+        'file:reports: "reports" has symbolic links or junctions in it, so it wasn\'t brought.',
     ]
     assert not list(box.rglob("secret.txt"))
 
@@ -226,7 +253,7 @@ def test_keep_says_when_it_changed_here_since_it_was_brought_and_a_new_scheduled
                               validate=lambda: None).task
     sandbox_items._remember(BOX, "workflow", "Email replies",
                             sandbox_items._compared(sandbox_items._workflow_fields(saved.fields),
-                                                    sandbox_items._WORKFLOW_FIELDS))
+                                                    sandbox_items._WORKFLOW_FIELDS), None)
     update_saved_task("host-email", replace(saved.fields, description="Answer new orders by noon"),
                       expected_revision=saved.revision, validate=lambda: None)
     there = {**vars(saved.fields), "prompts": ["Read the new orders."], "channels": None}

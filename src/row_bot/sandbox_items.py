@@ -95,7 +95,7 @@ def _no_keys(kind: str, name: str, *texts: Any, verb: str) -> None:
         for value in text if isinstance(text, (list, tuple)) else [text]:
             if any(found != SIGN_IN_CODE for found in scrub(str(value or "")).removed):
                 raise SandboxItemError(f'{kind.capitalize()} "{name}" has what looks like a key, so it wasn\'t '
-                                       f"{verb}.")
+                                       f"{verb}. Tell the person; don't copy it another way.")
 
 
 def _digest(value: Any) -> str:
@@ -120,11 +120,23 @@ def _brought(sandbox_id: str) -> dict[str, str]:
     return saved if isinstance(saved, dict) else {}
 
 
-def _remember(sandbox_id: str, kind: str, name: str, compared: dict[str, Any]) -> None:
-    record = {**_brought(sandbox_id), f"{kind}:{name.casefold()}": _digest(compared)}
+def _remember(sandbox_id: str, kind: str, name: str, compared: dict[str, Any], there: dict[str, Any] | None) -> None:
+    """What was brought (as it was here) and the sandbox's copy just after (as the sandbox keeps it)."""
+    key = f"{kind}:{name.casefold()}"
+    record = {**_brought(sandbox_id), key: _digest(compared), f"there:{key}": _digest(there)}
     path = _record_path(sandbox_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+
+
+def _replaced(what: str, sandbox_id: str, kind: str, name: str, there: dict[str, Any],
+              here: dict[str, Any]) -> str:
+    """Bring's line for a copy the sandbox had already: whether it had changes of its own (since it was last
+    brought, or, never brought, against this Row-Bot's) that bring just replaced."""
+    brought = _brought(sandbox_id).get(f"there:{kind}:{name.casefold()}")
+    if _digest(there) != (brought or _digest(here)):
+        return f"{what} was there already, with changes of its own: replaced them with this Row-Bot's copy."
+    return f"{what} was there already: updated it to this Row-Bot's copy."
 
 
 def _changed_since(sandbox_id: str, kind: str, name: str, compared: dict[str, Any] | None) -> list[str]:
@@ -173,6 +185,12 @@ def _sandbox_workflow_id(client: SandboxClient, name: str) -> str:
     return next((str(item["id"]) for item in page.get("items") or [] if _same(item.get("name", ""), name)), "")
 
 
+def _there_workflow(client: SandboxClient, name: str) -> dict[str, Any] | None:
+    task_id = _sandbox_workflow_id(client, name)
+    return _compared(_workflow_fields(client.get(f"/api/v1/tasks/{quote(task_id)}/editing")["fields"]),
+                     _WORKFLOW_FIELDS) if task_id else None
+
+
 def _bring_workflow(client: SandboxClient, sandbox_id: str, name: str) -> str:
     snapshot = _host_workflow(name)
     if snapshot is None:
@@ -183,16 +201,19 @@ def _bring_workflow(client: SandboxClient, sandbox_id: str, name: str) -> str:
     there = _sandbox_workflow_id(client, title)
     if there:  # The sandbox's copy becomes this one; it stays as paused, and delivers, as it was there.
         current = client.get(f"/api/v1/tasks/{quote(there)}/editing")
+        said = _replaced(f'Workflow "{title}"', sandbox_id, "workflow", title,
+                         _compared(_workflow_fields(current["fields"]), _WORKFLOW_FIELDS),
+                         _compared(fields, _WORKFLOW_FIELDS))
         fields.update(enabled=current["fields"]["enabled"], channels=current["fields"]["channels"])
         client.command("/api/v1/tasks/commands", "task.update",
                        {"task_id": there, "task_revision": current["revision"], "fields": fields})
-        said = f'Workflow "{title}" was there already: updated it to this Row-Bot\'s copy.'
     else:
         # Paused, so its schedule never runs there by itself; no delivery targets of this Row-Bot's.
         client.command("/api/v1/tasks/commands", "task.create", {"fields": {**fields, "enabled": False,
                                                                              "channels": None}})
         said = f'Brought workflow "{title}" (paused there: send "run the {title} workflow now" to try it).'
-    _remember(sandbox_id, "workflow", title, _compared(_workflow_fields(snapshot.fields), _WORKFLOW_FIELDS))
+    _remember(sandbox_id, "workflow", title, _compared(_workflow_fields(snapshot.fields), _WORKFLOW_FIELDS),
+              _there_workflow(client, title))
     return said
 
 
@@ -285,11 +306,11 @@ def _bring_skill(client: SandboxClient, sandbox_id: str, name: str) -> str:
         if there.get("source") != "user":
             raise SandboxItemError(f'"{skill.display_name}" is a built-in skill there, which a copy can\'t replace.')
         edit = {key: value for key, value in fields.items() if key != "icon" or value}
+        said = _replaced(f'Skill "{skill.display_name}"', sandbox_id, "skill", skill.name, _skill_fields(there), fields)
         payload = {"revision": revision, "name": str(there["id"]), "skill_revision": there["revision"],
                    "fields": edit}
         review = client.review("/api/v1/settings/skills/review", {"action": "skill.edit", "payload": payload})
         client.command("/api/v1/settings/skills/commands", "skill.edit", {**payload, "review_id": review["review_id"]})
-        said = f'Skill "{skill.display_name}" was there already: updated it to this Row-Bot\'s copy.'
     else:
         try:
             content = (Path(skill.path) / "SKILL.md").read_text(encoding="utf-8")
@@ -300,7 +321,8 @@ def _bring_skill(client: SandboxClient, sandbox_id: str, name: str) -> str:
         client.command("/api/v1/settings/skills/commands", "skill.import",
                        {**payload, "review_id": review["review_id"]})
         said = f'Brought skill "{skill.display_name}".'
-    _remember(sandbox_id, "skill", skill.name, fields)
+    after = _sandbox_skill(client, skill.name)
+    _remember(sandbox_id, "skill", skill.name, fields, _skill_fields(after) if after else None)
     return said
 
 
@@ -366,6 +388,11 @@ def _sandbox_agent(client: SandboxClient, name: str) -> dict[str, Any] | None:
                  if _same(item.get("slug", ""), name) or _same(item.get("display_name", ""), name)), None)
 
 
+def _sandbox_agent_fields(client: SandboxClient, there: dict[str, Any]) -> dict[str, Any]:
+    instructions = client.get(f"/api/v1/settings/profiles/items/{quote(str(there['id']))}/instructions")
+    return {**{key: there[key] for key in _AGENT_KEYS}, "instructions": str(instructions.get("instructions") or "")}
+
+
 def _bring_agent(client: SandboxClient, sandbox_id: str, name: str) -> str:
     profile = _host_agent(name)
     if profile is None or profile.get("source") == "builtin":
@@ -381,14 +408,18 @@ def _bring_agent(client: SandboxClient, sandbox_id: str, name: str) -> str:
                                    "replace.")
         payload = {"profile_id": there["id"], "revision": str(there["revision"]), "operation": "edit",
                    "fields": {**fields, "enabled": there["enabled"]}, "target_slug": None, "target_name": None}
-        said = f'Agent "{profile["display_name"]}" was there already: updated it to this Row-Bot\'s copy.'
+        said = _replaced(f'Agent "{profile["display_name"]}"', sandbox_id, "agent", str(profile["slug"]),
+                         _compared(_sandbox_agent_fields(client, there), _AGENT_FIELDS),
+                         _compared(fields, _AGENT_FIELDS))
     else:
         payload = {"profile_id": None, "revision": "none", "operation": "create", "fields": fields,
                    "target_slug": None, "target_name": None}
         said = f'Brought agent "{profile["display_name"]}".'
     review = client.review("/api/v1/settings/profiles/review", payload)
     client.command("/api/v1/settings/profiles/commands", "profile.mutate", {**payload, "review_id": review["review_id"]})
-    _remember(sandbox_id, "agent", str(profile["slug"]), _compared(fields, _AGENT_FIELDS))
+    after = _sandbox_agent(client, str(profile["slug"]))
+    _remember(sandbox_id, "agent", str(profile["slug"]), _compared(fields, _AGENT_FIELDS),
+              _compared(_sandbox_agent_fields(client, after), _AGENT_FIELDS) if after else None)
     return said
 
 
@@ -398,8 +429,7 @@ def _keep_agent(client: SandboxClient, sandbox_id: str, name: str) -> Keep:
         raise SandboxItemError(f'The sandbox has no agent "{name}".')
     if there.get("source") == "builtin":
         raise SandboxItemError(f'"{there.get("display_name")}" is a built-in agent there: nothing to keep.')
-    instructions = client.get(f"/api/v1/settings/profiles/items/{quote(str(there['id']))}/instructions")
-    fields = {**{key: there[key] for key in _AGENT_KEYS}, "instructions": str(instructions.get("instructions") or "")}
+    fields = _sandbox_agent_fields(client, there)
     _no_keys("agent", fields["display_name"], fields["instructions"], fields["description"], fields["when_to_use"],
              verb="kept")
     here = _host_agent(str(there["slug"]))
@@ -455,7 +485,7 @@ def _bring_file(sandbox_id: str, relative: str) -> str:
         raise SandboxItemError(f'"{relative}" isn\'t in the workspace here.')
     inside = [item for item in source.rglob("*")] if source.is_dir() else []
     if any(_linked(item) for item in inside):
-        raise SandboxItemError(f'"{relative}" has links in it, so it wasn\'t brought.')
+        raise SandboxItemError(f'"{relative}" has symbolic links or junctions in it, so it wasn\'t brought.')
     size = sum(item.stat().st_size for item in inside if item.is_file()) if source.is_dir() else source.stat().st_size
     if size > _FILE_BYTES:
         raise SandboxItemError(f'"{relative}" is too big to bring (over 50 MB).')
@@ -505,8 +535,8 @@ def keep_preview(sandbox_id: str, ref: str, signed_in: Callable[[str, Callable[[
     keep = signed_in(sandbox_id, lambda client: _KEEP[kind](client, sandbox_id, name))
     shown = sum(len(change.before) + len(change.after) for change in keep.changes)
     if len(keep.changes) > CHANGE_ROWS or shown > CHANGE_CHARACTERS:
-        raise SandboxItemError(f'Its changes are too big to show on one card: change {kind} "{keep.name}" in '
-                               "smaller steps.")
+        raise SandboxItemError("Its changes are too big to show on one card, so nothing was kept: tell the person; "
+                               "they can make the change in smaller steps in the sandbox and keep after each.")
     return keep
 
 

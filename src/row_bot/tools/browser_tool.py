@@ -1398,7 +1398,7 @@ _TOOLS: tuple[tuple[Any, str, str, type[BaseModel] | None], ...] = (
      "when it asks something or needs a decision, ask the person; send only what the person asked for. answer asks "
      "the person here about what it waits on. bring (or create with bring) copies this Row-Bot's workflows, "
      "skills, agents or workspace files into it, never keys, chats or memory; a workflow arrives paused, so "
-     "send \"run the X workflow now\" to try it. keep copies a workflow, skill or agent made or changed in it back "
+     "send \"run the X workflow now\" to try it; bring replaces its copy, so keep first what the person wants from it. keep copies a workflow, skill or agent made or changed in it back "
      "here when the person wants it here: the person sees what would change and decides. open signs this chat's browser in to it, only to watch "
      "or film it; start, stop, reset (sign-ins kept), list.",
      _SandboxInput),

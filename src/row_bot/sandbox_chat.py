@@ -32,6 +32,8 @@ FOLLOW_SECONDS = 120.0
 REPLY_LIMIT = 4000
 # Well inside its read lane (two a second): a turn is read every second and a half.
 POLL_SECONDS = 1.5
+# A full lane (429) is asked again this many times, POLL_SECONDS * 2 apart: its commands refill one a second.
+FULL_RETRIES = 3
 _SETTLED = {"stopped", "waiting_approval", "completed", "interrupted"}
 
 
@@ -89,11 +91,20 @@ class SandboxClient:
     def _headers(self) -> dict[str, str]:
         return {"Origin": self.origin, "X-Client-Session": self._session, "X-CSRF-Token": self._csrf}
 
-    def get(self, path: str) -> Any:
-        status, answer = self._request("GET", path, None, self._headers())
-        if status == 429:  # Its read lane is full for a moment: once more, a little later.
+    def _sent(self, method: str, path: str, body: dict[str, Any] | None,
+              headers: dict[str, str]) -> tuple[int, Any]:
+        """The request, and while its lane is full for a moment (429, so nothing was done), the same one again a
+        little later: a command keeps its idempotency key."""
+        status, answer = self._request(method, path, body, headers)
+        for _ in range(FULL_RETRIES):
+            if status != 429:
+                break
             self._sleep(POLL_SECONDS * 2)
-            status, answer = self._request("GET", path, None, self._headers())
+            status, answer = self._request(method, path, body, headers)
+        return status, answer
+
+    def get(self, path: str) -> Any:
+        status, answer = self._sent("GET", path, None, self._headers())
         if status != 200:
             raise _refused(status, answer)
         return answer
@@ -103,14 +114,14 @@ class SandboxClient:
         command_id = str(uuid.uuid4())
         body = {"command_id": command_id, "client_session_id": self._session, "type": kind,
                 "expected_revision": revision, "payload": payload}
-        status, answer = self._request("POST", path, body, {**self._headers(), "Idempotency-Key": command_id})
+        status, answer = self._sent("POST", path, body, {**self._headers(), "Idempotency-Key": command_id})
         if status not in {200, 202}:
             raise _refused(status, answer)
         return answer
 
     def review(self, path: str, body: dict[str, Any]) -> Any:
         """One of its reviews: what a command would change, with the review id that command needs."""
-        status, answer = self._request("POST", path, body, self._headers())
+        status, answer = self._sent("POST", path, body, self._headers())
         if status != 200:
             raise _refused(status, answer)
         return answer
