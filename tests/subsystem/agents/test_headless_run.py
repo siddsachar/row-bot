@@ -47,7 +47,15 @@ def delete_file(path: str) -> str:
     return f"Deleted {path}."
 
 
-TOOLS = [delete_file, questions.build_tool()]
+@tool
+def wait_for(kind: str, label: str, then: str = "", in_minutes: float = 0) -> str:
+    """Wait for something and carry on here when it happens (the app's own wait tool)."""
+    from row_bot.tools.waits_tool import _wait_for
+
+    return _wait_for(kind=kind, label=label, then=then, in_minutes=in_minutes)
+
+
+TOOLS = [delete_file, questions.build_tool(), wait_for]
 
 
 @pytest.fixture(autouse=True)
@@ -301,6 +309,89 @@ def test_the_missing_file_check_comes_once_per_run(monkeypatch, tmp_path):
                         says("I saved a.txt again."), says("unused"), approval="hands-off")
 
     assert result.prompts == ["Delete old.txt", check.prompt]
+
+
+BUILD_WAIT = call("wait_for", "w1", kind="time", label="the build has had time to finish", in_minutes=30,
+                  then="Report the build.")
+
+
+@pytest.fixture
+def polls(monkeypatch) -> list[str]:
+    """Each look a run takes at its waits, with no pause between them."""
+    from row_bot import waits
+    from row_bot.headless import run as run_module
+
+    looked: list[str] = []
+    real = waits.next_turn
+    monkeypatch.setattr(run_module, "WAIT_POLL_SECONDS", 0)
+    monkeypatch.setattr(waits, "next_turn", lambda conversation_id, now=None: looked.append(conversation_id)
+                        or real(conversation_id, now))
+    return looked
+
+
+def test_a_run_waits_for_the_wait_its_model_set_then_carries_on_and_answers(monkeypatch, tmp_path, polls):
+    import time
+    from types import SimpleNamespace
+
+    from row_bot import waits
+
+    # The clock moves ten minutes each time a wait reads it: the half-hour wait ends after a few looks.
+    clock = iter(range(int(time.time()), 2**40, 600))
+    monkeypatch.setattr(waits, "time", SimpleNamespace(time=lambda: float(next(clock))))
+    result, model, turns = _run(monkeypatch, tmp_path, asks(BUILD_WAIT),
+                                says("The build is running; I'll carry on automatically once it finishes."),
+                                says("The build is done: 3 tests pass."))
+
+    assert len(polls) > 1, "the run waited, looking until the wait ended"
+    assert result.prompts[1].startswith("Checked back: the build has had time to finish.")
+    assert "What you said to do then: Report the build." in result.prompts[1]
+    assert (result.status, result.exit_code, result.answer) == ("done", EXIT_DONE, "The build is done: 3 tests pass.")
+    assert waits.waiting(turns.thread_id) == []
+    # A published trace shows that turn came from Row-Bot's wait, not from the task.
+    assert result.waits == [{"label": "the build has had time to finish", "outcome": "happened"}]
+
+
+def test_the_time_limit_ends_a_run_that_still_waits_with_a_plain_reason(monkeypatch, tmp_path, polls):
+    from types import SimpleNamespace
+
+    from row_bot import waits
+    from row_bot.headless import run as run_module
+
+    class _Timer:
+        """--timeout's timer, run out by hand once the run is waiting."""
+
+        def __init__(self, seconds, run_out):
+            self.daemon, self.run_out = False, run_out
+            timers.append(self)
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            pass
+
+    timers: list[_Timer] = []
+    monkeypatch.setattr(run_module, "threading", SimpleNamespace(Event=__import__("threading").Event, Timer=_Timer))
+    real = waits.next_turn
+    monkeypatch.setattr(waits, "next_turn", lambda conversation_id, now=None: timers[0].run_out()
+                        or real(conversation_id, now))
+    turns, _ = _turns(monkeypatch, asks(BUILD_WAIT), says("I'll carry on once the build finishes."), says("unused"))
+    options = RunOptions(task="Build it", workspace=tmp_path, model="test-model", approval="ask", timeout=600)
+
+    result = drive(turns.thread_id, turns.model_ref, options)
+
+    assert (result.status, result.exit_code) == ("budget", EXIT_BUDGET)
+    assert result.reason == ("the run's --timeout of 600 seconds ran out while it waited for "
+                             "“the build has had time to finish”")
+    assert result.prompts == ["Build it"]
+    assert waits.waiting(turns.thread_id) == [], "a run that gave up leaves no wait to start a turn later"
+    assert result.waits == [{"label": "the build has had time to finish", "outcome": "timed_out"}]
+
+
+def test_a_run_with_nothing_to_wait_for_ends_at_once(monkeypatch, tmp_path, polls):
+    result, _, _ = _run(monkeypatch, tmp_path, says("Nothing to delete: old.txt isn't there."))
+
+    assert (result.status, result.prompts, polls) == ("done", ["Delete old.txt"], [])
 
 
 def test_the_conversation_is_a_valid_atif_trajectory_that_names_its_harness_text(monkeypatch, tmp_path):
