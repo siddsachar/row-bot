@@ -1369,6 +1369,16 @@ button.conversation-waiting-chip:hover {
   background: none;
   cursor: zoom-in;
 }
+/* A file on this computer: shown, with why it doesn't open, never a button. */
+.x-post-media-still {
+  display: grid;
+  flex: none;
+  border-radius: 8px;
+}
+.x-post-media-still:focus-visible > * {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
 .x-post-media-open:hover > *,
 .x-post-media-open:focus-visible > * {
   outline: 2px solid var(--focus-ring);

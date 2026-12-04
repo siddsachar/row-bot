@@ -12827,9 +12827,12 @@ def create_router(
         """A conversation's file, or a file offered to this session to save (``save:…``)."""
         from row_bot.application import save_offers
         from row_bot.application.attachments import read_attachment
+        from row_bot.tools import x_posting
 
         if save_offers.is_offer(reference):
             return save_offers.take(reference, session_id)
+        if x_posting.is_post_file(reference):  # A waiting X post's file, to check before it goes.
+            return x_posting.read_post_file(reference)
         return read_attachment(reference)
 
     @router.get("/attachments/{reference}")

@@ -2509,6 +2509,26 @@ def n7_failed_post(x_fixture_token: str = Header(default="")) -> dict:
     return {"sent": x_posting.send_due()}
 
 
+@app.post("/__n7_fixture/gone-file-post")
+def n7_gone_file_post(x_fixture_token: str = Header(default="")) -> dict:
+    """A post scheduled with a picture from this computer that has gone from it since."""
+    predecessor._authorize(x_fixture_token)
+    import shutil
+    from datetime import datetime, timedelta
+
+    from row_bot import x_accounts
+    from row_bot.tools import x_posting
+
+    picture = _N7["folder"] / "old-card.png"
+    shutil.copyfile(_N7["folder"] / "launch-card.png", picture)
+    account = x_accounts.resolve("@rowbot_ai", required=True)
+    when = (datetime.now() + timedelta(hours=2)).replace(second=0, microsecond=0)
+    kept = x_posting.schedule(account, "post", "Row-Bot 5.3 is out: every post names its account.", "",
+                              x_posting.media_facts([str(picture)]), when)
+    picture.unlink()
+    return {"id": kept["id"]}
+
+
 @app.post("/__n7_fixture/reset")
 def n7_reset(x_fixture_token: str = Header(default="")) -> dict:
     """Remove the accounts, the fake X API and the X app's switch."""
@@ -2555,9 +2575,13 @@ def _n7_stream(text: str, config: dict):
             from datetime import datetime, timedelta
             args["post_at"] = (datetime.now() + timedelta(hours=3)).isoformat(timespec="minutes")
         _N7["lose_answer"] = "unsure" in text
+        if "made" in text:  # The chat made the picture; the post names where it was saved, as a workflow's does.
+            from row_bot.application.attachments import register_attachment
+
+            register_attachment(thread, "launch-card.png", (_N7["folder"] / "launch-card.png").read_bytes())
         account = x_accounts.resolve(args["account"], required=True)
         x_posting.text_limit(account)  # The card says how long a post the account may send (G1).
-        media = x_posting.media_facts(args.get("media_paths"))
+        media = x_posting.media_facts(args.get("media_paths"), thread)
         payload = x_posting.approval_payload(account, args["action"], args["text"], args.get("tweet_id", ""), media,
                                              post_at=x_posting.slot(args.get("post_at")))
         tool_id = fixture_id(identity + ":tool")
@@ -2602,7 +2626,7 @@ def _n7_resume(enabled_tools: list[str], config: dict, approved: bool, *, interr
         if args.get("post_at"):  # Approved for its time slot: kept for the scheduler, as the tool does (G3).
             when = x_posting.slot(args["post_at"])
             kept = x_posting.schedule(account, args["action"], args.get("text", ""), args.get("tweet_id", ""),
-                                      x_posting.media_facts(args.get("media_paths")), when)
+                                      x_posting.media_facts(args.get("media_paths"), thread), when)
             content = with_approval(APPROVAL_GIVEN, f"Approved for its time: it goes out as @rowbot_ai at {when:%H:%M} "
                                     f"on {when:%a %d %b} (scheduled post {kept['id']}).")
             append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=asked["id"], name="x_post",

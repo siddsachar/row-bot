@@ -116,6 +116,11 @@
           "title": "Mime",
           "type": "string"
         },
+        "missing": {
+          "default": false,
+          "title": "Missing",
+          "type": "boolean"
+        },
         "name": {
           "maxLength": 256,
           "minLength": 1,

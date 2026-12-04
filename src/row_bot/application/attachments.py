@@ -269,6 +269,26 @@ def output_versions(conversation_id: str, output_id: str) -> list[dict]:
     return found
 
 
+def file_with_digest(conversation_id: str, sha256: str) -> dict | None:
+    """The chat's newest file whose bytes have this SHA-256 (name, type, size and reference), or None."""
+    from row_bot import threads
+
+    try:
+        files = _named_files(conversation_id)
+    except AttachmentError:  # No files yet.
+        return None
+    for item in files:
+        reference = str(item["attachment_ref"])
+        try:
+            metadata = _metadata(threads._MEDIA_DIR, threads._MEDIA_DIR / conversation_id,
+                                 reference.rsplit(":", 1)[1], reference)
+        except AttachmentError:
+            continue
+        if metadata["sha256"] == sha256:
+            return item
+    return None
+
+
 def _named_files(conversation_id: str) -> list[dict]:
     """All the conversation's files, newest first, each under a name no other output in the chat has (the
     versions of one output share its name).
