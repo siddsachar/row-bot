@@ -62,6 +62,7 @@ class RunResult:
     status: str = "error"
     reason: str = ""
     answer: str = ""
+    last_reply: str = ""
     model: str = ""
     turns: int = 0
     tool_calls: int = 0
@@ -281,6 +282,7 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
         with nobody_to_ask():
             while prompt is not None and result.status == "running":
                 result.turns += 1
+                result.last_reply = ""
                 result.prompts.append(prompt)
                 tools_before = result.tool_calls
                 config = {"configurable": {
@@ -303,11 +305,12 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
                 again = result.turns > 1
                 if again and (result.tool_calls == tools_before or result.turns > MAX_CARRY_ONS):
                     # A carry-on that ran nothing didn't take; the cap is a backstop. Say so if work is still owed.
-                    if stopped_on_next_step(result.answer):
+                    if stopped_on_next_step(result.last_reply or result.answer):
                         result.reason = (f"stopped after {result.turns - 1} carry-on(s); the last reply still says "
                                          "what it would do next")
                     break
-                followup = followup_after(thread_id, result.answer, model_ref, headless=True, strict=again)
+                followup = followup_after(thread_id, result.answer, model_ref, headless=True, strict=again,
+                                          last_reply=result.last_reply)
                 if followup is not None and again and not followup.check_reply:
                     followup = None  # A file check, once per run.
                 prompt = followup.prompt if followup is not None else None
@@ -328,7 +331,11 @@ def _consume(events: Iterable[tuple[str, Any]], result: RunResult) -> list[dict[
 
     waiting: list[dict[str, Any]] = []
     for kind, payload in events:
-        if kind == "done":
+        if kind == "token":
+            result.last_reply += str(payload or "")
+        elif kind == "tool_done":
+            result.last_reply = ""
+        elif kind == "done":
             result.answer = str(payload or "")
         elif kind == "error":
             result.stop("provider_error", str(payload or "the model call failed"))
@@ -340,6 +347,7 @@ def _consume(events: Iterable[tuple[str, Any]], result: RunResult) -> list[dict[
         elif kind == "interrupt":
             waiting.extend(item for item in (payload or []) if isinstance(item, dict))
         elif kind == "tool_call":
+            result.last_reply = ""
             result.tool_calls += 1
     return waiting
 

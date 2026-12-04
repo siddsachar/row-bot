@@ -195,6 +195,61 @@ def test_a_reply_that_stops_on_its_next_step_gets_the_headless_carry_on(monkeypa
     assert app is not None and app.prompt == conversation_followups.CARRY_ON_PROMPT
 
 
+def test_progress_before_a_tool_does_not_replace_a_completed_json_answer(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "YES")
+    answer = '{"deleted": true}'
+    result, model, _ = _run(
+        monkeypatch, tmp_path,
+        asks(call("delete_file", "d1", path="old.txt"), content="I'm checking the file now."),
+        says(answer), approval="hands-off",
+    )
+
+    assert DELETED == ["old.txt"]
+    assert result.turns == 1
+    assert result.answer.endswith(answer)
+    assert len(model.seen) == 2
+
+
+def test_streamed_progress_before_a_tool_does_not_trigger_a_completed_reply_again(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "YES")
+    turns, _ = _turns(monkeypatch, says("unused"))
+    answer = '{"supplier": "Acorn"}'
+    calls = []
+
+    def stream(*_args, **_kwargs):
+        calls.append(True)
+        if len(calls) > 1:
+            yield "token", "Done."
+            yield "done", "Done."
+            return
+        yield "token", "I'm checking the saved supplier now."
+        yield "tool_call", {"name": "search_memory", "args": {"query": "supplier"}}
+        yield "tool_done", {"name": "search_memory", "content": "Supplier: Acorn"}
+        yield "token", answer
+        yield "done", "I'm checking the saved supplier now.\n" + answer
+
+    monkeypatch.setattr(agent_module, "stream_agent", stream)
+    options = RunOptions(task="Return the supplier as JSON", workspace=tmp_path, model="test-model")
+    result = drive(turns.thread_id, turns.model_ref, options)
+
+    assert result.turns == 1
+    assert len(calls) == 1
+    assert result.answer.endswith(answer)
+    assert result.tool_calls == 1
+
+
+def test_an_unfinished_final_reply_still_carries_on_after_progress_and_a_tool(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "YES")
+    result, _, _ = _run(
+        monkeypatch, tmp_path,
+        asks(call("delete_file", "d1", path="old.txt"), content="I'm checking the file now."),
+        says("Next, I'll check the folder is empty."), says("Done."), approval="hands-off",
+    )
+
+    assert result.turns == 2
+    assert result.answer == "Done."
+
+
 def _stop_check_says(monkeypatch, answer: str) -> None:
     """The chat model's stop check answers *answer* (it can't be reached in these tests otherwise)."""
     from types import SimpleNamespace
