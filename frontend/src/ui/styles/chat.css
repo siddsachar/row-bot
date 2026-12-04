@@ -3056,6 +3056,25 @@ button.conversation-waiting-chip:hover {
   width: 100%;
   background: #000;
 }
+/* A text file reads like a page: the full width, from the top, scrolling inside. */
+.media-lightbox .media-preview[data-fill][data-kind='text'] {
+  align-items: stretch;
+  justify-content: flex-start;
+}
+.media-lightbox .media-preview[data-fill][data-kind='text'] > .code-block {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+}
+.media-lightbox
+  .media-preview[data-fill][data-kind='text']
+  > .code-block
+  .code-sample {
+  flex: 1;
+  max-height: none;
+}
 /* The header's close is the only one: no second Close in a footer. */
 .media-lightbox > .dialog-footer {
   display: none;
