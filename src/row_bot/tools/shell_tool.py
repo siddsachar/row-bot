@@ -65,6 +65,8 @@ logger = logging.getLogger(__name__)
 DATA_DIR = get_row_bot_data_dir()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 _HISTORY_PATH = DATA_DIR / "shell_history.json"
+# What the model is told about a background process's life (an app quit stops it; a row-bot run leaves it running).
+_WHEN_IT_STOPS = "In the app it stops when Row-Bot quits; in a row-bot run task it keeps running after the run ends."
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1560,7 +1562,7 @@ def process_text(record, *, lines: int, conversation_id: str, spill_full: bool =
         parts.append(f'[More output: check_process(process_id="{record.process_id}") saves all of it for reading.]')
     if record.running:
         parts.append(f'Check it with check_process(process_id="{record.process_id}"); stop it with '
-                     f'stop_process(process_id="{record.process_id}"). It stops when Row-Bot quits.')
+                     f'stop_process(process_id="{record.process_id}"). {_WHEN_IT_STOPS}')
     return "\n".join(parts)
 
 
@@ -1578,7 +1580,7 @@ def _carried_on_text(result: dict, *, started: bool) -> str:
         parts.append("Output so far (last lines):" if len(shown) < len(output.splitlines()) else "Output so far:")
         parts.append("\n".join(shown))
     parts.append(f'Check it with check_process(process_id="{process_id}"); stop it with '
-                 f'stop_process(process_id="{process_id}"). It stops when Row-Bot quits.')
+                 f'stop_process(process_id="{process_id}"). {_WHEN_IT_STOPS}')
     parts.append(f"\n[Exit code: still running | Duration: {result['duration']}s | cwd: {result['cwd']}]")
     return "\n".join(parts)
 

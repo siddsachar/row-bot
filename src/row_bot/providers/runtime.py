@@ -1285,6 +1285,10 @@ def _custom_endpoint_responses_baseline(endpoint: dict[str, Any]) -> dict[str, A
     if parsed_budget > 0:
         reasoning = baseline.get("reasoning") if isinstance(baseline.get("reasoning"), dict) else {}
         baseline["reasoning"] = {**reasoning, "max_tokens": parsed_budget}
+    effort = str(endpoint.get("reasoning_effort") or "").strip().lower()
+    if effort and mode != "off":  # The endpoint's own effort, in the Responses API's field.
+        reasoning = baseline.get("reasoning") if isinstance(baseline.get("reasoning"), dict) else {}
+        baseline["reasoning"] = {**reasoning, "effort": effort}
     return baseline
 
 
