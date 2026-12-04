@@ -658,6 +658,38 @@ def test_applying_a_skill_in_chat_asks_with_the_approval_card(evolution_env, mon
     assert asked and asked[0]["tool"] == "row_bot_apply_proposal"
     # The card reads as words, never as the proposal's data (F10).
     assert asked[0]["description"] == (
-        "Adds the skill “Weekly bread order”: Send the weekly bread order to the bakery.\n\n"
+        "Adds the skill “Weekly bread order”: Send the weekly bread order to the bakery.\n"
+        "It's turned on as soon as it's added.\n\n"
         "Its instructions:\nUse the mail tool to send the order to the bakery's order address.")
     assert evolution_env.skills.get_skill("weekly_bread_order") is None  # saved only once the person says yes
+
+
+def test_applying_a_long_skill_that_overlaps_says_so_and_that_its_instructions_are_cut(evolution_env, monkeypatch):
+    """F10: what a reviewer weighs before adding a skill stays on the card: what it duplicates, that it starts
+    at once, and that the instructions shown are the first part only."""
+    from langgraph.errors import GraphInterrupt
+
+    evolution_env.skills.create_skill(
+        name="bakery_orders", display_name="Bakery orders", icon="sparkles",
+        description="Send the weekly bread order to the bakery.", instructions="Send the bread order.")
+    status = evolution_env.status_tool
+    output = status._create_skill(
+        name="weekly_bread_order", display_name="Weekly bread order", icon="sparkles",
+        description="Send the weekly bread order to the bakery.",
+        instructions="Use the mail tool to send the order to the bakery's order address. " * 30)
+    proposal_id = output.split("Skill creation proposal created: ", 1)[1].split()[0]
+    asked = []
+
+    def ask(payload, **_kwargs):
+        asked.append(payload)
+        raise GraphInterrupt(())
+
+    monkeypatch.setattr(evolution_env.evolution, "gate_action", ask)
+    apply_tool = next(tool for tool in status.RowBotStatusTool().as_langchain_tools()
+                      if tool.name == "row_bot_apply_proposal")
+    with pytest.raises(GraphInterrupt):
+        apply_tool.func(proposal_id=proposal_id)
+
+    lines = asked[0]["description"].split("\n")
+    assert lines[1:3] == ["It overlaps: Bakery orders.", "It's turned on as soon as it's added."]
+    assert lines[-1].endswith("tokens in all)") and "… (the first 1,200 characters; about " in lines[-1]
