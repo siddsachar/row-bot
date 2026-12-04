@@ -200,6 +200,28 @@ test('a proposed conversation starts with one tap and reads as from this chat (5
   await views(page, info, 'linked-conversation-from-phone');
 });
 
+test('applying a skill proposal asks in words, never with its data', async ({
+  page,
+}, info) => {
+  await newConversation(page);
+  await send(page, 'Add my reply skill apply proposal fixture');
+  const card = page.getByRole('complementary', {
+    name: /^Approval required/,
+  });
+  await expect(card.getByText('Apply a proposed change?')).toBeVisible();
+  await expect(card).toContainText(
+    'Adds the skill “Linen Shop Email Replies”: Turn a customer email into a short, polite reply',
+  );
+  await expect(card).toContainText('Its instructions:');
+  await expect(card).not.toContainText('"skill_name"');
+  await views(page, info, 'apply-proposal-card');
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'apply-proposal-card-phone');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await card.getByRole('button', { name: 'Deny', exact: true }).click();
+  await expect(card).toHaveCount(0);
+});
+
 test('the reviewer’s decisions are visible but quiet', async ({
   page,
 }, info) => {
