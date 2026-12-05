@@ -122,6 +122,38 @@ def resolve_capability_metadata(
         return ResolvedCapabilitySnapshot({}, "")
 
 
+_OLLAMA_REPORTED: dict[str, dict[str, Any]] = {}
+
+
+def ollama_vision_snapshot(model_id: str) -> dict[str, Any]:
+    """What to judge a local model's sight by: the catalog's record, else what the Ollama on this computer
+    reports (/api/show, only over loopback), else the family list's guess."""
+    cached = cached_ollama_capability_snapshot(model_id)
+    if cached:
+        return cached
+    return _ollama_reported_here(model_id) or resolve_capability_snapshot("ollama", model_id)
+
+
+def _ollama_reported_here(model_id: str) -> dict[str, Any]:
+    """What a loopback Ollama says the model does, kept for the process once it answers; {} otherwise."""
+    if model_id in _OLLAMA_REPORTED:
+        return _OLLAMA_REPORTED[model_id]
+    from ipaddress import ip_address
+
+    from row_bot.models import _ollama_host_port
+    from row_bot.providers.model_catalog import ollama_reported_snapshot
+
+    host = _ollama_host_port()[0].strip("[]")
+    try:
+        here = host == "localhost" or ip_address(host).is_loopback
+    except ValueError:
+        here = False
+    reported = ollama_reported_snapshot(model_id) if here else {}
+    if reported:
+        _OLLAMA_REPORTED[model_id] = reported
+    return reported
+
+
 def cached_ollama_capability_snapshot(
     model_id: str,
     *,

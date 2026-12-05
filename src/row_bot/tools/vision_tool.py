@@ -227,7 +227,11 @@ def _analyze_image(
     if contact_sheet:
         return "A contact sheet needs files: the pictures or videos to tile."
     if not chosen:
-        source = "camera"  # The default, as before; a blank or unknown source is refused below.
+        if not file_path:  # The camera only when asked for: nothing given is said, never captured (P1).
+            return ("Say what to look at: file_path or files for pictures, source='browser' for Row-Bot's "
+                    "browser page, or source='screen' or 'camera' only when the person asks you to look at their "
+                    "screen or at them.")
+        source = "file"
     if source == "browser":
         return _analyze_browser_page(question)
     if source == "file":
@@ -291,7 +295,7 @@ class VisionTool(BaseTool):
             question: str
             # When to use each source is in the tool description (and the vision guide).
             source: Literal["camera", "screen", "file", "browser"] | None = Field(
-                default=None, description="camera when nothing else is given."
+                default=None, description="Not needed with file_path or files."
             )
             file_path: str = Field(default="", description="For source='file'.")
             files: list[str] = Field(
