@@ -1108,12 +1108,13 @@ def _ask_sign_ins(offered: list[dict[str, Any]], chat_provider: str) -> list[str
 def _sandbox_line(item: Any, *, using: bool = False) -> str:
     """Its line; ``using`` (just made or started): with no model yet, what that means for its chats."""
     from row_bot import sandboxes
+    from row_bot.providers.selection import parse_model_ref
 
     view = sandboxes.view(item)
     where = f" at {view['url']}" if view["url"] else ""
     why = f" ({view['problem']})" if view["problem"] else ""
     model = sandboxes.model(item.sandbox_id)
-    signed = f", signed in ({model.split(':')[-1]})" if model else ", no model yet"
+    signed = f", its model: {(parse_model_ref(model) or ('', model))[1]}" if model else ", no model yet"
     if not model and using:
         signed += ": its chats can't answer until the person signs in inside it (Settings › Models there)"
     saved = "; reset goes back to its saved starting point" if item.saved_at else ""
@@ -1178,14 +1179,14 @@ def _sandbox_send(item: Any, message: str, chat: str) -> str:
     return _exchange_text(item, exchange, went_on=bool(use))
 
 
-def _sandbox_bring(item: Any, refs: list[str]) -> str:
+def _sandbox_bring(item: Any, refs: list[str], kept: str = "") -> str:
     from row_bot import sandbox_chat, sandbox_items
 
     if item.status != "running":
         return f"\"{item.name}\" isn't running: start it first."
     if not refs:
-        return ("Say what to bring: workflow:<name>, skill:<name>, agent:<name>, mcp:<name> or "
-                "file:<workspace path>.")
+        return ('Say what to bring in bring, e.g. bring=["skill:<name>"]: workflow:, skill:, agent: or mcp:<name>, '
+                "or file:<workspace path>." + (" item is only for keep." if kept else ""))
     return "\n".join(sandbox_items.bring(item.sandbox_id, refs, sandbox_chat.signed_in))
 
 
@@ -1361,7 +1362,7 @@ def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str =
             elif action == "answer":
                 return _sandbox_answer(item, approval)
             elif action == "bring":
-                return f"Into the \"{item.name}\" sandbox ({item.sandbox_id}):\n{_sandbox_bring(item, brought)}"
+                return f"Into the \"{item.name}\" sandbox ({item.sandbox_id}):\n{_sandbox_bring(item, brought, kept)}"
             elif action == "keep":
                 return _sandbox_keep(item, kept)
     except (sandboxes.SandboxError, sandbox_chat.SandboxChatError) as error:
