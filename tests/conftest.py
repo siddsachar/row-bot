@@ -392,6 +392,26 @@ def _test_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.Te
     yield
 
 
+_TEST_TASK_DATABASES = itertools.count(1)
+
+
+@pytest.fixture(scope="session")
+def _task_databases_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("tasks")
+
+
+@pytest.fixture(autouse=True)
+def _own_tasks_database(monkeypatch: pytest.MonkeyPatch, _task_databases_folder: Path):
+    # row_bot.tasks binds its database when first imported, so a test that only pointed ROW_BOT_DATA_DIR at a
+    # folder of its own still shared the worker's tasks.db. A tool-settings save another test left unfinished
+    # there refused that test's saves (tool_configuration_recovery_required). Each test gets a database of its
+    # own (not created until something uses it); a test that binds _DB_PATH or reloads row_bot.tasks still does.
+    tasks = sys.modules.get("row_bot.tasks")
+    if tasks is not None:  # A test that imports it first binds it under its own folder.
+        monkeypatch.setattr(tasks, "_DB_PATH", str(_task_databases_folder / f"tasks-{next(_TEST_TASK_DATABASES)}.db"))
+    yield
+
+
 @pytest.fixture(autouse=True)
 def _reset_agent_runtime_context():
     # stream_agent sets the run's context (runtime surface, thread, tools) on
