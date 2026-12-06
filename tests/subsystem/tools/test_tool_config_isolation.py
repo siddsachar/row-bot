@@ -200,9 +200,10 @@ def test_pytest_default_data_dir_is_workspace_local():
     assert "pytest_row_bot" in Path("tests/conftest.py").read_text(encoding="utf-8")
 
 
-def test_an_interrupted_tool_settings_save_holds_later_saves(tmp_path, monkeypatch):
-    # Only the data folder is the test's own, as in most tests that save tool settings.
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+def test_an_interrupted_tool_settings_save_holds_later_saves(tmp_path, reload_for_data_dir):
+    # The test moves to a data folder of its own, as the media and vision tests that save tool settings do.
+    from row_bot import tasks  # noqa: F401 -- already bound, as on a worker that ran other tests
+    reload_for_data_dir(tmp_path)
     from row_bot import tool_configuration
     from row_bot.runtime import admissions
     from row_bot.tools import registry
@@ -215,9 +216,10 @@ def test_an_interrupted_tool_settings_save_holds_later_saves(tmp_path, monkeypat
     assert not (tmp_path / "tools_config.json").exists()
 
 
-def test_tool_settings_save_whatever_an_earlier_test_left_unfinished(tmp_path, monkeypatch):
-    # Runs after the test above, on the same worker: its unfinished save stays in its own tasks database.
-    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+def test_tool_settings_save_whatever_an_earlier_test_left_unfinished(tmp_path, reload_for_data_dir):
+    # Runs after the test above, on the same worker: its unfinished save stays in that test's tasks database.
+    from row_bot import tasks  # noqa: F401
+    reload_for_data_dir(tmp_path)
     from row_bot.tools import registry
 
     registry.set_tool_config("filesystem", "workspace_root", "saved")
