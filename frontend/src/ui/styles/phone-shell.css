@@ -20,6 +20,23 @@
   align-items: center;
 }
 
+/* A sandbox or a view-only tab (R7): the sidebar's tinted marks, as icons in
+   a phone's header, its Settings header included. */
+.phone-header-notices {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline: auto 4px;
+}
+.phone-header-notices .nav-attention.is-compact {
+  background: var(--status-warning-background);
+  color: var(--status-warning-text);
+}
+.phone-header-notices .nav-attention.is-compact[data-tone='info'] {
+  background: var(--status-info-background);
+  color: var(--status-info-text);
+}
+
 /* Search (D15): a page of its own, the back arrow where the magnifier was,
    rows for a finger. */
 .dialog.palette.phone-search-dialog {
