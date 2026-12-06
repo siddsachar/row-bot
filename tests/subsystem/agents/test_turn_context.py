@@ -478,6 +478,41 @@ def test_a_workspace_chosen_outside_home_is_named_as_it_is(env, home, tmp_path):
     assert f"Workspace folder: {chosen}. File tools" in _block(env.call(state, "t1"))
 
 
+def test_skills_the_workspace_keeps_are_named_so_the_model_reads_the_one_that_fits(env, home, tmp_path):
+    """F4 (PawBench, 5 Dec): a workspace's skills/<name>/SKILL.md were never opened, as nothing named them."""
+    import shutil
+
+    from row_bot.tools import registry
+
+    chosen = tmp_path / "Work"
+    for folder, text in (
+        ("skills/pdf-tables", "---\nname: pdf-tables\ndescription: Pull the tables out of a PDF.\n---\n\nUse pdfplumber."),
+        (".claude/skills/house-style", "---\nname: house-style\n---\n\nShort sentences."),
+        ("skills/notes", "Just notes, no frontmatter."),
+    ):
+        (chosen / folder).mkdir(parents=True)
+        (chosen / folder / "SKILL.md").write_text(text, encoding="utf-8")
+    registry.set_tool_config("filesystem", "workspace_root", str(chosen))
+    state = env.new_turn(None, "Extract the tables from report.pdf.", "t1")
+    first = _block(env.call(state, "t1"))
+
+    assert ("Skills in this folder (the descriptions are the files' own text): before work one of them fits, "
+            "read its SKILL.md with the file tools and follow it.\n"
+            "- pdf-tables: Pull the tables out of a PDF. (skills/pdf-tables/SKILL.md)\n"
+            "- house-style (.claude/skills/house-style/SKILL.md)") in first
+    assert "skills/notes" not in first, "a SKILL.md without a name isn't a skill"
+
+    state["messages"] = [*state["messages"], AIMessage(content="Done.")]
+    state = env.new_turn(state, "Now the second one.", "t2")
+    assert "Skills in this folder" not in _block(env.call(state, "t2"))  # unchanged, so not repeated
+
+    shutil.rmtree(chosen / "skills")
+    shutil.rmtree(chosen / ".claude")
+    state["messages"] = [*state["messages"], AIMessage(content="Done.")]
+    state = env.new_turn(state, "And the third.", "t3")
+    assert "No skills in this folder now." in _block(env.call(state, "t3"))
+
+
 def test_a_bound_code_folder_is_named_with_the_workspace_for_other_files(env, home, reload_for_data_dir):
     threads, storage = reload_for_data_dir(None, "row_bot.threads", "row_bot.developer.storage")
     repo = home / "code" / "app"
