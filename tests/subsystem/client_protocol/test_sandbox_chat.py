@@ -145,6 +145,23 @@ def test_a_sandbox_with_no_model_is_never_sent_anything(service):
     assert service.list_conversations()["items"] == []
 
 
+@pytest.mark.parametrize("content", [
+    "---\nname: guide\ntools:\n  - shell\n---\nNever execute.\n",  # a skill that lists tools
+    "---\nname: x\n---\nOne letter.\n",  # a name under 2 characters
+    "---\nname: shop-tone\n---\n",  # no instructions after the front matter
+    "Just notes, no front matter.\n",
+])
+def test_a_skill_the_sandbox_wont_import_is_refused_in_plain_words(service, content):
+    """5.4.1 real-user test R4: the chat's model saw only "The sandbox refused that (invalid_skill_import)"."""
+    with _client(service) as client:
+        sandbox = _sandbox(client)
+        revision = str(sandbox.get("/api/v1/settings/skills?limit=1")["revision"])
+        with pytest.raises(sandbox_chat.SandboxChatError) as refused:
+            sandbox.review("/api/v1/settings/skills/review",
+                           {"action": "skill.import", "payload": {"revision": revision, "content": content}})
+    assert str(refused.value) == sandbox_chat.SKILL_IMPORT_REFUSED
+
+
 def test_a_question_it_asks_is_answered_with_the_persons_choice(service):
     from row_bot import questions
 
