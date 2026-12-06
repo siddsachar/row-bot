@@ -48,6 +48,8 @@ class _Client:
     def post(self, url: str, **kwargs: Any) -> Any:
         self.calls += 1
         answer = self.answers.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
         if isinstance(answer, int):
             payload = {"error": {"message": "Something went wrong on our side."}}
             return SimpleNamespace(status_code=answer, text=json.dumps(payload), json=lambda: payload,
@@ -109,3 +111,12 @@ def test_a_usage_limit_is_never_asked_again(signed_in):
     with pytest.raises(RuntimeError, match="HTTP 429"):
         _model(client).invoke([HumanMessage("Hi")])
     assert client.calls == 1 and signed_in == []
+
+
+def test_a_dropped_connection_before_any_reply_is_asked_again(signed_in):
+    """T3 (Terminal-Bench, 5 Dec): a network blip ended runs that a wait would have carried through."""
+    import httpx
+
+    client = _Client(httpx.ConnectError("[Errno 101] Network is unreachable"), _answer("The order ships Friday."))
+    assert _model(client).invoke([HumanMessage("When does order 1042 ship?")]).content == "The order ships Friday."
+    assert client.calls == 2 and signed_in == [2.0]
