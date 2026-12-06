@@ -44,10 +44,10 @@ DEFAULT_OPENAI_COMPATIBLE_READ_TIMEOUT = 900.0
 OPENAI_COMPATIBLE_CONNECT_TIMEOUT = 10.0
 OPENAI_COMPATIBLE_WRITE_TIMEOUT = 120.0
 OPENAI_COMPATIBLE_POOL_TIMEOUT = 10.0
-OPENAI_COMPATIBLE_STREAM_ATTEMPTS = 2
-#: An endpoint that says it is busy (rate-limited or overloaded) is asked again after these waits, before anything
-#: reached the caller: "temporarily rate-limited upstream, retry shortly" passes in seconds, and a headless run has
-#: nobody to press Try again. The OpenRouter transport backs off the same way.
+#: An endpoint that says it is busy (rate-limited or overloaded), or that the network failed to reach (a refused or
+#: dropped connection, "Network is unreachable", a timeout), is asked again after these waits, before anything reached
+#: the caller: "temporarily rate-limited upstream, retry shortly" and a network blip pass in seconds, and a headless
+#: run has nobody to press Try again. The OpenRouter transport backs off the same way.
 BUSY_STATUSES = frozenset({429, 502, 503, 504, 529})
 BUSY_WAITS_S = (2.0, 5.0, 15.0, 30.0)
 # llama-server's own default is no limit, so a local model caught in a loop can write until its window
@@ -617,15 +617,27 @@ class ChatOpenAICompatible(BaseChatModel):
         for wait in (*BUSY_WAITS_S, None):
             try:
                 return self._post_once(body)
-            except EndpointBusyError as exc:
-                if wait is None or not self._wait_for_busy(exc, wait, scope):
+            except Exception as exc:
+                if wait is None or not self._worth_asking_again(exc) or not self._wait_for_busy(exc, wait, scope):
                     raise
         raise AssertionError("unreachable")
 
-    def _wait_for_busy(self, exc: EndpointBusyError, wait: float, scope: Any) -> bool:
+    def _worth_asking_again(self, exc: BaseException) -> bool:
+        """A busy endpoint, or a network failure that may pass. A server on this computer that refuses the
+        connection isn't running, and one that went silent is reported as such: neither passes with a wait."""
+        import httpx
+
+        if isinstance(exc, EndpointBusyError):
+            return True
+        if not isinstance(exc, httpx.TransportError):
+            return False
+        return not (_runs_on_this_computer(self.endpoint) and isinstance(exc, (httpx.ConnectError, httpx.ReadTimeout)))
+
+    def _wait_for_busy(self, exc: BaseException, wait: float, scope: Any) -> bool:
+        why = f"busy (HTTP {exc.status_code})" if isinstance(exc, EndpointBusyError) else type(exc).__name__
         logger.warning(
-            "custom_openai: endpoint busy (HTTP %d); asking again in %.0fs provider=%s model=%s",
-            exc.status_code, wait, self.endpoint.get("provider_id") or "custom", self.model_name,
+            "custom_openai: endpoint %s; asking again in %.0fs provider=%s model=%s",
+            why, wait, self.endpoint.get("provider_id") or "custom", self.model_name,
         )
         return _wait_unless_cancelled(wait, scope)
 
@@ -674,10 +686,8 @@ class ChatOpenAICompatible(BaseChatModel):
         import httpx
 
         scope = current_cancellation_scope()
-        busy_waits = list(BUSY_WAITS_S)
-        attempt = 0
-        while attempt < OPENAI_COMPATIBLE_STREAM_ATTEMPTS:
-            attempt += 1
+        waits = list(BUSY_WAITS_S)
+        while True:
             if scope is not None and scope.is_cancelled():
                 return
             produced = 0
@@ -686,29 +696,17 @@ class ChatOpenAICompatible(BaseChatModel):
                     produced += 1
                     yield payload
                 return
-            except EndpointBusyError as exc:
-                # Refused before anything was sent on: ask again after a wait (not one of the transport retries).
-                if produced or not busy_waits or not self._wait_for_busy(exc, busy_waits.pop(0), scope):
-                    raise
-                attempt -= 1
-            except (httpx.TimeoutException, httpx.RemoteProtocolError) as exc:
-                if scope is not None and scope.is_cancelled():
+            except Exception as exc:
+                if scope is not None and scope.is_cancelled() and isinstance(exc, httpx.TransportError):
                     return
                 if isinstance(exc, httpx.ReadTimeout) and _runs_on_this_computer(self.endpoint):
                     # Asked again, a local model that went silent generates the whole reply again, and the
                     # person waits for it twice.
                     raise LocalModelSilentError.idle(self._stream_idle_seconds()) from exc
-                if produced or attempt >= OPENAI_COMPATIBLE_STREAM_ATTEMPTS:
+                # Only before anything was sent on: after that, asking again would say it twice.
+                if (produced or not waits or not self._worth_asking_again(exc)
+                        or not self._wait_for_busy(exc, waits.pop(0), scope)):
                     raise
-                logger.warning(
-                    "custom_openai_stream: transport failed before first event; retrying "
-                    "provider=%s model=%s attempt=%d/%d error=%s",
-                    self.endpoint.get("provider_id") or "custom",
-                    self.model_name,
-                    attempt + 1,
-                    OPENAI_COMPATIBLE_STREAM_ATTEMPTS,
-                    type(exc).__name__,
-                )
 
     def _stream_idle_seconds(self) -> float:
         """The longest a stream may receive nothing: for a server on this computer, at most
