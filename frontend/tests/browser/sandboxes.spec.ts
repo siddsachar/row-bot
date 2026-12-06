@@ -256,6 +256,17 @@ test('what a sandbox waits on is asked here in its name, and the answer goes bac
     'Sent the reply to Ana Ortiz.It went to the made-up customer only.',
   );
   await expect(reply.locator('blockquote br')).toHaveCount(1);
+  // A line it quotes flows as one line: its code and bold aren't each a row (5.4.1 real-user test R2).
+  const quoted = reply.locator('blockquote blockquote');
+  await expect(quoted).toHaveText(
+    'Subject: Re: order 1042; ships Friday, by post.',
+  );
+  const code = await quoted.locator('code').boundingBox();
+  const bold = await quoted.locator('strong').boundingBox();
+  expect(code && bold).toBeTruthy();
+  expect(
+    Math.abs(code!.y + code!.height / 2 - (bold!.y + bold!.height / 2)),
+  ).toBeLessThan(4);
   await expect(
     transcript.getByText(
       'Done: the café sandbox sent its reply, to its made-up customer only.',

@@ -639,3 +639,61 @@ async function appTemplatesJourney(page: Page, info: TestInfo) {
   await assertNoOverflow(page);
   await screenshot(page, info, 'workflow-templates');
 }
+
+test('a run’s notice is plain words, without the brief’s list marker or bold marks (R6)', async ({
+  page,
+}, info) => {
+  // 5.4.1 real-user test: a brief that opens with a bold date line and a list read
+  // “- **Meetings:** Nothing on the calendar today.” in its run history.
+  const token = process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!;
+  const base = process.env.ROW_BOT_BROWSER_BASE_URL!;
+  const response = await page.request.post('/__r6_fixture/brief', {
+    headers: { 'X-Fixture-Token': token, Origin: new URL(base).origin },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  const notice = 'Meetings: Nothing on the calendar today.';
+  await page.goto('/app-v2/?tab=workflows');
+  await searchWorkflows(page, 'R6 Morning Brief');
+  const card = workflowCards(page).filter({ hasText: 'R6 Morning Brief' });
+  await card
+    .getByRole('button', {
+      name: 'Run workflow: R6 Morning Brief',
+      exact: true,
+    })
+    .click();
+  await expect(page.getByText('Run started.', { exact: true })).toBeVisible();
+  await chooseWorkflowAction(page, 'R6 Morning Brief', 'Run history');
+  const run = page
+    .getByRole('region', { name: 'Task runs and approvals', exact: true })
+    .getByRole('region', { name: 'Selected run', exact: true });
+  await expect(run.getByText(notice, { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(run).not.toContainText('**');
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `r6-notice-desktop-${appearance}`);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+  // On a phone, the workflow's sheet lists its recent runs by their notice.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/app-v2/?tab=workflows');
+  await page
+    .getByRole('list', { name: 'Workflows' })
+    .getByRole('listitem')
+    .filter({ hasText: 'R6 Morning Brief' })
+    .getByRole('button', { name: /^R6 Morning Brief/ })
+    .click();
+  const runs = page
+    .getByRole('dialog', { name: 'R6 Morning Brief' })
+    .getByRole('list', { name: 'Recent runs' });
+  await expect(runs.getByText(notice)).toBeVisible();
+  await expect(runs).not.toContainText('**');
+  for (const appearance of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: appearance });
+    await assertNoOverflow(page);
+    await screenshot(page, info, `r6-notice-phone-${appearance}`);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+});
