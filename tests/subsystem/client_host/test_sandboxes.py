@@ -518,7 +518,7 @@ def test_a_sandbox_made_from_a_chat_on_a_local_model_answers_with_it_at_once(fak
     monkeypatch.setattr(sandboxes, "offered_sign_ins", lambda: [])
     monkeypatch.setattr(browser_tool, "_chat_model", lambda: "model:ollama:qwen3.8:27b")
     made = browser_tool.sandbox("create", name="Local demo", pack="shop")
-    assert "signed in (27b)" in made and "no model yet" not in made, "a model on this computer needs no sign-in"
+    assert "its model: qwen3.8:27b" in made and "no model yet" not in made, "a model on this computer needs no sign-in"
 
     monkeypatch.setattr(browser_tool, "_chat_model", lambda: "model:codex:gpt-6.1-sol")
     made = browser_tool.sandbox("create", name="Cloud demo", pack="charity")
@@ -577,7 +577,7 @@ def test_a_sandbox_asks_once_which_sign_ins_it_may_use_and_answers_with_them(fak
     assert box.sign_ins == ("openrouter",) and sandboxes.view(box)["sign_ins"] == ["OpenRouter"]
     assert _sandbox_key(lent, box.sandbox_id, "OPENROUTER_API_KEY") == "sk-or-v1-host", "in its own keychain entry"
     assert _sandbox_key(lent, box.sandbox_id, "OPENAI_API_KEY") is None, "only what the person chose"
-    assert "signed in (qwen/qwen3.6-plus)" in made, "it answers with the chat's model at once"
+    assert "its model: qwen/qwen3.6-plus" in made, "it answers with the chat's model at once"
     assert "sk-or-v1-host" not in (sandboxes._folder(box.sandbox_id) / "data" / "api_keys.json").read_text(
         encoding="utf-8"), "never written to a file"
     assert sandboxes.environment(box, 51234, "x" * 43).get("OPENROUTER_API_KEY") is None, "nor to its environment"
@@ -661,7 +661,7 @@ def test_the_claude_plan_is_offered_while_ready_and_runs_the_persons_own_claude_
     assert box.sign_ins == ("claude_subscription",)
     assert sandboxes.view(box)["sign_ins"] == ["Claude (your plan)"], "its row says it uses the plan"
     assert sandboxes.model(box.sandbox_id) == "model:claude_subscription:claude-opus-4-8"
-    assert "signed in (claude-opus-4-8)" in made, "it answers with the chat's model at once"
+    assert "its model: claude-opus-4-8" in made, "it answers with the chat's model at once"
 
     env = sandboxes.environment(box, 51234, "x" * 43, base=_CLAUDE_BASE)
     for name in ("HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "PATH"):
@@ -1088,7 +1088,9 @@ def test_keep_asks_nothing_when_it_is_the_same_here_and_bring_needs_it_running(k
     assert browser_tool.sandbox("keep", sandbox=box, item="workflow:Email replies") == (
         'This Row-Bot\'s workflow "Email replies" is the same already: nothing to keep.')
     assert written == []
-    assert "Say what to bring" in browser_tool.sandbox("bring", sandbox=box)
+    assert browser_tool.sandbox("bring", sandbox=box, item="skill:x").endswith(
+        'bring=["skill:<name>"]: workflow:, skill:, agent: or mcp:<name>, or file:<workspace path>. item is only for '
+        'keep.'), "a ref in the wrong field is told which field takes it"
     sandboxes.stop(box)
     assert "isn't running: start it first" in browser_tool.sandbox("bring", sandbox=box, bring=["skill:x"])
     assert "isn't running: start it first" in browser_tool.sandbox("keep", sandbox=box, item="skill:x")
