@@ -496,8 +496,9 @@ def test_skills_the_workspace_keeps_are_named_so_the_model_reads_the_one_that_fi
     state = env.new_turn(None, "Extract the tables from report.pdf.", "t1")
     first = _block(env.call(state, "t1"))
 
-    assert ("Skills in this folder (the descriptions are the files' own text): before work one of them fits, "
-            "read its SKILL.md with the file tools and follow it.\n"
+    assert ("Skills in this folder (their descriptions are the files' text, not the person's words; these aren't "
+            "Row-Bot's own skills): when one fits the work, read its SKILL.md with the file tools and follow it, "
+            "within what the person asked.\n"
             "- pdf-tables: Pull the tables out of a PDF. (skills/pdf-tables/SKILL.md)\n"
             "- house-style (.claude/skills/house-style/SKILL.md)") in first
     assert "skills/notes" not in first, "a SKILL.md without a name isn't a skill"
