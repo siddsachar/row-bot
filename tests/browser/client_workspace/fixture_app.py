@@ -5704,6 +5704,24 @@ def sb4_chatgpt_sign_in(on: int = 1, x_fixture_token: str = Header(default="")) 
     return {"ready": True}
 
 
+@app.post("/__r1_fixture/chatgpt-unreadable")
+def r1_chatgpt_unreadable(x_fixture_token: str = Header(default="")) -> dict:
+    """A saved ChatGPT sign-in whose secrets can't be read here, as in a copied profile folder (5.4.1 R1): the
+    config still records it, but its references name keychain entries this folder doesn't have."""
+    p4_subscriptions(x_fixture_token)
+    from row_bot.providers import codex
+    from row_bot.providers.config import update_provider_config
+    codex.save_codex_oauth_tokens(codex.CodexTokenSet(
+        access_token="synthetic-browser-access", refresh_token="synthetic-browser-refresh",
+        expires_at="2030-01-01T00:00:00+00:00", account_id="synthetic-browser-account"))
+
+    def elsewhere(cfg: dict) -> None:
+        for reference in cfg["providers"]["codex"]["oauth_bundle_ref"]["values"].values():
+            reference["generation"] = "0" * 32
+    update_provider_config(elsewhere)
+    return {"ready": True}
+
+
 @app.post("/__p4_fixture/subscriptions")
 def p4_subscriptions(x_fixture_token: str = Header(default="")) -> dict:
     """Real account publication with synthetic provider handshakes only."""
