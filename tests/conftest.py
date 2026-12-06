@@ -13,6 +13,8 @@ import re
 import socket
 import sqlite3
 import sys
+import threading
+import time
 import types
 from contextlib import closing
 from pathlib import Path
@@ -431,6 +433,28 @@ def _own_tasks_database(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytes
             leftover.unlink(missing_ok=True)
         except OSError:  # Still open (Windows): pytest's own clean-up of old runs takes it.
             pass
+
+
+_TURN_WORKER = "row-bot-conversation"  # the execution registry's thread for a conversation's turn
+_TURN_WORKER_JOIN_S = 5.0
+_real_monotonic = time.monotonic  # tests patch time.monotonic itself (codex_responses.time is the time module)
+
+
+@pytest.fixture(autouse=True)
+def _turn_workers_end_with_their_test(request: pytest.FixtureRequest):
+    # A turn's worker that outlived its test ended its turn (goals, workflow run) in the next test's tasks
+    # database (nightly 47655227008). Set up after _own_tasks_database, so this joins the test's own workers
+    # while its databases are still bound; one still running then is a leak, named with the test.
+    before = {thread for thread in threading.enumerate() if thread.name == _TURN_WORKER}
+    yield
+    deadline = _real_monotonic() + _TURN_WORKER_JOIN_S
+    for thread in threading.enumerate():
+        if thread.name == _TURN_WORKER and thread not in before:
+            thread.join(max(0.0, deadline - _real_monotonic()))
+    left = [thread for thread in threading.enumerate() if thread.name == _TURN_WORKER and thread not in before]
+    if left:
+        pytest.fail(f"{request.node.nodeid} left {len(left)} {_TURN_WORKER} thread(s) running "
+                    f"{_TURN_WORKER_JOIN_S:.0f} s after it ended: {', '.join(repr(t) for t in left)}", pytrace=False)
 
 
 @pytest.fixture(autouse=True)
