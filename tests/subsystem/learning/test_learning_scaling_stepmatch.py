@@ -234,8 +234,8 @@ def test_the_plans_cells_are_the_drafts_eighteen_arms_in_section_4s_order(tmp_pa
         "sft-a": 3407, "sft-b": 3408, "sft-c": 20261121}
     assert {item["steps"] for arm, item in cells.items() if arm.startswith("sft-one")} == {660}
     assert {item["steps"] for arm, item in cells.items() if arm.startswith("sft-long")} == {686}
-    assert plan["order"]["train"] == ["dagger-d", "dagger-e", *(f"sft-one-{x}" for x in "abcde"),
-                                      *(f"sft-long-{x}" for x in "abcde")]
+    assert plan["order"]["train"] == [*(f"sft-one-{x}" for x in "abcde"), *(f"sft-long-{x}" for x in "abcde"),
+                                      "dagger-d", "dagger-e"]
     assert plan["order"]["evaluate"] == [
         "dagger-a", "sft-one-a", "sft-long-a", "sft-a", "dagger-b", "sft-one-b", "sft-long-b", "sft-b", "dagger-c",
         "sft-one-c", "sft-long-c", "sft-c", "dagger-d", "sft-one-d", "sft-long-d", "dagger-e", "sft-one-e",
@@ -434,18 +434,18 @@ def test_the_new_models_are_trained_in_order_with_their_seeds_rows_and_passes(tr
     assert training.child().run() == 0
 
     calls = training.trainer.calls
-    assert [call["name"] for call in calls] == ["dagger-d-r1", "dagger-d", "dagger-e-r1", "dagger-e", *(
-        f"sft-one-{x}" for x in "abcde"), *(f"sft-long-{x}" for x in "abcde")]
+    assert [call["name"] for call in calls] == [*(f"sft-one-{x}" for x in "abcde"), *(
+        f"sft-long-{x}" for x in "abcde"), "dagger-d-r1", "dagger-d", "dagger-e-r1", "dagger-e"]
     assert [call["recipe"].settings["seed"] for call in calls] == [
-        20261216, 20261216, 20261217, 20261217, *range(20261201, 20261206), *range(20261206, 20261211)]
+        *range(20261201, 20261206), *range(20261206, 20261211), 20261216, 20261216, 20261217, 20261217]
     assert training.made == [13] and calls[0]["version"] == 13  # after the seed study's 8-12
     for call in calls:  # the study's recipe but the seed, and sft-long's passes
         passes = 14 if call["name"].startswith("sft-long") else 3
         assert dataclasses.replace(call["recipe"], epochs=3, settings={**call["recipe"].settings, "seed": 3407}) == (
             study_recipe) and call["recipe"].epochs == passes
-    one = calls[4]
+    one = calls[0]
     assert one["rows"] == [f"{row}/t{k}" for row in subset for k in (1, 2, 3)]  # each of the 9 targets its own row
-    assert calls[9]["rows"] == subset  # sft-long: sft-1000's own rows
+    assert calls[5]["rows"] == subset  # sft-long: sft-1000's own rows
     state = study.read_json(training.out / "train" / "state.json")
     assert state["datasets"]["sft-one"]["source"] == study.read_json(training.study_out / "train" / "state.json")[
         "arms"]["sft-1000"]["dataset"]  # sft-1000's own dataset, then one row per target
@@ -472,10 +472,10 @@ def test_a_model_walked_back_below_the_floor_is_retrained_once_and_a_second_fail
     assert training.child().run() == 0  # the study goes on
 
     names = [call["name"] for call in training.trainer.calls]
-    assert names[-6:] == ["sft-long-b", "sft-long-b@20261218", "sft-long-c", "sft-long-c@20261218", "sft-long-d",
-                          "sft-long-e"]
-    assert training.trainer.calls[-5]["recipe"].settings["seed"] == 20261218
-    assert training.trainer.calls[-5]["rows"] == training.trainer.calls[-6]["rows"]  # only the seed changes
+    assert names[-10:-4] == ["sft-long-b", "sft-long-b@20261218", "sft-long-c", "sft-long-c@20261218", "sft-long-d",
+                             "sft-long-e"]
+    assert training.trainer.calls[-9]["recipe"].settings["seed"] == 20261218
+    assert training.trainer.calls[-9]["rows"] == training.trainer.calls[-10]["rows"]  # only the seed changes
     state = study.read_json(training.out / "train" / "state.json")
     assert list(state["empty"]) == ["sft-long-b"] and "retrained once" in state["empty"]["sft-long-b"]["why"]
     assert state["models"]["sft-long-c"] == "sft-long-c@20261218"
@@ -494,9 +494,9 @@ def test_a_second_crash_or_a_round_1_failure_leaves_that_slot_empty_and_the_othe
     assert training.child().run() == 0
 
     names = [call["name"] for call in training.trainer.calls]
-    assert names[:5] == ["dagger-d-r1", "dagger-d-r1@20261218", "dagger-e-r1", "dagger-e", "sft-one-a"]
-    assert names[5:7] == ["sft-one-a+restart", "sft-one-b"]  # restarted once with the same seed, then left empty
-    assert training.trainer.calls[5]["recipe"] == training.trainer.calls[4]["recipe"]
+    assert names[:3] == ["sft-one-a", "sft-one-a+restart", "sft-one-b"]  # restarted once with the same seed
+    assert names[-4:] == ["dagger-d-r1", "dagger-d-r1@20261218", "dagger-e-r1", "dagger-e"]
+    assert training.trainer.calls[1]["recipe"] == training.trainer.calls[0]["recipe"]
     state = study.read_json(training.out / "train" / "state.json")
     assert sorted(state["empty"]) == ["dagger-d", "sft-one-a"]
     assert "crashed again" in state["empty"]["sft-one-a"]["why"] and state["empty"]["dagger-d"]["model"] == (

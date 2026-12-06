@@ -39,8 +39,8 @@ that training again once with the same seed (logged, not a retrain); a second cr
 training, the recipe's planned steps must be the draft's (:func:`check_planned`: 660 and 686), and sft-one's rows
 878 and 122 (D4 ``subset``), else the stage refuses.
 
-**Order** (§4.6, fixed): train ``dagger-d``, ``dagger-e``, then ``sft-one-a`` to ``-e``, then ``sft-long-a`` to
-``-e``; evaluate, each arm in full before the next, interleaving the methods by letter (``dagger-a``, ``sft-one-a``,
+**Order** (§4.6, fixed): train ``sft-one-a`` to ``-e``, then ``sft-long-a`` to ``-e``, then ``dagger-d`` and
+``dagger-e`` (the only trainings that use the ChatGPT lane, last); evaluate, each arm in full before the next, interleaving the methods by letter (``dagger-a``, ``sft-one-a``,
 ``sft-long-a``, ``sft-a``, ``dagger-b``, ...).
 
 **Stages** run only when named, each continuing from its own state under ``--out``: ``train`` (a child,
@@ -264,9 +264,9 @@ class StepDesign:
         return self.arms() if self.block == "fresh" else self.new_arms()
 
     def train_order(self) -> list[str]:
-        """§4.6: the new DAgger trainings first (they need the ChatGPT lane), then sft-one, then sft-long."""
+        """§4.6: sft-one, then sft-long, then the new DAgger trainings (the only ones using the ChatGPT lane)."""
 
-        return [arm for method in ("dagger", "sft-one", "sft-long") for arm in self.arms_of(method)
+        return [arm for method in ("sft-one", "sft-long", "dagger") for arm in self.arms_of(method)
                 if arm not in REUSED_FROM]
 
     def evaluate_order(self) -> list[str]:
