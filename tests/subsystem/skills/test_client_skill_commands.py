@@ -537,6 +537,31 @@ def test_import_canonicalizes_manual_skill_and_rejects_tool_guides(library):
         )
 
 
+def test_a_skill_named_with_hyphens_imports_and_is_edited_by_that_name(library):
+    """5.4.1 real-user test R4: bringing skills/shop-tone into a sandbox was refused (invalid_skill_import)."""
+    snapshot = library.read_client_skills()
+    content = "---\nname: shop-tone\ndescription: How the shop writes.\n---\n\nWarm and short.\n"
+    command, review = prepare("skill.import", {"revision": snapshot["revision"], "content": content})
+    assert execute(command, review)["skill_id"] == "shop-tone"
+
+    snapshot = library.read_client_skills()
+    edit, edit_review = prepare("skill.edit", {
+        "revision": snapshot["revision"], "name": "shop-tone",
+        "skill_revision": snapshot["items"]["shop-tone"]["revision"],
+        "fields": {"instructions": "Warm, short and plain."},
+    })
+    assert execute(edit, edit_review)["status"] == "completed"
+    assert "Warm, short and plain." in (library.USER_SKILLS_DIR / "shop-tone" / "SKILL.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["-tone", "shop/tone", "shop.tone", "../tone", "Shop-Tone"])
+def test_a_skill_name_stays_a_plain_folder_name(library, name):
+    snapshot = library.read_client_skills()
+    with pytest.raises(Exception, match="invalid_skill_import"):
+        prepare("skill.import", {"revision": snapshot["revision"],
+                                 "content": f"---\nname: {name}\n---\n\nInstructions.\n"})
+
+
 @pytest.mark.parametrize(
     "preference,value,available,pinned",
     [
