@@ -97,8 +97,7 @@ import {
 import { clientError } from '../../api/errors';
 import Navigation, { NavigationRail } from './Navigation';
 import PhoneTabBar, { phoneTabFor, type PhoneTab } from './PhoneTabBar';
-import SandboxNotice from './SandboxNotice';
-import ViewOnlyNotice from './ViewOnlyNotice';
+import PhoneNotices from './PhoneNotices';
 import { MomentStrip } from '../proactive/MomentStrip';
 import { proactivePaletteCommands } from '../proactive/palette';
 import { useProactive, useProactiveOn } from '../proactive/proactive-state';
@@ -1768,12 +1767,7 @@ export default function Workspace() {
   // A phone's magnifier opens Search: no commands, no shortcut to show.
   // A phone has no sidebar: a sandbox or a view-only tab says so in its header,
   // Settings' included (R7).
-  const phoneNotices = (
-    <span className="phone-header-notices">
-      <SandboxNotice compact />
-      <ViewOnlyNotice compact />
-    </span>
-  );
+  const phoneNotices = <PhoneNotices />;
   const searchButton = (
     <IconButton size="sm" label="Search" onClick={() => openCommands()}>
       <Search size={20} aria-hidden />
