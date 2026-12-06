@@ -2797,7 +2797,8 @@ def _sb5_resume(config: dict, thread: str, asked: dict, answer):
                    else "Approval: not approved, so the sandbox's Row-Bot was told no.") + (
             "\nIn the \"Caf\u00e9 demo\" sandbox (box-0a1b2c3d), its chat sandbox-chat: the next send goes on there "
             "unless chat is new.\n\"Caf\u00e9 demo\" sandbox replied: "
-            + ("\u00abSent the reply to Ana Ortiz. / It went to the made-up customer only.\u00bb" if approved
+            + ("\u00abSent the reply to Ana Ortiz. / It went to the made-up customer only. / "
+               "> Subject: `Re: order 1042`; ships **Friday**, by post.\u00bb" if approved
                else "\u00abI won't send it.\u00bb"))
         result_id = fixture_id(identity + ":result")
         append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=asked["id"], name="sandbox",

@@ -5547,7 +5547,8 @@ button.settings-mcp-server-name:hover {
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
 }
-.sandbox-reply blockquote {
+/* The card's own quote only: a line the reply quotes (a nested blockquote) flows as one line. */
+.sandbox-reply .transcript-card-text > blockquote {
   display: grid;
   gap: 4px;
   margin: 6px 0 0;
@@ -5558,6 +5559,12 @@ button.settings-mcp-server-name:hover {
 }
 .sandbox-reply blockquote p {
   margin: 0;
+}
+.sandbox-reply blockquote blockquote {
+  margin: 0;
+  padding: 0 0 0 10px;
+  border-left: 2px solid var(--border-subtle);
+  color: var(--text-secondary);
 }
 .approval-card-sandbox {
   align-self: flex-start;
