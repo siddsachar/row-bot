@@ -278,6 +278,9 @@ def test_the_persons_message_replaces_a_pending_carry_on(chat):
     # Stops from the DeepSWE traces (26 Nov): work announced with no "I'll".
     "The parser is in. I'm now finishing the schema exports before type-checking and writing tests.",
     "Struct methods work. Next I'm wiring interface method dispatch and running the full test suite.",
+    # Stops from PawBench and Terminal-Bench (5 Dec): "Let me …" as the last words.
+    "Now I have all the data needed. Let me generate the complete inline SVG score:",
+    "The core issue is that the setup purges the database and its log. Let me fix the recovery flow properly.",
 ])
 def test_a_reply_that_stops_mid_work_in_other_words_carries_on_when_the_model_agrees(chat, stop_check, reply):
     """S1 (18 Nov): the owner's real stops, which the narrower rule never caught; the chat's own model is asked
