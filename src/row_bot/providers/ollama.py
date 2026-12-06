@@ -40,7 +40,8 @@ REASONING_FAMILIES = {
     "qwen3-next",
 }
 
-VISION_FAMILIES = {"bakllava", "gemma3", "llama3.2-vision", "minicpm-v", "moondream", "qwen3-vl"}
+VISION_FAMILIES = {"bakllava", "gemma3", "llama3.2-vision", "minicpm-v", "moondream", "qwen3-vl", "qwen3.5",
+                   "qwen3.6", "qwen3.8"}
 VISION_FAMILY_PREFIXES = ("llava", "qwen-vl", "qwen2-vl", "qwen2.5-vl", "qwen3-vl", "qwen3.5-vl")
 NON_CHAT_FAMILY_MARKERS = ("embed", "embedding")
 OLLAMA_CLOUD_TAG_MARKERS = ("cloud",)
