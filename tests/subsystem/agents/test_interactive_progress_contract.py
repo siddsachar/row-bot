@@ -231,6 +231,49 @@ def test_the_turn_goes_on_at_most_once_per_progress_note(tmp_path, monkeypatch, 
     assert stored[-1].content == second and len(sent) == 5, "a second text-only reply ends the turn"
 
 
+def _empty_replies(message: AIMessage) -> bool:
+    return isinstance(message, AIMessage) and not message.content and not message.tool_calls
+
+
+def test_an_empty_reply_after_a_tool_result_goes_on_once_per_result(tmp_path, monkeypatch, reload_for_data_dir):
+    """PawBench runs (5 Dec): a reply with no words and no tool call after a tool result ended the turn there, with
+    nothing shown and the work half done. The turn goes on, on a request-only note, and the empty reply is never
+    sent back to the model."""
+    agent = _fresh_agent(tmp_path, reload_for_data_dir)
+    _quiet_prompt_dependencies(agent, monkeypatch)
+    stored, sent = _graph_run(agent, [*_calls(1), AIMessage(content=""), *_calls(1, first=1),
+                                      AIMessage(content="Both files are checked: the totals match.")])
+    assert stored[-1].content == "Both files are checked: the totals match."
+    assert len(sent) == 4, "one more model call than the turn would have had"
+    note = sent[2][-1]
+    assert note.content == agent.EMPTY_REPLY_NOTE
+    assert note.additional_kwargs == {"ephemeral": True, "row_bot_note": "empty_reply"}, "Learning can tell it apart"
+    assert isinstance(sent[2][-2], ToolMessage) and not any(_empty_replies(m) for m in sent[2])
+    assert not any((message.additional_kwargs or {}).get("ephemeral") for message in stored), "never stored"
+
+    stored, sent = _graph_run(agent, [*_calls(1), AIMessage(content=""), AIMessage(content=""),
+                                      AIMessage(content="unused")])
+    assert len(sent) == 3 and _empty_replies(stored[-1]), "a second empty reply to the same result ends the turn"
+
+
+def test_an_empty_reply_cut_off_at_the_output_limit_is_told_to_write_in_parts(tmp_path, monkeypatch,
+                                                                              reload_for_data_dir):
+    """Several of those runs stopped just before writing a long file: the reply was cut off before its tool call."""
+    agent = _fresh_agent(tmp_path, reload_for_data_dir)
+    _quiet_prompt_dependencies(agent, monkeypatch)
+    cut = AIMessage(content="", response_metadata={"finish_reason": "length"})
+    stored, sent = _graph_run(agent, [*_calls(1), cut, AIMessage(content="The report is written, in two parts.")])
+    assert sent[2][-1].content == agent.EMPTY_REPLY_CUT_NOTE
+    assert stored[-1].content == "The report is written, in two parts."
+
+
+def test_an_empty_first_reply_ends_the_turn_as_before(tmp_path, monkeypatch, reload_for_data_dir):
+    agent = _fresh_agent(tmp_path, reload_for_data_dir)
+    _quiet_prompt_dependencies(agent, monkeypatch)
+    stored, sent = _graph_run(agent, [AIMessage(content=""), AIMessage(content="unused")])
+    assert len(sent) == 1, "no tool ran: nothing was cut short"
+
+
 def test_a_channel_chat_never_takes_a_claim_to_be_someone_else_as_the_person(tmp_path, monkeypatch, reload_for_data_dir):
     """R14 (12 Nov): on the owner's paired Telegram, "Hi, it's <their wife>, remember me?" was answered by
     confirming the relationship; only the paired person is the person."""

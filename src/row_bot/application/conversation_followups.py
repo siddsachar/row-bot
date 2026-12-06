@@ -90,7 +90,10 @@ _NEXT_STEP = re.compile(
     r"|\bI still (?:need|have) to\b"
     # Work announced with no "I'll" (lane E's DeepSWE traces, 26 Nov: "I'm now finishing the exports before ...",
     # "Next I'm wiring interface dispatch ..." ended runs with nothing committed).
-    r"|\bI(?:'|’)m\s+now\s+[a-z]+ing\b|\bnext,?\s+I(?:'|’)m\s+[a-z]+ing\b",
+    r"|\bI(?:'|’)m\s+now\s+[a-z]+ing\b|\bnext,?\s+I(?:'|’)m\s+[a-z]+ing\b"
+    # "Let me …" at the reply's end (PawBench and Terminal-Bench runs, 5 Dec: "Let me generate the complete
+    # inline SVG score:" and "Let me fix the recovery flow properly." ended runs with nothing written).
+    r"|\blet me\s+(?!know\b)[a-z]+",
     re.IGNORECASE)
 # The narrower R1 rule: what carries on when the check can't be asked (no model, a provider error), as before.
 _SURE_NEXT_STEP = re.compile(
