@@ -3834,6 +3834,15 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if text.strip() in _R6_ANSWERS:
+        # A run's notice is plain text (R6): the brief answers with a bold date line and a Markdown list.
+        call = predecessor._record("submit", config, "r6")
+        try:
+            yield "thinking", None
+            yield from _natural_final(call, call["conversation_id"], _R6_ANSWERS[text.strip()], "r6")
+        finally:
+            call["quiesced"] = True
+        return
     if text.strip() in _C1_PROMPTS:
         # Home on the phone (C1): a commit waiting for approval, or a turn that keeps working.
         yield from _c1_stream(text.strip(), config, stop_event)
@@ -4979,6 +4988,31 @@ def phone_c2_reset(x_fixture_token: str = Header(default="")) -> dict:
     predecessor._authorize(x_fixture_token)
     _phone_c2_clear()
     return {"ok": True}
+
+
+# A run's notice is plain text (5.4.1 real-user test R6): a brief whose answer opens with a bold date line and a
+# Markdown list, run for real from Workflows.
+_R6_PREFIX = "browser-r6-"
+_R6_PROMPT = "Give me today's brief: meetings, mail and weather."
+_R6_ANSWERS = {
+    _R6_PROMPT: "**Sunday 6 December**\n\n- **Meetings:** Nothing on the calendar today.\n"
+                "- **Mail:** A reply from Sam about Friday.\n- **Weather:** Rain after 4.",
+}
+
+
+@app.post("/__r6_fixture/brief")
+def r6_brief(x_fixture_token: str = Header(default="")) -> dict:
+    """One workflow, R6 Morning Brief, never scheduled: its run answers with the brief above."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import tasks
+
+    for task in tasks.list_tasks():
+        if str(task["id"]).startswith(_R6_PREFIX):
+            tasks.delete_task(task["id"])
+    task_id = tasks.create_task(
+        "R6 Morning Brief", prompts=[_R6_PROMPT], icon="📰", schedule=None, enabled=True, safety_mode="approve",
+        apply_default_skills=False, task_id=f"{_R6_PREFIX}{os.urandom(4).hex()}")
+    return {"task_id": task_id}
 
 
 @app.post("/__p3_fixture/large-library")
