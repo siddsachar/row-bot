@@ -24,7 +24,9 @@ def test_computer_static_guidance_is_tool_bound_deduplicated_and_within_budget()
         if "Interaction preference order" in line
     )
     assert len(description.split()) <= 120
-    assert len(_AGENT_GUIDELINES.split()) <= 2_190
+    # Raised on purpose to the measured count, only with a rule that shipped on its measured effect:
+    # 2,183 + T2's least-destructive rule + T1's check-against-the-request rule = 2,260.
+    assert len(_AGENT_GUIDELINES.split()) <= 2_260
     assert len((routing_line + " " + description + " " + guide.instructions).split()) <= 550
     assert description not in guide.instructions
     assert routing_line not in guide.instructions
