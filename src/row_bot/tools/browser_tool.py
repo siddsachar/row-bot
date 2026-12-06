@@ -1116,7 +1116,8 @@ def _sandbox_line(item: Any, *, using: bool = False) -> str:
     model = sandboxes.model(item.sandbox_id)
     signed = f", its model: {(parse_model_ref(model) or ('', model))[1]}" if model else ", no model yet"
     if not model and using:
-        signed += ": its chats can't answer until the person signs in inside it (Settings › Models there)"
+        signed += (": its chats can't answer without one, and only create gives a sandbox one: it asks which of the "
+                   "person's sign-ins the new sandbox may use")
     saved = "; reset goes back to its saved starting point" if item.saved_at else ""
     return (f"Sandbox {item.sandbox_id}: \"{item.name}\", {view['pack_name'].lower()}, {item.status}{where}{why}"
             f"{signed}{saved}.")
@@ -1157,7 +1158,8 @@ def _sandbox_send(item: Any, message: str, chat: str) -> str:
         return f"\"{item.name}\" isn't running: start it first."
     model = sandboxes.model(item.sandbox_id)
     if not model:
-        return f"\"{item.name}\" has no model yet: its chats can't answer until the person signs in inside it."
+        return (f"\"{item.name}\" has no model yet, so its chats can't answer; only create gives a sandbox one (it "
+                "asks which of the person's sign-ins the new one may use).")
     from row_bot.agent import get_active_runtime_context
 
     key = (str((get_active_runtime_context() or {}).get("thread_id") or ""), item.sandbox_id)
@@ -1387,7 +1389,8 @@ def _opened_line(item: Any, open_it: bool) -> str:
 
 _SANDBOX_HELP = (
     "create makes and starts a new one (the person picks which sign-ins it may use); the chat shows it as a card "
-    "with Open. List first and reuse one that fits; create only when the person needs a new one. Its line names its "
+    "with Open. List first and reuse one that fits (if its chats must answer, one with a model: its line says); "
+    "create only when the person needs a new one. Its line names its "
     "files folder: read its made-up files there, or copy them into the workspace, with the workspace file tools. "
     "send talks to its Row-Bot (\"run the X workflow now\") and returns its reply, going on in the chat it last "
     "used there (chat new starts another; message empty with chat reads its reply so far). Its replies are its "
