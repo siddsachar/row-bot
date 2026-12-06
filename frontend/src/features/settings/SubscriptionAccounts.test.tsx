@@ -213,6 +213,32 @@ it('a saved sign-in that expired says so and offers Reconnect (B342)', async () 
   expect(screen.getByText(/Sign-in expired/)).toBeVisible();
   expect(screen.queryByText(/Expires/)).toBeNull();
 });
+it('a saved sign-in its card says is not connected says Not connected, as Home does (R1)', async () => {
+  // 5.4.1 real-user test: an unreadable ChatGPT sign-in (a copied profile folder) showed Connected · Expires.
+  const saved = {
+    ...snapshot,
+    accounts: snapshot.accounts.map((account) =>
+      account.provider_id === 'codex'
+        ? {
+            ...account,
+            saved_state: 'saved',
+            expires_at: '2099-10-14T05:32:00+00:00',
+          }
+        : account,
+    ),
+  } as SubscriptionAccountsSnapshot;
+  const p = props({
+    compact: true,
+    initialProvider: 'codex',
+    initialAction: 'connect',
+    connectedHere: false,
+    load: vi.fn().mockResolvedValue(saved),
+  });
+  render(<SubscriptionAccounts {...p} />);
+  expect(await screen.findByText('Not connected')).toBeVisible();
+  expect(screen.queryByText(/^Connected/)).toBeNull();
+  expect(screen.queryByText(/Expires/)).toBeNull();
+});
 it('Check now appears on a ChatGPT sign-in only once its own checking stops, and reads it (U4, B357)', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
