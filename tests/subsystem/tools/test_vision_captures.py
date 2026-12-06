@@ -140,3 +140,19 @@ def test_a_capture_the_reviewer_approves_or_full_autonomy_allows_runs_without_as
     assert asked == [] and vision.captured == ["screen"]
     assert result.splitlines()[0] == first_line
     assert risks == ([("captures the person's screen",)] if approval_mode == "auto" else [])
+
+
+def test_a_file_path_without_a_source_is_looked_at_not_the_camera(setup) -> None:
+    vision, asked, _answer, _mode = setup
+
+    assert vision_tool._analyze_image("What does it show?", file_path="chart.png") == "saw the file"
+    assert vision.captured == ["file"] and asked == []
+
+
+def test_nothing_to_look_at_is_said_and_nothing_is_captured(setup) -> None:
+    vision, asked, _answer, _mode = setup
+
+    result = vision_tool._analyze_image("What's in this picture?")
+
+    assert vision.captured == [] and asked == []
+    assert result.startswith("Say what to look at:") and "'camera' only when the person asks" in result

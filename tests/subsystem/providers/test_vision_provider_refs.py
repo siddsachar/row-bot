@@ -229,3 +229,84 @@ def test_provider_vision_error_names_selected_provider_not_ollama(monkeypatch):
     assert "custom_openai_lab" in result
     assert "local-vl" in result
     assert "Ollama" not in result
+
+
+def _ollama_reports(monkeypatch, tmp_path, reports, host=None):
+    """No catalog yet (a fresh profile); the Ollama here reports *reports* per model; the shows asked are listed."""
+    import row_bot.providers.capability_resolution as resolution
+    import row_bot.providers.config as provider_config
+    import row_bot.providers.model_catalog as catalog
+
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
+    _write_ollama_catalog_cache(monkeypatch, tmp_path, [])
+    monkeypatch.setattr(resolution, "_OLLAMA_REPORTED", {})
+    if host is None:
+        monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    else:
+        monkeypatch.setenv("OLLAMA_HOST", host)
+    asked = []
+
+    def show(model_ids):
+        asked.extend(model_ids)
+        return {model_id: {"capabilities": reports[model_id]} for model_id in model_ids if model_id in reports}
+
+    monkeypatch.setattr(catalog, "_probe_ollama_show_metadata", show)
+    return asked
+
+
+def test_a_local_model_ollama_says_can_see_gets_images_on_a_fresh_profile(tmp_path, monkeypatch):
+    import row_bot.vision as vision
+    from row_bot.browser import model_view
+
+    model = "row-bot-personal-v9:abc"  # In no family list: only Ollama knows it sees.
+    asked = _ollama_reports(monkeypatch, tmp_path, {model: ["completion", "vision", "tools"]})
+
+    assert vision.vision_model_compatibility(f"model:ollama:{model}")["usable"] is True
+    assert model_view.model_sees_images(f"model:ollama:{model}") is True
+    assert asked == [model], "asked once, then kept"
+
+
+def test_ollamas_own_answer_wins_over_the_family_list(tmp_path, monkeypatch):
+    import row_bot.vision as vision
+
+    _ollama_reports(monkeypatch, tmp_path, {"qwen3.5:4b-prec": ["completion", "tools"]})
+
+    result = vision.vision_model_compatibility("model:ollama:qwen3.5:4b-prec")
+
+    assert result["usable"] is False and result["explicit"] is True, "built without its image part, so no images"
+
+
+def test_without_an_answer_the_family_list_knows_the_newer_qwen_models_see(tmp_path, monkeypatch):
+    import row_bot.vision as vision
+
+    _ollama_reports(monkeypatch, tmp_path, {})
+
+    for model in ("qwen3.5:9b", "qwen3.6:27b-q4_K_M", "qwen3.8:27b"):
+        assert vision.vision_model_compatibility(f"model:ollama:{model}")["usable"] is True, model
+
+
+def test_an_ollama_on_another_computer_is_never_asked(tmp_path, monkeypatch):
+    import row_bot.vision as vision
+
+    asked = _ollama_reports(monkeypatch, tmp_path, {"row-bot-personal-v9:abc": ["vision"]}, host="192.168.1.20")
+
+    result = vision.vision_model_compatibility("model:ollama:row-bot-personal-v9:abc")
+
+    assert asked == [] and result["usable"] is False, "only the family list's guess, which doesn't know it"
+
+
+def test_an_older_ollama_that_doesnt_list_capabilities_leaves_it_to_the_family_list(tmp_path, monkeypatch):
+    import row_bot.providers.capability_resolution as resolution
+    import row_bot.providers.config as provider_config
+    import row_bot.providers.model_catalog as catalog
+    import row_bot.vision as vision
+
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
+    _write_ollama_catalog_cache(monkeypatch, tmp_path, [])
+    monkeypatch.setattr(resolution, "_OLLAMA_REPORTED", {})
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    monkeypatch.setattr(catalog, "_probe_ollama_show_metadata", lambda model_ids: {
+        model_id: {"family": "qwen35", "context_window": 32768} for model_id in model_ids})
+
+    assert vision.vision_model_compatibility("model:ollama:qwen3.8:27b")["usable"] is True, "not 'no vision'"
+    assert vision.vision_model_compatibility("model:ollama:plain-local:1b")["usable"] is False

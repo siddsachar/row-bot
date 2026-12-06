@@ -14,6 +14,7 @@ import socket
 import sqlite3
 import sys
 import types
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -390,6 +391,46 @@ def _test_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.Te
     folder = tmp_path_factory.getbasetemp() / "workspaces" / f"workspace-{next(_TEST_WORKSPACES)}"
     monkeypatch.setenv("ROW_BOT_WORKSPACE", str(folder))
     yield
+
+
+_TEST_TASK_DATABASES = itertools.count(1)
+_TASK_DATABASE_TEMPLATE: list[bytes] = []
+
+
+@pytest.fixture(autouse=True)
+def _own_tasks_database(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory):
+    # row_bot.tasks binds its database when first imported, so tests on a worker shared one: a tool-settings save
+    # left unfinished there (by a thread that outlived its test, claiming in one database and finishing in
+    # another) refused every later test's saves (tool_configuration_recovery_required). Each test gets a copy
+    # of a ready database, its schema marked ready, so a thread left running never builds a schema across the
+    # switch. A test that binds _DB_PATH or reloads row_bot.tasks still does.
+    tasks = sys.modules.get("row_bot.tasks")
+    if tasks is None:  # A test that imports it first binds it under its own folder.
+        yield
+        return
+    folder = tmp_path_factory.getbasetemp() / "tasks"
+    folder.mkdir(exist_ok=True)
+    if not _TASK_DATABASE_TEMPLATE:
+        template = folder / "template.db"
+        with closing(sqlite3.connect(template)) as connection:  # Small pages: an 18 KB copy per test.
+            connection.execute("PRAGMA page_size=512")
+            connection.execute("VACUUM")
+        with monkeypatch.context() as building:
+            building.setattr(tasks, "_DB_PATH", str(template))
+            tasks.ensure_task_schema(force=True)
+        with closing(sqlite3.connect(template)) as connection:
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        _TASK_DATABASE_TEMPLATE.append(template.read_bytes())
+    path = folder / f"tasks-{next(_TEST_TASK_DATABASES)}.db"
+    path.write_bytes(_TASK_DATABASE_TEMPLATE[0])
+    monkeypatch.setattr(tasks, "_DB_PATH", str(path))
+    monkeypatch.setattr(tasks, "_SCHEMA_READY_PATH", str(path))
+    yield
+    for leftover in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+        try:
+            leftover.unlink(missing_ok=True)
+        except OSError:  # Still open (Windows): pytest's own clean-up of old runs takes it.
+            pass
 
 
 @pytest.fixture(autouse=True)
