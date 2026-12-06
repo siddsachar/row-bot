@@ -1,4 +1,4 @@
-"""The step-matched study (``paper/PREREG-STEPMATCH.md``, a DRAFT, version 0): does on-policy relabelling's lead over
+"""The step-matched study (``paper/PREREG-STEPMATCH.md``, version 1): does on-policy relabelling's lead over
 plain fine-tuning survive when plain fine-tuning gets DAgger's optimiser steps? Trainings are the unit of the primary
 test. Served at 65,536 tokens, every arm on **fresh held-out tasks**: simulated days 451-530 of the same three seeded
 people (D2).
@@ -98,9 +98,10 @@ from tests.e2e.learning.scaling.study import (
 from tests.e2e.learning.seeded.scratch import ScratchError, check_scratch
 
 PREREG = "PREREG-STEPMATCH.md"
-#: A draft: the owner hasn't approved a text. A real stage refuses while the version is below 1.
-PREREG_VERSION = 0
-PREREG_SHA256 = ""
+#: Version 1, fixed Sun 6 Dec 2026 20:07 GMT and approved by the participant; its hash filed publicly before any
+#: run. A real stage refuses while the version is below 1.
+PREREG_VERSION = 1
+PREREG_SHA256 = "69eadd1af593c2847f49ef5998cf651d05433203ea05289af96b342de4ead3a8"
 AMENDMENTS: tuple[str, ...] = ()
 
 STAGES = ("train", "evaluate", "analyse")

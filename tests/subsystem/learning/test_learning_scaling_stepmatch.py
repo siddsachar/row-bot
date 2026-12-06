@@ -1,4 +1,4 @@
-"""The step-matched study (PREREG-STEPMATCH.md, draft v0): one row per target (sft-1000's own split first), the
+"""The step-matched study (PREREG-STEPMATCH.md, version 1): one row per target (sft-1000's own split first), the
 pass-count override, the step check (passing and refusing) and §4.5's slot rules; the new arms trained in §4.6's order
 with the seed study's training, the arms evaluated in their fixed order with an empty slot skipped; the
 training-level pooled t, Welch, the permutation over trainings and Holm on known inputs; the plan's cells under each
@@ -246,7 +246,8 @@ def test_the_plans_cells_are_the_drafts_eighteen_arms_in_section_4s_order(tmp_pa
     assert plan["tokens"]["chatgpt_lane"]["total"] == 8_460_313 + 8_683_383
     assert plan["block"]["days"] == [451, 530] and plan["block"]["repeated_wording"] == 2
     assert plan["task_mix"]["ledger_tasks"] == 2 and plan["task_mix"]["templates"] == 5
-    assert plan["prereg"]["version"] == 0 and "draft" in plan["prereg"]["state"]
+    assert plan["prereg"]["version"] == 1 and plan["prereg"]["state"] == "fixed"
+    assert plan["prereg"]["sha256"] == "69eadd1af593c2847f49ef5998cf651d05433203ea05289af96b342de4ead3a8"
 
 
 @pytest.mark.parametrize(("choices", "arms", "evaluated", "df", "new", "tokens"), [
@@ -768,7 +769,8 @@ def test_the_report_tests_trainings_as_the_unit_with_tasks_held_fixed():
 # ── The pin, the draft and the folders ───────────────────────────────────────
 
 
-def test_a_real_run_is_refused_while_the_pre_registration_is_a_draft(tmp_path, home):
+def test_a_real_run_is_refused_while_the_pre_registration_is_a_draft(tmp_path, home, monkeypatch):
+    monkeypatch.setattr(stepmatch, "PREREG_VERSION", 0)
     profile = tmp_path / "eval-profile"
     profile.mkdir()
     started: list[list[str]] = []
