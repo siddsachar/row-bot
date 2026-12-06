@@ -246,8 +246,9 @@ test('A ChatGPT sign-in that can’t be read here says Not connected in Manage, 
   const base = process.env.ROW_BOT_BROWSER_BASE_URL!;
   const headers = { 'X-Fixture-Token': token, Origin: new URL(base).origin };
   expect(
-    (await page.request.post('/__r1_fixture/chatgpt-unreadable', { headers }))
-      .ok(),
+    (
+      await page.request.post('/__r1_fixture/chatgpt-unreadable', { headers })
+    ).ok(),
   ).toBe(true);
   for (const [size, viewport] of [
     ['desktop', { width: 1280, height: 900 }],
