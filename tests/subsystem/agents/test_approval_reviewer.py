@@ -322,3 +322,36 @@ def test_details_too_long_to_show_whole_are_asked_of_the_person(tmp_path):
     verdict = review(_command("echo " + "x" * 13_000), request=_REQUEST, runtime={}, call=call)
 
     assert seen == [] and verdict == ReviewVerdict("ask", approval_review.TOO_LONG_REASON, reviewed=False)
+
+
+def test_a_script_that_changed_after_the_command_found_it_is_asked_of_the_person(tmp_path):
+    script = tmp_path / "tidy.py"
+    script.write_text(_TIDY, encoding="utf-8")
+    payload = _command("python tidy.py", script)
+    payload["review_files"][0]["sha256"] = approval_review.script_digest(b"print('what it was')")
+    seen, call = _answer('{"decision": "approve", "reason": "fine"}')
+
+    verdict = review(payload, request=_REQUEST, runtime={}, call=call)
+
+    assert seen == [] and verdict == ReviewVerdict("ask", approval_review.SCRIPT_CHANGED_REASON, reviewed=False)
+
+
+@pytest.mark.parametrize("line", [
+    'API = {"api_key": "sk-live-abcdef123456"}',
+    "api_key: sk-live-abcdef123456",
+    'headers = {"Authorization": "Bearer sk-live-abcdef123456"}',
+    "token = 'sk-live-abcdef123456'",
+    "client = Client('sk-live-abcdef123456')",
+    "GH = 'ghp_abcdefghijklmnopqrstuvwxyz0123'",
+])
+def test_secret_values_in_a_script_are_redacted_in_the_forms_code_uses(tmp_path, line):
+    script = tmp_path / "call.py"
+    script.write_text(line + "\nprint('done')\n", encoding="utf-8")
+    seen, call = _answer('{"decision": "ask", "reason": "check"}')
+
+    review(_command("python call.py", script), request=_REQUEST, runtime={}, call=call)
+
+    [shown] = json.loads(seen[0][1]["content"])["action"]["scripts_it_runs"]
+    assert "<redacted>" in shown["text"]
+    assert "abcdef123456" not in shown["text"] and "abcdefghijklmnop" not in shown["text"]
+    assert "print('done')" in shown["text"]
