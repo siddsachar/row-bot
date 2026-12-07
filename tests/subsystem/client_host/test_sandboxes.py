@@ -248,7 +248,10 @@ def test_row_bot_makes_and_starts_a_sandbox_without_an_approval_and_opens_it_onl
     files = home / "data" / "sandboxes" / box / "workspace"
     shown = f"Its files: {display_path(files)}"  # The home folder shown as ~ where it is under it.
     assert made.splitlines()[-1] == shown and files.is_dir(), "in this data folder, not a fixed one"
-    assert made.count("no model yet") == 1 and "no model yet: its chats can't answer until" in made
+    assert made.count("no model yet") == 1
+    # 5.4.1 real-user test R3: a sandbox opens View only, so a sign-in comes only from create, never inside it.
+    assert ("no model yet: its chats can't answer without one, and only create gives a sandbox one: it asks which "
+            "of the person's sign-ins the new sandbox may use") in made and "inside it" not in made
     sandboxes.stop(box)
     started = browser_tool.sandbox("start", sandbox=box, open=True)
     assert "running at" in started and "Opened it in this chat's browser, signed in." in started
@@ -971,7 +974,9 @@ def test_send_never_reaches_a_sandbox_without_a_model(fake_process, monkeypatch)
     box = sandboxes.create("Empty", "empty")
     sandboxes.start(box.sandbox_id)
     sandboxes.wait_running(box.sandbox_id, 5)
-    assert "has no model yet" in browser_tool.sandbox("send", sandbox=box.sandbox_id, message="Hello")
+    said = browser_tool.sandbox("send", sandbox=box.sandbox_id, message="Hello")
+    assert said == ("\"Empty\" has no model yet, so its chats can't answer; only create gives a sandbox one (it asks "
+                    "which of the person's sign-ins the new one may use).")
     assert talk.sent == []
 
 

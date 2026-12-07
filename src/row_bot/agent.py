@@ -1379,7 +1379,9 @@ def _setup_guidance(tool_names: list[str]) -> str:
         parts.append(
             "APPS TURNED OFF: the turn context lists them. If the person names one of them (such as "
             "@Name), call suggest_apps with that app's name as the need, not the task: its card "
-            "offers to turn it on. Don't do the work another way."
+            "offers to turn it on. Don't do the work another way. Copying an MCP server into a sandbox (the "
+            "sandbox tool's bring, mcp:<name>) doesn't use it, even while it's off here or in this chat: do it "
+            "when asked."
         )
         # Found live: GitHub switched off in a chat, and the answer came from a web search without a word.
         parts.append(

@@ -13,6 +13,8 @@ import re
 import socket
 import sqlite3
 import sys
+import threading
+import time
 import types
 from contextlib import closing
 from pathlib import Path
@@ -431,6 +433,33 @@ def _own_tasks_database(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytes
             leftover.unlink(missing_ok=True)
         except OSError:  # Still open (Windows): pytest's own clean-up of old runs takes it.
             pass
+
+
+# Threads a test's turns start, which must end with it, in the order they start each other: a turn's worker
+# (the execution registry's thread for a conversation's turn), then the linked-conversations delivery its end starts.
+_TURN_WORKERS = ("row-bot-conversation", "linked-delivery")
+_TURN_WORKER_JOIN_S = 5.0
+_real_monotonic = time.monotonic  # tests patch time.monotonic itself (codex_responses.time is the time module)
+
+
+@pytest.fixture(autouse=True)
+def _turn_workers_end_with_their_test(request: pytest.FixtureRequest):
+    # A turn's worker that outlived its test ended its turn (goals, workflow run) in the next test's tasks
+    # database (nightly 47655227008); a linked delivery opened the next test's tasks database while that test
+    # made it, which was then locked (PR 1239's run 47670358004). Set up after _own_tasks_database, so this joins
+    # the test's own threads while its databases are still bound; one still running then is a leak, named with
+    # the test.
+    before = {thread for thread in threading.enumerate() if thread.name in _TURN_WORKERS}
+    yield
+    deadline = _real_monotonic() + _TURN_WORKER_JOIN_S
+    for name in _TURN_WORKERS:
+        for thread in threading.enumerate():
+            if thread.name == name and thread not in before:
+                thread.join(max(0.0, deadline - _real_monotonic()))
+    left = [thread for thread in threading.enumerate() if thread.name in _TURN_WORKERS and thread not in before]
+    if left:
+        pytest.fail(f"{request.node.nodeid} left {len(left)} turn thread(s) running "
+                    f"{_TURN_WORKER_JOIN_S:.0f} s after it ended: {', '.join(repr(t) for t in left)}", pytrace=False)
 
 
 @pytest.fixture(autouse=True)
