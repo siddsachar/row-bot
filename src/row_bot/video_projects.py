@@ -63,7 +63,8 @@ MAX_SOURCES = 100
 MAX_VERSIONS = 50
 # A project keeps the videos of its newest made versions (S4); an older version's video can be made again.
 KEPT_VIDEOS = 3
-NOT_KEPT = "Its video isn't kept: a video keeps its 3 newest made versions. Make it again to watch it."
+NOT_KEPT = ("Its video isn't kept (a project keeps the videos of its 3 newest made versions); it can be made again "
+            "if the person wants to watch it.")
 MAX_TITLE = 80
 MAX_CARD = 120
 MAX_LINE = 300

@@ -55,9 +55,10 @@ class _Scene(BaseModel):
                                                              "what was done. [x, y, width, height], 0-1: hold there "
                                                              "(on a picture: push in to there).")
     shot: Literal["wide", "medium", "close", "pan", "push"] | None = Field(
-        default=None, description="Its shot, around where the action is (else its zoom, else the middle): wide holds "
-                                  "the whole picture, medium and close hold nearer, pan moves across to it, push is "
-                                  "one slow push in. Empty: the camera follows what was done.")
+        default=None, description="How it's framed, centred on the action (else its zoom, else the middle): wide "
+                                  "shows the whole picture, medium and close hold nearer, pan moves across to it, "
+                                  "push is one slow push in. Leave empty for the usual camera (on a recording it "
+                                  "follows what was done).")
     card: str = Field(default="", description="A title laid over its first 3 seconds.")
     line: str = Field(default="", description="The words said over it, voiced when the video is made and shown in "
                                               "the captions. Use normal spelling: to change how a word sounds, teach "
