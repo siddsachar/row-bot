@@ -17,7 +17,7 @@ import pytest
 from row_bot.computer_use.client import CuaClient
 from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode, acknowledge_disclosure
 from row_bot.computer_use.service import ComputerUseService
-from tests.fixtures.fake_desktop import FakeBar, FakeControl, FakeDesktop, FakeWindow
+from tests.fixtures.fake_desktop import FakeBar, FakeClock, FakeControl, FakeDesktop, FakeWindow
 
 
 class _Asked(GraphBubbleUp):
@@ -157,12 +157,22 @@ class Turn:
     def call(self, action: str, **arguments: Any) -> str:
         from row_bot.tools.computer_use_tool import computer
 
+        return self._run(lambda: computer(action, **arguments))
+
+    def ask_person(self, questions: list[dict[str, Any]]) -> str:
+        """Row-Bot's ``ask_person`` in this turn: the card shows, the person answers, the tool runs again."""
+
+        from row_bot.questions import ask_person
+
+        return self._run(lambda: ask_person(questions))
+
+    def _run(self, tool: Callable[[], str]) -> str:
         self._patch_turn()
         self._resume = []
         while True:
             self._counter = 0
             try:
-                return computer(action, **arguments)
+                return tool()
             except _Asked as asked:
                 self.asked.append(asked.payload)
                 if not self.answers:
@@ -195,10 +205,16 @@ def stopped_turns() -> list[str]:
 
 
 @pytest.fixture
-def computer(tmp_path, monkeypatch, desktop: FakeDesktop, stopped_turns: list[str]):
-    """The computer use service on the fake desktop, as the ``computer`` tool finds it."""
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.fixture
+def computer(tmp_path, monkeypatch, desktop: FakeDesktop, stopped_turns: list[str], clock: FakeClock):
+    """The computer use service on the fake desktop, as the ``computer`` tool (and ``ask_person``) find it."""
 
     from row_bot.browser import model_view
+    from row_bot.computer_use import service as module
     from row_bot.tools import computer_use_tool
 
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
@@ -212,9 +228,13 @@ def computer(tmp_path, monkeypatch, desktop: FakeDesktop, stopped_turns: list[st
         stop_turn=stopped_turns.append,
         window_display=desktop.window_display,
         cursor_position=desktop.cursor_position,
+        clock=clock,
+        wait=clock.wait,
+        spawn=clock.spawn,
     )
     service.SETTLE_SECONDS = 0
     monkeypatch.setattr(computer_use_tool, "get_computer_use_service", lambda: service)
+    monkeypatch.setattr(module, "_SERVICE", service)
     monkeypatch.setattr(model_view, "model_sees_images", lambda model=None: True)
     yield service
     service.stop()

@@ -118,9 +118,6 @@ def test_a_short_task_on_a_real_window_with_real_input(tmp_path, monkeypatch, ca
                         lambda: {"thread_id": "smoke", "generation_id": "smoke-turn", "runtime_surface": "normal_chat"})
     monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "full")
     monkeypatch.setattr(model_view, "model_sees_images", lambda model=None: True)
-    # Someone at the computer moving the mouse: carry on (the test's window is the only one it acts on).
-    monkeypatch.setattr("langgraph.types.interrupt",
-                        lambda _card: {"row_bot_answer": "answered", "answers": [{"choices": [0], "other": ""}]})
 
     def quiet(executable: str, _session: str, env: dict[str, str]) -> PrivateMcpSession:
         return PrivateMcpSession(command=executable, args=["mcp"],

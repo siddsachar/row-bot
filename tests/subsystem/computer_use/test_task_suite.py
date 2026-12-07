@@ -292,49 +292,143 @@ def test_stop_in_the_chat_releases_the_computer_and_the_bar(turn, computer):
     assert computer.status_snapshot()["active"] is False
 
 
-def test_the_persons_input_pauses_and_asks_carry_on_and_nothing_is_replayed(turn, desktop):
+def test_the_persons_input_pauses_row_bot_and_it_goes_on_by_itself_without_asking(turn, desktop, computer, clock):
     turn.mode = "full"
     result = turn.call("screenshot", app="Microsoft Edge")
     [bar] = FakeBar.instances
     bar.person_moves_the_mouse()
     clicks = len(desktop.inputs)
-    turn.answers = [Turn.choose(0)]
 
-    answered = click(turn, result, "Sign out")
+    assert bar.shown[-1] == "Paused while you use the computer"
+    assert computer.status_snapshot()["state"] == "paused"
 
-    [card] = turn.asked
-    assert card["kind"] == "question"
-    question = card["questions"][0]
-    assert question["question"] == "You used the computer while Row-Bot was working in Microsoft Edge. Carry on?"
-    assert [option["label"] for option in question["options"]] == ["Carry on", "Stop"]
-    assert bar.shown[-2] == "Row-Bot paused · Carry on in the chat"
-    assert len(desktop.inputs) == clicks  # The click it was about to make wasn't made.
-    assert answered.startswith("The person used the computer, then said to carry on. Nothing was done")
-    # The next action goes on as usual.
-    click(turn, answered, "Sign out")
+    went_on = click(turn, result, "Sign out")
+
+    # No "Carry on?": once the person stopped, Row-Bot looked again; the click aimed at the old picture wasn't made.
+    assert turn.asked == []
+    assert went_on.startswith("Paused 2 s while the person used the computer. Nothing was done for this call; this "
+                              "is the window now: take your next step from it, not from your last "
+                              "picture.\nMicrosoft Edge")
+    assert len(desktop.inputs) == clicks
+    assert bar.shown[-1] == "Row-Bot is using Microsoft Edge"
+    assert computer.status_snapshot()["state"] == "working"
+    # The next action goes on as usual, and says nothing about a pause.
+    assert click(turn, went_on, "Sign out").startswith("Clicked at")
     assert desktop.inputs[-1]["control"] == "Sign out"
-    assert len(turn.asked) == 1
 
 
-def test_stop_on_the_carry_on_card_stops_computer_use_for_the_turn(turn, desktop, computer):
+def test_the_pause_lasts_while_the_person_keeps_using_the_computer(turn, desktop, clock):
     turn.mode = "full"
     result = turn.call("screenshot", app="Notepad")
-    FakeBar.instances[0].person_moves_the_mouse()
-    turn.answers = [Turn.choose(1)]
+    bar = FakeBar.instances[0]
+    started = clock.now
+    bar.person_moves_the_mouse()
+    # They type for five seconds, a key every quarter second.
+    clock.meanwhile = lambda now: bar.on_input("key") if now - started < 5 else None
 
-    stopped = turn.call("click", x=10, y=100)
+    went_on = turn.call("click", x=20, y=100)
 
-    assert stopped.startswith("The person stopped computer use.")
-    assert computer.status_snapshot()["active"] is False
-    assert turn.call("screenshot") == ("Cancelled: The person stopped computer use in this turn.\n"
-                                       "Fix: Don't use the computer again unless they ask.")
+    assert went_on.startswith("Paused 7 s while the person used the computer. Nothing was done")
     assert not [entry for entry in desktop.inputs if entry["kind"] == "click"]
     del result
 
 
-def test_answering_row_bot_in_the_chat_isnt_the_person_using_the_computer(turn, desktop, computer):
-    now = [100.0]
-    computer._clock = lambda: now[0]
+def test_the_bar_says_row_bot_is_working_again_by_itself_between_actions(turn, computer, clock):
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    bar = FakeBar.instances[0]
+    bar.person_moves_the_mouse()
+    bar.person_moves_the_mouse()  # One pause, one watch.
+    [watch] = clock.watches
+
+    watch()  # While the model is still thinking.
+
+    assert bar.shown[-2:] == ["Paused while you use the computer", "Row-Bot is using Notepad"]
+    assert computer.status_snapshot()["state"] == "working"
+    # The next result says once that Row-Bot paused; a screenshot needs no fresh picture first.
+    assert turn.call("screenshot").startswith("Paused 2 s while the person used the computer. Took a screenshot.")
+    assert turn.call("screenshot").startswith("Took a screenshot.")
+
+
+def test_a_person_still_at_the_computer_after_a_minute_gets_nothing_done_and_no_question(turn, desktop, clock):
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    bar = FakeBar.instances[0]
+    bar.person_moves_the_mouse()
+    clock.meanwhile = lambda _now: bar.on_input("mouse")
+
+    result = turn.call("click", x=20, y=100)
+
+    assert result == ("Paused 60 s while the person used the computer. They are still using it, so nothing was "
+                      "done for this call. Call computer again to go on once they stop.")
+    assert turn.asked == [] and not [entry for entry in desktop.inputs if entry["kind"] == "click"]
+    assert bar.shown[-1] == "Paused while you use the computer"
+
+
+def test_esc_during_a_pause_ends_the_turn(turn, desktop, computer, clock, stopped_turns):
+    import concurrent.futures
+
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    bar = FakeBar.instances[0]
+    bar.person_moves_the_mouse()
+
+    def press_esc(_now: float) -> None:
+        clock.cancelled = True
+        bar.press("esc")
+
+    clock.meanwhile = press_esc
+
+    with pytest.raises(concurrent.futures.CancelledError):
+        turn.call("click", x=20, y=100)
+
+    assert stopped_turns == ["chat-1"]
+    assert computer.status_snapshot()["active"] is False and bar.closed
+    assert not [entry for entry in desktop.inputs if entry["kind"] == "click"]
+
+
+def test_a_step_row_bot_asked_the_person_to_do_is_expected_and_row_bot_goes_on_after_it(turn, desktop, computer):
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Mail")
+    click(turn, result, "Password")
+    assert turn.call("type", text="hunter2").startswith("Blocked: That's a password field.")
+    bar = FakeBar.instances[0]
+    seen: list[tuple[str, str]] = []
+
+    def the_person_signs_in(_card: dict) -> None:
+        seen.append((bar.shown[-1], computer.status_snapshot()["state"]))
+        bar.person_moves_the_mouse()  # They click the field and type their password.
+        bar.on_input("key")
+
+    turn.while_asked = the_person_signs_in
+    turn.answers = [Turn.choose(0)]
+
+    answer = turn.ask_person([{"header": "Sign in", "question": "Please type your Mail password, then choose Done.",
+                               "options": [{"label": "Done"}, {"label": "Skip"}]}])
+
+    assert '"outcome": "answered"' in answer
+    # The bar said what Row-Bot waits for, and the person's typing didn't pause or stop anything.
+    assert seen == [("Waiting for you: Sign in", "waiting_person")] * 2
+    assert "Paused while you use the computer" not in bar.shown
+    assert bar.shown[-1] == "Row-Bot is using Mail"
+    assert computer.status_snapshot()["state"] == "working"
+    # Row-Bot goes on from a fresh picture: a click aimed at the old one isn't made.
+    went_on = click(turn, result, "Sign in")
+    assert went_on.startswith("The person used the computer since your last picture. Nothing was done for this call")
+    assert click(turn, went_on, "Sign in").startswith("Clicked at")
+    assert desktop.inputs[-1]["control"] == "Sign in"
+    assert questions_asked(turn) == ["Please type your Mail password, then choose Done."]
+
+
+def test_a_question_in_a_chat_without_computer_use_leaves_computer_use_alone(turn, computer):
+    turn.answers = [Turn.choose(0)]
+
+    turn.ask_person([{"header": "Size", "question": "Which size?", "options": [{"label": "M"}, {"label": "L"}]}])
+
+    assert computer.status_snapshot()["active"] is False and FakeBar.instances == []
+
+
+def test_answering_row_bot_in_the_chat_isnt_the_person_using_the_computer(turn, desktop, computer, clock):
     turn.answers = [True]
     result = turn.call("screenshot", app="Microsoft Edge")
     result = click(turn, result, "What am I covered for?")
@@ -343,15 +437,15 @@ def test_answering_row_bot_in_the_chat_isnt_the_person_using_the_computer(turn, 
     turn.answers = [True]
     turn.while_asked = lambda _card: bar.person_moves_the_mouse()
     result = click(turn, click(turn, result, "Make a claim"), "Confirm and pay £60")
-    now[0] += 0.4
+    clock.now += 0.4
     bar.person_moves_the_mouse()
 
     assert desktop.inputs[-1]["control"] == "Confirm and pay £60"
     assert questions_asked(turn) == ["Let Row-Bot use Microsoft Edge in this chat?", "Pay in Microsoft Edge?"]
-    assert computer.must_ask() is False
-    now[0] += 2
+    assert computer.status_snapshot()["state"] == "working"
+    clock.now += 2
     bar.person_moves_the_mouse()
-    assert computer.must_ask() is True
+    assert computer.status_snapshot()["state"] == "paused"
 
 
 # ── Asking first (D19) and what Row-Bot never does ───────────────────────────
@@ -528,7 +622,7 @@ def test_row_bot_never_types_a_password_and_the_model_never_sees_one(turn, deskt
     refused = turn.call("type", text="hunter2")
 
     assert refused == ("Blocked: That's a password field. Row-Bot never types passwords: ask the person (ask_person) "
-                       "to type it on the computer, then carry on.")
+                       "to type it on the computer; when they answer, go on from a fresh screenshot.")
     assert [text for _window, text in desktop.typed] == ["me@example.com"]
     x, y = controls(result)["Password"]
     with Image.open(io.BytesIO(turn.service.latest().image)) as image:
@@ -694,5 +788,4 @@ def test_the_chats_picture_stays_live_between_actions_and_hides_while_the_person
     assert desktop.calls[-1][1]["max_elements"] == 1  # Only the picture, not the controls.
 
     FakeBar.instances[0].person_moves_the_mouse()
-    computer.asking()
     assert computer.ephemeral_picture() is None

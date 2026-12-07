@@ -1025,7 +1025,7 @@ export default function Conversation({
     turnKey: `${generation?.generation_id ?? ''}:${generation?.status ?? ''}`,
     load: controller.computerUse,
   });
-  // The person used the computer: Row-Bot asks "Carry on?" on the question card below.
+  // The person is using the computer: Row-Bot goes on by itself once they stop.
   const computerPause =
     Boolean(computer.snapshot?.active) && computer.snapshot?.state === 'paused';
   // A computer step's row says what is happening, as the browser's step does.

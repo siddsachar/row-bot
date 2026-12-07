@@ -688,11 +688,30 @@ def _n12b_run(call: dict, thread: str, state: dict):
     yield from _natural_final(call, thread, state["final"], "n12b")
 
 
-def _n12b_person_moves_the_mouse(_thread: str) -> None:
-    _FakeBar.instances[-1].person_moves_the_mouse()
+_N12B_PERSON: dict[str, threading.Event] = {}
 
 
-_n12b_person_moves_the_mouse.side_effect = True
+def _n12b_person_uses_the_computer(thread: str) -> None:
+    """The person uses the mouse (their input every 0.2 s) until ``_n12b_person_stops``."""
+    bar = _FakeBar.instances[-1]
+    stop = _N12B_PERSON[thread] = threading.Event()
+
+    def keep_moving() -> None:
+        while not stop.wait(0.2):
+            bar.person_moves_the_mouse()
+
+    bar.person_moves_the_mouse()
+    threading.Thread(target=keep_moving, daemon=True).start()
+
+
+_n12b_person_uses_the_computer.side_effect = True
+
+
+def _n12b_person_stops(thread: str) -> None:
+    _N12B_PERSON.pop(thread).set()
+
+
+_n12b_person_stops.side_effect = True
 
 
 def _n12b_allowed(thread: str) -> None:
@@ -709,8 +728,9 @@ def _n12b_stream(text: str, config: dict):
     call = predecessor._record("submit", config, "n12b-computer")
     thread = call["conversation_id"]
     shot = {"action": "screenshot", "app": "Microsoft Edge"}
-    if "carry on" in text:
-        steps = [_n12b_allowed, shot, _n12b_person_moves_the_mouse, _n12b_at("Make a claim"),
+    if "keeps going" in text:
+        steps = [_n12b_allowed, shot, _n12b_person_uses_the_computer, "hold", _n12b_person_stops,
+                 _n12b_at("Make a claim"),
                  _n12b_at("Make a claim")]
         final = "Your claim form is open: I picked Leak and I'm at the engineer slots."
     elif "not set up" in text:
