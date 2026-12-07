@@ -296,10 +296,15 @@ def _where_saved(operation: str, result, kwargs: dict, target: Path, root_dir: s
     return f"{lead} outside the workspace: {display_path(target)}."
 
 
-def _copy_chat_file(source: str, destination: str, root_dir: str) -> str | None:
+def _is_bare_name(value: str) -> bool:
+    """A file's name alone, with no folder: the way a chat names its own files ("./x" is the workspace's x)."""
+    return bool(value.strip()) and "/" not in value.replace("\\", "/")
+
+
+def _copy_chat_file(source: str, destination: str, root_dir: str, *, exact: bool = False) -> str | None:
     """A copy whose source is a file of this chat (a recording, a made video, an upload), by the name every tool
     finds it by: saved into the workspace (G38: "save it in my workspace" found no file at a guessed path).
-    None when the source names no file of this chat."""
+    None when the source names no file of this chat; with *exact*, none whose own name it is."""
     from row_bot.application.attachments import AttachmentError, read_attachment
     from row_bot.data_paths import display_path
     from row_bot.media_sources import SourceError, find
@@ -312,7 +317,7 @@ def _copy_chat_file(source: str, destination: str, root_dir: str) -> str | None:
         found = [media for media in find(source, conversation, kinds=None, outside=False) if media.ref]
     except SourceError:
         return None
-    if not found:
+    if not found or (exact and found[0].label.casefold() != source.strip().casefold()):
         return None
     if len(found) > 1:
         return (f"Error: {source} names {len(found)} files of this chat: "
@@ -329,7 +334,8 @@ def _copy_chat_file(source: str, destination: str, root_dir: str) -> str | None:
         target.write_bytes(data)
     except (AttachmentError, OSError) as exc:
         return f"Error: {source} couldn't be saved to the workspace: {exc}"
-    return f"Copied {source} from this chat to {display_path(target)} in the workspace."
+    shadowed = f' The workspace\'s own {source} is "./{source}".' if (Path(root_dir) / source).is_file() else ""
+    return f"Copied {source} from this chat to {display_path(target)} in the workspace.{shadowed}"
 
 
 def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
@@ -398,6 +404,7 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
         return result
 
     def _wrapped(**kwargs):
+        given_source = kwargs.get("source_path")
         # A path outside the workspace asks first (5.3.1 B1); inside it, paths are normalised.
         if any(isinstance(kwargs.get(key), str) and _is_outside_workspace(kwargs[key], root_dir)
                for key in _path_params):
@@ -411,11 +418,14 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
         if isinstance(saving, str):
             _make_folder_for(saving, root_dir)
         source = kwargs.get("source_path")
-        if operation == "copy_file" and isinstance(source, str) and isinstance(saving, str) and \
-                not (Path(root_dir) / source).exists():
-            copied = _copy_chat_file(source, saving, root_dir)
-            if copied is not None:
-                return copied
+        if operation == "copy_file" and isinstance(source, str) and isinstance(saving, str):
+            # This chat's file of that name first (S2), so the name an attachment's line gives never copies another
+            # file; any other chat file a name finds only when the workspace has none.
+            in_workspace = (Path(root_dir) / source).exists()
+            if not in_workspace or (isinstance(given_source, str) and _is_bare_name(given_source)):
+                copied = _copy_chat_file(source, saving, root_dir, exact=in_workspace)
+                if copied is not None:
+                    return copied
         result = original_func(**kwargs)
         target = kwargs.get(_SAVED_TO.get(operation, ""))
         if isinstance(target, str):
@@ -469,9 +479,10 @@ def _make_pdf_aware_read_tool(root_dir: str):
         )
         return f"{page}\n{footer}" if footer else page
 
-    def _chat_copy(name: str, stack: ExitStack) -> Path | None:
+    def _chat_copy(name: str, stack: ExitStack, *, exact: bool) -> Path | None:
         """This chat's own file of that name, the newest (S2: an attachment is kept in its chat only), copied to a
-        scratch folder for this read so it reads like any file. None when the chat has none."""
+        scratch folder for this read so it reads like any file. None when the chat has none; with *exact*, none
+        whose own name it is."""
         from row_bot.application.attachments import AttachmentError, read_attachment
         from row_bot.media_sources import SourceError, find
         from row_bot.tool_outputs import current_thread_id
@@ -481,6 +492,8 @@ def _make_pdf_aware_read_tool(root_dir: str):
             return None
         try:
             found = [media for media in find(name, conversation, kinds=None, outside=False) if media.ref]
+            if exact:
+                found = [media for media in found if media.label.casefold() == name.strip().casefold()]
             data = read_attachment(found[0].ref)[1] if found else None
         except (SourceError, AttachmentError):
             return None
@@ -498,14 +511,17 @@ def _make_pdf_aware_read_tool(root_dir: str):
         and a preview. The file_path is relative to the workspace root.
         For Excel files, append '::SheetName' to read a specific sheet
         (e.g. 'data.xlsx::Sheet2')."""
+        notes: list[str] = []
         with ExitStack() as stack:
-            return _read(file_path, offset, limit, stack)
+            text = _read(file_path, offset, limit, stack, notes)
+        return "\n".join([*notes, text])
 
-    def _read(file_path: str, offset: int, limit: int, stack: ExitStack) -> str:
+    def _read(file_path: str, offset: int, limit: int, stack: ExitStack, notes: list[str]) -> str:
         # Parse optional sheet specifier for Excel files
         sheet_name = ""
         if "::" in file_path:
             file_path, sheet_name = file_path.rsplit("::", 1)
+        bare = _is_bare_name(file_path)
 
         if _is_outside_workspace(file_path, root_dir):
             # A file elsewhere on this computer: read after asking by the level (5.3.1 B1).
@@ -525,13 +541,17 @@ def _make_pdf_aware_read_tool(root_dir: str):
             if is_private_data_path(resolved):
                 return PRIVATE_DATA_PATH_REFUSAL
 
-        if not resolved.exists() and "/" not in file_path.replace("\\", "/"):
-            # A file attached to this chat, by its name; an older chat's copy in "Received Files".
+        if bare:
+            # A name this chat has a file by is that file (S2), so the line an attachment gives never leads to
+            # another one; the workspace's own file of that name is "./name". Any other chat file a name finds,
+            # then an older chat's copy in "Received Files", only when the workspace has none.
+            chat_copy = _chat_copy(file_path, stack, exact=resolved.exists())
             received = Path(root_dir) / "Received Files" / file_path
-            chat_copy = _chat_copy(file_path, stack)
             if chat_copy is not None:
+                if resolved.is_file():
+                    notes.append(f'This is the file attached to this chat; the workspace\'s own {file_path} is "./{file_path}".')
                 resolved = chat_copy
-            elif received.resolve().exists():
+            elif not resolved.exists() and received.resolve().exists():
                 resolved = received.resolve()
                 file_path = f"Received Files/{file_path}"
 

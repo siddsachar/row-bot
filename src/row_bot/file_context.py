@@ -57,7 +57,9 @@ def _workspace_hint(f: dict) -> str:
     name = str(f.get("name") or "").strip()
     if not name:
         return ""
-    return f'In this chat as {name}. For full file access, call workspace_read_file with file_path "{name}".'
+    return (f'In this chat as {name}. For full file access, call workspace_read_file with file_path "{name}". '
+            f'It isn\'t in the workspace: to use it from code, first copy it there with workspace_copy_file from '
+            f'"{name}".')
 
 def _with_workspace_hint(header: str, body: str, f: dict) -> str:
     hint = _workspace_hint(f)
