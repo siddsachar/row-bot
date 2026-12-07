@@ -34,13 +34,27 @@ stays out of the chat. 5.4.1 arrives through background updates.
 - **Easier to follow** - a sandbox's replies show as formatted text, its list line
   names its model, and a bring that puts the name in the wrong field is told which
   field takes it.
+- **Quotes read cleanly** - in a sandbox's reply, code and bold words in a quote stay
+  on their line, and a quote inside a quote is indented.
+- **A sandbox that can answer** - when a sandbox's chats must answer, Row-Bot reuses
+  one with a model, or makes one and asks which of your sign-ins it may use. It says
+  so plainly when a sandbox has no model.
+- **Bring an MCP server into a sandbox with its app turned off** - Row-Bot now does it
+  even while that app is turned off in your chat.
+- **Skills by their own names** - a skill named with hyphens, like `shop-tone`, comes
+  into a sandbox and is edited by that name. If a sandbox can't take a skill, it says
+  why: the SKILL.md needs a name and instructions, and skills that list tools can't be
+  brought in.
+- **On a phone too** - on a phone or in a narrow window, the header shows when you're
+  in a sandbox or a view-only window, and a tap explains what that means.
 
 ### Pictures And Local Models
 
 - **A local model that can see gets your pictures** - Row-Bot asks Ollama what each
   model on this computer can do, so qwen3.5, qwen3.6 and qwen3.8 builds that see are
   no longer told they can't. A build without its image part still says so. Row-Bot's
-  own local models download their image part too.
+  own local models also download their image reader, and can see pictures as soon as
+  it's installed.
 - **No camera unless you ask** - looking at a picture you named looks at that file.
   With nothing named, Row-Bot asks what to look at; the screen and the camera are
   used only when you ask, and they still ask first.
@@ -50,8 +64,8 @@ stays out of the chat. 5.4.1 arrives through background updates.
 ### Chats, Workflows And Runs
 
 - **A workflow's channels get its answer** - not the lines it worked through, and
-  keeping its notes no longer cuts that answer short. A notice skips a heading its
-  answer opens with.
+  keeping its notes no longer cuts that answer short. A run's notice skips a heading
+  its answer opens with, and reads as plain words, without list marks or bold.
 - **Approvals that wait too long** - an approval nobody answers for a day is
   withdrawn, with a line in the chat. The chat's header says what it's waiting for.
 - **Keys stay out of chats** - a key or sign-in code pasted into a chat stays out of
@@ -61,6 +75,8 @@ stays out of the chat. 5.4.1 arrives through background updates.
 - **`row-bot run`** - it waits for the wait its model set, then carries on; a server a
   run started keeps running after the run (the app still stops every process); and
   carry-on decisions use the final reply.
+- **Long commands** - a build or test run can now wait up to 10 minutes for its
+  command to finish, instead of moving to the background after 2.
 - **Compact tool schemas** - with `ROW_BOT_LOW_LATENCY=1`, each model call carries
   fewer tool descriptions, and the rest stay findable. It's off by default.
 - **Memory** - recalled text keeps ISO dates, and long requests keep their recall
@@ -70,10 +86,13 @@ stays out of the chat. 5.4.1 arrives through background updates.
 
 - **Sign-ins** - a provider's sign-in opens where you pressed Connect, one at a time,
   and a model to connect is a row like any other. ChatGPT sign-in asks again after a
-  short wait when ChatGPT is overloaded.
+  short wait when ChatGPT is overloaded. A ChatGPT sign-in this computer can't read,
+  such as one in a copied profile folder, shows as Not connected in Manage too, as on
+  Home, with Reconnect.
 - **Your plan first** - pictures and videos use your plan before a metered key.
 - **Custom endpoints** - reasoning comes back with tool calls, the effort setting is
-  sent, and tool turns stream.
+  sent, and tool turns stream. If the network drops before any of the reply arrives,
+  Row-Bot retries after a short wait, for ChatGPT too.
 - **Voice** - pronunciations save on Windows, Row-Bot's name is no longer said as
   "robot", and captions show the written words.
 - **Recordings and posts** - browser recordings run until you stop them, in parts,
