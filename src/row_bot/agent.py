@@ -5968,15 +5968,17 @@ def _own_approval_card(tool_name: str, given: dict) -> tuple[str, str, bool] | N
         return None
 
 
-def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False) -> None:
+def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = False) -> None:
     """Keep sync and async targets behind the same current approval decision, resolved by the approval level
     (``approval_gate``): the person under Ask, the reviewer first under Auto, the level itself under Hands-off.
     ``always_ask``: an app tool its app's access says to ask about (a routine change without Full access, or a
     high-impact one); the reviewer is told so, and decides as for any other action. A calendar change that invites
-    other people or tells an event's guests is the person's own to approve under Auto (``CALENDAR_GUESTS_RISK``)."""
+    other people or tells an event's guests is the person's own to approve under Auto (``CALENDAR_GUESTS_RISK``).
+    ``money``: an app tool that moves money, which only the person approves, at every level (PAY0)."""
     from functools import wraps
     from row_bot.approval_rules import APP_ASKS_RISK, CHANGE_RISK
-    from row_bot.tools.approval_gate import CALENDAR_GUESTS_RISK, resolve_approval_line, with_approval
+    from row_bot.tools.approval_gate import (CALENDAR_GUESTS_RISK, call_binding, payment_approval,
+                                             resolve_approval_line, with_approval)
 
     label = _DESTRUCTIVE_LABELS.get(tool.name, tool.name)
     risks = (CHANGE_RISK,) + ((APP_ASKS_RISK,) if always_ask else ())
@@ -6029,14 +6031,20 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False) -> None:
             external_discovery_active = is_external_discovery_invocation()
         except Exception:
             external_discovery_active = False
+        payload = {
+            "tool": tool.name, "label": label, "description": description,
+            "args": kwargs or (args[0] if args else {}),
+            "external_discovery_active": external_discovery_active,
+            **({"question": question} if question else {}),
+            **({"risk_class": "high"} if guests else {}),
+        }
+        if money:
+            refused, line = payment_approval(payload, binding=call_binding(tool.name, payload["args"]),
+                                             blocked_message="", cancelled_message="Action cancelled by user.",
+                                             approval_callback=lambda payload: interrupt(payload))
+            return (None, line) if refused is None else (refused, "")
         outcome, line = resolve_approval_line(
-            {
-                "tool": tool.name, "label": label, "description": description,
-                "args": kwargs or (args[0] if args else {}),
-                "external_discovery_active": external_discovery_active,
-                **({"question": question} if question else {}),
-                **({"risk_class": "high"} if guests else {}),
-            },
+            payload,
             approval_mode=mode,
             risks=risks + ((CALENDAR_GUESTS_RISK,) if guests else ()),
             # This module's own name, so a test can stand in for the person.
@@ -6070,7 +6078,8 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False) -> None:
 
 
 def _gate_changes(lc_tools: list, destructive_names: set[str], approval_mode: str,
-                  app_asks: set[str] | frozenset[str] = frozenset()) -> list:
+                  app_asks: set[str] | frozenset[str] = frozenset(),
+                  money: set[str] | frozenset[str] = frozenset()) -> list:
     """The tools a graph offers at this level, each change behind the approval gate.
 
     Workflows and chats gate alike: Block leaves the changes out; every other level wraps them, and the gate
@@ -6083,7 +6092,7 @@ def _gate_changes(lc_tools: list, destructive_names: set[str], approval_mode: st
         return [t for t in lc_tools if t.name not in destructive_names]
     for t in lc_tools:
         if t.name in destructive_names and not (t.metadata or {}).get("row_bot_gates_itself"):
-            _wrap_with_interrupt_gate(t, always_ask=t.name in app_asks)
+            _wrap_with_interrupt_gate(t, always_ask=t.name in app_asks, money=t.name in money)
     return lc_tools
 
 
@@ -6988,6 +6997,12 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     app_entries = [entry for entry in eager_core_entries + external_entries
                    if entry["source"] == "mcp" or ":mcp:" in str(entry["source"])]
     app_asks = {str(getattr(entry["tool"], "name", "") or "") for entry in app_entries} & destructive_names
+    # Those that move money only the person approves, at every level (PAY0).
+    app_money: set[str] = set()
+    if app_entries:
+        from row_bot.mcp_client import runtime as mcp_runtime
+
+        app_money = app_asks & mcp_runtime.get_money_tool_names()
     # Which built-in tool each chat tool came from, so its app is named later without building any tool.
     from row_bot.integrations.builtin import remember_tools
     remember_tools({str(getattr(entry["tool"], "name", "") or ""): str(entry["parent"])
@@ -7125,7 +7140,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
             lc_tools = eager_core_tools + external_tools
 
             # Append tools from enabled plugins (totally separate registry)
-            lc_tools = _gate_changes(lc_tools, destructive_names, approval_mode, app_asks)
+            lc_tools = _gate_changes(lc_tools, destructive_names, approval_mode, app_asks, app_money)
 
             lc_tools = _apply_provider_tool_schema_compatibility(
                 lc_tools,

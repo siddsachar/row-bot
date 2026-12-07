@@ -453,6 +453,8 @@ test('a turn using the browser shows live in the chat, then asks before paying',
   await expect(card).toContainText(
     'Row-Bot will click "Confirm and pay £60" on homecover.example. This can charge you.',
   );
+  // Money is the person's own to approve, at every level (PAY0).
+  await expect(card).toContainText('Only you can approve payments.');
   await expect(
     card.getByRole('button', { name: 'Open the browser: homecover.example' }),
   ).toBeVisible();

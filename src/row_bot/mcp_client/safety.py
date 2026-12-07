@@ -215,6 +215,19 @@ def _classify(tool_name: str, description: str, tool: Any) -> str:
     return "high_impact" if _SAYS_HIGH_IMPACT.search(words) else "unknown"
 
 
+# The words of a tool that moves money, as its name says them (create_payment, refund_charge, transfer_funds).
+_MONEY_RE = re.compile(r"(^|_)(payments?|pay|charge|transfer|withdraw|trade|buy|sell|refund|purchase|checkout)(_|$)",
+                       re.IGNORECASE)
+
+
+def moves_money(tool_name: str, destructive: bool) -> bool:
+    """Whether a high-impact tool moves money: only the person approves it, at every level (PAY0).
+
+    *tool_name* is the server's own name for it (a read such as get_payment is never high impact).
+    """
+    return destructive and bool(_MONEY_RE.search(sanitize_name_component(tool_name)))
+
+
 def is_destructive_tool(tool_name: str, description: str = "", tool_obj: Any = None) -> bool:
     """Whether a tool is destructive or high impact, so it asks in every access preset."""
     return _classify(tool_name, description, tool_obj) == "high_impact"

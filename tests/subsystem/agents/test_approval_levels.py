@@ -95,6 +95,19 @@ def test_full_autonomy_allows_without_asking_anyone_and_records_it(reviewer):
 
 
 @pytest.mark.parametrize("mode", ["approve", "auto", "full"])
+def test_an_action_that_moves_money_is_the_persons_own_under_every_level(reviewer, mode):
+    """PAY0: whoever asks with the payment risk, neither the reviewer nor Hands-off answers it for the person."""
+    asked, callback = _person(True)
+    outcome, line = approval_gate.resolve_approval_line(dict(_PAYLOAD), approval_mode=mode,
+                                                        risks=(approval_gate.PAYMENT_RISK,),
+                                                        approval_callback=callback)
+    assert reviewer["seen"] == []
+    [card] = asked
+    assert card["review"]["reason"] == "Only you can approve payments." and "always_allow" not in card
+    assert outcome == "allow" and line.startswith("Approval: asked")
+
+
+@pytest.mark.parametrize("mode", ["approve", "auto", "full"])
 def test_read_only_actions_never_reach_the_reviewer_or_the_person(reviewer, mode):
     asked, callback = _person(False)
     outcome, line = approval_gate.resolve_approval_line(dict(_PAYLOAD), approval_mode=mode, read_only=True,
