@@ -262,6 +262,9 @@ def test_skill_specialization_exposes_only_reviewed_bounded_metadata():
         "page_id": "",
         "link_id": "",
         "project_id": "",
+        "setting_change": None,
+        "sandbox_id": "",
+        "reply": "",
     }
     assert private not in repr(specialized)
 
@@ -349,6 +352,8 @@ def test_media_specialization_keeps_references_without_marker_or_inline_data():
             "media_ref": "conversation:attachment:synthetic",
             "mime_type": "image/png",
             "prompt": "",
+            "role": "",
+            "name": "",
         }
     ]
     assert private_image not in repr(specialized)

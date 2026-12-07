@@ -7,6 +7,7 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
 import { createWorkspaceEditSessions } from './workspace-edit-sessions';
@@ -19,6 +20,11 @@ import {
   checksStatus,
   type WorkspaceInspectorProps,
 } from './WorkspaceInspector';
+import {
+  requestWorkspaceFile,
+  takeWorkspaceFile,
+} from './workspace-file-requests';
+import { PHONE_LAYOUT } from '../../ui/use-media';
 
 const fixture: Inspector = {
   resource_id: 'workspace',
@@ -356,6 +362,42 @@ function pending<T>() {
 }
 
 describe('Developer inspector', () => {
+  it('opens a file asked for from the details card in Files, before or after it has loaded', async () => {
+    const options = props();
+    requestWorkspaceFile({ resourceId: 'workspace', path: 'AGENTS.md' });
+    render(<WorkspaceInspector {...options} />);
+
+    expect(
+      await screen.findByRole('region', { name: 'File text' }),
+    ).toBeVisible();
+    expect(options.file).toHaveBeenCalledWith(
+      'AGENTS.md',
+      0,
+      undefined,
+      expect.any(AbortSignal),
+    );
+    expect(screen.getByRole('tab', { name: /^Files/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+
+    act(() =>
+      requestWorkspaceFile({ resourceId: 'workspace', path: 'CLAUDE.md' }),
+    );
+    await waitFor(() =>
+      expect(options.file).toHaveBeenLastCalledWith(
+        'CLAUDE.md',
+        0,
+        undefined,
+        expect.any(AbortSignal),
+      ),
+    );
+    // Another folder's request waits for that folder's inspector.
+    act(() => requestWorkspaceFile({ resourceId: 'other', path: 'AGENTS.md' }));
+    expect(options.file).toHaveBeenCalledTimes(2);
+    expect(takeWorkspaceFile('other')).toBe('AGENTS.md');
+  });
+
   it('shows a status strip and opens on Changes when a repository has changes', async () => {
     const options = props();
     render(
@@ -384,6 +426,42 @@ describe('Developer inspector', () => {
       'aria-selected',
       'true',
     );
+  });
+
+  it('says when a networked sandbox is running with its network off, and why', async () => {
+    const note =
+      "The sandbox's network is off for now. Row-Bot couldn't start the sandbox's network gate: no python3. Row-Bot tries again with the next command.";
+    const docker = {
+      ...fixture,
+      policy: {
+        ...fixture.policy,
+        execution_mode: 'docker' as const,
+        sandbox_network: 'on' as const,
+      },
+    };
+    const options = props();
+    options.load = vi.fn(async () => ({
+      ...docker,
+      sandbox_network_note: note,
+    }));
+    const { unmount } = render(<WorkspaceInspector {...options} />);
+    const strip = await screen.findByRole('group', {
+      name: 'Repository status',
+    });
+    expect(strip).toHaveTextContent('Docker sandbox · network off for now');
+    expect(
+      screen.getByText(note, { selector: '.dev-network-note span' }),
+    ).toBeInTheDocument();
+    unmount();
+
+    // With its gate running there is no line, and the strip shows the setting.
+    const running = props();
+    running.load = vi.fn(async () => docker);
+    render(<WorkspaceInspector {...running} />);
+    expect(
+      await screen.findByRole('group', { name: 'Repository status' }),
+    ).toHaveTextContent('Docker sandbox · network on');
+    expect(screen.queryByText(/network is off for now/)).toBeNull();
   });
 
   it('opens on Changes for agent changes in a folder without Git (U34)', async () => {
@@ -1474,5 +1552,74 @@ describe('checksStatus', () => {
     expect(checksStatus([{ ...check, result: 'failed' }], []).label).toBe(
       'Checks failed',
     );
+  });
+});
+
+/** A phone-width window, as `usePhone` reads it. */
+function onPhoneWidth() {
+  const media = vi.mocked(window.matchMedia);
+  const original = media.getMockImplementation();
+  media.mockImplementation(
+    (query: string) =>
+      ({
+        matches: query === PHONE_LAYOUT,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }) as unknown as MediaQueryList,
+  );
+  return () => media.mockImplementation(original!);
+}
+
+describe('on a phone', () => {
+  it('reads Changes and Files only; the branch and checks chips say Git and Run are on the computer', async () => {
+    const restore = onPhoneWidth();
+    try {
+      const renderGit = vi.fn(() => <p>Git owner</p>);
+      const renderRun = vi.fn(() => <p>Run owner</p>);
+      render(
+        <MemoryRouter>
+          <WorkspaceInspector
+            {...props()}
+            renderGit={renderGit}
+            renderRun={renderRun}
+            editableFile={vi.fn()}
+            saveFile={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+      const tabs = await screen.findByRole('tablist', {
+        name: 'Developer inspector',
+      });
+      expect(
+        within(tabs)
+          .getAllByRole('tab')
+          .map((tab) => tab.textContent),
+      ).toEqual(['Changes1003', 'Files']);
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Branch fixture. Open Git' }),
+      );
+      const git = screen.getByRole('region', { name: 'Git' });
+      expect(git).toHaveTextContent('Open this on your computer');
+      expect(git).toHaveTextContent(
+        'Branches, commits and pushes need a bigger screen.',
+      );
+      expect(screen.queryByText('Git owner')).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: /Checks/ }));
+      expect(screen.getByRole('region', { name: 'Run' })).toHaveTextContent(
+        'Running commands and checks needs a bigger screen.',
+      );
+      expect(screen.queryByText('Run owner')).toBeNull();
+      expect(renderGit).not.toHaveBeenCalled();
+      expect(renderRun).not.toHaveBeenCalled();
+
+      // A file reads; editing it stays on the computer.
+      await openFile();
+      expect(screen.queryByRole('button', { name: 'Edit file' })).toBeNull();
+    } finally {
+      restore();
+    }
   });
 });

@@ -149,6 +149,102 @@ it('Edit marks a change edited, and its review asks to test again before use', a
   });
 });
 
+const skillEdit = (overrides = {}) =>
+  testedChange({
+    id: 'proposal_skill',
+    change: 'skill',
+    title: 'Read the newest rota',
+    skill: 'Rota lookup',
+    diff: '-1. Open the rota file.\n+1. Open the newest approved rota file.',
+    ...overrides,
+  });
+
+it('Use of a skill edit whose skill changed since its test is refused with why', async () => {
+  const io = fakeIO(on({ changes: [skillEdit()] }));
+  io.run = vi.fn(async () => {
+    throw { code: 'learning_skill_changed' };
+  });
+  show(io, 'changes');
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Review Read the newest rota' }),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Use this change' }));
+  });
+  expect(
+    await screen.findByText(
+      'The skill changed after this was tested. Test again to try the change on what it says now.',
+    ),
+  ).toBeVisible();
+});
+
+it('a skill edit whose skill changed since its test waits to be tested again on what the skill says now', async () => {
+  const io = fakeIO(
+    on({ changes: [skillEdit({ state: 'edited', skill_changed: true })] }),
+  );
+  show(io, 'changes');
+
+  const list = screen.getByRole('list', { name: 'Changes being tested' });
+  expect(within(list).getByText('Skill changed: test again')).toBeVisible();
+  fireEvent.click(
+    within(list).getByRole('button', { name: 'Review Read the newest rota' }),
+  );
+  const sheet = screen.getByRole('dialog', { name: 'Read the newest rota' });
+  expect(
+    within(sheet).getByText(
+      'The skill “Rota lookup” changed after this was tested. Test again to try the change on what it says now.',
+    ),
+  ).toBeVisible();
+  expect(
+    within(sheet).queryByRole('button', { name: 'Use this change' }),
+  ).toBeNull();
+  await act(async () => {
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Test again' }));
+  });
+  expect(io.run).toHaveBeenCalledWith('test_change', {
+    change_id: 'proposal_skill',
+  });
+});
+
+it('a skill edit in use whose skill changed after it went in offers no Undo, and its review says why', () => {
+  const used = skillEdit({
+    state: 'in_use',
+    used_by: 'automatic',
+    used_at: new Date(Date.now() - 3_600_000).toISOString(),
+    skill_changed: true,
+  });
+  const io = fakeIO(
+    on({
+      changes: [used],
+      overnight: overnight({ tested: 1, ready: 1, used: 1 }),
+    }),
+  );
+  const view = show(io);
+  expect(
+    screen.getByText(/^Put “Read the newest rota” into use by itself/),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Undo Read the newest rota' }),
+  ).toBeNull();
+  view.unmount();
+
+  show(io, 'changes');
+  const list = screen.getByRole('list', { name: 'Changes in use' });
+  expect(
+    within(list).queryByRole('button', { name: 'Undo Read the newest rota' }),
+  ).toBeNull();
+  fireEvent.click(
+    within(list).getByRole('button', { name: 'Review Read the newest rota' }),
+  );
+  const sheet = screen.getByRole('dialog', { name: 'Read the newest rota' });
+  expect(
+    within(sheet).getByText(
+      'The skill “Rota lookup” changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.',
+    ),
+  ).toBeVisible();
+  expect(within(sheet).queryByRole('button', { name: 'Undo' })).toBeNull();
+});
+
 it('Edit opens the words to change and saves them as an edit', async () => {
   const io = fakeIO(on({ changes: [testedChange()] }));
   show(io, 'changes');
@@ -274,6 +370,63 @@ it('a change that wasn’t better is listed under Not used with why', () => {
   expect(within(list).getByText('Turned down')).toBeVisible();
 });
 
+it('a test too small to tell doesn’t also say it was a small test; one that could tell still does', () => {
+  const test = {
+    verdict: 'no_difference' as const,
+    rows: [
+      { label: 'Other it hadn’t seen', total: 5, without: 2, with_change: 2 },
+      { label: 'Other tasks', total: 6, without: 4, with_change: 5 },
+    ],
+    note: 'Testing used 1.6M tokens · Small test, so expect some variation. 2 tasks from the same chats weren’t run: Learning can’t check long written answers yet.',
+    small: true,
+    too_small: true,
+  };
+  const notUsed = (id: string, title: string, too_small: boolean) =>
+    testedChange({
+      id,
+      title,
+      state: 'not_used',
+      not_used: 'not_better',
+      test: { ...test, too_small },
+    });
+  show(
+    fakeIO(
+      on({
+        changes: [
+          notUsed('p_small', 'Use the status card format', true),
+          notUsed('p_same', 'Name the file first', false),
+        ],
+      }),
+    ),
+    'changes',
+  );
+  fireEvent.click(screen.getByRole('radio', { name: 'Not used' }));
+
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Review Use the status card format' }),
+  );
+  let sheet = screen.getByRole('dialog', {
+    name: 'Use the status card format',
+  });
+  expect(
+    within(sheet).getByText(
+      'Too small a test to tell: only 5 tasks like it that it hadn’t seen. Not used. Testing used 1.6M tokens. 2 tasks from the same chats weren’t run: Learning can’t check long written answers yet.',
+    ),
+  ).toBeVisible();
+  expect(within(sheet).queryByText(/expect some variation/)).toBeNull();
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Close review' }));
+
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Review Name the file first' }),
+  );
+  sheet = screen.getByRole('dialog', { name: 'Name the file first' });
+  expect(
+    within(sheet).getByText(
+      /^No clear difference\. Not used\. Testing used 1\.6M tokens · Small test, so expect some variation\./,
+    ),
+  ).toBeVisible();
+});
+
 it('Overview shows the test running now, in tasks done', () => {
   show(
     fakeIO(
@@ -350,4 +503,38 @@ it('Lessons: one in use says how often it was used and can be turned off; a save
   expect(io.run).toHaveBeenCalledWith('undo_change', {
     change_id: 'proposal_9',
   });
+});
+
+it('Lessons: one whose memory was removed elsewhere says so and offers no Turn off', async () => {
+  const io = fakeIO(on());
+  io.lessons = vi.fn(async () => ({
+    total: 1,
+    items: [
+      {
+        id: 'proposal_9',
+        title: 'Pick documents by ID',
+        text: 'When two documents share a title, choose by ID.',
+        origin: 'learning' as const,
+        status: 'removed' as const,
+        kind: 'document_lookups' as const,
+        used: 0,
+        change_id: 'proposal_9',
+        updated_at: '',
+      },
+    ],
+  }));
+  show(io, 'lessons');
+  const list = await screen.findByRole('list', { name: 'Lessons' });
+  expect(within(list).getByText('Memory removed')).toBeVisible();
+  expect(
+    within(list).getByText(
+      'Document lookups · its memory was removed, so Row-Bot doesn’t use it',
+    ),
+  ).toBeVisible();
+  const user = userEvent.setup();
+  await user.click(
+    within(list).getByRole('button', { name: 'More for Pick documents by ID' }),
+  );
+  expect(await screen.findByRole('menuitem', { name: 'Delete' })).toBeVisible();
+  expect(screen.queryByRole('menuitem', { name: 'Turn off' })).toBeNull();
 });

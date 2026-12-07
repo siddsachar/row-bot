@@ -21,15 +21,23 @@ import uuid
 
 _WRITE_LOCK = threading.Lock()
 _SEQUENCE = 0
+_HOST_GONE = False
 
 
 def _emit(event: str, **fields) -> None:
-    global _SEQUENCE
+    global _SEQUENCE, _HOST_GONE
     with _WRITE_LOCK:
+        if _HOST_GONE:
+            return
         _SEQUENCE += 1
         value = {"version": 1, "sequence": _SEQUENCE, "event": event, **fields}
-        sys.stdout.buffer.write(json.dumps(value, ensure_ascii=True, allow_nan=False).encode("ascii") + b"\n")
-        sys.stdout.buffer.flush()
+        try:
+            sys.stdout.buffer.write(json.dumps(value, ensure_ascii=True, allow_nan=False).encode("ascii") + b"\n")
+            sys.stdout.buffer.flush()
+        except (OSError, ValueError):
+            # The host exited (a released command outlives a headless run): its output is drained and
+            # dropped from here on, so the command never blocks on a full pipe.
+            _HOST_GONE = True
 
 
 def _pump(stream, channel: str) -> None:
@@ -217,15 +225,18 @@ def _remote_process(argv: list[str], payload: dict) -> int:
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         _emit("failed", code="process_owner_unavailable")
         return 126
-    stopped = threading.Event()
+    stopped, released = threading.Event(), threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stopped.set())
     signal.signal(signal.SIGINT, lambda *_: stopped.set())
     def control():
         # EOF requests cleanup; it is never itself a completion proof.
         # A daemon must not hold a buffered-reader lock at Python shutdown.
-        # After admission the host sends only cancellation or EOF here.
-        os.read(sys.stdin.fileno(), 16)
-        stopped.set()
+        # After admission the host sends only cancellation, a release or EOF here.
+        # A release (the end of a headless run) leaves the command running after the host exits.
+        if os.read(sys.stdin.fileno(), 16) == b"release\n":
+            released.set()
+        else:
+            stopped.set()
     threading.Thread(target=control, daemon=True).start()
     pumps = []
     process = None
@@ -244,7 +255,7 @@ def _remote_process(argv: list[str], payload: dict) -> int:
             code = 130 if stopped.is_set() else int(process.returncode or 0)
     except (OSError, ValueError):
         code = 127
-    if payload.get("release") is True and process is not None and not stopped.is_set():
+    if (payload.get("release") is True or released.is_set()) and process is not None and not stopped.is_set():
         # The command ended on its own: what it deliberately launched (an app it opened)
         # keeps running, as from a plain subprocess. A stop still ends every child.
         quiesced = True

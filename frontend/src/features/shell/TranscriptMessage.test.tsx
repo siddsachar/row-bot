@@ -16,8 +16,19 @@ import { SpeakersContext, type Speakers } from './TurnMarker';
 const mock = vi.hoisted(() => ({
   messageText: vi.fn(),
   getSnapshot: () => ({ selectedConversationId: 'conversation-a' }),
+  writeClipboard: vi.fn(async () => ({ status: 'ok' as const })),
+  dictationCapability: vi.fn(async () => ({
+    read_aloud_reason: 'available',
+  })),
+  readAloud: vi.fn(),
 }));
-vi.mock('../../runtime', () => ({ useRuntime: () => ({ controller: mock }) }));
+const runtime = vi.hoisted(() => ({ controller: null as unknown }));
+vi.mock('../../runtime', () => ({
+  useRuntime: () => ({
+    controller: runtime.controller ?? mock,
+    platform: { writeClipboard: mock.writeClipboard },
+  }),
+}));
 
 function encode(text: string) {
   return btoa(String.fromCharCode(...new TextEncoder().encode(text)));
@@ -119,23 +130,149 @@ it('shows what other chats left for a workflow run under its line, and why it di
   expect(screen.queryByRole('article')).toBeNull();
 });
 
-it('keeps Read aloud and says what is missing without a voice (U28)', () => {
-  vi.stubGlobal('speechSynthesis', undefined);
-  const row = {
-    id: 'assistant:1',
-    message_id: 'm1',
-    role: 'assistant',
-    blocks: [{ id: 'b', type: 'markdown', text: 'Tides rise twice a day.' }],
-    tool_call_ids: [],
-    tool_call_id: '',
-  } as unknown as TranscriptRow;
-  render(<TranscriptMessage row={row} conversationId="conversation-a" />);
-  fireEvent.click(screen.getByRole('button', { name: 'Read aloud' }));
-  expect(screen.getByRole('alert')).toHaveTextContent(
-    'Read aloud needs a voice installed on this device.',
-  );
-  vi.unstubAllGlobals();
-});
+/** Audio the test ends by hand, standing in for the browser's player. */
+class FakeAudio {
+  static playing: FakeAudio[] = [];
+  onended: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  paused = true;
+  currentTime = 0;
+  constructor(public src: string) {}
+  play() {
+    this.paused = false;
+    FakeAudio.playing.push(this);
+    return Promise.resolve();
+  }
+  pause() {
+    this.paused = true;
+  }
+  end() {
+    this.paused = true;
+    this.onended?.();
+  }
+}
+
+function speech(part: number, parts: number) {
+  return { audio: new Blob(['RIFF'], { type: 'audio/wav' }), part, parts };
+}
+
+const tides = {
+  id: 'assistant:1',
+  message_id: 'm1',
+  role: 'assistant',
+  blocks: [{ id: 'b', type: 'markdown', text: 'Tides rise twice a day.' }],
+  tool_call_ids: [],
+  tool_call_id: '',
+} as unknown as TranscriptRow;
+
+function withAudio(run: () => Promise<void>) {
+  return async () => {
+    FakeAudio.playing = [];
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL: () => 'blob:part',
+      revokeObjectURL: () => {},
+    });
+    try {
+      await run();
+    } finally {
+      vi.unstubAllGlobals();
+      mock.readAloud.mockReset();
+    }
+  };
+}
+
+it(
+  'reads a reply aloud with the chosen voice, part after part, then offers it again',
+  withAudio(async () => {
+    mock.readAloud.mockImplementation(
+      async (_c: string, _m: string, part: number) => speech(part, 2),
+    );
+    render(<TranscriptMessage row={tides} conversationId="conversation-a" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Read aloud' }));
+    // The server reads the reply's words: the browser names the message, never the text.
+    await waitFor(() => expect(FakeAudio.playing).toHaveLength(1));
+    expect(mock.readAloud.mock.calls.map((call) => call.slice(0, 3))).toEqual([
+      ['conversation-a', 'm1', 0],
+      ['conversation-a', 'm1', 1],
+    ]);
+    const stop = screen.getByRole('button', { name: 'Stop reading' });
+    expect(stop).toHaveAttribute('aria-pressed', 'true');
+    FakeAudio.playing[0].end();
+    await waitFor(() => expect(FakeAudio.playing).toHaveLength(2));
+    FakeAudio.playing[1].end();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Read aloud' })).toBeVisible(),
+    );
+    expect(mock.readAloud).toHaveBeenCalledTimes(2);
+  }),
+);
+
+it(
+  'stops reading at once and asks for no more of the reply',
+  withAudio(async () => {
+    mock.readAloud.mockImplementation(
+      async (_c: string, _m: string, part: number) => speech(part, 5),
+    );
+    render(<TranscriptMessage row={tides} conversationId="conversation-a" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Read aloud' }));
+    await waitFor(() => expect(FakeAudio.playing).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop reading' }));
+    expect(FakeAudio.playing[0].paused).toBe(true);
+    expect(screen.getByRole('button', { name: 'Read aloud' })).toBeVisible();
+    await Promise.resolve();
+    expect(mock.readAloud).toHaveBeenCalledTimes(2);
+    expect(FakeAudio.playing).toHaveLength(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+  }),
+);
+
+it(
+  'says Read aloud needs the Kokoro voice and opens its setting, never using the device voice (U28)',
+  withAudio(async () => {
+    const synthesis = { speak: vi.fn(), getVoices: () => [] };
+    vi.stubGlobal('speechSynthesis', synthesis);
+    // A new connection: its first check says the voice isn't installed.
+    const readAloud = vi
+      .fn()
+      .mockRejectedValue({ code: 'kokoro_model_missing' });
+    runtime.controller = {
+      ...mock,
+      dictationCapability: async () => ({
+        read_aloud_reason: 'kokoro_model_missing',
+      }),
+      readAloud,
+    };
+    render(
+      <MemoryRouter>
+        <TranscriptMessage row={tides} conversationId="conversation-a" />
+      </MemoryRouter>,
+    );
+    const button = screen.getByRole('button', { name: 'Read aloud' });
+    await waitFor(() =>
+      expect(button).toHaveAttribute('data-unavailable', 'true'),
+    );
+    expect(button).toHaveAttribute(
+      'title',
+      'Read aloud needs the Kokoro voice',
+    );
+    fireEvent.click(button);
+    // A setup step, not an error.
+    const alert = await screen.findByRole('status');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(alert).toHaveTextContent(
+      'Read aloud needs the Kokoro voice. Install it in Voice settings.',
+    );
+    expect(
+      within(alert).getByRole('button', { name: 'Open Voice settings' }),
+    ).toBeVisible();
+    expect(readAloud).toHaveBeenCalledTimes(1);
+    expect(synthesis.speak).not.toHaveBeenCalled();
+    expect(FakeAudio.playing).toHaveLength(0);
+    runtime.controller = null;
+  }),
+);
 
 const reply = {
   id: 'assistant:2',
@@ -166,6 +303,51 @@ it('says when the output limit cut a reply short', () => {
   );
   rerender(<TranscriptMessage row={reply} conversationId="conversation-a" />);
   expect(screen.queryByText('Cut short by the output limit')).toBeNull();
+});
+
+it('says under the person’s message which pasted key or code was kept out, and where a key goes (V17)', () => {
+  render(
+    <MemoryRouter>
+      <TranscriptMessage
+        row={{
+          ...ask,
+          blocks: [
+            {
+              id: 'b',
+              type: 'markdown',
+              text: 'My key: [OpenRouter key removed: Row-Bot kept it out of this chat. To use it, add it in Settings › Models]',
+            },
+          ],
+          kept_out: [
+            { provider_id: 'openrouter', name: 'OpenRouter' },
+            { provider_id: '', name: '' },
+            { provider_id: 'sign_in_code', name: '' },
+          ],
+        }}
+        conversationId="conversation-a"
+      />
+    </MemoryRouter>,
+  );
+  // The model reads where the key goes; the message shows it short.
+  expect(
+    screen.getByText('My key: [OpenRouter key removed]'),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText('OpenRouter key kept out of this chat'),
+  ).toHaveAttribute(
+    'title',
+    'It never reached this chat’s history, memory or the model.',
+  );
+  expect(
+    screen.getByRole('link', { name: 'Add it in Settings' }),
+  ).toHaveAttribute('href', '/settings/models?provider=openrouter');
+  expect(screen.getByText('Key kept out of this chat')).toBeInTheDocument();
+  expect(
+    screen.getByText('Sign-in code kept out of this chat'),
+  ).toHaveAttribute('title', 'Paste it into Claude’s sign-in instead.');
+  expect(
+    screen.getAllByRole('link', { name: 'Add it in Settings' }),
+  ).toHaveLength(1);
 });
 
 it('says quietly when a reply used a lesson in use (Learning)', () => {
@@ -201,6 +383,27 @@ it('says in one quiet line when the backup model took over a turn (#140)', () =>
   );
   expect(screen.queryByRole('article')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Copy message' })).toBeNull();
+});
+
+it('shows a watch that ran out as a quiet line, not a reply (B4)', () => {
+  const line = {
+    ...reply,
+    id: 'assistant:checkpoint:ran-out',
+    message_id: 'ran-out',
+    note: 'watch',
+    blocks: [
+      {
+        id: 'b',
+        type: 'markdown',
+        text: 'Stopped watching “the deploy”: its 24 hours ran out.',
+      },
+    ],
+  } as unknown as TranscriptRow;
+  render(<TranscriptMessage row={line} conversationId="conversation-a" />);
+  expect(screen.getByRole('note')).toHaveTextContent(
+    'Stopped watching “the deploy”: its 24 hours ran out.',
+  );
+  expect(screen.queryByRole('article')).toBeNull();
 });
 
 it('says quietly which replies the personal model gave, and when the main model finished one (Learning)', () => {
@@ -360,7 +563,7 @@ it('has no Teach without Learning, nor on your own messages', () => {
 });
 
 it('opens a message’s actions on a long-press, and Select text makes its text selectable (D10)', async () => {
-  const onEdit = vi.fn();
+  const onEditResend = vi.fn();
   const row = {
     id: 'user:message-9',
     message_id: 'message-9',
@@ -371,7 +574,7 @@ it('opens a message’s actions on a long-press, and Select text makes its text 
     <TranscriptMessage
       row={row}
       conversationId="conversation-a"
-      onEdit={onEdit}
+      onEditResend={onEditResend}
     />,
   );
   const article = screen.getByRole('article');
@@ -386,7 +589,7 @@ it('opens a message’s actions on a long-press, and Select text makes its text 
     within(menu)
       .getAllByRole('menuitem')
       .map((item) => item.textContent),
-  ).toEqual(['Copy message', 'Select text', 'Edit as a new message']);
+  ).toEqual(['Copy message', 'Select text', 'Edit and resend']);
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'Select text' }));
   await waitFor(() =>
     expect(article).toHaveAttribute('data-selecting', 'true'),
@@ -394,4 +597,176 @@ it('opens a message’s actions on a long-press, and Select text makes its text 
   await waitFor(() =>
     expect(window.getSelection()?.toString()).toBe('Book the hall for Friday'),
   );
+});
+
+it('a phone’s older reply has no icon row; a right-click or the long-press opens its actions (D14)', async () => {
+  const row = {
+    id: 'assistant:older',
+    message_id: 'reply-older',
+    role: 'assistant',
+    blocks: [{ id: 'b', type: 'markdown', text: 'The deck is ready.' }],
+    tool_call_ids: [],
+    tool_call_id: '',
+  } as unknown as TranscriptRow;
+  const onFork = vi.fn(async () => {});
+  const { rerender } = render(
+    <TranscriptMessage
+      row={row}
+      conversationId="conversation-a"
+      onFork={onFork}
+      pressOnly
+    />,
+  );
+  expect(screen.queryByRole('toolbar')).toBeNull();
+  const article = screen.getByRole('article', { name: 'Row-Bot message' });
+  fireEvent.contextMenu(article);
+  const menu = await screen.findByRole('menu');
+  expect(
+    within(menu)
+      .getAllByRole('menuitem')
+      .map((item) => item.textContent),
+  ).toEqual(['Copy message', 'Select text', 'Read aloud', 'Fork from here']);
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Copy message' }));
+  await waitFor(() =>
+    expect(mock.writeClipboard).toHaveBeenCalledWith('The deck is ready.'),
+  );
+
+  // The newest reply keeps its icons, and the browser keeps its own menu.
+  rerender(
+    <TranscriptMessage row={row} conversationId="conversation-a" latest />,
+  );
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  expect(
+    screen.getByRole('toolbar', { name: 'Row-Bot message actions' }),
+  ).toBeVisible();
+  expect(fireEvent.contextMenu(article)).toBe(true);
+  expect(screen.queryByRole('menu')).toBeNull();
+});
+
+const mineToEdit = {
+  id: 'user:mine-2',
+  message_id: 'mine-2',
+  role: 'user',
+  blocks: [{ id: 'b', type: 'markdown', text: 'Book the hall for Friday' }],
+} as unknown as TranscriptRow;
+
+it('Edit and resend turns the message into its field; Escape puts it back unchanged (B5)', async () => {
+  const onEditResend = vi.fn();
+  render(
+    <TranscriptMessage
+      row={mineToEdit}
+      conversationId="conversation-a"
+      onEditResend={onEditResend}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Edit and resend' }));
+  const field = screen.getByRole('textbox', { name: 'Edit your message' });
+  expect(field).toHaveValue('Book the hall for Friday');
+  expect(field).toHaveFocus();
+  expect(
+    screen.getByText('Sends in a new conversation. This one stays as it is.'),
+  ).toBeInTheDocument();
+  // The message's own actions wait until the edit ends.
+  expect(screen.queryByRole('button', { name: 'Copy message' })).toBeNull();
+
+  fireEvent.keyDown(field, { key: 'Escape' });
+
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.getByText('Book the hall for Friday')).toBeInTheDocument();
+  expect(onEditResend).not.toHaveBeenCalled();
+});
+
+it('Enter sends the edited text once, with a spinner until the fork answers (B5)', async () => {
+  let finish!: () => void;
+  const onEditResend = vi.fn(
+    () => new Promise<void>((done) => (finish = done)),
+  );
+  render(
+    <TranscriptMessage
+      row={mineToEdit}
+      conversationId="conversation-a"
+      onEditResend={onEditResend}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Edit and resend' }));
+  const field = screen.getByRole('textbox', { name: 'Edit your message' });
+  fireEvent.change(field, { target: { value: 'Book the hall for Saturday' } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  fireEvent.keyDown(field, { key: 'Enter' });
+
+  expect(onEditResend).toHaveBeenCalledTimes(1);
+  expect(onEditResend).toHaveBeenCalledWith(
+    'mine-2',
+    'Book the hall for Saturday',
+  );
+  expect(
+    screen.getByRole('button', { name: 'Send in a new conversation' }),
+  ).toBeDisabled();
+  finish();
+  await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+});
+
+it('a refused edit stays open and says why (B5)', async () => {
+  const onEditResend = vi.fn(async () => {
+    throw { code: 'generation_active' };
+  });
+  render(
+    <TranscriptMessage
+      row={mineToEdit}
+      conversationId="conversation-a"
+      onEditResend={onEditResend}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Edit and resend' }));
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Send in a new conversation' }),
+  );
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    "Couldn't fork: the conversation is busy. Try when the reply ends.",
+  );
+  expect(
+    screen.getByRole('textbox', { name: 'Edit your message' }),
+  ).toHaveValue('Book the hall for Friday');
+});
+
+it('Fork from here sits in a reply’s actions and its long-press menu, only when offered (B5)', async () => {
+  const onFork = vi.fn(async () => undefined);
+  const reply = {
+    id: 'assistant:reply-4',
+    message_id: 'reply-4',
+    role: 'assistant',
+    blocks: [
+      { id: 'b', type: 'markdown', text: 'The hall is free on Friday.' },
+    ],
+  } as unknown as TranscriptRow;
+  const { rerender } = render(
+    <TranscriptMessage row={reply} conversationId="conversation-a" />,
+  );
+  expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull();
+
+  rerender(
+    <TranscriptMessage
+      row={reply}
+      conversationId="conversation-a"
+      onFork={onFork}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Fork from here' }));
+  await waitFor(() => expect(onFork).toHaveBeenCalledWith('reply-4'));
+
+  const article = screen.getByRole('article');
+  const press = new Event('touchstart', { bubbles: true });
+  Object.defineProperty(press, 'touches', {
+    value: [{ clientX: 40, clientY: 40 }],
+  });
+  article.dispatchEvent(press);
+  const menu = await screen.findByRole('menu', {}, { timeout: 2000 });
+  expect(
+    within(menu).getByRole('menuitem', { name: 'Fork from here' }),
+  ).toBeInTheDocument();
+  // A person's message is edited, never forked after; a reply is never edited.
+  expect(
+    within(menu).queryByRole('menuitem', { name: 'Edit and resend' }),
+  ).toBeNull();
 });

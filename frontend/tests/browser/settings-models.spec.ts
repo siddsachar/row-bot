@@ -166,17 +166,16 @@ test('Vision, media, context, and delegation controls write local settings', asy
   await expect(
     models.getByRole('switch', { name: 'Enable video' }),
   ).toBeChecked();
-  await models
-    .locator('summary')
-    .filter({ hasText: 'Advanced context' })
-    .click();
-  // Automatic or a limit, in plain words (B229).
+  await models.locator('summary').filter({ hasText: 'Cloud models' }).click();
+  // Automatic or a limit, in plain words (B229); for cloud models only (U2).
   await models.getByRole('radio', { name: 'Limit…' }).click();
   const limit = models.getByRole('spinbutton', { name: 'Limit in tokens' });
   await limit.fill('60000');
   // Enter saves the limit (decision 19); the notice offers Undo.
   await limit.press('Enter');
-  const saved = notices.filter({ hasText: 'Reading limit: 60,000 tokens' });
+  const saved = notices.filter({
+    hasText: 'Cloud reading limit: 60,000 tokens',
+  });
   await expect(saved).toBeVisible();
   await expect(
     saved.getByRole('button', { name: 'Undo', exact: true }),
@@ -209,7 +208,8 @@ test('Catalog star and default actions update the picker (U10)', async ({
   page,
 }, info) => {
   await seed(page);
-  const index = info.project.name.includes('phone') ? '001' : '000';
+  // Newest first: the highest-numbered examples are on the first page.
+  const index = info.project.name.includes('phone') ? '103' : '104';
   const label = `Saved example ${index}`;
   await page.goto('/app-v2/settings/models');
   const models = page.locator('[aria-label="Models settings"]');
@@ -236,13 +236,13 @@ test('Catalog star and default actions update the picker (U10)', async ({
   ).toBeVisible();
   await expect(row.getByText(/^In your models · /)).toBeVisible();
   await row
-    .getByRole('button', { name: `Set ${label} as chat default` })
+    .getByRole('button', { name: `Make ${label} the main model` })
     .click();
   // The default is a searchable picker (U12): its button names the model.
   await expect(
     models.getByRole('button', { name: 'Main model', exact: true }),
   ).toContainText(label);
-  await expect(row.getByText('Default', { exact: true })).toBeVisible();
+  await expect(row.getByText('Main model', { exact: true })).toBeVisible();
   await assertNoOverflow(page);
 });
 

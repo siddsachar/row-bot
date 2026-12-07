@@ -97,6 +97,8 @@ export type BuddyControlsProps = {
   onNewLook?(): void;
   /** The New look tile's second line (a generation in progress). */
   newLookStatus?: string;
+  /** A short note in place of the sidebar card's status ("Couldn't refresh"). */
+  statusNotice?: string;
   /** Buddy can go on the desktop here (the native app): its desktop choices show. */
   desktopPet?: boolean;
   save(
@@ -137,6 +139,20 @@ const TEXT_KEYS = new Set<keyof BuddyPreferences>([
 
 function displayPackName(name: string) {
   return name.replace(/^Buddy\s+/i, '').trim() || name;
+}
+
+const lookOrder = new Intl.Collator(undefined, {
+  sensitivity: 'base',
+  numeric: true,
+});
+
+/** Built-in and generated looks in one order: by the name the person sees, in their language (W20). */
+function byShownName(packs: readonly BuddyPack[]): BuddyPack[] {
+  return [...packs].sort(
+    (a, b) =>
+      lookOrder.compare(displayPackName(a.name), displayPackName(b.name)) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
 }
 
 export default function BuddyControls(props: BuddyControlsProps) {
@@ -372,6 +388,7 @@ export default function BuddyControls(props: BuddyControlsProps) {
             snapshot.preferences.bubble_verbosity !== 'quiet' &&
             !snapshot.preferences.collapsed
           }
+          notice={props.statusNotice}
           onSettings={props.onSettings}
           onUndock={props.onUndock}
           onHide={() => void hide(snapshot)}
@@ -446,7 +463,7 @@ export default function BuddyControls(props: BuddyControlsProps) {
               role="group"
               aria-label="Buddy looks"
             >
-              {page?.packs.map((pack) => {
+              {byShownName(page?.packs ?? []).map((pack) => {
                 const chosen = draft.pack_id === pack.id;
                 return (
                   <Button

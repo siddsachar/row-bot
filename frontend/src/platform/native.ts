@@ -10,11 +10,13 @@ import type {
   SelectionIntent,
 } from './types';
 import {
+  mainWindowTarget,
   nativeConversationId,
   protect,
   safeDownloadName,
   safeExternalUrl,
   unavailable,
+  VOICE_HOTKEYS,
 } from './types';
 
 export interface NativeEndpoint {
@@ -283,10 +285,14 @@ export function createPyWebViewPlatform(
         : Promise.resolve(unavailable('invalid_conversation')),
     readBuddyTarget: () => call('buddy_follow', {}, targetValue),
     buddyPet: (request) => call('buddy_pet', request, petValue),
-    showMainWindow: (conversationId) =>
-      conversationId === null || nativeConversationId(conversationId)
-        ? call('main_window', { conversationId }, nullValue)
-        : Promise.resolve(unavailable('invalid_conversation')),
+    showMainWindow: (conversationId, target) =>
+      target !== undefined
+        ? conversationId === null && mainWindowTarget(target)
+          ? call('main_window', { conversationId, target }, nullValue)
+          : Promise.resolve(unavailable('invalid_request'))
+        : conversationId === null || nativeConversationId(conversationId)
+          ? call('main_window', { conversationId }, nullValue)
+          : Promise.resolve(unavailable('invalid_conversation')),
     // pywebview binds `.pywebview-drag-region` once, when the page loads,
     // before this client renders; the same move channel serves our header.
     moveWindow: (x, y) => {
@@ -300,6 +306,10 @@ export function createPyWebViewPlatform(
       );
       return true;
     },
+    voiceHotkey: (key) =>
+      key === null || VOICE_HOTKEYS.includes(key)
+        ? call('voice_hotkey', { key }, nullValue)
+        : Promise.resolve(unavailable('invalid_request')),
     openTerminal: (conversationId) =>
       call<{ terminalId: string }>(
         'terminal_open',

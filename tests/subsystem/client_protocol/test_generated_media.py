@@ -28,7 +28,8 @@ def conversation(service):
     return folder
 
 
-def test_generated_outputs_use_owned_opaque_refs_and_leave_original_video(conversation):
+def test_generated_outputs_use_owned_opaque_refs_and_keep_one_copy_of_a_clip(conversation):
+    """W4: a generated clip was kept twice, its provider original beside its chat file."""
     image = b"\x89PNG\r\n\x1a\nfixture"
     video = b"\x00\x00\x00\x18ftypisom" + b"fixture"
     source = conversation / "private-provider-file.mp4"
@@ -41,7 +42,7 @@ def test_generated_outputs_use_owned_opaque_refs_and_leave_original_video(conver
         MediaAvailable.model_validate(result["payload"])
         assert attachments.read_attachment(result["payload"]["media_ref"])[1] == content
     assert results[1]["payload"]["mime_type"] == "video/mp4"
-    assert source.read_bytes() == video
+    assert not source.exists()
     assert "private" not in json.dumps(results)
     assert str(conversation) not in json.dumps(results)
     assert cache.pending_image is None and cache.pending_video is None
@@ -302,9 +303,43 @@ def test_a_made_video_is_named_by_its_chat_file_never_its_private_path(conversat
     text = _run_tool("generate_video", {"prompt": "Waves on a beach at dusk, slow pan"}, generate_video)
 
     assert saved and saved[0] not in text and "Saved to:" not in text
-    assert "“waves-on-a-beach-at-dusk.mp4”" in text
+    assert text.splitlines()[0] == 'Output "waves-on-a-beach-at-dusk" v1 (final) · waves-on-a-beach-at-dusk.mp4'
     [found] = media_sources.resolve("waves-on-a-beach-at-dusk.mp4", "fixture")
     assert found.read_bytes() == _video_bytes(1)
+
+
+def test_a_made_picture_is_named_by_the_title_its_reply_uses(conversation, monkeypatch):
+    """F8 (24 Nov): the reply called it "Red Lighthouse at Sunset", but its file, its viewer and its Outputs tile
+    read "change-only-the-time-of-day-in-this-existing", from the prompt sent to the image model."""
+    from row_bot import agent, media_sources
+    from row_bot.tools import image_gen_tool
+
+    pictures = iter(b"\x89PNG\r\n\x1a\n" + bytes([number]) for number in range(4))
+
+    def made(*_args, **_options) -> str:
+        image_gen_tool._set_pending_image(base64.b64encode(next(pictures)).decode())
+        return "Image generated successfully."
+
+    monkeypatch.setattr(image_gen_tool, "_generate_image", made)
+    monkeypatch.setattr(image_gen_tool, "_selection", lambda: "")
+    prompt = "Change only the time of day in this existing watercolour of a red lighthouse"
+
+    def first_line(args: dict) -> str:
+        return _run_tool("generate_image", args, image_gen_tool._generate_image_tool).splitlines()[0]
+
+    assert first_line({"prompt": prompt, "title": "Red Lighthouse at Sunset"}) == (
+        'Output "Red Lighthouse at Sunset" v1 (final) · Red Lighthouse at Sunset.png')
+    assert first_line({"prompt": prompt, "title": "Row-Bot 5.4: the launch"}) == (
+        'Output "Row-Bot 5.4- the launch" v1 (final) · Row-Bot 5.4- the launch.png'), "only what no file name takes"
+    assert first_line({"prompt": prompt}) == (
+        'Output "change-only-the-time-of-day" v1 (final) · change-only-the-time-of-day.png'), (
+        "no title: named from the prompt, as before")
+    [found] = media_sources.resolve("Red Lighthouse at Sunset", "fixture")
+    assert found.read_bytes() == b"\x89PNG\r\n\x1a\n\x00"
+    # The same title is the picture's caption in the chat (its viewer, its download, its Outputs tile).
+    call = {"id": "call-1", "name": "edit_image", "args": {"prompt": prompt, "title": "Red Lighthouse at Night"}}
+    assert agent._tool_call_payload(call).media_prompt == "Red Lighthouse at Night"
+    assert agent._tool_call_payload({**call, "args": {"prompt": prompt}}).media_prompt == prompt
 
 
 def test_analyze_image_finds_a_chat_file_named_as_its_file_path(conversation, monkeypatch):
@@ -321,3 +356,20 @@ def test_analyze_image_finds_a_chat_file_named_as_its_file_path(conversation, mo
     assert vision_tool._analyze_image("Is the text legible?", source="file",
                                       file_path="Launch v1 review.jpg") == "Seen."
     assert looked == [["Launch v1 review.jpg"]]
+
+
+def test_a_later_turn_edits_the_chats_last_picture_or_one_by_its_name(conversation, monkeypatch):
+    """T8: "make it night" in the next turn couldn't find the picture the turn before made."""
+    from row_bot.application.attachments import register_attachment
+    from row_bot.tools import image_gen_tool
+
+    first = b"\x89PNG\r\n\x1a\nfirst-picture"
+    second = b"\x89PNG\r\n\x1a\nsecond-picture"
+    register_attachment("fixture", "lighthouse-at-dawn.png", first)
+    register_attachment("fixture", "lighthouse-at-noon.png", second)
+    monkeypatch.setattr("row_bot.tool_outputs.current_thread_id", lambda: "fixture")
+    # A new turn: nothing in this turn's own cache.
+    monkeypatch.setattr(image_gen_tool, "_execution_image_cache", lambda: {})
+
+    assert image_gen_tool._resolve_image_source("last") == second
+    assert image_gen_tool._resolve_image_source("lighthouse-at-dawn.png") == first

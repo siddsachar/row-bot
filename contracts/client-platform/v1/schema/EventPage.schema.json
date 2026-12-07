@@ -145,6 +145,30 @@
       "title": "AgentActivityEvent",
       "type": "object"
     },
+    "AnswerAction": {
+      "additionalProperties": false,
+      "description": "A reply button (F3): tapping it sends ``reply`` as the person's own message, nothing else.",
+      "properties": {
+        "label": {
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "reply": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Reply",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "reply"
+      ],
+      "title": "AnswerAction",
+      "type": "object"
+    },
     "ApprovalFolderChoice": {
       "additionalProperties": false,
       "description": "A registered code folder a folder card offers (never its path).",
@@ -173,6 +197,59 @@
         "name"
       ],
       "title": "ApprovalFolderChoice",
+      "type": "object"
+    },
+    "ApprovalPrice": {
+      "additionalProperties": false,
+      "description": "What a paid picture or video costs, roughly (D4): \"About $0.40\", or \"Price unknown\" when Row-Bot has no price.",
+      "properties": {
+        "basis": {
+          "default": "",
+          "maxLength": 160,
+          "title": "Basis",
+          "type": "string"
+        },
+        "high_usd": {
+          "anyOf": [
+            {
+              "maximum": 100000,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "High Usd"
+        },
+        "low_usd": {
+          "anyOf": [
+            {
+              "maximum": 100000,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Low Usd"
+        },
+        "status": {
+          "enum": [
+            "known",
+            "unknown"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "ApprovalPrice",
       "type": "object"
     },
     "ApprovalQuestion": {
@@ -289,6 +366,17 @@
           "title": "Memory Text",
           "type": "string"
         },
+        "price": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalPrice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "question": {
           "default": "",
           "maxLength": 240,
@@ -339,11 +427,44 @@
           "title": "Safe Argument Summary",
           "type": "string"
         },
+        "sandbox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SandboxAsking"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sandbox_keep": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SandboxKeep"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "scope": {
           "default": "",
           "maxLength": 1024,
           "title": "Scope",
           "type": "string"
+        },
+        "setting_change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SettingChange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "setup": {
           "anyOf": [
@@ -571,6 +692,14 @@
     "ChartBlock": {
       "additionalProperties": false,
       "properties": {
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/AnswerAction"
+          },
+          "maxItems": 4,
+          "title": "Actions",
+          "type": "array"
+        },
         "figure_json": {
           "maxLength": 131072,
           "title": "Figure Json",
@@ -603,9 +732,199 @@
       "title": "ChartBlock",
       "type": "object"
     },
+    "ChecklistBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/AnswerAction"
+          },
+          "maxItems": 4,
+          "title": "Actions",
+          "type": "array"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ChecklistItemView"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        },
+        "text": {
+          "maxLength": 16384,
+          "title": "Text",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "checklist",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "title",
+        "items",
+        "actions",
+        "text"
+      ],
+      "title": "ChecklistBlock",
+      "type": "object"
+    },
+    "ChecklistItemView": {
+      "additionalProperties": false,
+      "properties": {
+        "done": {
+          "title": "Done",
+          "type": "boolean"
+        },
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,96}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "done"
+      ],
+      "title": "ChecklistItemView",
+      "type": "object"
+    },
+    "ChoicesBlock": {
+      "additionalProperties": false,
+      "description": "A rowbot-choices component: 2-6 reply buttons; a tap sends that option's words as the person.",
+      "properties": {
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/AnswerAction"
+          },
+          "maxItems": 6,
+          "minItems": 2,
+          "title": "Options",
+          "type": "array"
+        },
+        "prompt": {
+          "maxLength": 300,
+          "title": "Prompt",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 4096,
+          "title": "Text",
+          "type": "string"
+        },
+        "type": {
+          "const": "choices",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "prompt",
+        "options",
+        "text"
+      ],
+      "title": "ChoicesBlock",
+      "type": "object"
+    },
+    "ContextBreakdown": {
+      "additionalProperties": false,
+      "description": "What fills the context after the last reply, in estimated tokens: counts only, no names.",
+      "properties": {
+        "conversation": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Conversation",
+          "type": "integer"
+        },
+        "instructions": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Instructions",
+          "type": "integer"
+        },
+        "memory": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Memory",
+          "type": "integer"
+        },
+        "skills": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Skills",
+          "type": "integer"
+        },
+        "tool_count": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Tool Count",
+          "type": "integer"
+        },
+        "tools": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Tools",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "instructions",
+        "tools",
+        "skills",
+        "memory",
+        "conversation",
+        "tool_count"
+      ],
+      "title": "ContextBreakdown",
+      "type": "object"
+    },
     "ContextUpdated": {
       "additionalProperties": false,
       "properties": {
+        "breakdown": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContextBreakdown"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "capacity_state": {
           "default": "unavailable",
           "maxLength": 64,
@@ -751,6 +1070,11 @@
           ],
           "title": "Status",
           "type": "string"
+        },
+        "summary_ready": {
+          "default": false,
+          "title": "Summary Ready",
+          "type": "boolean"
         },
         "usable_input_tokens": {
           "anyOf": [
@@ -920,6 +1244,20 @@
           "title": "Input Tokens",
           "type": "integer"
         },
+        "last_cache_read_percent": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Cache Read Percent"
+        },
         "output_tokens": {
           "maximum": 9007199254740991,
           "minimum": 0,
@@ -1031,6 +1369,112 @@
         "event"
       ],
       "title": "EventRecord",
+      "type": "object"
+    },
+    "FigureView": {
+      "additionalProperties": false,
+      "properties": {
+        "delta": {
+          "maxLength": 60,
+          "title": "Delta",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 60,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "tone": {
+          "enum": [
+            "good",
+            "bad",
+            "neutral"
+          ],
+          "title": "Tone",
+          "type": "string"
+        },
+        "unit": {
+          "maxLength": 12,
+          "title": "Unit",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "label",
+        "value",
+        "unit",
+        "delta",
+        "tone"
+      ],
+      "title": "FigureView",
+      "type": "object"
+    },
+    "FiguresBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/AnswerAction"
+          },
+          "maxItems": 4,
+          "title": "Actions",
+          "type": "array"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/FigureView"
+          },
+          "maxItems": 6,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        },
+        "text": {
+          "maxLength": 4096,
+          "title": "Text",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "figures",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "title",
+        "items",
+        "actions",
+        "text"
+      ],
+      "title": "FiguresBlock",
       "type": "object"
     },
     "GenerationActivity": {
@@ -1556,6 +2000,26 @@
       "title": "HeldMessage",
       "type": "object"
     },
+    "KeptOut": {
+      "additionalProperties": false,
+      "description": "A key or sign-in code Row-Bot removed from the person's message (V17): a key's provider and its name (\"\" for\na key of no one provider), or ``sign_in_code``.",
+      "properties": {
+        "name": {
+          "default": "",
+          "maxLength": 80,
+          "title": "Name",
+          "type": "string"
+        },
+        "provider_id": {
+          "default": "",
+          "maxLength": 80,
+          "title": "Provider Id",
+          "type": "string"
+        }
+      },
+      "title": "KeptOut",
+      "type": "object"
+    },
     "LinkedFrom": {
       "additionalProperties": false,
       "properties": {
@@ -1646,15 +2110,34 @@
             "audio/flac",
             "audio/aac",
             "application/pdf",
+            "text/markdown",
+            "text/plain",
             "application/octet-stream"
           ],
           "title": "Mime Type",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 240,
+          "title": "Name",
           "type": "string"
         },
         "prompt": {
           "default": "",
           "maxLength": 1000,
           "title": "Prompt",
+          "type": "string"
+        },
+        "role": {
+          "default": "",
+          "enum": [
+            "",
+            "final",
+            "draft",
+            "working"
+          ],
+          "title": "Role",
           "type": "string"
         },
         "tool_call_id": {
@@ -2007,6 +2490,21 @@
           "minLength": 1,
           "title": "Title",
           "type": "string"
+        },
+        "workflow_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9:_-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workflow Id"
         }
       },
       "required": [
@@ -2021,6 +2519,94 @@
         "at"
       ],
       "title": "Notice",
+      "type": "object"
+    },
+    "ProgressBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/AnswerAction"
+          },
+          "maxItems": 4,
+          "title": "Actions",
+          "type": "array"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ProgressItemView"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        },
+        "text": {
+          "maxLength": 8192,
+          "title": "Text",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "progress",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "title",
+        "items",
+        "actions",
+        "text"
+      ],
+      "title": "ProgressBlock",
+      "type": "object"
+    },
+    "ProgressItemView": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "target": {
+          "exclusiveMinimum": 0,
+          "title": "Target",
+          "type": "number"
+        },
+        "unit": {
+          "maxLength": 12,
+          "title": "Unit",
+          "type": "string"
+        },
+        "value": {
+          "minimum": 0,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "label",
+        "value",
+        "target",
+        "unit"
+      ],
+      "title": "ProgressItemView",
       "type": "object"
     },
     "ProjectionReset": {
@@ -2513,6 +3099,156 @@
       "title": "ResourceChangedEvent",
       "type": "object"
     },
+    "SandboxAsking": {
+      "additionalProperties": false,
+      "properties": {
+        "hint": {
+          "default": "",
+          "maxLength": 160,
+          "title": "Hint",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "SandboxAsking",
+      "type": "object"
+    },
+    "SandboxKeep": {
+      "additionalProperties": false,
+      "description": "Keeping one of a sandbox's workflows, skills or agents here (X2): what would change, field by field.",
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/SandboxKeepChange"
+          },
+          "maxItems": 200,
+          "title": "Changes",
+          "type": "array"
+        },
+        "item": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Item",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "workflow",
+            "skill",
+            "agent"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "new": {
+          "title": "New",
+          "type": "boolean"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8,
+          "title": "Notes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "item",
+        "new",
+        "changes"
+      ],
+      "title": "SandboxKeep",
+      "type": "object"
+    },
+    "SandboxKeepChange": {
+      "additionalProperties": false,
+      "description": "One row of a keep card, in full: a field, or one step or line of one.",
+      "properties": {
+        "after": {
+          "default": "",
+          "maxLength": 16000,
+          "title": "After",
+          "type": "string"
+        },
+        "before": {
+          "default": "",
+          "maxLength": 16000,
+          "title": "Before",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 60,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "SandboxKeepChange",
+      "type": "object"
+    },
+    "SettingChange": {
+      "additionalProperties": false,
+      "description": "A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes.",
+      "properties": {
+        "after": {
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "After",
+          "type": "string"
+        },
+        "before": {
+          "default": "",
+          "maxLength": 240,
+          "title": "Before",
+          "type": "string"
+        },
+        "href": {
+          "default": "",
+          "maxLength": 200,
+          "pattern": "^(/settings/[A-Za-z0-9/?=&#._:-]{0,189})?$",
+          "title": "Href",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "where": {
+          "default": "",
+          "maxLength": 200,
+          "title": "Where",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "after"
+      ],
+      "title": "SettingChange",
+      "type": "object"
+    },
     "Snapshot": {
       "additionalProperties": false,
       "properties": {
@@ -2805,6 +3541,116 @@
         "payload"
       ],
       "title": "SteeringQueuedEvent",
+      "type": "object"
+    },
+    "TableBlock": {
+      "additionalProperties": false,
+      "description": "A rowbot-table component: plain-text cells in column order, sorted in the client.",
+      "properties": {
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/AnswerAction"
+          },
+          "maxItems": 4,
+          "title": "Actions",
+          "type": "array"
+        },
+        "columns": {
+          "items": {
+            "$ref": "#/$defs/TableColumn"
+          },
+          "maxItems": 12,
+          "minItems": 1,
+          "title": "Columns",
+          "type": "array"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "note": {
+          "maxLength": 500,
+          "title": "Note",
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "items": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "title": "Rows",
+          "type": "array"
+        },
+        "text": {
+          "maxLength": 262144,
+          "title": "Text",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "table",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "title",
+        "columns",
+        "rows",
+        "note",
+        "actions",
+        "text"
+      ],
+      "title": "TableBlock",
+      "type": "object"
+    },
+    "TableColumn": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Key",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "text",
+            "number",
+            "currency",
+            "percent",
+            "date"
+          ],
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "type"
+      ],
+      "title": "TableColumn",
       "type": "object"
     },
     "TextBlock": {
@@ -3182,10 +4028,27 @@
           "title": "Mime Type",
           "type": "string"
         },
+        "name": {
+          "default": "",
+          "maxLength": 240,
+          "title": "Name",
+          "type": "string"
+        },
         "prompt": {
           "default": "",
           "maxLength": 1000,
           "title": "Prompt",
+          "type": "string"
+        },
+        "role": {
+          "default": "",
+          "enum": [
+            "",
+            "final",
+            "draft",
+            "working"
+          ],
+          "title": "Role",
           "type": "string"
         }
       },
@@ -3311,7 +4174,10 @@
             "page",
             "request_corrected",
             "linked_conversation",
-            "video_project"
+            "video_project",
+            "setting_change",
+            "row_bot_sandbox",
+            "sandbox_reply"
           ],
           "title": "Kind",
           "type": "string"
@@ -3388,6 +4254,12 @@
           "title": "Recording Id",
           "type": "string"
         },
+        "reply": {
+          "default": "",
+          "maxLength": 6000,
+          "title": "Reply",
+          "type": "string"
+        },
         "resource_id": {
           "default": "",
           "maxLength": 256,
@@ -3403,6 +4275,24 @@
           ],
           "title": "Resource Kind",
           "type": "string"
+        },
+        "sandbox_id": {
+          "default": "",
+          "maxLength": 32,
+          "pattern": "^(box-[0-9a-f]{8})?$",
+          "title": "Sandbox Id",
+          "type": "string"
+        },
+        "setting_change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SettingChange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "settings_page": {
           "default": "",
@@ -3736,9 +4626,15 @@
               "mapping": {
                 "attachment": "#/$defs/AttachmentBlock",
                 "chart": "#/$defs/ChartBlock",
+                "checklist": "#/$defs/ChecklistBlock",
+                "choices": "#/$defs/ChoicesBlock",
+                "figures": "#/$defs/FiguresBlock",
                 "markdown": "#/$defs/MarkdownBlock",
                 "mermaid": "#/$defs/MermaidBlock",
+                "progress": "#/$defs/ProgressBlock",
+                "table": "#/$defs/TableBlock",
                 "text": "#/$defs/TextBlock",
+                "visual": "#/$defs/VisualBlock",
                 "youtube": "#/$defs/YouTubeBlock"
               },
               "propertyName": "type"
@@ -3755,6 +4651,24 @@
               },
               {
                 "$ref": "#/$defs/ChartBlock"
+              },
+              {
+                "$ref": "#/$defs/TableBlock"
+              },
+              {
+                "$ref": "#/$defs/ChecklistBlock"
+              },
+              {
+                "$ref": "#/$defs/FiguresBlock"
+              },
+              {
+                "$ref": "#/$defs/ProgressBlock"
+              },
+              {
+                "$ref": "#/$defs/ChoicesBlock"
+              },
+              {
+                "$ref": "#/$defs/VisualBlock"
               },
               {
                 "$ref": "#/$defs/YouTubeBlock"
@@ -3817,6 +4731,14 @@
           "title": "Id",
           "type": "string"
         },
+        "kept_out": {
+          "items": {
+            "$ref": "#/$defs/KeptOut"
+          },
+          "maxItems": 8,
+          "title": "Kept Out",
+          "type": "array"
+        },
         "linked_from": {
           "anyOf": [
             {
@@ -3851,7 +4773,8 @@
                 "page",
                 "personal_model_fallback",
                 "linked",
-                "backup_model"
+                "backup_model",
+                "watch"
               ],
               "type": "string"
             },
@@ -4296,6 +5219,49 @@
         "summary_truncated"
       ],
       "title": "TranscriptTraceItem",
+      "type": "object"
+    },
+    "VisualBlock": {
+      "additionalProperties": false,
+      "description": "A rowbot-visual (F3): HTML/SVG the client draws only in a sandboxed frame with no network.",
+      "properties": {
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "source": {
+          "maxLength": 204800,
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 200,
+          "title": "Text",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 120,
+          "title": "Title",
+          "type": "string"
+        },
+        "type": {
+          "const": "visual",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "title",
+        "source",
+        "text"
+      ],
+      "title": "VisualBlock",
       "type": "object"
     },
     "YouTubeBlock": {

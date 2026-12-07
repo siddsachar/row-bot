@@ -1,5 +1,44 @@
 import type { ConversationView } from '../../api/types';
 
+// What the person is typing in Home's box while it shows. A New chat that opens as they type (a slow
+// one, over a remote link) takes it into the new chat's composer, so nothing typed is lost (M12).
+let homeText = '';
+
+export function setHomeDraft(text: string): void {
+  homeText = text;
+}
+
+/** Home's text, once: the chat that opens now has it. */
+export function takeHomeDraft(): string {
+  const text = homeText;
+  homeText = '';
+  return text;
+}
+
+/** How voice starts in a chat opened from Home's mic or Talk (D3). */
+export type HomeVoice = 'dictate' | 'talk';
+
+// Home's mic or Talk opened this chat: its composer starts that voice once, when it can.
+let voiceOnOpen: { conversationId: string; voice: HomeVoice } | null = null;
+
+export function startVoiceOnOpen(conversationId: string, voice: HomeVoice) {
+  voiceOnOpen = { conversationId, voice };
+}
+
+/** Whether this chat should start this voice now; true once. */
+export function takeVoiceOnOpen(
+  conversationId: string,
+  voice: HomeVoice,
+): boolean {
+  if (
+    voiceOnOpen?.conversationId !== conversationId ||
+    voiceOnOpen.voice !== voice
+  )
+    return false;
+  voiceOnOpen = null;
+  return true;
+}
+
 /** The name the server gives a new chat; its first message renames it (B230). */
 const NEW_CHAT_TITLE = 'New conversation';
 

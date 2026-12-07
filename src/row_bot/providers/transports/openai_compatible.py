@@ -5,6 +5,8 @@ import logging
 import math
 import os
 import re
+import threading
+import time
 from contextlib import nullcontext
 from typing import Any, Iterator, Sequence
 
@@ -12,22 +14,46 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import Runnable
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from row_bot.cancellation import current_cancellation_scope
 from row_bot.prompt_cache import conversation_cache_ttl, usage_metadata_from_provider_usage
+from row_bot.providers import sampling_presets
 from row_bot.providers.capabilities import PROMPT_CACHE_ROUTE_REQUESTY, prompt_cache_route
+from row_bot.providers.model_visibility import is_personal_model_endpoint
+from row_bot.providers.reasoning import built_in_model_thinks, takes_per_chat_thinking
 from row_bot.providers.tool_schema import gemini_openai_tool, is_gemini_model
+from row_bot.providers.transports import local_silence
 from row_bot.providers.transports import prompt_cache_breakpoints as cache_breakpoints
+from row_bot.providers.transports.local_silence import LocalModelSilentError
 
 logger = logging.getLogger(__name__)
+
+# What a server refused by name (HTTP 400) on a route (provider, model), left out from then on: "replay", the
+# model's reasoning sent back with its earlier answers, and "effort", the reasoning effort.
+_REFUSED: dict[tuple[str, str], set[str]] = {}
+_REFUSED_LOCK = threading.Lock()
+_REPLAY_FIELDS = ("reasoning_content", "reasoning_details", "reasoning")
+
+
+class EmptyAnswerError(RuntimeError):
+    """A server elsewhere sent no text and no tool call, twice in a row: the step ends with no answer."""
 
 OPENAI_COMPATIBLE_READ_TIMEOUT_ENV = "ROW_BOT_OPENAI_COMPATIBLE_READ_TIMEOUT"
 DEFAULT_OPENAI_COMPATIBLE_READ_TIMEOUT = 900.0
 OPENAI_COMPATIBLE_CONNECT_TIMEOUT = 10.0
 OPENAI_COMPATIBLE_WRITE_TIMEOUT = 120.0
 OPENAI_COMPATIBLE_POOL_TIMEOUT = 10.0
-OPENAI_COMPATIBLE_STREAM_ATTEMPTS = 2
+#: An endpoint that says it is busy (rate-limited or overloaded), or that the network failed to reach (a refused or
+#: dropped connection, "Network is unreachable", a timeout), is asked again after these waits, before anything reached
+#: the caller: "temporarily rate-limited upstream, retry shortly" and a network blip pass in seconds, and a headless
+#: run has nobody to press Try again. The OpenRouter transport backs off the same way.
+BUSY_STATUSES = frozenset({429, 502, 503, 504, 529})
+BUSY_WAITS_S = (2.0, 5.0, 15.0, 30.0)
+# llama-server's own default is no limit, so a local model caught in a loop can write until its window
+# is full (one wrote 49K tokens and the server ran out of memory). Qwen's guidance for its thinking
+# models is 32,768 output tokens for most work; a caller's or the endpoint's own max_tokens wins.
+LLAMA_CPP_REPLY_TOKEN_LIMIT = 32_768
 
 
 def _default_read_timeout() -> float:
@@ -48,6 +74,42 @@ def _default_read_timeout() -> float:
     return DEFAULT_OPENAI_COMPATIBLE_READ_TIMEOUT
 
 
+def _local_runtime_unavailable() -> str:
+    """Why the model on this computer (Run on this computer) can't answer now, in words."""
+
+    try:
+        from row_bot.local_runtime import server
+
+        reason = server.failure()
+    except Exception:  # noqa: BLE001
+        reason = None
+    if reason == "card_busy":
+        return "The graphics card is busy training your personal model; this model runs again when it finishes."
+    if reason == "not_installed":
+        return "This model isn't on this computer any more. Download it again in Settings › Models."
+    return "Row-Bot couldn't start the model on this computer. Repair it in Settings › Models › This computer."
+
+
+class EndpointBusyError(RuntimeError):
+    """The endpoint answered that it is busy (``BUSY_STATUSES``): worth asking again after a wait."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _wait_unless_cancelled(seconds: float, scope: Any) -> bool:
+    """Sleep *seconds*, waking early (False) if the turn is stopped meanwhile."""
+    deadline = time.monotonic() + seconds
+    while True:
+        if scope is not None and scope.is_cancelled():
+            return False
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return True
+        time.sleep(min(0.25, left))
+
+
 class ChatOpenAICompatible(BaseChatModel):
     """OpenAI-compatible chat transport with endpoint-specific normalization."""
 
@@ -60,6 +122,15 @@ class ChatOpenAICompatible(BaseChatModel):
     reasoning_plan: Any | None = None
     context_captured: bool = False
     captured_context_size: int | None = None
+    # The longest reply, unless a call asks for its own (``runtime.with_reply_limit``).
+    max_tokens: int | None = None
+
+    @model_validator(mode="after")
+    def _personal_models_as_trained(self) -> ChatOpenAICompatible:
+        # Learning's personal models think as their endpoint says (off), whatever the chat chose (its L4 constraint).
+        if self.reasoning_plan is not None and is_personal_model_endpoint(self.endpoint):
+            self.reasoning_plan = None
+        return self
 
     @property
     def _llm_type(self) -> str:
@@ -101,6 +172,9 @@ class ChatOpenAICompatible(BaseChatModel):
         reasoning = _reasoning_content(message_payload, choice)
         if reasoning:
             additional_kwargs["reasoning_content"] = reasoning
+        details = message_payload.get("reasoning_details")
+        if isinstance(details, list) and details:
+            additional_kwargs["reasoning_details"] = details  # Sent back as they came (OpenRouter's form).
         if not tool_calls:
             tool_calls = content_text_calls or _recover_text_tool_calls_for_empty_response(
                 content=content,
@@ -125,6 +199,17 @@ class ChatOpenAICompatible(BaseChatModel):
         run_manager: Any | None = None,
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
+        """The reply as it streams, or through one non-stream request where streaming can't carry it.
+
+        A stream that shows nothing (no text, thinking or tool call) is asked again without streaming, for a
+        server that can't stream what it wrote (a tool call it only returns whole). For a server on this
+        computer (``execution_location: "local"``), asking again generates the whole reply a second time, so
+        it is asked again only while that can help: when the request carried tools, or no event of the
+        stream could be read. A local reply that stopped at its length limit showing nothing ends with
+        ``LocalModelSilentError`` (asked again, it fills its limit again), and one the server finished
+        empty without tools ends empty; a local stream that receives nothing for
+        ``LOCAL_CHAT_IDLE_SECONDS`` ends with the same error, never asked again.
+        """
         tools = kwargs.get("tools") or []
         if not _endpoint_streaming_supported(
             self.endpoint,
@@ -240,6 +325,11 @@ class ChatOpenAICompatible(BaseChatModel):
             delta = choice.get("delta") if isinstance(choice.get("delta"), dict) else {}
             content = _content_parts(delta.get("content"))[0]
             reasoning = _reasoning_content(delta, choice)
+            details = delta.get("reasoning_details")
+            if isinstance(details, list) and details:
+                # Parts of each detail, joined by their index as the reply is put together.
+                yield ChatGenerationChunk(message=AIMessageChunk(content="", additional_kwargs={
+                    "reasoning_details": details}))
             if content or reasoning:
                 content_seen = content_seen or bool(content)
                 reasoning_seen = reasoning_seen or bool(reasoning)
@@ -292,6 +382,9 @@ class ChatOpenAICompatible(BaseChatModel):
                     call.get("name"),
                 )
                 yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[chunk_payload]))
+        local = _runs_on_this_computer(self.endpoint)
+        if local and stop_reason == "length" and not (cleaned_content.strip() or reasoning_seen or tool_seen):
+            raise LocalModelSilentError.reply_limit()
         if not content_seen and not reasoning_seen and not tool_seen:
             if payload_seen and atlas_anthropic_route:
                 raise RuntimeError(
@@ -299,13 +392,19 @@ class ChatOpenAICompatible(BaseChatModel):
                     f"{self.model_name}, but Row-Bot could not find supported text, reasoning, or tool-call deltas. "
                     "Skipped non-stream fallback to avoid a long Claude timeout."
                 )
-            logger.warning(
-                "custom_openai_stream: empty stream; retrying non-stream fallback provider=%s model=%s payload_seen=%s",
-                self.endpoint.get("provider_id") or "custom",
-                self.model_name,
-                payload_seen,
-            )
-            yield from self._stream_via_non_stream(messages, stop=stop, **kwargs)
+            if not (local and payload_seen and stop_reason and not tools):
+                logger.warning(
+                    "custom_openai_stream: empty stream; retrying non-stream fallback provider=%s model=%s payload_seen=%s",
+                    self.endpoint.get("provider_id") or "custom",
+                    self.model_name,
+                    payload_seen,
+                )
+                yield from self._stream_via_non_stream(messages, stop=stop, asked_again=True, **kwargs)
+                return
+        if not (content_seen or tool_seen or local):  # Thinking only: as empty as no answer at all.
+            logger.warning("custom_openai_stream: thinking but no answer; asking once more provider=%s model=%s",
+                           self.endpoint.get("provider_id") or "custom", self.model_name)
+            yield from self._stream_via_non_stream(messages, stop=stop, asked_again=True, **kwargs)
             return
         if not content_seen:
             logger.warning(
@@ -329,8 +428,12 @@ class ChatOpenAICompatible(BaseChatModel):
         self,
         messages: list[BaseMessage],
         stop: list[str] | None = None,
+        *,
+        asked_again: bool = False,
         **kwargs: Any,
     ) -> Iterator[ChatGenerationChunk]:
+        """The reply through one non-stream request. An empty answer (no text and no tool call) from a server
+        elsewhere is asked for once more, then ends the step saying so; one on this computer ends empty."""
         logger.info(
             "custom_openai_stream: using non-stream fallback provider=%s model=%s base_url=%s",
             self.endpoint.get("provider_id") or "custom",
@@ -339,7 +442,9 @@ class ChatOpenAICompatible(BaseChatModel):
         )
         result = self._generate(messages, stop=stop, **kwargs)
         message = result.generations[0].message if result.generations else AIMessage(content="")
-        reasoning = str((getattr(message, "additional_kwargs", None) or {}).get("reasoning_content") or "")
+        thinking = {name: value for name, value in (getattr(message, "additional_kwargs", None) or {}).items()
+                    if name in ("reasoning_content", "reasoning_details") and value}
+        reasoning = str(thinking.get("reasoning_content") or "")
         content = str(getattr(message, "content", "") or "")
         tool_calls = getattr(message, "tool_calls", []) or []
         known_tool_names = _known_tool_names(kwargs.get("tools") or [])
@@ -352,8 +457,22 @@ class ChatOpenAICompatible(BaseChatModel):
             content = "" if content_text_calls else cleaned_content
         if content_text_calls and not tool_calls:
             tool_calls = content_text_calls
-        if reasoning:
-            yield ChatGenerationChunk(message=AIMessageChunk(content="", additional_kwargs={"reasoning_content": reasoning}))
+        metadata = getattr(message, "response_metadata", None) or {}
+        finish_reason = str(metadata.get("finish_reason") or "")
+        if (finish_reason == "length" and not (content.strip() or reasoning or tool_calls)
+                and _runs_on_this_computer(self.endpoint)):
+            raise LocalModelSilentError.reply_limit()
+        if not (content.strip() or tool_calls) and not _runs_on_this_computer(self.endpoint):
+            name = str(self.endpoint.get("display_name") or self.endpoint.get("name") or "The endpoint")
+            if asked_again:
+                raise EmptyAnswerError(f"{name} sent an empty answer twice for {self.model_name}, so Row-Bot stopped "
+                                   "this step. Try again, or try another model or host.")
+            logger.warning("custom_openai_stream: empty answer; asking once more provider=%s model=%s",
+                           self.endpoint.get("provider_id") or "custom", self.model_name)
+            yield from self._stream_via_non_stream(messages, stop=stop, asked_again=True, **kwargs)
+            return
+        if thinking:
+            yield ChatGenerationChunk(message=AIMessageChunk(content="", additional_kwargs=thinking))
         if content or tool_calls:
             yield ChatGenerationChunk(message=AIMessageChunk(content=content, tool_calls=tool_calls))
         if not content and not tool_calls:
@@ -364,10 +483,8 @@ class ChatOpenAICompatible(BaseChatModel):
                 bool(reasoning),
                 bool(tool_calls),
             )
-        metadata = getattr(message, "response_metadata", None) or {}
         token_usage = metadata.get("token_usage")
-        yield _final_usage_chunk(token_usage if isinstance(token_usage, dict) else {},
-                                 str(metadata.get("finish_reason") or ""))
+        yield _final_usage_chunk(token_usage if isinstance(token_usage, dict) else {}, finish_reason)
 
     def _request_body(
         self,
@@ -379,9 +496,11 @@ class ChatOpenAICompatible(BaseChatModel):
     ) -> dict[str, Any]:
         accepts_tools = _endpoint_accepts_tools(self.endpoint)
         include_tool_history = accepts_tools and _use_native_tool_history(self.endpoint, self.model_name)
+        refused = _refused(self._cache_route())
         body: dict[str, Any] = {
             "model": self.model_name,
-            "messages": _openai_messages(messages, endpoint=self.endpoint, include_tool_fields=include_tool_history),
+            "messages": _openai_messages(messages, endpoint=self.endpoint, include_tool_fields=include_tool_history,
+                                         replay="replay" not in refused),
             "stream": stream,
         }
         if stop:
@@ -389,7 +508,10 @@ class ChatOpenAICompatible(BaseChatModel):
         extra_body = self.endpoint.get("extra_body")
         if isinstance(extra_body, dict):
             body.update(extra_body)
-        _apply_reasoning_request_config(body, self.endpoint)
+        _apply_reasoning_request_config(body, self.endpoint, self.model_name)
+        own_limit = _person_reply_limit(self.endpoint, self.model_name)
+        if own_limit:
+            body["max_tokens"] = own_limit  # the person's reply limit for this model (U1); a caller's still wins
         self._apply_context_override(body)
         tools = kwargs.get("tools") or []
         if tools and accepts_tools:
@@ -403,9 +525,16 @@ class ChatOpenAICompatible(BaseChatModel):
         for key in ("temperature", "top_p", "max_tokens", "presence_penalty", "frequency_penalty"):
             if key in kwargs and kwargs[key] is not None:
                 body[key] = kwargs[key]
+        if self.max_tokens:
+            body.setdefault("max_tokens", self.max_tokens)
+        if str(self.endpoint.get("profile") or "").lower() == "llama_cpp":
+            body.setdefault("max_tokens", LLAMA_CPP_REPLY_TOKEN_LIMIT)
         if stream and _endpoint_stream_usage_supported(self.endpoint):
             body.setdefault("stream_options", {"include_usage": True})
         _apply_dynamic_reasoning_plan(body, self.reasoning_plan)
+        sampling_presets.apply_to_openai_compatible(body, self.endpoint, self.model_name)
+        if "effort" in refused:
+            body.pop("reasoning_effort", None)
         if self.endpoint.get("drop_unsupported_params", True):
             _drop_empty_or_unsupported(body, accepts_tools=accepts_tools)
         if self._requests_auto_cache(messages):
@@ -437,16 +566,84 @@ class ChatOpenAICompatible(BaseChatModel):
         cache_breakpoints.log_cache_retry(self._cache_route(), remembered=True)
         return cache_breakpoints.without_cache_markers(body)
 
+    def _refused_field_retry_body(self, body: dict[str, Any], exc: BaseException) -> dict[str, Any] | None:
+        """The retry without the reasoning sent back or the reasoning effort, for a 400 that names them (the
+        route is remembered, so later requests leave them out)."""
+        text = str(exc)
+        if "HTTP 400" not in text:
+            return None
+        scope = current_cancellation_scope()
+        if scope is not None and scope.is_cancelled():
+            return None
+        messages = body.get("messages") if isinstance(body.get("messages"), list) else []
+        replayed = any(isinstance(item, dict) and item.get("role") == "assistant"
+                       and any(field in item for field in _REPLAY_FIELDS) for item in messages)
+        refused = set()
+        if "reasoning_effort" in body and "reasoning_effort" in text:
+            refused.add("effort")
+        if replayed and re.search(r"reasoning(?!_effort)", text):
+            refused.add("replay")
+        if not refused:
+            return None
+        with _REFUSED_LOCK:
+            _REFUSED.setdefault(self._cache_route(), set()).update(refused)
+        logger.warning("custom_openai: endpoint refused %s; asking again without provider=%s model=%s",
+                       sorted(refused), self.endpoint.get("provider_id") or "custom", self.model_name)
+        retry = dict(body)
+        if "effort" in refused:
+            retry.pop("reasoning_effort", None)
+        if "replay" in refused:
+            retry["messages"] = [{key: value for key, value in item.items() if key not in _REPLAY_FIELDS}
+                                 if isinstance(item, dict) and item.get("role") == "assistant" else item
+                                 for item in messages]
+        return retry
+
+    def _retry_body(self, body: dict[str, Any], exc: BaseException) -> dict[str, Any] | None:
+        return self._cache_retry_body(body, exc) or self._refused_field_retry_body(body, exc)
+
     def _post(self, body: dict[str, Any]) -> Any:
-        try:
-            return self._post_once(body)
-        except RuntimeError as exc:
-            retry = self._cache_retry_body(body, exc)
-            if retry is None:
-                raise
-        return self._post_once(retry)
+        for _ in range(2):  # Cache instructions, then a refused field, each left out once.
+            try:
+                return self._post_when_free(body)
+            except RuntimeError as exc:
+                retry = self._retry_body(body, exc)
+                if retry is None:
+                    raise
+                body = retry
+        return self._post_when_free(body)
+
+    def _post_when_free(self, body: dict[str, Any]) -> Any:
+        scope = current_cancellation_scope()
+        for wait in (*BUSY_WAITS_S, None):
+            try:
+                return self._post_once(body)
+            except Exception as exc:
+                if wait is None or not self._worth_asking_again(exc) or not self._wait_for_busy(exc, wait, scope):
+                    raise
+        raise AssertionError("unreachable")
+
+    def _worth_asking_again(self, exc: BaseException) -> bool:
+        """A busy endpoint, or a network failure that may pass. A server on this computer that refuses the
+        connection isn't running, and one that went silent is reported as such: neither passes with a wait."""
+        import httpx
+
+        if isinstance(exc, EndpointBusyError):
+            return True
+        if not isinstance(exc, httpx.TransportError):
+            return False
+        return not (_runs_on_this_computer(self.endpoint) and isinstance(exc, (httpx.ConnectError, httpx.ReadTimeout)))
+
+    def _wait_for_busy(self, exc: BaseException, wait: float, scope: Any) -> bool:
+        why = f"busy (HTTP {exc.status_code})" if isinstance(exc, EndpointBusyError) else type(exc).__name__
+        logger.warning(
+            "custom_openai: endpoint %s; asking again in %.0fs provider=%s model=%s",
+            why, wait, self.endpoint.get("provider_id") or "custom", self.model_name,
+        )
+        return _wait_unless_cancelled(wait, scope)
 
     def _post_once(self, body: dict[str, Any]) -> Any:
+        import httpx
+
         client = self.http_client or _new_http_client(self.timeout)
         owns_client = self.http_client is None
         request_timeout = _httpx_timeout(self.timeout)
@@ -461,29 +658,36 @@ class ChatOpenAICompatible(BaseChatModel):
             )
             _raise_for_status(response, self.endpoint)
             return response
+        except httpx.ReadTimeout as exc:
+            if _runs_on_this_computer(self.endpoint):
+                raise LocalModelSilentError.idle(self.timeout) from exc
+            raise
         finally:
             if owns_client:
                 client.close()
 
     def _iter_stream_events(self, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
-        produced = False
-        try:
-            for payload in self._iter_stream_attempts(body):
-                produced = True
-                yield payload
-            return
-        except RuntimeError as exc:
-            # A rejection before the first event: nothing has reached the caller yet.
-            retry = None if produced else self._cache_retry_body(body, exc)
-            if retry is None:
-                raise
-        yield from self._iter_stream_attempts(retry)
+        for _ in range(2):  # Cache instructions, then a refused field, each left out once.
+            produced = False
+            try:
+                for payload in self._iter_stream_attempts(body):
+                    produced = True
+                    yield payload
+                return
+            except RuntimeError as exc:
+                # A rejection before the first event: nothing has reached the caller yet.
+                retry = None if produced else self._retry_body(body, exc)
+                if retry is None:
+                    raise
+                body = retry
+        yield from self._iter_stream_attempts(body)
 
     def _iter_stream_attempts(self, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
         import httpx
 
         scope = current_cancellation_scope()
-        for attempt in range(1, OPENAI_COMPATIBLE_STREAM_ATTEMPTS + 1):
+        waits = list(BUSY_WAITS_S)
+        while True:
             if scope is not None and scope.is_cancelled():
                 return
             produced = 0
@@ -492,25 +696,31 @@ class ChatOpenAICompatible(BaseChatModel):
                     produced += 1
                     yield payload
                 return
-            except (httpx.TimeoutException, httpx.RemoteProtocolError) as exc:
-                if scope is not None and scope.is_cancelled():
+            except Exception as exc:
+                if scope is not None and scope.is_cancelled() and isinstance(exc, httpx.TransportError):
                     return
-                if produced or attempt >= OPENAI_COMPATIBLE_STREAM_ATTEMPTS:
+                if isinstance(exc, httpx.ReadTimeout) and _runs_on_this_computer(self.endpoint):
+                    # Asked again, a local model that went silent generates the whole reply again, and the
+                    # person waits for it twice.
+                    raise LocalModelSilentError.idle(self._stream_idle_seconds()) from exc
+                # Only before anything was sent on: after that, asking again would say it twice.
+                if (produced or not waits or not self._worth_asking_again(exc)
+                        or not self._wait_for_busy(exc, waits.pop(0), scope)):
                     raise
-                logger.warning(
-                    "custom_openai_stream: transport failed before first event; retrying "
-                    "provider=%s model=%s attempt=%d/%d error=%s",
-                    self.endpoint.get("provider_id") or "custom",
-                    self.model_name,
-                    attempt + 1,
-                    OPENAI_COMPATIBLE_STREAM_ATTEMPTS,
-                    type(exc).__name__,
-                )
+
+    def _stream_idle_seconds(self) -> float:
+        """The longest a stream may receive nothing: for a server on this computer, at most
+        ``LOCAL_CHAT_IDLE_SECONDS``, as on Ollama (a non-stream request sends nothing until it is done, so it
+        keeps the whole read timeout)."""
+
+        if _runs_on_this_computer(self.endpoint):
+            return min(self.timeout, local_silence.LOCAL_CHAT_IDLE_SECONDS)
+        return self.timeout
 
     def _iter_stream_events_once(self, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
         client = self.http_client or _new_http_client(self.timeout)
         owns_client = self.http_client is None
-        request_timeout = _httpx_timeout(self.timeout)
+        request_timeout = _httpx_timeout(self._stream_idle_seconds())
         scope = current_cancellation_scope()
         raw_lines = 0
         data_lines = 0
@@ -598,6 +808,8 @@ class ChatOpenAICompatible(BaseChatModel):
 
         found = managed_connection(self.endpoint)
         if found is None:
+            if self.endpoint.get("managed") == "local":
+                raise RuntimeError(_local_runtime_unavailable())
             raise RuntimeError("Row-Bot couldn't start the server that runs your personal model.")
         return found
 
@@ -650,9 +862,14 @@ class ChatOpenAICompatible(BaseChatModel):
             body[param_name] = int(context_size)
 
 
-def _openai_messages(messages: list[BaseMessage], *, endpoint: dict[str, Any], include_tool_fields: bool) -> list[dict[str, Any]]:
+def _openai_messages(messages: list[BaseMessage], *, endpoint: dict[str, Any], include_tool_fields: bool,
+                     replay: bool = True) -> list[dict[str, Any]]:
     ordered = _system_first(messages) if endpoint.get("system_message_mode") == "system_first" else list(messages)
-    return [_openai_message(message, endpoint=endpoint, include_tool_fields=include_tool_fields) for message in ordered]
+    # The turn still at work: everything after the person's last message (its tool calls and their results).
+    turn = next((index + 1 for index in range(len(ordered) - 1, -1, -1) if isinstance(ordered[index], HumanMessage)), 0)
+    return [_openai_message(message, endpoint=endpoint, include_tool_fields=include_tool_fields,
+                            replay=replay and (index >= turn or bool(endpoint.get("supports_reasoning_replay"))))
+            for index, message in enumerate(ordered)]
 
 
 def _system_first(messages: list[BaseMessage]) -> list[BaseMessage]:
@@ -666,7 +883,8 @@ def _system_first(messages: list[BaseMessage]) -> list[BaseMessage]:
     return [SystemMessage(content=content), *rest]
 
 
-def _openai_message(message: BaseMessage, *, endpoint: dict[str, Any], include_tool_fields: bool) -> dict[str, Any]:
+def _openai_message(message: BaseMessage, *, endpoint: dict[str, Any], include_tool_fields: bool,
+                    replay: bool = False) -> dict[str, Any]:
     role = "user"
     if isinstance(message, SystemMessage):
         role = "system"
@@ -683,29 +901,37 @@ def _openai_message(message: BaseMessage, *, endpoint: dict[str, Any], include_t
     payload: dict[str, Any] = {"role": role, "content": content}
     if include_tool_fields and isinstance(message, AIMessage) and getattr(message, "tool_calls", None):
         payload["tool_calls"] = [_tool_call_to_openai(call, index) for index, call in enumerate(message.tool_calls) if isinstance(call, dict)]
-    reasoning = _message_reasoning_for_replay(message, endpoint)
-    if reasoning:
-        payload["reasoning_content"] = reasoning
+    if replay:
+        payload.update(_reasoning_for_replay(message))
     if include_tool_fields and isinstance(message, ToolMessage):
         payload["tool_call_id"] = str(getattr(message, "tool_call_id", "") or getattr(message, "name", "") or "tool")
     return payload
 
 
-def _message_reasoning_for_replay(message: BaseMessage, endpoint: dict[str, Any]) -> str:
+def _reasoning_for_replay(message: BaseMessage) -> dict[str, Any]:
+    """The model's reasoning, sent back with its answer: always within the turn still calling tools (a model that
+    thinks between tool calls, DeepSeek's among them, needs its own plan back), and across the conversation where
+    the endpoint is set to replay it. As the server sent it: its ``reasoning_details`` (with their text as
+    ``reasoning``), else ``reasoning_content``."""
     if not isinstance(message, AIMessage):
-        return ""
-    if not endpoint.get("supports_reasoning_replay"):
-        return ""
+        return {}
     for call in getattr(message, "tool_calls", None) or []:
         if isinstance(call, dict) and str(call.get("id") or "").startswith("text_call_"):
-            return ""
+            return {}
     additional_kwargs = getattr(message, "additional_kwargs", None) or {}
     reasoning = additional_kwargs.get("reasoning_content") or additional_kwargs.get("reasoning")
-    if not isinstance(reasoning, str) or not reasoning:
-        return ""
+    reasoning = reasoning if isinstance(reasoning, str) else ""
     if "<tool_call>" in reasoning or "<function=" in reasoning:
-        return ""
-    return reasoning
+        return {}
+    details = additional_kwargs.get("reasoning_details")
+    if isinstance(details, list) and details:
+        return {"reasoning": reasoning, "reasoning_details": details} if reasoning else {"reasoning_details": details}
+    return {"reasoning_content": reasoning} if reasoning else {}
+
+
+def _refused(route: tuple[str, str]) -> set[str]:
+    with _REFUSED_LOCK:
+        return set(_REFUSED.get(route, ()))
 
 
 def _message_content(message: BaseMessage, endpoint: dict[str, Any]) -> Any:
@@ -859,6 +1085,12 @@ def _endpoint_accepts_tools(endpoint: dict[str, Any]) -> bool:
     return True
 
 
+def _runs_on_this_computer(endpoint: dict[str, Any]) -> bool:
+    """A server on this computer (llama.cpp, LM Studio, vLLM, SGLang, Run on this computer, a personal model)."""
+
+    return str(endpoint.get("execution_location") or "").strip().lower() == "local"
+
+
 def _use_native_tool_history(endpoint: dict[str, Any], model_name: str) -> bool:
     if _is_atlascloud_anthropic_route(endpoint, model_name):
         return False
@@ -945,7 +1177,37 @@ def _merge_chat_template_kwargs(body: dict[str, Any], values: dict[str, Any]) ->
     body["chat_template_kwargs"] = merged
 
 
-def _apply_reasoning_request_config(body: dict[str, Any], endpoint: dict[str, Any]) -> None:
+def _local_model_of(endpoint: dict[str, Any], model_name: str) -> tuple[str, str] | None:
+    """(provider id, model id) of a model on a server on this computer that the person's per-model settings
+    reach; None for a remote endpoint or one serving Learning's personal models (served as trained)."""
+    if (not isinstance(endpoint, dict) or is_personal_model_endpoint(endpoint)
+            or str(endpoint.get("execution_location") or "").strip().lower() != "local"):
+        return None
+    provider_id = str(endpoint.get("provider_id") or "")
+    return (provider_id, str(model_name or "")) if provider_id and model_name else None
+
+
+def _person_reply_limit(endpoint: dict[str, Any], model_name: str) -> int | None:
+    found = _local_model_of(endpoint, model_name)
+    if found is None:
+        return None
+    from row_bot.models import local_reply_limit
+
+    return local_reply_limit(*found)
+
+
+def _apply_reasoning_request_config(body: dict[str, Any], endpoint: dict[str, Any], model_name: str) -> None:
+    """The person's Thinking for this model (U1), else the endpoint's own thinking setting, else a Run on this
+    computer model's (D3); the chat's own choice (``_apply_dynamic_reasoning_plan``) is applied after this and
+    wins."""
+    found = _local_model_of(endpoint, model_name) if takes_per_chat_thinking(endpoint) else None
+    if found is not None:
+        from row_bot.models import local_thinking
+
+        own = local_thinking(*found)
+        if own is not None:
+            _merge_chat_template_kwargs(body, {"enable_thinking": own})
+            return
     mode = str(endpoint.get("reasoning_mode") or "auto").strip().lower()
     profile = str(endpoint.get("profile") or "").strip().lower()
     template_profiles = {"llama_cpp", "vllm", "sglang"}
@@ -957,6 +1219,10 @@ def _apply_reasoning_request_config(body: dict[str, Any], endpoint: dict[str, An
         return
     if mode == "on" and (profile in template_profiles or endpoint.get("supports_reasoning_content")):
         _merge_chat_template_kwargs(body, {"enable_thinking": True})
+    template = body.get("chat_template_kwargs")
+    thinks = built_in_model_thinks(endpoint, model_name) if mode == "auto" else None
+    if thinks is not None and not (isinstance(template, dict) and "enable_thinking" in template):
+        _merge_chat_template_kwargs(body, {"enable_thinking": thinks})
     budget = endpoint.get("thinking_budget")
     if budget not in (None, "", 0):
         try:
@@ -965,6 +1231,9 @@ def _apply_reasoning_request_config(body: dict[str, Any], endpoint: dict[str, An
             parsed = 0
         if parsed > 0 and (profile in template_profiles or endpoint.get("supports_reasoning_content")):
             _merge_chat_template_kwargs(body, {"thinking_budget": parsed})
+    effort = str(endpoint.get("reasoning_effort") or "").strip().lower()
+    if effort:  # The endpoint's own effort (``row-bot run --reasoning-effort``), in Chat Completions' field.
+        body["reasoning_effort"] = effort
 
 
 def _apply_dynamic_reasoning_plan(body: dict[str, Any], plan: Any | None) -> None:
@@ -991,6 +1260,10 @@ def _apply_dynamic_reasoning_plan(body: dict[str, Any], plan: Any | None) -> Non
     if style == "enable_thinking":  # Qwen (Alibaba Cloud)
         if selection.kind in {"on", "off"}:
             body["enable_thinking"] = selection.kind == "on"
+        return
+    if style == "chat_template":  # the model's template on llama.cpp, vLLM or SGLang on this computer
+        if selection.kind in {"on", "off"}:
+            _merge_chat_template_kwargs(body, {"enable_thinking": selection.kind == "on"})
         return
     if selection.kind == "effort":
         body["reasoning_effort"] = selection.effort
@@ -1377,6 +1650,8 @@ def _raise_for_status(response: Any, endpoint: dict[str, Any]) -> None:
             f"{name} rejected the chat request (HTTP 400). The endpoint profile or selected model "
             f"may not accept this message/tool payload.{suffix}"
         )
+    if status_code in BUSY_STATUSES:
+        raise EndpointBusyError(f"{name} request failed with HTTP {status_code}.{suffix}", status_code)
     raise RuntimeError(f"{name} request failed with HTTP {status_code}.{suffix}")
 
 

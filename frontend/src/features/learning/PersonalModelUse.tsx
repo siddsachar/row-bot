@@ -31,8 +31,23 @@ import {
   secondsWords,
   sizeWords,
   tokenWords,
+  tradeOffWords,
   type KindOfWork,
 } from './words';
+
+/**
+ * L-10: the plain line that goes with an offer of `kind` when the main model did better at it
+ * ('' when it didn't, or for another kind of work).
+ */
+export function tradeOffLine(
+  comparison: LearningComparison,
+  kind: string | null | undefined,
+) {
+  const trade = comparison.trade_off;
+  return trade && kind && trade.kind === kind
+    ? tradeOffWords(trade, comparison.version)
+    : '';
+}
 
 /** Columns in the order UX §5 shows them: the main model, the baseline, the new version. */
 function orderedArms(comparison: LearningComparison) {
@@ -456,7 +471,7 @@ export function ExperimentDetails({
           {plural(data.examples, 'example')} of your work from{' '}
           {plural(data.conversations, 'conversation')}
           {data.validation
-            ? `; ${plural(data.validation, 'newer example')} held back to check it`
+            ? `; ${plural(data.validation, 'example')} held back to check it`
             : ''}
           .
         </p>
@@ -574,7 +589,7 @@ export function VersionReview({
   }, [open, io, version]);
   const baseline = comparison.arms.find((arm) => arm.role === 'baseline');
   const why = baseline
-    ? `Compared with ${baseline.key === 'base' ? 'the starting model it was trained from' : `${baseline.label.replace(' (in use)', '')}, the version in use`} and your main model, on tasks none of them had seen and on work of yours held back from training, at the same budget.`
+    ? `Compared with ${baseline.key === 'base' ? 'the starting model it was trained from' : `${baseline.label.replace(' (in use)', '')}, the version in use`}${comparison.arms.some((arm) => arm.role === 'main') ? ' and your main model' : ''}, on tasks none of them had seen and on work of yours held back from training, at the same budget.`
     : 'Compared with your main model on tasks it hadn’t seen and on work of yours held back from training, at the same budget.';
   const recommend = comparison.recommend;
   return (
@@ -600,6 +615,7 @@ export function VersionReview({
           recommend
             ? {
                 label: `Use v${version} for ${kindPhrase(recommend)}`,
+                note: tradeOffLine(comparison, recommend) || undefined,
                 disabled: busy,
                 onSelect: () =>
                   void startTrial(version, recommend).then(
@@ -660,6 +676,7 @@ export function VersionsSection({
   const [useFor, setUseFor] = useState<number | null>(null);
   const [exporting, setExporting] = useState<number | null>(null);
   const [deleting, setDeleting] = useState<number | null>(null);
+  const tradeId = useId();
   const comparison = model.comparison ?? null;
   const versions = model.versions ?? [];
   const uses = model.uses ?? [];
@@ -707,7 +724,8 @@ export function VersionsSection({
     body = (
       <div className="learning-progress" role="status">
         <p className="learning-training-title">
-          Comparing v{version} with {label || 'your main model'} ·{' '}
+          Comparing v{version}
+          {label ? ` with ${label}` : ''} ·{' '}
           {comparison.total
             ? `${comparison.done.toLocaleString()} of ${comparison.total.toLocaleString()} tasks`
             : 'starting'}
@@ -737,6 +755,11 @@ export function VersionsSection({
       ? comparison.recommend
       : null;
   const usedFor = uses.filter((item) => item.version === version);
+  const offer =
+    recommend && !usedFor.some((item) => item.kind === recommend)
+      ? recommend
+      : null;
+  const trade = tradeOffLine(comparison, offer);
   const actions =
     !!recommend ||
     ['running', 'paused', 'stopped', 'failed'].includes(comparison.state);
@@ -758,16 +781,22 @@ export function VersionsSection({
       </header>
       <div className="learning-training learning-versions">
         {body}
+        {trade && (
+          <p id={tradeId} className="learning-trade-off">
+            {trade}
+          </p>
+        )}
         {actions && (
           <div className="learning-actions-inline">
-            {recommend && !usedFor.some((item) => item.kind === recommend) && (
+            {offer && (
               <Button
                 variant="primary"
                 className="small"
                 disabled={busy}
-                onClick={() => void startTrial(version, recommend)}
+                aria-describedby={trade ? tradeId : undefined}
+                onClick={() => void startTrial(version, offer)}
               >
-                Use v{version} for {kindPhrase(recommend)}
+                Use v{version} for {kindPhrase(offer)}
               </Button>
             )}
             {recommend && (
@@ -1106,6 +1135,7 @@ export function PersonalModelNeeds({
   const { busy, run } = useRun(io);
   const items = io.snapshot?.needs_you ?? [];
   const uses = io.snapshot?.personal_model.uses ?? [];
+  const comparison = io.snapshot?.personal_model.comparison;
   const mainName = io.snapshot?.spending.model_name || 'your main model';
   if (!items.length) return null;
   return (
@@ -1115,6 +1145,11 @@ export function PersonalModelNeeds({
           item.type === 'keep'
             ? uses.find((entry) => entry.kind === item.kind)
             : undefined;
+        // Keeping a version the main model did better at says so too (L-10).
+        const trade =
+          trial && comparison?.version === item.version
+            ? tradeOffLine(comparison, item.kind)
+            : '';
         return (
           <li key={item.id} className="learning-need" data-type={item.type}>
             <div className="learning-use-words">
@@ -1130,6 +1165,7 @@ export function PersonalModelNeeds({
                   {usageWords(trial, mainName).numbers} on trial.
                 </p>
               )}
+              {trade && <p className="learning-trade-off">{trade}</p>}
             </div>
             <div className="learning-actions-inline">
               {item.type === 'compare' && (

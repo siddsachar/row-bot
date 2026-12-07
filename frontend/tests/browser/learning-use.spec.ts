@@ -47,8 +47,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(async ({ page }) => {
-  // Close the app first: restoring turns Learning's start-up flag off, and a
-  // poll still due (download, training) would get a 404 a real app never sees.
+  // Close the app first: restoring deletes Learning's data and its stand-ins, and
+  // a poll still due (download, training) would read them half gone.
   await page.close();
   await l2c2(page, 'restore');
   await fixture(page, '/__s8_fixture/models/restore');
@@ -88,20 +88,17 @@ function notice(page: Page, text: string | RegExp) {
 const GPU = 'NVIDIA GeForce RTX 5080 Laptop (16 GB)';
 
 async function turnOn(page: Page) {
-  await l1a(page, 'preview');
+  await l1a(page, 'stand-ins');
   await l1a(page, 'gpu');
   await page.goto('/app-v2/settings/learning');
-  await page.getByRole('button', { name: 'Turn on Learning' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Turn on Learning' });
-  await expect(sheet.getByText(GPU)).toBeVisible();
-  await sheet.getByRole('button', { name: 'Turn on Learning' }).click();
+  // Learning is on by default (O195): training a personal model is the person's own
+  // step, and turning it on asks to download.
+  await page.getByRole('switch', { name: 'Train during quiet hours' }).click();
   await page
-    .getByRole('dialog', {
-      name: 'Download the training engine and Qwen3.5 9B?',
-    })
+    .getByRole('dialog', { name: /^Download the training engine/ })
     .getByRole('button', { name: 'Not now', exact: true })
     .click();
-  await expect(notice(page, 'Learning is on.')).toBeVisible();
+  await expect(notice(page, 'Not downloading for now.')).toBeVisible();
 }
 
 /** Learning on, v1 trained by L2c's fixture and ready in Ollama, with its files. */
@@ -275,6 +272,40 @@ test('a result with no clear difference is said plainly, and nothing is used', a
   await shoot(page, info, 'no-clear-difference');
 });
 
+test('an offer the main model did better at shows the trade-off beside its button (L-10)', async ({
+  page,
+}, info) => {
+  test.setTimeout(180_000);
+  await readyV1(page);
+  // L-10's real test: v1 beat its starting model at document lookups, the main model (on this
+  // computer too) passed all 24 and took about 3 times as long a task.
+  await l2c2(page, 'compared', 'trade_off');
+  const tradeOff =
+    'Your main model passed 24 of 24 document lookups; v1 passed 15. v1 is about 3× faster.';
+  await openModel(page);
+  await expect(
+    versions(page).getByText(
+      'Better than the starting model at document lookups, worse at tool workflows. Your main model did better at document lookups.',
+    ),
+  ).toBeVisible();
+  await expect(versions(page).getByText(tradeOff)).toBeVisible();
+  const use = versions(page).getByRole('button', {
+    name: 'Use v1 for document lookups',
+  });
+  await expect(use).toHaveAccessibleDescription(tradeOff);
+  // The line and its button in view (the app scrolls inside its own pane on a phone).
+  await use.scrollIntoViewIfNeeded();
+  await shoot(page, info, 'versions-trade-off');
+
+  await openOverview(page);
+  await needs(page).getByRole('button', { name: 'Review' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Personal model v1' });
+  await expect(
+    sheet.getByRole('button', { name: 'Use v1 for document lookups' }),
+  ).toHaveAccessibleDescription(tradeOff);
+  await shoot(page, info, 'review-trade-off');
+});
+
 test('Export… lists the files it saves, and Advanced keeps the recommended values with Reset', async ({
   page,
 }, info) => {
@@ -336,7 +367,42 @@ test('a deleted chat v1 was trained on asks to retrain without it', async ({
   ).toBeVisible();
   await shoot(page, info, 'retrain-without');
   await item.getByRole('button', { name: 'Retrain without it' }).click();
-  await expect(notice(page, /without that chat\.$/)).toBeVisible();
+  await expect(
+    notice(
+      page,
+      'v2 is planned without that chat. It trains during quiet hours.',
+    ),
+  ).toBeVisible();
+  await expect(item).toHaveCount(0);
+});
+
+test('L-8: Retrain without it names what training waits for, and leaves Needs you', async ({
+  page,
+}, info) => {
+  await readyV1(page);
+  await l2c2(page, 'compared', 'better');
+  await l2c2(page, 'retrain');
+  await l2c(page, 'narrow');
+  await openOverview(page);
+  const item = needs(page)
+    .getByRole('listitem')
+    .filter({ hasText: 'A deleted chat was used to train v1.' });
+  await item.getByRole('button', { name: 'Retrain without it' }).click();
+  await expect(
+    notice(
+      page,
+      'Needs more varied examples: 230 of 448 start the same way. Row-Bot retrains without that chat once your examples cover more kinds of work.',
+    ),
+  ).toBeVisible();
+  await expect(item).toHaveCount(0);
+  await shoot(page, info, 'retrain-waits-for-variety');
+  await openModel(page);
+  await expect(
+    page
+      .getByRole('region', { name: 'Training' })
+      .getByText('Needs more varied examples · 230 of 448 start the same way'),
+  ).toBeVisible();
+  await shoot(page, info, 'model-after-retrain-asked');
 });
 
 test('the chat says which replies the personal model gave, and when the main model finished one', async ({
@@ -370,11 +436,13 @@ test('the composer’s picker offers a ready version as Personal model v1', asyn
   const pill = page.getByRole('button', { name: 'Model', exact: true });
   const plus = page.getByRole('button', { name: 'Add files and more' });
   await expect(pill.or(plus).first()).toBeVisible();
+  // A phone opens it from the model under the chat's title (B1, B2).
   if (await pill.isVisible()) await pill.click();
-  else {
-    await plus.click();
-    await page.getByRole('menuitem', { name: /^Model/ }).click();
-  }
+  else
+    await page
+      .locator('header.conversation-heading')
+      .getByRole('button', { name: /^(Model: |Choose a model$)/ })
+      .click();
   const list = page.getByRole('listbox', { name: 'Models' });
   const row = list.getByRole('option', { name: /^Personal model v1/ });
   await expect(row).toContainText('Personal');

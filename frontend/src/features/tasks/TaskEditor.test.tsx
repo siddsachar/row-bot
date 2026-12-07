@@ -235,6 +235,33 @@ it('creates a disabled workflow using inherited delivery, without run controls',
   expect(callbacks.onSaved).toHaveBeenCalledWith(snapshot());
 });
 
+it('starts a new workflow from a seed and saves it through the same create (B4)', async () => {
+  const session = new TaskEditSession('task', '');
+  session.seed = {
+    ...fields,
+    name: 'Watch: the deploy',
+    prompts: ['Run `npm test` and compare its output with the last run.'],
+    enabled: true,
+    schedule: 'interval_minutes:10',
+  };
+  const callbacks = props();
+  render(<TaskEditor {...callbacks} session={session} />);
+  expect(screen.getByLabelText('Name')).toHaveValue('Watch: the deploy');
+  expect(screen.getByLabelText('Message 1')).toHaveValue(
+    'Run `npm test` and compare its output with the last run.',
+  );
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Save workflow' })),
+  );
+  expect(callbacks.create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      name: 'Watch: the deploy',
+      schedule: 'interval_minutes:10',
+      enabled: true,
+    }),
+  );
+});
+
 it('saves [] for in-app only once the defaults are unticked', async () => {
   const callbacks = props({ deliveryChannels: channels });
   render(<TaskEditor {...callbacks} />);
@@ -381,6 +408,105 @@ it('preserves prompt order and exact full-row revision on update', async () => {
       channels: ['slack'],
     }),
   );
+});
+
+it('says Row-Bot switched it off and turns it back on with one click', async () => {
+  const switchedOff = snapshot({
+    fields: { ...fields, schedule: 'daily:09:00' },
+    disabled_reason: 'failures',
+  });
+  const callbacks = props({
+    taskId: 'task-a',
+    load: vi.fn().mockResolvedValue(switchedOff),
+    onLastRun: vi.fn(),
+  });
+  render(<TaskEditor {...callbacks} />);
+  const note = await screen.findByRole('group', {
+    name: 'Row-Bot switched this workflow off',
+  });
+  expect(note).toHaveTextContent(
+    'It failed 5 times in a row. See the last run to find out why, then turn it back on.',
+  );
+
+  fireEvent.click(
+    within(note).getByRole('button', { name: 'See the last run' }),
+  );
+  expect(callbacks.onLastRun).toHaveBeenCalledOnce();
+
+  fireEvent.change(screen.getByLabelText('Name'), {
+    target: { value: 'Price watch' },
+  });
+  await act(async () =>
+    fireEvent.click(
+      within(note).getByRole('button', { name: 'Turn it back on' }),
+    ),
+  );
+  // It saves the draft switched on, never runs it.
+  expect(callbacks.save).toHaveBeenCalledWith(
+    'task-a',
+    'a'.repeat(64),
+    expect.objectContaining({
+      name: 'Price watch',
+      enabled: true,
+      schedule: 'daily:09:00',
+    }),
+  );
+  expect(callbacks.onSaved).toHaveBeenCalledOnce();
+});
+
+it('asks to save first before leaving for the last run, and can hide the note', async () => {
+  const callbacks = props({
+    taskId: 'task-a',
+    load: vi.fn().mockResolvedValue(snapshot({ disabled_reason: 'failures' })),
+    onLastRun: vi.fn(),
+  });
+  render(<TaskEditor {...callbacks} />);
+  const note = await screen.findByRole('group', {
+    name: 'Row-Bot switched this workflow off',
+  });
+  fireEvent.change(screen.getByLabelText('Name'), {
+    target: { value: 'Renamed' },
+  });
+  fireEvent.click(
+    within(note).getByRole('button', { name: 'See the last run' }),
+  );
+  expect(
+    screen.getByRole('group', { name: 'Save your changes first?' }),
+  ).toBeInTheDocument();
+  expect(callbacks.onLastRun).not.toHaveBeenCalled();
+
+  fireEvent.click(within(note).getByRole('button', { name: 'Hide this note' }));
+  expect(
+    screen.queryByRole('group', { name: 'Row-Bot switched this workflow off' }),
+  ).not.toBeInTheDocument();
+  expect(callbacks.save).not.toHaveBeenCalled();
+});
+
+it('shows no note for a workflow the person switched off, or once it is on in the draft', async () => {
+  render(<TaskEditor {...props({ taskId: 'task-a' })} />);
+  await screen.findByDisplayValue('Saved workflow');
+  expect(
+    screen.queryByRole('group', { name: 'Row-Bot switched this workflow off' }),
+  ).not.toBeInTheDocument();
+  cleanup();
+
+  render(
+    <TaskEditor
+      {...props({
+        taskId: 'task-a',
+        load: vi
+          .fn()
+          .mockResolvedValue(snapshot({ disabled_reason: 'failures' })),
+      })}
+    />,
+  );
+  await screen.findByRole('group', {
+    name: 'Row-Bot switched this workflow off',
+  });
+  fireEvent.click(screen.getByRole('switch', { name: 'Enabled' }));
+  expect(
+    screen.queryByRole('group', { name: 'Row-Bot switched this workflow off' }),
+  ).not.toBeInTheDocument();
 });
 
 it('creates a reminder from a blank initial prompt without fabricating a workflow step', async () => {

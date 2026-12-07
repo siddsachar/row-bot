@@ -3,6 +3,7 @@ import {
   captureSurface,
   fixtureHeaders,
   openSeedConversation,
+  watchReads,
 } from './surface-helpers';
 
 test('offline and reconnect keep the compact draft without replaying a command', async ({
@@ -14,16 +15,44 @@ test('offline and reconnect keep the compact draft without replaying a command',
     if (new URL(request.url()).pathname === '/api/v1/events')
       eventRequests += 1;
   });
+  const reads = watchReads(page);
+  // A page on this computer keeps its open conversation stream through a
+  // network drop (#568), and an emulated outage never breaks a stream already
+  // open. So the outage starts as the stream opens: its first request waits
+  // for it, and every run takes the reconnect path this spec is about.
+  let startOutage = () => {};
+  const outage = new Promise<void>((resolve) => (startOutage = resolve));
+  await page.route(
+    (url) => url.pathname === '/api/v1/events',
+    async (route) => {
+      await outage;
+      await route.continue();
+    },
+  );
+  // Other specs on this fixture server may have sent messages already; only
+  // a call made after this test starts would be a replay.
+  const fixtureState = async () =>
+    (
+      await page.request.get('/__p1_fixture/state', {
+        headers: fixtureHeaders(),
+      })
+    ).json();
+  const callsBefore = (await fixtureState()).calls.length;
   await openSeedConversation(page);
   const composer = page.getByRole('textbox', {
     name: 'Message',
     exact: true,
   });
   await composer.fill('Draft retained through deterministic network handoff');
+  // The draft is saved and the reads the first screen doesn't show have
+  // answered: only what the outage itself starts can fail in it.
+  await reads.settled();
   const initialEventRequests = eventRequests;
+  expect(initialEventRequests).toBeGreaterThan(0);
 
-  // A read or save the page happens to start during the outage (the draft,
-  // the queue, Buddy's picture) fails as any request would offline.
+  // A read or save the page happens to start during the outage (the
+  // conversation stream and its retries, the queue, Buddy's picture) fails as
+  // any request would offline.
   testInfo.annotations.push({
     type: 'expected-console-error',
     description: JSON.stringify({
@@ -35,6 +64,7 @@ test('offline and reconnect keep the compact draft without replaying a command',
     }),
   });
   await context.setOffline(true);
+  startOutage();
   try {
     await expect(page.getByTestId('pwa-status')).toHaveAttribute(
       'data-pwa-state',
@@ -65,16 +95,13 @@ test('offline and reconnect keep the compact draft without replaying a command',
     'Draft retained through deterministic network handoff',
   );
   await expect.poll(() => eventRequests).toBeGreaterThan(initialEventRequests);
-  const fixture = await (
-    await page.request.get('/__p1_fixture/state', {
-      headers: fixtureHeaders(),
-    })
-  ).json();
-  expect(fixture.calls).toEqual([]);
+  const fixture = await fixtureState();
+  const replayed = fixture.calls.slice(callsBefore);
+  expect(replayed).toEqual([]);
   expect(fixture.external_calls).toBe(0);
   await writeEvidence(testInfo, 'offline-reconnect-proof', {
     eventRequests,
-    producerCalls: fixture.calls.length,
+    producerCalls: replayed.length,
     externalCalls: fixture.external_calls,
     draftRetained: true,
     scope:

@@ -122,9 +122,8 @@ const SEARCH_DELAY_MS = 200;
  * models in Settings and Setup all use it. Your starred models first, then
  * recent choices, then the providers with a status dot and a billing tag,
  * on-device providers marked and providers that are not connected muted with
- * Connect. With stars, the providers fold under Browse by provider. Typing
- * also searches every connected provider's models (`search`). The current
- * model is always in view.
+ * Connect. Typing also searches every connected provider's models (`search`).
+ * The current model is always in view.
  */
 export default function ModelList({
   models,
@@ -170,7 +169,6 @@ export default function ModelList({
     showRecent ? readRecentModels() : [],
   );
   const [found, setFound] = useState<readonly ListedModel[]>(NO_ROWS);
-  const [browsing, setBrowsing] = useState(false);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
     const text = query.trim();
@@ -193,7 +191,7 @@ export default function ModelList({
       window.clearTimeout(timer);
     };
   }, [query, search]);
-  const [sections, foldable] = useMemo(() => {
+  const sections = useMemo(() => {
     const matching = models.filter((model) => matchesModel(model, query));
     const result: Section[] = [];
     const first = leading.filter((model) => matchesModel(model, query));
@@ -258,7 +256,7 @@ export default function ModelList({
           mixed: true,
           rows: foldedRows('search', rest, opened),
         });
-      return [result, false] as const;
+      return result;
     }
     const favourites = matching.filter(isFavourite).sort(byRank);
     if (favourites.length)
@@ -287,36 +285,29 @@ export default function ModelList({
         mixed: true,
         rows: modelRows('recent', recentModels),
       });
+    // Every other model you can choose, by provider, under your starred ones:
+    // the list Settings › Models counts (R8). Search finds the long tail.
     const groups = groupModels(matching.filter((model) => !isFavourite(model)));
     const currentGroup = groups.findIndex((group) =>
       group.models.some((model) => model.model_ref === current),
     );
     if (currentGroup > 0) groups.unshift(...groups.splice(currentGroup, 1));
-    // With stars, the providers fold away at rest, unless the current model is
-    // only in them: Your models and Recent are the short list.
-    const shown = new Set(
-      result
-        .flatMap((section) => section.rows)
-        .map((row) => row.model.model_ref),
-    );
-    const foldable =
-      favourites.length > 0 &&
-      groups.length > 0 &&
-      (!current || shown.has(current));
-    if (!foldable || browsing)
-      for (const group of groups)
-        result.push({
-          key: `provider:${group.id}`,
-          label: group.label,
-          connected: group.connected,
-          local: group.local,
-          billing: group.models.find((model) => model.billing)?.billing ?? null,
-          rows: modelRows(group.id, group.models),
-        });
-    return [result, foldable] as const;
-  }, [browsing, current, found, leading, models, opened, query, recent]);
+    for (const group of groups)
+      result.push({
+        key: `provider:${group.id}`,
+        label: group.label,
+        connected: group.connected,
+        local: group.local,
+        billing: group.models.find((model) => model.billing)?.billing ?? null,
+        rows: modelRows(group.id, group.models),
+      });
+    return result;
+  }, [current, found, leading, models, opened, query, recent]);
   const rows = sections.flatMap((section) => section.rows);
-  const enabled = rows.filter((row) => row.model.available);
+  // A model whose provider isn't connected yet is reached like any other: its
+  // row connects it (V7). Only a model with nothing to do is disabled.
+  const connects = (row: Row) => !row.model.available && !!onConnect;
+  const enabled = rows.filter((row) => row.model.available || connects(row));
   const activeRow =
     enabled.find((row) => row.key === active) ??
     (active === null
@@ -338,6 +329,7 @@ export default function ModelList({
   }, [activeRow?.key]);
   const choose = (row: Row) => {
     if (row.model.available) onChoose(row.model);
+    else if (onConnect) onConnect(row.model);
   };
   const toggleStar = (row: Row) => {
     if (!onVisibility) return;
@@ -420,7 +412,8 @@ export default function ModelList({
         role="option"
         className="model-picker-option"
         aria-selected={row.key === activeRow?.key}
-        aria-disabled={!row.model.available || undefined}
+        aria-disabled={(!row.model.available && !onConnect) || undefined}
+        data-connect={connects(row) ? 'true' : undefined}
         // A route row shows only where it runs; its name says which model.
         aria-label={
           row.parent ? `${row.parent.name} via ${provider}` : undefined
@@ -432,7 +425,8 @@ export default function ModelList({
         data-route={row.parent ? 'true' : undefined}
         onMouseDown={(event) => event.preventDefault()}
         onMouseMove={() => {
-          if (row.model.available && active !== row.key) setActive(row.key);
+          if ((row.model.available || connects(row)) && active !== row.key)
+            setActive(row.key);
         }}
         onClick={() => choose(row)}
       >
@@ -481,18 +475,10 @@ export default function ModelList({
             </span>
           )
         )}
-        {!row.model.available && onConnect ? (
-          <button
-            type="button"
-            className="model-picker-connect"
-            tabIndex={-1}
-            onClick={(event) => {
-              event.stopPropagation();
-              onConnect(row.model);
-            }}
-          >
-            Connect
-          </button>
+        {connects(row) ? (
+          // What choosing this row does; the row itself is the control, so
+          // keyboards, screen readers and automation reach it like any other.
+          <span className="model-picker-connect">Connect</span>
         ) : (
           isCurrent && (
             <Check
@@ -648,21 +634,6 @@ export default function ModelList({
         <p className="model-picker-empty" role="status">
           {models.length || leading.length ? 'No models match.' : emptyText}
         </p>
-      )}
-      {foldable && (
-        <button
-          type="button"
-          className="model-picker-browse"
-          aria-expanded={browsing}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => {
-            setBrowsing((value) => !value);
-            input.current?.focus();
-          }}
-        >
-          Browse by provider
-          <ChevronDown size={14} aria-hidden />
-        </button>
       )}
     </>
   );

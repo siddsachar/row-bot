@@ -9,7 +9,7 @@ export const settingsGroups = [
   {
     id: 'general',
     label: 'General',
-    leaves: ['preferences', 'appearance', 'buddy'],
+    leaves: ['preferences', 'appearance', 'buddy', 'learning', 'proactive'],
   },
   { id: 'models', label: 'Models', leaves: ['models', 'voice'] },
   {
@@ -31,23 +31,19 @@ export const settingsGroups = [
   {
     id: 'system',
     label: 'System',
-    leaves: ['system', 'access', 'updates', 'data'],
+    leaves: ['system', 'activity', 'access', 'updates', 'data'],
   },
 ] as const;
 
 export type SettingsGroupId = (typeof settingsGroups)[number]['id'];
-type ListedLeafId = (typeof settingsGroups)[number]['leaves'][number];
-/**
- * Learning (preview) is a page only in a build started with its flag (O34). It
- * stays out of the lists above, which the public docs are generated from.
- */
-type PreviewLeafId = 'learning';
-export type SettingsLeafId = ListedLeafId | PreviewLeafId;
+export type SettingsLeafId = (typeof settingsGroups)[number]['leaves'][number];
 
-const leafLabels: Record<ListedLeafId, string> = {
+const leafLabels: Record<SettingsLeafId, string> = {
   preferences: 'Preferences',
   appearance: 'Appearance',
   buddy: 'Buddy',
+  learning: 'Learning',
+  proactive: 'Proactive',
   models: 'Models',
   voice: 'Voice',
   knowledge: 'Memory',
@@ -57,20 +53,21 @@ const leafLabels: Record<ListedLeafId, string> = {
   skills: 'Skills',
   apps: 'Apps',
   system: 'System',
+  activity: 'Activity',
   access: 'Devices & remote access',
   updates: 'Updates',
   data: 'Data',
 };
 
-const previewLeafLabels: Record<PreviewLeafId, string> = {
-  learning: 'Learning',
-};
-
 /** Words people use for a page that are not in its name. */
-export const settingsKeywords: Record<ListedLeafId, string> = {
+export const settingsKeywords: Record<SettingsLeafId, string> = {
   preferences: 'identity name personality launch window dream cycle',
   appearance: 'theme dark light accent colour color density transparency',
   buddy: 'companion avatar pack motion desktop',
+  learning:
+    'learn improve personal model training teach skills create quiet hours limit',
+  proactive:
+    'proactive speak first moments for you morning brief quiet hours focus drafts follow-ups meeting prep rules activity why',
   models:
     'main model default brain thinking reasoning catalog star favourite vision camera image video reading limit context steps helpers providers api key credentials ollama openai anthropic claude chatgpt codex grok xai gemini subscription sign in cloud connect',
   voice: 'dictation talk speech microphone tts read aloud whisper',
@@ -83,6 +80,8 @@ export const settingsKeywords: Record<ListedLeafId, string> = {
   apps: 'integrations mcp plugins packages connectors servers marketplace discover connect catalogs runtimes accounts github google gmail calendar x twitter outlook microsoft office 365 oauth channels telegram discord slack sms whatsapp messaging',
   system:
     'shell commands browser computer use workspace folder logging logs files blocked privacy telemetry',
+  activity:
+    'actions audit log history approvals approved denied blocked reviewer hands-off who allowed export csv clear always allow rules standing',
   access:
     'access remote tunnel invitations sessions tailscale mobile phone qr pair wifi public',
   updates: 'version upgrade release channel beta',
@@ -106,42 +105,6 @@ export const settingsLeaves: SettingsLeaf[] = settingsGroups.flatMap((group) =>
     href: `/settings/${id}`,
   })),
 );
-
-const previewKeywords: Record<PreviewLeafId, string> = {
-  learning:
-    'learn improve personal model training teach skills create quiet hours limit',
-};
-
-/** Learning (preview): its page, in General after Buddy. */
-export const previewLeaves: SettingsLeaf[] = [
-  {
-    id: 'learning',
-    label: previewLeafLabels.learning,
-    group: 'general',
-    category: 'General',
-    href: '/settings/learning',
-  },
-];
-
-/** The pages this build shows: Learning only with its preview flag. */
-export function visibleLeaves(learning: boolean): SettingsLeaf[] {
-  if (!learning) return settingsLeaves;
-  const after = settingsLeaves.findIndex((leaf) => leaf.id === 'buddy') + 1;
-  return [
-    ...settingsLeaves.slice(0, after),
-    ...previewLeaves,
-    ...settingsLeaves.slice(after),
-  ];
-}
-
-/** A page's search words, Learning (preview) included. */
-export function keywordsOf(id: SettingsLeafId) {
-  return id === 'learning' ? previewKeywords.learning : settingsKeywords[id];
-}
-
-function labelOf(id: SettingsLeafId) {
-  return id === 'learning' ? previewLeafLabels.learning : leafLabels[id];
-}
 
 /** Legacy ids and moved pages: where they live now. */
 export const settingsRedirects: Record<
@@ -184,10 +147,7 @@ export const agentProfileLibrary = {
 export function resolveSetting(value: string) {
   const key = value.toLowerCase();
   const target = settingsRedirects[key]?.leaf ?? key;
-  // The route itself sends Learning away in a build without its flag.
-  return [...settingsLeaves, ...previewLeaves].find(
-    (leaf) => leaf.id === target,
-  );
+  return settingsLeaves.find((leaf) => leaf.id === target);
 }
 
 /**
@@ -258,7 +218,7 @@ export function settingsHref(value: string, anchor = '') {
 }
 
 function leafText(leaf: SettingsLeaf) {
-  return `${leaf.label} ${leaf.category} ${keywordsOf(leaf.id)} ${Object.entries(
+  return `${leaf.label} ${leaf.category} ${settingsKeywords[leaf.id]} ${Object.entries(
     settingsRedirects,
   )
     .filter(([, target]) => target.leaf === leaf.id)
@@ -266,9 +226,9 @@ function leafText(leaf: SettingsLeaf) {
     .join(' ')}`.toLowerCase();
 }
 
-export function searchSettings(query: string, learning = false) {
+export function searchSettings(query: string) {
   const term = query.trim().toLowerCase();
-  return visibleLeaves(learning).filter((leaf) =>
+  return settingsLeaves.filter((leaf) =>
     term
       .split(/\s+/)
       .filter(Boolean)
@@ -306,15 +266,15 @@ export const settingsRows: SettingsRow[] = [
   },
   {
     leaf: 'preferences',
-    anchor: 'identity.self_improvement_enabled',
-    label: 'Learn new skills',
-    keywords: 'self-improvement improve',
-  },
-  {
-    leaf: 'preferences',
     anchor: 'window_mode',
     label: 'Open Row-Bot in',
     keywords: 'window mode app native browser launch',
+  },
+  {
+    leaf: 'preferences',
+    anchor: 'desktop_notifications',
+    label: 'Desktop notifications',
+    keywords: 'notify alerts sound toast workflow finished timer approval',
   },
   {
     leaf: 'preferences',
@@ -358,6 +318,61 @@ export const settingsRows: SettingsRow[] = [
     anchor: 'buddy-look',
     label: 'Buddy look and motion',
     keywords: 'avatar pack',
+  },
+  {
+    leaf: 'proactive',
+    anchor: 'level',
+    label: 'Proactive level',
+    keywords: 'off quiet balanced eager speak first how much',
+  },
+  {
+    leaf: 'proactive',
+    anchor: 'quiet-hours',
+    label: 'Quiet hours',
+    keywords: 'night do not disturb focus',
+  },
+  {
+    leaf: 'proactive',
+    anchor: 'desktop-context',
+    label: 'Desktop context for timing',
+    keywords: 'idle locked call focus activity privacy',
+  },
+  {
+    leaf: 'proactive',
+    anchor: 'sources',
+    label: 'Sources',
+    keywords: 'mail calendar chats memory workflows monitor privacy',
+  },
+  {
+    leaf: 'proactive',
+    anchor: 'kinds',
+    label: 'What to bring up',
+    keywords:
+      'follow-ups meeting prep morning brief dates changes workflow ideas quieted',
+  },
+  {
+    leaf: 'proactive',
+    anchor: 'wrap',
+    label: 'End-of-day wrap',
+    keywords: 'evening summary done moved tomorrow day end',
+  },
+  {
+    leaf: 'proactive',
+    anchor: 'urgent',
+    label: 'Urgent in chat apps',
+    keywords: 'telegram slack discord away channel',
+  },
+  {
+    leaf: 'proactive',
+    anchor: 'rules',
+    label: 'Your rules',
+    keywords: 'less like this never about fewer not at time',
+  },
+  {
+    leaf: 'proactive',
+    anchor: 'activity',
+    label: 'Proactive activity',
+    keywords: 'log checks silent planned take over cancel why',
   },
   {
     leaf: 'models',
@@ -417,8 +432,8 @@ export const settingsRows: SettingsRow[] = [
   {
     leaf: 'models',
     anchor: 'reading-limit',
-    label: 'Reading limit',
-    keywords: 'context window tokens advanced',
+    label: 'Cloud reading limit',
+    keywords: 'context window tokens cloud advanced',
   },
   {
     leaf: 'models',
@@ -436,13 +451,31 @@ export const settingsRows: SettingsRow[] = [
     leaf: 'voice',
     anchor: 'talk',
     label: 'Talk',
-    keywords: 'realtime microphone listen',
+    keywords: 'listen with microphone deepgram assemblyai cloud speech to text',
   },
   {
     leaf: 'voice',
     anchor: 'runtime.captions_enabled',
     label: 'Live captions',
     keywords: 'subtitles talk',
+  },
+  {
+    leaf: 'voice',
+    anchor: 'runtime.turn_eagerness',
+    label: 'When you pause',
+    keywords: 'turn taking interrupts answers too soon talk',
+  },
+  {
+    leaf: 'voice',
+    anchor: 'runtime.push_to_talk',
+    label: 'Push to talk',
+    keywords: 'hold to talk space hotkey hold a key',
+  },
+  {
+    leaf: 'voice',
+    anchor: 'devices',
+    label: 'Microphone and speaker',
+    keywords: 'input output headset headphones audio device',
   },
   { leaf: 'voice', anchor: 'dictation', label: 'Dictation' },
   {
@@ -455,7 +488,27 @@ export const settingsRows: SettingsRow[] = [
     leaf: 'voice',
     anchor: 'read-aloud',
     label: 'Read aloud',
-    keywords: 'text to speech tts kokoro voice',
+    keywords:
+      'text to speech tts kokoro voice elevenlabs cartesia gemini describe a voice',
+  },
+  {
+    leaf: 'voice',
+    anchor: 'runtime.speech_output_provider',
+    label: 'Speak with',
+    keywords: 'cloud voice text to speech elevenlabs cartesia',
+  },
+  {
+    leaf: 'voice',
+    anchor: 'language',
+    label: 'Language',
+    keywords: 'language detect automatically voice notes',
+  },
+  {
+    leaf: 'voice',
+    anchor: 'live-voice',
+    label: 'Live voice',
+    keywords:
+      'openai realtime gemini live grok speech to speech realtime voice model',
   },
   {
     leaf: 'knowledge',
@@ -637,7 +690,8 @@ export const settingsRows: SettingsRow[] = [
     leaf: 'system',
     anchor: 'browser-computer-use',
     label: 'Browser and computer use',
-    keywords: 'websites apps cua',
+    // "Browser automation" is the name older replies and docs use (G4).
+    keywords: 'websites apps cua automation runtime chromium',
   },
   {
     leaf: 'system',
@@ -679,6 +733,18 @@ export const settingsRows: SettingsRow[] = [
   },
   {
     leaf: 'access',
+    anchor: 'notifications',
+    label: 'Notifications on this device',
+    keywords: 'phone push notifications tablet iphone android',
+  },
+  {
+    leaf: 'access',
+    anchor: 'notification-details',
+    label: 'Show details in notifications',
+    keywords: 'phone push notifications lock screen preview privacy',
+  },
+  {
+    leaf: 'access',
     anchor: 'network',
     label: 'Network access',
     keywords: 'listen wifi lan allowed addresses origins',
@@ -713,10 +779,8 @@ export const settingsRows: SettingsRow[] = [
     label: 'Sandboxes',
     keywords: 'sandbox demo try test made-up data second copy',
   },
-];
-
-/** Learning (preview)'s rows; "Learn new skills" moves there (D29). */
-export const previewSettingsRows: SettingsRow[] = [
+  // Learning's rows come last, so a search that also finds another page's
+  // row ("skills", "model", "limit") lists that page's row first.
   {
     leaf: 'learning',
     anchor: 'identity.self_improvement_enabled',
@@ -737,6 +801,12 @@ export const previewSettingsRows: SettingsRow[] = [
   },
   {
     leaf: 'learning',
+    anchor: 'learning-experimental',
+    label: 'Experimental learning',
+    keywords: 'practice quick question compare methods trials',
+  },
+  {
+    leaf: 'learning',
     anchor: 'personal-model',
     label: 'Personal model',
     keywords: 'train training gpu hugging face download qwen',
@@ -749,26 +819,14 @@ export const previewSettingsRows: SettingsRow[] = [
   },
 ];
 
-/** The rows this build offers: with Learning (preview), its rows replace "Learn new skills". */
-export function visibleSettingsRows(learning: boolean): SettingsRow[] {
-  return learning
-    ? [
-        ...settingsRows.filter(
-          (row) => row.anchor !== 'identity.self_improvement_enabled',
-        ),
-        ...previewSettingsRows,
-      ]
-    : settingsRows;
-}
-
-export function searchSettingsRows(query: string, learning = false) {
+export function searchSettingsRows(query: string) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
-  return visibleSettingsRows(learning).filter((row) => {
+  return settingsRows.filter((row) => {
     const own = `${row.label} ${row.keywords ?? ''}`.toLowerCase();
     // The page name narrows ("mcp runtime" → MCP › Runtimes), but
     // one word must name the row itself, so "system" lists the page only.
-    const text = `${own} ${labelOf(row.leaf)}`.toLowerCase();
+    const text = `${own} ${leafLabels[row.leaf]}`.toLowerCase();
     return (
       words.every((word) => text.includes(word)) &&
       words.some((word) => own.includes(word))
@@ -782,6 +840,43 @@ export function settingsRowHref(row: SettingsRow) {
   return (
     settingsHref(row.leaf, row.anchor) ?? `/settings/${row.leaf}#${row.anchor}`
   );
+}
+
+/** A Settings row or page a link in a chat names, as its chip shows it. */
+export type SettingsLink = { to: string; label: string };
+
+/**
+ * Where a link Row-Bot wrote goes in Settings, with the row's own name
+ * ("Preferences › Dream Cycle"), never the words the model wrote. Accepts
+ * `/settings/…` and `/app-v2/settings/…`. Null when the page or row isn't
+ * there, so a stale link reads as plain text instead of landing nowhere.
+ */
+export function settingsLink(href: string): SettingsLink | null {
+  const path = href.replace(/^\/app-v2(?=\/settings\/)/, '');
+  const match = /^\/settings\/([a-z-]+)(\/[^?#]*)?(\?[^#]*)?(?:#(.+))?$/.exec(
+    path,
+  );
+  if (!match) return null;
+  const [, page, rest = '', query = '', anchor = ''] = match;
+  const leaf = resolveSetting(page);
+  if (!leaf) return null;
+  if (rest) {
+    const own = settingsRows.find(
+      (row) => row.href === `/settings/${page}${rest}`,
+    );
+    return own
+      ? { to: own.href!, label: `${leafLabels[own.leaf]} › ${own.label}` }
+      : null;
+  }
+  if (anchor) {
+    const row = settingsRows.find(
+      (item) => item.leaf === leaf.id && item.anchor === anchor,
+    );
+    return row
+      ? { to: settingsRowHref(row), label: `${leaf.label} › ${row.label}` }
+      : null;
+  }
+  return { to: `${leaf.href}${query}`, label: leaf.label };
 }
 
 /** Whether every word of a search names the Agent profile library. */

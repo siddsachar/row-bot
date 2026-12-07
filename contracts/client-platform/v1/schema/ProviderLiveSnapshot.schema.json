@@ -34,7 +34,8 @@
             "signed_out",
             "too_old",
             "ready",
-            "error"
+            "error",
+            "not_offered"
           ],
           "title": "State",
           "type": "string"
@@ -130,6 +131,11 @@
           "maxLength": 32,
           "title": "Icon",
           "type": "string"
+        },
+        "key_refused": {
+          "default": false,
+          "title": "Key Refused",
+          "type": "boolean"
         },
         "last_runtime_probe_ok": {
           "anyOf": [

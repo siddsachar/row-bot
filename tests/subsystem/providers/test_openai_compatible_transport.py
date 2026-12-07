@@ -710,6 +710,46 @@ def test_llamacpp_transport_never_sends_request_time_n_ctx(monkeypatch):
     assert "n_ctx" not in client.calls[0][1]["json"]
 
 
+def _llamacpp_model(client, **endpoint):
+    return ChatOpenAICompatible(
+        model_name="qwen",
+        base_url="http://127.0.0.1:8080/v1",
+        endpoint={"provider_id": "custom_openai_llamacpp", "profile": "llama_cpp", **endpoint},
+        http_client=client,
+    )
+
+
+def test_llamacpp_reply_has_an_output_limit():
+    client = _Client()
+
+    _llamacpp_model(client).invoke([HumanMessage(content="hi")])
+
+    assert client.calls[0][1]["json"]["max_tokens"] == 32_768
+
+
+def test_llamacpp_output_limit_yields_to_the_caller_and_the_endpoint():
+    client = _Client()
+
+    _llamacpp_model(client).invoke([HumanMessage(content="hi")], max_tokens=256)
+    _llamacpp_model(client, extra_body={"max_tokens": 4096}).invoke([HumanMessage(content="hi")])
+
+    assert [call[1]["json"]["max_tokens"] for call in client.calls] == [256, 4096]
+
+
+def test_other_openai_compatible_profiles_send_no_output_limit():
+    client = _Client()
+    model = ChatOpenAICompatible(
+        model_name="qwen",
+        base_url="http://127.0.0.1:1234/v1",
+        endpoint={"provider_id": "custom_openai_lmstudio", "profile": "lmstudio"},
+        http_client=client,
+    )
+
+    model.invoke([HumanMessage(content="hi")])
+
+    assert "max_tokens" not in client.calls[0][1]["json"]
+
+
 def test_documented_context_param_is_not_sent_when_capacity_is_unknown(monkeypatch):
     monkeypatch.setattr(
         "row_bot.models.get_context_policy",
@@ -830,14 +870,25 @@ def test_openai_compatible_transport_streams_reasoning_chunks():
     assert chunks[1].content == "answer"
 
 
+@pytest.fixture
+def no_real_waits(monkeypatch):
+    from row_bot.providers.transports import openai_compatible
+
+    waited: list[float] = []
+    monkeypatch.setattr(openai_compatible, "_wait_unless_cancelled", lambda seconds, _scope: waited.append(seconds) or True)
+    return waited
+
+
 @pytest.mark.parametrize(
     "transport_error",
     [
         httpx.ReadTimeout("read timed out"),
         httpx.RemoteProtocolError("peer closed the stream"),
+        # T3 (Terminal-Bench, 5 Dec): a network blip between the run and its endpoint ended two runs.
+        httpx.ConnectError("[Errno 101] Network is unreachable"),
     ],
 )
-def test_openai_compatible_stream_retries_transport_failure_before_first_event(transport_error):
+def test_openai_compatible_stream_retries_transport_failure_before_first_event(transport_error, no_real_waits):
     client = _RetryingStreamingClient(transport_error)
     model = ChatOpenAICompatible(
         model_name="qwen",
@@ -853,9 +904,25 @@ def test_openai_compatible_stream_retries_transport_failure_before_first_event(t
         {"reasoning_content": "thinking"},
         {"content": "answer"},
     ]
+    assert no_real_waits == [2.0], "asked again after a wait, not at once"
 
 
-def test_openai_compatible_stream_does_not_retry_after_first_event():
+def test_a_server_on_this_computer_that_refuses_the_connection_fails_at_once(no_real_waits):
+    """It isn't running: a wait doesn't bring it up, and the person hears so at once."""
+    client = _RetryingStreamingClient(httpx.ConnectError("connection refused"))
+    model = ChatOpenAICompatible(
+        model_name="qwen",
+        base_url="http://127.0.0.1:1234/v1",
+        endpoint={"provider_id": "custom_openai_lm-studio", "execution_location": "local"},
+        http_client=client,
+    )
+
+    with pytest.raises(httpx.ConnectError):
+        list(model._iter_stream_events({"stream": True, "messages": []}))
+    assert len(client.calls) == 1 and no_real_waits == []
+
+
+def test_openai_compatible_stream_does_not_retry_after_first_event(no_real_waits):
     first_event = b'data: {"choices":[{"delta":{"content":"partial"}}]}'
     client = _RetryingStreamingClient(httpx.ReadTimeout("read timed out"), first_event)
     model = ChatOpenAICompatible(
@@ -872,7 +939,9 @@ def test_openai_compatible_stream_does_not_retry_after_first_event():
     assert len(client.calls) == 1
 
 
-def test_openai_compatible_stream_retry_is_bounded_to_two_attempts():
+def test_openai_compatible_stream_retries_end_after_the_waits(no_real_waits):
+    from row_bot.providers.transports.openai_compatible import BUSY_WAITS_S
+
     client = _RetryingStreamingClient(httpx.ReadTimeout("read timed out"), always_fail=True)
     model = ChatOpenAICompatible(
         model_name="qwen",
@@ -884,7 +953,8 @@ def test_openai_compatible_stream_retry_is_bounded_to_two_attempts():
     with pytest.raises(httpx.ReadTimeout):
         list(model._iter_stream_events({"stream": True, "messages": []}))
 
-    assert len(client.calls) == 2
+    assert len(client.calls) == len(BUSY_WAITS_S) + 1
+    assert no_real_waits == list(BUSY_WAITS_S)
 
 
 def test_atlascloud_streams_visible_content_after_tool_result_with_tools_bound():

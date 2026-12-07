@@ -3,7 +3,7 @@ import { accessibility, assertNoOverflow, expect, test } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
 
 // Learning (preview), L2c: the personal model from its examples to a version made ready. The
-// fixture flips the start-up flag, fakes the hardware check, stands in for the download, the
+// fixture fakes the hardware check, stands in for the download, the
 // dataset's count and the release maker, and trains with the fake trainer at the 5070's own
 // numbers (154 examples, 39 steps of about 28 s). Nothing reaches the network, a GPU, a runtime or
 // a provider. Needs more examples, training, preparing, making ready, ready (waiting for its
@@ -48,8 +48,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(async ({ page }) => {
-  // Close the app first: restoring turns Learning's start-up flag off, and a
-  // poll still due (download, training) would get a 404 a real app never sees.
+  // Close the app first: restoring deletes Learning's data and its stand-ins, and
+  // a poll still due (download, training) would read them half gone.
   await page.close();
   await l2c(page, 'restore');
   await l1a(page, 'restore');
@@ -87,20 +87,17 @@ function notice(page: Page, text: string | RegExp) {
 const GPU = 'NVIDIA GeForce RTX 5080 Laptop (16 GB)';
 
 async function turnOn(page: Page) {
-  await l1a(page, 'preview');
+  await l1a(page, 'stand-ins');
   await l1a(page, 'gpu');
   await page.goto('/app-v2/settings/learning');
-  await page.getByRole('button', { name: 'Turn on Learning' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Turn on Learning' });
-  await expect(sheet.getByText(GPU)).toBeVisible();
-  await sheet.getByRole('button', { name: 'Turn on Learning' }).click();
+  // Learning is on by default (O195): training a personal model is the person's own
+  // step, and turning it on asks to download.
+  await page.getByRole('switch', { name: 'Train during quiet hours' }).click();
   await page
-    .getByRole('dialog', {
-      name: 'Download the training engine and Qwen3.5 9B?',
-    })
+    .getByRole('dialog', { name: /^Download the training engine/ })
     .getByRole('button', { name: 'Not now', exact: true })
     .click();
-  await expect(notice(page, 'Learning is on.')).toBeVisible();
+  await expect(notice(page, 'Not downloading for now.')).toBeVisible();
 }
 
 async function openModel(page: Page) {
@@ -257,6 +254,29 @@ test('the personal model: needs more examples, training, preparing, making ready
   await shoot(page, info, 'model-export-failed');
 });
 
+test('L-4: while the examples are counted the Personal model says so, then shows the count', async ({
+  page,
+}, info) => {
+  await turnOn(page);
+  await l2c(page, 'setup');
+  await l2c(page, 'examples', 'counting');
+  await openModel(page);
+  await expect(
+    training(page).getByText('Counting your examples…'),
+  ).toBeVisible();
+  await expect(training(page).getByText(/Needs more examples/)).toHaveCount(0);
+  await shoot(page, info, 'model-counting-examples');
+
+  // The count is made: the open view reads Learning again by itself and shows it, as it did before.
+  await l2c(page, 'examples', '37');
+  await expect(
+    training(page).getByText(/^Needs more examples · 37 of 100/),
+  ).toBeVisible();
+  await expect(training(page).getByText('Counting your examples…')).toHaveCount(
+    0,
+  );
+});
+
 test('training waits while another app holds the graphics card', async ({
   page,
 }, info) => {
@@ -297,6 +317,82 @@ test('training waits while other apps hold the computer’s memory (O105)', asyn
   await shoot(page, info, 'model-memory-busy');
 });
 
+test('L-2: a run a chat paused says it waits for the graphics card once you’re done', async ({
+  page,
+}, info) => {
+  await turnOn(page);
+  await l2c(page, 'setup');
+  await l2c(page, 'train');
+  await l2c(page, 'card-held');
+  await openModel(page);
+  await expect(
+    training(page).getByText(
+      'Training v1 paused at step 10 of 39. It continues when the graphics card is free.',
+    ),
+  ).toBeVisible();
+  await expect(
+    training(page).getByText(
+      /^Another app is using the graphics card’s memory/,
+    ),
+  ).toBeVisible();
+  await expect(training(page).getByText(/while you use Row-Bot/)).toHaveCount(
+    0,
+  );
+  await expect(
+    training(page).getByRole('button', { name: 'Train now' }),
+  ).toBeVisible();
+  await shoot(page, info, 'model-paused-waits-for-card');
+});
+
+test('L-5: Train now while the examples are got ready plans them at once', async ({
+  page,
+}, info) => {
+  await turnOn(page);
+  await l2c(page, 'setup');
+  await l2c(page, 'examples', '685');
+  await openModel(page);
+  await expect(
+    training(page).getByText('Getting 685 examples ready to train…'),
+  ).toBeVisible();
+  const trainNow = training(page).getByRole('button', { name: 'Train now' });
+  await expect(trainNow).toBeVisible();
+  await shoot(page, info, 'model-getting-ready');
+  await trainNow.click();
+  await expect(notice(page, 'Training started.')).toBeVisible();
+  await expect(
+    training(page).getByText(/^(Starting training v1…|Training v1 · step)/),
+  ).toBeVisible();
+});
+
+test('L-7: a version that couldn’t start holds the next one until you choose', async ({
+  page,
+}, info) => {
+  await turnOn(page);
+  await l2c(page, 'setup');
+  await l2c(page, 'train');
+  await l2c(page, 'finish');
+  await l2c(page, 'version', 'runtime-failed');
+  await openModel(page);
+  await expect(
+    version(page).getByText(/^v1 couldn’t start in LM Studio\./),
+  ).toBeVisible();
+  await expect(
+    training(page).getByText(
+      'The next version waits for you: v1 couldn’t start.',
+    ),
+  ).toBeVisible();
+  const again = training(page).getByRole('button', {
+    name: 'Train a new version',
+  });
+  await expect(again).toBeVisible();
+  await shoot(page, info, 'model-next-version-waits');
+  await again.click();
+  await expect(notice(page, 'Training started.')).toBeVisible();
+  await expect(
+    training(page).getByText(/^(Starting training v2…|Training v2 · step)/),
+  ).toBeVisible();
+});
+
 test('the Docker image says training is unavailable', async ({
   page,
 }, info) => {
@@ -325,12 +421,21 @@ test('O49: the download names both parts with its bytes, and Monitor’s Stop sa
   await shoot(page, info, 'download-title');
 
   await page.goto('/app-v2/?tab=monitor');
-  const row = page.getByRole('listitem').filter({ hasText: 'Training engine' });
-  await row
-    .getByRole('button', { name: 'Stop downloading Training engine' })
-    .click();
-  await expect(
-    notice(page, /Resume it in Learning › Personal model\.$/),
-  ).toBeVisible();
-  await shoot(page, info, 'monitor-stop-notice');
+  if (phone(info))
+    // Monitor is on the computer (D5): a phone says so.
+    await expect(
+      page.getByRole('region', { name: 'System Monitor' }),
+    ).toContainText('Open this on your computer');
+  else {
+    const row = page
+      .getByRole('listitem')
+      .filter({ hasText: 'Training engine' });
+    await row
+      .getByRole('button', { name: 'Stop downloading Training engine' })
+      .click();
+    await expect(
+      notice(page, /Resume it in Learning › Personal model\.$/),
+    ).toBeVisible();
+    await shoot(page, info, 'monitor-stop-notice');
+  }
 });

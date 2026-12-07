@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test, writeEvidence } from './evidence';
-import { captureSurface, openHome } from './surface-helpers';
+import { captureSurface, openHome, watchReads } from './surface-helpers';
 import { composer, newConversation } from './unified-helpers';
 
 /** An older worker controls the page and a newer one is waiting. */
@@ -40,17 +40,25 @@ test('manifest and installed service worker cache only immutable public assets',
   page,
 }, testInfo) => {
   await openHome(page);
-  expect(
-    await page.locator('meta[name="theme-color"]').evaluateAll((elements) =>
-      elements.map((element) => ({
-        media: element.getAttribute('media'),
-        content: element.getAttribute('content'),
-      })),
-    ),
-  ).toEqual([
-    { media: '(prefers-color-scheme: light)', content: '#f4f7fb' },
-    { media: '(prefers-color-scheme: dark)', content: '#101722' },
-  ]);
+  // One tag per scheme; both take the colour of the theme the app shows (A3).
+  const surface = await page.evaluate(() =>
+    getComputedStyle(document.documentElement)
+      .getPropertyValue('--surface')
+      .trim(),
+  );
+  await expect
+    .poll(() =>
+      page.locator('meta[name="theme-color"]').evaluateAll((elements) =>
+        elements.map((element) => ({
+          media: element.getAttribute('media'),
+          content: element.getAttribute('content'),
+        })),
+      ),
+    )
+    .toEqual([
+      { media: '(prefers-color-scheme: light)', content: surface },
+      { media: '(prefers-color-scheme: dark)', content: surface },
+    ]);
   const manifestHref = await page
     .locator('link[rel="manifest"]')
     .getAttribute('href');
@@ -67,22 +75,25 @@ test('manifest and installed service worker cache only immutable public assets',
     scope: '/app-v2/',
     display: 'standalone',
   });
-  expect(manifest.icons).toEqual([
-    expect.objectContaining({
-      src: '/app-v2/icon-192.png',
-      sizes: '192x192',
-      type: 'image/png',
-    }),
-    expect.objectContaining({
-      src: '/app-v2/icon-512.png',
-      sizes: '512x512',
-      type: 'image/png',
-    }),
-  ]);
+  expect(manifest.icons).toEqual(
+    ['', 'maskable-'].flatMap((kind) =>
+      ['192', '512'].map((size) =>
+        expect.objectContaining({
+          src: `/app-v2/icon-${kind}${size}.png`,
+          sizes: `${size}x${size}`,
+          type: 'image/png',
+          purpose: kind ? 'maskable' : 'any',
+        }),
+      ),
+    ),
+  );
+  for (const image of [...manifest.icons, ...manifest.screenshots])
+    expect((await page.request.get(image.src)).ok()).toBe(true);
 
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
   });
+  const reads = watchReads(page);
   await page.reload();
   await expect(
     page.getByRole('heading', { name: 'Home', exact: true }),
@@ -146,6 +157,9 @@ test('manifest and installed service worker cache only immutable public assets',
       fixture: 'intentional-public-offline-navigation-503',
     }),
   });
+  // Home's reads the first screen doesn't show (Proactive) answer before the
+  // outage: only the offline navigation itself may fail in it.
+  await reads.settled();
   await context.setOffline(true);
   try {
     const offline = await page.goto('/app-v2/offline-proof');

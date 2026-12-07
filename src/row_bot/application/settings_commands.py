@@ -25,6 +25,7 @@ from uuid import UUID
 
 from row_bot import learning
 from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.voice import cloud_speech
 from row_bot.runtime import admissions
 
 from .settings_snapshot import read_settings_snapshot
@@ -70,11 +71,17 @@ _SECRET_FIELDS = {
     ("accounts", "github.credential"): "GITHUB_TOKEN",
     ("accounts", "x.client_id"): "X_CLIENT_ID",
     ("accounts", "x.client_secret"): "X_CLIENT_SECRET",
+    # Cloud speech keys that have no provider in Providers (Deepgram, AssemblyAI, ElevenLabs, Cartesia).
+    **{("voice", field): name for field, name in cloud_speech.KEY_FIELDS.items()},
 }
 _ENUMS = {
-    ("voice", "runtime.talk_provider"): {"local", "openai_realtime"},
+    ("voice", "runtime.talk_provider"): {"local", *cloud_speech.LISTEN_IDS},
     ("voice", "runtime.dictation_provider"): {"local"},
-    ("voice", "runtime.speech_output_provider"): {"local"},
+    ("voice", "runtime.turn_eagerness"): {"relaxed", "normal", "eager"},
+    ("voice", "runtime.speech_output_provider"): {"local", *cloud_speech.SPEAK_IDS},
+    # A cloud voice's presets; ElevenLabs' described voice is checked against the saved one below.
+    **{("voice", f"runtime.{option.voice_field}"): {voice for voice, _ in option.voices}
+       for option in cloud_speech.SPEAK_OPTIONS if option.voices and option.describe != "design"},
     ("voice", "runtime.realtime_voice"): {
         "alloy",
         "ash",
@@ -116,7 +123,7 @@ _ENUMS = {
     },
     ("tools", "external_loading_mode"): {"auto", "eager"},
     ("tools", "compression_mode"): {"off", "deep"},
-    ("preferences", "window_mode"): {"ask", "native", "browser"},
+    ("preferences", "window_mode"): {"native", "browser"},
     ("preferences", "updates.channel"): {"stable", "beta"},
     ("learning", "apply_mode"): set(learning.APPLY_MODES),
     ("learning", "train_where"): set(learning.TRAIN_PLACES),
@@ -127,10 +134,8 @@ _ENUMS = {
 _RETIRED_FIELDS = {("tools", "compression_mode")}
 _BOOL_FIELDS = {
     ("voice", "runtime.captions_enabled"),
-    ("voice", "runtime.talk_auto_start"),
-    ("voice", "runtime.realtime_fallback_to_local"),
-    ("voice", "tts.enabled"),
-    ("voice", "tts.auto_speak"),
+    ("voice", "runtime.push_to_talk"),
+    ("voice", "runtime.wake_word"),
     ("system", "shell.enabled"),
     ("system", "shell.allow_data_folder"),
     ("system", "browser.enabled"),
@@ -147,17 +152,20 @@ _BOOL_FIELDS = {
     ("accounts", "outlook_calendar.enabled"),
     ("preferences", "identity.self_improvement_enabled"),
     ("preferences", "dream_cycle.enabled"),
+    ("preferences", "desktop_notifications"),
     ("learning", "enabled"),
     ("learning", "paused"),
     ("learning", "sources.my_chats"),
     ("learning", "sources.workflows_and_goals"),
     ("learning", "sources.past_chats"),
+    ("learning", "experimental"),
     ("learning", "train_in_quiet_hours"),
 }
 _ACTION_FIELDS = {
     ("voice", "tts.install"),
     ("voice", "whisper.install"),
     ("voice", "sensevoice.install"),
+    ("voice", "elevenlabs.design_voice"),
     ("system", "browser.install"),
     ("system", "computer_use.install"),
     ("system", "computer_use.check"),
@@ -184,6 +192,8 @@ _ACTION_FAILURES = {
     ("voice", "tts.install"): "The read-aloud voice couldn't be downloaded.",
     ("voice", "whisper.install"): "The speech model couldn't be downloaded.",
     ("voice", "sensevoice.install"): "The speech model couldn't be downloaded.",
+    ("voice", "elevenlabs.design_voice"): (
+        "ElevenLabs couldn't make that voice. Describe it in at least 20 characters, and check your key."),
     ("documents", "local_model.download"): "The search model couldn't be downloaded.",
     ("documents", "local_model.repair"): "The search model couldn't be repaired.",
 }
@@ -192,10 +202,12 @@ _TEXT_FIELDS = {
     ("voice", "runtime.talk_model"): 128,
     ("voice", "runtime.dictation_model"): 128,
     ("voice", "runtime.speech_output_model"): 128,
-    ("voice", "runtime.speech_output_voice"): 64,
     ("system", "shell.blocked_patterns"): 4096,
     ("preferences", "identity.name"): 128,
     ("preferences", "identity.personality"): 200,
+    # "Describe a voice": a short description, sent to that company only when used.
+    **{("voice", f"runtime.{option.description_field}"): cloud_speech.MAX_DESCRIPTION
+       for option in cloud_speech.SPEAK_OPTIONS if option.describe},
 }
 _LIST_FIELDS = {
     ("system", "file_operations.selected"): {
@@ -270,9 +282,6 @@ def _uuid(value: Any) -> str:
 def _normal_value(page: Any, field: Any, value: Any) -> tuple[str, str, Any, bool]:
     if page not in _PAGES or type(field) is not str or not 1 <= len(field) <= 128:
         raise SettingsCommandError("invalid_settings_command")
-    if page == "learning" and not learning.preview_enabled():
-        # Learning (preview) exists only in a build started with its flag (O34).
-        raise SettingsCommandError("settings_action_unavailable")
     key = (page, field)
     secret = key in _SECRET_FIELDS
     if secret:
@@ -334,6 +343,19 @@ def _normal_value(page: Any, field: Any, value: Any) -> tuple[str, str, Any, boo
                 value = list(dict.fromkeys(canonical_origin(item) for item in value))
             except ValueError:
                 raise SettingsCommandError("invalid_settings_command") from None
+    elif key == ("voice", "runtime.elevenlabs_voice"):
+        from row_bot.voice.runtime import load_voice_runtime_settings
+
+        found = cloud_speech.option("elevenlabs", "speak")
+        if found is None or value not in cloud_speech.voice_choices(found, load_voice_runtime_settings()):
+            raise SettingsCommandError("invalid_settings_command")
+    elif key == ("voice", "runtime.realtime_model"):
+        # Live voice's OpenAI Realtime model: a gpt-realtime model name.
+        if (
+            type(value) is not str
+            or not re.fullmatch(r"gpt-realtime[A-Za-z0-9._-]{0,115}", value)
+        ):
+            raise SettingsCommandError("invalid_settings_command")
     elif key == ("voice", "tts.speed"):
         if (
             type(value) not in {int, float}
@@ -361,7 +383,17 @@ def _normal_value(page: Any, field: Any, value: Any) -> tuple[str, str, Any, boo
         if type(value) is not int or not 0 <= value <= 23:
             raise SettingsCommandError("invalid_settings_command")
     elif key == ("learning", "monthly_token_limit"):
-        if type(value) is not int or not 0 <= value <= learning.MAX_MONTHLY_TOKEN_LIMIT:
+        # None: no limit (Learning's spending still shows); 0: no Learning model calls.
+        if value is not None and (type(value) is not int or not 0 <= value <= learning.MAX_MONTHLY_TOKEN_LIMIT):
+            raise SettingsCommandError("invalid_settings_command")
+    elif page == "voice" and (field == "runtime.speech_language" or field.startswith("tts.language_voices.")):
+        from row_bot.voice import languages
+
+        if field == "runtime.speech_language":
+            allowed = {languages.AUTO, *languages.LANGUAGES}
+        else:
+            allowed = set(languages.KOKORO_VOICES.get(field.removeprefix("tts.language_voices."), ()))
+        if type(value) is not str or value not in allowed:
             raise SettingsCommandError("invalid_settings_command")
     elif page == "tools" and field.endswith(".enabled"):
         tool_id = field.removesuffix(".enabled")
@@ -475,10 +507,20 @@ def review_settings_update(
             if intent["value"]
             else "Resume Learning"
         )
+    elif (page, field) == ("learning", "monthly_token_limit") and intent["value"] is None:
+        summary = (
+            "No monthly limit for Learning: nothing caps its spending, comparing methods "
+            "included; what it spends still shows each month"
+        )
     elif (page, field) == ("voice", "tts.install"):
         summary = "Download and install Kokoro speech output locally"
     elif (page, field) == ("voice", "sensevoice.install"):
         summary = "Download and install SenseVoice Small locally"
+    elif (page, field) == ("voice", "elevenlabs.design_voice"):
+        summary = (
+            "Send your voice description (words only) to ElevenLabs with your key, save the voice it makes "
+            "in your ElevenLabs account and speak with it. ElevenLabs bills the design."
+        )
     elif (page, field) == ("voice", "whisper.install"):
         from row_bot.hosting import on_server
 
@@ -604,7 +646,8 @@ def _write_json_setting(root: Path, page: str, field: str, value: Any) -> None:
     elif page == "voice" and field == "local.whisper_model":
         path, keys = root / "voice_settings.json", ("whisper_model",)
     elif page == "voice" and field.startswith("tts."):
-        path, keys = root / "tts_settings.json", (field.split(".", 1)[1],)
+        # tts.voice, tts.speed; tts.language_voices.fr is "language_voices" › "fr".
+        path, keys = root / "tts_settings.json", tuple(field.split(".")[1:])
     elif page == "documents" and field.startswith("embedding."):
         path, keys = root / "embedding_config.json", (field.split(".", 1)[1],)
     elif page == "documents" and field == "processing_model":
@@ -622,6 +665,8 @@ def _write_json_setting(root: Path, page: str, field: str, value: Any) -> None:
         path, keys = root / "user_config.json", ("identity", key)
     elif page == "preferences" and field == "window_mode":
         path, keys = root / "app_config.json", ("window_mode",)
+    elif page == "preferences" and field == "desktop_notifications":
+        path, keys = root / "user_config.json", ("desktop_notifications",)
     elif page == "preferences" and field.startswith("dream_cycle."):
         path, keys = root / "dream_config.json", (field.split(".", 1)[1],)
     elif page == "preferences" and field == "updates.channel":
@@ -636,6 +681,11 @@ def _write_json_setting(root: Path, page: str, field: str, value: Any) -> None:
         document = _read_document(path)
         if page == "system" and field.startswith("remote_access."):
             document.setdefault("version", 2)
+        if path.name == "voice_runtime_settings.json":
+            from row_bot.voice.runtime import retire_realtime_listen
+
+            # An older "Listen with: OpenAI Realtime" is rewritten before any voice setting is saved.
+            retire_realtime_listen(document)
         _set_path(document, keys, value)
         _write_document(path, document)
     if page == "preferences" and field == "updates.channel":
@@ -645,6 +695,9 @@ def _write_json_setting(root: Path, page: str, field: str, value: Any) -> None:
     if page == "learning":
         # Turning Learning on creates its store; turning it off keeps the data.
         learning.settings_saved(field, value)
+    elif page == "preferences" and field in ("dream_cycle.window_start", "dream_cycle.window_end"):
+        # Learning works in the same quiet hours: its next look moves with them (FL5).
+        learning.changed()
 
 
 def write_learning_settings(values: Mapping[str, Any]) -> None:
@@ -842,7 +895,26 @@ def _run_voice_action(field: str) -> None:
 
         VoiceService().install_sensevoice_model()
         return
+    if field == "elevenlabs.design_voice":
+        _design_elevenlabs_voice()
+        return
     raise SettingsCommandError("settings_action_unavailable")
+
+
+def _design_elevenlabs_voice() -> None:
+    """Make an ElevenLabs voice from the saved description (words only) and speak with it."""
+    from row_bot.voice.cloud_tts import design_voice
+    from row_bot.voice.provider_base import VoiceProviderError
+    from row_bot.voice.runtime import load_voice_runtime_settings, save_voice_settings
+
+    description = " ".join(load_voice_runtime_settings().voice_descriptions.get("elevenlabs", "").split())
+    if len(description) < cloud_speech.MIN_DESIGN_DESCRIPTION:
+        raise SettingsCommandError("voice_description_too_short")
+    try:
+        voice_id = design_voice(description)
+    except VoiceProviderError as error:
+        raise SettingsCommandError(error.code) from None
+    save_voice_settings({"elevenlabs_designed_voice": voice_id, "elevenlabs_voice": cloud_speech.DESIGNED_VOICE})
 
 
 def _run_system_action(field: str) -> dict[str, str] | None:
@@ -1246,6 +1318,20 @@ def execute_settings_update(
     return admissions.complete_command(owner_id, key, result)
 
 
+def apply_settings_change(page: str, field: str, value: Any) -> dict[str, Any]:
+    """Save one allowlisted field for Row-Bot itself (``row_bot.self_settings``): the same validation and
+    write as a reviewed command from the Settings page, without the client's review id and receipt.
+
+    Secrets and actions (installs, removals, deletes) are never saved this way.
+    """
+    page, field, value, secret = _normal_value(page, field, value)
+    if secret or (page, field) in _ACTION_FIELDS or page == "learning":
+        raise SettingsCommandError("settings_action_unavailable")
+    snapshot, _result = _apply({"page": page, "field": field, "value": value, "secret": False,
+                                "settings_revision": ""}, validate=lambda: None)
+    return snapshot
+
+
 def read_settings_receipt(
     command_id: str, *, owner_id: str, validate: Callable[[], None]
 ) -> dict[str, Any] | None:
@@ -1265,6 +1351,7 @@ def read_settings_receipt(
 
 __all__ = [
     "SettingsCommandError",
+    "apply_settings_change",
     "execute_settings_update",
     "read_settings_receipt",
     "review_settings_update",

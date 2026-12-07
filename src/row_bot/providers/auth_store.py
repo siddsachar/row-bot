@@ -16,6 +16,7 @@ from row_bot.providers.config import (
     load_provider_config, provider_config_revision, provider_config_transaction,
     save_provider_config, update_provider_config,
 )
+from row_bot.providers import lent_sign_ins
 from row_bot.providers.models import AuthMethod, ProviderHealth
 from row_bot.providers.presets import PRESETS
 
@@ -274,6 +275,11 @@ def read_provider_oauth_bundle_snapshot(provider_id: str) -> tuple[dict[str, str
     entry = cfg.get("providers", {}).get(provider_id, {})
     if "oauth_bundle_ref" in entry:
         values = _oauth_bundle_values(provider_id, entry["oauth_bundle_ref"])
+    elif lent_sign_ins.lent(provider_id):
+        # A sandbox's borrowed sign-in (SB4): a current access token, never a refresh token, so it never renews.
+        borrowed, metadata = lent_sign_ins.borrow(provider_id)
+        values = {name: borrowed.get(name, "") for name in OAUTH_SECRET_NAMES}
+        entry = {**entry, **metadata}
     else:
         values = {name: get_provider_secret(provider_id, name) for name in OAUTH_SECRET_NAMES}
     return values, dict(entry), provider_config_revision(cfg)
@@ -589,6 +595,11 @@ def get_provider_secret(provider_id: str, credential_name: str = "api_key") -> s
         entry = cfg.get("providers", {}).get(provider_id, {})
         if "oauth_bundle_ref" in entry:
             return _oauth_bundle_values(provider_id, entry["oauth_bundle_ref"])[name]
+        if lent_sign_ins.lent(provider_id):
+            try:
+                return lent_sign_ins.borrow(provider_id)[0].get(name, "")
+            except lent_sign_ins.SignInUnavailable:
+                return ""
     if name == "api_key" and provider_id.startswith("custom_openai_"):
         cfg = load_provider_config(strict=True)
         entry = cfg.get("providers", {}).get(provider_id, {})
@@ -687,6 +698,12 @@ def provider_secret_status(provider_id: str, credential_name: str = "api_key") -
                 return {"configured": bool(value), "source": str(entry.get("secret_storage") or ""), "fingerprint": secret_store.fingerprint(value)}
             except (secret_store.SecretStoreError, ValueError):
                 return {"configured": False, "source": "", "fingerprint": "", "error": "secure storage unavailable"}
+        if lent_sign_ins.lent(provider_id):
+            try:
+                value = lent_sign_ins.borrow(provider_id)[0].get(name, "")
+            except lent_sign_ins.SignInUnavailable:
+                return {"configured": False, "source": "", "fingerprint": "", "error": "sign-in unavailable"}
+            return {"configured": bool(value), "source": "lent", "fingerprint": secret_store.fingerprint(value)}
     if name == "api_key" and provider_id.startswith("custom_openai_"):
         cfg = load_provider_config(strict=True)
         entry = cfg.get("providers", {}).get(provider_id, {})

@@ -30,6 +30,59 @@
       "title": "ApprovalFolderChoice",
       "type": "object"
     },
+    "ApprovalPrice": {
+      "additionalProperties": false,
+      "description": "What a paid picture or video costs, roughly (D4): \"About $0.40\", or \"Price unknown\" when Row-Bot has no price.",
+      "properties": {
+        "basis": {
+          "default": "",
+          "maxLength": 160,
+          "title": "Basis",
+          "type": "string"
+        },
+        "high_usd": {
+          "anyOf": [
+            {
+              "maximum": 100000,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "High Usd"
+        },
+        "low_usd": {
+          "anyOf": [
+            {
+              "maximum": 100000,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Low Usd"
+        },
+        "status": {
+          "enum": [
+            "known",
+            "unknown"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "title": "ApprovalPrice",
+      "type": "object"
+    },
     "ApprovalQuestion": {
       "additionalProperties": false,
       "description": "One of Row-Bot's questions (N4): a header chip, the question and 2 to 4 options; \"Other\" is always offered.",
@@ -136,6 +189,156 @@
         "label"
       ],
       "title": "ApprovalSetup",
+      "type": "object"
+    },
+    "SandboxAsking": {
+      "additionalProperties": false,
+      "properties": {
+        "hint": {
+          "default": "",
+          "maxLength": 160,
+          "title": "Hint",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "SandboxAsking",
+      "type": "object"
+    },
+    "SandboxKeep": {
+      "additionalProperties": false,
+      "description": "Keeping one of a sandbox's workflows, skills or agents here (X2): what would change, field by field.",
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/SandboxKeepChange"
+          },
+          "maxItems": 200,
+          "title": "Changes",
+          "type": "array"
+        },
+        "item": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Item",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "workflow",
+            "skill",
+            "agent"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "new": {
+          "title": "New",
+          "type": "boolean"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8,
+          "title": "Notes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "item",
+        "new",
+        "changes"
+      ],
+      "title": "SandboxKeep",
+      "type": "object"
+    },
+    "SandboxKeepChange": {
+      "additionalProperties": false,
+      "description": "One row of a keep card, in full: a field, or one step or line of one.",
+      "properties": {
+        "after": {
+          "default": "",
+          "maxLength": 16000,
+          "title": "After",
+          "type": "string"
+        },
+        "before": {
+          "default": "",
+          "maxLength": 16000,
+          "title": "Before",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 60,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "SandboxKeepChange",
+      "type": "object"
+    },
+    "SettingChange": {
+      "additionalProperties": false,
+      "description": "A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes.",
+      "properties": {
+        "after": {
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "After",
+          "type": "string"
+        },
+        "before": {
+          "default": "",
+          "maxLength": 240,
+          "title": "Before",
+          "type": "string"
+        },
+        "href": {
+          "default": "",
+          "maxLength": 200,
+          "pattern": "^(/settings/[A-Za-z0-9/?=&#._:-]{0,189})?$",
+          "title": "Href",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "where": {
+          "default": "",
+          "maxLength": 200,
+          "title": "Where",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "after"
+      ],
+      "title": "SettingChange",
       "type": "object"
     },
     "TraceAppRef": {
@@ -289,6 +492,11 @@
           "title": "Mime",
           "type": "string"
         },
+        "missing": {
+          "default": false,
+          "title": "Missing",
+          "type": "boolean"
+        },
         "name": {
           "maxLength": 256,
           "minLength": 1,
@@ -397,6 +605,17 @@
       "title": "Policy Revision",
       "type": "string"
     },
+    "price": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ApprovalPrice"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "question": {
       "default": "",
       "maxLength": 240,
@@ -464,17 +683,55 @@
       "title": "Risk Class",
       "type": "string"
     },
+    "rule_eligible": {
+      "default": false,
+      "title": "Rule Eligible",
+      "type": "boolean"
+    },
     "safe_argument_summary": {
       "default": "",
       "maxLength": 1024,
       "title": "Safe Argument Summary",
       "type": "string"
     },
+    "sandbox": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SandboxAsking"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "sandbox_keep": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SandboxKeep"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "scope": {
       "default": "",
       "maxLength": 1024,
       "title": "Scope",
       "type": "string"
+    },
+    "setting_change": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SettingChange"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "setup": {
       "anyOf": [

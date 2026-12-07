@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   Brain,
+  ChevronLeft,
   GitBranch,
   GraduationCap,
   LayoutGrid,
@@ -30,24 +31,43 @@ import MonitorHome from '../home/MonitorHome';
 import type { BackgroundProcessesIo } from '../home/BackgroundProcesses';
 import InsightsHome from '../home/InsightsHome';
 import OverviewHome from '../home/OverviewHome';
+import PhoneNotificationsOffer from '../home/PhoneNotificationsOffer';
 import { BuddyPortrait } from '../buddy/BuddySurface';
+import { AppLink } from '../../ui/app-link';
+import { OnYourComputer, usePhone } from '../../ui/on-your-computer';
+import '../../ui/styles/phone-home.css';
+import ForYou from '../proactive/ForYou';
 import ResourceSetup from './ResourceSetup';
 import { setupDeferred } from './FirstRun';
 import KnowledgeEditorDialog from '../knowledge/KnowledgeEditorDialog';
-import { neverUsed } from './new-chat';
+import MemoryImportDialog from '../knowledge/MemoryImportDialog';
+import { memoryImportIO } from '../knowledge/memory-import-io';
+import MemoryReviewDialog from '../knowledge/MemoryReviewDialog';
+import { memoryReviewIO } from '../knowledge/memory-review-io';
+import { neverUsed, type HomeVoice } from './new-chat';
+import { useAttention } from './needs';
 import LearningHome, {
   LEARNING_VIEWS,
   type LearningView,
 } from '../learning/LearningHome';
-import { learningIsOn, useLearning } from '../learning/learning-state';
+import { learningTabShown, useLearning } from '../learning/learning-state';
+import { LearningIntro } from '../learning/LearningIntro';
 
-const homeTabs = ['overview', 'workflows', 'knowledge', 'monitor', 'insights'];
+const homeTabs = [
+  'overview',
+  'workflows',
+  'knowledge',
+  'monitor',
+  'insights',
+  'learning',
+];
 /** Snapshots read in the last few seconds are reused when switching tabs. */
 const REUSE_MS = 20_000;
 // The knowledge graph opens with every memory up to 2,000 (a phone draws that
 // in well under a second) and "Show all" reads up to the server's 5,000 (B251).
 const GRAPH_DEFAULT_LIMIT = 2000;
 const GRAPH_ALL_LIMIT = 5000;
+const NO_PROBLEMS: AttentionProblem[] = [];
 
 export default function Home({
   onAsk,
@@ -55,7 +75,7 @@ export default function Home({
   onPanel,
 }: {
   /** Start a new chat from Overview's Ask box (the shell's New chat owner). */
-  onAsk?: (text: string, options?: { send: false }) => void;
+  onAsk?: (text: string, options?: { send: false; voice?: HomeVoice }) => void;
   /** A new chat is being made. */
   asking?: boolean;
   /** Show a resource's panel: a new design or code folder opens there. */
@@ -71,6 +91,8 @@ export default function Home({
   );
   const overlay = useOverlay();
   const navigate = useNavigate();
+  // A phone has no Home sub-tabs (D2): each still opens from its address.
+  const phone = usePhone();
   const processes = useMemo<BackgroundProcessesIo>(
     () => ({
       load: (conversation, signal) =>
@@ -85,10 +107,16 @@ export default function Home({
     [controller, navigate],
   );
   const [search, setSearch] = useSearchParams();
-  // A sixth tab while Learning (preview) is on (D23).
+  // Learning's tab shows only while Learning is on (D23), and at once while a slow first read of it answers.
   const learning = useLearning();
-  const learningTab = learningIsOn(learning);
-  const tabs = learningTab ? [...homeTabs, 'learning'] : homeTabs;
+  const learningTab = learningTabShown(learning);
+  // One first-run note at a time: Learning's, then Proactive's once it is closed.
+  const learningIntroOpen = learning?.snapshot
+    ? learning.snapshot.introduce
+    : Boolean(learning && !learning.error);
+  const tabs = learningTab
+    ? homeTabs
+    : homeTabs.filter((item) => item !== 'learning');
   const requestedTab = search.get('tab')?.toLowerCase() ?? '';
   const tab = tabs.includes(requestedTab) ? requestedTab : 'overview';
   const requestedView = search.get('view') ?? '';
@@ -102,13 +130,19 @@ export default function Home({
   const [knowledgeError, setKnowledgeError] = useState('');
   const [knowledgeReload, setKnowledgeReload] = useState(0);
   const [graphLimit, setGraphLimit] = useState(GRAPH_DEFAULT_LIMIT);
+  const [importing, setImporting] = useState(false);
+  const importIO = useMemo(() => memoryImportIO(controller), [controller]);
+  // Review memory: the whole memory, or one import's (from its done step).
+  const [reviewing, setReviewing] = useState<{ importBatch?: string } | null>(
+    null,
+  );
+  const reviewIO = useMemo(() => memoryReviewIO(controller), [controller]);
   const knowledgeRead = useRef({ at: 0, key: '' });
   const [monitor, setMonitor] = useState<MonitorSnapshot | null>(null);
   const [monitorLoading, setMonitorLoading] = useState(false);
   const [monitorError, setMonitorError] = useState('');
   const [monitorReload, setMonitorReload] = useState(0);
   const [startupWarnings, setStartupWarnings] = useState<string[]>([]);
-  const [attention, setAttention] = useState<AttentionProblem[]>([]);
   const monitorRead = useRef({ at: 0, key: '' });
   // What Monitor lists as needing the person changed (a failed run, a
   // notice; B407): read it again at once, at most once a second, without the
@@ -145,6 +179,32 @@ export default function Home({
     state.status === 'ready' && state.handshake
       ? `${state.handshake.instance_id}:${state.handshake.client_session_id}`
       : null;
+  // What the sidebar's indicator counts, listed first in Monitor (rows 12,
+  // 13): the sidebar's own shared read, not a second one.
+  const loadAttention = identity ? controller.attention : undefined;
+  // Home's Ask box offers dictation and Talk where this host has them (D3, V7).
+  const [voice, setVoice] = useState<{ dictate: boolean; talk: boolean }>();
+  useEffect(() => {
+    if (!identity || tab !== 'overview') return;
+    const abort = new AbortController();
+    controller.dictationCapability(abort.signal).then(
+      (value) => {
+        if (!abort.signal.aborted)
+          setVoice({
+            dictate: value.browser_dictation_available,
+            talk: Boolean(value.talk_available || value.realtime_available),
+          });
+      },
+      () => undefined,
+    );
+    return () => abort.abort();
+  }, [controller, identity, tab]);
+  const { value: attention, refresh: refreshAttention } =
+    useAttention(loadAttention);
+  const reloadMonitor = () => {
+    setMonitorReload((value) => value + 1);
+    refreshAttention();
+  };
   const chooseTab = (next: string, extra: Record<string, string> = {}) =>
     setSearch({ tab: next, ...extra });
   async function dismissSetupReminder() {
@@ -208,7 +268,12 @@ export default function Home({
     return () => abort.abort();
   }, [controller, graphLimit, identity, knowledgeReload, tab]);
   useEffect(() => {
-    if (!['overview', 'monitor', 'knowledge'].includes(tab) || !identity)
+    // A phone's Home lists nothing from Monitor (its Today and Monitor stay on the computer).
+    if (
+      !['overview', 'monitor', 'knowledge'].includes(tab) ||
+      !identity ||
+      phone
+    )
       return;
     const key = `${identity}:${monitorReload}`;
     if (
@@ -224,13 +289,6 @@ export default function Home({
     controller.notices(abort.signal).then(
       (page) => {
         if (!abort.signal.aborted) setStartupWarnings(page.startup_warnings);
-      },
-      () => undefined,
-    );
-    // What the sidebar's indicator counts is listed first (rows 12, 13).
-    controller.attention(abort.signal).then(
-      (value) => {
-        if (!abort.signal.aborted) setAttention(value.problems);
       },
       () => undefined,
     );
@@ -254,7 +312,7 @@ export default function Home({
       },
     );
     return () => abort.abort();
-  }, [controller, identity, monitorReload, tab]);
+  }, [controller, identity, monitorReload, phone, tab]);
 
   const loadKnowledgeDetail = useCallback(
     (id: string) => controller.knowledgeEntityDetail(id),
@@ -547,6 +605,15 @@ export default function Home({
             : 'Connect to open your workflows.'}
         </p>
       )}
+      {phone && tab === 'knowledge' && (
+        // Your memories open from Settings › Memory on a phone (B4): the way back.
+        <header className="phone-home-back">
+          <AppLink to="/settings/knowledge" className="button ghost">
+            <ChevronLeft size={20} aria-hidden />
+            Memory
+          </AppLink>
+        </header>
+      )}
       <Tabs
         className="home-tabs"
         label="Home capabilities"
@@ -572,7 +639,7 @@ export default function Home({
                 loadApprovals={
                   identity ? controller.pendingApprovals : undefined
                 }
-                loadAttention={identity ? controller.attention : undefined}
+                loadAttention={loadAttention}
                 loadScheduledPosts={
                   identity ? controller.scheduledPosts : undefined
                 }
@@ -580,6 +647,22 @@ export default function Home({
                 onRetryScheduledPost={controller.retryScheduledPost}
                 onEditScheduledPost={controller.editScheduledPost}
                 buddy={<BuddyPortrait />}
+                notificationsOffer={
+                  identity
+                    ? (waiting) => <PhoneNotificationsOffer waiting={waiting} />
+                    : undefined
+                }
+                processes={identity ? processes : undefined}
+                voice={voice}
+                learningIntro={<LearningIntro io={learning} />}
+                forYou={({ rows, ahead, footer }) => (
+                  <ForYou
+                    today={rows}
+                    ahead={ahead}
+                    footer={footer}
+                    introWaits={learningIntroOpen}
+                  />
+                )}
                 onAsk={onAsk}
                 asking={asking}
                 onNewResource={onPanel && newResource}
@@ -656,6 +739,8 @@ export default function Home({
                     ? () => knowledgeOwner.get()?.open(null)
                     : undefined
                 }
+                onImport={() => setImporting(true)}
+                onReview={() => setReviewing({})}
                 onMerge={mergeMemory}
                 onDelete={(id, subject) => deleteMemories([{ id, subject }])}
                 onDeleteMany={deleteMemories}
@@ -678,25 +763,30 @@ export default function Home({
                 Monitor
               </>
             ),
-            content: (
+            content: phone ? (
+              <OnYourComputer what="System Monitor" />
+            ) : (
               <MonitorHome
                 writeClipboard={platform.writeClipboard}
                 snapshot={monitor}
                 loading={monitorLoading}
                 error={monitorError}
-                onRefresh={() => setMonitorReload((value) => value + 1)}
+                onRefresh={reloadMonitor}
                 loadHealth={identity ? loadHealth : undefined}
                 onRunDiagnosis={() => controller.systemDiagnosis()}
                 onSetHourlyChecks={(enabled) =>
                   controller.setHourlyConnectionChecks(enabled)
                 }
                 startupWarnings={startupWarnings}
-                attention={attention}
-                onFixed={() => setMonitorReload((value) => value + 1)}
+                attention={attention?.problems ?? NO_PROBLEMS}
+                onFixed={reloadMonitor}
                 loadLogs={loadLogs}
                 loadTasks={identity ? loadTasks : undefined}
                 processes={identity ? processes : undefined}
                 learning={learning}
+                loadActivitySummary={
+                  identity ? controller.activitySummary : undefined
+                }
               />
             ),
           },
@@ -708,7 +798,9 @@ export default function Home({
                 Insights
               </>
             ),
-            content: (
+            content: phone ? (
+              <OnYourComputer what="Insights" />
+            ) : (
               <InsightsHome
                 controller={controller}
                 writeClipboard={platform.writeClipboard}
@@ -754,6 +846,25 @@ export default function Home({
           onMutation={() => setKnowledgeReload((value) => value + 1)}
         />
       )}
+      <MemoryImportDialog
+        open={importing}
+        onOpenChange={setImporting}
+        io={importIO}
+        onReview={(importBatch) => {
+          setImporting(false);
+          setReviewing({ importBatch });
+        }}
+        onImported={() => setKnowledgeReload((value) => value + 1)}
+      />
+      <MemoryReviewDialog
+        open={reviewing !== null}
+        onOpenChange={(open) => {
+          if (!open) setReviewing(null);
+        }}
+        io={reviewIO}
+        importBatch={reviewing?.importBatch}
+        onChanged={() => setKnowledgeReload((value) => value + 1)}
+      />
     </div>
   );
 }

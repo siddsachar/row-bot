@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -54,13 +55,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const DONE = [{ label: 'Done', recommended: true }, { label: "I can't" }];
+
 function setup(
   state: Partial<BrowserPaneState> | null,
   {
     frame = FRAME,
     running = false,
     asked = false,
-  }: { frame?: BrowserFrame | null; running?: boolean; asked?: boolean } = {},
+    options = DONE,
+  }: {
+    frame?: BrowserFrame | null;
+    running?: boolean;
+    asked?: boolean;
+    options?: { label: string; recommended?: boolean }[];
+  } = {},
 ) {
   const sent: BrowserInputEvent[][] = [];
   const snapshot = {
@@ -91,10 +100,7 @@ function setup(
                     header: 'Sign in',
                     question:
                       'Sign in to ChatGPT in the browser, then press Done.',
-                    options: [
-                      { label: 'Done', recommended: true },
-                      { label: "I can't" },
-                    ],
+                    options,
                   },
                 ],
               },
@@ -134,13 +140,21 @@ function setup(
         {
           header: 'Sign in',
           question: 'Sign in to ChatGPT in the browser, then press Done.',
-          options: [{ label: 'Done', recommended: true }, { label: "I can't" }],
+          options,
         },
       ],
     })),
     pendingApprovals: vi.fn(async () => ({ items: [] })),
     browserLocalAddresses: vi.fn(),
     removeBrowserLocalAddress: vi.fn(),
+    startBrowserDemo: vi.fn(async () => ({
+      conversation_id: 'conversation-a',
+      demo: null,
+    })),
+    browserDemo: vi.fn(async () => ({
+      conversation_id: 'conversation-a',
+      demo: null,
+    })),
   } as unknown as ClientController & {
     browserAction: ReturnType<typeof vi.fn>;
     browserInput: ReturnType<typeof vi.fn>;
@@ -258,6 +272,37 @@ it('when Row-Bot asks for something on the page, Done above it answers', async (
         nonce: 'n'.repeat(40),
         answers: [{ choices: [0] }],
       },
+      '0',
+    ),
+  );
+});
+
+it('with no option recommended, offers each alike, so none is picked for the person', async () => {
+  const { controller } = setup(
+    { sign_in: 'password' },
+    {
+      asked: true,
+      options: [
+        { label: 'My Claude (your Claude plan) sign-in' },
+        { label: 'None' },
+      ],
+    },
+  );
+  expect(await screen.findByText('Row-Bot is waiting for you.')).toBeVisible();
+  const status = screen
+    .getByText('Row-Bot is waiting for you.')
+    .closest('[role="status"]') as HTMLElement;
+  const buttons = within(status).getAllByRole('button');
+  expect(buttons.map((button) => button.textContent)).toEqual([
+    'My Claude (your Claude plan) sign-in',
+    'None',
+  ]);
+  await userEvent.click(within(status).getByRole('button', { name: 'None' }));
+  await waitFor(() =>
+    expect(controller.intent).toHaveBeenCalledWith(
+      'approval-1',
+      'approval.resolve',
+      expect.objectContaining({ answers: [{ choices: [1] }] }),
       '0',
     ),
   );
@@ -467,6 +512,46 @@ it('the chat’s live step names the site and opens the pane', async () => {
     screen.getByRole('button', { name: 'Open the browser: homeserve.co.uk' }),
   );
   expect(onOpen).toHaveBeenCalled();
+});
+
+it('Show Row-Bot how starts from the toolbar once a page is open, and waits while Row-Bot acts', async () => {
+  const { controller } = setup({});
+  const start = await screen.findByRole('button', {
+    name: /^Show Row-Bot how/,
+  });
+  await userEvent.click(start);
+  expect(
+    (controller as unknown as { startBrowserDemo: ReturnType<typeof vi.fn> })
+      .startBrowserDemo,
+  ).toHaveBeenCalledWith('conversation-a');
+});
+
+it('Show Row-Bot how is disabled with its reason while Row-Bot is mid-step', async () => {
+  setup({ acting: 'Clicking button "Next"' }, { running: true });
+  expect(
+    await screen.findByRole('button', {
+      name: 'Wait for Row-Bot to finish in the browser',
+    }),
+  ).toBeDisabled();
+});
+
+it('while a demo records, the pane says so in place of its status line', async () => {
+  setup({
+    demo: {
+      id: 'a'.repeat(32),
+      status: 'recording',
+      ended: '',
+      steps: 3,
+      elapsed_seconds: 5,
+    },
+  });
+  expect(
+    await screen.findByRole('status', { name: 'Show Row-Bot how' }),
+  ).toHaveTextContent('Showing Row-Bot how 3 steps · 0:05');
+  expect(
+    screen.queryByRole('button', { name: /^Show Row-Bot how/ }),
+  ).toBeNull();
+  expect(screen.getByRole('button', { name: 'Done' })).toBeVisible();
 });
 
 it('reads Row-Bot’s action words without control roles', () => {

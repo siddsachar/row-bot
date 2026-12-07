@@ -59,6 +59,12 @@ type State = {
   statusError: string;
 };
 
+// The saved view is read every 2 s while it changes or a Hatch runs. An
+// unchanged read doubles the wait, up to 16 s; chat activity or the tab
+// coming back reads it soon again (F19: an idle open chat polled every 2 s).
+const POLL_FAST_MS = 2000;
+const POLL_IDLE_MS = 16000;
+
 /** Private controller/auth-lifetime buffers, never browser persistence.
  * Root owns the session across panel mounts, wires pending to beforeunload and
  * calls purge on authentication loss. The guard runs before and after I/O.
@@ -95,7 +101,12 @@ export function createBuddyPanelSession(
   let epoch = 0;
   let viewVersion = 0;
   let observers = 0;
+  // A plain read of the saved view is running (nothing to lose on reload).
+  let reading = false;
+  // A repeating read at the current pace; a change of pace restarts it.
   let timer: ReturnType<typeof setInterval> | null = null;
+  let timerDelay = 0;
+  let delay = POLL_FAST_MS;
   let observation: AbortController | null = null;
   const emit = (patch: Partial<State>) => {
     state = { ...state, ...patch };
@@ -216,52 +227,102 @@ export function createBuddyPanelSession(
     emit({ snapshot, packs, selectedPack: pack, error: '' });
     return snapshot;
   }
+  function schedule() {
+    if (timer && observers > 0 && timerDelay === delay) return;
+    if (timer) clearInterval(timer);
+    timer = null;
+    if (observers === 0) return;
+    timerDelay = delay;
+    timer = setInterval(poll, delay);
+  }
+  function poll() {
+    if (
+      state.revoked ||
+      !state.snapshot ||
+      state.busy ||
+      observation ||
+      document.hidden
+    ) {
+      if (!observation) schedule();
+      return;
+    }
+    const version = viewVersion;
+    const abort = new AbortController();
+    observation = abort;
+    // A running Hatch is followed too: its progress, then the new look once
+    // it ends, without asking for a refresh (F8).
+    const hatching =
+      state.result && running(state.result)
+        ? attempts.get(state.result.command_id)
+        : undefined;
+    if (hatching) {
+      delay = POLL_FAST_MS;
+      void owned(() => transport.receipt(hatching.command.command_id))
+        .then(async (receipt) => {
+          if (abort.signal.aborted || state.busy || version !== viewVersion)
+            return;
+          accept(hatching, receipt);
+          if (receipt.hatch && !running(receipt.hatch)) await load();
+        })
+        .catch(() => {
+          if (!abort.signal.aborted && !state.revoked)
+            emit({
+              statusError:
+                'Buddy status could not be refreshed. Reload the saved view.',
+            });
+        })
+        .finally(() => {
+          if (observation === abort) observation = null;
+          schedule();
+        });
+      return;
+    }
+    void owned(() => transport.snapshot(abort.signal))
+      .then(async (snapshot) => {
+        if (abort.signal.aborted) return;
+        let pack = state.selectedPack;
+        if (pack?.id !== snapshot.preferences.pack_id)
+          pack = await owned(() =>
+            transport.pack(snapshot.preferences.pack_id),
+          );
+        if (abort.signal.aborted || state.busy || version !== viewVersion)
+          return;
+        if (pack?.id !== snapshot.preferences.pack_id)
+          throw new Error('buddy_pack_changed');
+        if (JSON.stringify(snapshot) !== JSON.stringify(state.snapshot)) {
+          delay = POLL_FAST_MS;
+          emit({ snapshot, selectedPack: pack, statusError: '' });
+        } else {
+          delay = Math.min(delay * 2, POLL_IDLE_MS);
+          if (state.statusError) emit({ statusError: '' });
+        }
+      })
+      .catch(() => {
+        if (!abort.signal.aborted && !state.revoked)
+          emit({
+            statusError:
+              'Buddy status could not be refreshed. Reload the saved view.',
+          });
+      })
+      .finally(() => {
+        if (observation === abort) observation = null;
+        schedule();
+      });
+  }
+  function onVisible() {
+    if (!document.hidden) session.nudge();
+  }
   const session = {
     preferencesEditor,
     hatchEditor,
     observe() {
       authority();
       observers += 1;
-      if (!timer)
-        timer = setInterval(() => {
-          if (
-            state.revoked ||
-            !state.snapshot ||
-            state.busy ||
-            observation ||
-            document.hidden
-          )
-            return;
-          const version = viewVersion;
-          const abort = new AbortController();
-          observation = abort;
-          void owned(() => transport.snapshot(abort.signal))
-            .then(async (snapshot) => {
-              if (abort.signal.aborted) return;
-              let pack = state.selectedPack;
-              if (pack?.id !== snapshot.preferences.pack_id)
-                pack = await owned(() =>
-                  transport.pack(snapshot.preferences.pack_id),
-                );
-              if (abort.signal.aborted || state.busy || version !== viewVersion)
-                return;
-              if (pack?.id !== snapshot.preferences.pack_id)
-                throw new Error('buddy_pack_changed');
-              if (JSON.stringify(snapshot) !== JSON.stringify(state.snapshot))
-                emit({ snapshot, selectedPack: pack, statusError: '' });
-              else if (state.statusError) emit({ statusError: '' });
-            })
-            .catch(() => {
-              if (!abort.signal.aborted && !state.revoked)
-                emit({
-                  statusError:
-                    'Buddy status could not be refreshed. Reload the saved view.',
-                });
-            })
-            .finally(() => {
-              if (observation === abort) observation = null;
-            });
-        }, 2000);
+      if (observers === 1) {
+        delay = POLL_FAST_MS;
+        schedule();
+        document.addEventListener('visibilitychange', onVisible);
+      }
       let released = false;
       return () => {
         if (released) return;
@@ -271,12 +332,21 @@ export function createBuddyPanelSession(
           if (timer) clearInterval(timer);
           timer = null;
           observation?.abort();
+          document.removeEventListener('visibilitychange', onVisible);
         }
       };
     },
+    /** The chat moved on: read the saved view soon, not after an idle wait. */
+    nudge() {
+      if (observers === 0 || delay === POLL_FAST_MS) return;
+      delay = POLL_FAST_MS;
+      if (!observation) schedule();
+    },
+    // Reading the saved view holds nothing the person would lose: a reload
+    // meanwhile never asks to leave.
     hasRetained: () =>
       state.pending ||
-      state.busy ||
+      (state.busy && !reading) ||
       !!reviewed ||
       preferencesEditor.get('dirty', false) ||
       preferencesEditor.get('busy', false) ||
@@ -293,7 +363,14 @@ export function createBuddyPanelSession(
     },
     async load() {
       try {
-        return await exclusive(load);
+        return await exclusive(async () => {
+          reading = true;
+          try {
+            return await load();
+          } finally {
+            reading = false;
+          }
+        });
       } catch (error) {
         if (!state.revoked)
           emit({
@@ -612,8 +689,17 @@ export default function BuddyPanel(props: BuddyPanelProps) {
             ? hatchProgress(state.result) || 'Painting…'
             : undefined
         }
+        // The sidebar and rail have room for a few words only: the card says
+        // it in place of Buddy's status, and the poll tries again (G3).
+        statusNotice={
+          state.statusError && !props.settingsOpen
+            ? "Couldn't refresh"
+            : undefined
+        }
       />
-      {state.statusError && <p role="status">{state.statusError}</p>}
+      {state.statusError && props.settingsOpen && (
+        <p role="status">{state.statusError}</p>
+      )}
       {props.settingsOpen &&
         (!state.snapshot || generating || state.pending || state.error) && (
           <section aria-label="Buddy appearance" aria-busy={state.busy}>

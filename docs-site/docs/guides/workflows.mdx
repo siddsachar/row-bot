@@ -52,12 +52,23 @@ Choose **Home**, then the **Workflows** tab. Overview's **New workflow** quick s
 - Every run of a workflow is a new turn in the same conversation, marked with when and how it started, such as **Scheduled run · 26 Oct, 08:00**. Open it with **Open conversation** to read what each run did, see its approval cards, or carry on in it yourself.
 - A run's outcome comes from what its tools did, never from the model's own words: **Posted**, with the post's link, for example, or **Not sure it went through** when a tool couldn't confirm it. A run you said no to ends **You said no to …**, naming what you refused, and its notes keep a dated line so the next run knows and doesn't try it another way.
 - A run that fails on a passing problem, such as the network or a busy provider, tries again by itself after a wait. Once something has gone out, it never tries again: nothing is posted or sent twice.
+- A workflow that runs by itself (on a schedule, a webhook or after another workflow) and fails 5 runs in a row is switched off, so it doesn't keep spending model time on a run that can't succeed. One notice says so, its row shows **Off: failed 5 times in a row**, and its last delivery says it too. Open it to see why, then **Turn it back on**; its count starts again. **Run** still works while it is off.
 - A workflow keeps short notes between runs: what it checked and when, ids it needs again, what's left. Each run reads them first and updates them before it ends, so it doesn't check again what an earlier run already did. Updating them shows as a step in the run.
 - A run has the tools and skills a chat has, including skills you made in other chats.
 - Workflows hand work on by sending it, by the other workflow's name: a trends workflow ends by sending its brief to the publisher workflow's conversation, which starts a turn there. An update that needs no answer is sent without asking for a reply, and a note can wait for the other workflow's next run instead of starting a turn now.
 - A post made for a time slot waits in **Home › Review**, where you edit it, approve it or say no; approved, it goes out at its time.
 - A run can wait for something and carry on when it happens: a build or check to pass, a page to change, a time, or another workflow to finish. Nothing runs while it waits. **Home › Waiting** and the conversation show what it waits for, with **Stop**. Pictures, clips and voice lines pass through **Library › Media**, where a workflow finds, tags and copies them. For real screenshots and clips, a workflow uses a [sandbox](/docs/operations/#sandboxes), never your own Row-Bot.
 - A run has no step limit to set. It keeps going while it makes progress, and stops when you press **Stop** or when it keeps repeating the same thing. After a very long run of steps it stops and asks **Keep going?**: send **Continue** in its conversation to pick up from there.
+
+## Watch Something From A Chat
+
+For a quick check you don't need a workflow: a **watch** keeps an eye on something from the chat you're in and speaks up there only when it changes.
+
+- Type `/watch` (or `/loop`) and what to watch. `/watch 10m https://status.example.com` watches a page and ``/watch 5m `gh pr checks 590` `` a command, set at once with no model call. Leave out the interval and it paces itself: every 5 minutes, slower while nothing changes, up to an hour.
+- Anything else, such as `/watch is the PR ready to merge? every 30m`, goes to Row-Bot, which sets the watch. A question that needs judgement is checked by the chat's own model, at most every 15 minutes, with read-only tools only. A check that finds nothing new never shows in the chat.
+- A command that only reads is set as it is. Any other command asks first, by the chat's approval level, once, when the watch is set; each check checks it again, and on **Block** only commands that just read run. Pages must be public.
+- The watch's card, above the message box and in Conversation details, shows its last check, its changes and what its checks used, with **Check now**, **Pause**, **Watch 24 hours longer** and **Stop**.
+- A watch lasts 24 hours, and up to 7 days. It stops after 20 changes, and Row-Bot keeps at most 10 watches across your chats. When one ends, or can't be extended any more, **Make this a workflow** on its card opens a new workflow filled in from it, to review and save; saving stops the watch. Choose a workflow for checks that should run for longer, on their own.
 
 ## Workflow Settings
 

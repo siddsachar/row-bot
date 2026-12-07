@@ -2,9 +2,11 @@
 
 Each recording belongs to the conversation that started it. Starting one goes through the
 approval gate (the tools ask); stopping one never needs approval. A recording stops when it's
-asked to, at its time limit, before its video outgrows what a chat can hold, when its
-conversation is deleted and when Row-Bot quits. The finished video (H.264 MP4) is saved to the
-conversation's files, where the chat shows it with a preview; the working files go.
+asked to, when its conversation is deleted and when Row-Bot quits; a screen recording also at its
+time limit and before its video outgrows what a chat can hold. A browser recording has no time
+limit: it carries on in parts instead, each a file a chat can hold, and the video tool joins them
+(V8). The finished video (H.264 MP4) is saved to the conversation's files as a working file
+(``present`` shows it to the person); the capture's own files go.
 
 The backends do the capturing: ``browser.recording`` records the conversation's page in the
 managed browser, ``computer_use.recording`` records the main display through Cua Driver. A
@@ -33,13 +35,16 @@ logger = logging.getLogger(__name__)
 RECORDING_ID = re.compile(r"rec-[0-9a-f]{8}")
 Kind = Literal["browser", "screen"]
 Status = Literal["recording", "saving", "saved", "failed"]
-StoppedBy = Literal["", "you", "agent", "limit", "size", "conversation", "quit", "closed", "error"]
+StoppedBy = Literal["", "you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error"]
 # Why a recording has no video, as the client words it.
 Problem = Literal["", "not_saved", "too_large", "nothing_recorded"]
 
+KINDS = ("browser", "screen")
+# A screen recording's time limit (a browser recording has none).
 DEFAULT_MINUTES = 5
-MAX_MINUTES: dict[str, int] = {"browser": 60, "screen": 60}
-# A chat holds files up to MAX_ATTACHMENT_BYTES; recordings stop before their video reaches this.
+MAX_MINUTES = 60
+# A chat holds files up to MAX_ATTACHMENT_BYTES: a screen recording stops, and a browser recording starts a new
+# part, before a video reaches this.
 SIZE_LIMIT = 190 * 1024 * 1024
 # Finished recordings listed per conversation (their videos stay in its files).
 KEEP_PER_CONVERSATION = 100
@@ -55,6 +60,54 @@ class Capture(Protocol):
     def request_stop(self, reason: str) -> None: ...
 
 
+# Marked moments: what happens next while a recording runs.
+BEATS = ("live", "work", "cut")
+# What Row-Bot did while recording, for a video's camera to follow: clicks, typing, scrolls, pages or apps opened.
+ACTIONS = ("click", "type", "scroll", "open")
+MAX_ACTIONS = 500
+
+
+class Log:
+    """What a capture logs while it records, kept with its recording (``finished``): beats marked on its clock, and
+    what was done. A capture has ``_lock``, ``beats``, ``actions`` and ``_now()`` (seconds into it)."""
+
+    _lock: Any
+    beats: list[tuple[float, str, str, str]]
+    actions: list[list[Any]]
+
+    def _now(self) -> float:
+        raise NotImplementedError
+
+    def beat(self, kind: str, note: str = "", line: str = "") -> float:
+        """Mark this moment, with what happens next and the words said over it; its seconds into the recording."""
+        if kind not in BEATS:
+            raise ValueError(f"A beat is {', '.join(BEATS)}.")
+        at = round(self._now(), 2)
+        with self._lock:
+            self.beats.append((at, kind, str(note or "")[:120], str(line or "")[:300]))
+        return at
+
+    def act(self, kind: str, box: tuple[float, float, float, float] | None = None, note: str = "") -> None:
+        """Something is being done now, on this box of the picture (x, y, width, height, each 0–1 across it; no
+        size: a point; no box: the whole picture)."""
+        if kind not in ACTIONS:
+            raise ValueError(f"An action is {', '.join(ACTIONS)}.")
+        x, y, width, height = box or (0.0, 0.0, 1.0, 1.0)
+        x, y = min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y)))
+        width, height = min(1.0 - x, max(0.0, float(width))), min(1.0 - y, max(0.0, float(height)))
+        now = round(self._now(), 2)
+        with self._lock:
+            self.actions.append([now, now, kind, round(x, 4), round(y, 4), round(width, 4), round(height, 4),
+                                 str(note or "")[:80]])
+            del self.actions[:-MAX_ACTIONS]
+
+    def act_done(self) -> None:
+        """The last action has finished (typing ends after its last key)."""
+        with self._lock:
+            if self.actions:
+                self.actions[-1][1] = round(self._now(), 2)
+
+
 @dataclass
 class Recording:
     recording_id: str
@@ -67,7 +120,10 @@ class Recording:
     ended_at: float | None = None
     duration_seconds: float = 0.0
     media_ref: str = ""
+    # A long browser recording's later parts, in order, after its first (``media_ref``).
+    later_parts: list[str] = field(default_factory=list)
     mime_type: str = ""
+    # Every part together.
     size_bytes: int = 0
     problem: Problem = ""
     # Marked moments: [seconds into the recording, live | work | cut, a note, the line said over it] (5.3.1 B4).
@@ -114,6 +170,13 @@ def working_path(record: Recording) -> Path:
     return folder / (f"{record.recording_id}.mp4" if record.kind == "browser" else record.recording_id)
 
 
+def _working_files(record: Recording) -> list[Path]:
+    """What the backend wrote: a browser recording's parts, or a screen recording's folder."""
+
+    path = working_path(record)
+    return [path, *sorted(path.parent.glob(f"{record.recording_id}-*.mp4"))] if record.kind == "browser" else [path]
+
+
 def _record_path(record: Recording) -> Path:
     return _conversation_folder(record.conversation_id) / f"{record.recording_id}.json"
 
@@ -127,8 +190,8 @@ def _data(record: Recording) -> dict[str, Any]:
         "recording_id": record.recording_id, "conversation_id": record.conversation_id, "kind": record.kind,
         "started_at": record.started_at, "max_seconds": record.max_seconds, "status": record.status,
         "stopped_by": record.stopped_by, "ended_at": record.ended_at, "duration_seconds": record.duration_seconds,
-        "media_ref": record.media_ref, "mime_type": record.mime_type, "size_bytes": record.size_bytes,
-        "problem": record.problem, "beats": record.beats, "trail": record.trail, "actions": record.actions,
+        "media_ref": record.media_ref, "later_parts": record.later_parts, "mime_type": record.mime_type,
+        "size_bytes": record.size_bytes, "problem": record.problem, "beats": record.beats, "trail": record.trail, "actions": record.actions,
     }
 
 
@@ -156,14 +219,16 @@ def _remove(path: Path) -> None:
 def _load(path: Path) -> Recording | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if not RECORDING_ID.fullmatch(str(data.get("recording_id") or "")) or data.get("kind") not in MAX_MINUTES:
+        if not RECORDING_ID.fullmatch(str(data.get("recording_id") or "")) or data.get("kind") not in KINDS:
             return None
         return Recording(
             recording_id=data["recording_id"], conversation_id=str(data["conversation_id"]), kind=data["kind"],
             started_at=float(data["started_at"]), max_seconds=int(data["max_seconds"]),
             status=data.get("status") or "failed", stopped_by=data.get("stopped_by") or "",
             ended_at=data.get("ended_at"), duration_seconds=float(data.get("duration_seconds") or 0),
-            media_ref=str(data.get("media_ref") or ""), mime_type=str(data.get("mime_type") or ""),
+            media_ref=str(data.get("media_ref") or ""),
+            later_parts=[str(ref) for ref in data.get("later_parts") or []],
+            mime_type=str(data.get("mime_type") or ""),
             size_bytes=int(data.get("size_bytes") or 0), problem=data.get("problem") or "",
             beats=[[float(at), str(kind), str(note), str(line[0]) if line else ""]
                    for at, kind, note, *line in data.get("beats") or [] if kind in {"live", "work", "cut"}][:200],
@@ -197,7 +262,8 @@ def _ensure_loaded() -> None:
                 record.status, record.problem = "failed", "not_saved"
                 record.stopped_by = record.stopped_by or "quit"
                 record.ended_at = record.ended_at or record.started_at
-                _remove(working_path(record))
+                for path in _working_files(record):
+                    _remove(path)
                 _save(record)
             record.done.set()
             _RECORDS[record.recording_id] = record
@@ -231,24 +297,25 @@ def _changed() -> None:
 # ── Starting and stopping ───────────────────────────────────────────────────
 
 
-def minutes(value: object, kind: Kind) -> int:
-    """The time limit asked for, kept within the kind's maximum (5 minutes by default)."""
+def minutes(value: object) -> int:
+    """A screen recording's time limit asked for, kept within its maximum (5 minutes by default)."""
 
     try:
         chosen = int(value) if value not in (None, "", 0) else DEFAULT_MINUTES
     except (TypeError, ValueError):
         chosen = DEFAULT_MINUTES
-    return max(1, min(chosen, MAX_MINUTES[kind]))
+    return max(1, min(chosen, MAX_MINUTES))
 
 
 def start(
     conversation_id: str,
     kind: Kind,
     *,
-    max_minutes: int,
+    max_minutes: int | None,
     begin: Callable[[Recording, Path], Capture],
 ) -> Recording:
-    """Start one; *begin* starts the backend and returns its capture (or raises RecordingError)."""
+    """Start one, with a time limit or none (``max_minutes`` None); *begin* starts the backend and returns its
+    capture (or raises RecordingError)."""
 
     conversation = str(conversation_id or "").strip()
     if not conversation:
@@ -268,7 +335,7 @@ def start(
             conversation_id=conversation,
             kind=kind,
             started_at=time.time(),
-            max_seconds=minutes(max_minutes, kind) * 60,
+            max_seconds=0 if max_minutes is None else minutes(max_minutes) * 60,
         )
         _RECORDS[record.recording_id] = record
     path = working_path(record)
@@ -297,6 +364,7 @@ def finished(record: Recording, reason: str, video: Path | None) -> None:
         record.beats = [list(beat) for beat in getattr(record.capture, "beats", None) or []][:200]
         record.trail = [list(point) for point in getattr(record.capture, "trail", None) or []][-2_000:]
         record.actions = [list(action) for action in getattr(record.capture, "actions", None) or []][-500:]
+        parts = [Path(part) for part in getattr(record.capture, "parts", None) or []][1:]
         record.stopped_by = record.stopped_by or _stopped_by(reason)
         record.ended_at = time.time()
         record.duration_seconds = max(0.0, record.ended_at - record.started_at)
@@ -305,30 +373,22 @@ def finished(record: Recording, reason: str, video: Path | None) -> None:
         if video is None or not video.is_file() or video.stat().st_size == 0:
             problem = "nothing_recorded" if reason != "error" else "not_saved"
         else:
-            from row_bot.application.attachments import MAX_ATTACHMENT_BYTES, AttachmentError, register_attachment
-
-            size = video.stat().st_size
-            if size > MAX_ATTACHMENT_BYTES:
-                problem = "too_large"
-            else:
-                data = video.read_bytes()
-                name = "generated-recording.mp4" if record.kind == "browser" else "generated-screen-recording.mp4"
-                try:
-                    saved = register_attachment(record.conversation_id, name, data)
-                except AttachmentError:
-                    problem = "not_saved"  # The conversation is gone or can't take files now.
-                else:
-                    if saved.get("mime_type") != "video/mp4":
-                        problem = "not_saved"
-                    else:
-                        record.media_ref = str(saved["attachment_ref"])
-                        record.mime_type = "video/mp4"
-                        record.size_bytes = size
+            refs: list[str] = []
+            for number, part in enumerate([video, *parts], start=1):
+                problem, ref = _save_part(record, part, number)
+                if problem:
+                    break
+                refs.append(ref)
+                record.size_bytes += part.stat().st_size
+            if not problem:
+                record.media_ref, record.later_parts = refs[0], refs[1:]
+                record.mime_type = "video/mp4"
     except OSError:
         logger.warning("Could not save a finished recording", exc_info=True)
         problem = "not_saved"
     finally:
-        _remove(working_path(record))
+        for path in _working_files(record):
+            _remove(path)
         with _LOCK:
             record.problem = problem
             record.status = "failed" if problem else "saved"
@@ -339,8 +399,27 @@ def finished(record: Recording, reason: str, video: Path | None) -> None:
         logger.info("Recording ended (%s, %s)", record.kind, record.status)
 
 
+def _save_part(record: Recording, video: Path, number: int) -> tuple[Problem, str]:
+    """Save one part of a recording's video to the conversation's files: a problem, or its reference."""
+    from row_bot.application.attachments import MAX_ATTACHMENT_BYTES, AttachmentError, register_attachment
+
+    if video.stat().st_size > MAX_ATTACHMENT_BYTES:
+        return "too_large", ""
+    name = "generated-recording" if record.kind == "browser" else "generated-screen-recording"
+    try:
+        saved = register_attachment(record.conversation_id, f"{name}{f'-part-{number}' if number > 1 else ''}.mp4",
+                                    video.read_bytes(), role="working",
+                                    output_id=record.recording_id + (f"-{number}" if number > 1 else ""))
+    except AttachmentError:
+        return "not_saved", ""  # The conversation is gone or can't take files now.
+    if saved.get("mime_type") != "video/mp4":
+        return "not_saved", ""
+    return "", str(saved["attachment_ref"])
+
+
 def _stopped_by(reason: str) -> StoppedBy:
-    return reason if reason in {"you", "agent", "limit", "size", "conversation", "quit", "closed", "error"} else "error"  # type: ignore[return-value]
+    return reason if reason in {"you", "agent", "limit", "size", "disk", "conversation", "quit", "closed",
+                                "error"} else "error"  # type: ignore[return-value]
 
 
 def stop(recording_id: str, *, by: StoppedBy) -> Recording | None:
@@ -465,6 +544,7 @@ def view(record: Recording) -> dict[str, Any]:
         "max_seconds": record.max_seconds,
         "stopped_by": record.stopped_by,
         "media_ref": record.media_ref or None,
+        "later_parts": record.later_parts,
         "mime_type": record.mime_type or None,
         "size_bytes": record.size_bytes or None,
         "problem": record.problem,
@@ -480,6 +560,18 @@ def clock_words(seconds: float) -> str:
     return f"{hours}:{mins:02d}:{secs:02d}" if hours else f"{mins}:{secs:02d}"
 
 
+def beat_words(kind: str, at: float, line: str) -> str:
+    """The result of marking a beat: when, what the video does with it, and how long its line takes to say."""
+    from row_bot.sound import speaking_seconds
+
+    said = speaking_seconds(line)
+    return (f"Marked {kind} at {clock_words(at)}"
+            + {"live": ": shown as it happens.", "work": ": sped up in the video.",
+               "cut": ": left out of the video."}[kind]
+            + (f" Its line takes about {said:.0f} s to say: stay on this step about that long." if kind == "live"
+               and said >= 1 else ""))
+
+
 def size_words(size: int) -> str:
     if size >= 1024 * 1024:
         return f"{size / (1024 * 1024):.1f} MB"
@@ -492,18 +584,30 @@ def summary(record: Recording) -> str:
     what = "Row-Bot's browser" if record.kind == "browser" else "the screen"
     if record.status == "recording":
         return (f"Recording {record.recording_id}: recording {what} in this chat "
-                f"(stops by itself after {record.max_seconds // 60} minutes).")
+                + (f"(stops by itself after {record.max_seconds // 60} minutes)." if record.max_seconds
+                   else "until it's stopped. Stop it when the steps are done."))
     if record.status == "saving":
         return f"Recording {record.recording_id}: stopped; the video of {what} is being saved."
     if record.status == "saved":
         beats = "; ".join(f"{clock_words(at)} {kind}{f' ({note})' if note else ''}"
                           for at, kind, note, *_line in record.beats)
-        return (f"Recording {record.recording_id}: saved {clock_words(record.duration_seconds)} of {what} "
-                f"({size_words(record.size_bytes)}) to this chat's files; the person sees it in the chat."
+        from row_bot.media_sources import identity_of
+
+        # Its output first (W4): history masking keeps a result's first line.
+        named = identity_of(record.media_ref)
+        early = "stopped early because the disk was full. " if record.stopped_by == "disk" else ""
+        return (f"Recording {record.recording_id}: "
+                + (f"{named}\n{early.capitalize()}Saved" if named else f"{early}{'Saved' if early else 'saved'}")
+                + f" {clock_words(record.duration_seconds)} of {what} ("
+                + (f"in {len(record.later_parts) + 1} parts, " if record.later_parts else "")
+                + f"{size_words(record.size_bytes)}) to this chat's files: present shows it to the person."
                 + (f" Beats: {beats}. The video tool makes scenes from them (recording={record.recording_id})."
-                   if beats else ""))
+                   if beats else f" The video tool makes a scene of each burst of what was done "
+                   f"(recording={record.recording_id})." if record.actions else ""))
     reason = {
         "too_large": "the video was too large to save to the chat",
         "nothing_recorded": "nothing was recorded",
     }.get(record.problem, "the video couldn't be saved")
+    if record.stopped_by == "disk":
+        return f"Recording {record.recording_id}: stopped early because the disk was full, and {reason}."
     return f"Recording {record.recording_id}: stopped, but {reason}."

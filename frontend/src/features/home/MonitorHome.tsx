@@ -17,6 +17,7 @@ import {
   TriangleAlert,
 } from 'lucide-react';
 import type {
+  ActivitySummary,
   MonitorLogs,
   SystemDiagnosis,
   SystemDiagnosisCheck,
@@ -50,6 +51,7 @@ import BackgroundProcesses, {
   type BackgroundProcessesIo,
 } from './BackgroundProcesses';
 import type { LearningIO } from '../learning/learning-state';
+import ActivityToday from './ActivityToday';
 
 export type MonitorAvailability =
   'available' | 'missing' | 'unavailable' | 'corrupt';
@@ -121,6 +123,12 @@ export type MonitorSnapshot = {
     entries: MonitorLogEntry[];
     full_available: boolean;
   };
+  /** Row-Bot Voice's recent replies, once it has spoken one. */
+  voice?: {
+    turns: number;
+    first_audio_p50_ms: number;
+    first_audio_p90_ms: number;
+  } | null;
 };
 
 /** Failed workflow runs are fixed on the Workflows tab. */
@@ -160,6 +168,11 @@ export type MonitorHomeProps = {
   processes?: BackgroundProcessesIo;
   /** Learning (preview), when this build has it: training shows as a row with Stop. */
   learning?: LearningIO | null;
+  /** Today's count from the activity log (D1), linking to Settings › Activity. */
+  loadActivitySummary?: (
+    since: number,
+    signal?: AbortSignal,
+  ) => Promise<ActivitySummary>;
   now?: Date;
 };
 
@@ -200,16 +213,14 @@ const TILES: {
     icon: Cpu,
     match: (check) =>
       ['Ollama', 'Model', 'Cloud API', 'TTS'].includes(check.name) ||
-      ['Models', 'Providers', 'Voice'].includes(check.settings_tab),
+      ['Models', 'Voice'].includes(check.settings_tab),
   },
   {
-    // Accounts, channels and connections are all apps now; older checks still name their old pages.
     key: 'channels',
     label: 'Apps',
     icon: Plug,
     match: (check) =>
-      ['MCP', 'Plugins'].includes(check.name) ||
-      ['Channels', 'Accounts', 'MCP', 'Plugins'].includes(check.settings_tab),
+      ['MCP', 'Plugins'].includes(check.name) || check.settings_tab === 'Apps',
   },
   {
     key: 'mcp',
@@ -234,7 +245,7 @@ const TILES: {
     match: (check) =>
       ['Knowledge', 'FAISS Index', 'Wiki Vault', 'Documents'].includes(
         check.name,
-      ) || ['Knowledge', 'Documents'].includes(check.settings_tab),
+      ) || ['Memory', 'Documents'].includes(check.settings_tab),
   },
   {
     key: 'storage',
@@ -244,23 +255,20 @@ const TILES: {
   },
 ];
 
+/** A check's Settings page by the page's own name (its settings_tab). */
 const SETTINGS_ROUTES: Record<string, string> = {
+  Preferences: 'preferences',
+  Buddy: 'buddy',
   Models: 'models',
-  Providers: 'models',
   Voice: 'voice',
-  Channels: 'apps',
-  Accounts: 'apps',
-  MCP: 'apps',
-  Plugins: 'apps',
-  Skills: 'skills',
-  Tools: 'tools',
-  Knowledge: 'knowledge',
+  Memory: 'knowledge',
   Documents: 'documents',
   Tracker: 'tracker',
-  Buddy: 'buddy',
-  Preferences: 'preferences',
+  Tools: 'tools',
+  Skills: 'skills',
+  Apps: 'apps',
   System: 'system',
-  Access: 'access',
+  'Devices & remote access': 'access',
 };
 
 function settingsLabel(route: string) {
@@ -927,6 +935,7 @@ export default function MonitorHome({
   writeClipboard,
   processes,
   learning = null,
+  loadActivitySummary,
   now: suppliedNow,
 }: MonitorHomeProps) {
   const notify = useNotify();
@@ -1389,6 +1398,9 @@ export default function MonitorHome({
           }
         />
       )}
+      {loadActivitySummary && (
+        <ActivityToday load={loadActivitySummary} now={suppliedNow} />
+      )}
       {processes && <BackgroundProcesses io={processes} learning={learning} />}
       {startupWarnings && startupWarnings.length > 0 && (
         <section
@@ -1459,6 +1471,8 @@ export default function MonitorHome({
                   : !snapshot.dream.enabled
                     ? 'Dream Cycle is off (Settings › Preferences).'
                     : `Dream Cycle ${snapshot.dream.window} · ${snapshot.dream.last_run ? `ran ${relativeTime(snapshot.dream.last_run, now)}` : 'not run yet'}`}
+                {snapshot.voice &&
+                  ` · Voice replies start in ${(snapshot.voice.first_audio_p50_ms / 1000).toFixed(1)} s (9 in 10 within ${(snapshot.voice.first_audio_p90_ms / 1000).toFixed(1)} s)`}
               </p>
             </header>
             {metrics.length ? (

@@ -267,6 +267,17 @@ def _registered_tools() -> dict[str, dict[str, Any]]:
     return result
 
 
+def _browser_runtime_state() -> str:
+    """Row-Bot's own Chromium, from its files only (no launch, no network): "installed" once the install
+    finished, so Settings stops offering Install (G12)."""
+    try:
+        from row_bot.browser.runtime import check_managed_browser_runtime
+
+        return "installed" if check_managed_browser_runtime().ready else "not_installed"
+    except Exception:  # noqa: BLE001 - the browser extra may be missing; the state is then unknown
+        return "cached_unknown"
+
+
 def _enabled(
     tool_id: str,
     saved: Mapping[str, Any],
@@ -376,7 +387,9 @@ def _buddy(root: Path) -> dict[str, Any]:
     bubbles = _text(config.get("bubble_verbosity") or "normal", 32)
     if bubbles not in _BUDDY_BUBBLE_OPTIONS:
         bubbles = "normal"
-    pack_id = _text(config.get("pack_id") or "glyph", 128)
+    from row_bot.buddy.config import DEFAULT_PACK_ID
+
+    pack_id = _text(config.get("pack_id") or DEFAULT_PACK_ID, 128)
     packs = _buddy_pack_rows(root, pack_id)
     if packs and not any(item["selected"] for item in packs):
         pack_id = packs[0]["pack_id"]
@@ -418,8 +431,100 @@ def _whisper_installed(root: Path, size: str) -> bool:
         return False
 
 
+def _live_providers() -> list[dict[str, Any]]:
+    """Each Live voice front, its price and whether its provider key is saved (never the key)."""
+    try:
+        from row_bot.voice.live_voice import live_voice_readiness
+
+        return live_voice_readiness()
+    except Exception:
+        from row_bot.voice.live_voice import live_voice_rows
+
+        return live_voice_rows({})
+
+
+def _voice_language(runtime: Mapping[str, Any], local: Mapping[str, Any], chosen: str) -> dict[str, Any]:
+    """Settings › Voice › Language: the choices, Kokoro's voices for other languages, and a plain notice
+    for each engine in use that can't understand the language chosen (or the one it keeps hearing)."""
+    from row_bot.voice import languages
+
+    engines = {
+        languages.WHISPER_ENGINE: "Whisper",
+        languages.SENSEVOICE_ENGINE: "SenseVoice",
+    }
+    notices = []
+    uses = [("dictation", "runtime.dictation_model", _text(runtime.get("dictation_model") or "local-whisper", 128))]
+    if (runtime.get("talk_provider") or "local") == "local":
+        uses.insert(0, ("talk", "runtime.talk_model", _text(runtime.get("talk_model") or "local-whisper", 128)))
+    for use, field, engine in uses:
+        understood = languages.engine_languages(engine)
+        if understood is None:
+            continue
+        heard = chosen == languages.AUTO
+        language = languages.heard_often(understood) if heard else chosen
+        if language is None or language in understood:
+            continue
+        from row_bot.voice import speech_models
+
+        model = speech_models.by_engine(engine)
+        others = ["Whisper"]
+        if (engine != languages.SENSEVOICE_ENGINE and _text(local.get("sensevoice_model_path"))
+                and language in languages.SENSEVOICE_LANGUAGES):
+            others.append("SenseVoice")
+        notices.append({
+            "use": use,
+            "engine": model.name if model is not None else engines.get(engine, engine),
+            "understands": [languages.name(code) for code in sorted(understood)],
+            "language": language,
+            "language_label": languages.name(language),
+            "heard": heard,
+            "alternatives": others,
+            "switch_field": field,
+            "switch_value": languages.WHISPER_ENGINE,
+        })
+    return {
+        "options": [{"value": languages.AUTO, "label": "Detect automatically"},
+                    *sorted(({"value": code, "label": label} for code, label in languages.LANGUAGES.items()),
+                            key=lambda row: row["label"])],
+        # What the chosen voice speaks: a cloud voice with its key saved, else Kokoro.
+        "spoken": sorted(_spoken_languages(runtime)),
+        "voice_options": [
+            {"language": language, "label": languages.name(language), "options": _choice_rows(voices)}
+            for language, voices in languages.KOKORO_VOICES.items()
+        ],
+        "notices": notices,
+    }
+
+
+def _spoken_languages(runtime: Mapping[str, Any]) -> frozenset[str]:
+    from row_bot.voice import cloud_speech, languages
+
+    found = cloud_speech.option(str(runtime.get("speech_output_provider") or ""), "speak")
+    if found is not None and cloud_speech.key_saved(found):
+        return found.speaks
+    return languages.KOKORO_LANGUAGES
+
+
+def _cloud_labels(part: str) -> dict[str, str]:
+    from row_bot.voice import cloud_speech
+
+    return {option.id: option.label for option in cloud_speech.OPTIONS if option.part == part}
+
+
+def _cloud_speech(runtime: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Each cloud speech option, its price and whether its key is saved (never the key)."""
+    from row_bot.voice import cloud_speech
+    from row_bot.voice.runtime import VoiceRuntimeSettings, cloud_voice_settings
+
+    return cloud_speech.rows(VoiceRuntimeSettings(**cloud_voice_settings(dict(runtime))), _credential_status)
+
+
 def _voice(root: Path) -> dict[str, Any]:
+    from row_bot.voice.runtime import talk_and_realtime
+
     runtime = _mapping(_read_json(root / "voice_runtime_settings.json", default={}))
+    # An older file's "Listen with: OpenAI Realtime" reads as listening locally (its model kept for Live voice).
+    runtime = {**runtime, **talk_and_realtime(dict(runtime))}
     local = _mapping(_read_json(root / "voice_settings.json", default={}))
     tts = _mapping(_read_json(root / "tts_settings.json", default={}))
     whisper = _text(local.get("whisper_model") or "small", 32)
@@ -435,6 +540,14 @@ def _voice(root: Path) -> dict[str, Any]:
         speed = max(0.5, min(2.0, float(tts.get("speed", 1.0))))
     except (TypeError, ValueError):
         speed = 1.0
+    from row_bot.voice import languages
+
+    speech_language = languages.setting(runtime.get("speech_language"))
+    picked = _mapping(tts.get("language_voices"))
+    language_voices = {
+        language: picked.get(language) if picked.get(language) in voices else languages.KOKORO_PRESETS[language]
+        for language, voices in languages.KOKORO_VOICES.items()
+    }
     return {
         "availability": "available",
         "runtime": {
@@ -452,14 +565,15 @@ def _voice(root: Path) -> dict[str, Any]:
             "speech_output_model": _text(
                 runtime.get("speech_output_model") or "local-kokoro", 128
             ),
-            "speech_output_voice": _text(
-                runtime.get("speech_output_voice") or tts_voice, 64
-            ),
+            "realtime_model": _text(runtime["realtime_model"], 128),
             "realtime_voice": realtime_voice,
             "captions_enabled": runtime.get("captions_enabled") is not False,
-            "talk_auto_start": runtime.get("talk_auto_start") is True,
-            "realtime_fallback_to_local": runtime.get("realtime_fallback_to_local")
-            is not False,
+            "turn_eagerness": runtime.get("turn_eagerness")
+            if runtime.get("turn_eagerness") in {"relaxed", "normal", "eager"}
+            else "normal",
+            "push_to_talk": runtime.get("push_to_talk") is True,
+            "speech_language": speech_language,
+            "wake_word": runtime.get("wake_word") is True,
         },
         "local": {
             "whisper_model": whisper,
@@ -472,17 +586,18 @@ def _voice(root: Path) -> dict[str, Any]:
         "tts": {
             "installed": (root / "kokoro" / "kokoro-v1.0.fp16.onnx").is_file()
             and (root / "kokoro" / "voices-v1.0.bin").is_file(),
-            "enabled": tts.get("enabled") is True,
             "voice": tts_voice,
             "speed": speed,
-            "auto_speak": tts.get("auto_speak") is not False,
+            "language_voices": language_voices,
         },
-        "openai_realtime_credential": _credential_status("OPENAI_API_KEY"),
+        "language": _voice_language(runtime, local, speech_language),
+        "live_providers": _live_providers(),
+        "cloud_speech": _cloud_speech(runtime),
         "talk_providers": _choice_rows(
-            {"local": "Local", "openai_realtime": "OpenAI Realtime"}
+            {"local": "Local", **_cloud_labels("listen")}
         ),
         "dictation_providers": _choice_rows({"local": "Local"}),
-        "speech_output_providers": _choice_rows({"local": "Local"}),
+        "speech_output_providers": _choice_rows({"local": "Local", **_cloud_labels("speak")}),
         "whisper_options": _choice_rows(_WHISPER_OPTIONS),
         "realtime_voice_options": _choice_rows(_REALTIME_VOICE_OPTIONS),
         "tts_voice_options": _choice_rows(_TTS_VOICE_OPTIONS),
@@ -513,9 +628,9 @@ def _system(
 
     cua_state = readiness(enabled=bool(_enabled("computer_use", tools, registered)))
     cua_platform = platform.system().casefold()
-    log_level = _text(user.get("file_log_level") or "DEBUG", 16).upper()
+    log_level = _text(user.get("file_log_level") or "INFO", 16).upper()
     if log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
-        log_level = "DEBUG"
+        log_level = "INFO"
     workspace = _text(filesystem.get("workspace_root"), 4096)
     selected_ops = _strings(
         filesystem.get("selected_operations"), allowed=_FILESYSTEM_OPERATIONS
@@ -542,7 +657,7 @@ def _system(
         "browser": {
             "available": "browser" in registered or "browser" in tools,
             "enabled": _enabled("browser", tools, registered),
-            "runtime_state": "cached_unknown",
+            "runtime_state": _browser_runtime_state(),
         },
         "computer_use": {
             "available": "computer_use" in registered or "computer_use" in tools,
@@ -633,14 +748,26 @@ def _mobile_access(root: Path) -> dict[str, Any]:
                     "active_devices": 0,
                     "active_sessions": 0,
                 }
+            # Counted as Settings › Devices lists them: still signed in (a session not
+            # signed out or run out), and never this computer's own windows (F7).
+            from datetime import datetime, timezone
+
+            from row_bot.access.service import THIS_COMPUTER_ROUTE
+
+            live = (
+                "FROM access_sessions s JOIN access_devices d ON d.id = s.device_id "
+                "WHERE s.revoked_at IS NULL AND d.revoked_at IS NULL "
+                "AND COALESCE(d.access_route, '') != ? AND s.expires_at > ?"
+            )
+            now = datetime.now(timezone.utc).isoformat()
             devices = int(
                 connection.execute(
-                    "SELECT COUNT(*) FROM access_devices WHERE revoked_at IS NULL"
+                    f"SELECT COUNT(DISTINCT d.id) {live}", (THIS_COMPUTER_ROUTE, now)
                 ).fetchone()[0]
             )
             sessions = int(
                 connection.execute(
-                    "SELECT COUNT(*) FROM access_sessions WHERE revoked_at IS NULL"
+                    f"SELECT COUNT(*) {live}", (THIS_COMPUTER_ROUTE, now)
                 ).fetchone()[0]
             )
         finally:
@@ -1602,9 +1729,8 @@ def _preferences(root: Path) -> dict[str, Any]:
     channel = _text(updates.get("channel") or "stable", 16)
     if channel not in {"stable", "beta"}:
         channel = "stable"
-    window_mode = _text(app.get("window_mode") or "ask", 16)
-    if window_mode not in {"ask", "native", "browser"}:
-        window_mode = "ask"
+    # "ask", the default before 5.4, is the app window: it opens first, else the browser.
+    window_mode = "browser" if app.get("window_mode") == "browser" else "native"
     try:
         start = max(0, min(23, int(dream.get("window_start", 1))))
         end = max(0, min(23, int(dream.get("window_end", 5))))
@@ -1619,6 +1745,7 @@ def _preferences(root: Path) -> dict[str, Any]:
             "self_improvement_enabled": identity.get("self_improvement") is not False,
         },
         "window_mode": window_mode,
+        "desktop_notifications": user.get("desktop_notifications") is not False,
         "dream_cycle": {
             "enabled": dream.get("enabled") is not False,
             "window_start": start,
@@ -1640,15 +1767,14 @@ def _preferences(root: Path) -> dict[str, Any]:
 def _learning(root: Path) -> dict[str, Any]:
     """Learning's saved settings, read by its switch alone (no store, no other import).
 
-    ``has_data`` is a path check: Learning data kept after turning it off. Without the
-    preview flag (O34) the page is unavailable.
+    ``has_data`` is a path check: Learning data kept after turning it off.
     """
 
     from row_bot import learning
 
     settings = learning.read_settings(root)
     return {
-        "availability": "available" if settings.readable and learning.preview_enabled() else "unavailable",
+        "availability": "available" if settings.readable else "unavailable",
         "enabled": settings.enabled,
         "paused": settings.paused,
         "sources": {
@@ -1658,6 +1784,7 @@ def _learning(root: Path) -> dict[str, Any]:
         },
         "apply_mode": settings.apply_mode,
         "monthly_token_limit": settings.monthly_token_limit,
+        "experimental": settings.experimental,
         "train_in_quiet_hours": settings.train_in_quiet_hours,
         "train_where": settings.train_where,
         "has_data": learning.store_exists(root),
@@ -1711,20 +1838,26 @@ SETTING_DEFAULTS: dict[str, dict[str, Any]] = {
         "runtime.dictation_model": "local-whisper",
         "runtime.speech_output_provider": "local",
         "runtime.speech_output_model": "local-kokoro",
+        "runtime.realtime_model": "gpt-realtime-2",
         "runtime.realtime_voice": "marin",
         "runtime.captions_enabled": True,
-        "runtime.talk_auto_start": False,
-        "runtime.realtime_fallback_to_local": True,
+        "runtime.turn_eagerness": "normal",
+        "runtime.push_to_talk": False,
+        "runtime.speech_language": "auto",
+        "runtime.wake_word": False,
         "local.whisper_model": "small",
-        "tts.enabled": False,
         "tts.voice": "af_heart",
         "tts.speed": 1.0,
-        "tts.auto_speak": True,
+        "tts.language_voices.es": "ef_dora",
+        "tts.language_voices.fr": "ff_siwis",
+        "tts.language_voices.hi": "hf_alpha",
+        "tts.language_voices.it": "if_sara",
+        "tts.language_voices.pt": "pf_dora",
     },
     "system": {
         "remote_access.listen_mode": "local_only",
         "tunnel.provider": "ngrok",
-        "logging.level": "DEBUG",
+        "logging.level": "INFO",
     },
     "documents": {
         "processing_model": "",
@@ -1741,22 +1874,24 @@ SETTING_DEFAULTS: dict[str, dict[str, Any]] = {
         "identity.name": "Row-Bot",
         "identity.personality": "",
         "identity.self_improvement_enabled": True,
-        "window_mode": "ask",
+        "window_mode": "native",
+        "desktop_notifications": True,
         "dream_cycle.enabled": True,
         "dream_cycle.window_start": 1,
         "dream_cycle.window_end": 5,
         "updates.channel": "stable",
     },
-    # The Learning setup sheet's defaults, with Learning itself off.
+    # Learning on, for learning from corrections; its experimental parts and the personal model off (O195).
     "learning": {
-        "enabled": False,
+        "enabled": True,
         "paused": False,
         "sources.my_chats": True,
         "sources.workflows_and_goals": True,
-        "sources.past_chats": True,
+        "sources.past_chats": False,
         "apply_mode": "ask_first",
         "monthly_token_limit": 2_000_000,
-        "train_in_quiet_hours": True,
+        "experimental": False,
+        "train_in_quiet_hours": False,
         "train_where": "this_computer",
     },
 }
@@ -1771,6 +1906,11 @@ def _revision(value: Mapping[str, Any]) -> str:
         updates.pop("last_check", None)
         updates.pop("last_success", None)
     value.get("system", {}).pop("memory", None)
+    # Voice's language notices follow saved settings, or languages heard lately (in memory): never stale-making.
+    value.get("voice", {}).get("language", {}).pop("notices", None)
+    # Learning's data appears by itself: on a new profile start-up (or Learning's first record) makes its store
+    # after Settings may have been read, and the first Learning change then failed as stale (L-6).
+    value.get("learning", {}).pop("has_data", None)
     return hashlib.sha256(
         json.dumps(
             value, sort_keys=True, ensure_ascii=True, separators=(",", ":")

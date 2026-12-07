@@ -18,7 +18,9 @@ own thread, plus a wake-up whenever something changes):
 Starting is the runner's call (quiet hours, after Dream) or the person's (**Train now**,
 which starts at once when nothing heavy is running and otherwise waits for it). Neither starts
 while another app holds the graphics card's memory (L2c): training would spill out of it and crawl.
-Nothing here runs while Learning is off or paused, or in a build without the preview flag.
+When the person asked (Train now, Continue, and a Train now run continuing once they're done), Row-Bot's
+own idle chat models give the card back first (L-2); never while a chat is answered.
+Nothing here runs while Learning is off or paused.
 """
 
 from __future__ import annotations
@@ -65,6 +67,25 @@ def _gpu_free() -> bool:
     from row_bot.learning.training import hardware
 
     return hardware.gpu_free_for_training()
+
+
+def _release_local_model_server() -> None:
+    """Row-Bot's own local model server (Run on this computer, E1) gives the card back before training claims
+    it, unless it is answering the person (then they are using Row-Bot and training doesn't start). Read through
+    ``sys.modules``: nothing is loaded when it never ran."""
+
+    from row_bot.learning.training.llama_server import release_local_model_server
+
+    release_local_model_server()
+
+
+def _release_idle_models() -> bool:
+    """Row-Bot's own local chat models give the card back (``local_release``): only models this process used,
+    never another app's, and nothing on a runtime while a chat is answered there. True when one went."""
+
+    from row_bot.local_release import release_idle_models
+
+    return bool(release_idle_models())
 
 
 def _memory_free() -> bool:
@@ -122,6 +143,7 @@ class TrainingSupervisor:
         start_threads: bool = True,
         gpu_free: Callable[[], bool] | None = None,
         memory_free: Callable[[], bool] | None = None,
+        release_idle: Callable[[], bool] | None = None,
     ) -> None:
         self._root = root
         self.jobs = TrainingJobs(root, store=store, clock=clock)
@@ -134,6 +156,8 @@ class TrainingSupervisor:
         self.gpu_free: Callable[[], bool] = gpu_free or _gpu_free
         # Whether the computer has the memory (RAM and virtual memory) free that the run needs (O105).
         self.memory_free: Callable[[], bool] = memory_free or _memory_free
+        # Row-Bot's own idle chat models give the card back when the person asked to train (L-2).
+        self.release_idle = release_idle
         self._start_threads = start_threads
         self._lock = threading.RLock()
         self._changed = threading.Condition(self._lock)
@@ -205,6 +229,24 @@ class TrainingSupervisor:
             raise TrainingError("training_changed")
         return job
 
+    def _card_free(self, *, release: bool = False) -> bool:
+        """Whether training may take the graphics card now, once Row-Bot's own local model server was asked to give
+        it back (only asked when nobody is using Row-Bot: callers check the lease first).
+
+        ``release``: the person asked to train (L-2). When the card is still held, Row-Bot's own idle chat models
+        give it back too (Ollama keeps one loaded for half an hour after a chat). Automatic runs keep O51's rule:
+        in quiet hours, after half an hour with nobody using Row-Bot (``freeing.py``)."""
+
+        _release_local_model_server()
+        if self.gpu_free():
+            return True
+        if not release or not (self.release_idle or _release_idle_models)():
+            return False
+        from row_bot.learning.training import hardware
+
+        hardware.forget_memory_reading()  # something was just unloaded: read the card afresh
+        return self.gpu_free()
+
     def train_now(self, job_id: str | None = None) -> Job:
         """Start or continue the current job now; when something heavy runs, as soon as it ends.
 
@@ -222,7 +264,8 @@ class TrainingSupervisor:
                 return job
             if job is None or job.state not in ("planned", "waiting", "paused") or not self.engine.ready():
                 raise TrainingError("nothing_to_train")
-            if self.lease.read().busy or not self.gpu_free() or not self.memory_free():
+            # Nothing is released while a chat (or anything heavy) runs: then it waits for it first.
+            if self.lease.read().busy or not self._card_free(release=True) or not self.memory_free():
                 moved = self.jobs.move(job.id, "waiting", reason="train_now", trigger="train_now")
                 self._ensure_watch()
                 self._notify()
@@ -286,13 +329,15 @@ class TrainingSupervisor:
     # ── Starting a run ──────────────────────────────────────────────────
 
     def start(self, job: Job, trigger: str) -> Job:
-        """Start or resume ``job`` now (the runner's call, after its own checks)."""
+        """Start or resume ``job`` now (the runner's call, after its own checks). A run the person started with
+        Train now continues by itself once nobody has used Row-Bot for a few minutes, and Row-Bot's own idle
+        chat models give the card back for it then (L-2)."""
 
         with self._lock:
             if self._run is not None or self._closed:
                 raise TrainingError("training_changed")
             self._require_on()
-            if not self.gpu_free():
+            if not self._card_free(release=trigger == "train_now" and self.lease.read().free):
                 raise TrainingError("gpu_busy")
             if not self.memory_free():
                 raise TrainingError("memory_busy")
@@ -551,7 +596,7 @@ class TrainingSupervisor:
                 if job is None:
                     self._end_run("learning_off")
                     return False
-                if not settings.enabled or not gate.preview_enabled():
+                if not settings.enabled:
                     self._end_run("learning_off")
                     return False
                 if settings.paused:
@@ -576,7 +621,7 @@ class TrainingSupervisor:
                 return False
             if not settings.enabled or settings.paused or not self.engine.ready():
                 return False  # the runner takes it up again when Learning resumes
-            if not self.lease.read().busy and self.gpu_free() and self.memory_free():
+            if not self.lease.read().busy and self._card_free() and self.memory_free():
                 self._launch(job, "train_now")
             return True
 

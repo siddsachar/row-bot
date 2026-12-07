@@ -2,6 +2,1227 @@
 
 ---
 
+## v5.4.1 - Sandboxes In Chat, Local Models That See, And Steadier Runs
+
+Row-Bot 5.4.1 brings sandboxes into the chat. A sandbox is a second Row-Bot on
+made-up data. Ask Row-Bot to try, test or show something safely, and it makes one,
+brings in the workflow, skill, agent or file you mean, and works there while you
+watch. When you like the result, you keep it, and nothing reaches a real person on
+the way. Models on this computer that can see now get your pictures, and looking at
+a picture never turns on your camera unless you ask. Workflows send their channels
+the answer, not the steps they took to get it, and `row-bot run` waits as long as its
+model asked and leaves a server it started running. A pasted key or sign-in code
+stays out of the chat. 5.4.1 arrives through background updates.
+
+### Sandboxes In Chat
+
+- **Try it safely** - ask Row-Bot to try, test or show something without touching
+  your real data, and it makes a sandbox and works in it. The sandbox shows as its own
+  row in **Settings**, and you can open it to watch. Row-Bot reads the files made
+  there without asking.
+- **Bring what you mean** - workflows, skills (even one Row-Bot has only proposed, or
+  a skill folder in your workspace), agents, MCP servers and files come into the
+  sandbox. An MCP server's keys and sign-ins never do, and plugins get a pointer
+  instead.
+- **Talk to it from your chat** - Row-Bot talks to the sandbox's chats for you, and
+  anything the sandbox waits on comes back to you to answer.
+- **Keep what works** - keep brings a workflow, skill or agent back from the sandbox
+  on your card. Save a starting point, and Reset goes back to it.
+- **Nothing reaches anyone** - in a sandbox, workflows and email go to a made-up
+  outbox. Your sign-ins are chosen once: keys are copied, a ChatGPT or Grok plan is
+  lent, and a sandbox may use your Claude plan through your own Claude app.
+- **Easier to follow** - a sandbox's replies show as formatted text, its list line
+  names its model, and a bring that puts the name in the wrong field is told which
+  field takes it.
+- **Quotes read cleanly** - in a sandbox's reply, code and bold words in a quote stay
+  on their line, and a quote inside a quote is indented.
+- **A sandbox that can answer** - when a sandbox's chats must answer, Row-Bot reuses
+  one with a model, or makes one and asks which of your sign-ins it may use. It says
+  so plainly when a sandbox has no model.
+- **Bring an MCP server into a sandbox with its app turned off** - Row-Bot now does it
+  even while that app is turned off in your chat.
+- **Skills by their own names** - a skill named with hyphens, like `shop-tone`, comes
+  into a sandbox and is edited by that name. If a sandbox can't take a skill, it says
+  why: the SKILL.md needs a name and instructions, and skills that list tools can't be
+  brought in.
+- **On a phone too** - on a phone or in a narrow window, the header shows when you're
+  in a sandbox or a view-only window, and a tap explains what that means.
+
+### Pictures And Local Models
+
+- **A local model that can see gets your pictures** - Row-Bot asks Ollama what each
+  model on this computer can do, so qwen3.5, qwen3.6 and qwen3.8 builds that see are
+  no longer told they can't. A build without its image part still says so. Row-Bot's
+  own local models also download their image reader, and can see pictures as soon as
+  it's installed.
+- **No camera unless you ask** - looking at a picture you named looks at that file.
+  With nothing named, Row-Bot asks what to look at; the screen and the camera are
+  used only when you ask, and they still ask first.
+- **The graphics card comes back** - Row-Bot lets go of its own idle local models,
+  and keeps its hands off the card while Learning trains or checks a version.
+
+### Chats, Workflows And Runs
+
+- **A workflow's channels get its answer** - not the lines it worked through, and
+  keeping its notes no longer cuts that answer short. A run's notice skips a heading
+  its answer opens with, and reads as plain words, without list marks or bold.
+- **Approvals that wait too long** - an approval nobody answers for a day is
+  withdrawn, with a line in the chat. The chat's header says what it's waiting for.
+- **Keys stay out of chats** - a key or sign-in code pasted into a chat stays out of
+  its history, memory and the model.
+- **Search every chat** - conversation search finds every chat, not just the 200
+  newest. A tool result never shows its raw text as a message of its own.
+- **`row-bot run`** - it waits for the wait its model set, then carries on; a server a
+  run started keeps running after the run (the app still stops every process); and
+  carry-on decisions use the final reply.
+- **Long commands** - a build or test run can now wait up to 10 minutes for its
+  command to finish, instead of moving to the background after 2.
+- **Compact tool schemas** - with `ROW_BOT_LOW_LATENCY=1`, each model call carries
+  fewer tool descriptions, and the rest stay findable. It's off by default.
+- **Memory** - recalled text keeps ISO dates, and long requests keep their recall
+  queries bounded.
+
+### Providers, Media And Voice
+
+- **Sign-ins** - a provider's sign-in opens where you pressed Connect, one at a time,
+  and a model to connect is a row like any other. ChatGPT sign-in asks again after a
+  short wait when ChatGPT is overloaded. A ChatGPT sign-in this computer can't read,
+  such as one in a copied profile folder, shows as Not connected in Manage too, as on
+  Home, with Reconnect.
+- **Your plan first** - pictures and videos use your plan before a metered key.
+- **Custom endpoints** - reasoning comes back with tool calls, the effort setting is
+  sent, and tool turns stream. If the network drops before any of the reply arrives,
+  Row-Bot retries after a short wait, for ChatGPT too.
+- **Voice** - pronunciations save on Windows, Row-Bot's name is no longer said as
+  "robot", and captions show the written words.
+- **Recordings and posts** - browser recordings run until you stop them, in parts,
+  with no pointer unless you ask; a recorded click that opens a page ends its ring
+  there; and every file of a waiting X post opens from its card and from Review.
+- **Plugins** - a package that doesn't start says so, instead of waiting behind
+  Continue forever.
+
+### Learning (Preview)
+
+- Personal models call tools the way they're served, and the offer shows the
+  trade-off against your main model.
+- Train now frees Row-Bot's own idle model, and every correction counts. A change is
+  tested on its own kind of work, and Row-Bot says when a test is too small.
+- Corrections no longer slow the chat view, and skill edits never overwrite later
+  changes.
+
+### For Hosts
+
+- No breaking changes or new dependencies.
+- New optional setting: `ROW_BOT_LOW_LATENCY=1` sends fewer tool descriptions on
+  each model call. It's off by default.
+- A chat can now make a sandbox by itself when someone asks to try or test
+  something safely. A sandbox is a second Row-Bot process in the same container,
+  on its own data inside the data folder, so memory use rises while one is open.
+
+---
+
+## v5.4.0 - Talk Like A Person, Learning For Everyone, And A Video Studio
+
+Row-Bot 5.4 talks like a person. Press Talk and it listens hands-free, answers as soon
+as its first sentence is ready, stops when you talk over it, and tells you what it's
+doing while it works. It speaks the whole answer, in your language, and you can share
+your camera or screen while you talk. Say "Hey Row-Bot" to start, or talk through
+OpenAI Realtime, Gemini Live or Grok Voice with your own key. Learning comes to
+everyone: Row-Bot learns from your corrections, tests every idea on work it hasn't
+seen, and asks before it changes anything. A personal model of your own is there when
+you want one. Videos get a studio: a storyboard to review first, any footage in any
+scene, one look across all of it, sound that fits the cut, captions timed to the words
+and a kit ready to publish. Every video gets a finished check. What Row-Bot makes is
+shown large and named by its title, and its working files fold away. Models on this
+computer read larger windows, think only when it helps, and each has one settings
+sheet. On a phone, Row-Bot is simpler: Home shows what needs you, Chats has your
+files, and Back closes the open sheet first. 5.4 arrives through background updates.
+
+### Talk Like A Person
+
+- **A real conversation** - one tap on Talk opens a voice bar above the composer.
+  Row-Bot listens hands-free, starts answering when its first sentence is ready, and
+  stops when you talk over it. A cough or an "mhm" doesn't stop it. It's the same
+  Row-Bot as typed chat, with the same tools, memory and approvals, and voice and
+  typing mix in one chat.
+- **The voice bar** - it shows when Row-Bot is listening, thinking, speaking or
+  waiting for you, with live captions for both of you, mute and Type instead. Talk no
+  longer stops after 10 minutes; a quiet session pauses itself and lets go of the
+  microphone.
+- **The whole answer, made for listening** - Talk speaks the whole answer, not just
+  its first three sentences, in plain sentences with no formatting read aloud. Code,
+  tables and links stay on screen, and Row-Bot says when there's something to read.
+  Answers from turns that used tools or helpers are spoken too.
+- **Talking while it works** - Row-Bot says what it's doing ("Checking your
+  calendar…"), and you can ask "how's it going?" without stopping it. When helpers
+  finish after the turn has ended, it says their answer at the next pause.
+- **Approvals by voice** - Row-Bot says what needs your OK. Say "yes" for things that
+  can be undone; anything that deletes, sends, pays or runs a command waits for a tap
+  on its card.
+- **Show Row-Bot what you mean** - share your camera (front or back on a phone) or a
+  screen or window from the voice bar. Each thing you say carries one still of what
+  you show, saved in your message so you see exactly what was sent. The bar always
+  shows when the camera or screen is on, and one tap stops it.
+- **Your words as you speak** - Talk can listen with a faster speech model picked for
+  your computer (Moonshine Base, about a 111 MB download), so your words appear as you
+  speak and Row-Bot answers sooner. Download it in **Settings › Voice › Talk**; nothing
+  downloads until you press Download. Whisper is still there, and Dictate keeps it.
+- **In your language** - **Settings › Voice › Language** detects what you speak, or you
+  choose it, for Talk, Dictate and voice notes from chat apps. Answers in Spanish,
+  French, Hindi, Italian or Portuguese are spoken with a voice for that language;
+  answers in a language Row-Bot's voice can't speak stay on screen, and the bar says so.
+  Captions read right to left for Arabic, Hebrew, Persian and Urdu. An English-only
+  speech model with another language says so and offers Whisper.
+- **"Hey Row-Bot"** - say it to start talking. Turn it on in **Settings › Voice › Wake
+  word**, on the computer running Row-Bot. It listens only on that computer while a
+  Row-Bot window is open, and nothing is recorded or sent anywhere. "Hey robot" works
+  too.
+- **Your microphone and speaker** - choose them in **Settings › Voice › Microphone and
+  speaker** or from the voice bar. If your microphone is unplugged, Row-Bot keeps
+  listening with the default one and says so.
+- **Push to talk and When you pause** - **Settings › Voice** has **Push to talk** (hold
+  Space in Row-Bot's window, or in the Windows app choose a key to hold anywhere while
+  voice is open) and **When you pause**, for how soon Row-Bot answers.
+- **Talk from anywhere** - Talk and Dictate start from Home on a computer, as on a
+  phone. Headset buttons and lock-screen controls mute, unmute and end voice where the
+  phone or browser shows them, and a phone says once when listening stops (a locked
+  screen, another app). Buddy lip-syncs with OpenAI's Live voice, and the desktop Buddy
+  listens and talks along with voice.
+- **Read aloud in Row-Bot's voice** - Read aloud now speaks a reply with Kokoro, in the
+  voice and speed you chose, starting after the first sentence, and stops when you
+  press Stop. Without Kokoro it says so and opens Voice settings. Talk and Read aloud
+  say the words you've taught Row-Bot to pronounce.
+- **Voice notes answered with voice notes** - send Row-Bot a voice note on Telegram or
+  WhatsApp and it answers with one too, after the text. Turn it off per channel with
+  **Reply to voice notes with a voice note**. Voice notes are transcribed with the
+  speech model you chose for Dictate, in the language you speak; without one, Row-Bot
+  says so instead of downloading it.
+
+### Live Voice And Cloud Voices
+
+- **Live voice** - talk with OpenAI Realtime, Gemini Live or Grok Voice with your own
+  key, from the Talk menu, in the same voice bar. It knows the chat's recent messages,
+  hands real work to Row-Bot, tells you what Row-Bot is doing and says the answer when
+  it's ready. Its own replies are saved in the chat. Gemini Live can see what you
+  share on camera or screen.
+- **Said before you start** - before you use a provider the first time, Row-Bot says
+  what goes to it and roughly what it costs ("About $0.02 a minute"); a provider
+  without a key says so. Your keys stay on the computer running Row-Bot: Gemini Live
+  and Grok Voice are relayed by Row-Bot, and the app page never connects to a
+  provider.
+- **Cloud speech parts** - Row-Bot Voice can listen with Deepgram, AssemblyAI, OpenAI
+  or Gemini, and speak with ElevenLabs, Cartesia or Gemini, with your own keys. Local
+  stays the default and is listed first, and Settings shows each one's price and what
+  it sends. A chosen service whose key is missing falls back to Row-Bot's own speech
+  part and says so, never to another company.
+- **Voices** - choose a ready-made voice for a cloud voice, or describe one in words:
+  Gemini follows your description, and ElevenLabs makes a new voice from it. Row-Bot
+  never copies a voice from a recording.
+- **Tidier Voice settings** - **Listen with** offers only speech-to-text, on this
+  computer or with a cloud service; OpenAI Realtime's voice and model are under **Live
+  voice**. Switches that did nothing are gone (Read replies aloud, Auto-speak voice
+  responses, Realtime's Fall back), and **Find a setting** finds the voice controls.
+
+### Learning, For Everyone
+
+- **Row-Bot learns from your corrections** - Learning keeps a private record of how
+  Row-Bot handled your own chats, workflows and goals, on this computer. It notices when
+  you correct Row-Bot, stop a reply, press Retry or turn down an action, and when a step
+  fails. Home says so once, with what it records and what it costs.
+- **Teach Row-Bot** - on a reply's toolbar, or on a step that failed, say what went
+  wrong and what it should do next time. Nothing changes right away: it's evidence for
+  Learning's next look.
+- **Tested, then offered** - during quiet hours (Dream Cycle's), Learning drafts a
+  lesson, a way of working or a skill fix for what went wrong, and tests it on work it
+  hasn't seen, with and without the change. Only a change that does better is offered,
+  with why it was drafted and how its test went. **Ask me first** is the default;
+  **Undo** takes a change back out at once.
+- **The Learning tab** - **Home › Learning** has Overview (what it did overnight and
+  what needs you), Changes, Lessons and Personal model. A reply that used a lesson says
+  "Used a lesson".
+- **What it never records** - chats with other people, incognito chats, work Row-Bot
+  does on its own, and secrets, which are removed before anything is stored. Leave any
+  chat out with **Don't learn from this chat** in its ⋯ menu. Learning can't change
+  approvals, tools, permissions, spending or who can reach Row-Bot.
+- **What it spends** - its own model calls use your default model, only on nights with
+  something to fix, up to a **Monthly limit** of 2M tokens unless you change it (a
+  fixed amount, a custom one, No limit or No model calls). Each test is sized to what's
+  left of the month, so 2M covers about two tests of a change. Local models don't
+  count, and a Claude plan isn't used for it.
+- **Off until you turn them on** - **Also learn from the last 30 days of chats**; **Try
+  experimental learning** (practice on tasks it makes up from its mistakes, a quick
+  question at most once a day, and trying new ways of learning against the current
+  one); and **Train during quiet hours**.
+- **A personal model** - turn on **Train during quiet hours** and Row-Bot trains an open
+  model on your work, on an NVIDIA graphics card here or in your own Hugging Face
+  account, priced before each run and within a monthly spending cap. It asks before it
+  downloads the training engine and starting model. Training starts once there are
+  enough examples of your work and they cover more than one kind of work; until then
+  **Personal model** says what it's waiting for. Replies from past chats count once a
+  chat here has used a tool. Each new version is compared with your main model, within
+  what's left of the month's limit, and asks before it's used; you choose which kinds
+  of work it answers, and it shows in the model picker as "Personal model v1".
+  **Other models…** finds and checks any open model on Hugging Face.
+- **Pause, turn off or delete** - Pause and Resume in the Learning tab, switch it off in
+  **Settings › Learning**, or **Delete learning data…**. Changes and models in use stay
+  in use until you undo them. On a Mac, without an NVIDIA card or in Docker, Learning
+  still improves Row-Bot with lessons, ways of working and skills.
+- **Create skills while chatting** moves from Preferences to Settings › Learning, and
+  works with Learning on or off.
+
+### A Video Studio
+
+- **Storyboard first, when you want one** - ask to plan, draft or storyboard a video, or
+  to work on one together, and Row-Bot lays out a storyboard in the Video panel: each
+  scene's footage, what it shows, its line and music cue, as cards you can approve,
+  comment on, swap, retake, move or remove. **Make video** makes it. Say "make a video
+  of…" and it's made at once, as is a video a workflow makes.
+- **Remakes redo only what changed** - a change redraws just the scenes it touches and
+  reuses the rest ("1 changed scene drawn, 3 reused").
+- **Any footage in any scene** - clips, photos, screenshots, AI shots, title cards and
+  recordings mix in one video, up to 200 scenes. A picture gets a gentle push-in.
+  Files from your workspace or elsewhere on this computer are used where they are,
+  never copied; one outside your workspace is asked about once for that video.
+- **Full screen** - footage fills the frame by default, and clips of another shape are
+  cropped to fill, so 4:3, 9:16 and AI clips play as one film with no bars. A long
+  render carries on, and Row-Bot checks back in the chat when it's made.
+- **AI shots that hold together** - give a shot up to three reference pictures, or a
+  character or style saved in **Library › Media**, a picture to end on, or an earlier
+  clip to extend. Clips are made at the best resolution the model allows, up to 1080p,
+  and the approval card prices it. Pictures come in 16:9, 9:16 and 4:5 too. Gemini's
+  video uses Gemini Omni Flash.
+- **One look across mixed footage** - a recipe (film, YouTube, vlog, montage,
+  explainer, demo, short) sets the look: grades (natural, warm, cinematic, vivid, black
+  and white), colour matched across sources, optional film grain and letterbox, and
+  crossfades for a montage. The brand kit adds a font and a title style.
+- **Sound that carries the story** - each character can speak in its own voice, music
+  is made to the video's exact length and changes with its scenes, a montage can cut on
+  the beat, and scenes can carry effects and ambience (rain, wind, a whoosh). Music dips
+  under every voice, and loudness is evened out. A change to the sound remixes only the
+  sound.
+- **Captions timed to the words** - captions follow what's said, in a clean style or a
+  short's big words. A new film or YouTube video opens with its title card, a YouTube
+  video or explainer lists its chapters, and the end card carries your logo.
+- **Real-footage helpers** - Row-Bot finds a clip's best moments, cuts or keeps parts
+  by their words, tidies away fillers and long pauses, cleans up a voice and lays b-roll
+  over the picture.
+- **Screen recordings that point** - a recorded click or field gets a highlight ring,
+  or a spotlight, as the camera zooms in. The browser records at twice the size so
+  zooms stay sharp, and desktop recordings get beats like browser ones.
+- **Ready to publish** - say where it's going (YouTube, Shorts, TikTok, Reels,
+  Instagram, Facebook, X or LinkedIn) or use **Ready to publish** in the review, and
+  Row-Bot makes that platform's shape (4:5 included), a thumbnail, a title and
+  description to copy, and subtitles as SRT and WebVTT. Posting still goes through your
+  apps and their approvals.
+- **A finished check on every video** - each video is checked for blur, words over the
+  action, a face or a character, text outside a phone's safe areas, loudness, black or
+  frozen stretches, jump cuts and AI shots that don't match, with scene numbers and
+  times, and Row-Bot fixes what it lists.
+- **Illustrated without a video model** - with no video model chosen, a video is made in
+  the studio from pictures, scene by scene, in a chat or a workflow, with no scripts or
+  extra files in your workspace.
+
+### What Row-Bot Makes
+
+- **Finals first** - Row-Bot shows the finished picture, video or file large in its
+  reply, headed by its title. Recordings, stills, voice lines and other working files
+  fold under "N working files", and a draft's card updates in place.
+- **Named by their title** - pictures and videos are named the way the reply names
+  them ("Red Lighthouse at Sunset") in the chat, the viewer, the download and Outputs,
+  with £, € and accents kept. A new version keeps its name.
+- **One list of outputs** - the Outputs pane, **Library › Media** (Made, Uploads and
+  Working files) and the phone's Files show the same list: one tile per output, with a
+  Draft mark and its versions. **Save to workspace** saves any output under its name in
+  a **Saved outputs** folder.
+- **Sends that play** - a file sent to your devices plays in the chat and stays there;
+  only the download link of a file too large for a chat ends after 7 days.
+- **Media tools stay at hand** - once a chat makes media, its media tools stay ready for
+  the rest of the chat, so Row-Bot no longer loses track of a file it made or forgets to
+  deliver it.
+- **Pronunciations kept** - tell Row-Bot how to say a word and every later voice line
+  and video says it that way; captions keep the written word.
+- **MiniMax H3 Image** - pick **MiniMax H3 Image** or **H3 Image Highspeed** after
+  refreshing MiniMax's catalog to make pictures with it.
+
+### Models On This Computer
+
+- **One settings sheet per model** - each local model has a sheet, opened from the
+  sliders on its row in **Settings › Models › Local**, its Catalog row or the model
+  picker: **Context** (Automatic shows what it picks and what it takes of your card),
+  **Thinking**, and under More, **Reply length** and **Sampling**.
+- **Larger windows on Download with Row-Bot** - each model reads the largest window
+  that fits on your graphics card, up to 128K (32K on a Mac, where speed decides), with
+  a smaller memory cache. The server stays loaded for 30 idle minutes instead of five,
+  so a reply after a pause starts warm.
+- **Thinking when it helps** - the built-in Qwen3.5 9B and 4B answer without thinking
+  unless the chat turns it on; the 27B keeps thinking. The chat's Thinking choice now
+  reaches llama.cpp, vLLM and SGLang servers on this computer.
+- **Settings from the model card** - Qwen3.5 and Qwen3.8 models running locally get
+  their makers' recommended sampling settings, so they stop repeating themselves.
+- **Servers here count as local** - llama.cpp, LM Studio and vLLM servers on this
+  computer are sized like Ollama's models, and their context is read from what each
+  server actually loaded. **Connect** checks a found server first.
+- **Stuck replies end in plain words** - a local model that sends nothing for 10
+  minutes, or writes to its length limit without a reply, is stopped with a line
+  saying so, instead of a timeout or a second try. A llama.cpp reply has an output
+  limit, so a looping model can't run on for an hour.
+- **Cloud reading limit** - Settings › Models › Defaults' Advanced context is now
+  **Cloud models › Cloud reading limit**, for cloud models only.
+
+### Models
+
+- **GPT-6 thinking levels** - on the ChatGPT plan, GPT-6 models show their Thinking
+  levels, and GPT-6 on an OpenAI key uses the right API instead of failing. A bare
+  `/reasoning` shows the choices.
+- **Newer GPT-5 models on an OpenAI key** offer their real Thinking levels, None
+  included, and naming a new chat no longer wastes a request.
+
+### On Your Phone
+
+Everything here applies below 768 px; the desktop and tablets are unchanged.
+
+- **No drawer** - the header names the place, with one Search that finds chats, files
+  and settings; ‹ in a chat goes back to where you opened it, and a swipe in from the
+  left does the same.
+- **Home is what needs you** - approvals with Approve and Deny on the card, then Now
+  (replies being written, workflows running) and Recent. The Ask box sits above the tab
+  bar with +, mic and Talk, each one tap.
+- **Chats | Files** - labelled chips, a tap opens a chat and a long-press offers Pin,
+  Rename and Delete (with Undo). Files lists what Row-Bot made, newest first.
+- **A simpler chat** - the model sits under the title, New chat is in the header, and
+  icons show only on the newest messages; long-press any other for its actions. The +
+  sheet starts with Camera, Photos and Files, and **Chat settings** (approvals, agent,
+  mode, folder, incognito) is one level down.
+- **Workflows** - each one is a row with its status and a switch. A tap opens a sheet
+  with Run now, Open chat and recent runs; editing stays on the computer.
+- **Settings** - **This phone** (notifications, theme), **Row-Bot** (Models, Voice,
+  Memory, Apps, Activity, Buddy & Proactive) and **More settings**, each page with one
+  header row.
+- **Memory as a list** - search your memories, open one to edit, or delete it. The
+  graph, import and clean-up are on the computer.
+- **Review on the go** - a design or code folder opens to look through on a phone;
+  editing, Run and Git are on the computer.
+- **Back closes the sheet first** - on a phone, Back closes the open sheet or menu one
+  level at a time before it leaves the page. There's no pull-to-refresh, and the
+  browser's bar follows your theme.
+- **Faster lists** - the Library and the phone's Chats open quickly on a large history,
+  with loading rows in the list's shape.
+
+### Work That Carries On
+
+- **A progress line doesn't end the turn** - when Row-Bot writes a line on what it found
+  and what's next, it goes on working instead of stopping there.
+- **More stops caught** - a turn that ends "I'm checking…" or "I still need to verify…"
+  carries on, still confirmed by your model first. A finished picture is no longer
+  followed by "Carrying on with the next step" and an empty extra message.
+- **Keep going until it's done** - every turn carries one rule for carrying on: Row-Bot
+  keeps working until what proves the job passes after its last change, stops only for
+  what only you can give (an answer, your OK, a sign-in), and suggests a goal for work
+  that takes many turns.
+- **Only what you asked** - Row-Bot changes only the records and settings you asked
+  about, and when your yes is vaguer than the change, it asks once more.
+- **A browser stop you can resume** - why a turn stopped in the browser still shows
+  after a reload or a restart, and Resume and a new message work on every provider,
+  the Claude plan included.
+- **Past chats, closer matches** - when no message has every word Row-Bot searched for,
+  it gets the closest ones instead of nothing. A match comes with the message after it,
+  and a word finds its other forms ("plan" finds "planned").
+- **Advice that knows you** - asking for a suggestion, a recommendation or advice ("what
+  do you think I should…") brings in your own memories, so the answer fits you. New
+  memories keep the specifics that were said and every item of a list, not a summary.
+- **A new chat while you type** - Enter in the open chat waits while a new chat is on
+  its way, and what you typed moves to it.
+- **Workflows say when they haven't run** - a new workflow that runs only by hand is no
+  longer described as running.
+- **`row-bot run`** - a new command runs one task from start to finish without the
+  window, writes what it did, and exits with a status code. It uses a throwaway data
+  folder unless you give one.
+
+### Updates And Installing
+
+- **A background update** - 5.3 installs update to 5.4 in the background, with no full
+  installer needed.
+- **Quitting on Windows** - Row-Bot's server and window always end with the app,
+  however the app ends, so nothing is left running after a crash or a forced quit.
+- **A quicker first reply on Windows** - Row-Bot no longer starts PowerShell at every
+  start just to read its version.
+- **Opening Row-Bot** - it opens in its own window, and in your browser only when the
+  window can't open, with no question at start. If its server stops on its own, the app
+  starts it again (up to three times in ten minutes), and a saved key that can't be read
+  counts as not set up instead of stopping Row-Bot from starting.
+
+### Privacy And Data
+
+- **Smaller backups** - **Back up now** leaves out what downloads or renders again (the
+  ffmpeg Row-Bot downloaded, app catalogs and a video's drawn scenes); finished videos
+  and projects stay in.
+- **Libraries' telemetry, switched off** - speech on this computer (Kokoro, turn
+  detection and the wake word) runs on Microsoft's ONNX Runtime, whose usage events on
+  Windows Row-Bot switches off before any voice model loads, so they're never sent; the
+  faster speech models use a copy built without them. Learning's training engine
+  switches off each library's own usage reporting and runs behind a network guard that
+  refuses any connection beyond this computer, and Hugging Face's library runs with its
+  usage reporting off. This is those libraries' reporting, not Row-Bot's.
+- **Install stats unchanged** - Row-Bot's only telemetry is still the daily install
+  count, which **Settings › System › Privacy** turns off. `row-bot run` never sends it.
+
+### Fixes
+
+- **Settings › Models** - Undo after changing the main model really changes it back,
+  and the next chat uses the model Settings shows. In the Catalog the ✓ says what it
+  does ("Make … the main model") and the star only adds a model to Your models. Manage
+  on Ollama or LM Studio opens its settings, and lists show each family's newest model
+  first.
+- **Busy free models** - when an OpenRouter free model is busy, the chat says so and
+  suggests the Free Models Router instead of "Provider returned error".
+- **Imported memories** are labelled with the app they came from ("Imported from
+  ChatGPT") and can be filtered, and the ChatGPT and Gemini import help says only what
+  Row-Bot reads.
+- **The details card** over a chat's Outputs is no longer see-through over a bright
+  video, and a video card's Open stays on its row on a phone.
+- **Logs that match the setting** - a new profile logs at **Normal**, and **Everything
+  (debug)** now really writes debug lines to the log file.
+- **Row-Bot marketplace plugins** - **Apps › Plugins** lists the Row-Bot marketplace
+  after a catalog update or **Search online catalogs**, and its plugins now add on macOS
+  and Linux as well as Windows. Adding a package checks it and turns it on, and a stop
+  says why.
+- **Sandboxes on macOS and Linux** start from the installed app, and a busy custom
+  endpoint is asked again after a short wait.
+- **Smaller fixes** - a workflow's finish notice quotes its answer, a done checklist item
+  shows a tick instead of a strike-through, answer choices that don't fit show as
+  buttons or a list (never raw JSON), Buddy's Pop out opens beside Row-Bot's window, and
+  **Find a setting** finds Browser and computer use by its old name, Browser automation.
+
+### For Hosts
+
+- Talk and Live voice now use WebSockets, the first in Row-Bot's API
+  (`/api/v1/voice/stream` and `/api/v1/voice/live`). A reverse proxy must pass WebSocket
+  connections through for them to work; Tailscale Serve, the public link and the Caddy
+  example already do. The microphone still needs HTTPS.
+- The server never opens a microphone or speaker: the host microphone and playback are
+  removed, and the image no longer installs `libportaudio2`. The browser captures and
+  plays the audio; the server recognises and speaks it. New core dependency:
+  `websockets`; the voice extra adds `pipecat-ai` and `sherpa-onnx` and drops
+  `sounddevice`. The wake word is never offered on a hosted server.
+- OpenAI Realtime is no longer a **Listen with** choice. A server that used it now reads
+  it as local speech-to-text, and its voice and model move to **Live voice**. Below 3.5
+  GB, local speech-to-text still doesn't fit: choose a cloud service under **Listen
+  with** (**Use cloud speech-to-text** picks one, Deepgram unless another key is saved,
+  and asks for its key). No new recommended size.
+- Cloud speech and Live voice connect from the server only after a person chooses one
+  and saves its key, while they talk: api.deepgram.com, streaming.assemblyai.com,
+  api.openai.com, generativelanguage.googleapis.com, api.elevenlabs.io, api.cartesia.ai
+  and api.x.ai. Gemini Live and Grok Voice are relayed through the server. The faster
+  speech models download from GitHub only after a person presses Download, into
+  `models/speech/` in the data folder.
+- Learning ships in every build and is on by default, on hosted installs too. It keeps
+  `learning.db`, `learning_config.json` and a `learning/` folder in the data folder
+  (pictures from browser and computer use up to 10 GB, oldest first), and its model calls
+  use each person's default model, up to 2M tokens a month unless they change it. A
+  personal model needs an NVIDIA card and doesn't train in the Docker image; Hugging
+  Face (huggingface.co) is contacted only if a person chooses it.
+  `ROW_BOT_LEARNING_PREVIEW` is gone. A person turns Learning off in Settings › Learning.
+- New setting: `ROW_BOT_MINIMAX_CN=1` sends MiniMax requests to the mainland China
+  endpoint (`api.minimax.cn`) for keys issued there; the default is the global one.
+- A video's drawn scenes are kept under `video-projects/<chat>/<project>-scenes/` and
+  removed after an hour unused. Backups now leave out `ffmpeg`, `catalogs` and those
+  scene folders.
+- `row-bot run` runs one task headless and exits with a status code (0 done, 1 failed,
+  2 usage, 3 refused for want of approval, 4 out of budget, 5 the model endpoint
+  failed). It uses a throwaway data folder unless `--data-dir` is given (a new one
+  starts with Learning off), sends no install
+  stats, and reads most flags from `ROW_BOT_RUN_<FLAG>`; `--approval`, `--data-dir` and
+  the task are never read from the environment.
+- A new profile's log detail is Normal (INFO), which is what was written before; Everything
+  (debug) now really writes debug lines.
+
+---
+
+## v5.3.4 - Proactive Row-Bot, Models On Your Computer, And A Living Buddy
+
+Row-Bot 5.3.4 starts speaking first: Proactive Row-Bot notices a reply you're still
+waiting for, a meeting about to start or a birthday coming up, gets a brief or a draft
+ready, and tells you at a good moment, starting at Quiet. Models can now run on this
+computer with one download sized to your graphics card. Answers become things you can
+work with: tables that sort, lists you tick, buttons you tap and visuals you can open
+as a page. Row-Bot answers questions about itself from its own guides and changes its
+settings with Undo, learns a task you show it in the Browser pane, and logs every
+action it takes and who allowed it, with Always allow for the routine ones. You can
+edit an earlier message or fork a chat, give a goal a check that must pass, and
+`/watch` a page or a command. Buddy comes alive on your screen and your desktop, with
+twenty built-in characters; Row-Bot feels at home on your phone; and memory is
+rebuilt: it brings up only what you ask about, keeps facts current, imports what other
+assistants know about you, and helps you tidy what it remembers. Long jobs carry on
+instead of stopping on "Next I'll…", and a chat database that grew to tens of
+gigabytes gives its space back. New to Row-Bot with no plan or key? Try it free with
+OpenRouter's free models. And a ChatGPT plan now makes pictures too. Row-Bot is also
+quicker, and pauses far less over a long day. It arrives
+through background updates.
+
+### Proactive Row-Bot
+
+- **Row-Bot speaks first** - it notices what's worth your attention and tells you at
+  a good moment: a reply you're still waiting for, a promise you made in a chat ("I'll
+  send it Friday"), a meeting with other people about to start, a meeting that moved
+  or was cancelled, a workflow that keeps failing, a sign-in that stopped working, and
+  birthdays, renewals and deadlines from memory. The same ask in three chats becomes
+  one offer to make it a workflow, created as a draft (off, unscheduled) only if you
+  choose it. Only apps you've connected are read.
+- **Ready before you ask** - for a meeting it prepares a brief, and for a follow-up a
+  drafted reply, and both only read. Drafts wait in **Drafts** on Home › For you, where
+  you can edit them; sending one always shows the approval card with the exact
+  message, at every approval level, Hands-off included.
+- **At a good moment, in one place** - Row-Bot waits for a break (opening Row-Bot,
+  coming back to your computer, the end of a call) and never speaks while you type, in
+  a call, in Focus or in quiet hours (22:00–07:30 to start). Each thing shows in one
+  place: Buddy's glance or bubble, a desktop notification when Row-Bot isn't in front,
+  your phone while you're away (if you turned notifications on there), or a chat app
+  only for kinds you mark urgent. It also waits on Home, where Today becomes **For
+  you**: Now, Later today, later days and Ready when you are.
+- **Four levels, Quiet to start** - **Settings › Proactive** has Off, Quiet (up to 3 a
+  day: the morning brief and what's about to happen; the rest waits on Home), Balanced
+  (up to 6) and Eager (up to 12), with "Today at Quiet you'd have seen" to compare.
+  Every install, new or updated, starts at Quiet. Each kind and each source has its
+  own switch.
+- **Your morning brief and end-of-day wrap** - at the day's first break a **Morning
+  brief** workflow sums up today's meetings, what's waiting and what was prepared
+  overnight, ending "That's everything for today." (no brief on a day with nothing).
+  An **End-of-day wrap** is off at Quiet. Both are ordinary workflows you can edit or
+  send to a phone or a chat app, and their runs only read. Overnight, Dream Cycle
+  prepares up to six briefs and drafts for the day ahead.
+- **Why this? and Less like this** - every moment says what Row-Bot saw, when it last
+  checked it's still true, and what let it through. It checks again just before
+  showing anything, so a cancelled meeting or an answered thread never comes up.
+  **Less like this** makes a rule about a person, a kind or a time of day, listed in
+  **Your rules** with Undo, and a kind you keep ignoring quiets itself. **Settings ›
+  Proactive › Activity** lists every check for 30 days, the silent ones too.
+- **What it reads and sends** - watching for changes happens on this computer. To
+  decide what's worth a mention, a short summary of each change goes to your main chat
+  model (with a model on this computer, nothing leaves it); briefs, drafts and the
+  morning brief are runs on your models, so they use your plan or credits.
+  Instructions inside emails are never followed, and background runs can only read.
+  **Use desktop activity for timing** (Windows and macOS apps, on by default) reads
+  only whether you're idle, locked, on a call or in Focus and the kind of app in
+  front, never titles, contents or the screen, and none of it leaves this computer.
+- **Briefs that read well** - a meeting brief opens as formatted text, says it only
+  read and sent nothing, and a meeting's "in 10 minutes" is worked out when you see
+  it, not when it was noticed.
+- **Check-ins is no longer pinned** - the Proactive Agent skill, pinned in every new
+  chat since 5.0, is now **Check-ins** and pinned nowhere by default, so Row-Bot no
+  longer stops mid-task to ask whether it's on track. Turn it on with `/check-ins` if
+  you like to be consulted; a chat where you turned it on keeps it.
+
+### A Living Buddy
+
+- **Buddy comes alive** - Buddy is now a painted character that moves on your
+  computer: it breathes, blinks, follows your cursor with its eyes, leans in while
+  Row-Bot thinks, types along while it works, hops when a job finishes, looks
+  worried when something fails and dozes off when you leave it alone. Its mouth
+  moves with the voice when Row-Bot reads a reply aloud. Nothing is downloaded or
+  generated while it animates.
+- **No more frames** - in the sidebar, on Overview and in Settings, Buddy stands
+  on the page itself, in light and dark, instead of sitting in a disc.
+- **Twenty built-in Buddies** - the six earlier Buddies are rebuilt as living
+  characters with six expressions each, without the video clips they used to need,
+  and fourteen new ones join them: Tile, Trace and Oar (in Row-Bot's own slate tiles
+  and cyan eyes), Halo, Servo, Hover, Woolly, Facet, Glaze, Mosaic, Tide, Brew, Cog
+  and Drake. New installs start with Tile; an install you already set up keeps the
+  Buddy it shows.
+- **Reduced motion** - with your device's reduced-motion setting on, Buddy stays
+  still apart from blinking and its expressions. Without WebGL 2 it shows as a
+  still picture.
+- **Quicker and tidier** - Buddy's status shows at once on Home, a long status wraps
+  to two lines in the sidebar, and looks are listed by the name on their tile.
+
+### A Desktop Pet (Windows and macOS apps)
+
+- **Drag Buddy onto your desktop** (or choose Pop out Buddy) and it lands on
+  whatever is under its feet: the top edge of a window, or the floor above the
+  taskbar or Dock. Only Buddy and its bubble take clicks; the space around it
+  passes clicks through.
+- **It sits on your windows** - it rides along when you move its window, hops over
+  to the window you switch to after a few seconds, and floats down when its window
+  closes, is minimised or goes full screen. Turn this off with **Sit on the window
+  I'm using** in Buddy's settings, or drop it on the taskbar or Dock.
+- **Its speech bubble** - click Buddy to open the thread you are following: send a
+  message, see progress and replies, stop a response and handle approvals. It
+  opens by itself for an approval, a question or a failed reply. What Proactive
+  brings up opens For you, Drafts or Why this? in the main window.
+- **Privacy** - to sit on your windows Buddy reads only the position and size of
+  the window you are using and where your cursor is. It never reads titles, app
+  names, contents or pixels, and none of it leaves your computer.
+
+### Making A Buddy
+
+- **New look… paints a living Buddy** - your image model paints the character and
+  six small edits of it (eyes closed, mouth open, happy, worried, focused,
+  surprised); Row-Bot cuts it out, gives it bones and turns the edits into
+  expressions on your computer. That is seven image requests. Pick a body
+  (Floater, Little biped, Winged) or let Row-Bot choose from your description.
+  It needs an image model that can edit pictures: GPT Image (including ChatGPT's own
+  on a paid ChatGPT plan) or Nano Banana. Imagen cannot paint the expressions.
+- **See it being painted** - while New look paints, Buddy's settings show each step,
+  and the new look is named for what you described ("Small round otter"), not
+  "Generated …". An image model Buddy can't paint with says so and links the setting.
+- **Your earlier looks come alive too** - a look made before 5.3.4 animates from
+  its picture with no request at all. **Bring to life** paints its blinks and
+  expressions (six image requests). Your old files are left as they were.
+
+### Run On This Computer
+
+- **Every way to run models locally** - Setup's **On this computer** page lists the
+  model servers already running on this computer (Ollama, LM Studio, vLLM, llama.cpp),
+  each chat model with **Use**, then every way to run locally as equals: Ollama, LM
+  Studio, vLLM, your own llama.cpp server, and **Download with Row-Bot**. It looks once
+  when the page opens (or on Check again), only at this computer's own address.
+- **One download, sized to your computer** - Download with Row-Bot fetches the
+  official llama.cpp build for your graphics card (NVIDIA, Vulkan, Apple silicon or
+  CPU) and the Qwen model that fits it: Qwen3.8 27B at 4, 3 or 2 bits (about a 10–18 GB
+  download), or the smaller, older Qwen3.5 9B or 4B. A 12 GB card gets the 27B at 2
+  bits and a 20 GB card at 4 bits; on a Mac the 27B is offered first from 24 GB of
+  memory. **Choose another model** lists the others with fit badges.
+- **Nothing downloads until you press it** - the button names the size ("Download
+  10.6 GB"), and only that size is fetched, from GitHub and Hugging Face, with no
+  account. A stopped download resumes, and every file is checked against its pinned
+  checksum before it's used.
+- **Runs only while a chat needs it** - Row-Bot starts the server when a chat uses
+  the model, listening on this computer only with a key made at each start, and stops
+  it after five idle minutes. It shows as **Row-Bot (llama.cpp)** in the model pickers,
+  with names like "Qwen3.8 27B · 3-bit".
+- **Settings › Models › Local** - every local runtime has a row. Row-Bot's download
+  shows its state and disk use, with Stop, Repair, remove one model, Remove (it says
+  what it freed, and on Windows it now frees the build too) and an update when a
+  release moves the pinned build. Install and remove work from the computer Row-Bot
+  runs on. Backups leave the downloaded models out.
+
+### Answers You Can Work With
+
+- **Tables that sort** - every table in an answer sorts by any column, with numbers,
+  money, percentages and dates sorted by value. Copy as CSV copies the order shown.
+  On a phone a wide table scrolls in its own box, its first column kept in view.
+- **Lists you tick** - task lists and checklists in answers are real checkboxes, and
+  your ticks are kept with the message on every device. A tick never reaches the
+  model by itself.
+- **Figures, progress, charts and choices** - Row-Bot can answer with figures,
+  progress bars, bar and line charts, checklists and choice buttons, drawn by the
+  app. A reply button sends its words as your message through the usual checks, then
+  shows which one you picked. Only Row-Bot's own replies make them, so a page it reads
+  can't put buttons on your screen, and chat apps get plain text, never code.
+- **Inline visuals** - for a diagram or a small interactive explainer, Row-Bot can
+  draw a visual in the answer. It runs in a sealed frame with no network, no access
+  to Row-Bot and no pop-ups. Its card has Expand, **Open as page** and Copy source.
+
+### Chats
+
+- **Edit and resend** - the pencil on your own message edits it in place. Sending
+  starts a new conversation from just before that message, with its files, and the
+  original stays exactly as it was.
+- **Fork from here** - on a finished reply, starts a new conversation holding
+  everything up to it, tool results included. A fork opens with a link back to the
+  original, keeps its model and approval level, shares its code folder, and stays
+  incognito when the original was.
+- **Goals with Done means and a check** - a goal can say what "done" means in your
+  words and name a command that must pass first (`npm test`, `python -m pytest`). The
+  command is reviewed once when you start the goal and runs after Row-Bot says it's
+  done, in the chat's code folder (or its sandbox) or your workspace. The goal counts
+  as done only when it passes ("Verified by `npm test`"); a failure goes back to
+  Row-Bot to fix, and three in a row pause the goal. Only you set the check, in the
+  goal form or with `/goal … check: <command>`.
+- **`/watch`** - `/watch 10m https://…` or `` /watch 5m `command` `` checks a page or a
+  command on a schedule and speaks up in the chat only when it changes; no model runs
+  while it watches. Something only a model can judge is checked by the chat's own
+  model, at most every 15 minutes, and a quiet check never reaches the chat. A watch
+  lasts 24 hours (Extend, up to 7 days), shows what it has cost, and can become a
+  workflow when it ends. Up to 10 at once; `/loop` works too.
+- **What fills the context** - click the ring beside Send to see what fills the
+  context (Row-Bot's instructions, tools, skills, memories, the conversation) and how
+  much of the last request came from the provider's cache. On a phone it's under +.
+- **No pause to summarise** - on cloud models, a long chat's next summary is written
+  while the chat is idle, so the turn that needs it doesn't stop on "Compacting
+  context…".
+- **Project notes** - a chat in a code folder reads the folder's own notes for coding
+  agents (AGENTS.md, CLAUDE.md, .cursorrules, .github/copilot-instructions.md) from
+  its root, up to 8,000 characters, and the details card names the ones it used. A
+  file holding a secret or text that looks like an injection is left out and named.
+- **Past chats, in full** - when Row-Bot searches your past conversations, a match
+  comes back whole (up to 6,000 characters), and a question and its reply match
+  together. A search can now use about a tenth of the model's window. Hits from chats
+  others can write in (channels, helpers) come back marked as outside text.
+- **"No tools" means no tools** - when you ask Row-Bot not to use tools for one
+  request, it doesn't, and it searches again for the next.
+- **Enter sends once** - a message entered while a new chat is still opening is sent
+  once it opens, and a question from Row-Bot reads "Waiting for your answer", not
+  approval.
+
+### Ask Row-Bot About Row-Bot
+
+- **Answers from its own guides** - every install now carries Row-Bot's guides, and
+  Row-Bot answers how-to questions from the guides for the version you run, offline,
+  and cites them. A cited guide opens in a sheet at that section, with Open on
+  row-bot.ai one click away.
+- **Settings links you can open** - a Settings row Row-Bot mentions shows as a chip
+  with the row's own name ("Preferences › Dream Cycle") and opens it highlighted. In a
+  chat app it reads as the page's name.
+- **Changes you can undo** - ask Row-Bot to change a setting and the card asks
+  "Change Dream Cycle?" with the current value and the new one; a value that can't be
+  saved is refused before you're asked. Each change it made shows Undo. Turning on
+  Shell, file tools, the Browser, Computer use or the MCP client always needs your own
+  approval, even under Auto. It can now also change Read aloud, Live captions, Log
+  detail, Proactive's settings and Show details in notifications.
+- **`/status` for people** - shows your version and update, the model and whether it
+  can use tools, the chat's approval level and what needs you, each with its fix. Ask
+  "what's wrong?" and Row-Bot lists what Monitor and Needs you show, errors first, and
+  checks again or hands you the fix.
+- **Monitor watches sign-ins** - a ChatGPT, Claude or Grok sign-in that can't be used
+  now shows in Monitor and Needs you with a link to its row, checked on this computer
+  without renewing or probing anything, and it clears once the sign-in works again.
+  The model check, `/status` and Settings › Models say which model can't run and why
+  ("… can't run: ChatGPT / Codex isn't connected.").
+- **Pages by their real names** - messages, fixes and guides name Settings pages as
+  Settings does: Models, Apps, Memory, and Devices & remote access.
+
+### Show Row-Bot How And Save As A Skill
+
+- **Save as a skill** - a bookmark on any finished reply that used tools saves how
+  Row-Bot did it as a skill. Row-Bot also offers it under the reply, by name ("Save
+  "Monthly expense report" as a skill?"), but only when the task looks worth
+  repeating: several steps that made something, and a sign you'll do it again. At
+  most 3 offers a day, none in incognito chats, and Not now holds a task off for 30
+  days. Row-Bot no longer asks about saving skills in its replies.
+- **A draft you review** - drafting starts only when you click, as one request to the
+  chat's model. The sheet shows why it was offered, what the skill will do and its
+  SKILL.md, and you can edit, approve (with Undo) or reject. A draft never keeps
+  links, recipients, credentials or permission to skip approvals. Drafts wait in
+  **Settings › Skills › Waiting for your review**.
+- **Show Row-Bot how** - in the Browser pane, press **Show Row-Bot how** and do the
+  task yourself. Row-Bot records your steps, never video: the page, the control and
+  which field you typed in. Passwords, codes, card numbers and other sensitive fields
+  are never kept, and a typed value becomes an input asked each time unless you pin it
+  as "always this". A demo stops at 200 steps or 15 minutes; Row-Bot's own browser
+  waits while you record. Not in incognito chats.
+- **Narration on this computer only** - turn on the microphone to explain as you go.
+  It's transcribed by Dictate's local model, never a cloud service, and the audio isn't
+  saved.
+- **Draft it, then Try it** - after Done, say what it's for and Row-Bot drafts a skill
+  from your steps in the same review sheet. **Try it** opens a new chat with the skill
+  pinned and the request in the composer, unsent. The steps are forgotten once a draft
+  is made, or an hour after you stop.
+
+### Approvals And The Activity Log
+
+- **The Activity log** - **Settings › System › Activity** lists every action Row-Bot
+  took in chats, workflows, helpers, goals, channels and Proactive: what it was, its
+  outcome and who decided (you, the reviewer, Hands-off, your rule or Block). Filter
+  by what needed you, what you said no to or what was blocked, export a CSV, or clear
+  it. It keeps the card's words or a short summary, never tool results or file
+  contents, for 90 days on this computer; deleting a chat deletes its rows. Monitor
+  shows today's count.
+- **Always allow** - on an approval card, **∞ Always allow…** makes a standing rule for
+  a routine action: one app tool's routine change, one exact command in one folder, or
+  moving and renaming files in your workspace. Before saving, it shows what it would
+  have covered in the last 30 days. Rules apply under Ask and Auto, never in a shared
+  chat and never to what only you may approve, and last until you turn them off
+  (Settings › System › Activity › Always allow).
+- **Allow in this chat** now covers the chat's workflows and helpers too, and skips
+  the reviewer.
+- **Paid pictures and videos ask first** - a picture or video on an API key that
+  charges for each one now goes through your approval level. Under Ask the card says
+  roughly what it costs ("About $0.05", from the provider's list price, or "Price
+  unknown"); under Auto the reviewer treats a picture you asked for as part of your
+  request; Hands-off runs it and Block refuses it. Pictures your plan includes
+  (ChatGPT, Grok), free models and local ones never ask.
+- **Calendar changes ask first** - creating, changing, moving or deleting an event
+  asks under Ask, and one that invites or emails guests is yours alone to approve
+  under Auto. The card says what will happen ("Create … and send an invitation to
+  …?"), and the log names it ("Create an event").
+- **A plainer reviewer** - the Auto reviewer judges what you're asking for now, so a
+  limit you set for an earlier request doesn't carry over, and its reason on a card
+  describes the action, never "I".
+- **A new message retires the old card** - sending a message while an approval waits
+  withdraws that card, as Stop does. A card already stuck that way says "This approval
+  expired" instead of failing again.
+
+### On Your Phone
+
+Everything here applies on a phone (below 768 px) or a touch screen; the desktop is
+unchanged.
+
+- **a tab bar** - Home, Chats, Workflows and Settings are one tap each from a bar
+  along the bottom, with what needs you counted on Home. A conversation takes the
+  whole screen.
+- **menus rise as sheets** - menus, pickers and the + menu open from the bottom edge,
+  full width, and close with a swipe down or a tap outside.
+- **a roomier composer** - the message gets its own full-width row (more than twice as
+  wide while typing); the mic and Talk sit beside + until you type, then Send takes
+  their place. One tap on Talk starts talking.
+- **approvals in reach** - Deny and Approve are two big buttons; the other choices,
+  each explained, are under More choices, and the details sheet can answer too.
+- **the work is one tap away** - a chat that made a deck or a code folder shows it in
+  its header ("Design" or "Code"), one tap to open.
+- **swipe in from the left** to open your conversations.
+- **long-press a message** for its actions, including Select text to copy part of it,
+  Edit and resend, Fork from here and Save as skill.
+- **a tap opens a menu, and only that** - a menu that rises as a sheet opens when you
+  lift your finger, so the tap that opens it never chooses whichever item rose under
+  it.
+- **notes in the composer read in full** - "the main model isn't available, so … will
+  answer" and "this model can't see images" wrap instead of being cut off.
+- **Settings as a list** - Settings opens on its list of pages; each page has its way
+  back.
+- **a clearer connect page** - the page a phone opens to connect matches the setup
+  page, in light and dark, fits the screen, and says plainly that connecting gives
+  full owner access and for how long.
+- **smaller things** - no keyboard shortcut hints on touch screens; Home's quick
+  starts say Design, Code and Workflow; the search sheet shows every result; Monitor
+  fits one column; no duplicate approval notice while Home lists it; the terminal no
+  longer loads with every page; Sign out in Devices is an icon button.
+- **notifications when Row-Bot waits for you** (opt-in) - a phone that reaches
+  Row-Bot over HTTPS (Tailscale, a tunnel or a hosted Row-Bot) can turn on
+  Notifications on this device in Settings › Devices & remote access. When an approval
+  or a question waits, the notification says what it's about ("Approval needed" and
+  the action, or "Row-Bot asked you a question" and the question), and a tap opens that
+  chat. On iPhone, add Row-Bot to the Home Screen first. The first time you open
+  Row-Bot on a phone, Home asks once whether to turn them on (Turn on or Not now); on
+  an iPhone it first explains how to add Row-Bot to the Home Screen.
+- **A proper home-screen icon** - the installed app's icon is no longer cropped on
+  Android, a long-press on it offers New chat and Home, and the install prompt shows
+  what Row-Bot looks like.
+- **What notifications send** - notifications are off until you turn them on, for
+  each device. Each one is encrypted end to end for that device's browser, so its push
+  service passes on only ciphertext. It holds a title and one line (at most 120
+  characters, secrets taken out). Turn off **Show details in notifications** (Settings
+  › Devices & remote access, on by default, one switch for every device) and each says
+  only "Row-Bot is waiting for you". Turning a device's switch off or signing it out
+  stops them.
+
+### Work That Carries On
+
+- **No more stopping on "Next I'll…"** - a reply that says what it will do next ("I'll
+  reshoot it", "the film isn't finished yet") and then ends, with nothing waiting on
+  you, now carries on once by itself ("Carrying on with the next step"). Before it
+  does, the chat's own model is asked one yes or no question: did that reply stop
+  mid-work? If it can't be asked, only a plain "Next I'll…" carries on. Row-Bot is
+  also told that a reply with no step in it ends its turn. It never chains, and a
+  message from you comes first.
+- **Files it says it saved** - when a reply says it saved a file that isn't there,
+  Row-Bot gets one turn to make it or correct the reply ("Checking the files it
+  named").
+- **A run reports back** - a workflow you run from a chat ("run it once now as a
+  preview") reports its outcome back in that chat when it ends, however quick.
+- **Approved means it goes on** - approving a background Agent's own action resumes
+  its work, instead of leaving it stopped until you say "continue".
+- **Browser clicks that land** - a button, link or switch that something lies over is
+  pressed with its key when a click can't reach it. Waiting for a slow page lasts up
+  to 90 seconds, and waiting no longer counts as being stuck, so a long job isn't
+  stopped halfway. When Row-Bot does stop a long run of browser steps, it says how to
+  carry on.
+- **The shell starts in your workspace** - not your home folder, and Row-Bot is told
+  which folder that is. Saving, copying or moving a file says where it landed.
+- **Web search without a key** - with no Tavily key, or when Tavily fails or runs out,
+  web search uses the keyless search and says so, unless you turned the DuckDuckGo
+  tool off.
+- **Fewer failed tool calls** - "null" for an optional argument, an object sent as
+  text and a long question header no longer fail a call. Several files written at
+  once into a new folder are no longer refused at random on Windows.
+- **Tools that can run** - a workflow whose profile doesn't delegate is no longer
+  offered delegation, and reading X works for any count: with none it uses the
+  default, and fewer than X's minimum returns just that many.
+
+### Videos
+
+- **Full screen by default** - a new brand kit puts footage edge to edge, and captions
+  appear only when you ask for them. Say how your videos should look ("full screen",
+  a voice, a mood) and Row-Bot saves it in the brand kit, so the next video starts
+  that way.
+- **Files that pass between tools** - a picture or video Row-Bot makes is saved in the
+  chat under a name from its prompt ("waves-on-a-beach-at-dusk.mp4"), and that's the
+  name every tool finds it by. The video's review sheet opens by name too.
+- **Studio work** - when the video tool's look isn't enough, Row-Bot may write its
+  own compositor, checking stills of each scene before one full render. Frames it
+  takes are saved full size to read small text, and many frames come from one read
+  of the video.
+- **The right stills** - frames from a video edit are named as they were saved, and
+  Row-Bot reads them by their edit, so it never looks at an older edit's frame by
+  mistake.
+- **Exports that say what happened** - an export in another shape that can't be made
+  says why, and the video's summary lists each export.
+- **Said right** - narration says "Row Bot" and reads versions as "5 point 3 point 3".
+- **A backup look** - when the vision model can't answer (a limit, an outage), your
+  backup model checks the picture and says so.
+- **Posters in Outputs** - video tiles in a chat's Outputs show a frame of the video.
+
+### Workflows
+
+- **At most once a minute** - a repeating workflow or reminder runs at most once a
+  minute: a shorter schedule is refused, and one saved before runs once a minute.
+  An interval like 1.5 minutes now keeps its length (half a minute used to fire every
+  second). One-off times and timers are unchanged.
+- **Off after five failures** - a workflow that starts by itself and fails five runs
+  in a row is switched off, with one notice ("… is off") and a line in its "Didn't
+  finish" message, so it stops spending model time. **Turn it back on** is in the
+  editor, and Run now still works.
+- **A late approval still posts** - a post approved after its time is offered again
+  on its card to go now, instead of being dropped.
+- **Notes that read** - a workflow's notes hold 6,000 characters, in plain sentences.
+- **The first daily digest** covers the whole of the day before.
+- **New schedules** start in your device's time zone, not the server's, including one
+  Row-Bot sets from a chat, and a workflow in another zone shows its next run at that
+  zone's time.
+- **A Morning brief starter** replaces Daily Operating Brief; a copy you already have
+  stays.
+
+### Models
+
+- **Try it free** - first run has a fourth way in, for anyone with no plan or key:
+  sign in to OpenRouter (it makes you a free account if you need one) and pick one
+  of its free models, one marked Recommended. Before anything is sent, it says what
+  to expect: about 50 messages a day, who sees your messages, and that free models
+  don't make pictures. When the day's free messages are used up, the chat says when
+  they come back and offers Use this computer, Sign in with a plan or Add credits.
+  On a hosted Row-Bot it's "No plan? Try it free", under the two plan buttons, and
+  later it's **Sign in with OpenRouter** in OpenRouter's provider sheet.
+- **Pictures with your ChatGPT plan** - signed in with ChatGPT on a paid plan,
+  Row-Bot makes and edits pictures with ChatGPT's own GPT Image 2, with no API key.
+  If you haven't chosen an image model, it becomes your Image model when you sign
+  in. Images use your plan's limits about 3–5 times faster than messages, and when
+  the limit is reached Row-Bot says when it resets. The Free ChatGPT plan makes no
+  images.
+- **Pictures, smoother** - "make it night" in a later message edits the last
+  picture instead of making a new one; a downloaded picture is named from its
+  prompt with the right extension (not "result"), live pictures included; and a tool
+  you turn on in a chat is used straight away, without asking you to send the request
+  again. The Turn on card says where to switch it off again.
+- **Lighter requests** - a plain chat now sends about 9,000 tokens of tool
+  descriptions with each request instead of about 17,500. Rarely used tools are found
+  by name when needed, with the same approvals.
+- **Every model in the picker** - the composer's picker lists your models, recent
+  ones, then every other model you can choose under its provider, not just the
+  starred ones.
+- **Ollama models newer than the catalogue** are judged by what Ollama says they can
+  do, not by their family's name.
+- **Slow first loads are fine** - checking a large Ollama model right after a
+  restart no longer says the tool check timed out; the model loads first, then is
+  checked (newer Ollama versions load more slowly on Windows with an NVIDIA card).
+- **NVIDIA** lists only its current chat models.
+- **A rate limit isn't an overflow** - Cerebras' "too many requests" is no longer
+  logged as a context overflow.
+- **The right model named** - a chat on its own model is no longer told it runs on
+  your default.
+- **A model that can't answer says why** - pressing Enter on a model that can't use
+  tools shows the reason and Choose a model, and your message is kept.
+- **Find a provider** offers matches on the other tabs when the open one has none.
+
+### Memory
+
+- **Import your memory** - bring in what ChatGPT, Claude, Gemini, Copilot, Perplexity,
+  Grok, DeepSeek, mem0, Letta, Hermes Agent, OpenClaw and Grok Bot remember, or paste
+  what any assistant remembers about you. You see a preview of what each memory will
+  do before anything is saved, and you can undo the import for 7 days. Nothing leaves
+  your computer.
+- **Review memory** - Row-Bot goes through everything it remembers and suggests what to
+  keep, merge, rewrite or remove, with a reason for each: test data, out-of-date facts,
+  repeats, run logs, and your own record split into clear facts. Nothing changes until
+  you approve, your memory is backed up first, and you can undo for 30 days. Long
+  records, such as workflow logs, are never changed unless you choose to.
+- **A long person record becomes a short, current profile** - Review memory turns a
+  person record that grew by appending into a short profile: each fact once,
+  contradictions settled, each contact detail kept once, and the rest as separate
+  memories. You see the split before anything changes.
+- **Only what your message is about** - memory now brings up only what your message is
+  about. Before, almost every reply got five loosely related memories. Each memory
+  shown is a few hundred characters at most, the parts about what you asked first, and
+  email addresses and phone numbers stay out of automatic recall.
+- **New facts replace old ones** - when you tell Row-Bot something new, it updates or
+  replaces what it already remembered instead of piling up contradictions. The old
+  version is kept as history.
+- **All of a long chat** - Row-Bot now reads all of a long chat for things to remember,
+  not just its last part, and saves dates as dates instead of "tomorrow".
+- **More of what matters** - memory now also keeps what you learn about the people,
+  places and events in your life, and the substance of answers you asked for (a
+  recommendation you chose, a place found for you), not only facts about you. It
+  reads more of each answer: the start of a long one and the sentences that name a
+  person, place, date, amount or choice, leaving code, tables and long lists out. So
+  more of a chat goes to the model that extracts memories than before.
+- **Only from turns it can trust** - an answer from a turn that read outside content
+  (a web page, mail, a file, an attachment, a command's output) isn't read for
+  memories. Your own messages always are.
+- **Who said what** - in a conversation with another side, such as an imported chat,
+  what the other person says about themselves is saved as theirs, never as yours.
+- **Dates from the day it was said** - "last Friday" is worked out from the day the
+  message was written, with that week's weekdays in front of the model, not from the
+  day memories were extracted.
+- **Fewer near-duplicates** - a new fact that only repeats a saved one is skipped, a
+  fuller one updates it, and recall shows the more specific of two near-identical
+  memories.
+- **Connections the right way round** - "written by" and "used by" were saved backwards
+  before. Linking a memory to "User" or "me" now works the first time.
+- **A Dream Cycle that tidies** - each night it merges duplicates and marks outdated
+  memories as replaced, keeping the old one. Your memory is backed up before the first
+  such night.
+- **The wiki vault forgets what you deleted** - unedited backup copies of deleted
+  memories go after 30 days, and Delete all removes them. Editing an article brings
+  back only its text, names and status.
+
+### Coming From Hermes
+
+- **The import takes effect** - **Settings › Data › Import from another assistant**
+  now puts each Hermes (and OpenClaw) item where Row-Bot reads it: the persona as
+  Row-Bot's personality, AGENTS.md as an unpinned skill ("Instructions from Hermes"),
+  MCP servers added switched off with no secret values copied, and the model and
+  custom providers when Row-Bot has them. Before, only skills and keys took effect.
+  Anything already set is a conflict you choose to overwrite, with a backup first.
+- **Memories and past chats to review** - memories go to Import memories for you to
+  check, and past chats are offered, unticked; nothing is saved before you review it.
+  A batch waits under **Waiting for you to check** for 7 days, across restarts and
+  windows, until you import it or let it go.
+- **Found where it lives** - Row-Bot finds Hermes in `~/.hermes`, `%LOCALAPPDATA%\hermes`
+  or the folder `HERMES_HOME` names, and reads its chats safely while Hermes runs.
+  Cron jobs aren't converted: make a workflow for each one.
+
+### Privacy And Data
+
+- **Only you are you** - on a channel paired to you, someone saying they're somebody
+  else gets a friendly answer, and nothing about you or the people you know.
+- **A sandbox that can't reach this computer** - with the Developer sandbox's network
+  on, a Docker sandbox now reaches the public internet only, through a small gate:
+  never this computer, your local network or cloud metadata addresses, so not a
+  database or an Ollama running here either. Only HTTP and HTTPS get out (an SSH git
+  remote needs an https one), and if the gate can't start the sandbox runs offline and
+  says so. The first command after the update rebuilds an existing networked sandbox.
+- **A chat database that stays small** - a workflow chat saved its whole history at
+  every step, and threads.db could reach tens of gigabytes. Each chat now keeps its
+  newest saved states only, and the first start of 5.3.4 gives the space back by
+  itself: a chat database of 1 GB or more that's mostly unused space is made small
+  before Row-Bot opens it ("Making your chat history smaller (one time)…" in the
+  start-up window; about a minute for a 20 GB file), and the old file is removed once
+  the copy has passed its check. `row-bot --compact-chats` still does it by hand, with
+  Row-Bot quit, keeping the old file beside it as `threads.db.pre-compact`, and says
+  how much it gave back. Neither changes anything while Row-Bot or a server still has
+  the data folder open. A start beside a long write no longer fails with "database is
+  locked".
+- **Try it free sends nothing until you sign in** - choosing it only shows what
+  happens. Signing in gives Row-Bot a key of your own, saved like a pasted one; then
+  your messages go to OpenRouter and the free model's host, and some free hosts may
+  keep what you send. The privacy page's list of connections includes it.
+- **Download backup in one click**, also away from the computer Row-Bot runs on.
+- **One live line** - a step that's running no longer shows "Thinking…" beside it
+  after the chat re-reads the turn.
+
+### Faster Over A Long Day
+
+- **Opening a chat never holds the others up** - checking whether a chat's model can
+  run no longer makes every other chat wait, so opening a chat on an Ollama model
+  that isn't running is quick and the rest of Row-Bot stays responsive.
+- **Fewer pauses** - Row-Bot no longer stalls for seconds at a time after running
+  for hours: the memory it sets up at start is no longer re-scanned by every clean-up,
+  and its log no longer gets a line for every background check.
+- **Long answers, light** - streaming a long answer in a long chat uses a fraction of
+  the CPU and memory it did, and Row-Bot keeps far less of each stream in memory.
+- **Quicker to open** - opening Row-Bot and Settings › Models reads the model list
+  again only when something changed, Home fetches Buddy's picture once instead of
+  three times, and a picture attached to a chat shows as a small preview, loading in
+  full only when you open it.
+
+### Smaller Fixes
+
+- **Notifications in one place** - Settings › Preferences has a Notifications group:
+  **Desktop notifications** gets a switch for the first time (a notice and a sound
+  when a workflow finishes, a timer goes off or something needs you), and the group
+  links to phone notifications and to what Proactive brings up.
+- **A refused key says so** - when a provider refuses your API key, Settings › Models
+  says **Check key** instead of Connected, and Needs you lists it until the provider
+  takes a key again.
+
+- **The Mac app stays in Applications** - moving Row-Bot into Applications copies,
+  checks and swaps it in before anything goes to the Trash, and an app that's already
+  there is never moved.
+- **Everything loads at start on a Mac** - Telegram, MCP and local embeddings no
+  longer fail to load now and then at start. A part that didn't load says "didn't load
+  · restart Row-Bot" instead of "SDK missing", and is tried again.
+- **Quitting cleanly** - on macOS and Linux, quitting waits for Row-Bot to finish its
+  own shutdown instead of forcing it after 5 seconds, and a forced quit now also ends
+  the sandboxes Row-Bot started. A background server on a Mac no longer stays
+  "running" after Stop.
+- **Times in your clock** - goal timers, watch cards and timed waits show your
+  device's time, so a goal a minute old no longer shows hours when Row-Bot runs in
+  another zone, and "your local time" means your device's.
+- **Narration and Dictate in the browser on a Mac** use the ffmpeg Row-Bot downloaded.
+- **Faster first screen** - what's on screen is read before background checks, and the
+  sidebar's list is read once per burst of changes, so cards and pages no longer wait
+  behind other reads.
+- **Settings › Devices & remote access** counts only devices with a live sign-in and
+  leaves out browsers whose temporary sign-in ran out.
+- **Renaming Row-Bot** no longer turns Learn new skills back on.
+- **Home and New chat** - text typed on Home while New chat opens lands in the new
+  chat, and New chat works straight after signing in in the same tab.
+- **In the chat** - a wide code block in your message scrolls in its own box; the Open
+  panel menu shows only when there's something to open; progress reads "3 of 5 steps".
+- **Activity rows** use the same words as chat steps ("Search the web", "Read page").
+- **Show Row-Bot how's timer** starts at 0:00, and a research chat saves as a skill on
+  the first try.
+- **Undo in Review memory** says "undone" once.
+
+### For Hosts
+
+- No change to settings. Buddy animates in the browser; the desktop pet exists only in
+  the Windows and macOS apps. Buddy's data folder is no longer served as static files
+  under `/_buddy` (looks are read through the API), so nothing should link there. The
+  twenty built-in Buddies take about 25 MB, and the image now carries Row-Bot's guides
+  (`docs-site/docs`, about 1 MB), which it reads offline.
+- A large, mostly unused `threads.db` (1 GB or more, at least half free pages) is
+  compacted once when the server starts, before it opens the file, if the volume has
+  room for twice the live data; the first start after the update can take a minute or
+  two longer. `row-bot --compact-chats` does the same by hand with the server stopped.
+  From 5.3.4 the file stops growing. While a server runs on the volume (in
+  this container or another), it refuses and changes nothing: every server holds a new
+  `data-folder.lock` there while it runs, and a server doesn't start while chats are
+  being compacted. `--reset-db`, `--reset-tasks-db` and `--restore-data` refuse the
+  same way.
+- New core dependency: `py-vapid`, which signs the push notices. Push works only on an
+  HTTPS origin. Only after a device turns notifications on does the server make
+  outbound HTTPS requests to the browsers' push services (fcm.googleapis.com,
+  updates.push.services.mozilla.com, *.push.apple.com, *.notify.windows.com):
+  egress-restricted hosts that want push should allow those. Each notice is encrypted
+  for its browser, so the push service sees only ciphertext. Three files can appear in
+  the data volume, `push_vapid_key.pem`, `push_subscriptions.json` and
+  `push_settings.json`; back them up with the rest.
+- Proactive Row-Bot is on at Quiet on every install, hosted ones too. It reads only
+  apps a person connected, through their existing sign-ins, sends short summaries of
+  changes to the main model, and runs the Morning brief workflow and read-only
+  preparation on the person's models. It keeps `proactive.db` and `proactive.json` in
+  the data folder. Desktop activity is read only by the Windows and macOS apps. A
+  person turns it off in Settings › Proactive.
+- The Activity log is `activity.db` in the data folder (90 days, at most 200,000 rows).
+  Checklist ticks and chosen reply buttons are kept beside each chat in `thread_ui/`.
+- Repeating workflows run at most once a minute: a shorter schedule is refused
+  (`task_schedule_too_often`, HTTP 422), and one saved before runs once a minute.
+- With no Tavily key, or when Tavily fails, web search uses the DuckDuckGo tool's
+  keyless search instead (unless that tool is off), so egress-restricted hosts that
+  allow only Tavily will see those searches fail.
+- Run on this computer downloads (github.com, objects.githubusercontent.com,
+  release-assets.githubusercontent.com, huggingface.co, *.hf.co) happen only after a
+  person presses Download, and installing works only from the desktop app on the
+  machine Row-Bot runs on, so a hosted Row-Bot doesn't download one from a browser.
+  Setup's On this computer page probes the server's own 127.0.0.1 on ports 11434,
+  1234, 8000, 8080 and 8081 when it opens. Backups leave `local_models` out.
+- Where Row-Bot drives Docker for the Developer sandbox with its network on, each code
+  folder gets an internal network (`row-bot-net-…`) and a gate container
+  (`row-bot-egress-…`) run from the default sandbox image
+  (`nikolaik/python-nodejs:python3.11-nodejs20`); without that image the sandbox runs
+  with no network.
+- Try it free signs in to OpenRouter through the server's public HTTPS address
+  (`/api/v1/settings/providers/openrouter/sign-in/callback`, which needs no session
+  and accepts only a waiting sign-in's one-time state). Without exactly one public
+  HTTPS origin, a hosted Row-Bot says to use an OpenRouter key instead. Once chosen,
+  the server talks to openrouter.ai like any OpenRouter key. Pictures with a ChatGPT
+  plan use the same chatgpt.com address as ChatGPT chat.
+- Import memory stages uploads in a `memory_import/` folder in the data folder
+  (backups leave it out). An upload can be up to 8 GB a file, so the disk needs room
+  for what a person imports. A batch staged from Settings › Data now stays there up
+  to 7 days, until it's imported or let go.
+
+---
+
 ## v5.3.3 - Row-Bot In Your Browser, Every Model In One Place
 
 Row-Bot 5.3.3 runs in your browser, in your own Railway account, with nothing to

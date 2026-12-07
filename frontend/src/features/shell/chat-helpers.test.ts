@@ -131,6 +131,7 @@ describe('tool activity', () => {
     expect(stepVerb('workspace_list_directory', 'pending')).toBe(
       'Listing files',
     );
+    expect(stepVerb('workspace_find', 'succeeded')).toBe('Looked for files');
   });
 
   it('asks approval questions in the imperative', () => {
@@ -146,6 +147,10 @@ describe('tool activity', () => {
     );
     expect(approvalQuestion('developer_import_sandbox_changes')).toBe(
       'Apply the sandbox changes?',
+    );
+    // F10: never "Allow Row bot apply proposal?".
+    expect(approvalQuestion('row_bot_apply_proposal')).toBe(
+      'Apply a proposed change?',
     );
     // An app's tool reads as a verb only when its title begins with one.
     const app = { item_id: 'mcp:x', name: 'GitHub', icon: 'letter:G' };
@@ -230,6 +235,9 @@ describe('tool activity', () => {
       'src/app.ts',
     );
     expect(keyArgument('{"limit": 3, "offset": 1}')).toBe('');
+    // A setting is named in words, not by its ID (F5).
+    expect(keyArgument('{"setting": "tool_toggle"}')).toBe('Tools');
+    expect(keyArgument('{"setting": "image_gen_model"}')).toBe('Image model');
     expect(keyArgument('plain bounded input')).toBe('plain bounded input');
     expect(keyArgument(`"${'x'.repeat(300)}"`)).toHaveLength(140);
     expect(keyArgument(undefined)).toBe('');

@@ -16,6 +16,8 @@ const approval = vi.fn();
 const intent = vi.fn();
 const pendingApprovals = vi.fn();
 const open = vi.fn();
+const createApprovalRule = vi.fn();
+const dryRunApprovalRule = vi.fn();
 const browserLive = vi.fn(async function* (
   _conversation: string,
   _view: string,
@@ -44,7 +46,14 @@ const browserLive = vi.fn(async function* (
 });
 vi.mock('../../runtime', () => ({
   useRuntime: () => ({
-    controller: { approval, intent, pendingApprovals, browserLive },
+    controller: {
+      approval,
+      intent,
+      pendingApprovals,
+      browserLive,
+      createApprovalRule,
+      dryRunApprovalRule,
+    },
   }),
 }));
 vi.mock('../../ui/overlays', () => ({
@@ -230,6 +239,91 @@ it('names the folder a command runs in and what one approval covers (U7)', async
     'This approval covers': 'This command only.',
   });
   expect(screen.queryByText('Affects')).toBeNull();
+});
+
+it('names a calendar change as what it does, never "Check the calendar" (R1)', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    action_label: 'create_calendar_event',
+    question:
+      'Create “RUT guest test” tomorrow 14:00–14:30 and send an invitation to guest@example.com?',
+    reason:
+      'Event: RUT guest test\nWhen: tomorrow 14:00–14:30 (Europe/London)\nGuests: guest@example.com',
+    risk_class: 'high',
+    safe_argument_summary: '',
+    app: { item_id: 'google', name: 'Google', icon: 'letter:G' },
+  });
+  await renderCard();
+  fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+  render(open.mock.calls[0][0].content);
+  const action = [...document.querySelectorAll('.approval-detail dt')].find(
+    (term) => term.textContent === 'Action',
+  );
+  expect(action?.nextElementSibling?.textContent).toBe('Create an event');
+  expect(screen.queryByText(/Check the calendar/)).toBeNull();
+});
+
+const picture = {
+  ...view,
+  action_label: 'generate_image',
+  question: 'Make a picture on OpenAI? It costs money on your OpenAI account.',
+  reason:
+    'Row-Bot will make a picture with gpt-image-2 on OpenAI: "a lighthouse".',
+  risk_class: 'medium',
+  safe_argument_summary: '',
+};
+
+it('shows what a paid picture costs and where the price comes from (D4)', async () => {
+  approval.mockResolvedValue({
+    ...picture,
+    price: {
+      status: 'known',
+      low_usd: 0.053,
+      high_usd: 0.053,
+      basis: "OpenAI's list price, checked 15 Nov 2026",
+    },
+  });
+  await renderCard();
+  expect(screen.getByText('About $0.05')).toBeVisible();
+  expect(
+    screen.getByText("(OpenAI's list price, checked 15 Nov 2026)"),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+  render(open.mock.calls[0][0].content);
+  const price = [...document.querySelectorAll('.approval-detail dt')].find(
+    (term) => term.textContent === 'Price',
+  );
+  expect(price?.nextElementSibling?.textContent).toBe(
+    "About $0.05 (OpenAI's list price, checked 15 Nov 2026)",
+  );
+});
+
+it('says a paid call’s price is unknown rather than guessing it (D4)', async () => {
+  approval.mockResolvedValue({ ...picture, price: { status: 'unknown' } });
+  await renderCard();
+  expect(screen.getByText('Price unknown')).toBeVisible();
+  expect(
+    screen.getByText('(Row-Bot has no list price for this model)'),
+  ).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
+});
+
+it.each([
+  [{ low_usd: 0.006, high_usd: 0.211 }, 'About $0.01–$0.21'],
+  [{ low_usd: 0.004, high_usd: 0.004 }, 'Under $0.01'],
+  [{ low_usd: 2.4, high_usd: 2.4 }, 'About $2.40'],
+])('words a price of %o as %s', async (range, words) => {
+  approval.mockResolvedValue({
+    ...picture,
+    price: { status: 'known', basis: 'Google’s list price', ...range },
+  });
+  await renderCard();
+  expect(screen.getByText(words)).toBeVisible();
+});
+
+it('shows no price on an action that costs nothing', async () => {
+  await renderCard();
+  expect(screen.queryByText(/Price unknown|About \$/)).toBeNull();
 });
 
 it('lists structured arguments in words, never as code', async () => {
@@ -437,6 +531,109 @@ it('offers allowing an action in this chat only when it is repeatable (F21, 5.3.
   );
 });
 
+const dryRun = {
+  schema_version: 1,
+  rule: {
+    kind: 'command',
+    words: 'Always allow `npm test` in row-bot',
+    app_name: '',
+    tool_title: '',
+    command: 'npm test',
+    folder_name: 'row-bot',
+  },
+  days: 30,
+  total: 3,
+  counts: {
+    approved_by_you: 2,
+    denied: 1,
+    approved_by_reviewer: 0,
+    allowed_in_chat: 0,
+    changed: 0,
+    asked: 0,
+  },
+  examples: [
+    {
+      at: new Date().toISOString(),
+      conversation_title: 'Fix the build',
+      title: 'Run shell command',
+      summary: 'Run shell command: npm test',
+      outcome: 'denied',
+    },
+  ],
+} as const;
+
+it('offers Always allow only on a card a rule may cover (D1)', async () => {
+  await renderCard();
+  expect(
+    screen.queryByRole('button', { name: 'Always allow…' }),
+  ).not.toBeInTheDocument();
+});
+
+it('saves Always allow after its dry run warns of a no, then approves with the same command (D1)', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    action_label: 'run_command',
+    rule_eligible: true,
+  });
+  dryRunApprovalRule.mockResolvedValue(dryRun);
+  createApprovalRule.mockResolvedValue({});
+  render(<ApprovalCard id="approval-a" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Always allow…' }));
+  const sheet = open.mock.calls.at(-1)![0];
+  expect(sheet.title).toBe('Always allow this?');
+  render(sheet.content);
+
+  expect(
+    await screen.findByText(
+      'In the last 30 days this rule would have allowed 3 actions without asking: you approved 2 and you said no to 1.',
+    ),
+  ).toBeVisible();
+  expect(
+    screen.getByText(
+      /You said no to one of these\. With this rule, it would have run\./,
+    ),
+  ).toBeVisible();
+  // The sheet asks only about this approval: the server says what the rule covers.
+  expect(dryRunApprovalRule).toHaveBeenCalledWith(
+    { approval_id: 'approval-a' },
+    expect.any(AbortSignal),
+  );
+  expect(intent).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Save and approve' }));
+
+  await waitFor(() => expect(intent).toHaveBeenCalled());
+  const [{ command_id: commandId }] = createApprovalRule.mock.calls[0];
+  expect(createApprovalRule).toHaveBeenCalledWith({
+    approval_id: 'approval-a',
+    nonce: 'nonce-a',
+    command_id: commandId,
+  });
+  expect(intent).toHaveBeenCalledWith(
+    'approval-a',
+    'approval.resolve',
+    { decision: 'approve', nonce: 'nonce-a' },
+    '3',
+    commandId,
+  );
+});
+
+it('approves nothing when the rule can’t be saved (D1)', async () => {
+  approval.mockResolvedValue({ ...view, rule_eligible: true });
+  dryRunApprovalRule.mockResolvedValue(dryRun);
+  createApprovalRule.mockRejectedValue({ code: 'rules_full', status: 409 });
+  render(<ApprovalCard id="approval-a" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Always allow…' }));
+  render(open.mock.calls.at(-1)![0].content);
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Save and approve' }),
+  );
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'You have 100 Always allow rules',
+  );
+  expect(intent).not.toHaveBeenCalled();
+});
+
 it('says quietly why the Auto reviewer asked, on the card and in its details (A0)', async () => {
   approval.mockResolvedValue({
     ...view,
@@ -584,9 +781,7 @@ it('asks to post on X as the named account with the full text, the reply link an
     within(card).getByRole('link', { name: 'x.com/i/status/42' }),
   ).toHaveAttribute('href', 'https://x.com/i/status/42');
   const files = within(card).getByRole('list', { name: '2 attached files' });
-  expect(
-    within(files).getByRole('img', { name: 'Preview of launch.png' }),
-  ).toBeVisible();
+  expect(within(files).getByRole('img', { name: 'launch.png' })).toBeVisible();
   expect(within(files).getByText('launch.png')).toBeVisible();
   expect(within(files).getByText('0123456789ab')).toBeVisible();
   expect(within(files).getByText('ba9876543210')).toBeVisible();
@@ -842,4 +1037,83 @@ it('keeps the details read-only on a wide layout, where the card stays in view',
   expect(
     screen.queryByRole('button', { name: 'More choices' }),
   ).not.toBeInTheDocument();
+});
+
+const change = {
+  label: 'Dream Cycle',
+  where: 'Settings › Preferences › Dream Cycle',
+  href: '/settings/preferences#dream-cycle',
+  before: '1:00–5:00',
+  after: '2:00–6:00',
+};
+
+it('asks about a setting change in words: what it is, what it becomes, and where it is', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    action_label: 'row_bot_update_setting',
+    reason: 'Dream Cycle: 1:00–5:00 → 2:00–6:00',
+    setting_change: change,
+  });
+  render(<ApprovalCard id="approval-a" />);
+
+  const card = await screen.findByRole('complementary', {
+    name: 'Change Dream Cycle',
+  });
+  expect(card).toHaveTextContent('Change Dream Cycle?');
+  expect(card).toHaveTextContent('1:00–5:00 → 2:00–6:00');
+  expect(
+    within(card).getByRole('link', { name: 'Show in Settings' }),
+  ).toHaveAttribute('href', '/app-v2/settings/preferences#dream-cycle');
+  await waitFor(() =>
+    expect(within(card).getByRole('button', { name: 'Change' })).toBeEnabled(),
+  );
+  await act(async () => {
+    fireEvent.click(within(card).getByRole('button', { name: 'Change' }));
+  });
+  expect(intent).toHaveBeenCalledWith(
+    'approval-a',
+    'approval.resolve',
+    { decision: 'approve', nonce: 'nonce-a' },
+    '3',
+  );
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Changing Dream Cycle…',
+  );
+});
+
+it('leaves a setting as it was with Not now, an icon with its name', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    action_label: 'row_bot_update_setting',
+    setting_change: change,
+  });
+  render(<ApprovalCard id="approval-a" />);
+  const notNow = await screen.findByRole('button', { name: 'Not now' });
+  await waitFor(() => expect(notNow).toBeEnabled());
+
+  await act(async () => {
+    fireEvent.click(notNow);
+  });
+
+  expect(intent).toHaveBeenCalledWith(
+    'approval-a',
+    'approval.resolve',
+    { decision: 'reject', nonce: 'nonce-a' },
+    '3',
+  );
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Dream Cycle stays as it was.',
+  );
+});
+
+it('shows the shortcut only where it works', async () => {
+  approval.mockResolvedValue({
+    ...view,
+    action_label: 'row_bot_update_setting',
+    setting_change: change,
+  });
+  render(<ApprovalCard id="approval-a" shortcut={false} />);
+
+  const button = await screen.findByRole('button', { name: 'Change' });
+  expect(button).not.toHaveAttribute('aria-keyshortcuts');
 });

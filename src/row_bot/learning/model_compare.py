@@ -21,8 +21,14 @@ On what:
   result says "Coding tasks need Docker or Podman".
 
 The result is counts with their denominators per kind of work, time per task and cloud tokens per
-task, and a plain verdict per kind ("Better", "No clear difference", "Worse"). Training loss is never
-evidence (L2c). **Every hidden problem runs 3 times per arm** (O84, O88; visible tasks once, a
+task, and a plain verdict per kind ("Better", "No clear difference", "Worse") against the baseline,
+which is what training is meant to improve, and the same verdict against the main model where it ran
+(L-10). A kind of work is offered only where the new version beat its baseline; one where the main
+model clearly did better is offered as a **trade-off**, with both scores and what the new version
+gives in return (measured as faster, or on this computer against a cloud main model), and isn't
+offered when it gives nothing in return. Training loss is never evidence (L2c).
+
+**Every hidden problem runs 3 times per arm** (O84, O88; visible tasks once, a
 parameter the paper's own runs set to 3), a problem counting as its pass fraction, and
 ``evaluation`` adds the pre-registered paired analysis (the mean paired difference with a 95% cluster
 bootstrap interval and a permutation p-value) per kind and overall: visible, hidden, and both
@@ -46,13 +52,19 @@ from pathlib import Path
 from typing import Any
 
 from row_bot import learning as gate
-from row_bot.learning import kinds
+from row_bot.learning import kinds, lease
 
 logger = logging.getLogger(__name__)
 
 COMPARISON_FILE = "comparison.json"
 PROGRESS_FILE = "comparing.json"
+#: Every run the comparison finished (``evaluation.RunJournal``: hashes, counts and codes), so an interrupted one
+#: goes on where it was (L-9); deleted once it is done.
+RUNS_FILE = "comparing_runs.jsonl"
 FORMAT = "row_bot.learning.version_comparison"
+#: 2 (L-10): each row's verdict against the main model (``main_verdict``), each model's ``local``, and the
+#: offer's ``trade_off``. A version 1 record is upgraded as it is read (``_from_v1``), from its own counts.
+SCHEMA_VERSION = 2
 ASKED_BY = "personal model comparison"
 CODING_NOTE = "Coding tasks need Docker or Podman"
 OWN_WORK = "own_work"
@@ -61,6 +73,9 @@ OWN_WORK_LABEL = "Your own work"
 RETRY_SECONDS = 6 * 3600.0
 #: Fewer tasks than this of a kind: "Too few tasks to tell".
 MIN_TASKS = 5
+#: A version clearly worse than the main model at a kind of work is offered for it only for what it
+#: gives in return (L-10): this many times faster per task, or on this computer against a cloud model.
+FASTER = 1.5
 
 
 @dataclass(frozen=True)
@@ -98,6 +113,10 @@ def progress_path(version: int, root: Path | None = None) -> Path:
     return _versions_dir(root) / f"v{int(version)}" / PROGRESS_FILE
 
 
+def runs_path(version: int, root: Path | None = None) -> Path:
+    return _versions_dir(root) / f"v{int(version)}" / RUNS_FILE
+
+
 def _write_json(path: Path, value: Mapping[str, Any]) -> None:
     from row_bot.learning import atomic
 
@@ -114,7 +133,41 @@ def _read_json(path: Path) -> dict[str, Any] | None:
 
 def read_comparison(version: int, root: Path | None = None) -> dict[str, Any] | None:
     found = _read_json(comparison_path(version, root))
-    return found if found and found.get("format") == FORMAT else None
+    if not found or found.get("format") != FORMAT:
+        return None
+    return found if _schema(found) >= SCHEMA_VERSION else _from_v1(found)
+
+
+def _schema(record: Mapping[str, Any]) -> int:
+    found = record.get("schema_version")
+    return found if type(found) is int else 1
+
+
+def _from_v1(record: Mapping[str, Any]) -> dict[str, Any]:
+    """A comparison saved before L-10 as version 2: its verdicts worked out again from its own counts, now
+    against the main model too (nothing runs again). Each model's ``local`` comes from its model reference."""
+
+    arms = [dict(item) for item in record.get("arms") or () if isinstance(item, dict)]
+    for item in arms:
+        if "local" not in item:
+            ref = str(item.get("model_ref") or "")
+            item["local"] = Comparer._local(ref) if ref else None  # noqa: SLF001 - the comparer's own rule
+    roles = {item.get("role"): item for item in arms}
+    new = str((roles.get("new") or {}).get("key") or f"v{record.get('version')}")
+    baseline = (roles.get("baseline") or {}).get("key")
+    label = str((roles.get("baseline") or {}).get("label") or "the starting model").replace(" (in use)", "")
+    old_rows = [row for row in record.get("rows") or () if isinstance(row, dict) and row.get("kind")]
+    tables: dict[str, dict[str, list[int]]] = {}
+    for row in old_rows:
+        counted = row.get("counted") or {}
+        for key, passed in (row.get("passed") or {}).items():
+            tables.setdefault(key, {})[row["kind"]] = [int(passed), int(counted.get(key, row.get("total")) or 0)]
+    rows, overall = summarize(arms, tables, new=new, baseline=baseline, baseline_label=label)
+    kept = {row["kind"]: row for row in old_rows}
+    for row in rows:
+        row["interval_verdict"] = (kept.get(row["kind"]) or {}).get("interval_verdict")
+    overall["interval_verdict"] = (record.get("overall") or {}).get("interval_verdict")
+    return {**record, "schema_version": SCHEMA_VERSION, "arms": arms, "rows": rows, "overall": overall}
 
 
 def read_progress(version: int, root: Path | None = None) -> dict[str, Any] | None:
@@ -160,14 +213,53 @@ def _combine(*tables: Mapping[str, Sequence[int]]) -> dict[str, list[int]]:
     return found
 
 
+def _row_verdict(passed: Mapping[str, int], counted: Mapping[str, int], total: int, new: str, other: str) -> str:
+    """``new`` against ``other`` on one row. Equal tasks for every arm; a provider error leaves a task out of one
+    arm's count (O19), so the verdict compares rates scaled to the row's tasks."""
+
+    scaled_new = round(passed[new] / counted[new] * total)
+    scaled_other = round(passed[other] / counted[other] * total)
+    return verdict(scaled_new, scaled_other, min(counted[new], counted[other]))
+
+
+def _phrase(kind: str) -> str:
+    return kinds.phrase(kind) if kind in kinds.FAMILIES else "your own work"
+
+
+def _listed(items: Sequence[str]) -> str:
+    """"a", "a and b", "a, b and c"."""
+
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def _gains(new_arm: Mapping[str, Any] | None, main_arm: Mapping[str, Any] | None) -> list[str]:
+    """What the new version gives in return for doing worse than the main model, from what the comparison
+    measured or knows (L-10): ``faster`` (at least FASTER times, per task) and ``on_this_computer`` (the main
+    model is a cloud model). Nothing unmeasured is claimed."""
+
+    new_arm, main_arm = new_arm or {}, main_arm or {}
+    found: list[str] = []
+    mine, theirs = new_arm.get("seconds_per_task"), main_arm.get("seconds_per_task")
+    if mine and theirs and float(theirs) >= FASTER * float(mine):
+        found.append("faster")
+    if new_arm.get("local") is True and main_arm.get("local") is False:
+        found.append("on_this_computer")
+    return found
+
+
 def summarize(arms: Sequence[Mapping[str, Any]], tables: Mapping[str, Mapping[str, Sequence[int]]], *,
               new: str, baseline: str | None, baseline_label: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Rows per kind of work (counts per arm, with the verdict of the new version against its
-    baseline) and the overall line, in plain words."""
+    """Rows per kind of work (counts per arm, with the verdict of the new version against its baseline and
+    against the main model) and the overall line, in plain words.
+
+    The offer (``recommend``) is the kind of work that gained most on the baseline, preferring one the main
+    model didn't clearly beat. Where the main model did, it is offered as a ``trade_off`` with both scores
+    and what the new version gives in return (``gains``), and not offered when it gives nothing (L-10)."""
 
     rows: list[dict[str, Any]] = []
     order = [*kinds.FAMILIES, OWN_WORK]
     names = {item["key"]: item for item in arms}
+    main = next((item["key"] for item in arms if item.get("role") == "main"), None)
     for kind in order:
         passed: dict[str, int] = {}
         counted: dict[str, int] = {}
@@ -180,20 +272,40 @@ def summarize(arms: Sequence[Mapping[str, Any]], tables: Mapping[str, Mapping[st
         if not passed or new not in passed:
             continue
         total = max(counted.values())
-        if baseline and baseline in passed:
-            # Equal tasks for every arm; a provider error leaves a task out of one arm's count (O19), so
-            # the verdict compares rates scaled to the row's tasks.
-            scaled_new = round(passed[new] / counted[new] * total)
-            scaled_base = round(passed[baseline] / counted[baseline] * total)
-            result = verdict(scaled_new, scaled_base, min(counted[new], counted[baseline]))
-        else:
-            result = "too_few"
+        result = _row_verdict(passed, counted, total, new, baseline) if baseline and baseline in passed else "too_few"
         rows.append({"kind": kind, "label": kinds.LABELS.get(kind, OWN_WORK_LABEL), "total": total,
-                     "passed": passed, "counted": counted, "verdict": result})
+                     "passed": passed, "counted": counted, "verdict": result,
+                     "main_verdict": _row_verdict(passed, counted, total, new, main) if main and main in passed
+                     else None})
     better = [row for row in rows if row["verdict"] == "better" and row["kind"] in kinds.FAMILIES]
     worse = [row for row in rows if row["verdict"] == "worse"]
-    recommend = max(better, key=lambda row: (row["passed"][new] - row["passed"][baseline]) / row["total"],
+    candidate = min(better, key=lambda row: (row["main_verdict"] == "worse",
+                                             -(row["passed"][new] - row["passed"][baseline]) / row["total"]),
                     default=None) if baseline else None
+    trade_off: dict[str, Any] | None = None
+    recommend = candidate
+    if candidate is not None and candidate["main_verdict"] == "worse":
+        given = _gains(names.get(new), names.get(main))
+        if given:
+            mine, theirs = names.get(new) or {}, names.get(main) or {}
+            trade_off = {"kind": candidate["kind"], "total": candidate["total"],
+                         "new_passed": candidate["passed"][new], "new_counted": candidate["counted"][new],
+                         "main_passed": candidate["passed"][main], "main_counted": candidate["counted"][main],
+                         "new_seconds_per_task": mine.get("seconds_per_task"),
+                         "main_seconds_per_task": theirs.get("seconds_per_task"),
+                         "main_local": theirs.get("local"), "gains": given}
+        else:
+            recommend = None
+    against_main = ""  # the offered kind of work against the main model, where it ran
+    if candidate is not None:
+        what = _phrase(candidate["kind"])
+        against_main = {
+            "better": f" Better than your main model at {what} too.",
+            "same": f" No clear difference from your main model at {what}.",
+            "worse": f" Your main model did better at {what}." if recommend is not None else
+                     f" Your main model did better at {what}, and {new} isn't clearly faster. Not used.",
+        }.get(candidate["main_verdict"] or "", "")
+    offered = recommend["kind"] if recommend is not None else None
     if not rows:
         overall = {"verdict": "unclear", "recommend": None, "line": "Nothing could be compared."}
     elif not baseline or not any(baseline in row["passed"] for row in rows):
@@ -201,15 +313,15 @@ def summarize(arms: Sequence[Mapping[str, Any]], tables: Mapping[str, Mapping[st
         overall = {"verdict": "unclear", "recommend": None,
                    "line": f"Row-Bot couldn't run {baseline_label}, so it can't tell yet whether training helped. "
                            "Not used."}
-    elif recommend is not None and not worse:
-        overall = {"verdict": "better", "recommend": recommend["kind"],
-                   "line": f"Better at {kinds.phrase(recommend['kind'])} than {baseline_label}: "
-                           f"{recommend['passed'][new]} of {recommend['total']} passed, against "
-                           f"{recommend['passed'][baseline]}."}
-    elif recommend is not None:
-        overall = {"verdict": "mixed", "recommend": recommend["kind"],
-                   "line": f"Better at {kinds.phrase(recommend['kind'])}, worse at "
-                           f"{', '.join(kinds.phrase(row['kind']) if row['kind'] in kinds.FAMILIES else 'your own work' for row in worse)}."}
+    elif candidate is not None and not worse:
+        overall = {"verdict": "better", "recommend": offered,
+                   "line": f"Better at {_phrase(candidate['kind'])} than {baseline_label}: "
+                           f"{candidate['passed'][new]} of {candidate['total']} passed, against "
+                           f"{candidate['passed'][baseline]}.{against_main}"}
+    elif candidate is not None:
+        overall = {"verdict": "mixed", "recommend": offered,
+                   "line": f"Better than {baseline_label} at {_phrase(candidate['kind'])}, worse at "
+                           f"{_listed([_phrase(row['kind']) for row in worse])}.{against_main}"}
     elif not worse and any(row["verdict"] == "better" and row["kind"] == OWN_WORK for row in rows):
         # Better at the person's own held-back work, with no kind of work to give it yet: said
         # plainly, and nothing is offered to use (the person can still choose a kind, D24).
@@ -221,11 +333,12 @@ def summarize(arms: Sequence[Mapping[str, Any]], tables: Mapping[str, Mapping[st
     elif worse:
         first = worse[0]
         overall = {"verdict": "worse", "recommend": None,
-                   "line": f"Worse than {baseline_label} at {kinds.phrase(first['kind']) if first['kind'] in kinds.FAMILIES else 'your own work'} "
+                   "line": f"Worse than {baseline_label} at {_phrase(first['kind'])} "
                            f"({first['passed'][new]} of {first['total']}, against {first['passed'][baseline]}). Not used."}
     else:
         overall = {"verdict": "no_difference", "recommend": None,
                    "line": f"No clear difference from {baseline_label}. Not used."}
+    overall["trade_off"] = trade_off if overall["recommend"] else None
     return rows, overall
 
 
@@ -278,6 +391,7 @@ class Comparer:
         self._server_hold = server_hold
         self._card_mib = card_mib
         self._server_slots = server_slots
+        self._told_at = 0.0
 
     @property
     def root(self) -> Path:
@@ -324,8 +438,8 @@ class Comparer:
             return self._baseline_model(runtime)
         from row_bot.learning.training import base_model, engine, hardware, recipes, weights
 
-        model = _trained_from(version, self._root) or weights.MODELS.get(
-            gate.read_settings(self._root).starting_model, weights.QWEN35_9B)
+        model = _trained_from(version, self._root) or weights.model_for(
+            gate.read_settings(self._root).starting_model, self._root, weights.QWEN35_9B)
         found = weights.status(model, self._root)
         built = base_model.read(model.id, self._root)
         # A version trained on Hugging Face brings its untouched starting model as a GGUF the job built (C1): it
@@ -366,8 +480,11 @@ class Comparer:
             _write_json(progress_path(version, self._root), current)
         except OSError:
             logger.debug("Learning couldn't save the comparison's progress", exc_info=True)
-        if "state" in values or "phase" in values:
-            # Started, a new phase, or ended (done, paused, stopped, failed): the screens read it again (O127).
+        now = float(self.clock())
+        if "state" in values or "phase" in values or now - self._told_at >= gate.PROGRESS_SECONDS:
+            # Started, moved on, a new phase, or ended (done, paused, stopped, failed): the screens read it
+            # again (O127, FL5).
+            self._told_at = now
             gate.changed()
 
     def run(self, version: int, *, stop: threading.Event | None = None) -> dict[str, Any]:
@@ -379,8 +496,14 @@ class Comparer:
         state = releases.read_state(releases.version_dir(int(version), self._root))
         if state is None or state.phase != releases.READY or not state.model_ref:
             raise CompareError("not_ready")
-        with self._server_held(state.runtime):
-            return self._run(version, stop, state)
+        # The card is Learning's while it compares: Row-Bot doesn't give local models' memory back meanwhile
+        # (``local_release`` reads ``evaluation_holds``).
+        lease.claim_evaluation()
+        try:
+            with self._server_held(state.runtime):
+                return self._run(version, stop, state)
+        finally:
+            lease.release_evaluation()
 
     def _card(self) -> int | None:
         if self._card_mib is not None:
@@ -397,8 +520,8 @@ class Comparer:
 
         sizes = [int(getattr(state, "gguf_bytes", 0) or 0)]
         if base_key == "base":
-            model = _trained_from(version, self._root) or weights.MODELS.get(
-                gate.read_settings(self._root).starting_model, weights.QWEN35_9B)
+            model = _trained_from(version, self._root) or weights.model_for(
+                gate.read_settings(self._root).starting_model, self._root, weights.QWEN35_9B)
             built = base_model.read(model.id, self._root)
             sizes.append(int(built.gguf_bytes) if built is not None else 0)
         elif base_key.startswith("v") and base_key[1:].isdigit():
@@ -460,8 +583,10 @@ class Comparer:
         from row_bot.learning.packs import PACKS, visible_tasks
 
         started = float(self.clock())
-        self._progress(version, state="running", phase="starting", done=0, total=0, started_at=started,
-                       reason=None)
+        # Going on after an interruption (L-9), the page keeps its count until this run knows how far it got.
+        going_on = (read_progress(version, self._root) or {}).get("state") in ("running", "paused", "stopped", "failed")
+        self._progress(version, state="running", phase="starting", started_at=started, reason=None,
+                       **({} if going_on else {"done": 0, "total": 0, "arms": []}))
         main_ref = self._main()
         base_key, base_label, base_ref, base_release, base_reason = self._baseline(version, state.runtime)
         container = self._has_container()
@@ -508,18 +633,34 @@ class Comparer:
         hidden_total = evaluation.audit_size(asked_by=ASKED_BY, store=self.store, packs=packs, verifiers=verifiers,
                                              include_replay=self.plan.replay) if self.plan.hidden else 0
         order = self._order(self._local_sizes(version, state, base_key), state.runtime) if base_ref else "interleaved"
-        total = (len(chosen) * max(1, self.plan.visible_repeats)
-                 + hidden_total * max(1, self.plan.hidden_repeats)) * len(arms)
-        self._progress(version, phase="visible", done=0, total=total)
+        runs = len(chosen) * max(1, self.plan.visible_repeats) + hidden_total * max(1, self.plan.hidden_repeats)
         meter = (self._meter or evaluation.TokenMeter.for_month)()
+        if base_ref and main_ref and not self._local(main_ref) and any(arm.name == "main" for arm in arms) \
+                and not meter.fits(runs):
+            # The verdict is the new version against its starting model, both on this computer (E4); the main
+            # model joins only when its runs fit what the month has left, so the comparison finishes (FL2).
+            arms = [arm for arm in arms if arm.name != "main"]
+            described = [item for item in described if item["key"] != "main"]
+            spec["arms"] = [item for item in spec["arms"] if item["name"] != "main"]
+            worker_arms.pop("main", None)
+            main_unavailable = "limit"
+        total = runs * len(arms)
         budget = evaluation.Budget(task_tokens=self.plan.task_tokens)
         cache = evaluation.ArmCache(self._root, clock=self.clock)
+        # The runs an interrupted attempt finished come back from here instead of running again (L-9), so the
+        # count starts where they reach.
+        journal = evaluation.RunJournal(runs_path(version, self._root))
+        kept = min(total, journal.count(arms, budget, eval_worker.RuntimeRunner.signature))
+        # The models in it, so its running line names them (the main model may have been left out above).
+        self._progress(version, phase="visible", done=kept, total=total,
+                       arms=[{"key": item["key"], "label": item["label"], "role": item["role"]} for item in described])
         done = [0]
         busy = self._busy
 
         def counted(_arm: str, _case: Any) -> None:
             done[0] += 1
-            self._progress(version, done=done[0])
+            if done[0] > kept:  # kept runs come back first: the count already includes them
+                self._progress(version, done=done[0])
             if stop.is_set() or (busy is not None and busy()):
                 raise _Interrupted("in_use" if not stop.is_set() else "stopped")
 
@@ -534,7 +675,8 @@ class Comparer:
                                                unsupported=set(unsupported) & {"main"})
             shown = evaluation.compare(arms, tasks=chosen, runner=runner, cache=cache, meter=meter, store=self.store,
                                        client=self._client, clock=self.clock, on_case=counted, budget=budget,
-                                       repeats=self.plan.visible_repeats, kind_key=family_key, order=order)
+                                       repeats=self.plan.visible_repeats, kind_key=family_key, order=order,
+                                       journal=journal)
             hidden = None
             if self.plan.hidden and not shown.stopped:
                 self._progress(version, phase="hidden")
@@ -546,7 +688,8 @@ class Comparer:
                     arms, asked_by=ASKED_BY, store=self.store, runner=runner, cache=cache, meter=meter,
                     client=self._client, clock=self.clock, packs=packs, verifiers=verifiers,
                     include_replay=self.plan.replay, budget=budget, on_progress=hidden_progress,
-                    repeats=self.plan.hidden_repeats, combine_with=shown, kind_key=family_key, order=order)
+                    repeats=self.plan.hidden_repeats, combine_with=shown, kind_key=family_key, order=order,
+                    journal=journal)
             write_backs = list(getattr(worker, "write_backs", []) or [])
         except _Interrupted as interrupted:
             self._progress(version, state="paused" if interrupted.reason == "in_use" else "stopped",
@@ -570,6 +713,7 @@ class Comparer:
                               base_reason=base_reason, base_label=base_label, main_unavailable=main_unavailable,
                               container=container, notes=notes, write_backs=write_backs, cache=cache)
         _write_json(comparison_path(version, self._root), result)
+        journal.clear()
         self._progress(version, state="done", done=done[0])
         self._record_tests(state, result)
         return result
@@ -651,6 +795,8 @@ class Comparer:
                 "model_name": item["label"] if item["role"] == "main" else None,
                 # Why its tasks didn't pass (codes and counts, visible and hidden together; L2v).
                 "causes": dict(sorted((tally.get("causes") or {}).items())),
+                # On this computer or a cloud model: what a trade-off may say the new version gives (L-10).
+                "local": self._local(str(item["model_ref"])),
             })
         rows, overall = summarize(described, by_arm, new=new_key, baseline=base_key,
                                   baseline_label=next((item["label"] for item in described if item["role"] == "baseline"),
@@ -683,7 +829,8 @@ class Comparer:
             runs["hidden"] = {"comparison_set": hidden.comparison_set,
                               "test_runs": [item.run.id for item in hidden.arms]}
         return {
-            "format": FORMAT, "schema_version": 1, "version": int(version), "release_id": state.release_id or None,
+            "format": FORMAT, "schema_version": SCHEMA_VERSION, "version": int(version),
+            "release_id": state.release_id or None,
             "compared_at": round(float(self.clock()), 3), "seconds": round(float(self.clock()) - started, 1),
             "arms": described, "rows": rows, "overall": overall, "note": note, "stopped": stopped,
             "left_out": notes_out, "baseline_unavailable": base_reason, "main_unavailable": main_unavailable,
@@ -742,7 +889,12 @@ def _trained_from(version: int | None, root: Path | None) -> Any:
         repo = str(((manifest.get("identity") or {}).get("base") or {}).get("name") or "")
     except (OSError, ValueError, AttributeError):
         return None
-    return next((model for model in weights.MODELS.values() if model.repo == repo), None)
+    certified = next((model for model in weights.MODELS.values() if model.repo == repo), None)
+    if certified is not None or not repo:
+        return certified
+    from row_bot.learning.training import open_models  # a model the person checked here (C1 Part 4)
+
+    return weights.model_for(open_models.model_id(repo), root)
 
 
 def family_key(label: str) -> str:
@@ -803,8 +955,8 @@ class Comparisons:
     The quiet-hours runner calls :meth:`tick` once a minute. A comparison runs when Learning is on and
     not paused, the newest version is ready with no comparison yet, nothing is training, and nobody
     used Row-Bot for a few minutes (the lease, as training's quiet start); **Compare now** starts it at
-    once. Someone using Row-Bot meanwhile stops it at the next task (it starts again later: the main
-    model's results are kept). Learning turned off, paused or Row-Bot quitting stops it and its worker.
+    once. Someone using Row-Bot meanwhile stops it at the next task (it starts again later where it was:
+    every run it finished is kept, L-9). Learning turned off, paused or Row-Bot quitting stops it and its worker.
     """
 
     def __init__(self, root: Path | None = None, *, comparer: Comparer | None = None,
@@ -920,6 +1072,7 @@ __all__ = [
     "Comparisons",
     "OWN_WORK",
     "Plan",
+    "SCHEMA_VERSION",
     "comparison_path",
     "mark_reviewed",
     "read_comparison",

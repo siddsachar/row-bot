@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import json
 import threading
+from collections import Counter
 
 import pytest
 
-from row_bot.learning import model_compare
+from row_bot.learning import model_compare, spending
 from row_bot.learning.spending import TokenMeter
 from row_bot.learning.store import LearningStore
 from row_bot.learning.training import releases
@@ -102,6 +103,11 @@ def test_a_version_is_compared_with_the_starting_model_and_the_main_model(ready)
     assert (new["seconds_per_task"], new["cloud_tokens_per_task"]) == (3.0, 0)  # local models are free
     assert result["overall"]["verdict"] == "mixed" and result["overall"]["recommend"] in ("document_lookups",
                                                                                          "tool_workflows")
+    # Against the main model too (L-10): it passed everything, as v1 did at the offered kinds of work.
+    assert docs["main_verdict"] == "same" and rows["structured_transforms"]["main_verdict"] == "worse"
+    assert result["overall"]["trade_off"] is None
+    assert {arm["key"]: arm["local"] for arm in result["arms"]} == {"base": True, "v1": True, "main": False}
+    assert result["schema_version"] == model_compare.SCHEMA_VERSION == 2
     assert model_compare.read_comparison(1, ready) == result
     assert recorded and all(row["provider"] in ("openai", "ollama") for row in recorded)  # the person's ledger
     worker = FakeWorker.instances[0]
@@ -221,7 +227,21 @@ def test_the_main_models_results_are_kept_so_a_comparison_doesnt_spend_tokens_ag
     assert next(row for row in again["rows"] if row["kind"] == "document_lookups")["passed"]["main"] == 10
 
 
-def test_the_comparison_stops_cleanly_at_the_monthly_limit(ready):
+def test_a_main_model_whose_runs_dont_fit_the_month_is_left_out_and_the_comparison_finishes(ready):
+    # FL2: the verdict is the new version against its starting model, both on this computer, so it still runs.
+    result = _comparer(ready, limit=5_000).run(1)
+
+    assert [arm["key"] for arm in result["arms"]] == ["base", "v1"] and result["main_unavailable"] == "limit"
+    assert not result["stopped"] and result["hidden"]
+    # While it ran, its progress named only the models in it, so its line never said the main model.
+    assert [arm["key"] for arm in model_compare.read_progress(1, ready)["arms"]] == ["base", "v1"]
+    assert [task for task, arm, _ in FakeWorker.instances[-1].asked if arm == "main"] == []
+    assert result["overall"]["verdict"] in ("better", "mixed")
+
+
+def test_the_comparison_stops_cleanly_at_the_monthly_limit(ready, monkeypatch):
+    # Runs that cost more than the estimate: the main model starts, and the limit stops it.
+    monkeypatch.setattr(spending, "RUN_TOKENS", 1)
     result = _comparer(ready, limit=5_000).run(1)
 
     assert "Stopped: Learning reached this month’s token limit" in result["note"] or \
@@ -262,6 +282,77 @@ def test_someone_using_row_bot_stops_the_comparison_and_it_runs_again_later(read
     assert model_compare.read_progress(1, ready)["state"] == "paused"
 
 
+def test_an_interrupted_comparison_goes_on_where_it_was_and_runs_no_finished_problem_again(ready, monkeypatch):
+    """L-9: paused in its hidden phase (the person used Row-Bot), a comparison started again ran its hidden problems
+    from scratch (about an hour lost) and its count fell back from 441 of 489 to near 0."""
+
+    def busy() -> bool:  # the person starts using Row-Bot after 40 hidden runs
+        return sum(task.startswith(HIDDEN_IDS) for task, _arm, _ in FakeWorker.instances[-1].asked) >= 40
+
+    comparer = _comparer(ready, plan=model_compare.Plan(visible_per_pack=2, hidden_repeats=2))
+    comparer._busy = busy  # noqa: SLF001
+    with pytest.raises(model_compare.CompareError) as paused:
+        comparer.run(1)
+    assert paused.value.code == "in_use"
+    first = list(FakeWorker.instances[-1].asked)
+    where = model_compare.read_progress(1, ready)
+    assert (where["state"], where["done"], where["total"]) == ("paused", len(first), 3 * (6 + 24 * 2))
+    kept = model_compare.runs_path(1, ready).read_text(encoding="utf-8")
+    assert not any(task in kept for task, _arm, _ in first)  # hashes, counts and codes: no task (E10)
+
+    written: list[dict] = []
+    write = model_compare._write_json  # noqa: SLF001
+
+    def recording(path, value):
+        if path == model_compare.progress_path(1, ready):
+            written.append(dict(value))
+        write(path, value)
+
+    monkeypatch.setattr(model_compare, "_write_json", recording)
+    comparer._busy = lambda: False  # noqa: SLF001
+    result = comparer.run(1)
+
+    runs = Counter((task, arm) for task, arm, _ in [*first, *FakeWorker.instances[-1].asked])
+    hidden = {key: count for key, count in runs.items() if key[0].startswith(HIDDEN_IDS)}
+    assert len(hidden) == 24 * 3 and set(hidden.values()) == {2}  # each hidden run once in all, none again
+    assert {count for key, count in runs.items() if key not in hidden} == {1}  # and each visible task
+    # The count went on from where it was, never back.
+    done = [item["done"] for item in written]
+    assert done[0] == where["done"] and done == sorted(done) and done[-1] == where["total"]
+    assert written[-1]["state"] == "done" and not model_compare.runs_path(1, ready).exists()
+    docs = next(row for row in result["rows"] if row["kind"] == "document_lookups")
+    assert docs["total"] == 2 + 8 and docs["passed"]["v1"] == docs["passed"]["main"] == 10
+
+
+def test_a_comparison_holds_the_card_while_it_runs_and_not_after_even_when_it_stops(ready):
+    # Row-Bot gives local models' memory back when it is idle (local_release); never in the middle of a comparison.
+    from row_bot.learning import lease
+
+    held: list[bool] = []
+
+    class Watching(FakeWorker):
+        def run(self, task, arm, *, budget, timeout=0):
+            held.append(lease.evaluation_holds())
+            return super().run(task, arm, budget=budget, timeout=timeout)
+
+    comparer = _comparer(ready)
+    comparer._worker_factory = Watching  # noqa: SLF001
+    assert lease.evaluation_holds() is False
+    comparer.run(1)
+    assert held and all(held) and lease.evaluation_holds() is False
+
+    class Broken(FakeWorker):
+        def run(self, task, arm, *, budget, timeout=0):
+            held.append(lease.evaluation_holds())
+            raise RuntimeError("the worker went away")
+
+    held.clear()
+    comparer._worker_factory = Broken  # noqa: SLF001
+    with pytest.raises(RuntimeError):
+        comparer.run(1)
+    assert held == [True] and lease.evaluation_holds() is False
+
+
 def test_a_comparison_never_records_the_persons_work_or_writes_a_lesson(ready):
     store = LearningStore(ready)
 
@@ -297,7 +388,7 @@ def test_no_clear_difference_and_worse_results_are_said_plainly():
         "main": {"document_lookups": [20, 24]}, "base": {"document_lookups": [15, 24]},
         "v1": {"document_lookups": [16, 24]}}, new="v1", baseline="base", baseline_label="the starting model")
     assert same == {"verdict": "no_difference", "recommend": None,
-                    "line": "No clear difference from the starting model. Not used."}
+                    "line": "No clear difference from the starting model. Not used.", "trade_off": None}
     assert same_rows[0]["verdict"] == "same"
 
     _rows, worse = model_compare.summarize(_arms(), {
@@ -318,7 +409,146 @@ def test_better_only_at_the_persons_own_work_is_said_and_nothing_is_offered():
     assert [row["verdict"] for row in rows] == ["same", "better"]
     assert overall == {"verdict": "better", "recommend": None,
                        "line": "Better at your own work than the starting model: 6 of 11 passed, against 0. "
-                               "No kind of work stands out yet, so it isn't used."}
+                               "No kind of work stands out yet, so it isn't used.", "trade_off": None}
+
+
+# ── L-10: the offer against the main model as well as the starting model ──
+
+
+def _l10_arms(*, main_seconds: float = 26.0, main_local: bool | None = True) -> list[dict]:
+    """L-10's real test: v1 and its starting model on this computer; the main model (qwen3.8:27b) too."""
+
+    return [{"key": "main", "label": "qwen3.8:27b", "role": "main", "seconds_per_task": main_seconds,
+             "local": main_local},
+            {"key": "base", "label": "the starting model", "role": "baseline", "seconds_per_task": 7.0, "local": True},
+            {"key": "v1", "label": "v1 (new)", "role": "new", "seconds_per_task": 7.7, "local": True}]
+
+
+L10_TABLES = {"main": {"document_lookups": [24, 24], "small_coding": [20, 24], "tool_workflows": [18, 24]},
+              "base": {"document_lookups": [12, 24], "small_coding": [14, 24], "tool_workflows": [12, 24]},
+              "v1": {"document_lookups": [15, 24], "small_coding": [9, 24], "tool_workflows": [7, 24]}}
+
+
+def _summarize(arms, tables):
+    return model_compare.summarize(arms, tables, new="v1", baseline="base", baseline_label="the starting model")
+
+
+def test_each_kind_of_work_is_judged_against_the_main_model_by_the_same_rule():
+    rows, _overall = _summarize(_l10_arms(), L10_TABLES)
+
+    assert {row["kind"]: (row["verdict"], row["main_verdict"]) for row in rows} == {
+        "document_lookups": ("better", "worse"), "small_coding": ("worse", "worse"),
+        "tool_workflows": ("worse", "worse")}
+
+
+def test_an_offer_the_main_model_did_better_at_is_a_trade_off_with_both_scores_and_what_v1_gives():
+    """L-10: v1 passed 15 of 24 document lookups, its starting model 12, the main model 24. The page said only
+    "Better at document lookups, worse at …" and offered "Use v1 for document lookups"."""
+
+    _rows, overall = _summarize(_l10_arms(), L10_TABLES)
+
+    assert overall["verdict"] == "mixed" and overall["recommend"] == "document_lookups"
+    assert overall["line"] == ("Better than the starting model at document lookups, worse at small coding tasks and "
+                               "tool workflows. Your main model did better at document lookups.")
+    assert overall["trade_off"] == {
+        "kind": "document_lookups", "total": 24, "new_passed": 15, "new_counted": 24, "main_passed": 24,
+        "main_counted": 24, "new_seconds_per_task": 7.7, "main_seconds_per_task": 26.0, "main_local": True,
+        "gains": ["faster"]}
+
+
+def test_a_trade_off_against_a_cloud_main_model_says_only_that_it_runs_on_this_computer():
+    # The cloud model is faster here: no speed is claimed, only what is known.
+    _rows, overall = _summarize(_l10_arms(main_seconds=5.0, main_local=False), L10_TABLES)
+
+    assert overall["recommend"] == "document_lookups"
+    assert overall["trade_off"]["gains"] == ["on_this_computer"] and overall["trade_off"]["main_local"] is False
+
+
+@pytest.mark.parametrize("main_local", [True, None])
+def test_a_version_worse_than_the_main_model_that_gives_nothing_in_return_isnt_offered(main_local):
+    # Both on this computer (or the main model's place unknown), and v1 not clearly faster (10 s against 7.7 s).
+    _rows, overall = _summarize(_l10_arms(main_seconds=10.0, main_local=main_local), L10_TABLES)
+
+    assert overall["recommend"] is None and overall["trade_off"] is None
+    assert overall["line"].endswith("Your main model did better at document lookups, and v1 isn't clearly faster. "
+                                    "Not used.")
+
+
+def test_a_kind_the_main_model_doesnt_beat_is_offered_before_one_it_does():
+    tables = {"main": {"document_lookups": [24, 24], "structured_transforms": [14, 24]},
+              "base": {"document_lookups": [10, 24], "structured_transforms": [10, 24]},
+              "v1": {"document_lookups": [18, 24], "structured_transforms": [14, 24]}}
+
+    _rows, overall = _summarize(_l10_arms(), tables)
+
+    # Document lookups gained more on the starting model, but the main model did better there.
+    assert overall["recommend"] == "structured_transforms" and overall["trade_off"] is None
+    assert overall["line"] == ("Better at structured transforms than the starting model: 14 of 24 passed, against 10. "
+                               "No clear difference from your main model at structured transforms.")
+
+
+@pytest.mark.parametrize(("main", "said"), [
+    (16, "No clear difference from your main model at document lookups."),
+    (11, "Better than your main model at document lookups too."),
+])
+def test_no_trade_off_when_v1_matches_or_beats_the_main_model(main, said):
+    tables = {"main": {"document_lookups": [main, 24]}, "base": {"document_lookups": [12, 24]},
+              "v1": {"document_lookups": [16, 24]}}
+
+    _rows, overall = _summarize(_l10_arms(), tables)
+
+    assert overall["recommend"] == "document_lookups" and overall["trade_off"] is None
+    assert overall["line"] == f"Better at document lookups than the starting model: 16 of 24 passed, against 12. {said}"
+
+
+def test_without_the_main_model_the_offer_stands_on_the_starting_model_alone():
+    arms = [arm for arm in _l10_arms() if arm["role"] != "main"]
+    tables = {key: value for key, value in L10_TABLES.items() if key != "main"}
+
+    rows, overall = _summarize(arms, tables)
+
+    assert all(row["main_verdict"] is None for row in rows)
+    assert overall["recommend"] == "document_lookups" and overall["trade_off"] is None
+    assert overall["line"] == ("Better than the starting model at document lookups, worse at small coding tasks and "
+                               "tool workflows.")
+
+
+def test_a_comparison_saved_before_l10_is_read_with_both_verdicts_from_its_own_counts(ready):
+    """A version 1 record (L-10's real one) reads as version 2, with the main model's verdict and the trade-off
+    worked out from the counts and models it saved. Nothing runs again and the file isn't rewritten."""
+
+    rows = [{"kind": kind, "label": label, "total": 24, "verdict": verdict, "interval_verdict": "unclear",
+             "passed": {key: L10_TABLES[key][kind][0] for key in ("base", "v1", "main")},
+             "counted": {"base": 24, "v1": 24, "main": 24}}
+            for kind, label, verdict in (("document_lookups", "Document lookups", "better"),
+                                         ("small_coding", "Small coding tasks", "worse"),
+                                         ("tool_workflows", "Tool workflows", "worse"))]
+    saved = {
+        "format": model_compare.FORMAT, "schema_version": 1, "version": 1, "metric_version": 3,
+        "compared_at": 1_800_000_000.0, "reviewed_at": None, "note": "", "left_out": [],
+        "arms": [{"key": "base", "label": "the starting model", "role": "baseline", "model_ref": BASE,
+                  "seconds_per_task": 7.0},
+                 {"key": "v1", "label": "v1 (new)", "role": "new", "model_ref": PERSONAL, "seconds_per_task": 7.7},
+                 {"key": "main", "label": "qwen3.8:27b", "role": "main", "model_ref": "model:ollama:qwen3.8:27b",
+                  "seconds_per_task": 26.0}],
+        "rows": rows,
+        "overall": {"verdict": "mixed", "recommend": "document_lookups", "interval_verdict": "better",
+                    "line": "Better at document lookups, worse at small coding tasks, tool workflows."},
+    }
+    path = model_compare.comparison_path(1, ready)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(saved), encoding="utf-8")
+
+    found = model_compare.read_comparison(1, ready)
+
+    assert found["schema_version"] == 2 and found["metric_version"] == 3
+    assert [(row["kind"], row["verdict"], row["main_verdict"], row["interval_verdict"]) for row in found["rows"]] == [
+        ("document_lookups", "better", "worse", "unclear"), ("small_coding", "worse", "worse", "unclear"),
+        ("tool_workflows", "worse", "worse", "unclear")]
+    assert found["overall"]["recommend"] == "document_lookups" and found["overall"]["interval_verdict"] == "better"
+    assert found["overall"]["trade_off"]["gains"] == ["faster"] and found["overall"]["trade_off"]["main_local"] is True
+    assert found["overall"]["line"].startswith("Better than the starting model at document lookups")
+    assert json.loads(path.read_text(encoding="utf-8")) == saved  # read, not rewritten
 
 
 def test_comparisons_start_when_the_computer_is_free_and_not_while_training(ready):
@@ -454,7 +684,7 @@ def test_without_its_starting_model_the_verdict_never_claims_no_difference_from_
 
     assert overall == {"verdict": "unclear", "recommend": None,
                        "line": "Row-Bot couldn't run the starting model, so it can't tell yet whether training "
-                               "helped. Not used."}
+                               "helped. Not used.", "trade_off": None}
 
 
 

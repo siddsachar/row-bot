@@ -173,7 +173,7 @@ test('a page at phone size, as a screenshot in the chat', async ({
   );
 });
 
-test('a recording shows live with Stop, then as a video in the chat', async ({
+test('a recording shows live with Stop, then as a working file in the chat', async ({
   page,
 }, info) => {
   await page.setViewportSize(DESKTOP);
@@ -186,7 +186,7 @@ test('a recording shows live with Stop, then as a video in the chat', async ({
   });
   await expect(live).toBeVisible();
   await expect(live).toContainText("Recording Row-Bot's browser");
-  await expect(live).toContainText('Stops by itself at 5:00');
+  await expect(live).not.toContainText('Stops by itself');
   // Buddy shows the recording as work while it lasts (when Buddy has loaded).
   await expect
     .poll(() => buddyStatus(page), { timeout: 20_000 })
@@ -197,6 +197,10 @@ test('a recording shows live with Stop, then as a video in the chat', async ({
   );
 
   await live.getByRole('button', { name: 'Stop', exact: true }).click();
+  // Once it ends it is a working file (finals first): folded, opened on demand.
+  const fold = transcript.getByText('1 working file', { exact: true });
+  await expect(fold).toBeVisible();
+  await fold.click();
   const saved = transcript.getByRole('group', {
     name: /^Browser recording: 0:\d\d · \d+ KB$/,
   });

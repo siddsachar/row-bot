@@ -5,9 +5,11 @@
 import type {
   LearningChangeView,
   LearningCommand,
+  LearningHardware,
   LearningKindState,
   LearningOvernight,
   LearningSnapshot,
+  LearningTradeOff,
 } from '../../api/types';
 
 export type TeachCategory = NonNullable<LearningCommand['category']>;
@@ -49,30 +51,96 @@ export function pictureWords(data: LearningSnapshot['data']): string {
   return `, including ${sizeWords(data.picture_bytes)} of browser and computer pictures (up to ${sizeWords(data.picture_cap_bytes)}; the oldest go first)`;
 }
 
-/** The monthly limit's choices; the saved value shows even when it isn't one of them. */
+/** The monthly limit's fixed choices; beside them a custom amount, no limit (null) and no model calls (0). */
 export const LIMIT_CHOICES = [
   500_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000, 20_000_000, 50_000_000,
 ];
 
-export function limitOptions(saved: number) {
-  const values = LIMIT_CHOICES.includes(saved)
-    ? LIMIT_CHOICES
-    : [...LIMIT_CHOICES, saved].sort((left, right) => left - right);
+/** A custom amount, in millions of tokens (Row-Bot saves up to 1,000M). */
+export const CUSTOM_LIMIT_MILLIONS = { min: 0.1, max: 1_000 };
+
+/** The limit's menu value: a choice, "0", "none" (no limit) or "custom" (any other saved amount). */
+export function limitChoice(limit: number | null): string {
+  if (limit === null) return 'none';
+  return limit === 0 || LIMIT_CHOICES.includes(limit)
+    ? String(limit)
+    : 'custom';
+}
+
+export function limitOptions() {
   return [
-    ...values.map((value) => ({
+    ...LIMIT_CHOICES.map((value) => ({
       value: String(value),
-      label: value === 0 ? 'No model calls' : `${tokenWords(value)} tokens`,
+      label: `${tokenWords(value)} tokens`,
     })),
-    ...(values.includes(0) ? [] : [{ value: '0', label: 'No model calls' }]),
+    { value: 'custom', label: 'Custom amount…' },
+    { value: 'none', label: 'No limit' },
+    { value: '0', label: 'No model calls' },
   ];
 }
 
-/** "About 20 tests of a change" (a change's test takes about 100K tokens). */
-export function limitMeaning(limit: number): string {
+/** 75,000,000 → "75", 2,500,000 → "2.5": an amount as the custom field shows it, in millions. */
+export function millionsText(tokens: number): string {
+  return String(Math.round(tokens / 100_000) / 10);
+}
+
+/** "75" → 75,000,000 tokens, "2.5" → 2,500,000 (to the nearest 0.1M); null when it isn't an amount in bounds. */
+export function customLimit(text: string): number | null {
+  const typed = text.trim().replace(/m$/i, '').trim();
+  const millions = Math.round(Number(typed) * 10) / 10;
+  if (!typed || !Number.isFinite(millions)) return null;
+  if (
+    millions < CUSTOM_LIMIT_MILLIONS.min ||
+    millions > CUSTOM_LIMIT_MILLIONS.max
+  )
+    return null;
+  return Math.round(millions * 10) * 100_000;
+}
+
+/** "240K of 2M tokens this month"; with no limit "3M tokens this month (no limit)": what was used always shows. */
+export function spendingWords(
+  spending: Pick<LearningSnapshot['spending'], 'used_tokens' | 'limit_tokens'>,
+  when = 'this month',
+): string {
+  const used = tokenWords(spending.used_tokens);
+  return spending.limit_tokens === null
+    ? `${used} tokens ${when} (no limit)`
+    : `${used} of ${tokenWords(spending.limit_tokens)} tokens ${when}`;
+}
+
+/**
+ * "About 2 tests of a change": a change's test takes about 1M tokens (about 32 runs at
+ * 32K, `spending.RUN_TOKENS`; a test sizes itself to what the month has left, FL1). With
+ * experimental learning on, a fifth is kept for comparing methods (O178, O195).
+ */
+export function limitMeaning(limit: number | null, comparing = false): string {
+  if (limit === null)
+    return `No monthly cap: nothing limits Learning's spending${comparing ? ', comparing methods included' : ''}. What it spends still shows each month. Local models don't count.`;
   if (limit <= 0)
     return 'Learning makes no model calls. Local models still work.';
-  const tests = Math.max(1, Math.round(limit / 100_000));
-  return `About ${tests} ${tests === 1 ? 'test' : 'tests'} of a change. Local models don't count.`;
+  const tests = Math.floor((comparing ? limit * 0.8 : limit) / 1_000_000);
+  const buys =
+    tests < 1
+      ? 'Enough for a small test of a change.'
+      : `About ${tests} ${tests === 1 ? 'test' : 'tests'} of a change.`;
+  return `${buys}${comparing ? ' A fifth of it is kept for comparing methods.' : ''} Local models don't count.`;
+}
+
+/**
+ * O112: when the card's free memory can't hold its own tier's model, why Row-Bot recommends a
+ * smaller one ("Your graphics card has about 12 GB free now…, so Row-Bot recommends Qwen3.5 9B"),
+ * or '' when it recommends the card's own.
+ */
+export function roomWords(hardware: LearningHardware): string {
+  const recommended = hardware.recommended;
+  const tier = hardware.tier;
+  if (!recommended || !tier || recommended.id === tier.id) return '';
+  const model = hardware.starting_models[0]?.name ?? 'a smaller model';
+  const free = hardware.card_free_gb ?? 0;
+  const larger = tier.card_need_gb
+    ? ` Larger models need about ${Math.ceil(tier.card_need_gb)} GB free on it.`
+    : '';
+  return `Your graphics card has about ${Math.floor(free)} GB free now (your display and other apps use the rest), so Row-Bot recommends ${model}.${larger}`;
 }
 
 /** "1:00 AM" (the reader's own clock), as Dream Cycle's hours show. */
@@ -274,7 +342,39 @@ export const MAIN_UNAVAILABLE: Record<string, string> = {
     'Your main model wasn’t compared: Row-Bot can’t use its sign-in for tests yet.',
   main_failed:
     'Your main model wasn’t compared: it couldn’t run the test tasks here. Check it works in a chat, then Compare again.',
+  limit:
+    'Your main model wasn’t compared: what is left of this month’s Learning limit couldn’t cover its runs. The new version was compared with its starting model, on this computer.',
 };
+
+/** 26 s against 7.7 s → "about 3×"; 12 s against 7.5 s → "about 1.6×". */
+function speedWords(slower: number, faster: number) {
+  const ratio = slower / faster;
+  return `about ${ratio >= 2 ? Math.round(ratio) : ratio.toFixed(1)}×`;
+}
+
+/**
+ * L-10: an offer where the main model did better says so, with both scores and what the version
+ * gives in return (only what the comparison measured): "Your main model passed 24 of 24
+ * document lookups; v1 passed 15. v1 is about 3× faster."
+ */
+export function tradeOffWords(trade: LearningTradeOff, version: number) {
+  const name = `v${version}`;
+  const of =
+    trade.new_counted === trade.main_counted ? '' : ` of ${trade.new_counted}`;
+  const scores = `Your main model passed ${trade.main_passed} of ${trade.main_counted} ${kindPhrase(trade.kind)}; ${name} passed ${trade.new_passed}${of}.`;
+  const gains: string[] = [];
+  if (
+    trade.gains.includes('faster') &&
+    trade.main_seconds_per_task &&
+    trade.new_seconds_per_task
+  )
+    gains.push(
+      `is ${speedWords(trade.main_seconds_per_task, trade.new_seconds_per_task)} faster`,
+    );
+  if (trade.gains.includes('on_this_computer'))
+    gains.push('runs on this computer');
+  return gains.length ? `${scores} ${name} ${gains.join(' and ')}.` : scores;
+}
 
 /** Why the personal model's download stopped (designs/learning-ux.md §9). */
 export const DOWNLOAD_FAILURES: Record<string, string> = {
@@ -315,7 +415,9 @@ export function timesWords(count: number): string {
 
 /**
  * "Next look tonight at 1:00 AM" within the next day, else "Next look Fri 1:00 AM"
- * (designs/learning-ux.md §3). Never a time already past: then it looks once Row-Bot is free.
+ * (designs/learning-ux.md §3); quiet hours in the day say "today" or "tomorrow" (FL10).
+ * "Tonight" is only the coming night: once tonight's look has run, tomorrow evening's is
+ * "tomorrow at 9:00 PM". Never a time already past: then it looks once Row-Bot is free.
  */
 export function nextLookWords(iso: string, now: Date = new Date()): string {
   const when = new Date(iso);
@@ -326,8 +428,20 @@ export function nextLookWords(iso: string, now: Date = new Date()): string {
     hour: 'numeric',
     minute: '2-digit',
   }).format(when);
-  if (when.getTime() - now.getTime() <= 24 * 3_600_000)
-    return `Next look tonight at ${time}`;
+  if (when.getTime() - now.getTime() <= 24 * 3_600_000) {
+    const hour = when.getHours();
+    const today = when.toDateString() === now.toDateString();
+    const nextDay = new Date(now);
+    nextDay.setDate(nextDay.getDate() + 1);
+    const tonight =
+      (hour >= 18 && today) ||
+      (hour < 6 &&
+        (today ||
+          (when.toDateString() === nextDay.toDateString() &&
+            now.getHours() >= 6)));
+    if (tonight) return `Next look tonight at ${time}`;
+    return `Next look ${today ? 'today' : 'tomorrow'} at ${time}`;
+  }
   const day = new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(
     when,
   );
@@ -374,6 +488,7 @@ export function overnightLines(night: LearningOvernight): OvernightLine[] {
     case 'nothing':
       return [
         { text: 'Looked for things to improve: nothing new.' },
+        ...practiceLines(night),
         ...methodLines(night),
       ];
     default:
@@ -408,6 +523,7 @@ export function overnightLines(night: LearningOvernight): OvernightLine[] {
     lines.push({
       text: `Left out ${plural(night.left_out, 'idea')}: Learning needs your feedback first, and never adds addresses, links, passwords or permissions`,
     });
+  lines.push(...practiceLines(night));
   if (night.tested)
     lines.push({
       text: `Tested ${plural(night.tested, 'idea')}: ${
@@ -434,6 +550,33 @@ export function overnightLines(night: LearningOvernight): OvernightLine[] {
   return [...lines, ...methodLines(night)];
 }
 
+/** What a practice task of each kind of work is called inside "Practised 12 … tasks it made up". */
+const PRACTICE_NOUNS: Record<string, string> = {
+  document_lookups: 'document',
+  structured_transforms: 'data',
+  small_coding: 'coding',
+  tool_workflows: 'app',
+};
+
+/** The night's practice (designs §3, L4b): "Practised 40 document tasks it made up: 33 passed". */
+function practiceLines(night: LearningOvernight): OvernightLine[] {
+  const lines: OvernightLine[] = [];
+  const ran = night.practised ?? 0;
+  if (ran > 0) {
+    const noun = night.practice_kind ? PRACTICE_NOUNS[night.practice_kind] : '';
+    lines.push({
+      text: `Practised ${plural(ran, noun ? `${noun} task` : 'task')} it made up: ${(
+        night.practised_passed ?? 0
+      ).toLocaleString()} passed`,
+    });
+  }
+  if (night.practice_needs_container)
+    lines.push({
+      text: 'Coding practice needs Docker or Podman, so none was made.',
+    });
+  return lines;
+}
+
 /** The night's comparison of learning methods (designs §9): a switch is shown with its Undo apart. */
 function methodLines(night: LearningOvernight): OvernightLine[] {
   if (night.method === 'kept' && night.method_version)
@@ -455,8 +598,11 @@ export const CHANGE_NAMES: Record<LearningChangeView['change'], string> = {
 export function whyWords(change: LearningChangeView): string {
   const { why } = change;
   const parts: string[] = [];
+  const kept = why.held_back
+    ? ` (${why.held_back.toLocaleString()} kept back to test the change)`
+    : '';
   if (why.corrections)
-    parts.push(`you corrected Row-Bot ${timesWords(why.corrections)}`);
+    parts.push(`you corrected Row-Bot ${timesWords(why.corrections)}${kept}`);
   if (why.stops) parts.push(`you stopped it ${timesWords(why.stops)}`);
   if (why.retries)
     parts.push(`you asked it to try again ${timesWords(why.retries)}`);
@@ -501,6 +647,18 @@ export const CHANGE_STATE_WORDS: Record<
   not_used: 'Not used',
 };
 
+/**
+ * A skill edit whose skill changed since (L-c): after its test, it waits to be tested again on what the
+ * skill says now; once in use, Undo would remove the later changes too. Null for any other change.
+ */
+export function skillChangedWords(change: LearningChangeView): string | null {
+  if (!change.skill_changed) return null;
+  const skill = change.skill ? `The skill “${change.skill}”` : 'The skill';
+  return change.state === 'in_use'
+    ? `${skill} changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.`
+    : `${skill} changed after this was tested. Test again to try the change on what it says now.`;
+}
+
 /** A lesson's state on its row (designs §7). */
 export const LESSON_STATUS: Record<
   | 'not_tested'
@@ -508,7 +666,8 @@ export const LESSON_STATUS: Record<
   | 'tested_better'
   | 'tested_not_better'
   | 'in_use'
-  | 'off',
+  | 'off'
+  | 'removed',
   { tone: 'neutral' | 'success' | 'info'; label: string }
 > = {
   not_tested: { tone: 'neutral', label: 'Not tested' },
@@ -517,6 +676,7 @@ export const LESSON_STATUS: Record<
   tested_not_better: { tone: 'neutral', label: 'Tested: no help' },
   in_use: { tone: 'success', label: 'In use' },
   off: { tone: 'neutral', label: 'Off' },
+  removed: { tone: 'neutral', label: 'Memory removed' },
 };
 
 /** Why a change isn't used. */
@@ -541,6 +701,47 @@ export const VERDICT_LINES: Record<
     'Better on its own kind of work but worse on other tasks. Not used.',
 };
 
+/**
+ * The verdict line under a test's table. The table counts whole tasks, but the verdict reads every
+ * try (each task runs 3 times): when the counts tie, the line says the difference was in the tries.
+ * A test of too few chats to tell any difference from chance says so instead (L-a).
+ */
+export function verdictWords(
+  test: NonNullable<LearningChangeView['test']>,
+): string {
+  const own = test.rows?.[0];
+  if (own !== undefined && tooSmallToTell(test))
+    return `Too small a test to tell: only ${plural(own.total, 'task')} like it that it hadn’t seen. Not used.`;
+  const tie = own !== undefined && own.without === own.with_change;
+  if (tie && test.verdict === 'worse')
+    return 'Worse on its own kind of work: as many tasks passed, but they passed less often over repeated tries. Not used.';
+  if (tie && test.verdict === 'better')
+    return 'Better on work it hadn’t seen: as many tasks passed, but they passed more often over repeated tries.';
+  return VERDICT_LINES[test.verdict];
+}
+
+function tooSmallToTell(
+  test: NonNullable<LearningChangeView['test']>,
+): boolean {
+  return (
+    Boolean(test.too_small) &&
+    test.rows?.[0] !== undefined &&
+    (test.verdict === 'no_difference' || test.verdict === 'worse')
+  );
+}
+
+/**
+ * The note after the verdict line ("Testing used 1.6M tokens · Small test, so expect some variation.").
+ * When the line already says the test was too small to tell, the note doesn’t say it again.
+ */
+export function testNoteWords(
+  test: NonNullable<LearningChangeView['test']>,
+): string {
+  return tooSmallToTell(test)
+    ? test.note.replace(' · Small test, so expect some variation', '')
+    : test.note;
+}
+
 /** "Lesson for document lookups", "Way of working for tool workflows · How Row-Bot uses its tools". */
 export function changeKindWords(change: LearningChangeView): string {
   const kind = change.kind === 'other' ? 'your work' : kindPhrase(change.kind);
@@ -557,7 +758,7 @@ export function changeKindWords(change: LearningChangeView): string {
 export function testDetailWords(
   test: NonNullable<LearningChangeView['test']>,
 ): string {
-  const parts = [VERDICT_LINES[test.verdict]];
+  const parts = [verdictWords(test)];
   if (test.difference !== null && test.difference !== undefined) {
     const sign = test.difference > 0 ? '+' : '';
     const interval =
@@ -602,7 +803,7 @@ export const HF_NEEDS =
 
 /** What the sign-in lets Row-Bot do (its scopes, in words). */
 export const HF_ACCESS =
-  'Row-Bot can run training jobs and make private repositories in your account for them, nothing else. The sign-in stays in this computer’s keychain.';
+  'Row-Bot can see your account’s name and whether it can pay for jobs, run training jobs, and make private repositories in your account for them. Nothing else. The sign-in stays in this computer’s keychain.';
 
 /** A Hugging Face run's stage, while it runs. */
 export const HF_STAGES: Record<string, string> = {

@@ -10,6 +10,8 @@ import type {
   SubscriptionAccountsSnapshot,
   SubscriptionFlowSnapshot,
 } from '../../api/types';
+import type { ClientPlatform } from '../../platform';
+import { RuntimeContext } from '../../runtime';
 import SubscriptionAccounts, {
   SubscriptionAccountsSession,
   type SubscriptionAccountsProps,
@@ -118,6 +120,33 @@ it('starts subscription sign-in from the compact row action and shows its flow',
   expect(steps).toHaveAttribute('target', '_blank');
 });
 
+it('starts again on the accounts as they are now when something saved them meanwhile', async () => {
+  const newer = { ...snapshot, revision: 'c'.repeat(64) };
+  const p = props({
+    compact: true,
+    initialProvider: 'codex',
+    initialAction: 'connect',
+    load: vi.fn().mockResolvedValueOnce(snapshot).mockResolvedValue(newer),
+  });
+  const review = vi.mocked(p.review);
+  const approve = review.getMockImplementation()!;
+  review.mockImplementation(async (intent) => {
+    // The accounts changed after the panel read them (a code ran out, a list refreshed).
+    if (intent.provider_revision === revision)
+      throw { code: 'revision_conflict' };
+    return approve(intent);
+  });
+  render(<SubscriptionAccounts {...p} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+
+  await waitFor(() => expect(p.apply).toHaveBeenCalledOnce());
+  expect(review.mock.calls.map(([intent]) => intent.provider_revision)).toEqual(
+    [revision, newer.revision],
+  );
+  expect(await screen.findByText('Waiting for you to sign in')).toBeVisible();
+  expect(screen.queryByText(/changed somewhere else/)).toBeNull();
+});
+
 it('follows a waiting ChatGPT sign-in, which the server checks itself, until it connects (B342)', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
@@ -182,6 +211,32 @@ it('a saved sign-in that expired says so and offers Reconnect (B342)', async () 
     await screen.findByRole('button', { name: 'Reconnect' }),
   ).toBeVisible();
   expect(screen.getByText(/Sign-in expired/)).toBeVisible();
+  expect(screen.queryByText(/Expires/)).toBeNull();
+});
+it('a saved sign-in its card says is not connected says Not connected, as Home does (R1)', async () => {
+  // 5.4.1 real-user test: an unreadable ChatGPT sign-in (a copied profile folder) showed Connected · Expires.
+  const saved = {
+    ...snapshot,
+    accounts: snapshot.accounts.map((account) =>
+      account.provider_id === 'codex'
+        ? {
+            ...account,
+            saved_state: 'saved',
+            expires_at: '2099-10-14T05:32:00+00:00',
+          }
+        : account,
+    ),
+  } as SubscriptionAccountsSnapshot;
+  const p = props({
+    compact: true,
+    initialProvider: 'codex',
+    initialAction: 'connect',
+    connectedHere: false,
+    load: vi.fn().mockResolvedValue(saved),
+  });
+  render(<SubscriptionAccounts {...p} />);
+  expect(await screen.findByText('Not connected')).toBeVisible();
+  expect(screen.queryByText(/^Connected/)).toBeNull();
   expect(screen.queryByText(/Expires/)).toBeNull();
 });
 it('Check now appears on a ChatGPT sign-in only once its own checking stops, and reads it (U4, B357)', async () => {
@@ -624,4 +679,45 @@ it('tells a browser on another device what to paste for Grok (H5)', async () => 
   expect(
     screen.getByRole('button', { name: 'Connect with code' }),
   ).toBeEnabled();
+});
+
+it('opens the sign-in page from the window that pressed Connect, and clears one Row-Bot no longer has (V3)', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const platform = {
+      openExternal: vi.fn(async () => ({ status: 'ok', value: null })),
+    } as unknown as ClientPlatform;
+    const p = props({
+      compact: true,
+      initialProvider: 'codex',
+      initialAction: 'connect',
+    });
+    render(
+      <RuntimeContext.Provider value={{ platform } as never}>
+        <SubscriptionAccounts {...p} />
+      </RuntimeContext.Provider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+    await screen.findByText('Waiting for you to sign in');
+    expect(platform.openExternal).toHaveBeenCalledWith(
+      'https://example.invalid/login',
+    );
+    // Row-Bot restarted meanwhile: the sign-in is gone, so Connect is back.
+    vi.mocked(p.readFlow).mockRejectedValue({
+      code: 'subscription_flow_unavailable',
+      status: 409,
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5100);
+    });
+    expect(
+      await screen.findByText(
+        'That sign-in has ended. Connect to start a new one.',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

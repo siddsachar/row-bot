@@ -32,6 +32,8 @@ MODELS = {name: getattr(schemas, name) for name in (
     "ConversationActionReview", "ConversationActionCommand", "ConversationActionReceipt",
     "BrowserTab", "BrowserPaneState", "BrowserFrame", "BrowserInputEvent", "BrowserInput", "BrowserInputResult",
     "BrowserPaneAction", "BrowserSite", "BrowserSitePage", "BrowserSitesClear", "BrowserSitesCleared",
+    "BrowserDemoSummary", "BrowserDemoStep", "BrowserDemoView", "BrowserDemoNarration", "BrowserDemoPage",
+    "BrowserDemoAlways",
     "ComputerUseSnapshot", "ComputerUsePreview", "ComputerUseCommand", "ComputerUseReceipt",
     "Snapshot", "TranscriptPage", "SubscriptionView",
     "EventPage", "Choices", "HandshakeView", "ApprovalView", "ResourceView", "Acknowledgement",
@@ -41,9 +43,9 @@ MODELS = {name: getattr(schemas, name) for name in (
     "NativeTerminalOpenRequest", "NativeTerminalExternalRequest", "NativeTerminalView", "NativeTerminalInput",
     "NativeTerminalResize",
     "NativeTerminalFrame", "NativeTerminalOutput", "NativeTerminalChanged", "NativeTerminalClosed",
-    "StreamReset", "LazyContent", "SearchPage", "ConversationWorkspace", "ConversationComposer", "ConversationComposerQuery", "SlashCommandRead", "SlashCommandResult", "ResourceChoicePage",
+    "StreamReset", "LazyContent", "SearchPage", "ConversationWorkspace", "ConversationComposer", "ConversationComposerQuery", "SlashCommandRead", "SlashCommandResult", "SettingChangeUndoRequest", "SettingChangeUndoResult", "GuidePageView", "ResourceChoicePage",
     "DelegatedRun", "DelegatedActivityView",
-    "ContextUsageView", "ConversationOpenView", "ProviderStatusSnapshot", "ProviderLiveSnapshot", "ProviderCatalogRefresh", "ProviderRuntimeProbe", "ClaudeCodeInstallRequest", "ClaudeCodeInstallState", "ClaudeSignInOpenRequest", "ClaudeSignInView", "ClaudeSignInOutput", "CachedModelPage", "ModelsSettingsState", "ModelSurfaceMutation", "ModelContextMutation", "ModelVisibilityMutation", "ModelVisibilityState", "AgentRuntimeSettingsState", "ModelCatalogSummary", "ModelCameraList", "TaskSummaryPage", "TaskDeliverySnapshot", "ToolCatalogPage",
+    "ContextUsageView", "ConversationOpenView", "ProviderStatusSnapshot", "ProviderLiveSnapshot", "ProviderCatalogRefresh", "ProviderRuntimeProbe", "ClaudeCodeInstallRequest", "ClaudeCodeInstallState", "ClaudeSignInOpenRequest", "ClaudeSignInView", "ClaudeSignInOutput", "CachedModelPage", "ModelsSettingsState", "ModelSurfaceMutation", "ModelContextMutation", "LocalModelContextChoice", "LocalModelContextSettings", "LocalModelThinkingSettings", "LocalModelReplyLimitSettings", "LocalModelSamplingValues", "LocalModelSamplingCard", "LocalModelSamplingSettings", "LocalModelSettingsView", "LocalModelSettingsMutation", "LocalModelReloadRequest", "ModelVisibilityMutation", "ModelVisibilityState", "AgentRuntimeSettingsState", "ModelCatalogSummary", "ModelCameraList", "TaskSummaryPage", "TaskDeliverySnapshot", "ToolCatalogPage",
     "SettingsSnapshot", "SettingsMutationRequest", "SettingsMutationReview", "SettingsMutationCommand", "SettingsMutationReceipt", "TrackerEntryPage", "GitHubAccessSnapshot", "GitHubAccessCommand", "GitHubAccessReceipt", "AccountAuthSnapshot", "AccountAuthCommand", "AccountAuthReceipt",
     "EntitySummaryPage", "KnowledgeEntityDetail", "KnowledgeRecallPage", "KnowledgeMemoryChangePage", "DocumentSummaryPage", "TaskEditableFields", "TaskEditorSnapshot", "TaskSaveResult",
     "TaskSettingsFields", "TaskSettingsSnapshot", "ProviderSettingsSnapshot",
@@ -73,14 +75,21 @@ MODELS = {name: getattr(schemas, name) for name in (
     "CustomToolLibrary", "CustomToolLibraryCommand", "CustomToolLibraryReceipt",
     "DataBackupState", "DataBackupCommand", "DataBackupReceipt", "DataRestoreReview",
     "DataBackupUploadRequest", "DataBackupUploadView",
+    "MemoryImportModel", "MemoryImportSource", "MemoryImportReceipt", "MemoryImportWaiting", "MemoryImportSources",
+    "MemoryImportRequest",
+    "MemoryImportFileRequest", "MemoryImportFileView", "MemoryImportText", "MemoryImportJob", "MemoryImportBatch",
+    "MemoryImportCandidatePage", "MemoryImportPreviewRequest", "MemoryImportPreview", "MemoryImportApply",
+    "MemoryImportUndo",
+    "MemoryReviewReceipt", "MemoryReviewOverview", "MemoryReviewRequest", "MemoryReviewCancel", "MemoryReviewRun",
+    "MemoryReviewProposals", "MemoryReviewApply", "MemoryReviewUndo",
     "InsightsSnapshot", "InsightCommand", "InsightReceipt",
-    "LearningSnapshot", "LearningTraining", "LearningDownload", "LearningHardware", "LearningConversation", "LearningLessonPage", "LearningCommand", "LearningReceipt", "LearningVersionDetails",
+    "LearningSnapshot", "LearningTraining", "LearningDownload", "LearningHardware", "LearningModelSearch", "LearningConversation", "LearningLessonPage", "LearningCommand", "LearningReceipt", "LearningVersionDetails",
     "KnowledgeEditorState", "KnowledgeReviewRequest", "KnowledgeReview", "KnowledgeReceipt",
-    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "VideoExportView", "RowBotSandboxView", "SandboxPackView", "RowBotSandboxPage", "WaitView", "WaitPage", "RowBotSandboxCreate", "RowBotSandboxLink", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "PageTheme", "PageFrameRequest", "PageFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt",
+    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "VideoExportView", "RowBotSandboxView", "SandboxPackView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "PageTheme", "PageFrameRequest", "PageFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt",
     "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt",
     "KnowledgeRelationPage", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview", "KnowledgeRelationReceipt",
     "SubscriptionAccountsSnapshot", "SubscriptionFlowSnapshot", "SubscriptionActionReview",
-    "SubscriptionActionRequest", "SubscriptionActionResult", "SubscriptionActionReceipt", "SubscriptionQuiescence",
+    "SubscriptionActionRequest", "SubscriptionActionResult", "SubscriptionActionReceipt", "SubscriptionQuiescence", "OpenRouterSignIn",
     "SubscriptionOptionsSnapshot", "SubscriptionOptionsReview",
     "SubscriptionOptionsRequest", "SubscriptionOptionsResult", "SubscriptionOptionsReceipt",
     "SubscriptionProbeResult", "SubscriptionProbeSnapshot", "SubscriptionProbeRequest", "SubscriptionProbeReview", "SubscriptionProbeState",
@@ -98,14 +107,28 @@ MODELS = {name: getattr(schemas, name) for name in (
     "ArtifactExport",
     "ArtifactExportRevealResult",
     "ExportSaved", "ExportRevealRequest", "SaveOfferRequest", "SaveOffer",
+    "ActivityEntry", "ActivityPage", "ActivitySummary", "ActivityExportRequest", "ActivityCleared",
+    "ApprovalRuleDraft", "ApprovalRuleView", "ApprovalRulePage", "ApprovalRuleCreate", "ApprovalRuleUpdate",
+    "ApprovalRuleDryRunRequest", "ApprovalRuleCounts", "ApprovalRuleExample", "ApprovalRuleDryRun",
     "ArtifactBrandSuggestionRequest", "ArtifactBrandSuggestion", "WorkspaceEditableFile", "WorkspaceEditResult",
     "WorkspaceImportPage", "WorkspaceImportPatch", "WorkspaceImportReviewRequest", "WorkspaceImportReview", "WorkspaceImportResult",
     "WorkspaceUndoReviewRequest", "WorkspaceUndoReview", "WorkspaceUndoResult",
     "DictationCapability", "DictationStart", "DictationIdentity", "DictationHandle", "DictationSnapshot", "DictationResult",
-    "TalkStart", "TalkSnapshot", "TalkResult", "TalkOutputRequest", "RealtimeSnapshot", "RealtimeStart", "RealtimeEvent", "RealtimeEventRequest", "RealtimeEventResult", "DefaultModelSnapshot", "VoiceRunView",
+    "TalkStart", "TalkSnapshot", "TalkStarted", "VoiceTicket", "ReadAloudRequest", "RealtimeSnapshot", "RealtimeStart", "DefaultModelSnapshot",
     "FolderGrantClaim", "FolderGrantView", "DeckSetupOptions", "ArtifactSetupOptions", "ArtifactPreview", "ArtifactEditingState", "ArtifactLifecycleState", "WorkspaceInspector", "WorkspaceChanges",
-    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "ParentSteeringView", "ClientQueueView",
+    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "ParentSteeringView", "ClientQueueView",
     "ConversationLinkPage", "Notice", "NoticePage", "NoticeFrame", "LiveFrame")}
+
+# The protocol's WebSockets: path and what it carries. OpenAPI has no WebSocket
+# operation, so they are listed under its ``x-websockets`` extension; the contract
+# tests check this table against the router's WebSocket routes as OPERATIONS is
+# checked against its HTTP routes. Each one is authenticated and origin-checked by
+# the access middleware and bound by a ticket from an authenticated POST.
+WEBSOCKETS = (
+    ("/voice/stream", "Row-Bot Voice: the ticket first, then 16 kHz PCM up; events and 24 kHz speech down. "
+     "In its wake mode (desktop only), 16 kHz PCM up and wake events down."),
+    ("/voice/live", "Live voice: the ticket first, then the session's events both ways and a relayed front's audio."),
+)
 
 # Method, path, request DTO (binary uses bytes), response DTO. This table also
 # drives OpenAPI and is checked against the actual router in the contract tests.
@@ -149,6 +172,14 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/browser/live", None, "BrowserPaneState"),
     ("post", "/conversations/{conversation_id}/browser/input", "BrowserInput", "BrowserInputResult"),
     ("post", "/conversations/{conversation_id}/browser/actions", "BrowserPaneAction", "BrowserPaneState"),
+    ("get", "/conversations/{conversation_id}/browser/demo", None, "BrowserDemoPage"),
+    ("post", "/conversations/{conversation_id}/browser/demo", None, "BrowserDemoPage"),
+    ("post", "/conversations/{conversation_id}/browser/demo/{demo_id}/stop", None, "BrowserDemoPage"),
+    ("post", "/conversations/{conversation_id}/browser/demo/{demo_id}/undo", None, "BrowserDemoPage"),
+    ("post", "/conversations/{conversation_id}/browser/demo/{demo_id}/discard", None, "BrowserDemoPage"),
+    ("post", "/conversations/{conversation_id}/browser/demo/{demo_id}/narration", "bytes", "BrowserDemoPage"),
+    ("post", "/conversations/{conversation_id}/browser/demo/{demo_id}/steps/{step_id}/always", "BrowserDemoAlways",
+     "BrowserDemoPage"),
     ("get", "/browser/sites", None, "BrowserSitePage"),
     ("post", "/browser/sites/clear", "BrowserSitesClear", "BrowserSitesCleared"),
     ("get", "/conversations/{conversation_id}/browser/local-addresses", None, "LocalAddressPage"),
@@ -174,25 +205,21 @@ OPERATIONS = (
     ("delete", "/subscriptions/{subscription_id}", None, "Unsubscribed"),
     ("get", "/choices", None, "Choices"),
     ("get", "/voice/dictation/capability", None, "DictationCapability"),
+    ("post", "/voice/wake", None, "VoiceTicket"),
     ("post", "/conversations/{conversation_id}/voice/dictation", "DictationStart", "DictationSnapshot"),
     ("get", "/conversations/{conversation_id}/voice/dictation/{lease_id}", None, "DictationSnapshot"),
     ("post", "/conversations/{conversation_id}/voice/dictation/{lease_id}/transcribe", "bytes", "DictationResult"),
     ("post", "/conversations/{conversation_id}/voice/dictation/{lease_id}/stop", "DictationIdentity", "DictationSnapshot"),
-    ("post", "/conversations/{conversation_id}/voice/talk", "TalkStart", "TalkSnapshot"),
-    ("get", "/conversations/{conversation_id}/voice/talk/{lease_id}", None, "TalkSnapshot"),
-    ("post", "/conversations/{conversation_id}/voice/talk/{lease_id}/transcribe", "bytes", "TalkResult"),
+    ("post", "/conversations/{conversation_id}/voice/talk", "TalkStart", "TalkStarted"),
     ("post", "/conversations/{conversation_id}/voice/talk/{lease_id}/stop", "DictationIdentity", "TalkSnapshot"),
-    ("post", "/conversations/{conversation_id}/voice/talk/{lease_id}/heartbeat", "DictationIdentity", "TalkSnapshot"),
-    ("post", "/conversations/{conversation_id}/voice/talk/{lease_id}/output", "TalkOutputRequest", "bytes"),
+    ("post", "/conversations/{conversation_id}/voice/talk/{lease_id}/ticket", "DictationIdentity", "VoiceTicket"),
     ("post", "/conversations/{conversation_id}/voice/realtime", "TalkStart", "RealtimeStart"),
     ("get", "/conversations/{conversation_id}/voice/realtime/{lease_id}", None, "RealtimeSnapshot"),
     ("post", "/conversations/{conversation_id}/voice/realtime/{lease_id}/stop", "DictationIdentity", "RealtimeSnapshot"),
-    ("post", "/conversations/{conversation_id}/voice/realtime/{lease_id}/heartbeat", "DictationIdentity", "RealtimeSnapshot"),
-    ("post", "/conversations/{conversation_id}/voice/realtime/{lease_id}/event", "RealtimeEventRequest", "RealtimeEventResult"),
+    ("post", "/conversations/{conversation_id}/voice/realtime/{lease_id}/ticket", "DictationIdentity", "VoiceTicket"),
     ("post", "/conversations/{conversation_id}/voice/realtime/{lease_id}/exchange", "bytes", "bytes"),
-    ("get", "/conversations/{conversation_id}/voice/talk/{lease_id}/run", None, "VoiceRunView"),
-    ("get", "/conversations/{conversation_id}/voice/realtime/{lease_id}/run", None, "VoiceRunView"),
     ("post", "/settings/voice/speech-test", None, "bytes"),
+    ("post", "/conversations/{conversation_id}/read-aloud/{message_id}", "ReadAloudRequest", "bytes"),
     ("get", "/settings/providers", None, "ProviderStatusSnapshot"),
     ("get", "/settings/providers/live", None, "ProviderLiveSnapshot"),
     ("post", "/settings/providers/live/{provider_id}/refresh", None, "ProviderCatalogRefresh"),
@@ -234,9 +261,38 @@ OPERATIONS = (
     ("post", "/video-projects/{project_id}/restore", "VideoProjectRestore", "VideoProjectView"),
     ("post", "/video-projects/{project_id}/make", None, "VideoProjectView"),
     ("post", "/video-projects/{project_id}/export", "VideoProjectExport", "VideoProjectView"),
+    ("post", "/video-projects/{project_id}/approve", "VideoSceneApproval", "VideoProjectView"),
+    ("get", "/video-projects/{project_id}/scenes/{scene_id}/frame", None, "bytes"),
     ("get", "/video-brand", None, "VideoBrand"),
     ("get", "/waits", None, "WaitPage"),
+    ("get", "/activity", None, "ActivityPage"),
+    ("get", "/activity/summary", None, "ActivitySummary"),
+    ("post", "/activity/export", "ActivityExportRequest", "SaveOffer"),
+    ("delete", "/activity", None, "ActivityCleared"),
+    ("get", "/approval-rules", None, "ApprovalRulePage"),
+    ("post", "/approval-rules", "ApprovalRuleCreate", "ApprovalRuleView"),
+    ("put", "/approval-rules/{rule_id}", "ApprovalRuleUpdate", "ApprovalRuleView"),
+    ("delete", "/approval-rules/{rule_id}", None, "ApprovalRulePage"),
+    ("post", "/approval-rules/dry-run", "ApprovalRuleDryRunRequest", "ApprovalRuleDryRun"),
     ("post", "/waits/{wait_id}/stop", None, "WaitPage"),
+    ("post", "/waits/{wait_id}/control", "WatchControl", "WaitPage"),
+    ("post", "/conversations/{conversation_id}/watches", "WatchCreate", "WaitPage"),
+    ("get", "/proactive/moments", None, "ProactiveMomentPage"),
+    ("get", "/proactive/moments/{moment_id}", None, "ProactiveMomentDetail"),
+    ("post", "/proactive/moments/{moment_id}/feedback", "ProactiveFeedback", "ProactiveMomentDetail"),
+    ("get", "/proactive/activity", None, "ProactiveActivityPage"),
+    ("get", "/proactive/settings", None, "ProactiveSettingsView"),
+    ("put", "/proactive/settings", "ProactiveSettingsChange", "ProactiveSettingsView"),
+    ("post", "/proactive/rules", "ProactiveRuleWrite", "ProactiveSettingsView"),
+    ("put", "/proactive/rules/{rule_id}", "ProactiveRuleWrite", "ProactiveSettingsView"),
+    ("delete", "/proactive/rules/{rule_id}", None, "ProactiveSettingsView"),
+    ("get", "/proactive/drafts", None, "ProactiveDraftPage"),
+    ("get", "/proactive/drafts/{draft_id}", None, "ProactiveDraftView"),
+    ("put", "/proactive/drafts/{draft_id}", "ProactiveDraftEdit", "ProactiveDraftView"),
+    ("post", "/proactive/drafts/{draft_id}/send", None, "ProactiveDraftView"),
+    ("post", "/proactive/drafts/{draft_id}/send/answer", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome"),
+    ("get", "/proactive/preview", None, "ProactivePreview"),
+    ("post", "/proactive/boundaries", "ProactiveBoundary", "ProactiveBoundaryNoted"),
     ("get", "/row-bot-sandboxes", None, "RowBotSandboxPage"),
     ("post", "/row-bot-sandboxes", "RowBotSandboxCreate", "RowBotSandboxView"),
     ("post", "/row-bot-sandboxes/{sandbox_id}/link", None, "RowBotSandboxLink"),
@@ -249,6 +305,7 @@ OPERATIONS = (
     ("get", "/pages", None, "PagePage"),
     ("get", "/media", None, "MediaPage"),
     ("put", "/media/tags", "MediaTagsWrite", "MediaTags"),
+    ("get", "/outputs", None, "OutputPage"),
     ("get", "/pages/{page_id}", None, "PageView"),
     ("post", "/pages/{page_id}/frame", "PageFrameRequest", "PageFrame"),
     ("put", "/pages/{page_id}/state", "PageStateWrite", "PageView"),
@@ -285,6 +342,17 @@ OPERATIONS = (
     ("get", "/setup/onboarding", None, "OnboardingSnapshot"),
     ("post", "/setup/onboarding/commands", "OnboardingCommand", "OnboardingReceipt"),
     ("get", "/setup/local-runtime", None, "LocalRuntimeSnapshot"),
+    ("get", "/setup/local-servers", None, "LocalServersSnapshot"),
+    ("post", "/setup/local-servers/connect", "LocalServerConnectRequest", "LocalServerConnection"),
+    ("get", "/local-runtime", None, "LocalModelRuntimeView"),
+    ("post", "/local-runtime/install", "LocalModelInstallRequest", "LocalModelRuntimeView"),
+    ("post", "/local-runtime/stop", None, "LocalModelRuntimeView"),
+    ("post", "/local-runtime/remove", "LocalModelRemoveRequest", "LocalModelRuntimeView"),
+    ("post", "/local-runtime/repair", None, "LocalModelRuntimeView"),
+    ("get", "/voice/speech-models", None, "SpeechModelsView"),
+    ("post", "/voice/speech-models/install", "SpeechModelInstallRequest", "SpeechModelsView"),
+    ("post", "/voice/speech-models/stop", None, "SpeechModelsView"),
+    ("post", "/voice/speech-models/remove", "SpeechModelRemoveRequest", "SpeechModelsView"),
     ("post", "/setup/model-test", None, "ModelTestResult"),
     ("post", "/setup/provider-key/check", "ProviderKeyCheckRequest", "ProviderKeyCheck"),
     ("post", "/monitor/dream/review", "DreamRunRequest", "DreamRunReview"),
@@ -364,6 +432,31 @@ OPERATIONS = (
     ("get", "/data/backup/uploads/{upload_id}", None, "DataBackupUploadView"),
     ("put", "/data/backup/uploads/{upload_id}/chunks", "bytes", "DataBackupUploadView"),
     ("delete", "/data/backup/uploads/{upload_id}", None, "UploadCancelled"),
+    ("get", "/knowledge/import/sources", None, "MemoryImportSources"),
+    ("post", "/knowledge/import/batches", "MemoryImportRequest", "MemoryImportBatch"),
+    ("get", "/knowledge/import/batches/{batch_id}", None, "MemoryImportBatch"),
+    ("delete", "/knowledge/import/batches/{batch_id}", None, "UploadCancelled"),
+    ("post", "/knowledge/import/batches/{batch_id}/files", "MemoryImportFileRequest", "MemoryImportFileView"),
+    ("get", "/knowledge/import/batches/{batch_id}/files/{file_id}", None, "MemoryImportFileView"),
+    ("put", "/knowledge/import/batches/{batch_id}/files/{file_id}/chunks", "bytes", "MemoryImportFileView"),
+    ("delete", "/knowledge/import/batches/{batch_id}/files/{file_id}", None, "UploadCancelled"),
+    ("post", "/knowledge/import/batches/{batch_id}/text", "MemoryImportText", "MemoryImportBatch"),
+    ("post", "/knowledge/import/batches/{batch_id}/scan", "MemoryImportRequest", "MemoryImportBatch"),
+    ("post", "/knowledge/import/batches/{batch_id}/conversations", "MemoryImportRequest", "MemoryImportBatch"),
+    ("post", "/knowledge/import/batches/{batch_id}/cancel", "MemoryImportRequest", "MemoryImportBatch"),
+    ("get", "/knowledge/import/batches/{batch_id}/candidates", None, "MemoryImportCandidatePage"),
+    ("post", "/knowledge/import/batches/{batch_id}/preview", "MemoryImportPreviewRequest", "MemoryImportBatch"),
+    ("get", "/knowledge/import/batches/{batch_id}/preview", None, "MemoryImportPreview"),
+    ("post", "/knowledge/import/batches/{batch_id}/apply", "MemoryImportApply", "MemoryImportReceipt"),
+    ("post", "/knowledge/import/batches/{batch_id}/undo", "MemoryImportUndo", "MemoryImportReceipt"),
+    ("get", "/knowledge/review/overview", None, "MemoryReviewOverview"),
+    ("post", "/knowledge/review/runs", "MemoryReviewRequest", "MemoryReviewRun"),
+    ("get", "/knowledge/review/runs/{run_id}", None, "MemoryReviewRun"),
+    ("delete", "/knowledge/review/runs/{run_id}", None, "UploadCancelled"),
+    ("post", "/knowledge/review/runs/{run_id}/cancel", "MemoryReviewCancel", "MemoryReviewRun"),
+    ("get", "/knowledge/review/runs/{run_id}/proposals", None, "MemoryReviewProposals"),
+    ("post", "/knowledge/review/runs/{run_id}/apply", "MemoryReviewApply", "MemoryReviewReceipt"),
+    ("post", "/knowledge/review/runs/{run_id}/undo", "MemoryReviewUndo", "MemoryReviewReceipt"),
     ("get", "/insights", None, "InsightsSnapshot"),
     ("get", "/insights/commands/{command_id}", None, "InsightReceipt"),
     ("post", "/insights/commands", "InsightCommand", "InsightReceipt"),
@@ -371,6 +464,7 @@ OPERATIONS = (
     ("get", "/learning/training", None, "LearningTraining"),
     ("get", "/learning/download", None, "LearningDownload"),
     ("get", "/learning/hardware", None, "LearningHardware"),
+    ("get", "/learning/models", None, "LearningModelSearch"),
     ("get", "/learning/conversations/{conversation_id}", None, "LearningConversation"),
     ("get", "/learning/lessons", None, "LearningLessonPage"),
     ("get", "/learning/versions/{version}", None, "LearningVersionDetails"),
@@ -415,6 +509,10 @@ OPERATIONS = (
     ("post", "/settings/providers/subscriptions/review", "SubscriptionActionRequest", "SubscriptionActionReview"),
     ("get", "/settings/providers/subscriptions/flows/{flow_id}", None, "SubscriptionFlowSnapshot"),
     ("delete", "/settings/providers/subscriptions/flows", None, "SubscriptionQuiescence"),
+    ("post", "/settings/providers/openrouter/sign-in", "EmptyPayload", "OpenRouterSignIn"),
+    ("get", "/settings/providers/openrouter/sign-in/{flow_id}", None, "OpenRouterSignIn"),
+    ("post", "/settings/providers/openrouter/sign-in/{flow_id}/cancel", "EmptyPayload", "OpenRouterSignIn"),
+    ("get", "/settings/providers/openrouter/sign-in/callback", None, "bytes"),
     ("post", "/settings/providers/subscriptions/starts/{command_id}/cancel", "EmptyPayload", "SubscriptionFlowSnapshot"),
     ("get", "/settings/providers/subscriptions/{provider_id}/receipts/{command_id}", None, "SubscriptionActionReceipt"),
     ("post", "/settings/providers/default-model/review", "DefaultModelReviewRequest", "DefaultModelReview"),
@@ -474,6 +572,9 @@ OPERATIONS = (
     ("get", "/settings/models/state", None, "ModelsSettingsState"),
     ("post", "/settings/models/surface", "ModelSurfaceMutation", "ModelsSettingsState"),
     ("post", "/settings/models/context", "ModelContextMutation", "ModelsSettingsState"),
+    ("get", "/settings/models/local-model", None, "LocalModelSettingsView"),
+    ("post", "/settings/models/local-model", "LocalModelSettingsMutation", "LocalModelSettingsView"),
+    ("post", "/settings/models/local-model/reload", "LocalModelReloadRequest", "LocalModelSettingsView"),
     ("post", "/settings/models/visibility", "ModelVisibilityMutation", "ModelVisibilityState"),
     ("get", "/settings/models/agents", None, "AgentRuntimeSettingsState"),
     ("post", "/settings/models/agents", "AgentRuntimeSettingsState", "AgentRuntimeSettingsState"),
@@ -512,6 +613,8 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/workspace", None, "ConversationWorkspace"),
     ("post", "/conversations/{conversation_id}/composer/query", "ConversationComposerQuery", "ConversationComposer"),
     ("post", "/conversations/{conversation_id}/composer/command", "SlashCommandRead", "SlashCommandResult"),
+    ("post", "/conversations/{conversation_id}/setting-changes/undo", "SettingChangeUndoRequest", "SettingChangeUndoResult"),
+    ("get", "/guides/page", None, "GuidePageView"),
     ("get", "/conversations/{conversation_id}/open", None, "ConversationOpenView"),
     ("get", "/conversations/{conversation_id}/delegated", None, "DelegatedActivityView"),
     ("get", "/conversations/{conversation_id}/delegated/{run_id}", None, "DelegatedRun"),
@@ -520,6 +623,15 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/queue", None, "ClientQueueView"),
     ("get", "/conversations/{conversation_id}/links", None, "ConversationLinkPage"),
     ("put", "/conversations/{conversation_id}/draft", "DraftSave", "DraftView"),
+    ("get", "/conversations/{conversation_id}/answer-state", None, "AnswerStateView"),
+    ("put", "/conversations/{conversation_id}/answer-state", "AnswerStateChange", "AnswerStateView"),
+    ("get", "/conversations/{conversation_id}/skill-offers", None, "SkillOfferPage"),
+    ("post", "/conversations/{conversation_id}/skill-offers/draft", "SkillDraftRequest", "SkillOfferPage"),
+    ("post", "/conversations/{conversation_id}/skill-offers/{offer_id}/dismiss", None, "SkillOfferPage"),
+    ("post", "/conversations/{conversation_id}/browser/demo/{demo_id}/draft", "SkillDemoDraftRequest", "SkillOfferPage"),
+    ("post", "/skills/{name}/try", None, "SkillTryResult"),
+    ("post", "/conversations/{conversation_id}/visual-page", "VisualPageRequest", "PageView"),
+    ("post", "/conversations/{conversation_id}/visual-frame", "VisualFrameRequest", "VisualFrame"),
     ("post", "/resources/commands", "Command", "CommandReceipt"),
     ("post", "/resources/folder-selection", None, "FolderGrantView"),
     ("post", "/resources/folder-selection/claim", "FolderGrantClaim", "FolderGrantView"),
@@ -536,7 +648,7 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets/{change_set_id}", None, "WorkspaceChangeSetFiles"),
 )
 # Byte responses that carry synthesized speech for the browser to play.
-SPEECH_OUTPUTS = ("/voice/talk/{lease_id}/output", "/settings/voice/speech-test")
+SPEECH_OUTPUTS = ("/settings/voice/speech-test", "/read-aloud/{message_id}")
 
 
 def schema_bundle() -> dict:
@@ -641,20 +753,26 @@ function proofHeaders(proof?: SessionProof): Record<string, string> {
 }
 // Client pacing leaves headroom under the server's independently enforced
 // budgets. Pending work is bounded and abortable; no mutation is replayed.
-const budgets = new WeakMap<SessionProof, Map<string, {tokens:number; at:number; waiting:number}>>();
+const budgets = new WeakMap<SessionProof, Map<string, {tokens:number; at:number; waiting:number; queue:object[]}>>();
 async function pace(proof: SessionProof | undefined, path: string, method: string, signal?: AbortSignal, body?: unknown): Promise<void> {
   if (!proof) return;
   // An approval card reads what it asks about, a sent-files card what was
-  // sent and a video edit card its edit (every second while it runs): the
-  // person is looking at them, so they never wait behind background reads.
-  const view = /^\/conversations\/[^/?]+(?:\/(?:open|workspace|delegated))?(?:\?|$)/.test(path)
+  // sent and a video edit card its edit (every second while it runs), and a
+  // reply's ticks and sent choices are read as it is shown (and again before
+  // the person's tick is saved), a page card its page's title, the details
+  // card its chat's goal, Home's Review the posts scheduled to go out and
+  // the sidebar's Buddy card its status and look (R9), a proposed or
+  // started conversation's card its state (5.3.1 C) and a video card its
+  // project (every two seconds while it's made): the person is looking
+  // at them, so they never wait behind background reads. (The server counts
+  // each of these as a view read too.)
+  const view = /^\/conversations\/[^/?]+(?:\/(?:open|workspace|delegated|answer-state|goals|links))?(?:\?|$)/.test(path)
     || /^\/approvals\/[^/?]+(?:\?|$)/.test(path)
-    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?)(?:\?|$)/.test(path);
+    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts)(?:\?|$)/.test(path)
+    || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
   // Following a computer-use session (about once a second) is observation.
   const observation = path.startsWith('/events') || path.startsWith('/live') || /^\/conversations\/[^/]+\/subscriptions$/.test(path) || /^\/subscriptions\/[^/]+$/.test(path)
     || method === 'GET' && /^\/conversations\/[^/]+\/computer(?:\/preview)?(?:\?|$)/.test(path);
-  const voiceEvent = /\/voice\/realtime\/[^/]+\/event$/.test(path);
-  const eventType = body && typeof body === 'object' && 'event' in body && body.event && typeof body.event === 'object' && 'type' in body.event ? body.event.type : undefined;
   const type = body && typeof body === 'object' && 'type' in body ? body.type : undefined;
   const intent = body && typeof body === 'object' && 'payload' in body ? body.payload : body;
   const operation = intent && typeof intent === 'object' && 'operation' in intent ? intent.operation : undefined;
@@ -664,17 +782,21 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     || method === 'DELETE' && /^\/uploads\/[^/]+$/.test(path);
   // Draft autosaves, uploads and ordinary commands consume one server bucket.
   // Stop/approval/cancel and ACK retain their independent admission paths.
-  if (control || mcpCleanup || type === 'provider.subscription.cancel' || type === 'buddy.cancel' || /\/settings\/providers\/subscriptions\/(?:starts|probes)\/[^/]+\/cancel$/.test(path) || method === 'DELETE' && path === '/settings/providers/subscriptions/flows' || /^\/subscriptions\/[^/]+\/ack$/.test(path) || /\/voice\/(?:talk|realtime)\/[^/]+\/(?:stop|heartbeat)$/.test(path)) return;
+  if (control || mcpCleanup || type === 'provider.subscription.cancel' || type === 'buddy.cancel' || /\/settings\/providers\/subscriptions\/(?:starts|probes)\/[^/]+\/cancel$/.test(path) || method === 'DELETE' && path === '/settings/providers/subscriptions/flows' || /^\/subscriptions\/[^/]+\/ack$/.test(path) || /\/voice\/(?:talk|realtime)\/[^/]+\/stop$/.test(path)) return;
   // The desktop terminal sends each typed key and reads its echo (B248); the Browser pane sends the person's keys.
   const terminal = method !== 'DELETE' && /^\/native\/terminals\/[^/?]+(?:\/(?:input|resize))?(?:\?|$)/.test(path)
     || method === 'POST' && /^\/conversations\/[^/]+\/browser\/input$/.test(path);
-  const lane = terminal ? 'terminal' : observation || voiceEvent && eventType !== 'function_call_ready' && eventType !== 'consult_fallback_needed' ? 'observation' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
+  const lane = terminal ? 'terminal' : observation ? 'observation' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
   let lanes = budgets.get(proof);
   if (!lanes) { lanes = new Map(); budgets.set(proof, lanes); }
   const [capacity, rate] = lane === 'terminal' ? [200, 100] : lane === 'query' ? [20, 2] : lane === 'view' ? [50, 4] : lane === 'observation' ? [100, 10] : [8, 1];
   let bucket = lanes.get(lane);
-  if (!bucket) { bucket = {tokens:capacity,at:performance.now(),waiting:0}; lanes.set(lane,bucket); }
+  if (!bucket) { bucket = {tokens:capacity,at:performance.now(),waiting:0,queue:[]}; lanes.set(lane,bucket); }
   if (bucket.waiting >= 128) throw {code:'rate_limited'};
+  // First come, first served: a request that is waiting is never overtaken by
+  // a newer one, so a card read can't starve behind a stream of fresh reads.
+  const turn = {};
+  bucket.queue.push(turn);
   bucket.waiting++;
   try {
     while (true) {
@@ -682,14 +804,15 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
       const now = performance.now();
       bucket.tokens = Math.min(capacity, bucket.tokens + Math.max(0, now - bucket.at) * rate / 1000);
       bucket.at = now;
-      if (bucket.tokens >= 1) { bucket.tokens--; return; }
+      const ahead = bucket.queue.indexOf(turn);
+      if (ahead === 0 && bucket.tokens >= 1) { bucket.tokens--; return; }
       await new Promise<void>((resolve,reject) => {
         const abort = () => { clearTimeout(timer); reject(new DOMException('Cancelled','AbortError')); };
-        const timer = setTimeout(() => { signal?.removeEventListener('abort',abort); resolve(); }, Math.ceil((1-bucket.tokens)*1000/rate));
+        const timer = setTimeout(() => { signal?.removeEventListener('abort',abort); resolve(); }, Math.max(1, Math.ceil((ahead+1-bucket.tokens)*1000/rate)));
         signal?.addEventListener('abort',abort,{once:true});
       });
     }
-  } finally { bucket.waiting--; }
+  } finally { bucket.waiting--; bucket.queue.splice(bucket.queue.indexOf(turn), 1); }
 }
 async function jsonRequest<T>(baseUrl: string, path: string, schema: string,
   proof?: SessionProof, method = 'GET', body?: unknown, key?: string, signal?: AbortSignal, keepalive = false): Promise<T> {
@@ -734,6 +857,10 @@ export const queryComposer = (base: string, proof: SessionProof, conversation: s
   jsonRequest(base, `/conversations/${id(conversation)}/composer/query`, 'ConversationComposer', proof, 'POST', body, undefined, signal);
 export const readComposerCommand = (base: string, proof: SessionProof, conversation: string, body: SlashCommandRead, signal?: AbortSignal): Promise<SlashCommandResult> =>
   jsonRequest(base, `/conversations/${id(conversation)}/composer/command`, 'SlashCommandResult', proof, 'POST', body, undefined, signal);
+export const undoSettingChange = (base: string, proof: SessionProof, conversation: string, body: SettingChangeUndoRequest, signal?: AbortSignal): Promise<SettingChangeUndoResult> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/setting-changes/undo`, 'SettingChangeUndoResult', proof, 'POST', validateWire<SettingChangeUndoRequest>('SettingChangeUndoRequest', body), undefined, signal);
+export const getGuidePage = (base: string, proof: SessionProof, route: string, signal?: AbortSignal): Promise<GuidePageView> =>
+  jsonRequest(base, '/guides/page' + query({route}), 'GuidePageView', proof, 'GET', undefined, undefined, signal);
 export const openConversation = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<ConversationOpenView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/open`, 'ConversationOpenView', proof, 'GET', undefined, undefined, signal);
 export const getDraft = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<DraftView> =>
@@ -754,6 +881,29 @@ export const getSteering = (base: string, proof: SessionProof, conversation: str
   jsonRequest(base, `/conversations/${id(conversation)}/steering` + query({generation_id,cursor}), 'ParentSteeringView', proof, 'GET', undefined, undefined, signal);
 export const saveDraft = (base: string, proof: SessionProof, conversation: string, body: DraftSave, signal?: AbortSignal): Promise<DraftView> =>
   jsonRequest(base, `/conversations/${id(conversation)}/draft`, 'DraftView', proof, 'PUT', body, undefined, signal);
+/** The person's ticks and sent choices on a chat's answer components (F3). */
+export const getAnswerState = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<AnswerStateView> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/answer-state`, 'AnswerStateView', proof, 'GET', undefined, undefined, signal);
+export const saveAnswerState = (base: string, proof: SessionProof, conversation: string, body: AnswerStateChange, signal?: AbortSignal): Promise<AnswerStateView> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/answer-state`, 'AnswerStateView', proof, 'PUT', body, undefined, signal);
+/** "Save as a skill" (C1): a chat's offers and drafts; drafting one; "Not now". */
+export const getSkillOffers = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<SkillOfferPage> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/skill-offers`, 'SkillOfferPage', proof, 'GET', undefined, undefined, signal);
+export const draftSkill = (base: string, proof: SessionProof, conversation: string, body: SkillDraftRequest, signal?: AbortSignal): Promise<SkillOfferPage> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/skill-offers/draft`, 'SkillOfferPage', proof, 'POST', body, undefined, signal);
+export const dismissSkillOffer = (base: string, proof: SessionProof, conversation: string, offer: string, signal?: AbortSignal): Promise<SkillOfferPage> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/skill-offers/${id(offer)}/dismiss`, 'SkillOfferPage', proof, 'POST', undefined, undefined, signal);
+/** Show Row-Bot how (C3): draft a skill from the steps the person showed; Try it opens a chat with it pinned. */
+export const draftDemoSkill = (base: string, proof: SessionProof, conversation: string, demo: string, body: SkillDemoDraftRequest, signal?: AbortSignal): Promise<SkillOfferPage> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/browser/demo/${id(demo)}/draft`, 'SkillOfferPage', proof, 'POST', validateWire('SkillDemoDraftRequest', body), undefined, signal);
+export const trySkill = (base: string, proof: SessionProof, name: string, signal?: AbortSignal): Promise<SkillTryResult> =>
+  jsonRequest(base, `/skills/${id(name)}/try`, 'SkillTryResult', proof, 'POST', undefined, undefined, signal);
+/** One frame address for a visual in a reply (F3): served once, sandboxed, no network. */
+export const createVisualFrame = (base: string, proof: SessionProof, conversation: string, body: VisualFrameRequest, signal?: AbortSignal): Promise<VisualFrame> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/visual-frame`, 'VisualFrame', proof, 'POST', body, undefined, signal);
+/** The person's "Open as page" on a visual in a reply (F3). */
+export const createVisualPage = (base: string, proof: SessionProof, conversation: string, body: VisualPageRequest, signal?: AbortSignal): Promise<PageView> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/visual-page`, 'PageView', proof, 'POST', body, undefined, signal);
 export const getResourceLibrary = (base: string, proof: SessionProof, kind: 'artifact'|'workspace', cursor?: string, signal?: AbortSignal): Promise<ResourceChoicePage> =>
   jsonRequest(base, `/resources/library/${kind}` + query({cursor}), 'ResourceChoicePage', proof, 'GET', undefined, undefined, signal);
 export const getDeckSetup = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DeckSetupOptions> =>
@@ -850,13 +1000,73 @@ export const getWaits = (base: string, proof: SessionProof, signal?: AbortSignal
   jsonRequest(base, '/waits', 'WaitPage', proof, 'GET', undefined, undefined, signal);
 export const stopWait = (base: string, proof: SessionProof, wait: string, signal?: AbortSignal): Promise<WaitPage> =>
   jsonRequest(base, `/waits/${id(wait)}/stop`, 'WaitPage', proof, 'POST', undefined, undefined, signal);
+/** The watch card's Pause, Resume, Check now and Extend; /watch with no model call (B4). */
+export const controlWatch = (base: string, proof: SessionProof, wait: string, body: WatchControl, signal?: AbortSignal): Promise<WaitPage> =>
+  jsonRequest(base, `/waits/${id(wait)}/control`, 'WaitPage', proof, 'POST', validateWire('WatchControl', body), undefined, signal);
+export const setWatch = (base: string, proof: SessionProof, conversation: string, body: WatchCreate, signal?: AbortSignal): Promise<WaitPage> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/watches`, 'WaitPage', proof, 'POST', validateWire('WatchCreate', body), undefined, signal);
+/** The activity log (D1): every tool action, its outcome and who decided; its CSV and the person's Clear. */
+export type ActivityFilters = {before?: number; limit?: number; surface?: ActivityExportRequest['surface']; outcome?: ActivityExportRequest['outcome']; conversation?: string; q?: string};
+export const getActivity = (base: string, proof: SessionProof, filters: ActivityFilters = {}, signal?: AbortSignal): Promise<ActivityPage> =>
+  jsonRequest(base, '/activity' + query({before: filters.before, limit: filters.limit, surface: filters.surface || undefined, outcome: filters.outcome || undefined, conversation: filters.conversation || undefined, q: filters.q || undefined}), 'ActivityPage', proof, 'GET', undefined, undefined, signal);
+export const getActivitySummary = (base: string, proof: SessionProof, since: number, signal?: AbortSignal): Promise<ActivitySummary> =>
+  jsonRequest(base, '/activity/summary' + query({since}), 'ActivitySummary', proof, 'GET', undefined, undefined, signal);
+export const exportActivity = (base: string, proof: SessionProof, body: ActivityExportRequest, signal?: AbortSignal): Promise<SaveOffer> =>
+  jsonRequest(base, '/activity/export', 'SaveOffer', proof, 'POST', validateWire('ActivityExportRequest', body), undefined, signal);
+export const clearActivity = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<ActivityCleared> =>
+  jsonRequest(base, '/activity', 'ActivityCleared', proof, 'DELETE', undefined, undefined, signal);
+/** Always allow (D1): the person's standing rules, made only from a real card; "Would this have asked?". */
+export const getApprovalRules = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<ApprovalRulePage> =>
+  jsonRequest(base, '/approval-rules', 'ApprovalRulePage', proof, 'GET', undefined, undefined, signal);
+export const createApprovalRule = (base: string, proof: SessionProof, body: ApprovalRuleCreate, signal?: AbortSignal): Promise<ApprovalRuleView> =>
+  jsonRequest(base, '/approval-rules', 'ApprovalRuleView', proof, 'POST', validateWire('ApprovalRuleCreate', body), undefined, signal);
+export const updateApprovalRule = (base: string, proof: SessionProof, rule: string, body: ApprovalRuleUpdate, signal?: AbortSignal): Promise<ApprovalRuleView> =>
+  jsonRequest(base, `/approval-rules/${id(rule)}`, 'ApprovalRuleView', proof, 'PUT', validateWire('ApprovalRuleUpdate', body), undefined, signal);
+export const deleteApprovalRule = (base: string, proof: SessionProof, rule: string, signal?: AbortSignal): Promise<ApprovalRulePage> =>
+  jsonRequest(base, `/approval-rules/${id(rule)}`, 'ApprovalRulePage', proof, 'DELETE', undefined, undefined, signal);
+export const dryRunApprovalRule = (base: string, proof: SessionProof, body: ApprovalRuleDryRunRequest, signal?: AbortSignal): Promise<ApprovalRuleDryRun> =>
+  jsonRequest(base, '/approval-rules/dry-run', 'ApprovalRuleDryRun', proof, 'POST', validateWire('ApprovalRuleDryRunRequest', body), undefined, signal);
+/** Proactive Row-Bot: For you, "Why this?", feedback, the Activity log, settings, rules and drafts. */
+export const getProactiveMoments = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<ProactiveMomentPage> =>
+  jsonRequest(base, '/proactive/moments', 'ProactiveMomentPage', proof, 'GET', undefined, undefined, signal);
+export const getProactiveMoment = (base: string, proof: SessionProof, moment: string, signal?: AbortSignal): Promise<ProactiveMomentDetail> =>
+  jsonRequest(base, `/proactive/moments/${id(moment)}`, 'ProactiveMomentDetail', proof, 'GET', undefined, undefined, signal);
+export const sendProactiveFeedback = (base: string, proof: SessionProof, moment: string, body: ProactiveFeedback, signal?: AbortSignal): Promise<ProactiveMomentDetail> =>
+  jsonRequest(base, `/proactive/moments/${id(moment)}/feedback`, 'ProactiveMomentDetail', proof, 'POST', validateWire('ProactiveFeedback', body), undefined, signal);
+export const getProactiveActivity = (base: string, proof: SessionProof, before?: number, limit?: number, signal?: AbortSignal): Promise<ProactiveActivityPage> =>
+  jsonRequest(base, '/proactive/activity' + query({before, limit}), 'ProactiveActivityPage', proof, 'GET', undefined, undefined, signal);
+export const getProactiveSettings = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<ProactiveSettingsView> =>
+  jsonRequest(base, '/proactive/settings', 'ProactiveSettingsView', proof, 'GET', undefined, undefined, signal);
+export const changeProactiveSettings = (base: string, proof: SessionProof, body: ProactiveSettingsChange, signal?: AbortSignal): Promise<ProactiveSettingsView> =>
+  jsonRequest(base, '/proactive/settings', 'ProactiveSettingsView', proof, 'PUT', validateWire('ProactiveSettingsChange', body), undefined, signal);
+export const addProactiveRule = (base: string, proof: SessionProof, body: ProactiveRuleWrite, signal?: AbortSignal): Promise<ProactiveSettingsView> =>
+  jsonRequest(base, '/proactive/rules', 'ProactiveSettingsView', proof, 'POST', validateWire('ProactiveRuleWrite', body), undefined, signal);
+export const changeProactiveRule = (base: string, proof: SessionProof, rule: string, body: ProactiveRuleWrite, signal?: AbortSignal): Promise<ProactiveSettingsView> =>
+  jsonRequest(base, `/proactive/rules/${id(rule)}`, 'ProactiveSettingsView', proof, 'PUT', validateWire('ProactiveRuleWrite', body), undefined, signal);
+export const deleteProactiveRule = (base: string, proof: SessionProof, rule: string, signal?: AbortSignal): Promise<ProactiveSettingsView> =>
+  jsonRequest(base, `/proactive/rules/${id(rule)}`, 'ProactiveSettingsView', proof, 'DELETE', undefined, undefined, signal);
+export const getProactiveDrafts = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<ProactiveDraftPage> =>
+  jsonRequest(base, '/proactive/drafts', 'ProactiveDraftPage', proof, 'GET', undefined, undefined, signal);
+export const getProactiveDraft = (base: string, proof: SessionProof, draft: string, signal?: AbortSignal): Promise<ProactiveDraftView> =>
+  jsonRequest(base, `/proactive/drafts/${id(draft)}`, 'ProactiveDraftView', proof, 'GET', undefined, undefined, signal);
+export const saveProactiveDraft = (base: string, proof: SessionProof, draft: string, body: ProactiveDraftEdit, signal?: AbortSignal): Promise<ProactiveDraftView> =>
+  jsonRequest(base, `/proactive/drafts/${id(draft)}`, 'ProactiveDraftView', proof, 'PUT', validateWire('ProactiveDraftEdit', body), undefined, signal);
+/** Sending a drafted reply: the first call shows its approval card (always); only the answer can send it. */
+export const askToSendProactiveDraft = (base: string, proof: SessionProof, draft: string, signal?: AbortSignal): Promise<ProactiveDraftView> =>
+  jsonRequest(base, `/proactive/drafts/${id(draft)}/send`, 'ProactiveDraftView', proof, 'POST', undefined, undefined, signal);
+export const answerProactiveDraftSend = (base: string, proof: SessionProof, draft: string, body: ProactiveDraftSendAnswer, signal?: AbortSignal): Promise<ProactiveDraftSendOutcome> =>
+  jsonRequest(base, `/proactive/drafts/${id(draft)}/send/answer`, 'ProactiveDraftSendOutcome', proof, 'POST', validateWire('ProactiveDraftSendAnswer', body), undefined, signal);
+export const getProactivePreview = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<ProactivePreview> =>
+  jsonRequest(base, '/proactive/preview', 'ProactivePreview', proof, 'GET', undefined, undefined, signal);
+export const noteProactiveBoundary = (base: string, proof: SessionProof, body: ProactiveBoundary, signal?: AbortSignal): Promise<ProactiveBoundaryNoted> =>
+  jsonRequest(base, '/proactive/boundaries', 'ProactiveBoundaryNoted', proof, 'POST', validateWire('ProactiveBoundary', body), undefined, signal);
 /** Sandboxes (5.3.1 B4): second Row-Bots on made-up data. */
 export const getRowBotSandboxes = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<RowBotSandboxPage> =>
   jsonRequest(base, '/row-bot-sandboxes', 'RowBotSandboxPage', proof, 'GET', undefined, undefined, signal);
 export const createRowBotSandbox = (base: string, proof: SessionProof, body: RowBotSandboxCreate, signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, '/row-bot-sandboxes', 'RowBotSandboxView', proof, 'POST', validateWire('RowBotSandboxCreate', body), undefined, signal);
-/** Start, stop, or reset it to its pack. */
-export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset', signal?: AbortSignal): Promise<RowBotSandboxView> =>
+/** Start, stop, reset (to its saved starting point, else its pack), back to its pack, or save its starting point. */
+export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save', signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/${action}`, 'RowBotSandboxView', proof, 'POST', undefined, undefined, signal);
 /** Its address with a one-time sign-in, for the person's own window or browser. */
 export const rowBotSandboxLink = (base: string, proof: SessionProof, sandbox: string, signal?: AbortSignal): Promise<RowBotSandboxLink> =>
@@ -874,6 +1084,18 @@ export const exportVideoProject = (base: string, proof: SessionProof, project: s
 /** Make the latest version's video again. */
 export const makeVideoProject = (base: string, proof: SessionProof, project: string, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/make`, 'VideoProjectView', proof, 'POST', undefined, undefined, signal);
+export const approveVideoScenes = (base: string, proof: SessionProof, project: string, body: VideoSceneApproval, signal?: AbortSignal): Promise<VideoProjectView> =>
+  jsonRequest(base, `/video-projects/${id(project)}/approve`, 'VideoProjectView', proof, 'POST', validateWire('VideoSceneApproval', body), undefined, signal);
+/** A storyboard card's frame (C1): a small JPEG, loaded as the card shows. */
+export async function readVideoSceneFrame(base: string, proof: SessionProof, project: string, scene: string, version?: number, signal?: AbortSignal): Promise<Blob> {
+  const response = await fetch(`${base}/api/v1/video-projects/${id(project)}/scenes/${id(scene)}/frame` + query({version: version === undefined ? undefined : String(version)}), {
+    credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
+  });
+  if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
+  const data = await response.blob();
+  if (data.size > 1048576) throw new Error('protocol_incompatible');
+  return data;
+}
 /** Files sent to the person's devices or a chat app (F7), or one conversation's: newest first. */
 export const getDeliveries = (base: string, proof: SessionProof, conversation_id?: string, signal?: AbortSignal): Promise<DeliveryPage> =>
   jsonRequest(base, '/deliveries' + query({conversation_id}), 'DeliveryPage', proof, 'GET', undefined, undefined, signal);
@@ -887,6 +1109,9 @@ export const getMedia = (base: string, proof: SessionProof, filter: {query?: str
   jsonRequest(base, '/media' + query(filter), 'MediaPage', proof, 'GET', undefined, undefined, signal);
 export const setMediaTags = (base: string, proof: SessionProof, body: MediaTagsWrite, signal?: AbortSignal): Promise<MediaTags> =>
   jsonRequest(base, '/media/tags', 'MediaTags', proof, 'PUT', validateWire('MediaTagsWrite', body), undefined, signal);
+/** The outputs list (W3): one chat's (its Outputs pane) or every chat's (Library › Media, the phone's Files), newest first. */
+export const getOutputs = (base: string, proof: SessionProof, filter: {conversation_id?: string; show?: 'made' | 'uploads' | 'working'; query?: string; kind?: string; before?: string} = {}, signal?: AbortSignal): Promise<OutputPage> =>
+  jsonRequest(base, '/outputs' + query(filter), 'OutputPage', proof, 'GET', undefined, undefined, signal);
 /** Pages the agent made (N5), or one conversation's: most recently changed first. */
 export const getPages = (base: string, proof: SessionProof, conversation_id?: string, signal?: AbortSignal): Promise<PagePage> =>
   jsonRequest(base, '/pages' + query({conversation_id}), 'PagePage', proof, 'GET', undefined, undefined, signal);
@@ -964,6 +1189,28 @@ export const sendOnboardingCommand = (base: string, proof: SessionProof, command
   jsonRequest(base, '/setup/onboarding/commands', 'OnboardingReceipt', proof, 'POST', validateWire('OnboardingCommand', command), command.command_id, signal);
 export const getLocalRuntime = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<LocalRuntimeSnapshot> =>
   jsonRequest(base, '/setup/local-runtime', 'LocalRuntimeSnapshot', proof, 'GET', undefined, undefined, signal);
+export const getLocalServers = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<LocalServersSnapshot> =>
+  jsonRequest(base, '/setup/local-servers', 'LocalServersSnapshot', proof, 'GET', undefined, undefined, signal);
+export const connectLocalServer = (base: string, proof: SessionProof, body: LocalServerConnectRequest, signal?: AbortSignal): Promise<LocalServerConnection> =>
+  jsonRequest(base, '/setup/local-servers/connect', 'LocalServerConnection', proof, 'POST', validateWire('LocalServerConnectRequest', body), undefined, signal);
+export const getLocalModelRuntime = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<LocalModelRuntimeView> =>
+  jsonRequest(base, '/local-runtime', 'LocalModelRuntimeView', proof, 'GET', undefined, undefined, signal);
+export const installLocalModel = (base: string, proof: SessionProof, body: LocalModelInstallRequest, signal?: AbortSignal): Promise<LocalModelRuntimeView> =>
+  jsonRequest(base, '/local-runtime/install', 'LocalModelRuntimeView', proof, 'POST', validateWire('LocalModelInstallRequest', body), undefined, signal);
+export const stopLocalModelRuntime = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<LocalModelRuntimeView> =>
+  jsonRequest(base, '/local-runtime/stop', 'LocalModelRuntimeView', proof, 'POST', undefined, undefined, signal);
+export const removeLocalModelRuntime = (base: string, proof: SessionProof, body: LocalModelRemoveRequest, signal?: AbortSignal): Promise<LocalModelRuntimeView> =>
+  jsonRequest(base, '/local-runtime/remove', 'LocalModelRuntimeView', proof, 'POST', validateWire('LocalModelRemoveRequest', body), undefined, signal);
+export const repairLocalModelRuntime = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<LocalModelRuntimeView> =>
+  jsonRequest(base, '/local-runtime/repair', 'LocalModelRuntimeView', proof, 'POST', undefined, undefined, signal);
+export const getSpeechModels = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SpeechModelsView> =>
+  jsonRequest(base, '/voice/speech-models', 'SpeechModelsView', proof, 'GET', undefined, undefined, signal);
+export const installSpeechModel = (base: string, proof: SessionProof, body: SpeechModelInstallRequest, signal?: AbortSignal): Promise<SpeechModelsView> =>
+  jsonRequest(base, '/voice/speech-models/install', 'SpeechModelsView', proof, 'POST', validateWire('SpeechModelInstallRequest', body), undefined, signal);
+export const stopSpeechModelDownload = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SpeechModelsView> =>
+  jsonRequest(base, '/voice/speech-models/stop', 'SpeechModelsView', proof, 'POST', undefined, undefined, signal);
+export const removeSpeechModel = (base: string, proof: SessionProof, body: SpeechModelRemoveRequest, signal?: AbortSignal): Promise<SpeechModelsView> =>
+  jsonRequest(base, '/voice/speech-models/remove', 'SpeechModelsView', proof, 'POST', validateWire('SpeechModelRemoveRequest', body), undefined, signal);
 export const testChosenModel = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<ModelTestResult> =>
   jsonRequest(base, '/setup/model-test', 'ModelTestResult', proof, 'POST', undefined, undefined, signal);
 export const checkProviderKey = (base: string, proof: SessionProof, body: ProviderKeyCheckRequest, signal?: AbortSignal): Promise<ProviderKeyCheck> =>
@@ -1083,6 +1330,12 @@ export const updateModelSurface = (base: string, proof: SessionProof, body: Mode
   jsonRequest(base, '/settings/models/surface', 'ModelsSettingsState', proof, 'POST', body, undefined, signal);
 export const updateModelContext = (base: string, proof: SessionProof, body: ModelContextMutation, signal?: AbortSignal): Promise<ModelsSettingsState> =>
   jsonRequest(base, '/settings/models/context', 'ModelsSettingsState', proof, 'POST', body, undefined, signal);
+export const getLocalModelSettings = (base: string, proof: SessionProof, model_ref: string, signal?: AbortSignal): Promise<LocalModelSettingsView> =>
+  jsonRequest(base, '/settings/models/local-model' + query({model_ref}), 'LocalModelSettingsView', proof, 'GET', undefined, undefined, signal);
+export const saveLocalModelSettings = (base: string, proof: SessionProof, body: LocalModelSettingsMutation, signal?: AbortSignal): Promise<LocalModelSettingsView> =>
+  jsonRequest(base, '/settings/models/local-model', 'LocalModelSettingsView', proof, 'POST', body, undefined, signal);
+export const reloadLocalModelInLmStudio = (base: string, proof: SessionProof, body: LocalModelReloadRequest, signal?: AbortSignal): Promise<LocalModelSettingsView> =>
+  jsonRequest(base, '/settings/models/local-model/reload', 'LocalModelSettingsView', proof, 'POST', body, undefined, signal);
 export const updateModelVisibility = (base: string, proof: SessionProof, body: ModelVisibilityMutation, signal?: AbortSignal): Promise<ModelVisibilityState> =>
   jsonRequest(base, '/settings/models/visibility', 'ModelVisibilityState', proof, 'POST', body, undefined, signal);
 export const getAgentRuntimeSettings = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<AgentRuntimeSettingsState> =>
@@ -1222,6 +1475,63 @@ export async function uploadDataBackupChunk(base: string, proof: SessionProof, u
   if (!response.ok) throw validateWire<Problem>('Problem', value);
   return validateWire<DataBackupUploadView>('DataBackupUploadView', value);
 }
+export const getMemoryImportSources = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<MemoryImportSources> =>
+  jsonRequest(base, '/knowledge/import/sources', 'MemoryImportSources', proof, 'GET', undefined, undefined, signal);
+export const beginMemoryImport = (base: string, proof: SessionProof, body: MemoryImportRequest, signal?: AbortSignal): Promise<MemoryImportBatch> =>
+  jsonRequest(base, '/knowledge/import/batches', 'MemoryImportBatch', proof, 'POST', validateWire('MemoryImportRequest', body), undefined, signal);
+export const getMemoryImport = (base: string, proof: SessionProof, batch: string, signal?: AbortSignal): Promise<MemoryImportBatch> =>
+  jsonRequest(base, `/knowledge/import/batches/${id(batch)}`, 'MemoryImportBatch', proof, 'GET', undefined, undefined, signal);
+export const discardMemoryImport = (base: string, proof: SessionProof, batch: string, signal?: AbortSignal): Promise<UploadCancelled> =>
+  jsonRequest(base, `/knowledge/import/batches/${id(batch)}`, 'UploadCancelled', proof, 'DELETE', undefined, undefined, signal);
+export const addMemoryImportFile = (base: string, proof: SessionProof, batch: string, body: MemoryImportFileRequest, signal?: AbortSignal): Promise<MemoryImportFileView> =>
+  jsonRequest(base, `/knowledge/import/batches/${id(batch)}/files`, 'MemoryImportFileView', proof, 'POST', validateWire('MemoryImportFileRequest', body), undefined, signal);
+export const getMemoryImportFile = (base: string, proof: SessionProof, batch: string, file: string, signal?: AbortSignal): Promise<MemoryImportFileView> =>
+  jsonRequest(base, `/knowledge/import/batches/${id(batch)}/files/${id(file)}`, 'MemoryImportFileView', proof, 'GET', undefined, undefined, signal);
+export const removeMemoryImportFile = (base: string, proof: SessionProof, batch: string, file: string, signal?: AbortSignal): Promise<UploadCancelled> =>
+  jsonRequest(base, `/knowledge/import/batches/${id(batch)}/files/${id(file)}`, 'UploadCancelled', proof, 'DELETE', undefined, undefined, signal);
+export async function uploadMemoryImportChunk(base: string, proof: SessionProof, batch: string, file: string, offset: number, data: Blob, signal?: AbortSignal): Promise<MemoryImportFileView> {
+  if (data.size > 1048576) throw new Error('payload_too_large');
+  const response = await fetch(`${base}/api/v1/knowledge/import/batches/${id(batch)}/files/${id(file)}/chunks` + query({offset}), {
+    method: 'PUT', credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), body: data, signal,
+  });
+  const value = await response.json();
+  if (!response.ok) throw validateWire<Problem>('Problem', value);
+  return validateWire<MemoryImportFileView>('MemoryImportFileView', value);
+}
+export const addMemoryImportText = (base: string, proof: SessionProof, batch: string, body: MemoryImportText, signal?: AbortSignal): Promise<MemoryImportBatch> =>
+  jsonRequest(base, `/knowledge/import/batches/${id(batch)}/text`, 'MemoryImportBatch', proof, 'POST', validateWire('MemoryImportText', body), undefined, signal);
+export const scanMemoryImport = (base: string, proof: SessionProof, batch: string, body: MemoryImportRequest, signal?: AbortSignal): Promise<MemoryImportBatch> =>
+  jsonRequest(base, `/knowledge/import/batches/${id(batch)}/scan`, 'MemoryImportBatch', proof, 'POST', validateWire('MemoryImportRequest', body), undefined, signal);
+export const findMemoryImportConversations = (base: string, proof: SessionProof, batch: string, body: MemoryImportRequest, signal?: AbortSignal): Promise<MemoryImportBatch> =>
+  jsonRequest(base, `/knowledge/import/batches/${id(batch)}/conversations`, 'MemoryImportBatch', proof, 'POST', validateWire('MemoryImportRequest', body), undefined, signal);
+export const cancelMemoryImportStep = (base: string, proof: SessionProof, batch: string, body: MemoryImportRequest, signal?: AbortSignal): Promise<MemoryImportBatch> =>
+  jsonRequest(base, `/knowledge/import/batches/${id(batch)}/cancel`, 'MemoryImportBatch', proof, 'POST', validateWire('MemoryImportRequest', body), undefined, signal);
+export const getMemoryImportCandidates = (base: string, proof: SessionProof, batch: string, signal?: AbortSignal): Promise<MemoryImportCandidatePage> =>
+  jsonRequest(base, `/knowledge/import/batches/${id(batch)}/candidates`, 'MemoryImportCandidatePage', proof, 'GET', undefined, undefined, signal);
+export const previewMemoryImport = (base: string, proof: SessionProof, batch: string, body: MemoryImportPreviewRequest, signal?: AbortSignal): Promise<MemoryImportBatch> =>
+  jsonRequest(base, `/knowledge/import/batches/${id(batch)}/preview`, 'MemoryImportBatch', proof, 'POST', validateWire('MemoryImportPreviewRequest', body), undefined, signal);
+export const getMemoryImportPreview = (base: string, proof: SessionProof, batch: string, signal?: AbortSignal): Promise<MemoryImportPreview> =>
+  jsonRequest(base, `/knowledge/import/batches/${id(batch)}/preview`, 'MemoryImportPreview', proof, 'GET', undefined, undefined, signal);
+export const applyMemoryImport = (base: string, proof: SessionProof, batch: string, command: MemoryImportApply, signal?: AbortSignal): Promise<MemoryImportReceipt> =>
+  jsonRequest(base, `/knowledge/import/batches/${id(batch)}/apply`, 'MemoryImportReceipt', proof, 'POST', validateWire('MemoryImportApply', command), command.command_id, signal);
+export const undoMemoryImport = (base: string, proof: SessionProof, batch: string, command: MemoryImportUndo, signal?: AbortSignal): Promise<MemoryImportReceipt> =>
+  jsonRequest(base, `/knowledge/import/batches/${id(batch)}/undo`, 'MemoryImportReceipt', proof, 'POST', validateWire('MemoryImportUndo', command), command.command_id, signal);
+export const getMemoryReviewOverview = (base: string, proof: SessionProof, import_batch?: string, signal?: AbortSignal): Promise<MemoryReviewOverview> =>
+  jsonRequest(base, '/knowledge/review/overview' + query({import_batch}), 'MemoryReviewOverview', proof, 'GET', undefined, undefined, signal);
+export const beginMemoryReview = (base: string, proof: SessionProof, body: MemoryReviewRequest, signal?: AbortSignal): Promise<MemoryReviewRun> =>
+  jsonRequest(base, '/knowledge/review/runs', 'MemoryReviewRun', proof, 'POST', validateWire('MemoryReviewRequest', body), undefined, signal);
+export const getMemoryReview = (base: string, proof: SessionProof, run: string, signal?: AbortSignal): Promise<MemoryReviewRun> =>
+  jsonRequest(base, `/knowledge/review/runs/${id(run)}`, 'MemoryReviewRun', proof, 'GET', undefined, undefined, signal);
+export const discardMemoryReview = (base: string, proof: SessionProof, run: string, signal?: AbortSignal): Promise<UploadCancelled> =>
+  jsonRequest(base, `/knowledge/review/runs/${id(run)}`, 'UploadCancelled', proof, 'DELETE', undefined, undefined, signal);
+export const cancelMemoryReview = (base: string, proof: SessionProof, run: string, body: MemoryReviewCancel, signal?: AbortSignal): Promise<MemoryReviewRun> =>
+  jsonRequest(base, `/knowledge/review/runs/${id(run)}/cancel`, 'MemoryReviewRun', proof, 'POST', validateWire('MemoryReviewCancel', body), undefined, signal);
+export const getMemoryReviewProposals = (base: string, proof: SessionProof, run: string, signal?: AbortSignal): Promise<MemoryReviewProposals> =>
+  jsonRequest(base, `/knowledge/review/runs/${id(run)}/proposals`, 'MemoryReviewProposals', proof, 'GET', undefined, undefined, signal);
+export const applyMemoryReview = (base: string, proof: SessionProof, run: string, command: MemoryReviewApply, signal?: AbortSignal): Promise<MemoryReviewReceipt> =>
+  jsonRequest(base, `/knowledge/review/runs/${id(run)}/apply`, 'MemoryReviewReceipt', proof, 'POST', validateWire('MemoryReviewApply', command), command.command_id, signal);
+export const undoMemoryReview = (base: string, proof: SessionProof, run: string, command: MemoryReviewUndo, signal?: AbortSignal): Promise<MemoryReviewReceipt> =>
+  jsonRequest(base, `/knowledge/review/runs/${id(run)}/undo`, 'MemoryReviewReceipt', proof, 'POST', validateWire('MemoryReviewUndo', command), command.command_id, signal);
 export const getInsights = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<InsightsSnapshot> =>
   jsonRequest(base, '/insights', 'InsightsSnapshot', proof, 'GET', undefined, undefined, signal);
 export const getInsightReceipt = (base: string, proof: SessionProof, command: string, signal?: AbortSignal): Promise<InsightReceipt> =>
@@ -1236,6 +1546,8 @@ export const getLearningDownload = (base: string, proof: SessionProof, signal?: 
   jsonRequest(base, '/learning/download', 'LearningDownload', proof, 'GET', undefined, undefined, signal);
 export const getLearningHardware = (base: string, proof: SessionProof, refresh = false, signal?: AbortSignal): Promise<LearningHardware> =>
   jsonRequest(base, '/learning/hardware' + query({refresh: refresh ? 'true' : undefined}), 'LearningHardware', proof, 'GET', undefined, undefined, signal);
+export const getLearningModels = (base: string, proof: SessionProof, search: string, signal?: AbortSignal): Promise<LearningModelSearch> =>
+  jsonRequest(base, '/learning/models' + query({query: search}), 'LearningModelSearch', proof, 'GET', undefined, undefined, signal);
 export const getLearningConversation = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<LearningConversation> =>
   jsonRequest(base, `/learning/conversations/${id(conversation)}`, 'LearningConversation', proof, 'GET', undefined, undefined, signal);
 export const getLearningLessons = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<LearningLessonPage> =>
@@ -1263,8 +1575,28 @@ export const sendBrowserInput = (base: string, proof: SessionProof, conversation
 /** The pane's controls: address bar, Back, Forward, Reload, tabs, Take control / Give back, Restart. */
 export const sendBrowserAction = (base: string, proof: SessionProof, conversation: string, body: BrowserPaneAction, signal?: AbortSignal): Promise<BrowserPaneState> =>
   jsonRequest(base, `/conversations/${id(conversation)}/browser/actions`, 'BrowserPaneState', proof, 'POST', validateWire('BrowserPaneAction', body), undefined, signal);
+/** Show Row-Bot how (C3): the person's steps in the pane, recorded in memory; Done, Undo, Discard, "always this". */
+export const getBrowserDemo = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<BrowserDemoPage> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/browser/demo`, 'BrowserDemoPage', proof, 'GET', undefined, undefined, signal);
+export const startBrowserDemo = (base: string, proof: SessionProof, conversation: string, signal?: AbortSignal): Promise<BrowserDemoPage> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/browser/demo`, 'BrowserDemoPage', proof, 'POST', undefined, undefined, signal);
+export const controlBrowserDemo = (base: string, proof: SessionProof, conversation: string, demo: string, action: 'stop' | 'undo' | 'discard', signal?: AbortSignal): Promise<BrowserDemoPage> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/browser/demo/${id(demo)}/${action}`, 'BrowserDemoPage', proof, 'POST', undefined, undefined, signal);
+/** One narration clip for a demo (audio, and when it started in the demo), transcribed on this computer only. */
+export async function sendBrowserDemoNarration(base: string, proof: SessionProof, conversation: string, demo: string, offset: number, audio: Blob, signal?: AbortSignal): Promise<BrowserDemoPage> {
+  if (!audio.size || audio.size > 67108864) throw new Error(audio.size ? 'payload_too_large' : 'empty_audio');
+  const response = await fetch(`${base}/api/v1/conversations/${id(conversation)}/browser/demo/${id(demo)}/narration` + query({offset: Math.max(0, Math.round(offset * 10) / 10)}), {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', signal, body: audio,
+    headers: {...proofHeaders(proof), 'Content-Type': audio.type},
+  });
+  const value = await response.json();
+  if (!response.ok) throw validateWire<Problem>('Problem', value);
+  return validateWire<BrowserDemoPage>('BrowserDemoPage', value);
+}
+export const setBrowserDemoAlways =(base: string, proof: SessionProof, conversation: string, demo: string, step: number, body: BrowserDemoAlways, signal?: AbortSignal): Promise<BrowserDemoPage> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/browser/demo/${id(demo)}/steps/${step}/always`, 'BrowserDemoPage', proof, 'POST', validateWire('BrowserDemoAlways', body), undefined, signal);
 /** Sites with saved sign-ins in Row-Bot's browser. */
-export const getBrowserSites = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<BrowserSitePage> =>
+export const getBrowserSites =(base: string, proof: SessionProof, signal?: AbortSignal): Promise<BrowserSitePage> =>
   jsonRequest(base, '/browser/sites', 'BrowserSitePage', proof, 'GET', undefined, undefined, signal);
 /** Sign out of one site, or every site. */
 export const clearBrowserSites = (base: string, proof: SessionProof, body: BrowserSitesClear, signal?: AbortSignal): Promise<BrowserSitesCleared> =>
@@ -1612,6 +1944,12 @@ export const getSubscriptionReceipt = (base: string, proof: SessionProof, provid
   jsonRequest(base, `/settings/providers/subscriptions/${id(provider)}/receipts/${id(command)}`, 'SubscriptionActionReceipt', proof, 'GET', undefined, undefined, signal);
 export const sendSubscriptionAction = (base: string, proof: SessionProof, command: Command, signal?: AbortSignal): Promise<SubscriptionActionResult> =>
   jsonRequest(base, '/settings/providers/commands', 'SubscriptionActionResult', proof, 'POST', command, command.command_id, signal);
+export const startOpenRouterSignIn = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<OpenRouterSignIn> =>
+  jsonRequest(base, '/settings/providers/openrouter/sign-in', 'OpenRouterSignIn', proof, 'POST', {}, undefined, signal);
+export const getOpenRouterSignIn = (base: string, proof: SessionProof, flow: string, signal?: AbortSignal): Promise<OpenRouterSignIn> =>
+  jsonRequest(base, `/settings/providers/openrouter/sign-in/${id(flow)}`, 'OpenRouterSignIn', proof, 'GET', undefined, undefined, signal);
+export const cancelOpenRouterSignIn = (base: string, proof: SessionProof, flow: string, signal?: AbortSignal): Promise<OpenRouterSignIn> =>
+  jsonRequest(base, `/settings/providers/openrouter/sign-in/${id(flow)}/cancel`, 'OpenRouterSignIn', proof, 'POST', {}, undefined, signal);
 export const revokeSubscriptionFlows = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<SubscriptionQuiescence> =>
   jsonRequest(base, '/settings/providers/subscriptions/flows', 'SubscriptionQuiescence', proof, 'DELETE', undefined, undefined, signal, true);
 export const getDefaultModel = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DefaultModelSnapshot> =>
@@ -1830,32 +2168,28 @@ export async function transcribeDictation(base: string, proof: SessionProof, han
   if (!response.ok) throw validateWire<Problem>('Problem', value);
   return validateWire<DictationResult>('DictationResult', value);
 }
-export const startTalk = (base: string, proof: SessionProof, conversation: string, body: TalkStart, signal?: AbortSignal): Promise<TalkSnapshot> =>
-  jsonRequest(base, `/conversations/${id(conversation)}/voice/talk`, 'TalkSnapshot', proof, 'POST', validateWire('TalkStart', body), undefined, signal);
+export const wakeTicket = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<VoiceTicket> =>
+  jsonRequest(base, '/voice/wake', 'VoiceTicket', proof, 'POST', {}, undefined, signal);
+export const startTalk = (base: string, proof: SessionProof, conversation: string, body: TalkStart, signal?: AbortSignal): Promise<TalkStarted> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/voice/talk`, 'TalkStarted', proof, 'POST', validateWire('TalkStart', body), undefined, signal);
+export const stopTalk = (base: string, proof: SessionProof, handle: DictationHandle, signal?: AbortSignal): Promise<TalkSnapshot> => {
+  validateWire('DictationHandle', handle);
+  return jsonRequest(base, `/conversations/${id(handle.conversation_id)}/voice/talk/${id(handle.lease_id)}/stop`, 'TalkSnapshot', proof, 'POST',
+    {voice_session_id: handle.voice_session_id, server_epoch: handle.server_epoch}, undefined, signal);
+};
+export const talkTicket = (base: string, proof: SessionProof, handle: DictationHandle, signal?: AbortSignal, mode: 'talk' | 'realtime' = 'talk'): Promise<VoiceTicket> => {
+  validateWire('DictationHandle', handle);
+  if (mode !== 'talk' && mode !== 'realtime') throw new Error('invalid_command');
+  return jsonRequest(base, `/conversations/${id(handle.conversation_id)}/voice/${mode}/${id(handle.lease_id)}/ticket`, 'VoiceTicket', proof, 'POST',
+    {voice_session_id: handle.voice_session_id, server_epoch: handle.server_epoch}, undefined, signal);
+};
 export const startRealtime = (base: string, proof: SessionProof, conversation: string, body: TalkStart, signal?: AbortSignal): Promise<RealtimeStart> =>
   jsonRequest(base, `/conversations/${id(conversation)}/voice/realtime`, 'RealtimeStart', proof, 'POST', validateWire('TalkStart', body), undefined, signal);
-export function voiceControl<M extends 'talk' | 'realtime'>(base: string, proof: SessionProof, mode: M, handle: DictationHandle, action: 'stop' | 'heartbeat', signal?: AbortSignal): Promise<M extends 'talk' ? TalkSnapshot : RealtimeSnapshot> {
+export function stopRealtime(base: string, proof: SessionProof, handle: DictationHandle, signal?: AbortSignal): Promise<RealtimeSnapshot> {
   validateWire('DictationHandle', handle);
-  if (!['talk','realtime'].includes(mode) || !['stop','heartbeat'].includes(action)) throw new Error('invalid_command');
-  return jsonRequest(base, `/conversations/${id(handle.conversation_id)}/voice/${mode}/${id(handle.lease_id)}/${action}`,
-    mode === 'talk' ? 'TalkSnapshot' : 'RealtimeSnapshot', proof, 'POST',
+  return jsonRequest(base, `/conversations/${id(handle.conversation_id)}/voice/realtime/${id(handle.lease_id)}/stop`,
+    'RealtimeSnapshot', proof, 'POST',
     {voice_session_id: handle.voice_session_id, server_epoch: handle.server_epoch}, undefined, signal);
-}
-export const realtimeEvent = (base: string, proof: SessionProof, handle: DictationHandle, event: RealtimeEvent, signal?: AbortSignal): Promise<RealtimeEventResult> => {
-  validateWire('DictationHandle', handle);
-  return jsonRequest(base, `/conversations/${id(handle.conversation_id)}/voice/realtime/${id(handle.lease_id)}/event`,
-    'RealtimeEventResult', proof, 'POST', validateWire('RealtimeEventRequest',
-    {voice_session_id: handle.voice_session_id, server_epoch: handle.server_epoch, event}), undefined, signal);
-};
-export async function voiceRun(base: string, proof: SessionProof, mode: 'talk' | 'realtime', handle: DictationHandle, signal?: AbortSignal): Promise<VoiceRunView> {
-  validateWire('DictationHandle', handle);
-  if (!['talk','realtime'].includes(mode)) throw new Error('invalid_command');
-  const response = await fetch(`${base}/api/v1/conversations/${id(handle.conversation_id)}/voice/${mode}/${id(handle.lease_id)}/run`, {
-    credentials:'same-origin', cache:'no-store', signal,
-    headers:{...proofHeaders(proof), 'X-Voice-Session-Id':String(handle.voice_session_id), 'X-Server-Epoch':handle.server_epoch}});
-  const value = await response.json();
-  if (!response.ok) throw validateWire<Problem>('Problem', value);
-  return validateWire('VoiceRunView', value);
 }
 export async function realtimeExchange(base: string, proof: SessionProof, handle: DictationHandle, sdp: string, signal?: AbortSignal): Promise<string> {
   validateWire('DictationHandle', handle);
@@ -1882,32 +2216,21 @@ export async function realtimeExchange(base: string, proof: SessionProof, handle
     return text + decoder.decode();
   } finally { await reader.cancel(); reader.releaseLock(); }
 }
-export async function transcribeTalk(base: string, proof: SessionProof, handle: DictationHandle, utterance: string, audio: Blob, signal?: AbortSignal): Promise<TalkResult> {
-  validateWire('DictationHandle', handle);
-  validateWire('DictationStart', {request_id: utterance});
-  if (!audio.size || audio.size > 8388608) throw new Error(audio.size ? 'payload_too_large' : 'empty_audio');
-  const response = await fetch(`${base}/api/v1/conversations/${id(handle.conversation_id)}/voice/talk/${id(handle.lease_id)}/transcribe`, {
-    method:'POST', credentials:'same-origin', cache:'no-store', signal, body:audio,
-    headers:{...proofHeaders(proof), 'Content-Type':audio.type, 'X-Voice-Session-Id':String(handle.voice_session_id),
-      'X-Server-Epoch':handle.server_epoch, 'X-Dictation-Utterance':utterance}});
-  const value = await response.json();
-  if (!response.ok) throw validateWire<Problem>('Problem', value);
-  return validateWire('TalkResult', value);
-}
-export async function talkOutput(base: string, proof: SessionProof, handle: DictationHandle, run_id: string, output_id: string, signal?: AbortSignal): Promise<Blob> {
-  validateWire('DictationHandle', handle);
-  const body = validateWire('TalkOutputRequest', {voice_session_id:handle.voice_session_id, server_epoch:handle.server_epoch, run_id, output_id});
-  const response = await fetch(`${base}/api/v1/conversations/${id(handle.conversation_id)}/voice/talk/${id(handle.lease_id)}/output`, {
-    method:'POST', credentials:'same-origin', cache:'no-store', signal, body:JSON.stringify(body), headers:{...proofHeaders(proof),'Content-Type':'application/json'}});
-  if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
-  if (response.headers.get('X-Voice-Run') !== run_id || response.headers.get('X-Voice-Output') !== output_id) throw new Error('protocol_incompatible');
-  return speechAudio(response);
-}
 export async function speechTest(base: string, proof: SessionProof, signal?: AbortSignal): Promise<Blob> {
   const response = await fetch(`${base}/api/v1/settings/voice/speech-test`, {
     method:'POST', credentials:'same-origin', cache:'no-store', signal, headers:proofHeaders(proof)});
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
   return speechAudio(response);
+}
+export type ReadAloudSpeech = { audio: Blob; part: number; parts: number };
+export async function readAloud(base: string, proof: SessionProof, conversation_id: string, message_id: string, part: number, signal?: AbortSignal): Promise<ReadAloudSpeech> {
+  const body = validateWire('ReadAloudRequest', {part});
+  const response = await fetch(`${base}/api/v1/conversations/${id(conversation_id)}/read-aloud/${id(message_id)}`, {
+    method:'POST', credentials:'same-origin', cache:'no-store', signal, body:JSON.stringify(body), headers:{...proofHeaders(proof),'Content-Type':'application/json'}});
+  if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
+  const parts = Number(response.headers.get('X-Read-Aloud-Parts'));
+  if (Number(response.headers.get('X-Read-Aloud-Part')) !== part || !Number.isInteger(parts) || parts <= part) throw new Error('protocol_incompatible');
+  return {audio: await speechAudio(response), part, parts};
 }
 async function speechAudio(response: Response): Promise<Blob> {
   if (response.headers.get('Content-Type')?.split(';')[0] !== 'audio/wav') throw new Error('protocol_incompatible');
@@ -1956,6 +2279,7 @@ def outputs() -> dict[Path, str]:
             "/native/revoke",
             "/settings/mcp/auth/callback",
             "/accounts/{account}/auth/callback",
+            "/settings/providers/openrouter/sign-in/callback",
             "/native/selections/complete",
             "/native/terminal/open",
             "/native/attachments/{reference}",
@@ -1979,6 +2303,8 @@ def outputs() -> dict[Path, str]:
                                 ("revision", False, {"type": "string", "maxLength": 64})]
         elif suffix in {"/settings/mcp/auth/callback", "/accounts/{account}/auth/callback"}:
             query_parameters = [(name, False, {"type": "string", "maxLength": 4096}) for name in ("state", "code", "error")]
+        elif suffix == "/settings/providers/openrouter/sign-in/callback":
+            query_parameters = [(name, False, {"type": "string", "maxLength": 4096}) for name in ("state", "code")]
         elif suffix == "/settings/mcp/configuration":
             query_parameters = [("query", False, {"type": "string", "maxLength": 128}),
                                 ("limit", False, {"type": "integer", "minimum": 1, "maximum": 50}),
@@ -2000,13 +2326,17 @@ def outputs() -> dict[Path, str]:
             if suffix.endswith("/entities"):
                 query_parameters += [
                     ("status", False, {"type": "string", "enum": ["active", "needs_review", "superseded", "archived"]}),
-                    ("source", False, {"type": "string", "enum": ["manual", "extraction", "document", "wiki", "other"]}),
+                    ("source", False, {"type": "string", "enum": ["manual", "extraction", "document", "wiki", "import", "other"]}),
                     ("tier", False, {"type": "string", "enum": ["core", "semantic", "episodic", "resource"]}),
                 ]
+        elif suffix == "/knowledge/review/overview":
+            query_parameters = [("import_batch", False, {"type": "string", "pattern": "^[0-9a-f]{32}$"})]
         elif suffix == "/knowledge/graph":
             query_parameters = [("limit", False, {"type": "integer", "minimum": 1, "maximum": 5000})]
         elif suffix == "/monitor/logs":
             query_parameters = [("limit", False, {"type": "integer", "minimum": 1, "maximum": 200})]
+        elif suffix == "/guides/page":
+            query_parameters = [("route", True, {"type": "string", "minLength": 1, "maxLength": 256})]
         elif "/content/" in suffix:
             query_parameters = [("limit_bytes", False, {"type": "integer", "minimum": 1, "maximum": 65536}),
                                 ("cursor", False, {"type": "string", "maxLength": 2048})]
@@ -2083,7 +2413,8 @@ def outputs() -> dict[Path, str]:
             operation["description"] = "One admitted utterance per lease; receive deadline at most30 seconds and remaining lease lifetime. No audio is persisted. Stop retains admission until actual worker quiescence."
         paths.setdefault("/api/v1" + suffix, {})[method] = operation
     openapi = {"openapi": "3.1.0", "info": {"title": "Row-Bot client protocol", "version": "1.0"},
-               "paths": paths}
+               "paths": paths,
+               "x-websockets": [{"path": "/api/v1" + path, "summary": summary} for path, summary in WEBSOCKETS]}
     result[destination / "schema/openapi.json"] = json.dumps(openapi, indent=2, sort_keys=True) + "\n"
     from row_bot.api.v1.routes import public_problem_codes
 

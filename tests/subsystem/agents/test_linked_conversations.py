@@ -56,6 +56,8 @@ def settle(platform, *conversations: str) -> None:  # noqa: F811
         if not any(platform.registry.active(c) or pending(c) for c in conversations):
             break
         threading.Event().wait(0.025)
+    else:
+        raise AssertionError(f"{conversations} still had a turn or a message waiting after 10 s")
     assert settle_background(10)
 
 
@@ -146,6 +148,36 @@ def test_a_message_starts_a_turn_there_and_its_reply_comes_back(linked, platform
     assert answered[0]["linked_from"] == {"id": "conversation-b", "title": "conversation-b", "kind": "reply"}
     assert answered[0]["blocks"][0]["text"] == "The trend this week is local agents."
     assert len(fake.prompts) == 2, "the reply woke the sender once; it doesn't ask for another reply"
+
+
+def test_a_turn_that_ends_before_its_start_is_recorded_answers_once(linked, platform, monkeypatch):  # noqa: F811
+    """A turn can end (a quick reply, a failure at once) before the message's link records it: the reply still
+    comes back, and the message isn't delivered a second time (the 2 Dec macOS nightly)."""
+    from row_bot.application import conversation_followups as followups
+
+    fake = Recording(reply("The build is green."), reply("Good, shipping it."))
+    platform.stream_factory = fake.stream
+    ended = threading.Event()
+    real_after_turn, real_start = linked.after_turn, followups.start
+
+    def after_turn(conversation_id, **kwargs):
+        ended.set()
+        real_after_turn(conversation_id, **kwargs)
+
+    def start(*args, **kwargs):
+        receipt = real_start(*args, **kwargs)
+        ended.wait(5)  # the turn has ended before the link is marked as running
+        return receipt
+
+    monkeypatch.setattr(linked, "after_turn", after_turn)
+    monkeypatch.setattr(followups, "start", start)
+
+    linked.send("conversation-b", "Is the build green?")
+    settle(platform, "conversation-b", "conversation-a")
+
+    answered = [row for row in rows(platform, "conversation-a") if row.get("note") == "linked"]
+    assert [row["linked_from"]["kind"] for row in answered] == ["reply"]
+    assert len(fake.prompts) == 2, "conversation-b answered once and its reply woke the sender once"
 
 
 def test_a_busy_conversation_gets_the_message_after_its_turn(linked, platform, monkeypatch):  # noqa: F811

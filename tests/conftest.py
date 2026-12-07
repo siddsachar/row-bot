@@ -5,6 +5,7 @@ import errno
 import importlib
 import io
 import ipaddress
+import itertools
 import json
 import os
 import pathlib
@@ -12,7 +13,10 @@ import re
 import socket
 import sqlite3
 import sys
+import threading
+import time
 import types
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -378,6 +382,86 @@ def _reset_test_data_env_between_tests():
     _set_default_test_data_env()
 
 
+_TEST_WORKSPACES = itertools.count(1)
+
+
+@pytest.fixture(autouse=True)
+def _test_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory):
+    # The default workspace is a folder of the test's own (not created until something uses it), never the
+    # person's ~/Documents/Row-Bot: the shell and the file tools start there and create it. A test that needs
+    # another one sets ROW_BOT_WORKSPACE itself, or removes it to get the home folder's default.
+    folder = tmp_path_factory.getbasetemp() / "workspaces" / f"workspace-{next(_TEST_WORKSPACES)}"
+    monkeypatch.setenv("ROW_BOT_WORKSPACE", str(folder))
+    yield
+
+
+_TEST_TASK_DATABASES = itertools.count(1)
+_TASK_DATABASE_TEMPLATE: list[bytes] = []
+
+
+@pytest.fixture(autouse=True)
+def _own_tasks_database(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory):
+    # row_bot.tasks binds its database when first imported, so tests on a worker shared one: a tool-settings save
+    # left unfinished there (by a thread that outlived its test, claiming in one database and finishing in
+    # another) refused every later test's saves (tool_configuration_recovery_required). Each test gets a copy
+    # of a ready database, its schema marked ready, so a thread left running never builds a schema across the
+    # switch. A test that binds _DB_PATH or reloads row_bot.tasks still does.
+    tasks = sys.modules.get("row_bot.tasks")
+    if tasks is None:  # A test that imports it first binds it under its own folder.
+        yield
+        return
+    folder = tmp_path_factory.getbasetemp() / "tasks"
+    folder.mkdir(exist_ok=True)
+    if not _TASK_DATABASE_TEMPLATE:
+        template = folder / "template.db"
+        with closing(sqlite3.connect(template)) as connection:  # Small pages: an 18 KB copy per test.
+            connection.execute("PRAGMA page_size=512")
+            connection.execute("VACUUM")
+        with monkeypatch.context() as building:
+            building.setattr(tasks, "_DB_PATH", str(template))
+            tasks.ensure_task_schema(force=True)
+        with closing(sqlite3.connect(template)) as connection:
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        _TASK_DATABASE_TEMPLATE.append(template.read_bytes())
+    path = folder / f"tasks-{next(_TEST_TASK_DATABASES)}.db"
+    path.write_bytes(_TASK_DATABASE_TEMPLATE[0])
+    monkeypatch.setattr(tasks, "_DB_PATH", str(path))
+    monkeypatch.setattr(tasks, "_SCHEMA_READY_PATH", str(path))
+    yield
+    for leftover in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+        try:
+            leftover.unlink(missing_ok=True)
+        except OSError:  # Still open (Windows): pytest's own clean-up of old runs takes it.
+            pass
+
+
+# Threads a test's turns start, which must end with it, in the order they start each other: a turn's worker
+# (the execution registry's thread for a conversation's turn), then the linked-conversations delivery its end starts.
+_TURN_WORKERS = ("row-bot-conversation", "linked-delivery")
+_TURN_WORKER_JOIN_S = 5.0
+_real_monotonic = time.monotonic  # tests patch time.monotonic itself (codex_responses.time is the time module)
+
+
+@pytest.fixture(autouse=True)
+def _turn_workers_end_with_their_test(request: pytest.FixtureRequest):
+    # A turn's worker that outlived its test ended its turn (goals, workflow run) in the next test's tasks
+    # database (nightly 47655227008); a linked delivery opened the next test's tasks database while that test
+    # made it, which was then locked (PR 1239's run 47670358004). Set up after _own_tasks_database, so this joins
+    # the test's own threads while its databases are still bound; one still running then is a leak, named with
+    # the test.
+    before = {thread for thread in threading.enumerate() if thread.name in _TURN_WORKERS}
+    yield
+    deadline = _real_monotonic() + _TURN_WORKER_JOIN_S
+    for name in _TURN_WORKERS:
+        for thread in threading.enumerate():
+            if thread.name == name and thread not in before:
+                thread.join(max(0.0, deadline - _real_monotonic()))
+    left = [thread for thread in threading.enumerate() if thread.name in _TURN_WORKERS and thread not in before]
+    if left:
+        pytest.fail(f"{request.node.nodeid} left {len(left)} turn thread(s) running "
+                    f"{_TURN_WORKER_JOIN_S:.0f} s after it ended: {', '.join(repr(t) for t in left)}", pytrace=False)
+
+
 @pytest.fixture(autouse=True)
 def _reset_agent_runtime_context():
     # stream_agent sets the run's context (runtime surface, thread, tools) on
@@ -397,6 +481,16 @@ def _fresh_builtin_ways():
     changed = getattr(sys.modules.get("row_bot.integrations.builtin"), "changed", None)
     if callable(changed):
         changed()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _fresh_provider_catalog_reads():
+    # The Models catalog's rows are built once per change of the files and secrets they're read from;
+    # tests share a folder and fake those readers differently, so each one builds from them again.
+    forget = getattr(sys.modules.get("row_bot.providers.client_status"), "forget_saved_reads", None)
+    if callable(forget):
+        forget()
     yield
 
 
@@ -449,6 +543,18 @@ def _saved_keys_restored():
 
 
 @pytest.fixture(autouse=True)
+def _local_runtime_sees_a_fake_computer(monkeypatch):
+    # Run on this computer reads the graphics card (nvidia-smi) to pick a model and size its window; a test never
+    # asks the real computer: it sees one without a card unless it gives its own (``hardware.detector``).
+    hardware = importlib.import_module("row_bot.local_runtime.hardware")
+    monkeypatch.setattr(hardware, "detector",
+                        lambda: hardware.classify(hardware.builds.platform_key(), 16 * hardware.GIB))
+    hardware.forget()
+    yield
+    hardware.forget()
+
+
+@pytest.fixture(autouse=True)
 def _fresh_context_calibration():
     # Request-size calibration is learned from reported usage per model and kept in usage.db.
     # One test's fake usage (or a previous run's, in the reused worker folder) must not move
@@ -458,11 +564,48 @@ def _fresh_context_calibration():
 
 
 @pytest.fixture(autouse=True)
+def _fresh_model_readiness():
+    # Reads reuse a model's readiness for a few seconds; one test's faked readiness must not answer the next's.
+    forget = getattr(sys.modules.get("row_bot.application.workspace_setup"), "forget_model_readiness", None)
+    if callable(forget):
+        forget()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_title_model(monkeypatch):
     # A conversation's first finished turn asks its model for a title on a background
     # thread. Tests that run turns script the agent, not that model: unscripted, the thread
     # built a real provider client after the test had ended. The naming tests script it.
     monkeypatch.setattr("row_bot.application.conversation_naming._ask", lambda *_args: "")
+
+
+@pytest.fixture(autouse=True)
+def _no_background_summary(monkeypatch):
+    # A cloud chat that settles near its compaction point prepares its next summary on a
+    # background thread (B6). Tests that run turns script the turn, not that summarizer:
+    # unscripted, the thread would call the compaction model after the test. The prepared
+    # compaction tests run it in line.
+    agent = sys.modules.get("row_bot.agent")
+    if agent is not None and hasattr(agent, "_submit_preparation"):
+        monkeypatch.setattr(agent, "_submit_preparation", lambda _job: None)
+
+
+@pytest.fixture(autouse=True)
+def _learning_capture_ends_with_its_test():
+    # Learning is on by default (O195), so a test that runs a turn starts Learning's capture writer: a daemon
+    # thread that resolves each turn's scope from threads.db and tasks.db when it writes, through the modules'
+    # paths. Left running, it read the next test's databases (on Windows a Developer test then saw tasks.db's
+    # bytes change: the read checkpointed its WAL). What a test queued is dropped when it ends, its writer
+    # stops, and the next test starts with a fresh capture.
+    yield
+    capture = sys.modules.get("row_bot.learning.capture")
+    if capture is None:
+        return
+    ended = capture._default
+    ended.drop_all()
+    ended.shutdown(5)
+    capture._default = capture.Capture()
 
 
 @pytest.fixture(autouse=True)

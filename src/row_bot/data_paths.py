@@ -31,6 +31,38 @@ def default_workspace_root() -> Path:
     return Path(configured).expanduser() if configured else Path.home() / "Documents" / DEFAULT_WORKSPACE_DIR_NAME
 
 
+def workspace_folder(*, create: bool = True) -> Path:
+    """The person's workspace folder, where the file tools work and the shell starts outside a code folder.
+
+    It's the folder chosen in Settings (``filesystem.workspace_root``) while it exists, else Row-Bot's default
+    workspace, created if need be (``create``), never the home folder. The shell, the turn context, goal checks
+    and watches all resolve it here, so a command runs in the folder the person was told.
+    """
+    from row_bot.tools import registry
+
+    configured = str(registry.get_tool_config("filesystem", "workspace_root", "") or "")
+    if configured and Path(configured).expanduser().is_dir():
+        return Path(configured).expanduser()
+    default = default_workspace_root()
+    if create:
+        default.mkdir(parents=True, exist_ok=True)
+    return default
+
+
+def display_path(path: Path | str) -> str:
+    """*path* as the model is told it: ``~/…`` under the home folder, so the account name isn't sent with it.
+
+    A folder elsewhere (``D:\\Work``) is the person's own choice and is shown as it is. The file tools and both
+    shells expand ``~``.
+    """
+    folder = Path(path).expanduser()
+    home = Path.home()
+    if not folder.is_relative_to(home):
+        return str(folder)
+    relative = folder.relative_to(home).as_posix()
+    return "~" if relative == "." else f"~/{relative}"
+
+
 def private_data_dirs() -> list[Path]:
     """Row-Bot's data folder, and the server secrets folder when one is in use (a self-hosted install's keys);
     in a sandbox (5.3.1 B4), the real data folder it was started from too."""
@@ -70,14 +102,39 @@ def own_workspaces() -> list[Path]:
     return [(Path.home() / "Documents" / DEFAULT_WORKSPACE_DIR_NAME).expanduser().resolve()]
 
 
+# A sandbox's own files, inside its folder (``sandboxes/<box-…>/``): its workspace and its media (SB6).
+_SANDBOX_FILES = (("workspace",), ("data", "media"))
+
+
+def sandbox_files(path: str | os.PathLike[str]) -> bool:
+    """True when *path*, resolved (``..`` and links followed), lies in the workspace or media of one of this
+    Row-Bot's sandboxes (SB6). The person's own local files, as their workspace is: the host's file tools read and
+    copy from them without asking. The rest of a sandbox's folder (its settings, chats and sign-ins) stays private.
+    Never true in a sandbox itself."""
+    import re
+
+    if str(os.environ.get("ROW_BOT_SANDBOX_OF") or "").strip():
+        return False
+    try:
+        resolved = Path(path).expanduser().resolve()
+        root = (get_row_bot_data_dir(create=False) / "sandboxes").expanduser().resolve()
+        parts = resolved.relative_to(root).parts
+    except (OSError, ValueError):
+        return False
+    return bool(parts) and re.fullmatch(r"box-[0-9a-f]{8}", parts[0]) is not None and any(
+        parts[1:1 + len(files)] == files for files in _SANDBOX_FILES)
+
+
 def is_private_data_path(path: str | os.PathLike[str]) -> bool:
     """True when *path* is Row-Bot's data folder or the server secrets folder, or inside one of them; an own
-    workspace (``own_workspaces``) inside one of them is not."""
+    workspace (``own_workspaces``) inside one of them is not, nor a sandbox's made-up files (``sandbox_files``)."""
     try:
         resolved = Path(path).expanduser().resolve()
         folders = [folder.expanduser().resolve() for folder in private_data_dirs()]
         workspaces = own_workspaces()
     except (OSError, ValueError):
+        return False
+    if sandbox_files(resolved):
         return False
 
     def inside(child: Path, parent: Path) -> bool:
@@ -125,6 +182,12 @@ def get_usage_db_path(*, create_parent: bool = True) -> Path:
     """Return the local model-usage ledger path (token counts only)."""
     data_dir = get_row_bot_data_dir(create=create_parent)
     return data_dir / "usage.db"
+
+
+def get_activity_db_path(*, create_parent: bool = True) -> Path:
+    """Return the activity log's path (every tool action, its outcome and who decided)."""
+    data_dir = get_row_bot_data_dir(create=create_parent)
+    return data_dir / "activity.db"
 
 
 def get_access_db_path(*, create_parent: bool = True) -> Path:

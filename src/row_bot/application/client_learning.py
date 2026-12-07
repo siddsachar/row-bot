@@ -6,8 +6,6 @@ snapshot. Everything here is plumbing for the surfaces (L1a): turning Learning o
 sheet's choices, off, pause and resume, Teach and its Undo, "Don't learn from this chat", the
 answer to the download ask, and deleting learning data; the personal model's training (L2a) and
 its download, Remove engine and Delete starting model (L2b). Nothing here diagnoses or tests.
-
-Without the preview flag (O34) every read and command answers ``learning_unavailable``.
 """
 
 from __future__ import annotations
@@ -24,6 +22,7 @@ from typing import Any
 
 from row_bot import learning
 from row_bot.application import learning_hugging_face as _hugging_face
+from row_bot.application import learning_open_models as _open_models
 from row_bot.application.client_platform import ClientPlatformError
 from row_bot.runtime import admissions
 
@@ -38,7 +37,7 @@ _ACTIONS = frozenset({
     "export_version", "delete_version", "save_advanced", "reset_advanced", "retrain_without", "dismiss",
     "review_version", "use_smaller_model", "change_starting_model",
     "test_change", "use_change", "undo_change", "not_now_change", "dont_suggest_change", "edit_change",
-    "test_lesson", "delete_lesson", "undo_method",
+    "test_lesson", "delete_lesson", "undo_method", "answer_question", "dismiss_question", "close_intro",
 })
 # Changes Learning drafted (L3b): test, use, undo, not now, don't suggest again, edit; a lesson Row-Bot saved
 # for itself tested, or deleted. Every one is the person's own choice (D24).
@@ -51,6 +50,7 @@ _CHANGE_ERRORS = {
     "empty": "invalid_learning_command", "too_long": "invalid_learning_command",
     "unknown_slot": "invalid_learning_command", "slot_full": "learning_change_refused",
     "apply_failed": "learning_change_changed", "running": "learning_change_busy",
+    "skill_changed": "learning_skill_changed", "skill_changed_since_use": "learning_skill_changed_in_use",
 }
 # Using the personal model (L2c2): its comparison, trial, keep and undo, Export…, Delete version,
 # Advanced and Retrain without it. Every one of them is the person's own choice (D24).
@@ -64,7 +64,7 @@ _VERSION_NUMBER_ACTIONS = frozenset({"compare_version", "use_version", "export_v
 # The personal model's version (L2c): make it ready again (Try again, Check again), or choose where it runs.
 _VERSION_ACTIONS = frozenset({"make_ready", "choose_runtime"})
 # The personal model's download (L2b): the training engine and the starting model.
-_ACTIONS = _ACTIONS | _hugging_face.ACTIONS
+_ACTIONS = _ACTIONS | _hugging_face.ACTIONS | _open_models.ACTIONS
 # The Hugging Face commands for one run (the run the person saw).
 _HF_JOB_ACTIONS = frozenset({"hf_start", "hf_cancel", "hf_check_now"})
 _DOWNLOAD_ACTIONS = frozenset({"start_download", "stop_download", "cancel_download", "remove_engine",
@@ -90,7 +90,9 @@ _RUNNER_REASONS = frozenset({
     "train_off", "hugging_face", "no_engine", "no_data", "quiet_hours", "after_dream", "now", "in_use", "chat",
     "workflow", "indexing", "dream", "you", "app_closed", "worker_stopped", "out_of_gpu_memory", "out_of_disk",
     "cannot_resume", "data_unreadable", "engine_error", "learning_off", "learning_paused", "extraction",
-    "planned", "planning", "up_to_date", "gpu_busy", "memory_busy", "comparing",
+    "planned", "planning", "up_to_date", "gpu_busy", "memory_busy", "comparing", "narrow_data", "couldnt_start",
+    # The examples are being counted (L-4): the count is never made on a screen's read.
+    "counting",
     # C1: training on Hugging Face.
     "hf_signed_out", "hf_no_model", "hf_unknown", "hf_first_run", "hf_over_cap", "hf_no_credit", "hf_network",
     "hf_busy", "hf_not_confirmed",
@@ -120,13 +122,9 @@ _NOT_USED = {
     "my_chats_off": "Learning from your chats is off in Settings › Learning.",
     "workflows_and_goals_off": "Learning from workflows and goals is off in Settings › Learning.",
     "incognito_chat": "Learning doesn’t use chats that are or were incognito.",
+    "background_work": "Learning doesn’t use what Row-Bot prepares on its own, such as briefs and drafts.",
 }
 _LESSON_LIMIT = 200
-
-
-def _require_preview() -> None:
-    if not learning.preview_enabled():
-        raise ClientPlatformError("learning_unavailable")
 
 
 def _text(value: object, maximum: int) -> str:
@@ -150,6 +148,22 @@ def _store():
 
 def _next_month(today: date) -> date:
     return date(today.year + (today.month == 12), today.month % 12 + 1, 1)
+
+
+def _default_model_local() -> bool:
+    """Whether the default chat model runs on this computer (Learning's calls on it count against no limit)."""
+
+    try:
+        from row_bot.application.client_first_run import saved_default_model
+        from row_bot.learning.spending import is_local_provider
+        from row_bot.providers.selection import parse_model_ref
+
+        ref = saved_default_model()
+        parsed = parse_model_ref(ref) if ref else None
+        return bool(parsed) and is_local_provider(parsed[0])
+    except Exception:
+        logger.debug("Learning could not tell where the default model runs", exc_info=True)
+        return False
 
 
 def _default_model_name() -> str:
@@ -182,20 +196,25 @@ def _default_model_name() -> str:
 
 
 def _spending(settings: learning.LearningSettings) -> dict[str, Any]:
-    used = 0
+    used = kept = 0
+    limit = settings.monthly_token_limit
     try:
         from row_bot.learning import spending
 
         used = spending.used_this_month()
+        kept = spending.kept_for_trials(limit)
     except Exception:
         logger.debug("Learning could not read this month's tokens", exc_info=True)
-    limit = settings.monthly_token_limit
     return {
+        # Shown whatever the limit is, no limit included.
         "used_tokens": max(0, int(used)),
         "limit_tokens": limit,
         "resets_on": _next_month(date.today()).isoformat(),
         "model_name": _default_model_name(),
-        "limit_reached": settings.enabled and (limit == 0 or used >= limit),
+        "model_local": _default_model_local(),
+        # What comparing methods still has of its share: the rest of Learning's work stops before it (O178).
+        "kept_for_comparing": max(0, int(kept)),
+        "limit_reached": settings.enabled and limit is not None and (limit == 0 or used >= limit - kept),
     }
 
 
@@ -272,6 +291,46 @@ def _trial_night() -> dict[str, Any] | None:
         return None
 
 
+def _practice_night() -> dict[str, Any] | None:
+    if not learning.store_exists():
+        return None
+    try:
+        from row_bot.learning import practice
+
+        return practice.last_night(_store()) if practice.enabled() else None
+    except Exception:
+        logger.debug("Learning could not read last night's practice", exc_info=True)
+        return None
+
+
+def _practice_line(found: dict[str, Any] | None, night: str) -> dict[str, Any]:
+    """The night's practice for the Overnight lines (L4b): what it ran and passed, and its kind of work."""
+
+    if not found or found.get("night") != night:
+        return {}
+    kinds = [kind for kind, (ran, _passed) in (found.get("by_kind") or {}).items() if int(ran) > 0]
+    return {"practised": max(0, int(found.get("ran") or 0)), "practised_passed": max(0, int(found.get("passed") or 0)),
+            "practice_kind": kinds[0] if len(kinds) == 1 and kinds[0] in _KINDS[:-1] else None,
+            "practice_needs_container": bool(found.get("needs_container") or found.get("coding_left_out"))}
+
+
+def _quick_question() -> dict[str, Any] | None:
+    if not learning.store_exists():
+        return None
+    try:
+        from row_bot.learning import question
+
+        found = question.current(_store())
+    except Exception:
+        logger.debug("Learning could not read its quick question", exc_info=True)
+        return None
+    if not found:
+        return None
+    return {"id": _text(found.get("id"), 128), "question": _text(found.get("question"), 200),
+            "answers": [_text(item, 40) for item in found.get("answers") or ()][:2],
+            "kind": found.get("kind") if found.get("kind") in _KINDS else "other"}
+
+
 def _method_line(trial: dict[str, Any] | None, night: str) -> dict[str, Any]:
     """The night's strategy trial for the Overnight lines: a switch (with what it changes) or a kept method."""
 
@@ -288,8 +347,10 @@ def _method_line(trial: dict[str, Any] | None, night: str) -> dict[str, Any]:
 
 
 def _overnight(night: dict[str, Any] | None, today: date | None = None,
-               tests: dict[str, Any] | None = None, trial: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    """Last night's look, its tests and its strategy trial (UX §3 Overnight): only a recent one, in counts."""
+               tests: dict[str, Any] | None = None, trial: dict[str, Any] | None = None,
+               practice: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Last night's look, its practice, its tests and its strategy trial (UX §3 Overnight): only a recent one, in
+    counts."""
 
     if not night or night.get("state") not in _OVERNIGHT_STATES:
         return None
@@ -311,7 +372,7 @@ def _overnight(night: dict[str, Any] | None, today: date | None = None,
             "tested": count("tested"), "ready": count("ready"), "not_better": count("not_better"),
             "used": count("used"),
             "tests_state": same.get("state") if same.get("state") in ("stopped", "limit", "claude_plan", "failed")
-            else None, **_method_line(trial, when.isoformat())}
+            else None, **_method_line(trial, when.isoformat()), **_practice_line(practice, when.isoformat())}
 
 
 def _testing_now() -> dict[str, Any] | None:
@@ -335,7 +396,7 @@ def _testing_now() -> dict[str, Any] | None:
 _CHANGE_OF = {"lesson": "lesson", "behaviour": "way_of_working", "create_skill": "skill", "patch_skill": "skill"}
 _CHANGE_VERDICTS = frozenset({"better", "no_difference", "worse", "worse_elsewhere"})
 _KINDS = ("document_lookups", "structured_transforms", "small_coding", "tool_workflows", "other")
-_WHY = ("chats", "corrections", "stops", "retries", "denials", "failures", "imported")
+_WHY = ("chats", "corrections", "held_back", "stops", "retries", "denials", "failures", "imported")
 
 
 def _test_view(meta: dict[str, Any]) -> dict[str, Any] | None:
@@ -351,7 +412,8 @@ def _test_view(meta: dict[str, Any]) -> dict[str, Any] | None:
         return None if value is None else round(float(value) * 100, 1)
 
     return {"verdict": test["verdict"], "rows": rows, "note": _text(test.get("note"), 300),
-            "small": bool(test.get("small")), "tested_at": _iso(test.get("tested_at")),
+            "small": bool(test.get("small")), "too_small": bool(test.get("too_small")),
+            "tested_at": _iso(test.get("tested_at")),
             "difference": points(own.get("difference")), "low": points(own.get("low")),
             "high": points(own.get("high"))}
 
@@ -402,6 +464,10 @@ def _changes() -> list[dict[str, Any]]:
         text = payload.get("text") or payload.get("description") or payload.get("updated_instructions") or ""
         kind = str(meta.get("kind_of_work") or "other")
         reason = str(meta.get("state") or "")
+        # A skill edit whose skill changed after it was tested (Use refused it: test again), or after it went in
+        # (Undo would remove those changes too) (L-c).
+        skill_changed = (state == "edited" and bool(meta.get("skill_changed_at"))) or (
+            state == "in_use" and changes.skill_changed_since_use(proposal))
         found.append({
             "id": _text(proposal.get("id"), 128),
             "change": change,
@@ -422,6 +488,8 @@ def _changes() -> list[dict[str, Any]]:
                          if state == "not_used" else None),
             "snoozed": bool(meta.get("snoozed_at")) and state == "ready",
             "agent_saved": meta.get("origin") == "agent_saved",
+            "skill": _text(changes.skill_of(proposal), 200),
+            "skill_changed": skill_changed,
         })
     return found[:50]
 
@@ -504,11 +572,47 @@ def _method_view(store: Any, now: float | None = None) -> dict[str, Any]:
     plan = meta.plan(store, quick=True)
     fresh = evaluation.fresh_count(store=store)
     state = {"resume": "running", "ready": "ready", "limit": "limit"}.get(plan.state, "waiting")
+    if not learning.experimental_enabled():
+        state = "off"  # the trials run only with Learning's experimental parts on (O195)
     return {"version": current.version if current is not None else 1, "since": _iso(since.get("at")) if since else None,
             "description": _text(method.describe(), 600), "tried": tried, "kept": kept,
             "tokens": max(0, int(spending.used_this_month(now=now))), "trials": trial_rows, "history": history[:30],
             "can_undo": can_undo, "next_trial": {"state": state, "fresh": max(0, int(fresh)),
-                                                 "needed": evaluation.MIN_FRESH}}
+                                                 "needed": evaluation.MIN_FRESH}, "jobs": _jobs(store, now)}
+
+
+def _jobs(store: Any, now: float | None = None) -> list[dict[str, Any]]:
+    """Who does each of Learning's own jobs (L4c), with since when, the latest test and this month's use."""
+
+    from row_bot.learning import routing
+    from row_bot.learning.improver import jobs
+
+    offered = jobs.offered()
+    if not offered:
+        return []
+    found = jobs.state(store)
+    main = routing.model_name(routing.main_model_ref())
+    month = jobs.month_key(now if now is not None else store.now())
+    rows = []
+    for job in offered:
+        held = found.get(job) or {}
+        last = held.get("last") or {}
+        usage = held.get("usage") or {}
+        this_month = usage.get("month") == month
+        rows.append({
+            "job": job, "by": "personal" if held.get("by") == "personal" else "main",
+            "version": int(held["version"]) if held.get("by") == "personal" and held.get("version") else None,
+            "main_model": _text(main, 128), "since": _iso(held.get("since")),
+            "reason": held.get("reason") if held.get("reason") in ("not_matched", "new_version", "not_served") else "",
+            "last": {"at": _iso(last.get("at")) or "", "version": max(1, int(last.get("version") or 1)),
+                     "asked": max(0, int(last.get("asked") or 0)),
+                     "personal_passed": max(0, int(last.get("personal_passed") or 0)),
+                     "main_passed": max(0, int(last.get("main_passed") or 0)), "verdict": last["verdict"]}
+            if last.get("verdict") in ("qualified", "not_matched", "too_few", "limit", "unavailable") else None,
+            "tokens": max(0, int(usage.get("tokens") or 0)) if this_month else 0,
+            "seconds": max(0.0, float(usage.get("seconds") or 0.0)) if this_month else 0.0,
+        })
+    return rows
 
 
 def _kinds_learning(changes: list[dict[str, Any]]) -> list[dict[str, str]]:
@@ -590,10 +694,25 @@ def _downloads_view() -> Any:
         return None
 
 
+def _starting_model(settings: learning.LearningSettings) -> Any:
+    """The starting model the settings name: a certified one, or (C1 Part 4) a model the person checked here
+    whose check passed, under the id the settings keep (``hf:<repo>``)."""
+
+    from row_bot.learning.training import hardware, weights
+
+    found = hardware.STARTING_MODELS.get(settings.starting_model)
+    if found is not None or not settings.starting_model.startswith("hf:"):
+        return found or hardware.QWEN35_9B
+    pinned = weights.model_for(settings.starting_model)
+    if pinned is None:
+        return hardware.QWEN35_9B
+    return hardware.StartingModel(settings.starting_model, pinned.name, pinned.licence, pinned.download_bytes)
+
+
 def _personal_model(settings: learning.LearningSettings) -> dict[str, Any]:
     from row_bot.learning.training import hardware
 
-    model = hardware.STARTING_MODELS.get(settings.starting_model, hardware.QWEN35_9B)
+    model = _starting_model(settings)
     view = _downloads_view()
     engine = _ENGINE_STATES.get(view.engine_state, "not_downloaded") if view is not None else "not_downloaded"
     starting = view.model_state if view is not None else "not_downloaded"
@@ -629,6 +748,7 @@ def _personal_model(settings: learning.LearningSettings) -> dict[str, Any]:
         else None,
         "room": _room_view(settings),
         "stronger_model": _stronger_view(settings),
+        "other_models": _open_models.view() if settings.enabled else [],
         **_use_parts(),
     }
 
@@ -748,10 +868,19 @@ def _change_starting_model(model_id: str) -> str:
 
     settings = learning.read_settings()
     check = hardware.peek()
-    offered = {model.id for model in check.starting_models} if check is not None and check.can_train else set()
+    can_train = check is not None and check.can_train
+    offered = {model.id: model.name for model in check.starting_models} if can_train else {}
+    if model_id.startswith("hf:") and can_train:
+        # C1 Part 4: a model the person checked here trains here once its check passed (uncertified).
+        from row_bot.learning.training import open_models
+
+        record = open_models.read(open_models.repo_of(model_id) or "")
+        card = int(check.gpu.memory_mib) if check.gpu is not None else None
+        if record is not None and record.trains_here and open_models.as_choice(record, card) is not None:
+            offered[model_id] = record.name
     if model_id not in offered:
         raise ClientPlatformError("learning_training_changed")
-    name = hardware.STARTING_MODELS[model_id].name
+    name = offered[model_id]
     if model_id == settings.starting_model:
         return f"{name} is already the starting model."
     if _change_busy():
@@ -819,7 +948,10 @@ def _runtimes() -> list[dict[str, Any]]:
 
 
 def _examples(settings: learning.LearningSettings, engine_installed: bool) -> dict[str, Any] | None:
-    """How many examples of the person's work there are and how many training needs (no store is made)."""
+    """How many examples of the person's work there are and how many training needs (no store is made).
+
+    The count as last made: counting compiles every example, so it never happens on this read (L-4). None
+    until a count is made; the runner's status says it is under way."""
 
     if not settings.enabled or not engine_installed or not learning.store_exists():
         return None
@@ -829,14 +961,16 @@ def _examples(settings: learning.LearningSettings, engine_installed: bool) -> di
     if planner is None:
         return None
     try:
-        summary = planner.summary(compute=True)
+        summary = planner.summary(compute=False)
     except Exception:
         logger.debug("Learning could not count its examples", exc_info=True)
         return None
     if summary is None:
         return None
     return {"examples": max(0, summary.examples), "needed": max(1, summary.needed),
-            "new_examples": max(0, summary.new_examples), "left_out": max(0, summary.left_out)}
+            "new_examples": max(0, summary.new_examples), "left_out": max(0, summary.left_out),
+            "waiting_for_tools": max(0, int(summary.by_reason.get("past_chat_waiting", 0))),
+            "same_start": max(0, summary.same_start)}
 
 
 def _iso(at: float | None) -> str | None:
@@ -899,6 +1033,48 @@ def _comparing_now(version: int) -> bool:
         return False
 
 
+def _comparison_arms(items: Any) -> list[dict[str, Any]]:
+    arms = []
+    for arm in items if isinstance(items, list) else ():
+        if not isinstance(arm, dict) or arm.get("role") not in ("new", "baseline", "main"):
+            continue
+        arms.append({
+            "key": _text(arm.get("key"), 32), "label": _text(arm.get("label"), 128), "role": arm["role"],
+            "ran": max(0, int(arm.get("ran") or 0)), "cached": max(0, int(arm.get("cached") or 0)),
+            "seconds_per_task": float(arm["seconds_per_task"]) if arm.get("seconds_per_task") is not None else None,
+            "cloud_tokens_per_task": int(arm["cloud_tokens_per_task"]) if arm.get("cloud_tokens_per_task") is not None
+            else None,
+        })
+    return arms[:8]
+
+
+def _trade_off_view(found: Any, recommend: str | None) -> dict[str, Any] | None:
+    """L-10: the offer where the main model did clearly better, with both scores and what the new version
+    gives in return; None for any other offer."""
+
+    if not isinstance(found, dict) or recommend is None or found.get("kind") != recommend:
+        return None
+    gains = [item for item in found.get("gains") or () if item in ("faster", "on_this_computer")]
+    if not gains:
+        return None
+
+    def seconds(value: Any) -> float | None:
+        number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        return float(value) if number and value >= 0 else None
+
+    return {
+        "kind": recommend, "total": max(0, int(found.get("total") or 0)),
+        "new_passed": max(0, int(found.get("new_passed") or 0)),
+        "new_counted": max(0, int(found.get("new_counted") or 0)),
+        "main_passed": max(0, int(found.get("main_passed") or 0)),
+        "main_counted": max(0, int(found.get("main_counted") or 0)),
+        "new_seconds_per_task": seconds(found.get("new_seconds_per_task")),
+        "main_seconds_per_task": seconds(found.get("main_seconds_per_task")),
+        "main_local": found["main_local"] if isinstance(found.get("main_local"), bool) else None,
+        "gains": list(dict.fromkeys(gains)),
+    }
+
+
 def _comparison_view(item: Any) -> dict[str, Any] | None:
     """A ready version's comparison: waiting, running (with its real denominator), paused, or its result."""
 
@@ -917,22 +1093,15 @@ def _comparison_view(item: Any) -> dict[str, Any] | None:
         "version": item.version, "state": state,
         "done": max(0, int(progress.get("done") or 0)) if state != "done" else 0,
         "total": max(0, int(progress.get("total") or 0)) if state != "done" else 0,
-        "compared_at": None, "arms": [], "rows": [], "verdict": None, "line": "", "recommend": None, "note": "",
+        "compared_at": None, "arms": [], "rows": [], "verdict": None, "line": "", "recommend": None,
+        "trade_off": None, "note": "",
         "coding_left_out": False, "baseline_unavailable": False, "main_unavailable": None, "reviewed": False,
     }
     if result is None:
+        # While it runs: the models in it, so its line names only those (FL2).
+        view["arms"] = _comparison_arms(progress.get("arms"))
         return view
-    arms = []
-    for arm in result.get("arms") or ():
-        if arm.get("role") not in ("new", "baseline", "main"):
-            continue
-        arms.append({
-            "key": _text(arm.get("key"), 32), "label": _text(arm.get("label"), 128), "role": arm["role"],
-            "ran": max(0, int(arm.get("ran") or 0)), "cached": max(0, int(arm.get("cached") or 0)),
-            "seconds_per_task": float(arm["seconds_per_task"]) if arm.get("seconds_per_task") is not None else None,
-            "cloud_tokens_per_task": int(arm["cloud_tokens_per_task"]) if arm.get("cloud_tokens_per_task") is not None
-            else None,
-        })
+    arms = _comparison_arms(result.get("arms"))
     keys = {arm["key"] for arm in arms}
     rows = []
     for row in result.get("rows") or ():
@@ -944,17 +1113,19 @@ def _comparison_view(item: Any) -> dict[str, Any] | None:
             "cells": [{"key": key, "passed": max(0, int(value)), "counted": max(0, int(counted.get(key, row.get("total") or 0)))}
                       for key, value in (row.get("passed") or {}).items() if key in keys],
             "verdict": row.get("verdict") if row.get("verdict") in _VERDICTS else "too_few",
+            "main_verdict": row.get("main_verdict") if row.get("main_verdict") in _VERDICTS else None,
         })
     overall = result.get("overall") or {}
+    recommend = overall.get("recommend") if overall.get("recommend") in _ROW_KINDS - {"own_work"} else None
     view.update({
         "compared_at": _iso(result.get("compared_at")), "arms": arms, "rows": rows,
         "verdict": overall.get("verdict") if overall.get("verdict") in _OVERALL else "unclear",
         "line": _text(overall.get("line"), 400),
-        "recommend": overall.get("recommend") if overall.get("recommend") in _ROW_KINDS - {"own_work"} else None,
+        "recommend": recommend, "trade_off": _trade_off_view(overall.get("trade_off"), recommend),
         "note": _text(result.get("note"), 400), "coding_left_out": bool(result.get("left_out")),
         "baseline_unavailable": bool(result.get("baseline_unavailable")),
         "main_unavailable": result.get("main_unavailable") if result.get("main_unavailable") in (
-            "no_main_model", "sign_in_unsupported", "main_failed") else None,
+            "no_main_model", "sign_in_unsupported", "main_failed", "limit") else None,
         "reviewed": bool(result.get("reviewed_at")),
     })
     return view
@@ -1033,10 +1204,10 @@ def _needs_you(settings: learning.LearningSettings) -> list[dict[str, Any]]:
             for item in items[:20] if item.get("type") in ("compare", "keep", "retrain")]
 
 
-def _no_training(runner: dict[str, Any]) -> dict[str, Any]:
+def _no_training(runner: dict[str, Any], *, can_train_now: bool = False) -> dict[str, Any]:
     return {"state": "none", "job_id": None, "version": None, "step": 0, "steps_total": None,
             "checkpoint_step": None, "seconds_left": None, "pause_reason": None, "resumes": None,
-            "failure": None, "recovered": None, "trigger": None, "can_train_now": False, "runner": runner}
+            "failure": None, "recovered": None, "trigger": None, "can_train_now": can_train_now, "runner": runner}
 
 
 def _training(settings: learning.LearningSettings) -> dict[str, Any]:
@@ -1057,7 +1228,10 @@ def _training(settings: learning.LearningSettings) -> dict[str, Any]:
         supervisor = runner.supervisor
         job = supervisor.jobs.current() if learning.store_exists() else None
         if job is None or job.state not in _SHOWN_STATES:
-            return _no_training(runner_view)
+            # L-5: the examples pass and the next run is about to be planned: Train now plans it at once.
+            return _no_training(runner_view, can_train_now=(
+                status.reason == "planning" and not settings.paused and settings.train_where == "this_computer"
+                and bool(supervisor.engine.ready())))
         state, reason = job.state, job.pause_reason
         remote = job.backend == "hugging_face"
         if state in LIVE and supervisor.live_job_id() != job.id and not remote:
@@ -1069,9 +1243,12 @@ def _training(settings: learning.LearningSettings) -> dict[str, Any]:
         resumes = None
         if state == "paused":
             resumes = "ask" if reason in HELD else "when_free" if job.trigger == "train_now" else "quiet_hours"
-        can_train_now = (
-            not settings.paused and supervisor.engine.ready()
-            and state in ("planned", "paused") and settings.train_where == "this_computer" and not remote
+        can_train_now = not settings.paused and (
+            (state in ("planned", "paused") and settings.train_where == "this_computer" and not remote
+             and supervisor.engine.ready())
+            # L-7: the newest version couldn't start; Train now plans a new one (it never does by itself).
+            or (status.reason == "couldnt_start"
+                and (settings.train_where == "hugging_face" or supervisor.engine.ready()))
         )
         failure = None
         if state == "failed":
@@ -1178,15 +1355,22 @@ def _control_state(settings: learning.LearningSettings, opted_out: list[str]) ->
     }
 
 
+def _state(settings: learning.LearningSettings) -> str:
+    return "off" if not settings.enabled else "paused" if settings.paused else "on"
+
+
+def _revision(settings: learning.LearningSettings, opted_out: list[str]) -> str:
+    return sha256(json.dumps(_control_state(settings, opted_out), sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def read_learning(*, validate: Callable[[], None]) -> dict[str, Any]:
     """Learning's state for Settings › Learning, the setup sheet and the Learning tab."""
 
-    _require_preview()
     validate()
     root = _root()
     settings = learning.read_settings()
     opted_out = _store().opted_out_chats() if learning.store_exists() else []
-    state = "off" if not settings.enabled else "paused" if settings.paused else "on"
+    state = _state(settings)
     training = _training(settings)  # first: it loads the runner the engine's state comes from
     night = _night() if settings.enabled else None
     changes = _changes() if settings.enabled else []
@@ -1210,15 +1394,17 @@ def read_learning(*, validate: Callable[[], None]) -> dict[str, Any]:
         "owner_unset_channels": _owner_unset_channels(),
         "needs_you": _needs_you(settings),
         "overnight": _overnight(night, tests=_tests() if settings.enabled else None,
-                                trial=_trial_night() if settings.enabled else None),
+                                trial=_trial_night() if settings.enabled else None,
+                                practice=_practice_night() if settings.enabled else None),
         "changes": changes,
         "testing_now": _testing_now() if settings.enabled else None,
         "kinds_learning": _kinds_learning(changes) if settings.enabled else [],
         "method": _method() if settings.enabled else None,
+        "quick_question": _quick_question() if settings.enabled else None,
+        # Home's one-time note (O195): Learning is on though the person never turned it on.
+        "introduce": state == "on" and not settings.introduced,
     }
-    data["revision"] = sha256(
-        json.dumps(_control_state(settings, opted_out), sort_keys=True).encode("utf-8")
-    ).hexdigest()
+    data["revision"] = _revision(settings, opted_out)
     validate()
     return data
 
@@ -1226,7 +1412,6 @@ def read_learning(*, validate: Callable[[], None]) -> dict[str, Any]:
 def read_learning_training(*, validate: Callable[[], None]) -> dict[str, Any]:
     """Only the training run (Monitor's row and the Personal model view poll this while it runs)."""
 
-    _require_preview()
     validate()
     result = _training(learning.read_settings())
     validate()
@@ -1236,17 +1421,23 @@ def read_learning_training(*, validate: Callable[[], None]) -> dict[str, Any]:
 def read_learning_download(*, validate: Callable[[], None]) -> dict[str, Any]:
     """Only the download (Monitor's row and the Personal model view poll this while it runs)."""
 
-    _require_preview()
     validate()
     result = _download_view(_downloads_view())
     validate()
     return result
 
 
+def read_learning_models(*, validate: Callable[[], None], query: str = "") -> dict[str, Any]:
+    """Hugging Face's public search for chat models (C1 Part 4): free, no sign-in, nothing of the person's sent but
+    the words searched for."""
+
+    validate()
+    return _open_models.search(query)
+
+
 def read_learning_hardware(*, validate: Callable[[], None], refresh: bool = False) -> dict[str, Any]:
     """What this computer can train (an ``nvidia-smi`` query, kept for the process) and its free space."""
 
-    _require_preview()
     validate()
     from row_bot.learning.training import hardware
 
@@ -1298,7 +1489,6 @@ def _hugging_face_runs_here(found: Any) -> bool:
 def read_learning_conversation(conversation_id: str, *, validate: Callable[[], None]) -> dict[str, Any]:
     """Whether Learning uses this conversation, so a chat knows to offer Teach and its menu item."""
 
-    _require_preview()
     validate()
     from dataclasses import replace
 
@@ -1332,12 +1522,25 @@ def read_learning_conversation(conversation_id: str, *, validate: Callable[[], N
     return {"conversation_id": clean, "state": state, "reason": reason}
 
 
+def _memory_present(memory_id: str) -> bool:
+    """Whether a lesson's memory is still saved (unsure: yes, so a read error never shows it removed)."""
+
+    if not memory_id:
+        return True
+    try:
+        from row_bot import knowledge_graph
+
+        return knowledge_graph.get_entity(memory_id) is not None
+    except Exception:
+        logger.debug("Learning could not check a lesson's memory", exc_info=True)
+        return True
+
+
 def read_learning_lessons(*, validate: Callable[[], None]) -> dict[str, Any]:
     """Lessons (UX §7): those Learning put into use (In use, or Off after Undo), with their kind of work and
     how often recall used them this month, and those Row-Bot saved for itself during chats (its
     troubleshooting memories), marked Not tested with Test it."""
 
-    _require_preview()
     validate()
     items: list[dict[str, Any]] = []
     linked: set[str] = set()
@@ -1356,11 +1559,14 @@ def read_learning_lessons(*, validate: Callable[[], None]) -> dict[str, Any]:
                 continue  # shown below, as the memory it tests
             if state == "in_use" or (state == "not_used" and meta.get("state") == "undone"):
                 kind = str(meta.get("kind_of_work") or "other")
+                # Its memory removed outside Lessons (Memory, the memory tool): recall can't reach it, so it isn't
+                # in use. Undoing the removal puts the memory back by id, and it shows In use again.
+                status = "off" if state != "in_use" else "in_use" if _memory_present(memory_id) else "removed"
                 items.append({
                     "id": _text(proposal.get("id"), 128), "title": _text(proposal.get("title"), 200),
                     "text": _text((proposal.get("payload") or {}).get("text"), 600), "origin": "learning",
-                    "status": "in_use" if state == "in_use" else "off", "kind": kind if kind in _KINDS else "other",
-                    "used": changes.used_this_month(memory_id) if state == "in_use" else 0,
+                    "status": status, "kind": kind if kind in _KINDS else "other",
+                    "used": changes.used_this_month(memory_id) if status == "in_use" else 0,
                     "change_id": _text(proposal.get("id"), 128),
                     "updated_at": _text(proposal.get("updated_at"), 64),
                 })
@@ -1411,7 +1617,6 @@ def read_learning_version(version: int, *, validate: Callable[[], None]) -> dict
     providers' terms note), the method, the versions that made it, every test run (aggregates only, no
     hidden task) and its files (names belong here and in Export…, O54)."""
 
-    _require_preview()
     validate()
     from row_bot.learning import versions
     from row_bot.learning.training import releases
@@ -1525,17 +1730,6 @@ def found_job_id(found: Any) -> str:
 # ── Commands ─────────────────────────────────────────────────────────────────
 
 
-def _trainable_models() -> set[str]:
-    """The starting models setup may choose: the certified ones this computer's card trains (the smallest
-    tier's alone before the card was read, or on a computer that can't train)."""
-
-    from row_bot.learning.training import hardware
-
-    found = hardware.peek()
-    models = {item.id for item in found.starting_models} if found is not None and found.can_train else set()
-    return models or {learning.STARTING_MODELS[0]}
-
-
 def _setup_values(setup: Any) -> dict[str, Any]:
     if not isinstance(setup, dict):
         raise ClientPlatformError("invalid_learning_command")
@@ -1546,20 +1740,19 @@ def _setup_values(setup: Any) -> dict[str, Any]:
         if type(value) is not bool:
             raise ClientPlatformError("invalid_learning_command")
         values[f"sources.{key}"] = value
-    limit = setup.get("monthly_token_limit")
+    # None: no limit, which only an explicit null chooses (a missing limit is refused).
+    limit = setup.get("monthly_token_limit", -1)
     if (setup.get("apply_mode") not in learning.APPLY_MODES
-            or setup.get("train_where") not in learning.TRAIN_PLACES
-            or setup.get("starting_model", learning.STARTING_MODELS[0]) not in _trainable_models()
-            or type(setup.get("train_in_quiet_hours")) is not bool
-            or type(limit) is not int or not 0 <= limit <= learning.MAX_MONTHLY_TOKEN_LIMIT):
+            or (limit is not None
+                and (type(limit) is not int or not 0 <= limit <= learning.MAX_MONTHLY_TOKEN_LIMIT))):
         raise ClientPlatformError("invalid_learning_command")
+    # The personal model's settings stay as they are: it is set up in Personal model, never here (O195).
     values.update({
         "apply_mode": setup["apply_mode"],
         "monthly_token_limit": limit,
-        "train_in_quiet_hours": setup["train_in_quiet_hours"],
-        "train_where": setup["train_where"],
-        "starting_model": setup.get("starting_model", learning.STARTING_MODELS[0]),
         "paused": False,
+        # The person turned it on: Home's note that Learning is on has nothing to tell them.
+        "introduced": True,
         # Turning on last: the store and the past-chat import see every choice.
         "enabled": True,
     })
@@ -1615,7 +1808,29 @@ def _target(action: str, command: dict[str, Any]) -> str:
         return "learning:use"
     if action in _CHANGE_ACTIONS:
         return f"learning:change:{command.get('change_id', '')}"
+    if action in ("answer_question", "dismiss_question"):
+        return f"learning:question:{command.get('item_id', '')}"
     return "learning:settings"
+
+
+def _waits_words(outcome: Any, then: str) -> str:
+    """Why a plan the person asked for didn't happen, in the Personal model view's own words for that block
+    (L-8); ``then`` begins what happens once it clears ("Training starts", "Row-Bot retrains without that chat")."""
+
+    summary = outcome.summary
+    if outcome.reason == "narrow_data":
+        same = (f": {summary.same_start:,} of {summary.examples:,} start the same way"
+                if summary is not None and summary.same_start else "")
+        return f"Needs more varied examples{same}. {then} once your examples cover more kinds of work."
+    if outcome.reason == "no_data":
+        count = f": {summary.examples:,} of {summary.needed:,} so far" if summary is not None else ""
+        return f"Needs more examples{count}. {then} once there are enough."
+    if outcome.reason == "up_to_date":
+        return ("Your personal model has learned from everything so far. The next version trains once there are "
+                "enough new examples.")
+    if outcome.reason == "no_engine":
+        return "The training engine and starting model need downloading first."
+    return "Row-Bot couldn’t get your examples ready to train. Try again later."
 
 
 def _train(action: str, job_id: str) -> str:
@@ -1624,12 +1839,26 @@ def _train(action: str, job_id: str) -> str:
     from row_bot.learning import runner as runner_module
     from row_bot.learning.training.supervisor import TrainingError
 
-    supervisor = runner_module.get().supervisor
+    runner = runner_module.get()
+    supervisor = runner.supervisor
     try:
+        if action == "train_now":
+            # No run to train yet (L-5), or the newest version couldn't start (L-7): plan one now.
+            outcome = runner.plan_now()
+            if outcome is not None and outcome.job is None and outcome.reason not in ("current", "later"):
+                return _waits_words(outcome, "Training starts")
+            if outcome is not None and outcome.job is not None:
+                if outcome.job.backend == "hugging_face":
+                    runner_module.start_background()
+                    return f"v{outcome.job.version} is planned on Hugging Face."
+                job_id = outcome.job.id
         if action in ("train_now", "continue_training"):
             job = supervisor.train_now(job_id or None)
             if job.state == "waiting":
-                summary = "Training starts when Row-Bot is free."
+                # What it waits for (L-2): Row-Bot's own idle chat model was already asked to give the card back.
+                summary = ("Training starts when Row-Bot is free." if supervisor.lease.read().busy
+                           else "Training starts when the graphics card is free." if not supervisor.gpu_free()
+                           else "Training starts when this computer has the memory free.")
             elif job.recovered == "start_over":
                 summary = "Training starts again from the beginning."
             elif job.steps_done:
@@ -1799,7 +2028,9 @@ def _use_action(action: str, wire: dict[str, Any]) -> str:
             if outcome.job is None:
                 if outcome.reason == "current":
                     return "A new version is already planned. It trains without that chat."
-                return "Row-Bot retrains once there are enough examples without that chat."
+                # L-8: the real block, as the Training section words it (the Needs you line goes: it waits on
+                # the examples alone, and Row-Bot remembers the retrain).
+                return _waits_words(outcome, "Row-Bot retrains without that chat")
             return f"v{outcome.job.version} is planned without that chat. It trains during quiet hours."
         if action == "dismiss":
             versions.dismiss(wire["item_id"])
@@ -1861,12 +2092,12 @@ def _training_runs() -> bool:
 def _download(action: str) -> str:
     """The person's action on the personal model's download: what happened, in words."""
 
-    from row_bot.learning.training import downloads, engine, hardware, weights
+    from row_bot.learning.training import downloads, engine, weights
 
     task = downloads.get()
     settings = learning.read_settings()
-    model = weights.MODELS.get(settings.starting_model, weights.QWEN35_9B)
-    name = hardware.STARTING_MODELS.get(settings.starting_model, hardware.QWEN35_9B).name
+    model = weights.model_for(settings.starting_model, default=weights.QWEN35_9B)
+    name = _starting_model(settings).name
     try:
         if action == "start_download":
             if _training_runs():
@@ -1908,10 +2139,10 @@ def _answer_download(answer: str) -> str:
     _save({"model_download": "waiting" if answer == "download" else "not_now"})
     if answer != "download":
         return "Not downloading for now."
-    from row_bot.learning.training import downloads, hardware
+    from row_bot.learning.training import downloads
 
     settings = learning.read_settings()
-    name = hardware.STARTING_MODELS.get(settings.starting_model, hardware.QWEN35_9B).name
+    name = _starting_model(settings).name
     try:
         if _training_runs():
             raise downloads.DownloadError("busy")
@@ -1928,7 +2159,6 @@ def _answer_download(answer: str) -> str:
 
 
 def execute_learning(command: dict, *, owner_id: str, validate: Callable[[], None]) -> dict:
-    _require_preview()
     action = command.get("action")
     if action not in _ACTIONS:
         raise ClientPlatformError("invalid_learning_command")
@@ -1971,10 +2201,14 @@ def execute_learning(command: dict, *, owner_id: str, validate: Callable[[], Non
     if action == "save_advanced" and not isinstance(advanced_values, dict):
         raise ClientPlatformError("invalid_learning_command")
     item_id = _text(command.get("item_id"), 128)
-    if action == "dismiss" and not item_id:
+    if action in ("dismiss", "answer_question", "dismiss_question") and not item_id:
+        raise ClientPlatformError("invalid_learning_command")
+    if action == "answer_question" and not _text(command.get("answer"), 2000).strip():
         raise ClientPlatformError("invalid_learning_command")
     model_id = _text(command.get("model"), 128)
-    if action in ("use_smaller_model", "change_starting_model") and model_id not in learning.STARTING_MODELS:
+    checked = action == "change_starting_model" and learning._checked_model(model_id)  # noqa: SLF001
+    if action in ("use_smaller_model", "change_starting_model") and model_id not in learning.STARTING_MODELS \
+            and not checked:
         raise ClientPlatformError("invalid_learning_command")
     change_id = _text(command.get("change_id"), 128)
     if action in _CHANGE_ACTIONS and not change_id:
@@ -2010,24 +2244,30 @@ def execute_learning(command: dict, *, owner_id: str, validate: Callable[[], Non
         "cap_usd": cap if type(cap) is int else None,
         "quote_cost_cents": command.get("quote_cost_cents") if type(command.get("quote_cost_cents")) is int else None,
         "flavor": _text(command.get("flavor"), 64),
+        "licence_ok": command.get("licence_ok") is True,
     }
     existing = admissions.read_command_metadata(owner_id, command["command_id"])
     if existing is not None:
         if existing["target"] != target or existing["type"] != wire["type"]:
             raise ClientPlatformError("idempotency_mismatch")
         return admissions.claim_command(owner_id, command["command_id"], wire, target)
-    snapshot = read_learning(validate=validate)
-    if snapshot["revision"] != command["revision"]:
-        raise ClientPlatformError("learning_revision_conflict", snapshot["revision"])
-    state = snapshot["state"]
+    # The checks read only the saved choices, not the whole snapshot: on a large profile that read
+    # takes seconds, and the receipt already makes one.
+    validate()
+    settings = learning.read_settings()
+    exists = learning.store_exists()
+    revision = _revision(settings, _store().opted_out_chats() if exists else [])
+    if revision != command["revision"]:
+        raise ClientPlatformError("learning_revision_conflict", revision)
+    state = _state(settings)
     setup_values = _setup_values(command.get("setup")) if action == "turn_on" else {}
     if action in {"turn_off", "pause", "resume", "answer_download"} and state == "off":
         raise ClientPlatformError("learning_off")
     if action == "pause" and state == "paused" or action == "resume" and state != "paused":
-        raise ClientPlatformError("learning_revision_conflict", snapshot["revision"])
+        raise ClientPlatformError("learning_revision_conflict", revision)
     if action == "turn_on" and state != "off":
-        raise ClientPlatformError("learning_revision_conflict", snapshot["revision"])
-    if action == "delete_data" and not snapshot["data"]["exists"]:
+        raise ClientPlatformError("learning_revision_conflict", revision)
+    if action == "delete_data" and not exists:
         raise ClientPlatformError("learning_data_missing")
     if action == "teach":
         from row_bot.learning import teach
@@ -2069,6 +2309,9 @@ def _perform(
     if action == "turn_on":
         _save(setup_values)
         summary = "Learning is on."
+    elif action == "close_intro":
+        _save({"introduced": True})
+        summary = "Learning stays on. Change it in Settings › Learning."
     elif action == "turn_off":
         _save({"enabled": False, "paused": False})
         summary = "Learning is off. Your learning data is kept until you delete it."
@@ -2125,6 +2368,19 @@ def _perform(
         summary = _use_action(action, wire)
     elif action in _CHANGE_ACTIONS:
         summary = _change_action(action, wire)
+    elif action in ("answer_question", "dismiss_question"):
+        from row_bot.learning import question
+
+        if not learning.store_exists() or not question.enabled():
+            raise ClientPlatformError("learning_question_changed")
+        try:
+            if action == "answer_question":
+                question.answer(_store(), wire["item_id"], wire["answer"])
+            else:
+                question.dismiss(_store(), wire["item_id"])
+        except question.QuestionError:
+            raise ClientPlatformError("learning_question_changed") from None
+        summary = "Thanks. Row-Bot will learn from this." if action == "answer_question" else "Row-Bot won’t ask that again."
     elif action == "undo_method":
         from row_bot.learning.improver import meta
 
@@ -2134,6 +2390,8 @@ def _perform(
         summary = f"Back to learning method v{back.version}."
     elif action in _hugging_face.ACTIONS:
         summary = _hugging_face.perform(action, wire)
+    elif action in _open_models.ACTIONS:
+        summary = _open_models.perform(action, wire)
     elif action == "delete_data":
         from row_bot.learning.store import LearningStoreError
         from row_bot.learning.training import jobs as training_jobs
@@ -2202,7 +2460,6 @@ def _change_action(action: str, wire: dict[str, Any]) -> str:
 
 
 def read_learning_receipt(command_id: str, *, owner_id: str, validate: Callable[[], None]) -> dict:
-    _require_preview()
     validate()
     metadata = admissions.read_command_metadata(owner_id, command_id)
     if metadata is None or not metadata["type"].startswith("learning."):

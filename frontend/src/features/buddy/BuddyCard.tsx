@@ -5,6 +5,7 @@ import { EyeOff, PictureInPicture2, Settings } from 'lucide-react';
 import { useClientState } from '../../runtime';
 import { Button, Hint, IconButton, StatusDot } from '../../ui/primitives';
 import type { BuddySnapshot } from '../shell/BuddyControls';
+import { SidebarMoment, useProactiveGlance } from '../proactive/SidebarMoment';
 
 type Tone = 'neutral' | 'accent' | 'warning' | 'danger' | 'success';
 
@@ -53,11 +54,14 @@ function useElsewhere(conversationId: string) {
 function StatusElsewhere({
   conversationId,
   status,
+  text,
   peek = false,
   onOpen,
 }: {
   conversationId: string;
   status: ReactNode;
+  /** The status in words, for the tooltip of a line too long to show whole. */
+  text: string;
   peek?: boolean;
   onOpen(): void;
 }) {
@@ -77,7 +81,7 @@ function StatusElsewhere({
     <button
       type="button"
       className="buddy-card-status-link"
-      title={`Open ${title}`}
+      title={`${text} · Open ${title}`}
       onClick={open}
     >
       <span role="status">{status}</span>
@@ -99,12 +103,16 @@ export function BuddyCard({
   portrait,
   busy = false,
   showStatus = true,
+  notice,
   onSettings,
   onUndock,
   onHide,
   children,
 }: {
   snapshot: BuddySnapshot;
+  /** A short note in place of Buddy's status while its view can't be read
+   * ("Couldn't refresh"); in the rail it is the tooltip, never a spill (G3). */
+  notice?: string;
   /** The sidebar avatar (it may be dragged out to undock). */
   avatar: ReactNode;
   /** Buddy larger, for the peek card. */
@@ -121,10 +129,17 @@ export function BuddyCard({
     typeof window !== 'undefined' &&
     window.matchMedia?.('(max-width: 640px)').matches === true;
   const name = snapshot.preferences.display_name || 'Buddy';
-  const status = buddyStatus(snapshot);
+  const status = notice
+    ? { text: notice, tone: 'warning' as const, pulse: false }
+    : buddyStatus(snapshot);
+  // Buddy's face says it; a screen reader hears it with Buddy's name.
+  // When Buddy is busy, its status words win.
+  const glancing = useProactiveGlance() && status.tone === 'neutral';
   // The conversation its work is in, while it works.
   const about =
-    status.tone !== 'neutral' ? (snapshot.conversation_id ?? '') : '';
+    status.tone !== 'neutral' && !notice
+      ? (snapshot.conversation_id ?? '')
+      : '';
   const statusLine = (
     <StatusDot
       tone={status.tone}
@@ -141,12 +156,16 @@ export function BuddyCard({
       aria-busy={busy}
     >
       <Popover.Root open={open} onOpenChange={setOpen}>
-        <Hint label={`${name} · ${status.text}`}>
+        <Hint
+          label={`${name} · ${glancing ? 'Something for you' : status.text}`}
+        >
           <Popover.Trigger asChild>
             <Button
               variant="ghost"
               className="buddy-avatar-button"
               aria-label={`Open ${name}`}
+              aria-description={glancing ? 'Something for you' : undefined}
+              data-proactive={glancing ? 'moment' : undefined}
             >
               {avatar}
             </Button>
@@ -177,6 +196,7 @@ export function BuddyCard({
               <StatusElsewhere
                 conversationId={about}
                 status={statusLine}
+                text={status.text}
                 peek
                 onOpen={() => setOpen(false)}
               />
@@ -225,10 +245,14 @@ export function BuddyCard({
             <StatusElsewhere
               conversationId={about}
               status={statusLine}
+              text={status.text}
               onOpen={() => setOpen(false)}
             />
           ) : (
-            <span role="status">{statusLine}</span>
+            // A status too long for the sidebar ends in an ellipsis; the tooltip has it whole (M9).
+            <span role="status" title={status.text}>
+              {statusLine}
+            </span>
           ))}
       </span>
       <span className="buddy-card-actions">
@@ -242,6 +266,8 @@ export function BuddyCard({
         </IconButton>
       </span>
       {children}
+      {/* Proactive: Buddy's bubble for a moment it was asked to deliver. */}
+      <SidebarMoment />
     </aside>
   );
 }

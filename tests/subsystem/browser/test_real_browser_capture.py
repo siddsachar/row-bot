@@ -10,6 +10,7 @@ import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -165,14 +166,18 @@ def test_a_granted_local_page_opens_streams_is_captured_at_phone_size_and_record
         result.update(reason=reason, video=video)
         ended.set()
 
-    recorder = session.start_recording(tmp_path / "rec.mp4", max_seconds=2, size_limit=20_000_000,
+    recorder = session.start_recording(tmp_path / "rec.mp4", size_limit=20_000_000,
                                        on_end=on_end, thread_id="chat")
+    deadline = time.monotonic() + 30
+    while recorder.frames < 60 and time.monotonic() < deadline:
+        ended.wait(0.1)
+    session.stop_recording("chat", "agent")
     assert ended.wait(30)
-    assert result["reason"] == "limit" and recorder.frames >= 12
+    assert result["reason"] == "agent" and recorder.frames >= 12
     with av.open(str(result["video"])) as container:
         decoded = [frame for frame in container.decode(video=0)]
     assert len(decoded) >= 12
-    # The phone size chosen above is kept: the video is the phone's shape, at most 1920 tall.
-    assert {(frame.width, frame.height) for frame in decoded} == {(886, 1920)}
+    # The phone size chosen above is kept: the video is the phone's shape, at its own 3× (within 2880).
+    assert {(frame.width, frame.height) for frame in decoded} == {(1170, 2532)}
     # The page kept counting: the recording isn't one still picture.
     assert decoded[0].to_image().tobytes() != decoded[-1].to_image().tobytes()

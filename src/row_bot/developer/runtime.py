@@ -10,6 +10,7 @@ import logging
 import signal
 import sys
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -78,6 +79,10 @@ _PROCESS_LIMIT = 32
 _OUTPUT_LIMIT = 256 * 1024
 _OUTPUT_ENTRY_LIMIT = 1024
 _REMOTE_STOP_TIMEOUT = 8
+# Once a process has exited, its output readers end at the end of its pipes, however long a stalled computer keeps
+# them from the CPU. Waiting only 5 s for them lost a finished command's output (CI flakes, 4 Dec); this bound only
+# guards against a reader that never ends.
+_READERS_GRACE = 60.0
 logger = logging.getLogger(__name__)
 
 
@@ -190,6 +195,19 @@ def _releases_on_exit(state: TrackedProcess) -> bool:
     return state.release_on_exit and not state.stop_requested and state.process.poll() is not None
 
 
+def _group_has_live_members(pgid: int) -> bool:
+    """Whether anything in process group *pgid* is still running (an ended, unreaped process is not)."""
+    import psutil
+
+    for process in psutil.process_iter():
+        try:
+            if os.getpgid(process.pid) == pgid and process.status() != psutil.STATUS_ZOMBIE:
+                return True
+        except (psutil.Error, OSError):
+            continue
+    return False
+
+
 def _close_process_containment(state: TrackedProcess) -> bool:
     with state.lifetime_lock:
         if state.containment_closed is not None:
@@ -217,6 +235,9 @@ def _close_process_containment(state: TrackedProcess) -> bool:
                 closed = True
             except ProcessLookupError:
                 closed = True
+            except PermissionError:
+                # macOS refuses to signal a group whose members have all ended but are not yet reaped.
+                closed = not _group_has_live_members(state.process.pid)
             except OSError:
                 closed = False
         else:
@@ -230,6 +251,25 @@ def _close_process_containment(state: TrackedProcess) -> bool:
         state.host_quiesced = bool(closed)
         state.containment_closed = bool(closed) and (not state.verify_receipt or state.remote_done.is_set())
         return state.containment_closed
+
+
+def release_tracked_process(state: TrackedProcess) -> bool:
+    """Leave this owned process, with everything it started, running after Row-Bot's own process exits (the
+    end of a headless ``row-bot run``): its containment no longer ends it with Row-Bot. Called last, as Row-Bot
+    exits; the app never calls it, so quitting the app still ends every process. False if it has ended or
+    couldn't be released (it then ends with Row-Bot, as before)."""
+    with state.lifetime_lock:
+        if state.containment_closed is not None or state.process.poll() is not None:
+            return False
+        try:
+            if state.verify_receipt:
+                state.process.stdin.write(b"release\n")
+                state.process.stdin.flush()
+            if state.job is not None and not state.job.release():
+                return False
+        except (OSError, ValueError):
+            return False
+        return True
 
 
 def stop_tracked_process(state: TrackedProcess) -> None:
@@ -360,8 +400,9 @@ def _watch_tracked_process(state: TrackedProcess) -> None:
         state.process.wait(timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         closed = False
+    deadline = time.monotonic() + _READERS_GRACE
     for thread in state.threads:
-        thread.join(timeout=5)
+        thread.join(timeout=max(0.0, deadline - time.monotonic()))
     readers_done = all(not thread.is_alive() for thread in state.threads)
     if readers_done and not state.process.stdin.closed:
         _close_owned_stream(state.process.stdin)
@@ -609,10 +650,82 @@ def _unresolved_workspace_result(
 
 
 def _command_environment() -> dict[str, str]:
-    """A workspace command's environment: Row-Bot's, without saved keys or Row-Bot's own secrets."""
+    return command_environment()
+
+
+def command_environment() -> dict[str, str]:
+    """A workspace command's environment (the agent's shell, Developer Studio): Row-Bot's, without saved keys
+    or Row-Bot's own secrets, and without Row-Bot's own Python (G8: ``pip install`` went into the app itself).
+    On a Mac without Apple's command-line tools, ``python3``/``pip3`` say there is no Python instead of opening
+    the tools' install dialog (G17)."""
     from row_bot.api_keys import child_environment
 
-    return child_environment()
+    env = child_environment()
+    key = next((name for name in env if name.upper() == "PATH"), "PATH")
+    own = _own_python_folders()
+    if own:
+        env[key] = os.pathsep.join(part for part in env.get(key, "").split(os.pathsep)
+                                   if part and os.path.normcase(os.path.abspath(part)) not in own)
+    shims = _no_python_shims(env.get(key, ""))
+    if shims:
+        env[key] = os.pathsep.join(part for part in (shims, env.get(key, "")) if part)
+    return env
+
+
+def _own_python_folders() -> set[str]:
+    """The bundled interpreter's folders when Row-Bot runs packaged (``<root>/python`` beside ``<root>/app``);
+    a developer's venv or the system's Python is never one."""
+    import row_bot
+
+    own, base = getattr(sys, "prefix", ""), getattr(sys, "base_prefix", "")
+    if not own or own != base:
+        return set()
+    prefix = pathlib.Path(own).resolve()
+    if prefix != pathlib.Path(row_bot.__file__).resolve().parents[3] / "python":
+        return set()
+    return {os.path.normcase(str(folder)) for folder in (prefix, prefix / "Scripts", prefix / "bin")}
+
+
+def _no_python_shims(path: str) -> str:
+    """macOS only: a folder whose ``python3``/``pip3`` say there's no Python, when the ones found are Apple's
+    stubs and the command-line tools aren't installed (each call would open their install dialog); else ""."""
+    import shutil
+
+    if getattr(sys, "platform", "") != "darwin" or shutil.which("python3", path=path) != "/usr/bin/python3" \
+            or _apple_tools():
+        return ""
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    folder = get_row_bot_data_dir() / "runtimes" / "no-python"
+    text = ("#!/bin/sh\necho \"There's no Python on this Mac: Apple's python3 needs its Command Line Developer "
+            "Tools, which aren't installed. Python code can't run here until Python is installed (python.org).\" >&2\n"
+            "exit 127\n")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("python3", "python", "pip3", "pip"):
+            shim = folder / name
+            if not shim.is_file() or shim.read_text(encoding="utf-8") != text:
+                shim.write_text(text, encoding="utf-8")
+            shim.chmod(0o755)
+    except OSError:
+        logger.warning("The no-Python note for commands couldn't be written", exc_info=True)
+        return ""
+    return str(folder)
+
+
+_apple_tools_found: bool | None = None
+
+
+def _apple_tools() -> bool:
+    """Apple's command-line tools are installed (``xcode-select -p`` names their folder); read once."""
+    global _apple_tools_found
+    if _apple_tools_found is None:
+        try:
+            _apple_tools_found = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True,  # noqa: S603
+                                                timeout=5).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            _apple_tools_found = False
+    return _apple_tools_found
 
 
 def split_command(command: str) -> list[str]:

@@ -7,8 +7,13 @@ voice support; recording says plainly when it isn't there). Pages with a passwor
 code or card field, and anything shown while the person has taken over the browser, are
 recorded as a blank "hidden" frame, as the live preview hides them.
 
-While it records, Row-Bot's steps report where they point (``pointer``): the video shows a drawn
-pointer that eases to each target and rings where it clicks, so a viewer can follow. ``beat``
+A recording has no time limit: it runs until it's stopped. Before a part's file outgrows what a chat
+can hold it carries on in a new part (``rec-….mp4``, ``rec-…-2.mp4``, …), on the same clock, and
+the video tool joins the parts again (V8). It stops instead when the disk hasn't room for another part.
+
+While it records, Row-Bot's steps report where they point (``pointer``): kept with the recording, so a
+video's camera can follow them, and drawn into it only when asked (``show_pointer``), as a pointer that
+eases to each target and rings where it clicks. ``beat``
 marks a moment on the recording's clock as ``live`` (watch it as it is), ``work`` (a wait or busy
 stretch to speed up) or ``cut`` (leave it out): a video project makes its scenes from them.
 """
@@ -17,10 +22,13 @@ from __future__ import annotations
 
 import io
 import logging
+import shutil
 import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
+
+from row_bot.recordings import Log
 
 logger = logging.getLogger(__name__)
 
@@ -34,10 +42,6 @@ TRAIL_POINTS = 2_000
 # The drawn pointer: how long it takes to reach a target, and how long a click's ring shows.
 MOVE_SECONDS = 0.45
 RING_SECONDS = 0.5
-BEATS = ("live", "work", "cut")
-# What Row-Bot did while recording, for a video's camera to follow: clicks, typing, scrolls, pages opened.
-ACTIONS = ("click", "type", "scroll", "open")
-MAX_ACTIONS = 500
 # Fields whose contents a recording never shows (the same as the live preview's shield).
 PROTECTED_FIELDS = (
     'input[type="password"], input[autocomplete="one-time-code"], '
@@ -65,18 +69,18 @@ def _even(value: float) -> int:
     return max(2, int(value) // 2 * 2)
 
 
-class PageRecorder:
+class PageRecorder(Log):
     """One recording of one conversation's page.
 
     The browser offers frames (``offer_frame``) and sets ``shielded``; the encoder runs on its
-    own thread and calls ``on_end(reason, path)`` once when it stops.
+    own thread and calls ``on_end(reason, path)`` once when it stops, with its first part (``parts``
+    lists them all).
     """
 
     def __init__(
         self,
         path: Path,
         *,
-        max_seconds: float,
         size_limit: int,
         on_end: Callable[[str, Path | None], None],
         clock: Callable[[], float] = time.monotonic,
@@ -84,6 +88,7 @@ class PageRecorder:
         size: tuple[int, int] | None = None,
         pointer_size: float = 0.0,
         touch: bool = False,
+        show_pointer: bool = False,
     ) -> None:
         self.path = Path(path)
         # The video's size, fixed for the whole recording: the page's size while it records. A picture of
@@ -94,9 +99,13 @@ class PageRecorder:
         self.pointer_size = float(pointer_size)
         # A touch screen (a phone or tablet size): taps show as a touch, not an arrow.
         self.touch = bool(touch)
+        # The pointer (or touch) is drawn into the video only when asked; it's always kept (``trail``).
+        self.show_pointer = bool(show_pointer)
         self._tick = float(tick)
-        self.max_seconds = float(max_seconds)
+        # A part's largest file: past it, the recording carries on in a new part.
         self.size_limit = int(size_limit)
+        # The parts written so far, in order.
+        self.parts: list[Path] = []
         self._on_end = on_end
         self._clock = clock
         self._lock = threading.Lock()
@@ -154,34 +163,6 @@ class PageRecorder:
             self.trail.append((round(now, 2), round(x, 4), round(y, 4)))
             del self.trail[:-TRAIL_POINTS]
 
-    def beat(self, kind: str, note: str = "", line: str = "") -> float:
-        """Mark this moment, with what happens next and the words said over it; its seconds into the recording."""
-        if kind not in BEATS:
-            raise ValueError(f"A beat is {', '.join(BEATS)}.")
-        at = round(self._now(), 2)
-        with self._lock:
-            self.beats.append((at, kind, str(note or "")[:120], str(line or "")[:300]))
-        return at
-
-    def act(self, kind: str, box: tuple[float, float, float, float] | None = None, note: str = "") -> None:
-        """Something is being done now, on this box of the page (x, y, width, height, each 0–1 across it)."""
-        if kind not in ACTIONS:
-            raise ValueError(f"An action is {', '.join(ACTIONS)}.")
-        x, y, width, height = box or (0.0, 0.0, 1.0, 1.0)
-        x, y = min(1.0, max(0.0, float(x))), min(1.0, max(0.0, float(y)))
-        width, height = min(1.0 - x, max(0.0, float(width))), min(1.0 - y, max(0.0, float(height)))
-        now = round(self._now(), 2)
-        with self._lock:
-            self.actions.append([now, now, kind, round(x, 4), round(y, 4), round(width, 4), round(height, 4),
-                                 str(note or "")[:80]])
-            del self.actions[:-MAX_ACTIONS]
-
-    def act_done(self) -> None:
-        """The last action has finished (typing ends after its last key)."""
-        with self._lock:
-            if self.actions:
-                self.actions[-1][1] = round(self._now(), 2)
-
     def offer_frame(self, data: bytes) -> None:
         """The page's latest picture (a JPEG)."""
 
@@ -203,12 +184,18 @@ class PageRecorder:
             except Exception:
                 logger.warning("A finished browser recording could not be saved", exc_info=True)
 
+    def _part_path(self) -> Path:
+        number = len(self.parts) + 1
+        return self.path if number == 1 else self.path.with_name(f"{self.path.stem}-{number}{self.path.suffix}")
+
     def _encode(self) -> tuple[str, Path | None]:
         import av
         from PIL import Image, ImageOps
 
         container = None
         stream = None
+        # The first frame of the part being written.
+        part_start = 0
         size: tuple[int, int] | None = None
         last_data: bytes | None = None
         last_shielded = False
@@ -223,12 +210,16 @@ class PageRecorder:
                     reason = self._reason or "agent"
                     break
                 elapsed = self._clock() - self.started_at
-                if elapsed >= self.max_seconds:
-                    reason = "limit"
-                    break
-                if self.bytes_written >= self.size_limit:
-                    reason = "size"
-                    break
+                if container is not None and stream is not None and self.bytes_written >= self.size_limit:
+                    # This part is as large as a chat can hold: the recording carries on in a new one.
+                    for packet in stream.encode(None):
+                        container.mux(packet)
+                    container.close()
+                    container, stream, part_start, self.bytes_written = None, None, index, 0
+                    last_frame = None
+                    if shutil.disk_usage(self.path.parent).free < 2 * self.size_limit:
+                        reason = "disk"
+                        break
                 with self._lock:
                     data = self._frame
                 if data is not None:
@@ -239,7 +230,8 @@ class PageRecorder:
                             scale = min(1.0, MAX_SIDE / max(first.size))
                             size = (_even(first.size[0] * scale), _even(first.size[1] * scale))
                         self.path.parent.mkdir(parents=True, exist_ok=True)
-                        container = av.open(str(self.path), mode="w", format="mp4")
+                        self.parts.append(self._part_path())
+                        container = av.open(str(self.parts[-1]), mode="w", format="mp4")
                         stream = container.add_stream("libx264", rate=FPS)
                         stream.width, stream.height = size
                         stream.pix_fmt = "yuv420p"
@@ -259,15 +251,15 @@ class PageRecorder:
                     caught_up = 0
                     while index <= due and caught_up < FPS * 2:
                         with self._lock:
-                            state = None if shielded else (touch_at if self.touch else pointer_at)(
-                                self._pointer, index / FPS)
+                            state = None if shielded or not self.show_pointer else (
+                                touch_at if self.touch else pointer_at)(self._pointer, index / FPS)
                         if last_frame is None or state != drawn:
                             image = base
                             if state is not None:
                                 image = base.copy()
                                 (draw_touch if self.touch else draw_pointer)(image, *state, size=self.pointer_size)
                             last_frame, drawn = av.VideoFrame.from_image(image), state
-                        last_frame.pts = index
+                        last_frame.pts = index - part_start
                         for packet in stream.encode(last_frame):
                             self.bytes_written += packet.size
                             container.mux(packet)
@@ -280,9 +272,9 @@ class PageRecorder:
                 for packet in stream.encode(None):
                     container.mux(packet)
                 container.close()
-        if container is None or index == 0:
+        if not self.parts or index == 0:
             return reason or "agent", None
-        return reason, self.path
+        return reason, self.parts[0]
 
 
 def _ease(progress: float) -> float:

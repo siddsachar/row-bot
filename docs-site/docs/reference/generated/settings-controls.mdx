@@ -8,7 +8,7 @@ import GeneratedNotice from '@site/src/components/GeneratedNotice';
 # Settings Controls
 
 <!-- generated-from: frontend/src/features/settings/model.ts -->
-<!-- inventory-hash: d32a2f913b276617 -->
+<!-- inventory-hash: a6ba7c8000d3953c -->
 
 <GeneratedNotice source="frontend/src/features/settings/model.ts" />
 
@@ -20,8 +20,8 @@ Group: General. Open in Row-Bot: `/app-v2/settings/preferences`. Guide: [/docs/s
 | --- | --- | --- | --- |
 | Assistant name | identity call itself | `/app-v2/settings/preferences#identity.name` | `frontend/src/features/settings/model.ts#identity.name` |
 | Personality | behaviour tone | `/app-v2/settings/preferences#identity.personality` | `frontend/src/features/settings/model.ts#identity.personality` |
-| Learn new skills | self-improvement improve | `/app-v2/settings/preferences#identity.self_improvement_enabled` | `frontend/src/features/settings/model.ts#identity.self_improvement_enabled` |
 | Open Row-Bot in | window mode app native browser launch | `/app-v2/settings/preferences#window_mode` | `frontend/src/features/settings/model.ts#window_mode` |
+| Desktop notifications | notify alerts sound toast workflow finished timer approval | `/app-v2/settings/preferences#desktop_notifications` | `frontend/src/features/settings/model.ts#desktop_notifications` |
 | Dream Cycle | overnight tidy-up background consolidation hours | `/app-v2/settings/preferences#dream-cycle` | `frontend/src/features/settings/model.ts#dream-cycle` |
 
 ## Appearance Controls
@@ -47,6 +47,41 @@ Dependencies: Desktop overlay behaviour depends on native-window support.
 | Show Buddy |  | `/app-v2/settings/buddy#buddy-visibility` | `frontend/src/features/settings/model.ts#buddy-visibility` |
 | Buddy look and motion | avatar pack | `/app-v2/settings/buddy#buddy-look` | `frontend/src/features/settings/model.ts#buddy-look` |
 
+## Learning Controls
+
+Group: General. Open in Row-Bot: `/app-v2/settings/learning`. Guide: [/docs/settings/](/docs/settings/).
+
+Dependencies: Training needs the training engine and a starting model, downloaded only after you agree.
+
+Security: Learning is on from the start, for learning from your corrections; experimental learning, reading past chats and the personal model are off until you turn them on. Its records, tests and models stay on this computer; its own model calls go to your default model's provider, and Hugging Face is used only if you choose it.
+
+| Setting | Search keywords | Open in Row-Bot | Source |
+| --- | --- | --- | --- |
+| Create skills while chatting | learn new skills self-improvement improve | `/app-v2/settings/learning#identity.self_improvement_enabled` | `frontend/src/features/settings/model.ts#identity.self_improvement_enabled` |
+| Learn from | chats workflows goals past 30 days | `/app-v2/settings/learning#learning-sources` | `frontend/src/features/settings/model.ts#learning-sources` |
+| Learning monthly limit | tokens spending budget | `/app-v2/settings/learning#monthly_token_limit` | `frontend/src/features/settings/model.ts#monthly_token_limit` |
+| Experimental learning | practice quick question compare methods trials | `/app-v2/settings/learning#learning-experimental` | `frontend/src/features/settings/model.ts#learning-experimental` |
+| Personal model | train training gpu hugging face download qwen | `/app-v2/settings/learning#personal-model` | `frontend/src/features/settings/model.ts#personal-model` |
+| Delete learning data | learning data storage | `/app-v2/settings/learning#learning-data` | `frontend/src/features/settings/model.ts#learning-data` |
+
+## Proactive Controls
+
+Group: General. Open in Row-Bot: `/app-v2/settings/proactive`. Guide: [/docs/guides/proactive](/docs/guides/proactive).
+
+Security: Watching for changes happens on this computer; short summaries of what changed go to the main model to decide what is worth a mention.
+
+| Setting | Search keywords | Open in Row-Bot | Source |
+| --- | --- | --- | --- |
+| Proactive level | off quiet balanced eager speak first how much | `/app-v2/settings/proactive#level` | `frontend/src/features/settings/model.ts#level` |
+| Quiet hours | night do not disturb focus | `/app-v2/settings/proactive#quiet-hours` | `frontend/src/features/settings/model.ts#quiet-hours` |
+| Desktop context for timing | idle locked call focus activity privacy | `/app-v2/settings/proactive#desktop-context` | `frontend/src/features/settings/model.ts#desktop-context` |
+| Sources | mail calendar chats memory workflows monitor privacy | `/app-v2/settings/proactive#sources` | `frontend/src/features/settings/model.ts#sources` |
+| What to bring up | follow-ups meeting prep morning brief dates changes workflow ideas quieted | `/app-v2/settings/proactive#kinds` | `frontend/src/features/settings/model.ts#kinds` |
+| End-of-day wrap | evening summary done moved tomorrow day end | `/app-v2/settings/proactive#wrap` | `frontend/src/features/settings/model.ts#wrap` |
+| Urgent in chat apps | telegram slack discord away channel | `/app-v2/settings/proactive#urgent` | `frontend/src/features/settings/model.ts#urgent` |
+| Your rules | less like this never about fewer not at time | `/app-v2/settings/proactive#rules` | `frontend/src/features/settings/model.ts#rules` |
+| Proactive activity | log checks silent planned take over cancel why | `/app-v2/settings/proactive#activity` | `frontend/src/features/settings/model.ts#activity` |
+
 ## Models Controls
 
 Group: Models. Open in Row-Bot: `/app-v2/settings/models`. Guide: [/docs/settings/models](/docs/settings/models).
@@ -64,7 +99,7 @@ Security: Credentials are stored through the configured secret store; values are
 | Vision model | camera images screenshots see look | `/app-v2/settings/models#vision-model` | `frontend/src/features/settings/model.ts#vision-model` |
 | Image model | generation pictures | `/app-v2/settings/models#image-model` | `frontend/src/features/settings/model.ts#image-model` |
 | Video model | clips animate generation | `/app-v2/settings/models#video-model` | `frontend/src/features/settings/model.ts#video-model` |
-| Reading limit | context window tokens advanced | `/app-v2/settings/models#reading-limit` | `frontend/src/features/settings/model.ts#reading-limit` |
+| Cloud reading limit | context window tokens cloud advanced | `/app-v2/settings/models#reading-limit` | `frontend/src/features/settings/model.ts#reading-limit` |
 | Limits for long work | helpers helper levels agents time limit goal turns | `/app-v2/settings/models#long-work` | `frontend/src/features/settings/model.ts#long-work` |
 | Model catalog | pin models | `/app-v2/settings/models#model-catalog` | `frontend/src/features/settings/model.ts#model-catalog` |
 
@@ -76,11 +111,17 @@ Dependencies: Voice extras, provider credentials, and OS audio permissions may b
 
 | Setting | Search keywords | Open in Row-Bot | Source |
 | --- | --- | --- | --- |
-| Talk | realtime microphone listen | `/app-v2/settings/voice#talk` | `frontend/src/features/settings/model.ts#talk` |
+| Talk | listen with microphone deepgram assemblyai cloud speech to text | `/app-v2/settings/voice#talk` | `frontend/src/features/settings/model.ts#talk` |
 | Live captions | subtitles talk | `/app-v2/settings/voice#runtime.captions_enabled` | `frontend/src/features/settings/model.ts#runtime.captions_enabled` |
+| When you pause | turn taking interrupts answers too soon talk | `/app-v2/settings/voice#runtime.turn_eagerness` | `frontend/src/features/settings/model.ts#runtime.turn_eagerness` |
+| Push to talk | hold to talk space hotkey hold a key | `/app-v2/settings/voice#runtime.push_to_talk` | `frontend/src/features/settings/model.ts#runtime.push_to_talk` |
+| Microphone and speaker | input output headset headphones audio device | `/app-v2/settings/voice#devices` | `frontend/src/features/settings/model.ts#devices` |
 | Dictation |  | `/app-v2/settings/voice#dictation` | `frontend/src/features/settings/model.ts#dictation` |
 | Speech model | whisper model size transcription | `/app-v2/settings/voice#local.whisper_model` | `frontend/src/features/settings/model.ts#local.whisper_model` |
-| Read aloud | text to speech tts kokoro voice | `/app-v2/settings/voice#read-aloud` | `frontend/src/features/settings/model.ts#read-aloud` |
+| Read aloud | text to speech tts kokoro voice elevenlabs cartesia gemini describe a voice | `/app-v2/settings/voice#read-aloud` | `frontend/src/features/settings/model.ts#read-aloud` |
+| Speak with | cloud voice text to speech elevenlabs cartesia | `/app-v2/settings/voice#runtime.speech_output_provider` | `frontend/src/features/settings/model.ts#runtime.speech_output_provider` |
+| Language | language detect automatically voice notes | `/app-v2/settings/voice#language` | `frontend/src/features/settings/model.ts#language` |
+| Live voice | openai realtime gemini live grok speech to speech realtime voice model | `/app-v2/settings/voice#live-voice` | `frontend/src/features/settings/model.ts#live-voice` |
 
 ## Memory Controls
 
@@ -166,11 +207,19 @@ Security: Filesystem, shell, browser, and Computer Use controls can widen local 
 | Workspace folder |  | `/app-v2/settings/system#workspace-folder` | `frontend/src/features/settings/model.ts#workspace-folder` |
 | Run commands | shell access terminal | `/app-v2/settings/system#shell.enabled` | `frontend/src/features/settings/model.ts#shell.enabled` |
 | Work with files | file operations read write delete | `/app-v2/settings/system#file-operations` | `frontend/src/features/settings/model.ts#file-operations` |
-| Browser and computer use | websites apps cua | `/app-v2/settings/system#browser-computer-use` | `frontend/src/features/settings/model.ts#browser-computer-use` |
+| Browser and computer use | websites apps cua automation runtime chromium | `/app-v2/settings/system#browser-computer-use` | `frontend/src/features/settings/model.ts#browser-computer-use` |
 | Log detail | log level logging logs diagnostics debug | `/app-v2/settings/system#logging.level` | `frontend/src/features/settings/model.ts#logging.level` |
 | Install stats | share install stats privacy telemetry statistics analytics install count delete what was sent | `/app-v2/settings/system#install-stats` | `frontend/src/features/settings/model.ts#install-stats` |
 | What else Row-Bot contacts | privacy network internet connections phone home updates catalogs | `/app-v2/settings/system#contacts` | `frontend/src/features/settings/model.ts#contacts` |
 | Blocked commands | shell patterns deny never run | `/app-v2/settings/system#shell.blocked_patterns` | `frontend/src/features/settings/model.ts#shell.blocked_patterns` |
+
+## Activity Controls
+
+Group: System. Open in Row-Bot: `/app-v2/settings/activity`. Guide: [/docs/privacy-safety/](/docs/privacy-safety/).
+
+Security: The log stays on this computer for 90 days; summaries leave out what tools read, and incognito chats show no words. Only you can clear it. A rule starts only from an approval card, never covers sending, deleting, paying or anything only you approve, and never applies in a chat other people share.
+
+_This page has no individually searchable settings._
 
 ## Devices & remote access Controls
 
@@ -182,6 +231,8 @@ Security: Invitations grant full owner access; network access and public links w
 | --- | --- | --- | --- |
 | Connect a phone or computer | phone pair qr code invitation tablet laptop | `/app-v2/settings/access#connect` | `frontend/src/features/settings/model.ts#connect` |
 | Your devices | sessions signed in sign out phones computers | `/app-v2/settings/access#devices` | `frontend/src/features/settings/model.ts#devices` |
+| Notifications on this device | phone push notifications tablet iphone android | `/app-v2/settings/access#notifications` | `frontend/src/features/settings/model.ts#notifications` |
+| Show details in notifications | phone push notifications lock screen preview privacy | `/app-v2/settings/access#notification-details` | `frontend/src/features/settings/model.ts#notification-details` |
 | Network access | listen wifi lan allowed addresses origins | `/app-v2/settings/access#network` | `frontend/src/features/settings/model.ts#network` |
 | Public link | ngrok tunnel internet | `/app-v2/settings/access#tunnel` | `frontend/src/features/settings/model.ts#tunnel` |
 

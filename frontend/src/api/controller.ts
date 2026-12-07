@@ -15,12 +15,15 @@ import {
 import { isPanelDescriptor } from './types';
 import { sha256Hex } from '../platform/crypto';
 import type {
+  AnswerStateChange,
   ClientState,
+  OutputFilter,
   PageDecisionWrite,
   PageTheme,
   RowBotSandboxCreate,
   VideoBrand,
   VideoProjectChange,
+  VideoSceneApproval,
   VideoProjectExport,
   DictationScope,
   DictationHandle,
@@ -43,6 +46,7 @@ import type {
   AccountAuthCommand,
   XPostEdit,
   SaveOfferRequest,
+  ContextUsageView,
 } from './types';
 
 const INITIAL: ClientState = {
@@ -81,8 +85,26 @@ const DELAYS = [1000, 2000, 3000, 5000, 5000, 5000];
  */
 const RECOVERY_DELAYS = [500, 1500, 3000, 5000];
 const SESSION_RECOVERY_ATTEMPTS = 3;
+/** The server's largest conversation page (`GET /conversations?limit=`). */
+const LIBRARY_PAGE = 200;
 /** With no conversation stream open, background notices are read this often. */
 const NOTICE_READ_MS = 30000;
+/**
+ * A burst of `conversations` signals (a turn starting: its name, its state,
+ * the chat moving up) reads the sidebar's list once. The first signal opens
+ * this window, later ones join it, and the list is read at its end: at most
+ * one read a second, and never more than a second late.
+ */
+export const LIST_SIGNAL_WINDOW_MS = 1000;
+/**
+ * Reads the first screen doesn't show (Monitor's counts, Buddy, Proactive,
+ * voice, profiles) start this long after it is up: the list is read and the
+ * open conversation, if any, is connected (`afterFirstScreen`). By then the
+ * open conversation's own reads have gone.
+ */
+export const FIRST_SCREEN_SETTLE_MS = 300;
+/** And at most this long after the handshake, so a slow open never holds them. */
+export const FIRST_SCREEN_LONGEST_MS = 3000;
 const NOTICE_POSITION_KEY = 'row-bot.notices.v1';
 
 /**
@@ -108,6 +130,31 @@ function readNoticePosition(): { after: number; epoch: string } {
     // No storage: this window shows each notice once while it stays open.
   }
   return { after: 0, epoch: '' };
+}
+
+/**
+ * A live per-call context count carries no breakdown (B7): the one from the
+ * last settled reply stays while the conversation, model and mode are the same.
+ */
+function withKeptBreakdown(
+  previous: ContextUsageView | null | undefined,
+  next: ContextUsageView,
+): ContextUsageView {
+  if (
+    next.breakdown ||
+    !previous?.breakdown ||
+    next.state === 'unknown' ||
+    previous.conversation_id !== next.conversation_id ||
+    previous.model_ref !== next.model_ref ||
+    previous.scope !== next.scope
+  )
+    return next;
+  return { ...next, breakdown: previous.breakdown };
+}
+
+/** This device's IANA zone ("Europe/London"), or undefined when the browser won't say. */
+function deviceTimeZone(): string | undefined {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
 }
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
@@ -239,11 +286,8 @@ export class ClientController {
     this.transport = reportNetworkFailures(transport);
     this.live = new LiveUpdates(this.transport, undefined, random);
     // A run started in the background, a conversation named, pinned or
-    // deleted elsewhere: the sidebar shows it at once.
-    this.live.subscribe(
-      'conversations',
-      () => void this.refreshConversationList(),
-    );
+    // deleted elsewhere: the sidebar shows it within a second.
+    this.live.subscribe('conversations', () => this.conversationsChanged());
     // "Row-Bot sent you …" shows at once where no conversation stream carries it.
     this.live.subscribe('notices', () => void this.readNotices());
   }
@@ -289,6 +333,8 @@ export class ClientController {
         realtime_available: false,
         talk_reason: 'host_unavailable',
         realtime_reason: 'host_unavailable',
+        read_aloud_reason: 'host_unavailable',
+        live_providers: [],
       }
     );
   }
@@ -320,13 +366,53 @@ export class ClientController {
       body,
       signal,
     );
-    validateWire('TalkSnapshot', result);
+    validateWire('TalkStarted', result);
     if (
-      result.handle.conversation_id !== scope.conversationId ||
-      result.handle.server_epoch !== scope.serverEpoch
+      result.snapshot.handle.conversation_id !== scope.conversationId ||
+      result.snapshot.handle.server_epoch !== scope.serverEpoch
     )
       throw { code: 'protocol_incompatible' };
     return result;
+  }
+  async stopTalk(
+    scope: DictationScope,
+    handle: DictationHandle,
+    signal?: AbortSignal,
+  ) {
+    this.voiceHandle(scope, handle, true);
+    if (!this.transport.stopTalk) throw { code: 'capability_unavailable' };
+    const result = await this.transport.stopTalk(handle, signal);
+    validateWire('TalkSnapshot', result);
+    return result;
+  }
+  async talkTicket(
+    scope: DictationScope,
+    handle: DictationHandle,
+    signal?: AbortSignal,
+  ) {
+    this.voiceHandle(scope, handle);
+    if (!this.transport.talkTicket) throw { code: 'capability_unavailable' };
+    const result = await this.transport.talkTicket(handle, signal);
+    validateWire('VoiceTicket', result);
+    return result;
+  }
+  openVoiceSocket(scope: DictationScope) {
+    if (!this.sameDictationScope(scope) || !this.transport.openVoiceSocket)
+      throw { code: 'capability_unavailable' };
+    return this.transport.openVoiceSocket();
+  }
+  /** "Hey Row-Bot": a ticket for the voice socket's wake mode, and the socket. */
+  async wakeTicket(signal?: AbortSignal) {
+    if (!this.transport.wakeTicket || !this.transport.openVoiceSocket)
+      throw { code: 'capability_unavailable' };
+    const result = await this.transport.wakeTicket(signal);
+    validateWire('VoiceTicket', result);
+    return result;
+  }
+  openWakeSocket() {
+    if (!this.transport.openVoiceSocket)
+      throw { code: 'capability_unavailable' };
+    return this.transport.openVoiceSocket();
   }
   async startRealtime(
     scope: DictationScope,
@@ -348,22 +434,15 @@ export class ClientController {
       throw { code: 'protocol_incompatible' };
     return result;
   }
-  async voiceControl<M extends 'talk' | 'realtime'>(
+  async stopRealtime(
     scope: DictationScope,
-    mode: M,
     handle: DictationHandle,
-    action: 'stop' | 'heartbeat',
     signal?: AbortSignal,
   ) {
-    this.voiceHandle(scope, handle, action === 'stop');
-    if (!this.transport.voiceControl) throw { code: 'capability_unavailable' };
-    const result = await this.transport.voiceControl(
-      mode,
-      handle,
-      action,
-      signal,
-    );
-    validateWire(mode === 'talk' ? 'TalkSnapshot' : 'RealtimeSnapshot', result);
+    this.voiceHandle(scope, handle, true);
+    if (!this.transport.stopRealtime) throw { code: 'capability_unavailable' };
+    const result = await this.transport.stopRealtime(handle, signal);
+    validateWire('RealtimeSnapshot', result);
     if (
       Object.keys(handle).some(
         (key) =>
@@ -374,75 +453,35 @@ export class ClientController {
       throw { code: 'protocol_incompatible' };
     return result;
   }
-  async transcribeTalk(
+  async realtimeTicket(
     scope: DictationScope,
     handle: DictationHandle,
-    utterance: string,
-    audio: Blob,
-    signal: AbortSignal,
+    signal?: AbortSignal,
   ) {
     this.voiceHandle(scope, handle);
-    if (!this.transport.transcribeTalk)
+    if (!this.transport.realtimeTicket)
       throw { code: 'capability_unavailable' };
-    const result = await this.transport.transcribeTalk(
-      handle,
-      utterance,
-      audio,
-      signal,
-    );
-    validateWire('TalkResult', result);
-    if (
-      result.utterance_id !== utterance ||
-      Object.keys(handle).some(
-        (key) =>
-          result.snapshot.handle[key as keyof DictationHandle] !==
-          handle[key as keyof DictationHandle],
-      )
-    )
-      throw { code: 'protocol_incompatible' };
+    const result = await this.transport.realtimeTicket(handle, signal);
+    validateWire('VoiceTicket', result);
     return result;
   }
-  async talkOutput(
-    scope: DictationScope,
-    handle: DictationHandle,
-    run: string,
-    output: string,
-    signal: AbortSignal,
-  ) {
-    this.voiceHandle(scope, handle);
-    if (!this.transport.talkOutput) throw { code: 'capability_unavailable' };
-    const result = await this.transport.talkOutput(handle, run, output, signal);
-    this.voiceHandle(scope, handle);
-    return result;
+  openLiveSocket(scope: DictationScope) {
+    if (!this.sameDictationScope(scope) || !this.transport.openLiveSocket)
+      throw { code: 'capability_unavailable' };
+    return this.transport.openLiveSocket();
   }
   async speechTest(signal: AbortSignal) {
     if (!this.transport.speechTest) throw { code: 'capability_unavailable' };
     return this.transport.speechTest(signal);
   }
-  async realtimeEvent(
-    scope: DictationScope,
-    handle: DictationHandle,
-    event: import('./voice_realtime').RealtimeEvent,
+  async readAloud(
+    conversationId: string,
+    messageId: string,
+    part: number,
     signal: AbortSignal,
   ) {
-    this.voiceHandle(scope, handle);
-    if (!this.transport.realtimeEvent) throw { code: 'capability_unavailable' };
-    const input = validateWire<import('./types').RealtimeEvent>(
-      'RealtimeEvent',
-      event,
-    );
-    const result = await this.transport.realtimeEvent(handle, input, signal);
-    validateWire('RealtimeEventResult', result);
-    if (
-      result.event_id !== event.event_id ||
-      Object.keys(handle).some(
-        (key) =>
-          result.snapshot.handle[key as keyof DictationHandle] !==
-          handle[key as keyof DictationHandle],
-      )
-    )
-      throw { code: 'protocol_incompatible' };
-    return result;
+    if (!this.transport.readAloud) throw { code: 'capability_unavailable' };
+    return this.transport.readAloud(conversationId, messageId, part, signal);
   }
   async realtimeExchange(
     scope: DictationScope,
@@ -455,27 +494,6 @@ export class ClientController {
       throw { code: 'capability_unavailable' };
     const result = await this.transport.realtimeExchange(handle, sdp, signal);
     this.voiceHandle(scope, handle);
-    return result;
-  }
-  async voiceRun(
-    scope: DictationScope,
-    mode: 'talk' | 'realtime',
-    handle: DictationHandle,
-    signal: AbortSignal,
-  ) {
-    this.voiceHandle(scope, handle);
-    if (!this.transport.voiceRun) throw { code: 'capability_unavailable' };
-    const result = await this.transport.voiceRun(mode, handle, signal);
-    this.voiceHandle(scope, handle);
-    validateWire('VoiceRunView', result);
-    if (
-      Object.keys(handle).some(
-        (key) =>
-          result.handle[key as keyof DictationHandle] !==
-          handle[key as keyof DictationHandle],
-      )
-    )
-      throw { code: 'protocol_incompatible' };
     return result;
   }
   async startDictation(
@@ -608,6 +626,7 @@ export class ClientController {
     }
     this.state = { ...this.state, ...patch, revision: this.state.revision + 1 };
     this.metrics.notifications += 1;
+    this.noteFirstScreen();
     this.listeners.forEach((listener) => listener());
   }
   private failed(error: unknown): void {
@@ -822,6 +841,47 @@ export class ClientController {
     this.startPromise = this.bootstrap();
     return this.startPromise;
   }
+  private firstScreenTimer: ReturnType<typeof setTimeout> | null = null;
+  private firstScreenAt = Infinity;
+  private firstScreenWaiters: (() => void)[] = [];
+  private listRead = false;
+  /** Whether the first screen is up (see `afterFirstScreen`). */
+  firstScreenSettled = false;
+  /**
+   * Resolves once the window's first screen is up: the conversation list is
+   * read, the open conversation (if any) is connected, and
+   * `FIRST_SCREEN_SETTLE_MS` have passed; or `FIRST_SCREEN_LONGEST_MS` after
+   * the handshake, whichever comes first. Reads the first screen doesn't show
+   * wait for it, so they never spend the request budget before it; a screen
+   * of their own reads at once.
+   */
+  afterFirstScreen(): Promise<void> {
+    if (this.firstScreenSettled) return Promise.resolve();
+    return new Promise((resolve) => this.firstScreenWaiters.push(resolve));
+  }
+  /** The list is read and the open conversation, if any, is connected. */
+  private noteFirstScreen(): void {
+    if (this.firstScreenSettled || !this.listRead) return;
+    const { status, selectedConversationId, connection } = this.state;
+    if (
+      status === 'ready' &&
+      (!selectedConversationId || connection !== 'none')
+    )
+      this.firstScreenIn(FIRST_SCREEN_SETTLE_MS);
+  }
+  /** The first screen is up `ms` from now, unless an earlier time is set. */
+  private firstScreenIn(ms: number): void {
+    const at = Date.now() + ms;
+    if (this.firstScreenSettled || this.disposed || at >= this.firstScreenAt)
+      return;
+    this.firstScreenAt = at;
+    if (this.firstScreenTimer) clearTimeout(this.firstScreenTimer);
+    this.firstScreenTimer = setTimeout(() => {
+      this.firstScreenTimer = null;
+      this.firstScreenSettled = true;
+      this.firstScreenWaiters.splice(0).forEach((resolve) => resolve());
+    }, ms);
+  }
   private async bootstrap(): Promise<void> {
     const authentication = ++this.authenticationNumber;
     const signal = this.lifetime.signal;
@@ -874,12 +934,16 @@ export class ClientController {
       }
       this.unsavedDrafts.clear();
       this.update({ handshake, status: 'ready' });
+      this.firstScreenIn(FIRST_SCREEN_LONGEST_MS);
       if (this.visible) this.live.start();
       await this.drainRetiredSubscriptions(authentication, signal);
       if (this.disposed || authentication !== this.authenticationNumber) return;
       // Library and selected history are independent authenticated reads. A
       // slow sidebar refresh must not delay recovery of the active conversation.
-      const library = this.loadMoreConversations(true);
+      const library = this.loadMoreConversations(true).finally(() => {
+        this.listRead = true;
+        this.noteFirstScreen();
+      });
       let opening: Promise<void> | undefined;
       const reopen =
         this.state.selectedConversationId ?? this.recoverySelection;
@@ -897,6 +961,8 @@ export class ClientController {
       await Promise.all([library, opening]);
     } catch (error) {
       if (authentication === this.authenticationNumber) this.failed(error);
+      // Nothing waits for a screen that didn't open; its reads say so themselves.
+      this.firstScreenIn(FIRST_SCREEN_SETTLE_MS);
     }
   }
 
@@ -975,6 +1041,15 @@ export class ClientController {
       }
     }
   }
+  private listSignal: ReturnType<typeof setTimeout> | null = null;
+  /** A `conversations` signal: read the list at the end of its window. */
+  private conversationsChanged(): void {
+    if (this.listSignal || this.disposed) return;
+    this.listSignal = setTimeout(() => {
+      this.listSignal = null;
+      void this.refreshConversationList();
+    }, LIST_SIGNAL_WINDOW_MS);
+  }
   private listRefresh: Promise<void> | null = null;
   private listRefreshAgain = false;
   /**
@@ -1009,6 +1084,9 @@ export class ClientController {
           )
             continue;
           const listed = new Set(page.items.map((row) => row.id));
+          const open = this.state.selectedConversationId;
+          const openWasListed =
+            !!open && this.state.conversations.some((row) => row.id === open);
           const below = page.has_more
             ? this.state.conversations.filter((row) => !listed.has(row.id))
             : [];
@@ -1019,6 +1097,11 @@ export class ClientController {
             loadingConversations: false,
             conversationListError: null,
           });
+          // The open chat left the list's first page: deleted in another
+          // window, maybe. Ask the server, so this window goes Home at once
+          // instead of keeping a chat that is gone (G37).
+          if (open && openWasListed && !listed.has(open))
+            void this.confirmOpenConversation(open);
         } catch {
           // The next change, or the sidebar's own read, tries again.
         }
@@ -1030,6 +1113,18 @@ export class ClientController {
     });
     this.listRefresh = run;
     return run;
+  }
+  /** The open conversation, read once: one the server no longer has closes. */
+  private async confirmOpenConversation(id: string): Promise<void> {
+    const ticket = this.selectionNumber;
+    try {
+      await this.transport.getConversation(id, this.selection.signal);
+    } catch (error) {
+      if (aborted(error) || ticket !== this.selectionNumber) return;
+      const code = clientError(error).code;
+      if (code === 'not_found' || code === 'conversation_deleting')
+        this.forgetConversation(id);
+    }
   }
   /** Recheck one visible active row without resetting the sidebar cursor or page. */
   async refreshListedConversation(
@@ -1082,7 +1177,11 @@ export class ClientController {
       typedConversations: typed && { ...typed, rows: typed.rows.map(replace) },
     });
   }
-  /** An explicit library review reads every page without the sidebar's 1,000-row cache cap. */
+  /**
+   * An explicit library review reads every page without the sidebar's
+   * 1,000-row cache cap, in the server's largest pages: each read waits its
+   * turn in the paced query lane, so 426 chats are three reads, not nine.
+   */
   async readConversationLibrary(
     signal?: AbortSignal,
   ): Promise<import('./types').ConversationView[]> {
@@ -1101,7 +1200,12 @@ export class ClientController {
       signal?.throwIfAborted();
       const page = validateWire<import('./types').ConversationPage>(
         'ConversationPage',
-        await this.transport.listConversations(cursor, signal, 'all'),
+        await this.transport.listConversations(
+          cursor,
+          signal,
+          'all',
+          LIBRARY_PAGE,
+        ),
       );
       if (
         this.disposed ||
@@ -1614,7 +1718,13 @@ export class ClientController {
     const workspace =
       event.type === 'context.updated' &&
       this.state.workspace?.conversation_id === event.conversation_id
-        ? { ...this.state.workspace, context_usage: event.payload }
+        ? {
+            ...this.state.workspace,
+            context_usage: withKeptBreakdown(
+              this.state.workspace.context_usage,
+              event.payload,
+            ),
+          }
         : this.state.workspace;
     this.update({ projection: next, activity, workspace });
     if (
@@ -2018,6 +2128,18 @@ export class ClientController {
     this.query(() =>
       this.transport.composerCommand?.(conversation, { command_id }, signal),
     );
+  /** The person's Undo on a setting Row-Bot changed (its step's result message). */
+  undoSettingChange = (
+    conversation: string,
+    message_id: string,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.undoSettingChange?.(conversation, { message_id }, signal),
+    );
+  /** One of Row-Bot's guides, from the copy this install ships. */
+  guidePage = (route: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.guidePage?.(route, signal));
   private setDraftStatus(id: string, status: ClientState['draftStatus']): void {
     this.draftStates.set(id, status);
     if (this.state.selectedConversationId === id)
@@ -2323,6 +2445,15 @@ export class ClientController {
   recentConversations = (signal?: AbortSignal) =>
     this.query(() =>
       this.transport.listConversations(undefined, signal, 'all'),
+    );
+  /** The newest conversations of one listing group, one page of `limit`. */
+  conversationsOfGroup = (
+    group: import('./types').ConversationListGroup,
+    limit: number,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.listConversations(undefined, signal, group, limit),
     );
   library = (
     kind: 'artifact' | 'workspace',
@@ -2771,6 +2902,71 @@ export class ClientController {
     this.query(() =>
       this.transport.conversationLinks?.(conversationId, signal),
     );
+  /** The person's ticks and sent choices on this chat's answer components (F3). */
+  answerState = (conversationId: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.answerState?.(conversationId, signal));
+  /** One tick or sent choice, checked against the revision last read. */
+  saveAnswerState = (conversationId: string, change: AnswerStateChange) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.saveAnswerState)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.saveAnswerState(conversationId, change, signal);
+    });
+  /** One frame address for a visual in a reply (F3): served once, sandboxed, no network. */
+  visualFrame = (
+    conversationId: string,
+    html: string,
+    theme: PageTheme,
+    signal?: AbortSignal,
+  ) =>
+    this.authenticatedResult((current) => {
+      if (!this.transport.createVisualFrame)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.createVisualFrame(
+        conversationId,
+        { html, theme },
+        current,
+      );
+    }, signal);
+  /** A visual in a reply as a page beside its chat: the person's "Open as page" (F3). */
+  createVisualPage = (conversationId: string, title: string, html: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.createVisualPage)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.createVisualPage(
+        conversationId,
+        { title, html },
+        signal,
+      );
+    });
+  /** "Save as a skill" (C1): this chat's offers and drafts. */
+  skillOffers = (conversationId: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.skillOffers?.(conversationId, signal));
+  /** Draft a skill from the turn that ends with this reply (an offer, or "Save as skill"). */
+  draftSkill = (
+    conversationId: string,
+    messageId: string,
+    offerId?: string,
+    cancel?: AbortSignal,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.draftSkill)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.draftSkill(
+        conversationId,
+        offerId
+          ? { message_id: messageId, offer_id: offerId }
+          : { message_id: messageId },
+        signal,
+      );
+    }, cancel);
+  /** "Not now": the offer closes and its task isn't offered again for a while. */
+  dismissSkillOffer = (conversationId: string, offerId: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.dismissSkillOffer)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.dismissSkillOffer(conversationId, offerId, signal);
+    });
   /** One frame address for a page, served once to its sandboxed frame. */
   pageFrame = (pageId: string, theme: PageTheme, signal?: AbortSignal) =>
     this.authenticatedResult((current) => {
@@ -2819,6 +3015,9 @@ export class ClientController {
     this.query(() => this.transport.media?.(filter, signal));
   setMediaTags = (ref: string, tags: string[]) =>
     this.query(() => this.transport.setMediaTags?.(ref, tags));
+  /** The outputs list (W3): a chat's Outputs pane, Library › Media, the phone's Files. */
+  outputs = (filter: OutputFilter, signal?: AbortSignal) =>
+    this.query(() => this.transport.outputs?.(filter, signal));
   /** A video project (5.3.1 B3): read, change, go back, make again. */
   videoProject = (projectId: string, version?: number, signal?: AbortSignal) =>
     this.query(() => this.transport.videoProject?.(projectId, version, signal));
@@ -2828,11 +3027,97 @@ export class ClientController {
     this.query(() => this.transport.restoreVideoProject?.(projectId, number));
   makeVideoProject = (projectId: string) =>
     this.query(() => this.transport.makeVideoProject?.(projectId));
+  approveVideoScenes = (projectId: string, approval: VideoSceneApproval) =>
+    this.query(() => this.transport.approveVideoScenes?.(projectId, approval));
+  videoSceneFrame = (
+    projectId: string,
+    sceneId: string,
+    version?: number,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.videoSceneFrame?.(projectId, sceneId, version, signal),
+    );
   /** What conversations wait for (5.3.1); a stopped one starts nothing. */
   waits = (signal?: AbortSignal) =>
     this.query(() => this.transport.waits?.(signal));
   stopWait = (waitId: string) =>
     this.query(() => this.transport.stopWait?.(waitId));
+  /** A watch's Pause, Resume, Check now and Extend; /watch with no model call (B4). */
+  controlWatch = (waitId: string, body: import('./types').WatchControl) =>
+    this.query(() => this.transport.controlWatch?.(waitId, body));
+  setWatch = (conversationId: string, body: import('./types').WatchCreate) =>
+    this.query(() => this.transport.setWatch?.(conversationId, body));
+  /** The activity log (D1): every tool action, its outcome and who decided. */
+  activity = (
+    filters: import('./types').ActivityFilters,
+    signal?: AbortSignal,
+  ) => this.query(() => this.transport.activity?.(filters, signal));
+  activitySummary = (since: number, signal?: AbortSignal) =>
+    this.query(() => this.transport.activitySummary?.(since, signal));
+  exportActivity = (body: import('./types').ActivityExportRequest) =>
+    this.query(() => this.transport.exportActivity?.(body));
+  clearActivity = () => this.query(() => this.transport.clearActivity?.());
+  /** Always allow (D1): the person's standing rules; a rule is made only from a card. */
+  approvalRules = (signal?: AbortSignal) =>
+    this.query(() => this.transport.approvalRules?.(signal));
+  createApprovalRule = (body: import('./types').ApprovalRuleCreate) =>
+    this.query(() => this.transport.createApprovalRule?.(body));
+  updateApprovalRule = (
+    ruleId: string,
+    body: import('./types').ApprovalRuleUpdate,
+  ) => this.query(() => this.transport.updateApprovalRule?.(ruleId, body));
+  deleteApprovalRule = (ruleId: string) =>
+    this.query(() => this.transport.deleteApprovalRule?.(ruleId));
+  dryRunApprovalRule = (
+    body: import('./types').ApprovalRuleDryRunRequest,
+    signal?: AbortSignal,
+  ) => this.query(() => this.transport.dryRunApprovalRule?.(body, signal));
+  /** Proactive Row-Bot (see `features/proactive/proactive-state.ts`). */
+  proactiveMoments = (signal?: AbortSignal) =>
+    this.query(() => this.transport.proactiveMoments?.(signal));
+  proactiveMoment = (momentId: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.proactiveMoment?.(momentId, signal));
+  proactiveFeedback = (
+    momentId: string,
+    feedback: import('./types').ProactiveFeedback,
+  ) => this.query(() => this.transport.proactiveFeedback?.(momentId, feedback));
+  proactiveActivity = (before?: number, limit?: number, signal?: AbortSignal) =>
+    this.query(() => this.transport.proactiveActivity?.(before, limit, signal));
+  proactiveSettings = (signal?: AbortSignal) =>
+    this.query(() => this.transport.proactiveSettings?.(signal));
+  changeProactiveSettings = (
+    change: import('./types').ProactiveSettingsChange,
+  ) => this.query(() => this.transport.changeProactiveSettings?.(change));
+  addProactiveRule = (rule: import('./types').ProactiveRuleWrite) =>
+    this.query(() => this.transport.addProactiveRule?.(rule));
+  changeProactiveRule = (
+    ruleId: string,
+    rule: import('./types').ProactiveRuleWrite,
+  ) => this.query(() => this.transport.changeProactiveRule?.(ruleId, rule));
+  deleteProactiveRule = (ruleId: string) =>
+    this.query(() => this.transport.deleteProactiveRule?.(ruleId));
+  proactiveDrafts = (signal?: AbortSignal) =>
+    this.query(() => this.transport.proactiveDrafts?.(signal));
+  proactiveDraft = (draftId: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.proactiveDraft?.(draftId, signal));
+  saveProactiveDraft = (
+    draftId: string,
+    edit: import('./types').ProactiveDraftEdit,
+  ) => this.query(() => this.transport.saveProactiveDraft?.(draftId, edit));
+  askToSendProactiveDraft = (draftId: string) =>
+    this.query(() => this.transport.askToSendProactiveDraft?.(draftId));
+  answerProactiveDraftSend = (
+    draftId: string,
+    answer: import('./types').ProactiveDraftSendAnswer,
+  ) =>
+    this.query(() =>
+      this.transport.answerProactiveDraftSend?.(draftId, answer),
+    );
+  proactivePreview = (signal?: AbortSignal) =>
+    this.query(() => this.transport.proactivePreview?.(signal));
+  noteProactiveBoundary = (boundary: import('./types').ProactiveBoundary) =>
+    this.query(() => this.transport.noteProactiveBoundary?.(boundary));
   /** Sandboxes (5.3.1 B4): second Row-Bots on made-up data. */
   rowBotSandboxes = (signal?: AbortSignal) =>
     this.query(() => this.transport.rowBotSandboxes?.(signal));
@@ -2840,7 +3125,7 @@ export class ClientController {
     this.query(() => this.transport.createRowBotSandbox?.(body));
   actOnRowBotSandbox = (
     sandboxId: string,
-    action: 'start' | 'stop' | 'reset',
+    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
   ) => this.query(() => this.transport.actOnRowBotSandbox?.(sandboxId, action));
   rowBotSandboxLink = (sandboxId: string) =>
     this.query(() => this.transport.rowBotSandboxLink?.(sandboxId));
@@ -2952,6 +3237,84 @@ export class ClientController {
   /** Ollama on this computer: running with models, installed, or not installed. */
   localRuntime = (signal?: AbortSignal) =>
     this.query(() => this.transport.localRuntime?.(signal));
+  /** Local model servers answering on their usual loopback ports, asked once when called. */
+  localServers = (signal?: AbortSignal) =>
+    this.query(() => this.transport.localServers?.(signal));
+  /** Use on a found local server: connect it and list its models as refs; the chosen model is then checked. */
+  connectLocalServer = (
+    kind: 'ollama' | 'lmstudio' | 'vllm' | 'llama_cpp',
+    port: number,
+    model?: string,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.connectLocalServer)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.connectLocalServer({ kind, port, model }, signal);
+    });
+  /** Run on this computer (E1): this computer, the pinned models and what is installed. */
+  localModelRuntime = (signal?: AbortSignal) =>
+    this.query(() => this.transport.localModelRuntime?.(signal));
+  /** The person pressed Download; `downloadBytes` is the size the button showed. */
+  installLocalModel = (modelId: string, downloadBytes: number) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.installLocalModel)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.installLocalModel(
+        { model_id: modelId, download_bytes: downloadBytes },
+        signal,
+      );
+    });
+  /** Stop a download (it resumes later) and the model server. */
+  stopLocalModelRuntime = () =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.stopLocalModelRuntime)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.stopLocalModelRuntime(signal);
+    });
+  /** Remove one model, or (no id) the runtime and every model. */
+  removeLocalModelRuntime = (modelId?: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.removeLocalModelRuntime)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.removeLocalModelRuntime(
+        modelId ? { model_id: modelId } : {},
+        signal,
+      );
+    });
+  /** Read this computer's graphics card and memory again. */
+  repairLocalModelRuntime = () =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.repairLocalModelRuntime)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.repairLocalModelRuntime(signal);
+    });
+  /** Row-Bot Voice's streaming speech models: the pick for this computer and what is installed. */
+  speechModels = (signal?: AbortSignal) =>
+    this.query(() => this.transport.speechModels?.(signal));
+  /** The person pressed Download; `downloadBytes` is the size the button showed. */
+  installSpeechModel = (modelId: string, downloadBytes: number) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.installSpeechModel)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.installSpeechModel(
+        { model_id: modelId, download_bytes: downloadBytes },
+        signal,
+      );
+    });
+  /** Stop a speech-model download (it resumes on the next Download). */
+  stopSpeechModelDownload = () =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.stopSpeechModelDownload)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.stopSpeechModelDownload(signal);
+    });
+  /** Delete a downloaded speech model (Talk goes back to Whisper if it used it). */
+  removeSpeechModel = (modelId: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.removeSpeechModel)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.removeSpeechModel({ model_id: modelId }, signal);
+    });
   /** One short message to the model just chosen; the result is in words. */
   testChosenModel = () =>
     this.authenticatedResult((signal) => {
@@ -3443,6 +3806,62 @@ export class ClientController {
     this.query(() =>
       this.transport.browserAction?.(conversation, action, signal),
     );
+  /** Show Row-Bot how (C3): the demo in this chat's pane, its controls and its narration. */
+  browserDemo = (conversation: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.browserDemo?.(conversation, signal));
+  startBrowserDemo = (conversation: string) =>
+    this.query(() => this.transport.startBrowserDemo?.(conversation));
+  controlBrowserDemo = (
+    conversation: string,
+    demo: string,
+    action: 'stop' | 'undo' | 'discard',
+  ) =>
+    this.query(() =>
+      this.transport.controlBrowserDemo?.(conversation, demo, action),
+    );
+  setBrowserDemoAlways = (
+    conversation: string,
+    demo: string,
+    step: number,
+    always: boolean,
+  ) =>
+    this.query(() =>
+      this.transport.setBrowserDemoAlways?.(conversation, demo, step, always),
+    );
+  sendBrowserDemoNarration = (
+    conversation: string,
+    demo: string,
+    offset: number,
+    audio: Blob,
+  ) =>
+    this.query(() =>
+      this.transport.sendBrowserDemoNarration?.(
+        conversation,
+        demo,
+        offset,
+        audio,
+      ),
+    );
+  /** Draft a skill from the steps the person showed. */
+  draftDemoSkill = (
+    conversation: string,
+    demo: string,
+    purpose: string,
+    cancel?: AbortSignal,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.draftDemoSkill)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.draftDemoSkill(
+        conversation,
+        demo,
+        { purpose },
+        signal,
+      );
+    }, cancel);
+  /** Try it: a new chat with the skill pinned and its request in the composer, unsent. */
+  trySkill = (name: string) =>
+    this.query(() => this.transport.trySkill?.(name));
   browserSites = (signal?: AbortSignal) =>
     this.query(() => this.transport.browserSites?.(signal));
   clearBrowserSites = (site: string | null, signal?: AbortSignal) =>
@@ -4070,6 +4489,20 @@ export class ClientController {
       throw clientError({ code: 'protocol_incompatible' });
     return result.options;
   };
+  startOpenRouterSignIn = () =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.startOpenRouterSignIn)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.startOpenRouterSignIn(signal);
+    });
+  openRouterSignIn = (flow: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.openRouterSignIn?.(flow, signal));
+  cancelOpenRouterSignIn = (flow: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.cancelOpenRouterSignIn)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.cancelOpenRouterSignIn(flow, signal);
+    });
   cancelSubscriptionStart = (command: string) =>
     this.authenticatedResult((signal) => {
       if (!this.transport.cancelSubscriptionStart)
@@ -4601,6 +5034,95 @@ export class ClientController {
     }, signal);
   cancelDataBackupUpload = (upload: string) =>
     this.query(() => this.transport.cancelDataBackupUpload?.(upload));
+  memoryImportSources = (signal?: AbortSignal) =>
+    this.query(() => this.transport.memoryImportSources?.(signal));
+  beginMemoryImport = (signal?: AbortSignal) =>
+    this.query(() => this.transport.beginMemoryImport?.(signal));
+  memoryImport = (batch: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.memoryImport?.(batch, signal));
+  discardMemoryImport = (batch: string) =>
+    this.query(() => this.transport.discardMemoryImport?.(batch));
+  uploadMemoryImportFile = (
+    batch: string,
+    file: File,
+    progress?: (sent: number) => void,
+    signal?: AbortSignal,
+  ) =>
+    this.authenticatedResult((current) => {
+      if (!this.transport.uploadMemoryImportFile)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.uploadMemoryImportFile(
+        batch,
+        file,
+        progress,
+        current,
+      );
+    }, signal);
+  removeMemoryImportFile = (batch: string, file: string) =>
+    this.query(() => this.transport.removeMemoryImportFile?.(batch, file));
+  addMemoryImportText = (batch: string, text: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.addMemoryImportText?.(batch, text, signal));
+  memoryImportStep = (
+    batch: string,
+    step: 'scan' | 'conversations' | 'cancel',
+    signal?: AbortSignal,
+  ) => this.query(() => this.transport.memoryImportStep?.(batch, step, signal));
+  memoryImportCandidates = (batch: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.memoryImportCandidates?.(batch, signal));
+  previewMemoryImport = (
+    batch: string,
+    items: import('./types').MemoryImportPreviewRequest['items'],
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.previewMemoryImport?.(batch, items, signal),
+    );
+  memoryImportPreview = (batch: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.memoryImportPreview?.(batch, signal));
+  applyMemoryImport = (
+    batch: string,
+    command: Omit<import('./types').MemoryImportApply, 'client_session_id'>,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.applyMemoryImport)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.applyMemoryImport(batch, command, signal);
+    });
+  undoMemoryImport = (batch: string, command: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.undoMemoryImport)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.undoMemoryImport(batch, command, signal);
+    });
+  memoryReviewOverview = (importBatch?: string, signal?: AbortSignal) =>
+    this.query(() =>
+      this.transport.memoryReviewOverview?.(importBatch, signal),
+    );
+  beginMemoryReview = (importBatch?: string) =>
+    this.query(() => this.transport.beginMemoryReview?.(importBatch));
+  memoryReview = (run: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.memoryReview?.(run, signal));
+  discardMemoryReview = (run: string) =>
+    this.query(() => this.transport.discardMemoryReview?.(run));
+  cancelMemoryReview = (run: string) =>
+    this.query(() => this.transport.cancelMemoryReview?.(run));
+  memoryReviewProposals = (run: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.memoryReviewProposals?.(run, signal));
+  applyMemoryReview = (
+    run: string,
+    command: Omit<import('./types').MemoryReviewApply, 'client_session_id'>,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.applyMemoryReview)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.applyMemoryReview(run, command, signal);
+    });
+  undoMemoryReview = (run: string, command: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.undoMemoryReview)
+        throw clientError({ code: 'unsupported_command' });
+      return this.transport.undoMemoryReview(run, command, signal);
+    });
   insights = (signal?: AbortSignal) =>
     this.query(() => this.transport.insights?.(signal));
   insightReceipt = (command: string, signal?: AbortSignal) =>
@@ -4623,7 +5145,7 @@ export class ClientController {
       throw clientError({ code: 'protocol_incompatible' });
     return result;
   };
-  /** Learning (preview): only when the handshake offers `learning:preview`. */
+  /** Learning (preview). */
   learning = (signal?: AbortSignal) =>
     this.query(() => this.transport.learning?.(signal));
   learningTraining = (signal?: AbortSignal) =>
@@ -4632,6 +5154,8 @@ export class ClientController {
     this.query(() => this.transport.learningDownload?.(signal));
   learningHardware = (refresh = false, signal?: AbortSignal) =>
     this.query(() => this.transport.learningHardware?.(refresh, signal));
+  learningModels = (search: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.learningModels?.(search, signal));
   learningConversation = (conversation: string, signal?: AbortSignal) =>
     this.query(() =>
       this.transport.learningConversation?.(conversation, signal),
@@ -5006,6 +5530,26 @@ export class ClientController {
       if (!this.transport.updateModelContext)
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.updateModelContext(body, signal);
+    });
+  /** One local model's settings sheet (U1): its window, Thinking and reply length. */
+  localModelSettings = (modelRef: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.localModelSettings?.(modelRef, signal));
+  saveLocalModelSettings = (
+    body: import('./types').LocalModelSettingsMutation,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.saveLocalModelSettings)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.saveLocalModelSettings(body, signal);
+    });
+  /** The person pressed "Reload in LM Studio at N". */
+  reloadLocalModelInLmStudio = (
+    body: import('./types').LocalModelReloadRequest,
+  ) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.reloadLocalModelInLmStudio)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.reloadLocalModelInLmStudio(body, signal);
     });
   /**
    * Star or unstar a model. The composer's list changes at once and settles on
@@ -5454,7 +5998,11 @@ export class ClientController {
       command_id: identity,
       client_session_id: session,
       type,
-      payload,
+      // A message says which zone its device is in: "local time" means this device's (M10).
+      payload:
+        type === 'conversation.submit'
+          ? { ...payload, time_zone: deviceTimeZone() }
+          : payload,
       expected_revision: revision,
     } as Command;
     const receipt = await this.command(target, command, identity);
@@ -5824,6 +6372,10 @@ export class ClientController {
     this.unsavedDrafts.clear();
     if (this.noticeTimer) clearInterval(this.noticeTimer);
     this.noticeTimer = null;
+    if (this.listSignal) clearTimeout(this.listSignal);
+    this.listSignal = null;
+    if (this.firstScreenTimer) clearTimeout(this.firstScreenTimer);
+    this.firstScreenTimer = null;
     this.noticeListeners.clear();
     this.lifetime.abort();
     this.selection.abort();

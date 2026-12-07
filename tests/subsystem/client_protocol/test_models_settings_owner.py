@@ -69,7 +69,9 @@ def test_picker_keeps_unavailable_current_and_only_starred_available_choices():
         "model:openai:current", "model:openai:ready",
     }
     assert picker["options"][0]["available"] is False
-    assert "unavailable" in picker["warning"]
+    # By the model's name, in /status's words: never "default" or "refresh the catalog" (W3).
+    assert picker["warning"] == (
+        "current can't run: OpenAI API isn't connected. Connect it below, or choose another model.")
 
 
 
@@ -86,7 +88,14 @@ def test_a_saved_model_its_provider_no_longer_lists_says_so():
 def test_a_saved_model_whose_provider_has_listed_nothing_keeps_the_general_warning():
     rows = (_row("model:google:veo-3.1-generate-preview", category="video", ready=True),)
     picker = owner._picker("image", "model:openai:gpt-image-1", rows, enabled=True)
-    assert picker["warning"].startswith("Current Image default is unavailable.")
+    assert picker["warning"] == (
+        "gpt-image-1 isn't available right now. Check OpenAI API below, or choose another model.")
+
+
+def test_a_local_default_that_is_gone_names_the_model_and_ollama():
+    picker = owner._picker("chat", "model:ollama:qwen3:8b", (), enabled=None)
+    assert picker["warning"] == (
+        "qwen3:8b isn't available in Ollama Local right now. Check it below, or choose another model.")
 
 
 def test_legacy_media_defaults_remain_provider_qualified():
@@ -127,19 +136,18 @@ def test_surface_default_writes_real_owner_and_rejects_unavailable(monkeypatch):
     assert tool.value == "openai/image"
 
 
-def test_context_write_requires_current_policy_and_uses_existing_setters(monkeypatch):
+def test_cloud_reading_limit_is_saved_whatever_the_main_model_is(monkeypatch):
     from row_bot import models
 
     calls = []
-    monkeypatch.setattr(owner, "read_models_settings", lambda **kwargs: {"context": {"policy_kind": "provider"}})
+    monkeypatch.setattr(owner, "read_models_settings", lambda **kwargs: {"context": {"policy_kind": "local"}})
     monkeypatch.setattr(models, "validate_context_size", lambda cap: calls.append(("validate", cap)))
     monkeypatch.setattr(models, "set_cloud_context_size", lambda cap: calls.append(("set", cap)))
     monkeypatch.setattr(models, "clear_cloud_context_override", lambda: calls.append(("auto", None)))
-    owner.update_model_context("provider", 65536, validate=lambda: None)
-    owner.update_model_context("provider", None, validate=lambda: None)
+    monkeypatch.setattr(models, "set_context_size", lambda cap: calls.append(("local", cap)))
+    owner.update_model_context(65536, validate=lambda: None)
+    owner.update_model_context(None, validate=lambda: None)
     assert calls == [("validate", 65536), ("set", 65536), ("auto", None)]
-    with pytest.raises(ValueError, match="context_policy_changed"):
-        owner.update_model_context("local", 65536, validate=lambda: None)
 
 
 def test_models_view_prefers_actual_brain_runtime_and_never_probes_context(monkeypatch):

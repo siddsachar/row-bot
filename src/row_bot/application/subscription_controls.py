@@ -24,6 +24,9 @@ from row_bot.runtime import admissions
 
 PROVIDERS = ("codex", "xai_oauth")
 ACTIONS = frozenset({"start", "check", "submit", "cancel", "disconnect", "restore"})
+# A second Start from the same window picks up its waiting sign-in (the same page and code) while it has at
+# least this long left; with less, a new one replaces it (V3).
+REUSE_SECONDS = 60
 logger = logging.getLogger(__name__)
 
 
@@ -58,10 +61,28 @@ def _provider(provider_id: str) -> None:
 
 def _connection_changed(provider_id: str, *, connected: bool = True) -> None:
     """A sign-in was saved, removed or restored: runtimes forget the old one, Settings › Models shows it (B411)."""
+    from row_bot.application.client_diagnosis import recheck_sign_ins
     from row_bot.application.provider_settings_commands import invalidate_provider_runtime
     from row_bot.providers.model_catalog_cache import provider_connection_changed
     invalidate_provider_runtime()
     provider_connection_changed(provider_id, connected=connected)
+    recheck_sign_ins()  # Monitor's kept sign-in check follows at once (W18).
+    if provider_id == "codex" and connected:
+        _default_image_model_to_chatgpt()
+
+
+def _default_image_model_to_chatgpt() -> None:
+    """A ChatGPT plan makes images too: with no image model chosen yet, it becomes ChatGPT's, switched on."""
+    from row_bot.providers.codex_media import CODEX_IMAGE_MODEL, codex_images_plan_note
+    from row_bot.tools import registry as tool_registry
+    try:
+        if tool_registry.get_tool_config("image_gen", "model", None) or codex_images_plan_note():
+            return
+        tool_registry.set_tool_config("image_gen", "model", f"codex/{CODEX_IMAGE_MODEL}")
+        # "Make me a picture" then just works, with no "Turn on Image Generation?" first.
+        tool_registry.set_enabled("image_gen", True)
+    except Exception:
+        logger.warning("Could not default the image model to ChatGPT", exc_info=True)
 
 
 def _expiry(value: Any) -> str | None:
@@ -304,6 +325,39 @@ class SubscriptionFlows:
             self._cancel(item)
             if item.thread is not None and item.thread is not threading.current_thread():
                 item.thread.join(2)
+
+    def _waiting_for(self, owner_id: str, provider_id: str, command_id: object) -> _Flow | None:
+        """This window's sign-in to this provider that only waits for the person, with time left (V3)."""
+        with self._lock:
+            return next((item for item in reversed(tuple(self._flows.values()))
+                         if item.owner_id == owner_id and item.provider_id == provider_id
+                         and item.operation_kind == "signin" and item.start_command != command_id
+                         and item.state == "waiting" and item.flow is not None and not item.active
+                         and not item.published and not item.cancel.is_set() and item.pending_tokens is None
+                         and item.deadline - self._clock() >= REUSE_SECONDS), None)
+
+    def _start_again(self, owner_id: str, key: str, command: dict, flow: _Flow, validate: Callable[[], None],
+                     validate_review: Callable[[dict], None]) -> dict:
+        """A Start answered with the window's waiting sign-in: nothing new is asked of the provider, so the page
+        already open, and the code on it, stay the ones that finish it (V3)."""
+        payload = command["payload"]
+        try:
+            replay = admissions.claim_command(owner_id, key, command, f"subscription:{flow.provider_id}")
+        except admissions.AdmissionError as exc:
+            raise SubscriptionError(str(exc)) from None
+        if replay is not None:
+            validate()
+            return {**replay, "flow": asdict(self._snapshot(flow))}
+        try:
+            validate_review(review_action(flow.provider_id, payload.get("provider_revision"), "start",
+                                          payload.get("value"), validate=validate))
+        except Exception:
+            admissions.reject_command(owner_id, key, "subscription_review_invalid")
+            raise SubscriptionError("subscription_review_invalid") from None
+        result = self._result(command["command_id"], flow)
+        admissions.complete_command(owner_id, key, self._durable(result))
+        validate()
+        return result
 
     def revoke_owner(self, owner_id: str) -> bool:
         with self._lock:
@@ -618,6 +672,9 @@ class SubscriptionFlows:
             from row_bot import secret_store
             if not secret_store.is_available():  # A locked keychain: say so before any sign-in begins (B370).
                 raise SubscriptionError("subscription_storage_unavailable")
+            waiting = self._waiting_for(owner_id, provider_id, command.get("command_id"))
+            if waiting is not None:
+                return self._start_again(owner_id, key, command, waiting, validate, validate_review)
             self._replace_waiting(provider_id, command.get("command_id"))
             with self._lock:
                 if self._closed:

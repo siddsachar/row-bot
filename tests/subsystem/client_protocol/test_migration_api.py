@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 from uuid import uuid4
@@ -195,12 +196,12 @@ def test_migration_conflict_requires_explicit_overwrite_and_preserves_restore_co
     source = create_realistic_hermes_home(tmp_path / "source")
     target = tmp_path / "target"
     target.mkdir()
-    original = "# Existing persona\n"
-    (target / "identity").mkdir()
-    (target / "identity" / "SOUL.md").write_text(original, encoding="utf-8")
+    original = json.dumps({"identity": {"personality": "Existing persona."}})
+    (target / "user_config.json").write_text(original, encoding="utf-8")
     preview = client_migration.scan_migration(owner_id="local", provider="hermes", source=str(source), target=str(target))
-    conflict = next(item for item in preview["items"] if item["target"] == str(Path("identity") / "SOUL.md"))
+    conflict = next(item for item in preview["items"] if item["id"] == "identity:personality")
     assert conflict["status"] == "conflict"
+    assert conflict["target"] == "Settings › Preferences › Personality"
     params = dict(owner_id="local", plan_id=preview["plan_id"], revision=preview["revision"], selected_ids=[conflict["id"]])
     with pytest.raises(Exception, match="invalid_migration_selection"):
         client_migration.review_migration_apply(**params, overwrite=False)
@@ -211,12 +212,13 @@ def test_migration_conflict_requires_explicit_overwrite_and_preserves_restore_co
         review_digest=review["review_digest"], confirmed=True,
     )
     assert receipt["status"] == "completed"
-    assert (target / "identity" / "SOUL.md").read_text(encoding="utf-8") == (source / "SOUL.md").read_text(encoding="utf-8")
-    backups = list((target / "migration-backups").glob("*/identity/SOUL.md"))
+    saved = json.loads((target / "user_config.json").read_text(encoding="utf-8"))
+    assert saved["identity"]["personality"] == "Calm, direct, remembers commitments, prefers concise plans."
+    backups = list((target / "migration-backups").glob("*/user_config.json"))
     assert len(backups) == 1
     assert backups[0].read_text(encoding="utf-8") == original
-    shutil.copy2(backups[0], target / "identity" / "SOUL.md")
-    assert (target / "identity" / "SOUL.md").read_text(encoding="utf-8") == original
+    shutil.copy2(backups[0], target / "user_config.json")
+    assert (target / "user_config.json").read_text(encoding="utf-8") == original
 
 
 def test_migration_finds_the_old_app_in_its_usual_folder(tmp_path, monkeypatch):
@@ -263,6 +265,25 @@ def test_migration_sources_name_the_usual_folders_on_the_computer_row_bot_runs_o
     assert result.json() == elsewhere.json()
     assert result.json()["sources"][0] == {"provider": "hermes", "label": "Hermes Agent",
                                            "found": True, "place": "~/.hermes"}
+
+
+@pytest.mark.platform
+def test_a_long_hermes_home_is_found_and_named_by_its_variable(tmp_path, monkeypatch):
+    """W7: a HERMES_HOME deep under the home folder is detected; its path never reaches the page."""
+    home = tmp_path / "home"
+    deep = home / "Documents" / "assistants" / "hermes-agent-profiles" / "work-laptop-profile-2026" / "hermes"
+    create_realistic_hermes_home(deep)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("HERMES_HOME", str(deep))
+    local, _, _ = client_app()
+    with local:
+        _, headers = bootstrap(local)
+        result = local.get("/api/v1/system/migration/sources", headers=headers)
+    assert result.status_code == 200, result.text
+    variable = "%HERMES_HOME%" if os.name == "nt" else "$HERMES_HOME"
+    assert result.json()["sources"][0] == {"provider": "hermes", "label": "Hermes Agent",
+                                           "found": True, "place": variable}
+    assert "hermes-agent-profiles" not in result.text
 
 
 def test_browse_picks_the_folder_once_and_a_rescan_reuses_that_preview(tmp_path, monkeypatch):

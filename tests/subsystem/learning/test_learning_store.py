@@ -56,7 +56,7 @@ def test_reads_never_create_the_store(data_dir, clock):
     assert learning_files(data_dir) == []
 
 
-def test_nothing_is_written_or_created_while_learning_is_off(data_dir, clock):
+def test_nothing_is_written_or_created_while_learning_is_off(data_dir, learning_off, clock):
     store = LearningStore(clock=clock)
     attempts = [
         lambda: store.put(episode("chat-1")),
@@ -68,7 +68,7 @@ def test_nothing_is_written_or_created_while_learning_is_off(data_dir, clock):
         with pytest.raises(LearningStoreError) as error:
             write()
         assert error.value.code == "learning_off"
-    assert learning_files(data_dir) == []
+    assert learning_files(data_dir) == ["learning_config.json"]  # only the person's "off"
 
 
 def test_turning_learning_on_or_the_first_write_while_on_creates_the_store(learning_on, clock):
@@ -169,6 +169,26 @@ def test_leftovers_of_an_interrupted_blob_write_are_swept(learning_on, clock):
     clock.advance(BLOB_GRACE_SECONDS + 10)
     assert store.gc_blobs() == 3  # the temp file, the row-less file, and the unreferenced blob
     assert not leftover.exists() and not orphan.exists()
+
+
+def _bytes_on_disk(store: LearningStore) -> int:
+    files = [path for path in store.blobs_dir.rglob("*") if path.is_file()]
+    files += [path for path in (store.path, store.path.with_name(store.path.name + "-wal")) if path.is_file()]
+    return sum(path.stat().st_size for path in files)
+
+
+def test_the_size_learning_reports_is_what_its_files_take_as_blobs_come_and_go(learning_on, clock):
+    store = LearningStore(clock=clock)
+    kept = store.put_blob(b"referenced by chat-1")
+    store.put_blob(b"nothing names this")
+    store.put(decision("chat-1", raw_output_blob=kept, executed="raw"))
+    assert store.storage_bytes() == _bytes_on_disk(store) > 0
+
+    clock.advance(BLOB_GRACE_SECONDS + 1)
+    assert store.gc_blobs() == 1
+    assert store.storage_bytes() == _bytes_on_disk(store)
+    assert store.purge_thread("chat-1").blobs_freed == 1
+    assert store.storage_bytes() == _bytes_on_disk(store)
 
 
 def test_a_fresh_store_is_at_the_current_schema_and_reopening_changes_nothing(learning_on, clock):
@@ -324,3 +344,18 @@ def test_delete_all_while_the_file_is_open_elsewhere_deletes_nothing(learning_on
             store.delete_all()
     assert error.value.code == "learning_data_busy"
     assert store.find("episode") == [episode("chat-1")]
+
+
+def test_delete_all_takes_a_change_tests_progress_and_the_arms_kept_results_too(learning_on, clock):
+    # FL8: the folder's own files are learning data too; a test's progress names the lesson it tested.
+    from row_bot.learning import changes, evaluation
+
+    store = LearningStore(clock=clock)
+    store.put(episode("chat-1"))
+    folder = learning_on / "learning"
+    folder.mkdir(exist_ok=True)
+    (folder / changes.PROGRESS_FILE).write_text('{"title": "Use UK-grown produce"}', encoding="utf-8")
+    (folder / evaluation.CACHE_FILE).write_text('{"entries": {}}', encoding="utf-8")
+
+    assert store.delete_all().deleted is True
+    assert learning_files(learning_on) == ["learning_config.json"]

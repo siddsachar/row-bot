@@ -148,14 +148,14 @@ def test_a_token_the_worker_refreshes_is_handed_back_to_be_written_to_the_person
 def test_the_worker_environment_is_bound_to_the_throwaway_folder_without_keys_or_row_bot_switches(monkeypatch,
                                                                                                 tmp_path):
     monkeypatch.setenv("ROW_BOT_DATA_DIR", "C:/the/person")
-    monkeypatch.setenv("ROW_BOT_LEARNING_PREVIEW", "1")
+    monkeypatch.setenv("ROW_BOT_LEARNING_PRACTICE", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-from-the-environment")
     monkeypatch.setenv("PYTHONPATH", "somewhere")
 
     environment = eval_worker.worker_environment(tmp_path / "data")
 
     assert environment["ROW_BOT_DATA_DIR"] == str(tmp_path / "data")
-    assert "ROW_BOT_LEARNING_PREVIEW" not in environment and "OPENAI_API_KEY" not in environment
+    assert "ROW_BOT_LEARNING_PRACTICE" not in environment and "OPENAI_API_KEY" not in environment
     assert "PYTHONPATH" not in environment and environment["ROW_BOT_AUTO_START_OLLAMA"] == "0"
 
 
@@ -414,6 +414,35 @@ def test_row_bots_own_server_is_handed_over_while_it_runs_with_its_current_key(m
     assert unsupported == ["new"]
 
 
+def test_personal_arms_free_the_card_from_the_built_in_server_unless_an_arm_runs_on_it(monkeypatch):
+    import sys
+    import types
+
+    from row_bot.providers import custom
+
+    released: list[bool] = []
+    built_in = types.ModuleType("row_bot.local_runtime.server")
+    built_in.release_gpu = lambda: released.append(True) or True
+    monkeypatch.setitem(sys.modules, "row_bot.local_runtime.server", built_in)
+    endpoints = {
+        "custom_openai_row-bot-personal-row-bot": {"id": "row-bot-personal-row-bot", "profile": "llama_cpp",
+                                                   "base_url": "http://127.0.0.1:8123/v1", "managed": "learning"},
+        "custom_openai_llamacpp": {"id": "llamacpp", "profile": "llama_cpp", "base_url": "http://127.0.0.1:8125/v1",
+                                   "managed": "local"},
+    }
+    monkeypatch.setattr(custom, "get_custom_endpoint", lambda provider: dict(endpoints[provider]))
+    monkeypatch.setattr(custom, "managed_connection", lambda found, start=True: ("http://127.0.0.1:8124/v1", "key-1"))
+    personal = eval_worker.WorkerArm("new", "model:custom_openai_row-bot-personal-row-bot:row-bot-personal-v2")
+    on_built_in = eval_worker.WorkerArm("main", "model:custom_openai_llamacpp:qwen3.5-9b")
+
+    eval_worker.gather([personal])
+    assert released == [True]  # the personal arm loads alone
+
+    released.clear()
+    eval_worker.gather([personal, on_built_in])
+    assert released == []  # the built-in server keeps running for its own arm
+
+
 def test_each_arm_on_row_bots_server_hands_its_own_probe_to_the_worker(tmp_path, monkeypatch):
     import row_bot.providers.config as provider_config
     from row_bot.providers import custom
@@ -461,3 +490,145 @@ def test_a_local_endpoints_key_is_saved_with_its_endpoint_so_the_worker_can_use_
 
     assert runtime.provider_status(provider)["configured"] is True  # Row-Bot's readiness asks this first
     assert auth_store.get_provider_secret(provider, "api_key") == "key-1" and "key-1" in secrets
+
+
+def test_the_workers_copy_of_a_models_settings_keeps_whose_they_are(tmp_path, monkeypatch):
+    """Learning's entries reach the worker still marked Learning's (served as trained, never given a preset or the
+    person's choice), whatever the model is called; the person's own stay the person's."""
+    from row_bot import models
+
+    monkeypatch.setattr(models, "_SETTINGS_PATH", tmp_path / "model_settings.json")
+    monkeypatch.setattr(models, "_local_model_settings", {})
+
+    eval_worker._setup_providers({"providers": {"local_model_settings": {  # noqa: SLF001
+        "arm-9b:abcd1234": {"context": 32768, "reasoning": "off", "owner": "learning"},
+        "qwen3.5:9b": {"context": 16384}}}}, [])
+
+    assert models.is_learning_local_entry(models.local_settings_key("ollama", "arm-9b:abcd1234"),
+                                          models.local_model_settings("arm-9b:abcd1234"))
+    assert models.person_local_model_settings("ollama", "arm-9b:abcd1234") == {}
+    assert models.local_model_settings("qwen3.5:9b") == {"context": 16384}
+    assert models.person_local_model_settings("ollama", "qwen3.5:9b") == {"context": 16384}
+
+
+def test_only_a_passing_practice_task_brings_back_its_turn_as_sent(data_dir, monkeypatch):
+    """L4b: the training data's practice slice is a passing practice task's last request and reply exactly as the real
+    runtime sent them; a sample or hidden task, a failed one, or one not asked for never brings its turn back."""
+
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+    from langchain_core.outputs import ChatGeneration, LLMResult
+
+    from row_bot import agent, models, threads
+    from row_bot.learning.practice import generate
+    from row_bot.tools import registry
+    from tests.subsystem.learning.test_learning_practice import GOOD
+
+    monkeypatch.setattr(threads, "create_thread", lambda *args, **kwargs: None)
+    monkeypatch.setattr(models, "adopt_saved_default", lambda ref: None)
+    monkeypatch.setattr(registry, "set_tool_config", lambda *args, **kwargs: None)
+    monkeypatch.setattr(eval_worker, "_ledger_rows", lambda after: ([], 0))
+    monkeypatch.setattr(eval_worker, "_forget_task", lambda thread_id: None)
+    gate = eval_worker._TaskGate()  # noqa: SLF001
+    schema = {"type": "function", "function": {"name": "workspace_read_file", "description": "Read a file.",
+                                               "parameters": {"type": "object", "properties": {}}}}
+    replies: dict[str, str] = {}
+
+    def turn(prompt, tools, config, stop_event=None):
+        # What the usage ledger's callback hands the gate around the turn's one model call.
+        gate.sending([SystemMessage(content="You are Row-Bot."), HumanMessage(content=prompt)], [schema])
+        gate.replied(LLMResult(generations=[[ChatGeneration(message=AIMessage(content=replies[prompt]))]]))
+        yield ("done", replies[prompt])
+
+    monkeypatch.setattr(agent, "stream_agent", turn)
+    spec = {"arms": [{"name": "main", "model_ref": "model:openai:gpt-5.6-sol"}], "code_backend": "local"}
+    practice = generate.task_from(GOOD, "document_lookups")
+    sample = next(item for item in visible_tasks() if item.pack == "document_lookups")
+
+    def run(task, answer, *, asked=True):
+        replies[task.prompt] = answer
+        message = {"id": 1, "task": task.to_dict(), "arm": "main", "budget": {"task_tokens": 100_000},
+                   "timeout": 30, **({"turn": True} if asked else {})}
+        return eval_worker._run_task(message, spec, [], gate, data_dir)  # noqa: SLF001
+
+    kept = run(practice, practice.reference.answer)
+    assert kept["case"]["status"] == "passed"
+    assert kept["turn"]["purpose"] == "agent" and kept["turn"]["tools"] == [schema]
+    assert [item["data"]["content"] for item in kept["turn"]["messages"]] == ["You are Row-Bot.", practice.prompt]
+    assert kept["turn"]["reply"]["data"]["content"] == practice.reference.answer
+    assert "turn" not in run(practice, practice.decoy.answer)  # it failed
+    assert "turn" not in run(practice, practice.reference.answer, asked=False)
+    assert "turn" not in run(sample, sample.reference.answer)  # a sample task's turn never leaves the worker
+
+
+def test_the_runner_asks_for_turns_only_for_practice_tasks_and_keeps_a_passing_ones():
+    from row_bot.learning.practice import generate
+    from tests.subsystem.learning.test_learning_practice import GOOD
+
+    class TurnWorker(FakeWorker):
+        def run(self, task, arm, *, budget, timeout=0, **options):
+            frame = super().run(task, arm, budget=budget, timeout=timeout)
+            self.asked[-1] = (*self.asked[-1], options)
+            if options.get("turn"):
+                frame["turn"] = {"messages": [], "tools": None, "reply": {"type": "ai", "data": {"content": "x"}}}
+            return frame
+
+    worker = TurnWorker()
+    runner = eval_worker.RuntimeRunner(worker, {"main": eval_worker.WorkerArm("main", "model:openai:gpt-5.6-sol")},
+                                       keep_turns=True)
+    practice = generate.task_from(GOOD, "document_lookups")
+    arm, budget = Arm("main", "model:openai:gpt-5.6-sol"), Budget(task_tokens=50_000)
+
+    kept = runner.run(practice, arm, budget=budget, meter=TokenMeter(10**6), arm_left=None)
+    sample = runner.run(visible_tasks()[0], arm, budget=budget, meter=TokenMeter(10**6), arm_left=None)
+
+    assert kept.turn is not None and sample.turn is None
+    assert [asked[3] for asked in worker.asked] == [{"turn": True}, {}]
+
+
+def test_an_endpoint_elsewhere_that_answers_empty_twice_fails_the_task_and_is_counted(data_dir, monkeypatch):
+    """A custom endpoint elsewhere that sends no answer is asked once more, then its error ends the turn. In an
+    evaluation that is the same failed, counted "no answer" a local model's empty turn is, never a model-call
+    error dropped from the comparison."""
+
+    import row_bot.providers.config as provider_config
+    import row_bot.providers.runtime as runtime
+    from row_bot import models, secret_store
+    from langchain_core.tools import tool
+
+    from row_bot.learning.evaluation import CaseResult
+    from row_bot.providers import custom, usage_ledger
+    from row_bot.tools import registry
+    from tests.helpers.fake_chat_endpoint import MODEL, ScriptedReply, fake_chat_endpoint
+    from tests.helpers.learning_turns import AgentTurns
+
+    @tool
+    def look(path: str) -> str:
+        """List a folder."""
+        return ""
+
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", data_dir / "providers.json")
+    monkeypatch.setattr(secret_store, "_backend_override", secret_store.MemoryBackend())
+    monkeypatch.setattr(models, "adopt_saved_default", lambda ref: None)
+    monkeypatch.setattr(registry, "set_tool_config", lambda *args, **kwargs: None)
+    monkeypatch.setattr(eval_worker, "_ledger_rows", lambda after: ([], 0))
+    monkeypatch.setattr(eval_worker, "_forget_task", lambda thread_id: None)
+    for name in ("on_chat_model_start", "on_llm_end", "on_llm_error", "raise_error"):
+        monkeypatch.setattr(usage_ledger.UsageLedgerCallback, name, getattr(usage_ledger.UsageLedgerCallback, name))
+    gate = eval_worker._TaskGate()  # noqa: SLF001 - the worker's own gate, on the usage ledger's callback
+    eval_worker._install_gate(gate)  # noqa: SLF001
+    task = next(item for item in visible_tasks() if item.pack == "document_lookups")
+
+    with fake_chat_endpoint([ScriptedReply()]) as fake:
+        custom.save_custom_endpoint({"id": "elsewhere", "base_url": fake.url, "transport": "openai_chat",
+                                     "auth_required": False})
+        model = runtime.create_chat_model(MODEL, provider_id=custom.custom_provider_id("elsewhere"))
+        usage_ledger.attach_usage_ledger(model, provider_id=custom.custom_provider_id("elsewhere"), model_name=MODEL)
+        turns = AgentTurns(monkeypatch, model, [look])
+        spec = {"arms": [{"name": "main", "model_ref": turns.model_ref}], "code_backend": "local"}
+        message = {"id": 1, "task": task.to_dict(), "arm": "main", "budget": {"task_tokens": 100_000}, "timeout": 30}
+        frame = eval_worker._run_task(message, spec, [], gate, data_dir)  # noqa: SLF001
+
+    assert len(fake.agent_requests()) == 2, "asked once more, then the turn ended"
+    case = frame["case"]
+    assert (case["status"], case["detail"], case["cause"]) == ("failed", "the turn ended without an answer", "no_answer")
+    assert CaseResult(task.id, "pack", task.kind_of_work, case["status"], case["check"]).counted

@@ -36,6 +36,7 @@ from row_bot.providers.claude_subscription import (
     claude_code_environment,
     claude_code_workdir,
     claude_plan_status,
+    claude_plan_offered,
     find_claude_code,
     sign_out_claude_code,
 )
@@ -159,6 +160,8 @@ class ClaudeSignIns:
         """
         if not isinstance(owner, str) or not owner:
             raise SignInRefused("authentication_required")
+        if not claude_plan_offered():
+            raise SignInRefused("claude_plan_not_offered")
         cols, rows = _size(cols, rows)
         if busy is not None and busy():
             raise SignInRefused("claude_code_installing")

@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BuddySurface, {
   BuddyAvatar,
   BuddyPortrait,
+  BuddyStatusCard,
   rememberBuddyMedia,
   type BuddyMediaLoader,
 } from './BuddySurface';
@@ -58,6 +59,8 @@ const surface = vi.hoisted(() => {
     buddyPlacement,
     platform: { buddyPlacement },
     controller: {
+      // The first screen is up: Buddy reads at once.
+      firstScreenSettled: true,
       globalBuddy,
       globalBuddyPack,
       globalBuddyMedia,
@@ -229,6 +232,11 @@ it('offers native Undock through the placement bridge', async () => {
     x: expect.any(Number),
     y: expect.any(Number),
   });
+  // Beside the window, never on its middle over the chat box (G36).
+  const [, spot] = surface.buddyPlacement.mock.calls.find(
+    ([action]) => action === 'tear_off',
+  )!;
+  expect(spot.x).toBeGreaterThan(window.screenX + window.outerWidth);
 });
 
 describe('Buddy avatar lifecycle', () => {
@@ -376,6 +384,67 @@ describe('Buddy avatar lifecycle', () => {
     expect(loadMedia).toHaveBeenCalledTimes(1);
   });
 
+  it('starts no blob: image while the page unloads, and shows the still again when it returns', async () => {
+    vi.stubGlobal('URL', {
+      createObjectURL: () => 'blob:still',
+      revokeObjectURL: vi.fn(),
+    });
+    let arrive: (blob: Blob) => void = () => undefined;
+    const loadMedia = vi.fn<BuddyMediaLoader>(
+      () => new Promise((resolve) => (arrive = resolve)),
+    );
+    const view = render(
+      <BuddyAvatar
+        conversation={null}
+        pack={pack}
+        snapshot={snapshot}
+        loadMedia={loadMedia}
+        preview
+      />,
+    );
+    const image = () => view.container.querySelector('img.buddy-avatar');
+    // The still arrives as the page unloads: the browser would load a blob:
+    // image started now as a ping, which the page's connect-src refuses.
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    await act(async () => arrive(new Blob(['still'])));
+    expect(image()).toHaveAttribute('data-glyph', 'true');
+    expect(image()?.getAttribute('src')).not.toMatch(/^blob:/);
+
+    // Back from the back/forward cache, Buddy shows its still.
+    act(() => {
+      window.dispatchEvent(new Event('pageshow'));
+    });
+    expect(image()).toHaveAttribute('src', 'blob:still');
+  });
+
+  it('shows the still again when the person stays after beforeunload', async () => {
+    vi.stubGlobal('URL', {
+      createObjectURL: () => 'blob:still',
+      revokeObjectURL: vi.fn(),
+    });
+    const loadMedia = vi.fn<BuddyMediaLoader>(async () => new Blob(['media']));
+    const props = { conversation: null, pack, loadMedia, preview: true };
+    const view = render(<BuddyAvatar {...props} snapshot={snapshot} />);
+    const image = () => view.container.querySelector('img.buddy-avatar');
+    await waitFor(() => expect(image()).toHaveAttribute('src', 'blob:still'));
+
+    // A render while beforeunload runs (an unsaved draft asks to stay)...
+    act(() => {
+      window.dispatchEvent(new Event('beforeunload'));
+      view.rerender(
+        <BuddyAvatar
+          {...props}
+          snapshot={{ ...snapshot, activity: 'thinking' }}
+        />,
+      );
+    });
+    expect(image()).toHaveAttribute('data-glyph', 'true');
+    // ...and the page carries on.
+    await waitFor(() => expect(image()).toHaveAttribute('src', 'blob:still'));
+  });
+
   it('shows an explicit glyph fallback for an unavailable selected pack', () => {
     const loadMedia = vi.fn<BuddyMediaLoader>();
     const view = render(
@@ -419,6 +488,68 @@ it('reuses pack media across conversations for the same pack revision', async ()
     signal,
   );
   expect(load).toHaveBeenCalledTimes(4);
+});
+
+it('shares one download between callers asking at once, whoever gives up', async () => {
+  let finish!: (blob: Blob) => void;
+  const load = vi.fn<BuddyMediaLoader>(
+    () => new Promise<Blob>((resolve) => (finish = resolve)),
+  );
+  const remembered = rememberBuddyMedia({}, load);
+  const leaving = new AbortController();
+  const signal = new AbortController().signal;
+  const asks = [
+    remembered(null, 'glyph', 'art', 'r1', leaving.signal),
+    remembered(null, 'glyph', 'art', 'r1', signal),
+    remembered('conversation', 'glyph', 'art', 'r1', signal),
+  ];
+  // One caller leaves (its avatar unmounted): the others still get the art.
+  leaving.abort();
+  await expect(asks[0]).rejects.toBeDefined();
+  const art = new Blob(['art']);
+  finish(art);
+  expect(await asks[1]).toBe(art);
+  expect(await asks[2]).toBe(art);
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(load.mock.calls[0][4].aborted).toBe(false);
+});
+
+it('reads a living Buddy’s art once: no still while the living Buddy draws', async () => {
+  // A browser that can draw the living Buddy (its art still decoding).
+  vi.stubGlobal('createImageBitmap', () => new Promise(() => undefined));
+  const load = vi.fn<BuddyMediaLoader>(
+    async (_c, _p, asset) => new Blob([asset]),
+  );
+  const living = { ...pack, revision: 'living-once' };
+  const view = render(
+    <>
+      <BuddyAvatar
+        conversation={null}
+        pack={living}
+        snapshot={snapshot}
+        loadMedia={load}
+      />
+      <BuddyAvatar
+        conversation={null}
+        pack={living}
+        snapshot={snapshot}
+        loadMedia={load}
+      />
+    </>,
+  );
+  await waitFor(() =>
+    expect(load).toHaveBeenCalledWith(
+      null,
+      'luminous',
+      'rig',
+      'living-once',
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(load.mock.calls.filter((call) => call[2] === 'art')).toHaveLength(1);
+  expect(
+    view.container.querySelectorAll('.living-buddy[data-runtime="loading"]'),
+  ).toHaveLength(2);
 });
 
 describe('BuddyPortrait: Buddy beside the Overview greeting (B269)', () => {
@@ -499,4 +630,33 @@ it('shows Learning’s quiet line while a personal model trains', async () => {
       'Learning: training your personal model',
     ),
   );
+});
+
+it('shows Buddy’s name and status at the top of a phone’s Buddy & Proactive, from the shared session (C3)', () => {
+  surface.state.selectedConversationId = 'conversation-a';
+  const view = {
+    snapshot: {
+      ...snapshot,
+      activity: 'approval' as const,
+      preferences: { ...snapshot.preferences, display_name: 'Pip' },
+      status: { ...snapshot.status, label: 'Needs approval' },
+    },
+    selectedPack: pack,
+    busy: false,
+    revoked: false,
+  };
+  const session = {
+    subscribe: () => () => undefined,
+    getSnapshot: () => view,
+    observe: vi.fn(() => () => undefined),
+    load: vi.fn(),
+  };
+  surface.buddyOwner = { get: () => ({ get: () => session }) };
+  render(<BuddyStatusCard conversationId="conversation-a" />);
+  const card = screen.getByRole('region', { name: 'Pip now' });
+  expect(within(card).getByRole('status')).toHaveTextContent('Needs approval');
+  // The desktop companion needs the desktop app: no Pop out on a phone.
+  expect(within(card).queryByRole('button')).toBeNull();
+  expect(session.load).not.toHaveBeenCalled();
+  expect(surface.globalBuddy).not.toHaveBeenCalled();
 });

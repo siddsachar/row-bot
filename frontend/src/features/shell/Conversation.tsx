@@ -7,10 +7,11 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type MouseEvent,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import type {
   AttachmentView,
   ClientError,
@@ -18,6 +19,7 @@ import type {
   ConversationComposer,
   DelegatedActivityView,
   ErrorAction,
+  LiveVoiceProvider,
   PanelDescriptor,
   ResourceView,
   SlashCommandSpec,
@@ -25,10 +27,16 @@ import type {
   WriteTarget,
 } from '../../api/types';
 import { clientError, rejectedBeforeRunning } from '../../api/errors';
+import { usePlace } from '../../api/place';
 import { unbindWithUndo } from './resource-unbind';
 import { deleteWithUndo } from './delete-with-undo';
 import { useClientState, useRuntime } from '../../runtime';
-import { useSettledIdentity } from '../../shell-settled';
+import type { FilePickerOptions } from '../../platform/types';
+import {
+  useBackgroundReady,
+  useSettledIdentity,
+  useShellSettled,
+} from '../../shell-settled';
 import { useOverlay } from '../../ui/overlays';
 import {
   Button,
@@ -38,7 +46,7 @@ import {
   type MenuAction,
 } from '../../ui/primitives';
 import ResourceSetup from './ResourceSetup';
-import { MediaPreview } from './MediaPreview';
+import PhoneNotices from './PhoneNotices';
 export { MediaPreview as Media } from './MediaPreview';
 import ComposerControls from './ComposerControls';
 import VoiceControls from './VoiceControls';
@@ -49,6 +57,7 @@ import {
   ArrowUp,
   Bot,
   Code2,
+  GitBranch,
   ImageOff,
   Layers,
   LifeBuoy,
@@ -72,14 +81,15 @@ import WaitingMessages, {
   type WaitingAction,
   type WaitingMessage,
 } from './WaitingMessages';
-import { WaitsStrip } from './Waits';
+import { useWaits, WaitingChip, WaitsStrip } from './Waits';
 import ContextUsage from './ContextUsage';
+import ContextLine from './ContextLine';
 import DelegatedActivity, {
   interruptedWork,
   recentReads,
 } from './DelegatedActivity';
+import { useOutputs } from './outputs';
 import ConversationContextRail from './ConversationContextRail';
-import type { ConversationOutput } from './ContextOutputs';
 import { ContextSlot, useContextHost } from './context-host';
 import {
   commandReceipts,
@@ -87,6 +97,7 @@ import {
   type PendingCommand,
 } from './command-receipts';
 import SafeMarkdown from './chat-parity-markdown';
+import { SkillOfferContext, useChatSkillOffers } from '../skills/skill-offers';
 import TranscriptTrace from './TranscriptTrace';
 import { writingLabel } from './tool-activity';
 import SlashPalette, { type SlashPaletteHandle } from './SlashPalette';
@@ -97,10 +108,12 @@ import {
   goalRequest,
   profileChoice,
   reasoningChoice,
+  reasoningStatus,
   slashArgument,
+  watchRequest,
   type SlashArgument,
 } from './slash-arguments';
-import { resetContextGoals } from './ContextGoal';
+import { GoalCheckConfirm, resetContextGoals } from './ContextGoal';
 import {
   currentProfileChoice,
   openAgentProfiles,
@@ -138,15 +151,15 @@ import { useBuddyStill } from '../buddy/BuddyStill';
 import { AgentAvatar, agentSeed } from '../../ui/AgentAvatar';
 import { ComputerStep, useComputerUse } from './ComputerStep';
 import { BrowserStep } from '../browser/BrowserThumbnail';
-import { registerPromptSender } from './composer-bridge';
-import ConversationHeader from './ConversationHeader';
 import {
-  INCOGNITO_PLACEHOLDER,
-  incognitoAction,
-  useIncognitoSwitch,
-} from './incognito';
+  registerPromptSender,
+  setPromptReady,
+  type TappedChoice,
+} from './composer-bridge';
+import ConversationHeader from './ConversationHeader';
+import { INCOGNITO_PLACEHOLDER } from './incognito';
 import ErrorFix from './ErrorFix';
-import { TranscriptMessage } from './TranscriptMessage';
+import { MessageMedia, TranscriptMessage } from './TranscriptMessage';
 import {
   TeachContext,
   useChatTeach,
@@ -157,7 +170,7 @@ import {
   answerStreaming,
   browserOffers,
   buildTranscript,
-  foldLiveVideos,
+  foldLive,
   finishedLiveSteps,
   keepUnchanged,
   liveMedia,
@@ -171,6 +184,7 @@ import {
   cardKey,
   liveCards,
   TranscriptCards,
+  WorkingFilesRow,
   type CardActions,
 } from './TranscriptCards';
 import type { RecoveryAction } from './turn-errors';
@@ -187,6 +201,29 @@ import {
 
 const EMPTY_ROWS: readonly TranscriptRow[] = [];
 const CONTEXT_HIDDEN_KEY = 'row-bot.context-hidden.v1';
+
+/**
+ * A press on one of the composer's buttons while the message field has focus
+ * leaves the focus there, as Enter does. On a phone, the field losing focus on
+ * the press closed the keyboard, and the composer dropped to the bottom of the
+ * screen before the tap's click landed: the click fell on whatever was then
+ * under the finger (a new chat's prompt suggestion, or nothing), so Send took
+ * two taps. A menu trigger still opens on its press; whatever a button opens
+ * takes focus itself.
+ */
+function keepFieldFocus(event: MouseEvent<HTMLElement>) {
+  const button =
+    event.target instanceof Element ? event.target.closest('button') : null;
+  const field = document.activeElement;
+  if (
+    !button ||
+    !(field instanceof HTMLTextAreaElement) ||
+    !event.currentTarget.contains(field) ||
+    (event.type === 'pointerdown' && button.hasAttribute('aria-haspopup'))
+  )
+    return;
+  event.preventDefault();
+}
 
 /** Below 740px Context floats; a floating chat docks it again from 780px. */
 /** Too narrow for the details rail beside a comfortable reading column (U3). */
@@ -278,12 +315,17 @@ function publishComposerClearance() {
     );
 }
 
+/** turn_failure's first sentence when OpenRouter's free models stop for the day. */
+const FREE_DAY_USED = "Today's free messages are used up.";
+const OPENROUTER_CREDITS = 'https://openrouter.ai/settings/credits';
+
 export default function Conversation({
   onPanel,
   completedDesignId,
   onResourceOpened,
   onResourceRemoved,
   onNewChat = () => undefined,
+  newChatOpening = false,
   focusConversationId,
   onComposerFocused,
   firstPrompt,
@@ -302,6 +344,8 @@ export default function Conversation({
   /** A resource is being removed (Undo on its card): close its panels. */
   onResourceRemoved?: (resourceRef: string) => void;
   onNewChat?: () => void;
+  /** New chat is on its way: Enter here waits, and the text moves to it (F17). */
+  newChatOpening?: boolean;
   focusConversationId?: string | null;
   onComposerFocused?: () => void;
   firstPrompt?: { conversationId: string; text: string } | null;
@@ -330,17 +374,20 @@ export default function Conversation({
   const chatProvider = state.workspace?.controls?.model_selection?.provider_id;
   const overlay = useOverlay();
   const navigate = useNavigate();
+  const placeKind = usePlace().kind;
   const id = state.selectedConversationId;
   // Learning (preview): Teach on replies and failed steps, the chat menu's item.
   const learningChat = useChatTeach(id);
   const learningMenuItem = useLearningChatMenu();
   const historyReady =
     Boolean(id) && !state.loadingConversation && state.conversation?.id === id;
-  // Incognito (N11): its mark in the header, its words in the composer, its switch in the ⋯ menu.
+  // Incognito (N11): its mark in the header, its words in the composer, its
+  // switch in the drawer's ⋯ (in + › Chat settings on a phone).
   const incognito = Boolean(
     id && state.conversation?.id === id && state.conversation.incognito,
   );
-  const turnIncognito = useIncognitoSwitch();
+  // The phone layout: the workspace folds the header's actions into ⋯.
+  const phone = Boolean(headerMenu);
   const draft = controller.getDraft(id ?? 'new');
   const voiceScope = controller.dictationScope();
   const [talkBusy, setTalkBusy] = useState(false);
@@ -367,20 +414,28 @@ export default function Conversation({
   }>({ conversation: null, page: null });
   const delegatedPage = delegated.conversation === id ? delegated.page : null;
   const voiceHostKey = `${state.handshake?.client_session_id ?? ''}:${state.handshake?.server_epoch ?? ''}`;
-  const [voiceExposure, setVoiceExposure] = useState({
+  const [voiceExposure, setVoiceExposure] = useState<{
+    key: string;
+    dictate: boolean;
+    talk: boolean;
+    live: LiveVoiceProvider[];
+    dictateReason: string;
+    talkReason: string;
+  }>({
     key: '',
     dictate: false,
     talk: false,
-    realtime: false,
+    live: [],
     dictateReason: 'Voice capability is unavailable.',
     talkReason: 'Voice capability is unavailable.',
   });
-  // Read once per settled server identity, after the conversation snapshot
-  // is confirmed, so it never competes with open or subscribe (B29).
+  // Read once per settled server identity, once the first screen is up, so
+  // it never competes with open, subscribe or the conversation's reads (B29).
   const settledIdentity = useSettledIdentity();
+  const backgroundReady = useBackgroundReady();
   useEffect(() => {
     const handshake = controller.getSnapshot().handshake;
-    if (!settledIdentity || !handshake) return;
+    if (!settledIdentity || !backgroundReady || !handshake) return;
     const voiceHostKey = `${handshake.client_session_id}:${handshake.server_epoch}`;
     const abort = new AbortController();
     void controller
@@ -391,7 +446,7 @@ export default function Conversation({
             key: voiceHostKey,
             dictate: value.browser_dictation_available,
             talk: value.talk_available ?? false,
-            realtime: value.realtime_available ?? false,
+            live: value.live_providers ?? [],
             dictateReason:
               value.reason === 'available'
                 ? 'Dictate'
@@ -408,13 +463,13 @@ export default function Conversation({
             key: voiceHostKey,
             dictate: false,
             talk: false,
-            realtime: false,
+            live: [],
             dictateReason: 'Voice capability could not be read.',
             talkReason: 'Voice capability could not be read.',
           });
       });
     return () => abort.abort();
-  }, [controller, settledIdentity]);
+  }, [controller, settledIdentity, backgroundReady]);
   const [busy, setBusy] = useState(false);
   // A message answering Row-Bot's waiting question is on its way.
   const answeringQuestion = useRef(false);
@@ -474,6 +529,15 @@ export default function Conversation({
     value: ReturnType<typeof controller.getDraft>;
   } | null>(null);
   const firstPromptSent = useRef<string | null>(null);
+  const [openingPrompt, setOpeningPrompt] = useState<{
+    conversationId: string;
+    text: string;
+  } | null>(null);
+  // Edit and resend (B5): the edited text, sent once the new conversation is open.
+  const [forkPrompt, setForkPrompt] = useState<{
+    conversationId: string;
+    text: string;
+  } | null>(null);
   useEffect(() => {
     receiptAlive.current = true;
     return () => {
@@ -562,6 +626,8 @@ export default function Conversation({
   const chatContentRef = useRef<HTMLDivElement>(null);
   const chatWorkspaceRef = useRef<HTMLDivElement>(null);
   const [narrowChat, setNarrowChat] = useState(false);
+  // What chats wait for: read once for the header's chip and the strip (V18).
+  const waits = useWaits();
   const [roomyChat, setRoomyChat] = useState(false);
   const contextHost = useContextHost();
   const compactPlacement = contextPlacement === 'compact';
@@ -762,6 +828,10 @@ export default function Conversation({
   }, [id, fitComposer]);
   const generation = state.projection?.generation;
   const running = generation && !generation.quiesced;
+  // The last turn that settled, kept while the next one runs.
+  const [settledTurn, setSettledTurn] = useState('');
+  if (!running && generation && generation.generation_id !== settledTurn)
+    setSettledTurn(generation.generation_id);
   const controls = state.workspace?.controls;
   const resources = state.workspace?.resources ?? [];
   const defaultTargetIds = resources
@@ -801,15 +871,27 @@ export default function Conversation({
   const rows = (state.history ?? state.projection)?.rows ?? EMPTY_ROWS;
   // A helper this chat started waits on an approval: its card shows here
   // even when no notice reached the transcript, so no helper waits on an
-  // approval nobody can see (B348).
-  const approvalsFeed = usePendingApprovals(controller.pendingApprovals);
+  // approval nobody can see (B348). So does this chat's own agent work
+  // waiting in the background: no notice is written on its paused turn
+  // (R15). Read once the first screen is up.
+  const approvalsFeed = usePendingApprovals(
+    backgroundReady ? controller.pendingApprovals : undefined,
+  );
   const helperApprovals = useMemo(
     () =>
-      (approvalsFeed.page?.items ?? []).filter(
-        (item) =>
-          item.parent_conversation_id === id &&
-          !rows.some((row) => row.approval_id === item.id),
-      ),
+      (approvalsFeed.page?.items ?? [])
+        .filter(
+          (item) =>
+            (item.parent_conversation_id === id ||
+              (item.source === 'agent' &&
+                !item.parent_conversation_id &&
+                item.conversation_id === id)) &&
+            !rows.some((row) => row.approval_id === item.id),
+        )
+        // A helper asks by its name; this chat's own work asks as Row-Bot.
+        .map((item) =>
+          item.parent_conversation_id ? item : { ...item, title: 'Row-Bot' },
+        ),
     [approvalsFeed.page, id, rows],
   );
   const lastAgentActivity =
@@ -878,6 +960,18 @@ export default function Conversation({
         record.event.type === 'approval.required' &&
         record.event.payload.approval_id === generation?.approval_id,
     );
+  // The turn waits on Row-Bot's question card: it reads as a question, never
+  // an approval (R7). The live event says so; after a reload the waiting list does.
+  const waitingOnQuestion = Boolean(
+    generation?.status === 'waiting_approval' &&
+    generation.approval_id &&
+    ((approvalEvent?.event.type === 'approval.required' &&
+      (approvalEvent.event.payload.questions?.length ?? 0) > 0) ||
+      approvalsFeed.page?.items.some(
+        (item) =>
+          item.id === generation.approval_id && item.kind === 'question',
+      )),
+  );
   // Row-Bot's browser shows as a live step while the turn uses it, on every
   // signed-in device; tapping it opens the Browser pane (N12-A).
   // The turn's tool steps settle into the transcript as they're saved, so this
@@ -1142,6 +1236,17 @@ export default function Conversation({
     try {
       if (command.handler_kind === 'reasoning') {
         const reasoning = chatReasoning;
+        if (['', 'status'].includes(argument.toLocaleLowerCase())) {
+          // A bare "/reasoning" says the level and the choices, as channels do.
+          const status = reasoningStatus(reasoning);
+          if (!status) {
+            setError(notALevel(argument));
+            return;
+          }
+          clear();
+          overlay.notify(status);
+          return;
+        }
         const choice = reasoningChoice(argument, reasoning);
         if (!reasoning?.available || !choice) {
           setError(notALevel(argument));
@@ -1188,38 +1293,96 @@ export default function Conversation({
           return;
         }
         const start = request.operation === 'start';
+        const check = start ? request.check : undefined;
+        const objective = start ? request.objective : '';
+        if (start && !objective) {
+          setError('Say what the goal should achieve before “check:”.');
+          return;
+        }
         const payload = {
           conversation_id: target,
           goal_id: page.current_goal_id,
           revision: page.current_revision,
           operation: request.operation,
-          objective: start ? request.objective : null,
+          objective: start ? objective : null,
           // The Agent runtime default, else no limit (B243).
           max_turns: start ? page.default_max_turns || null : null,
           reason: start ? null : '',
+          ...(check ? { check_command: check } : {}),
         };
         const review = await controller.reviewGoal(target, payload);
         if (!review) throw { code: 'capability_unavailable' };
-        const receipt = await controller.executeGoal(target, {
-          command_id: crypto.randomUUID(),
-          type: 'goal.control',
-          payload: { ...payload, review_id: review.review_id },
-        });
-        if (receipt.status !== 'completed') {
-          setError("The goal change wasn't confirmed. Try again.");
+        const apply = async () => {
+          const receipt = await controller.executeGoal(target, {
+            command_id: crypto.randomUUID(),
+            type: 'goal.control',
+            payload: { ...payload, review_id: review.review_id },
+          });
+          if (receipt.status !== 'completed') {
+            setError("The goal change wasn't confirmed. Try again.");
+            return;
+          }
+          resetContextGoals(target);
+          clear();
+          overlay.notify(
+            start
+              ? 'Goal set. Row-Bot is working on it.'
+              : {
+                  pause: 'Goal paused.',
+                  resume: 'Goal resumed.',
+                  clear: 'Goal stopped.',
+                  complete: 'Goal marked done.',
+                }[request.operation],
+          );
+        };
+        if (check) {
+          // The person's Confirm of where the check runs is its approval (B3).
+          overlay.open({
+            title: 'Start this goal with a check?',
+            description: objective,
+            content: (
+              <GoalCheckConfirm
+                review={review}
+                onCancel={() => overlay.close()}
+                onStart={() => {
+                  overlay.close();
+                  apply().catch((cause) =>
+                    setError(clientError(cause).message),
+                  );
+                }}
+              />
+            ),
+          });
           return;
         }
-        resetContextGoals(target);
+        await apply();
+      } else if (command.handler_kind === 'watch') {
+        // A public page or a command that only reads is set here, with no
+        // model call; a command that needs approval goes to the model, whose
+        // card asks (B4).
+        const request = watchRequest(argument);
+        if (request.kind === 'invalid') {
+          setError(request.message);
+          return;
+        }
+        if (request.kind !== 'direct') return;
+        try {
+          await controller.setWatch(target, {
+            mode: request.mode,
+            target: request.target,
+            every_minutes: request.everyMinutes,
+          });
+        } catch (cause) {
+          if (clientError(cause).code !== 'watch_needs_approval') throw cause;
+          const text = `/watch ${argument}`;
+          clear();
+          setBusy(false);
+          send(text, true);
+          return;
+        }
         clear();
         overlay.notify(
-          start
-            ? 'Goal set. Row-Bot is working on it.'
-            : {
-                pause: 'Goal paused.',
-                resume: 'Goal resumed.',
-                clear: 'Goal stopped.',
-                complete: 'Goal marked done.',
-              }[request.operation],
+          'Watching. Row-Bot speaks up here only when it changes.',
         );
       } else if (command.handler_kind === 'agent') {
         await controller.intent(
@@ -1426,6 +1589,7 @@ export default function Conversation({
     capturedDraft?: ReturnType<typeof controller.getDraft>,
     selectedVersion = controller.getSelectionVersion(),
     retry = false,
+    tapped?: TappedChoice,
   ) {
     if (
       !id ||
@@ -1558,6 +1722,8 @@ export default function Conversation({
               write_targets: targets,
               // Retry runs the last message again in place, never a second copy of it.
               ...(retry ? { retry: true } : {}),
+              // A reply button's words: marked as the person's tap on that reply (never a note from Row-Bot).
+              ...(tapped ? { tapped_choice: tapped } : {}),
             },
             sendRevision,
             claim.commandId,
@@ -1617,8 +1783,11 @@ export default function Conversation({
     attachments: typeof draft.attachments = [],
     retry = false,
     questionChecked = false,
+    tapped?: TappedChoice,
   ) {
     const outgoing = example ? { text: example, attachments } : draft;
+    // New chat is opening: what was typed goes with it, not into this chat (F17).
+    if (!example && newChatOpening) return;
     // A message typed while Row-Bot's turn waits on one question answers it,
     // in the person's own words ("done, signed in"), and the turn goes on.
     const waiting = example || questionChecked ? null : waitingApproval(state);
@@ -1630,6 +1799,37 @@ export default function Conversation({
       outgoing.text.trim().length <= 500
     ) {
       void answerOrSend(waiting, outgoing.text.trim(), keepTargets, retry);
+      return;
+    }
+    // Enter while the chat is still opening (its controls not read yet) is
+    // kept and sent once it has opened, never dropped (R2).
+    if (
+      !example &&
+      id &&
+      outgoing.text.trim() &&
+      (!historyReady || state.workspace?.conversation_id !== id)
+    ) {
+      setOpeningPrompt({ conversationId: id, text: outgoing.text });
+      return;
+    }
+    // "/goal Ship the docs", "/reasoning high", "/profile writer",
+    // "/agent <task>" run here instead of reaching the model as text (B112).
+    const withArgument = example
+      ? null
+      : slashArgument(outgoing.text, composerSnapshot?.commands ?? []);
+    // A watch on a public page or a command needs no model (W8): it is set
+    // even while the chat's model can't answer. One the model must set (a
+    // question, or a command that needs approval) still waits for it.
+    if (
+      id &&
+      withArgument?.command.handler_kind === 'watch' &&
+      watchRequest(withArgument.argument).kind !== 'model' &&
+      state.status === 'ready' &&
+      !pendingSteering &&
+      !pendingSubmit &&
+      !pendingResume
+    ) {
+      void runSlashArgument(withArgument);
       return;
     }
     const modelStatus = state.workspace?.model_status;
@@ -1663,11 +1863,6 @@ export default function Conversation({
       !sendActionReady
     )
       return;
-    // "/goal Ship the docs", "/reasoning high", "/profile writer",
-    // "/agent <task>" run here instead of reaching the model as text (B112).
-    const withArgument = example
-      ? null
-      : slashArgument(outgoing.text, composerSnapshot?.commands ?? []);
     if (withArgument) {
       void runSlashArgument(withArgument);
       return;
@@ -1720,7 +1915,7 @@ export default function Conversation({
       }));
     const text = outgoing.text;
     const selectedVersion = controller.getSelectionVersion();
-    void dispatch(text, targets, outgoing, selectedVersion, retry);
+    void dispatch(text, targets, outgoing, selectedVersion, retry, tapped);
   }
   /** The waiting approval is one question: the message answers it; else it goes as usual. */
   async function answerOrSend(
@@ -1751,6 +1946,23 @@ export default function Conversation({
     }
     if (!answered) send(undefined, keepTargets, [], retry, true);
   }
+  // A message sent while the chat was opening goes once it has opened, unless
+  // it was changed meanwhile or the person left the chat (R2).
+  const sendOpeningPrompt = useEffectEvent(() => send());
+  const workspaceOpen = Boolean(id) && state.workspace?.conversation_id === id;
+  useEffect(() => {
+    if (!openingPrompt) return;
+    if (
+      openingPrompt.conversationId !== id ||
+      draft.text !== openingPrompt.text
+    ) {
+      setOpeningPrompt(null);
+      return;
+    }
+    if (!historyReady || !workspaceOpen) return;
+    setOpeningPrompt(null);
+    sendOpeningPrompt();
+  }, [openingPrompt, id, draft.text, historyReady, workspaceOpen]);
   const sendFirstPrompt = useEffectEvent(() => send());
   useEffect(() => {
     if (
@@ -1788,12 +2000,13 @@ export default function Conversation({
     draft,
     onFirstPromptConsumed,
   ]);
-  // Side panels (the Design panel's "Ask Row-Bot to change this…") hand a
-  // short request to this composer, which sends it with its model and write
-  // targets, queued behind a running turn like any other message.
-  const sendPanelPrompt = useEffectEvent((text: string) => {
+  // Edit and resend (B5) sends the edited text through the normal send, in
+  // the new conversation, with the edited message's files.
+  const sendForkPrompt = useEffectEvent(() => send());
+  useEffect(() => {
     if (
-      !id ||
+      !forkPrompt ||
+      forkPrompt.conversationId !== id ||
       !historyReady ||
       state.status !== 'ready' ||
       !sendActionReady ||
@@ -1802,16 +2015,58 @@ export default function Conversation({
       talkBusy ||
       pendingSubmit ||
       pendingSteering ||
-      pendingResume
+      pendingResume ||
+      draft.text !== forkPrompt.text
     )
-      return false;
-    send(text, true);
-    return true;
-  });
+      return;
+    setForkPrompt(null);
+    sendForkPrompt();
+  }, [
+    forkPrompt,
+    id,
+    historyReady,
+    state.status,
+    sendActionReady,
+    controls,
+    busy,
+    talkBusy,
+    pendingSubmit,
+    pendingSteering,
+    pendingResume,
+    draft,
+  ]);
+  // Side panels (the Design panel's "Ask Row-Bot to change this…") hand a
+  // short request to this composer, which sends it with its model and write
+  // targets, queued behind a running turn like any other message.
+  // The composer can take a request from a panel or a reply button now (no turn or send in flight).
+  const promptReady = Boolean(
+    id &&
+    historyReady &&
+    state.status === 'ready' &&
+    sendActionReady &&
+    controls?.model_selection &&
+    !busy &&
+    !talkBusy &&
+    !pendingSubmit &&
+    !pendingSteering &&
+    !pendingResume,
+  );
+  const sendPanelPrompt = useEffectEvent(
+    (text: string, tapped?: TappedChoice) => {
+      if (!promptReady) return false;
+      send(text, true, [], false, false, tapped);
+      return true;
+    },
+  );
   useEffect(() => {
     if (!id) return;
-    return registerPromptSender(id, (text) => sendPanelPrompt(text));
+    return registerPromptSender(id, (text, tapped) =>
+      sendPanelPrompt(text, tapped),
+    );
   }, [id]);
+  useEffect(() => {
+    if (id) setPromptReady(id, promptReady);
+  }, [id, promptReady]);
   async function action(
     type: 'conversation.stop' | 'conversation.steer' | 'conversation.resume',
   ) {
@@ -2115,15 +2370,19 @@ export default function Conversation({
   const pendingUploads = uploads.uploads.filter(
     (item) => item.conversation === id,
   );
-  async function attach() {
+  async function attach(picker?: FilePickerOptions) {
     if (!id) return;
     const target = id,
-      picked = await platform.selectFile(undefined, {
-        intentId: crypto.randomUUID(),
-        intent: 'attachment',
-        conversationId: target,
-        destination: 'composer',
-      });
+      picked = await platform.selectFile(
+        undefined,
+        {
+          intentId: crypto.randomUUID(),
+          intent: 'attachment',
+          conversationId: target,
+          destination: 'composer',
+        },
+        picker,
+      );
     // The desktop window falls back to the browser's own file input when its
     // picker cannot open; anything else that fails is said, never dropped
     // (B231).
@@ -2200,7 +2459,7 @@ export default function Conversation({
     overlay.close();
   }
   // On a phone the deck or folder this chat works on is one tap from its
-  // header (D7): a small pill saying what it is, or a list when several.
+  // header (D7): a pill under it with its name, or a list when several.
   const workingOnResources = resources.filter((resource) => resource.available);
   const workingOnGlyph = (resource: ResourceView) =>
     resource.binding.kind === 'artifact' ? (
@@ -2219,7 +2478,9 @@ export default function Conversation({
         onClick={() => resourcePanel(workingOnResources[0])}
       >
         {workingOnGlyph(workingOnResources[0])}
-        {workingOnKind(workingOnResources[0])}
+        <span className="working-on-label">
+          Working on · {workingOnResources[0].title}
+        </span>
       </Button>
     ) : headerMenu && workingOnResources.length > 1 ? (
       <Menu
@@ -2234,7 +2495,9 @@ export default function Conversation({
         }))}
       >
         <Layers size={16} aria-hidden />
-        Work
+        <span className="working-on-label">
+          Working on · {workingOnResources.length} items
+        </span>
       </Menu>
     ) : undefined;
   function useOutputInCode(output: { reference: string; mime: string }) {
@@ -2462,53 +2725,20 @@ export default function Conversation({
   const writerQueued =
     lastWriterEvent?.type === 'agent.activity' &&
     lastWriterEvent.payload.status === 'queued';
-  const durableOutputs = rows.flatMap((row) =>
-    (row.traces ?? []).flatMap((group) =>
-      group.items.flatMap((item) =>
-        (item.specialization?.media ?? []).map((media) => ({
-          id: media.media_ref,
-          reference: media.media_ref,
-          mime: media.mime_type,
-          prompt: media.prompt,
-        })),
-      ),
-    ),
-  );
-  const liveOutputs = state.activity
-    .filter((item) => item.event.type === 'media.available')
-    .map((item) => ({
-      id: item.event.event_id,
-      reference:
-        item.event.type === 'media.available'
-          ? item.event.payload.media_ref
-          : '',
-      mime:
-        item.event.type === 'media.available'
-          ? item.event.payload.mime_type
-          : '',
-      prompt:
-        item.event.type === 'media.available'
-          ? item.event.payload.prompt
-          : undefined,
-    }));
-  // One output per result; its prompt (5.3.3) comes from whichever source has it.
-  const outputsByReference = new Map<string, ConversationOutput>();
-  for (const output of [
-    ...(state.workspace?.generated_outputs ?? []).map((output) => ({
-      id: output.media_ref,
-      reference: output.media_ref,
-      mime: output.mime_type,
-      prompt: output.prompt,
-    })),
-    ...durableOutputs,
-    ...liveOutputs,
-  ])
-    outputsByReference.set(output.reference, {
-      ...output,
-      prompt: output.prompt || outputsByReference.get(output.reference)?.prompt,
-    });
-  const outputs = [...outputsByReference.values()];
+  // The Outputs pane reads the chat's outputs list again when a tool made or presented a file, and when a turn
+  // settles (a video's checks may have made its render final).
+  const outputsRefresh = `${
+    state.activity.filter((item) => item.event.type === 'media.available')
+      .length
+  }:${settledTurn}`;
   const contextReady = state.status === 'ready' && historyReady;
+  // The outputs list (W3), read once the open settles: the Outputs pane's tiles and voice's newest result.
+  const shellSettled = useShellSettled();
+  const madeOutputs = useOutputs(
+    { conversation_id: id ?? '' },
+    outputsRefresh,
+    Boolean(id) && contextReady && shellSettled,
+  ).page;
   const contextRail = id ? (
     <ConversationContextRail
       conversationId={id}
@@ -2531,7 +2761,9 @@ export default function Conversation({
         state.conversation?.id === id &&
         state.conversation.parent_conversation_id,
       )}
-      outputs={outputs}
+      outputs={madeOutputs?.items ?? []}
+      workingCount={madeOutputs?.counts?.working ?? 0}
+      outputsRefresh={outputsRefresh}
       completedDesignId={completedDesignId}
       writerQueued={writerQueued}
       onCancelWait={() => void action('conversation.stop')}
@@ -2542,6 +2774,11 @@ export default function Conversation({
       onManageConversation={manageConversation}
       onManageBrowser={manageBrowser}
       onDeleteConversation={() => deleteConversation()}
+      learningMenu={learningMenuItem({
+        id,
+        title: state.conversation?.id === id ? state.conversation.title : '',
+        incognito,
+      })}
       onOpenSuggestion={(suggestion) => {
         onPanel(suggestion.descriptor);
         controller.dismissSuggestion(suggestion);
@@ -2549,12 +2786,28 @@ export default function Conversation({
       onDismissSuggestion={(suggestion) =>
         controller.dismissSuggestion(suggestion)
       }
+      // The + sheet's context line moves here on a phone (B2).
+      contextLine={
+        phone ? (
+          <ContextLine usage={state.workspace?.context_usage} />
+        ) : undefined
+      }
     />
   ) : null;
   const isRunning = Boolean(running);
   // The latest turn is still in flight while it waits for an approval, even
   // though the worker is parked: no actions until it settles.
   const turnInFlight = isRunning || generation?.status === 'waiting_approval';
+  // Save as a skill (C1): this chat's offers, read again as each turn settles.
+  const skillOffers = useChatSkillOffers(id, {
+    refreshKey: [
+      generation?.generation_id ?? '',
+      generation?.status ?? '',
+      String(Boolean(generation?.quiesced)),
+    ].join(':'),
+    incognito,
+    title: state.conversation?.id === id ? state.conversation.title : '',
+  });
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   // Elapsed time for the live activity row, as this client observed it.
   const [runStartedAt, setRunStartedAt] = useState<number | undefined>();
@@ -2611,33 +2864,46 @@ export default function Conversation({
   const interrupted =
     !isRunning && generation?.status === 'interrupted' && !signInNeeded;
   const failed = !interrupted && !signInNeeded && Boolean(thisFailure);
+  // OpenRouter's free models stop for the day: the next steps, not an error (turn_failure).
+  const freeDayUsed =
+    (interrupted || failed) && failureReason.startsWith(FREE_DAY_USED);
   const settledMedia = useMemo(
     () =>
       new Set(
-        items.flatMap((item) => item.media.map((media) => media.reference)),
+        items.flatMap((item) =>
+          [...item.media, ...(item.working?.media ?? [])].map(
+            (media) => media.reference,
+          ),
+        ),
       ),
     [items],
   );
-  const pendingMedia = liveMedia(state.activity, settledMedia);
+  const liveMediaList = liveMedia(state.activity, settledMedia);
   const settledCards = useMemo(
     () =>
       new Set(
         items.flatMap((item) =>
-          [...item.cards, ...(item.earlier ?? [])].map(cardKey),
+          [...item.cards, ...(item.working?.cards ?? [])].map(cardKey),
         ),
       ),
     [items],
   );
   const liveCardList = liveCards(state.activity, settledCards);
-  const liveCardKey = liveCardList.map(cardKey).join();
-  // A newer video from the turn in flight folds the ones it already shows.
+  const liveKey = JSON.stringify([liveCardList.map(cardKey), liveMediaList]);
+  // Finals first for the turn in flight: its working files fold, a draft it
+  // brings moves here.
   const shown = useMemo(
-    () => foldLiveVideos(items, liveCardList),
-    // liveCardKey stands for liveCardList: they change together.
+    () => foldLive(items, liveCardList, liveMediaList),
+    // liveKey stands for the live cards and media: they change together.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [items, liveCardKey],
+    [items, liveKey],
   );
-  const pendingCards = shown.pending;
+  const pendingCards = shown.cards;
+  const pendingMedia = shown.media;
+  const pendingWorking =
+    shown.working.media.length + shown.working.cards.length
+      ? shown.working
+      : undefined;
   const cardActions: CardActions = {
     resource: (bindingId) =>
       resources.find((item) => item.binding.binding_id === bindingId),
@@ -2729,17 +2995,39 @@ export default function Conversation({
       lastAssistant = index;
       break;
     }
+  // A phone shows message icons only under the newest answer and the
+  // person's last message; the others open theirs with a long-press (D14).
+  let lastOwn = -1;
+  for (let index = items.length - 1; index >= 0; index -= 1)
+    if (
+      items[index].row.role === 'user' &&
+      (!items[index].row.note || items[index].row.note === 'page')
+    ) {
+      lastOwn = index;
+      break;
+    }
+  const pressOnly = (index: number) =>
+    Boolean(headerMenu) && index !== lastAssistant && index !== lastOwn;
   // Actions show once per assistant turn (its last row) and copy the turn.
   const turns = useMemo(() => {
     const starts = turnStarts(items);
     const ends: boolean[] = [];
     const texts: (string | undefined)[] = [];
+    // An assistant turn's last row, when the turn used tools: it can be saved as a skill.
+    const tools: boolean[] = [];
     let start = 0;
     items.forEach((item, index) => {
       const next = items[index + 1];
       const end =
         item.row.role !== 'assistant' || next?.row.role !== 'assistant';
       ends.push(end);
+      tools.push(
+        end &&
+          item.row.role === 'assistant' &&
+          items
+            .slice(start, index + 1)
+            .some((part) => Boolean(part.traces?.length)),
+      );
       if (item.row.role !== 'assistant') {
         texts.push(undefined);
         start = index + 1;
@@ -2762,6 +3050,7 @@ export default function Conversation({
       starts,
       ends,
       texts,
+      tools,
       browser: browserOffers(items),
       lastUser: items.map((item) => item.row.role).lastIndexOf('user'),
     };
@@ -2986,6 +3275,58 @@ export default function Conversation({
     };
   });
   const retryLast = useCallback(() => retryAction.current(), []);
+  // Edit and resend, Fork from here (B5): a new conversation from an earlier
+  // message; this one stays as it is. A refusal rejects, for the row to say.
+  const forkAction = useRef<
+    (messageId: string, text?: string) => Promise<void>
+  >(async () => undefined);
+  useLayoutEffect(() => {
+    forkAction.current = async (messageId, text) => {
+      if (!id) return;
+      const source = id;
+      const snapshot = controller.getSnapshot();
+      const receipt = await controller.intent(
+        source,
+        'conversation.fork',
+        {
+          at_message_id: messageId,
+          mode: text === undefined ? 'fork' : 'edit',
+        },
+        snapshot.conversation?.id === source
+          ? snapshot.conversation.revision
+          : '0',
+      );
+      const fork = receipt.forked_conversation_id;
+      if (receipt.status !== 'completed' || !fork)
+        throw { code: receipt.code ?? 'operation_uncertain' };
+      if (text !== undefined) {
+        controller.setDraft(fork, {
+          text,
+          attachments: receipt.draft_attachments ?? [],
+        });
+        setForkPrompt({ conversationId: fork, text });
+      }
+      if (controller.getSnapshot().selectedConversationId !== fork)
+        void controller.selectConversation(fork);
+      navigate(`/conversations/${fork}`);
+      overlay.notify('Forked: the original is unchanged.');
+    };
+  });
+  const editAndResend = useCallback(
+    (messageId: string, text: string) => forkAction.current(messageId, text),
+    [],
+  );
+  const forkFromHere = useCallback(
+    (messageId: string) => forkAction.current(messageId),
+    [],
+  );
+  // A fork's first line: where it came from, while that conversation exists.
+  const forkedFrom =
+    state.conversation?.id === id ? state.conversation?.forked_from : null;
+  const forkedFromTitle = forkedFrom
+    ? (state.conversations.find((item) => item.id === forkedFrom.id)?.title ??
+      forkedFrom.title)
+    : '';
   // A known host runs this Row-Bot (U3, U10): its very first chat suggests one
   // message, and after an answer the phone card shows until dismissed.
   const onHostedServer = Boolean(
@@ -3293,12 +3634,22 @@ export default function Conversation({
       onSkillsOpenChange={setSkillsOpen}
       disabled={isRunning || busy || talkBusy || composerBusy}
       onError={setError}
-      onAttach={() => void attach()}
+      onAttach={(picker) => void attach(picker)}
       attachDisabled={busy}
       onAddResource={setup}
       modelPickerOpen={modelPickerOpen}
       onModelPickerOpenChange={setModelPickerOpen}
       singleLine={singleLine}
+      phone={phone}
+      targets={
+        phone
+          ? {
+              resources,
+              selected: id ? (targetSelection[id] ?? defaultTargetIds) : [],
+              onChange: chooseTarget,
+            }
+          : undefined
+      }
       contextUsage={state.workspace?.context_usage}
       anchor={composerFieldRef}
     />
@@ -3314,7 +3665,9 @@ export default function Conversation({
         running: 'Row-Bot is working.',
         stopping: 'Stopping — waiting for the worker to finish.',
         stopped: 'Stopped.',
-        waiting_approval: 'Waiting for your approval.',
+        waiting_approval: waitingOnQuestion
+          ? 'Waiting for your answer.'
+          : 'Waiting for your approval.',
         completed: 'Response complete.',
         interrupted: claudeSignedOut
           ? 'Claude signed you out.'
@@ -3356,6 +3709,11 @@ export default function Conversation({
                   [modelName, ownRun?.reasoning].filter(Boolean).join(' · ')
                 : undefined
             }
+            onModel={
+              id && controls ? () => setModelPickerOpen(true) : undefined
+            }
+            modelDisabled={isRunning || busy || talkBusy || composerBusy}
+            onNewChat={onNewChat}
             onFind={id ? findConversation : undefined}
             onShare={id ? manageConversation : undefined}
             onContext={
@@ -3367,16 +3725,21 @@ export default function Conversation({
             leading={headerLeading}
             incognito={incognito}
             workingOn={workingOn}
-            menuActions={
-              headerMenu && id && state.conversation?.id === id
-                ? [
-                    ...headerMenu,
-                    incognitoAction(state.conversation, turnIncognito, {
-                      separatorBefore: headerMenu.length > 0,
-                    }),
-                  ]
-                : headerMenu
+            waiting={
+              id ? (
+                <WaitingChip
+                  conversationId={id}
+                  waits={waits.waits}
+                  onOpen={
+                    (hosted || compactContext) && !contextShown && contextReady
+                      ? toggleContext
+                      : undefined
+                  }
+                />
+              ) : undefined
             }
+            // Incognito is in + › Chat settings on a phone (B2).
+            menuActions={headerMenu}
             trailingMenuActions={(() => {
               const item = id
                 ? learningMenuItem({ id, title, incognito })
@@ -3385,6 +3748,8 @@ export default function Conversation({
             })()}
             breadcrumb={breadcrumb}
           >
+            {/* A phone has no sidebar: a sandbox or a view-only tab says so here, one icon (R7). */}
+            {phone && <PhoneNotices combined />}
             {missingReceipt &&
               (missingReceipt.key === steeringKey ||
                 missingReceipt.key === submitKey ||
@@ -3466,81 +3831,109 @@ export default function Conversation({
                   </Button>
                 </div>
               )}
+              {forkedFrom &&
+                !canLoadEarlier &&
+                !state.history?.previous_cursor &&
+                !state.loadingConversation && (
+                  <div
+                    className="transcript-note"
+                    role="note"
+                    data-note="forked"
+                  >
+                    <GitBranch aria-hidden />
+                    <span>
+                      Forked from “{forkedFromTitle}” ·{' '}
+                      <Link
+                        to={`/conversations/${encodeURIComponent(forkedFrom.id)}`}
+                      >
+                        Open original
+                      </Link>
+                    </span>
+                  </div>
+                )}
               {state.loadingConversation ? (
                 <Skeleton label="Opening conversation" />
               ) : items.length || pending?.conversation === id ? (
                 <TeachContext.Provider value={learningChat.teach}>
-                  {earlierIds.size > 0 && (
-                    // Loaded history is not announced as new conversation.
-                    <div className="transcript-earlier" aria-live="off">
-                      {shown.items.map((item, index) =>
-                        earlierIds.has(item.row.id) ? (
-                          <TranscriptMessage
-                            key={`${id}:${item.row.id}`}
-                            row={item.row}
-                            conversationId={id}
-                            traces={item.traces}
-                            embeds={item.embeds}
-                            media={item.media}
-                            cards={item.cards}
-                            earlierCards={item.earlier}
-                            agents={item.agents}
-                            turnStart={turns.starts[index]}
-                            offerBrowser={turns.browser[index]}
-                            toolbar={turns.ends[index]}
-                            copyText={turns.texts[index]}
-                            onRecover={recoverTurn}
-                            onEdit={
-                              item.row.role === 'user' ? editMessage : undefined
-                            }
-                          />
-                        ) : null,
-                      )}
-                    </div>
-                  )}
-                  {shown.items.map((item, index) =>
-                    earlierIds.has(item.row.id) ? null : (
-                      <TranscriptMessage
-                        key={`${id}:${item.row.id}`}
-                        row={item.row}
-                        conversationId={id}
-                        traces={item.traces}
-                        embeds={item.embeds}
-                        media={item.media}
-                        cards={item.cards}
-                        earlierCards={item.earlier}
-                        agents={item.agents}
-                        turnStart={turns.starts[index]}
-                        latest={index === lastAssistant && !turnInFlight}
-                        computer={computerLine}
-                        // The live browser step stands in for it while this turn runs.
-                        offerBrowser={
-                          turns.browser[index] &&
-                          !(browserLive && index > turns.lastUser)
-                        }
-                        toolbar={turns.ends[index]}
-                        copyText={turns.texts[index]}
-                        onRecover={recoverTurn}
-                        streaming={
-                          turnInFlight &&
-                          index === items.length - 1 &&
-                          item.row.role === 'assistant'
-                        }
-                        onRetry={
-                          index === lastAssistant &&
-                          !turnInFlight &&
-                          !state.history &&
-                          lastUserText &&
-                          sendActionReady
-                            ? retryLast
-                            : undefined
-                        }
-                        onEdit={
-                          item.row.role === 'user' ? editMessage : undefined
-                        }
-                      />
-                    ),
-                  )}
+                  <SkillOfferContext.Provider value={skillOffers.value}>
+                    {earlierIds.size > 0 && (
+                      // Loaded history is not announced as new conversation.
+                      <div className="transcript-earlier" aria-live="off">
+                        {shown.items.map((item, index) =>
+                          earlierIds.has(item.row.id) ? (
+                            <TranscriptMessage
+                              key={`${id}:${item.row.id}`}
+                              row={item.row}
+                              conversationId={id}
+                              traces={item.traces}
+                              embeds={item.embeds}
+                              media={item.media}
+                              cards={item.cards}
+                              working={item.working}
+                              agents={item.agents}
+                              turnStart={turns.starts[index]}
+                              offerBrowser={turns.browser[index]}
+                              toolbar={turns.ends[index]}
+                              pressOnly={Boolean(headerMenu)}
+                              usedTools={turns.tools[index]}
+                              copyText={turns.texts[index]}
+                              onRecover={recoverTurn}
+                              onEditResend={
+                                turnInFlight ? undefined : editAndResend
+                              }
+                              onFork={turnInFlight ? undefined : forkFromHere}
+                            />
+                          ) : null,
+                        )}
+                      </div>
+                    )}
+                    {shown.items.map((item, index) =>
+                      earlierIds.has(item.row.id) ? null : (
+                        <TranscriptMessage
+                          key={`${id}:${item.row.id}`}
+                          row={item.row}
+                          conversationId={id}
+                          traces={item.traces}
+                          embeds={item.embeds}
+                          media={item.media}
+                          cards={item.cards}
+                          working={item.working}
+                          agents={item.agents}
+                          turnStart={turns.starts[index]}
+                          latest={index === lastAssistant && !turnInFlight}
+                          computer={computerLine}
+                          // The live browser step stands in for it while this turn runs.
+                          offerBrowser={
+                            turns.browser[index] &&
+                            !(browserLive && index > turns.lastUser)
+                          }
+                          toolbar={turns.ends[index]}
+                          pressOnly={pressOnly(index)}
+                          usedTools={turns.tools[index]}
+                          copyText={turns.texts[index]}
+                          onRecover={recoverTurn}
+                          streaming={
+                            turnInFlight &&
+                            index === items.length - 1 &&
+                            item.row.role === 'assistant'
+                          }
+                          onRetry={
+                            index === lastAssistant &&
+                            !turnInFlight &&
+                            !state.history &&
+                            lastUserText &&
+                            sendActionReady
+                              ? retryLast
+                              : undefined
+                          }
+                          onEditResend={
+                            turnInFlight ? undefined : editAndResend
+                          }
+                          onFork={turnInFlight ? undefined : forkFromHere}
+                        />
+                      ),
+                    )}
+                  </SkillOfferContext.Provider>
                 </TeachContext.Provider>
               ) : (
                 <ChatEmpty
@@ -3607,6 +4000,7 @@ export default function Conversation({
                   liveTraceGroups.length > 0 ||
                   pendingMedia.length > 0 ||
                   pendingCards.length > 0 ||
+                  pendingWorking !== undefined ||
                   computer.visible ||
                   browserLive ||
                   (generation?.approval_id &&
@@ -3627,6 +4021,7 @@ export default function Conversation({
                           waiting:
                             generation?.status === 'waiting_approval' &&
                             !computerPause,
+                          asking: waitingOnQuestion,
                           paused: computerPause,
                           stopping: generation?.status === 'stopping',
                           startedAt: runStartedAt,
@@ -3680,28 +4075,20 @@ export default function Conversation({
                             />
                           )}
                       </TranscriptTrace>
+                      {pendingWorking && (
+                        <WorkingFilesRow
+                          working={pendingWorking}
+                          conversation={id}
+                        />
+                      )}
                       {/* Cards from the turn in flight (a video, a page, a linked
                           conversation) open beside this chat, so they need it. */}
                       <TranscriptCards
                         cards={pendingCards}
-                        earlier={shown.earlier}
                         conversation={id}
                         live
                       />
-                      {pendingMedia.length > 0 && (
-                        <div
-                          className="message-media-grid"
-                          data-count={pendingMedia.length}
-                        >
-                          {pendingMedia.map((media) => (
-                            <MediaPreview
-                              key={media.reference}
-                              reference={media.reference}
-                              mime={media.mime}
-                            />
-                          ))}
-                        </div>
-                      )}
+                      <MessageMedia media={pendingMedia} />
                     </div>
                   </div>
                 )}
@@ -3755,7 +4142,36 @@ export default function Conversation({
                   </div>
                 </div>
               )}
-              {(interrupted || failed) && (
+              {freeDayUsed && (
+                <div className="turn-notice" data-tone="warning">
+                  <TriangleAlert className="turn-notice-icon" aria-hidden />
+                  <div className="turn-notice-text">
+                    <strong>Today’s free messages are used up</strong>
+                    <span>
+                      {failureReason.slice(FREE_DAY_USED.length).trim()} Row-Bot
+                      stopped here; carry on then, or keep going another way.
+                    </span>
+                  </div>
+                  <div className="turn-notice-actions">
+                    {placeKind === 'this_computer' && (
+                      <Button onClick={() => navigate('/settings/models')}>
+                        Use this computer
+                      </Button>
+                    )}
+                    <Button onClick={() => navigate('/settings/models')}>
+                      Sign in with a plan
+                    </Button>
+                    <Button
+                      onClick={() =>
+                        void platform.openExternal(OPENROUTER_CREDITS)
+                      }
+                    >
+                      Add credits
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {(interrupted || failed) && !freeDayUsed && (
                 <div
                   className="turn-notice"
                   data-tone={interrupted ? 'warning' : 'danger'}
@@ -3835,6 +4251,7 @@ export default function Conversation({
             </div>
           </div>
           {learningChat.sheet}
+          {skillOffers.sheet}
           {(state.history || showLatest) && (
             <button
               type="button"
@@ -3913,11 +4330,16 @@ export default function Conversation({
               onAction={waitingAction}
             />
             {/* Conversation details list the waits while they show. */}
-            {!detailsShown && <WaitsStrip conversationId={id ?? ''} />}
+            {!detailsShown && (
+              <WaitsStrip conversationId={id ?? ''} waits={waits} />
+            )}
             <div
               className="composer-field"
               ref={composerFieldRef}
               data-dragging={dragging ? 'true' : undefined}
+              // Before the buttons' own handlers, which focus the button.
+              onPointerDownCapture={keepFieldFocus}
+              onMouseDownCapture={keepFieldFocus}
               onDragEnter={(event) => {
                 if (!hasFiles(event)) return;
                 event.preventDefault();
@@ -3952,7 +4374,7 @@ export default function Conversation({
                   </span>
                 </div>
               )}
-              {(!!resources.length ||
+              {((!!resources.length && !phone) ||
                 !!draft.attachments.length ||
                 !!pendingUploads.length ||
                 (singleLine && needsModel) ||
@@ -3962,9 +4384,20 @@ export default function Conversation({
                   (composerSnapshot.active_skills.length ||
                     composerSnapshot.suggestions.length),
                 )) && (
-                <div className="composer-chips">
+                <div
+                  className="composer-chips"
+                  // One line on a phone: the row scrolls sideways, so it
+                  // takes focus for the keys that scroll it.
+                  {...(singleLine && {
+                    role: 'group',
+                    'aria-label': 'Message options',
+                    tabIndex: 0,
+                  })}
+                >
                   {singleLine && needsModel && setupModelButton}
-                  {!!resources.length && (
+                  {/* A phone chooses them in + › Chat settings, and its
+                      header's Working on names the work (B2). */}
+                  {!!resources.length && !phone && (
                     <ResourceTargets
                       resources={resources}
                       selected={targetSelection[id] ?? defaultTargetIds}
@@ -3998,7 +4431,9 @@ export default function Conversation({
                         <button
                           type="button"
                           className="composer-vision-choose"
-                          onClick={() => navigate('/settings/models#vision')}
+                          onClick={() =>
+                            navigate('/settings/models#vision-model')
+                          }
                         >
                           Choose a vision model
                         </button>
@@ -4241,9 +4676,20 @@ export default function Conversation({
                         scope={voiceScope}
                         available={
                           voiceExposure.key === voiceHostKey &&
-                          (voiceExposure.talk || voiceExposure.realtime)
+                          voiceExposure.talk
+                        }
+                        phone={phone}
+                        outputs={madeOutputs?.items}
+                        focusComposer={() =>
+                          composerRef.current?.focus({ preventScroll: true })
                         }
                         unavailableReason={voiceExposure.talkReason}
+                        liveProviders={
+                          voiceExposure.key === voiceHostKey
+                            ? voiceExposure.live
+                            : []
+                        }
+                        incognito={incognito}
                         disabled={busy}
                         running={isRunning}
                         onBusy={setTalkBusy}

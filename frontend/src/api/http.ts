@@ -1,6 +1,7 @@
 import * as wire from '../../../contracts/client-platform/v1/typescript/client';
 import type {
   ClientTransport,
+  OutputFilter,
   RowBotSandboxCreate,
   VideoBrand,
   VideoProjectChange,
@@ -49,11 +50,16 @@ export class HttpTransport implements ClientTransport {
     };
     return view;
   }
-  listConversations(cursor?: string, signal?: AbortSignal, group = 'all') {
+  listConversations(
+    cursor?: string,
+    signal?: AbortSignal,
+    group = 'all',
+    limit = 50,
+  ) {
     return wire.listConversations(
       this.base,
       this.session(),
-      50,
+      limit,
       cursor,
       signal,
       group,
@@ -149,6 +155,84 @@ export class HttpTransport implements ClientTransport {
       body,
       signal,
     );
+  }
+  browserDemo(conversation: string, signal?: AbortSignal) {
+    return wire.getBrowserDemo(this.base, this.session(), conversation, signal);
+  }
+  startBrowserDemo(conversation: string, signal?: AbortSignal) {
+    return wire.startBrowserDemo(
+      this.base,
+      this.session(),
+      conversation,
+      signal,
+    );
+  }
+  controlBrowserDemo(
+    conversation: string,
+    demo: string,
+    action: 'stop' | 'undo' | 'discard',
+    signal?: AbortSignal,
+  ) {
+    return wire.controlBrowserDemo(
+      this.base,
+      this.session(),
+      conversation,
+      demo,
+      action,
+      signal,
+    );
+  }
+  setBrowserDemoAlways(
+    conversation: string,
+    demo: string,
+    step: number,
+    always: boolean,
+    signal?: AbortSignal,
+  ) {
+    return wire.setBrowserDemoAlways(
+      this.base,
+      this.session(),
+      conversation,
+      demo,
+      step,
+      { always },
+      signal,
+    );
+  }
+  sendBrowserDemoNarration(
+    conversation: string,
+    demo: string,
+    offset: number,
+    audio: Blob,
+    signal?: AbortSignal,
+  ) {
+    return wire.sendBrowserDemoNarration(
+      this.base,
+      this.session(),
+      conversation,
+      demo,
+      offset,
+      audio,
+      signal,
+    );
+  }
+  draftDemoSkill(
+    conversation: string,
+    demo: string,
+    body: wire.SkillDemoDraftRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.draftDemoSkill(
+      this.base,
+      this.session(),
+      conversation,
+      demo,
+      body,
+      signal,
+    );
+  }
+  trySkill(name: string, signal?: AbortSignal) {
+    return wire.trySkill(this.base, this.session(), name, signal);
   }
   browserSites(signal?: AbortSignal) {
     return wire.getBrowserSites(this.base, this.session(), signal);
@@ -328,6 +412,87 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  answerState(conversationId: string, signal?: AbortSignal) {
+    return wire.getAnswerState(
+      this.base,
+      this.session(),
+      conversationId,
+      signal,
+    );
+  }
+  saveAnswerState(
+    conversationId: string,
+    change: wire.AnswerStateChange,
+    signal?: AbortSignal,
+  ) {
+    return wire.saveAnswerState(
+      this.base,
+      this.session(),
+      conversationId,
+      change,
+      signal,
+    );
+  }
+  createVisualFrame(
+    conversationId: string,
+    request: wire.VisualFrameRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.createVisualFrame(
+      this.base,
+      this.session(),
+      conversationId,
+      request,
+      signal,
+    );
+  }
+  createVisualPage(
+    conversationId: string,
+    request: wire.VisualPageRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.createVisualPage(
+      this.base,
+      this.session(),
+      conversationId,
+      request,
+      signal,
+    );
+  }
+  skillOffers(conversationId: string, signal?: AbortSignal) {
+    return wire.getSkillOffers(
+      this.base,
+      this.session(),
+      conversationId,
+      signal,
+    );
+  }
+  draftSkill(
+    conversationId: string,
+    body: wire.SkillDraftRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.draftSkill(
+      this.base,
+      this.session(),
+      conversationId,
+      body,
+      signal,
+    );
+  }
+  dismissSkillOffer(
+    conversationId: string,
+    offerId: string,
+    signal?: AbortSignal,
+  ) {
+    return wire.dismissSkillOffer(
+      this.base,
+      this.session(),
+      conversationId,
+      offerId,
+      signal,
+    );
+  }
   pageFrame(pageId: string, theme: wire.PageTheme, signal?: AbortSignal) {
     return wire.createPageFrame(
       this.base,
@@ -396,6 +561,9 @@ export class HttpTransport implements ClientTransport {
   setMediaTags(ref: string, tags: string[]) {
     return wire.setMediaTags(this.base, this.session(), { ref, tags });
   }
+  outputs(filter: OutputFilter, signal?: AbortSignal) {
+    return wire.getOutputs(this.base, this.session(), filter, signal);
+  }
   videoProject(projectId: string, version?: number, signal?: AbortSignal) {
     return wire.getVideoProject(
       this.base,
@@ -421,11 +589,137 @@ export class HttpTransport implements ClientTransport {
   makeVideoProject(projectId: string) {
     return wire.makeVideoProject(this.base, this.session(), projectId);
   }
+  approveVideoScenes(projectId: string, approval: wire.VideoSceneApproval) {
+    return wire.approveVideoScenes(
+      this.base,
+      this.session(),
+      projectId,
+      approval,
+    );
+  }
+  videoSceneFrame(
+    projectId: string,
+    sceneId: string,
+    version?: number,
+    signal?: AbortSignal,
+  ) {
+    return wire.readVideoSceneFrame(
+      this.base,
+      this.session(),
+      projectId,
+      sceneId,
+      version,
+      signal,
+    );
+  }
   waits(signal?: AbortSignal) {
     return wire.getWaits(this.base, this.session(), signal);
   }
   stopWait(waitId: string) {
     return wire.stopWait(this.base, this.session(), waitId);
+  }
+  controlWatch(waitId: string, body: wire.WatchControl) {
+    return wire.controlWatch(this.base, this.session(), waitId, body);
+  }
+  setWatch(conversationId: string, body: wire.WatchCreate) {
+    return wire.setWatch(this.base, this.session(), conversationId, body);
+  }
+  proactiveMoments(signal?: AbortSignal) {
+    return wire.getProactiveMoments(this.base, this.session(), signal);
+  }
+  proactiveMoment(momentId: string, signal?: AbortSignal) {
+    return wire.getProactiveMoment(this.base, this.session(), momentId, signal);
+  }
+  proactiveFeedback(momentId: string, feedback: wire.ProactiveFeedback) {
+    return wire.sendProactiveFeedback(
+      this.base,
+      this.session(),
+      momentId,
+      feedback,
+    );
+  }
+  activity(filters: wire.ActivityFilters, signal?: AbortSignal) {
+    return wire.getActivity(this.base, this.session(), filters, signal);
+  }
+  activitySummary(since: number, signal?: AbortSignal) {
+    return wire.getActivitySummary(this.base, this.session(), since, signal);
+  }
+  exportActivity(body: wire.ActivityExportRequest) {
+    return wire.exportActivity(this.base, this.session(), body);
+  }
+  clearActivity() {
+    return wire.clearActivity(this.base, this.session());
+  }
+  approvalRules(signal?: AbortSignal) {
+    return wire.getApprovalRules(this.base, this.session(), signal);
+  }
+  createApprovalRule(body: wire.ApprovalRuleCreate) {
+    return wire.createApprovalRule(this.base, this.session(), body);
+  }
+  updateApprovalRule(ruleId: string, body: wire.ApprovalRuleUpdate) {
+    return wire.updateApprovalRule(this.base, this.session(), ruleId, body);
+  }
+  deleteApprovalRule(ruleId: string) {
+    return wire.deleteApprovalRule(this.base, this.session(), ruleId);
+  }
+  dryRunApprovalRule(
+    body: wire.ApprovalRuleDryRunRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.dryRunApprovalRule(this.base, this.session(), body, signal);
+  }
+  proactiveActivity(before?: number, limit?: number, signal?: AbortSignal) {
+    return wire.getProactiveActivity(
+      this.base,
+      this.session(),
+      before,
+      limit,
+      signal,
+    );
+  }
+  proactiveSettings(signal?: AbortSignal) {
+    return wire.getProactiveSettings(this.base, this.session(), signal);
+  }
+  changeProactiveSettings(change: wire.ProactiveSettingsChange) {
+    return wire.changeProactiveSettings(this.base, this.session(), change);
+  }
+  addProactiveRule(rule: wire.ProactiveRuleWrite) {
+    return wire.addProactiveRule(this.base, this.session(), rule);
+  }
+  changeProactiveRule(ruleId: string, rule: wire.ProactiveRuleWrite) {
+    return wire.changeProactiveRule(this.base, this.session(), ruleId, rule);
+  }
+  deleteProactiveRule(ruleId: string) {
+    return wire.deleteProactiveRule(this.base, this.session(), ruleId);
+  }
+  proactiveDrafts(signal?: AbortSignal) {
+    return wire.getProactiveDrafts(this.base, this.session(), signal);
+  }
+  proactiveDraft(draftId: string, signal?: AbortSignal) {
+    return wire.getProactiveDraft(this.base, this.session(), draftId, signal);
+  }
+  saveProactiveDraft(draftId: string, edit: wire.ProactiveDraftEdit) {
+    return wire.saveProactiveDraft(this.base, this.session(), draftId, edit);
+  }
+  askToSendProactiveDraft(draftId: string) {
+    return wire.askToSendProactiveDraft(this.base, this.session(), draftId);
+  }
+  answerProactiveDraftSend(
+    draftId: string,
+    answer: wire.ProactiveDraftSendAnswer,
+  ) {
+    return wire.answerProactiveDraftSend(
+      this.base,
+      this.session(),
+      draftId,
+      answer,
+    );
+  }
+  proactivePreview(signal?: AbortSignal) {
+    return wire.getProactivePreview(this.base, this.session(), signal);
+  }
+  noteProactiveBoundary(boundary: wire.ProactiveBoundary) {
+    return wire.noteProactiveBoundary(this.base, this.session(), boundary);
   }
   rowBotSandboxes(signal?: AbortSignal) {
     return wire.getRowBotSandboxes(this.base, this.session(), signal);
@@ -433,7 +727,10 @@ export class HttpTransport implements ClientTransport {
   createRowBotSandbox(body: RowBotSandboxCreate) {
     return wire.createRowBotSandbox(this.base, this.session(), body);
   }
-  actOnRowBotSandbox(sandboxId: string, action: 'start' | 'stop' | 'reset') {
+  actOnRowBotSandbox(
+    sandboxId: string,
+    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
+  ) {
     return wire.actOnRowBotSandbox(
       this.base,
       this.session(),
@@ -609,6 +906,53 @@ export class HttpTransport implements ClientTransport {
   }
   localRuntime(signal?: AbortSignal) {
     return wire.getLocalRuntime(this.base, this.session(), signal);
+  }
+  localServers(signal?: AbortSignal) {
+    return wire.getLocalServers(this.base, this.session(), signal);
+  }
+  connectLocalServer(
+    body: wire.LocalServerConnectRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.connectLocalServer(this.base, this.session(), body, signal);
+  }
+  localModelRuntime(signal?: AbortSignal) {
+    return wire.getLocalModelRuntime(this.base, this.session(), signal);
+  }
+  installLocalModel(body: wire.LocalModelInstallRequest, signal?: AbortSignal) {
+    return wire.installLocalModel(this.base, this.session(), body, signal);
+  }
+  stopLocalModelRuntime(signal?: AbortSignal) {
+    return wire.stopLocalModelRuntime(this.base, this.session(), signal);
+  }
+  removeLocalModelRuntime(
+    body: wire.LocalModelRemoveRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.removeLocalModelRuntime(
+      this.base,
+      this.session(),
+      body,
+      signal,
+    );
+  }
+  repairLocalModelRuntime(signal?: AbortSignal) {
+    return wire.repairLocalModelRuntime(this.base, this.session(), signal);
+  }
+  speechModels(signal?: AbortSignal) {
+    return wire.getSpeechModels(this.base, this.session(), signal);
+  }
+  installSpeechModel(
+    body: wire.SpeechModelInstallRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.installSpeechModel(this.base, this.session(), body, signal);
+  }
+  stopSpeechModelDownload(signal?: AbortSignal) {
+    return wire.stopSpeechModelDownload(this.base, this.session(), signal);
+  }
+  removeSpeechModel(body: wire.SpeechModelRemoveRequest, signal?: AbortSignal) {
+    return wire.removeSpeechModel(this.base, this.session(), body, signal);
   }
   testChosenModel(signal?: AbortSignal) {
     return wire.testChosenModel(this.base, this.session(), signal);
@@ -1285,6 +1629,15 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  startOpenRouterSignIn(signal?: AbortSignal) {
+    return wire.startOpenRouterSignIn(this.base, this.session(), signal);
+  }
+  openRouterSignIn(flow: string, signal?: AbortSignal) {
+    return wire.getOpenRouterSignIn(this.base, this.session(), flow, signal);
+  }
+  cancelOpenRouterSignIn(flow: string, signal?: AbortSignal) {
+    return wire.cancelOpenRouterSignIn(this.base, this.session(), flow, signal);
+  }
   cancelSubscriptionStart(command: string, signal?: AbortSignal) {
     return wire.cancelSubscriptionStart(
       this.base,
@@ -1695,60 +2048,63 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
-  voiceControl<M extends 'talk' | 'realtime'>(
-    mode: M,
-    handle: wire.DictationHandle,
-    action: 'stop' | 'heartbeat',
-    signal?: AbortSignal,
-  ) {
-    return wire.voiceControl(
+  stopTalk(handle: wire.DictationHandle, signal?: AbortSignal) {
+    return wire.stopTalk(this.base, this.session(), handle, signal);
+  }
+  talkTicket(handle: wire.DictationHandle, signal?: AbortSignal) {
+    return wire.talkTicket(this.base, this.session(), handle, signal);
+  }
+  wakeTicket(signal?: AbortSignal) {
+    return wire.wakeTicket(this.base, this.session(), signal);
+  }
+  openVoiceSocket() {
+    // Same origin as every other request; the session cookie authenticates it.
+    const url = new URL(
+      `${this.base}/api/v1/voice/stream`,
+      window.location.href,
+    );
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(url);
+    socket.binaryType = 'arraybuffer';
+    return socket;
+  }
+  stopRealtime(handle: wire.DictationHandle, signal?: AbortSignal) {
+    return wire.stopRealtime(this.base, this.session(), handle, signal);
+  }
+  realtimeTicket(handle: wire.DictationHandle, signal?: AbortSignal) {
+    return wire.talkTicket(
       this.base,
       this.session(),
-      mode,
       handle,
-      action,
       signal,
+      'realtime',
     );
   }
-  transcribeTalk(
-    handle: wire.DictationHandle,
-    utterance: string,
-    audio: Blob,
-    signal?: AbortSignal,
-  ) {
-    return wire.transcribeTalk(
-      this.base,
-      this.session(),
-      handle,
-      utterance,
-      audio,
-      signal,
-    );
-  }
-  talkOutput(
-    handle: wire.DictationHandle,
-    run: string,
-    output: string,
-    signal?: AbortSignal,
-  ) {
-    return wire.talkOutput(
-      this.base,
-      this.session(),
-      handle,
-      run,
-      output,
-      signal,
-    );
+  openLiveSocket() {
+    // Same origin as every other request; the session cookie authenticates it.
+    const url = new URL(`${this.base}/api/v1/voice/live`, window.location.href);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(url);
+    socket.binaryType = 'arraybuffer';
+    return socket;
   }
   speechTest(signal?: AbortSignal) {
     return wire.speechTest(this.base, this.session(), signal);
   }
-  realtimeEvent(
-    handle: wire.DictationHandle,
-    event: wire.RealtimeEvent,
+  readAloud(
+    conversationId: string,
+    messageId: string,
+    part: number,
     signal?: AbortSignal,
   ) {
-    return wire.realtimeEvent(this.base, this.session(), handle, event, signal);
+    return wire.readAloud(
+      this.base,
+      this.session(),
+      conversationId,
+      messageId,
+      part,
+      signal,
+    );
   }
   realtimeExchange(
     handle: wire.DictationHandle,
@@ -1762,13 +2118,6 @@ export class HttpTransport implements ClientTransport {
       sdp,
       signal,
     );
-  }
-  voiceRun(
-    mode: 'talk' | 'realtime',
-    handle: wire.DictationHandle,
-    signal?: AbortSignal,
-  ) {
-    return wire.voiceRun(this.base, this.session(), mode, handle, signal);
   }
   startDictation(
     conversation: string,
@@ -1880,6 +2229,22 @@ export class HttpTransport implements ClientTransport {
       body,
       signal,
     );
+  }
+  undoSettingChange(
+    conversation: string,
+    body: wire.SettingChangeUndoRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.undoSettingChange(
+      this.base,
+      this.session(),
+      conversation,
+      body,
+      signal,
+    );
+  }
+  guidePage(route: string, signal?: AbortSignal) {
+    return wire.getGuidePage(this.base, this.session(), route, signal);
   }
   draft(conversation: string, signal?: AbortSignal) {
     return wire.getDraft(this.base, this.session(), conversation, signal);
@@ -2406,6 +2771,247 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  memoryImportSources(signal?: AbortSignal) {
+    return wire.getMemoryImportSources(this.base, this.session(), signal);
+  }
+  beginMemoryImport(signal?: AbortSignal) {
+    const proof = this.session();
+    return wire.beginMemoryImport(
+      this.base,
+      proof,
+      { client_session_id: proof.client_session_id },
+      signal,
+    );
+  }
+  memoryImport(batch: string, signal?: AbortSignal) {
+    return wire.getMemoryImport(this.base, this.session(), batch, signal);
+  }
+  discardMemoryImport(batch: string, signal?: AbortSignal) {
+    return wire.discardMemoryImport(this.base, this.session(), batch, signal);
+  }
+  /** Send one export file, chunk by chunk; resolves to its file id. */
+  async uploadMemoryImportFile(
+    batch: string,
+    file: File,
+    progress?: (sent: number) => void,
+    signal?: AbortSignal,
+  ) {
+    const proof = this.session();
+    signal?.throwIfAborted();
+    const name =
+      [...file.name.replace(/[\\/:\p{Cc}]/gu, '_')].slice(0, 200).join('') ||
+      'export';
+    const view = await wire.addMemoryImportFile(
+      this.base,
+      proof,
+      batch,
+      {
+        client_session_id: proof.client_session_id,
+        name,
+        size_bytes: file.size,
+      },
+      signal,
+    );
+    const step = view.chunk_bytes ?? 1048576;
+    let sent = view.received_bytes;
+    let failures = 0;
+    try {
+      while (sent < file.size) {
+        try {
+          const next = await wire.uploadMemoryImportChunk(
+            this.base,
+            proof,
+            batch,
+            view.file_id,
+            sent,
+            file.slice(sent, sent + step),
+            signal,
+          );
+          sent = next.received_bytes;
+          failures = 0;
+          progress?.(sent);
+        } catch (error) {
+          // A dropped connection or a busy server: carry on from what it has.
+          const retry =
+            error instanceof TypeError ||
+            (error as { retryable?: unknown }).retryable === true;
+          if (signal?.aborted || !retry || ++failures > 3) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 1000 * failures));
+          sent = (
+            await wire.getMemoryImportFile(
+              this.base,
+              proof,
+              batch,
+              view.file_id,
+              signal,
+            )
+          ).received_bytes;
+        }
+      }
+      return view.file_id;
+    } catch (error) {
+      await wire
+        .removeMemoryImportFile(this.base, proof, batch, view.file_id)
+        .catch(() => undefined);
+      throw error;
+    }
+  }
+  removeMemoryImportFile(batch: string, file: string, signal?: AbortSignal) {
+    return wire.removeMemoryImportFile(
+      this.base,
+      this.session(),
+      batch,
+      file,
+      signal,
+    );
+  }
+  addMemoryImportText(batch: string, text: string, signal?: AbortSignal) {
+    const proof = this.session();
+    return wire.addMemoryImportText(
+      this.base,
+      proof,
+      batch,
+      { client_session_id: proof.client_session_id, text },
+      signal,
+    );
+  }
+  memoryImportStep(
+    batch: string,
+    step: 'scan' | 'conversations' | 'cancel',
+    signal?: AbortSignal,
+  ) {
+    const proof = this.session();
+    const body = { client_session_id: proof.client_session_id };
+    const send =
+      step === 'scan'
+        ? wire.scanMemoryImport
+        : step === 'conversations'
+          ? wire.findMemoryImportConversations
+          : wire.cancelMemoryImportStep;
+    return send(this.base, proof, batch, body, signal);
+  }
+  memoryImportCandidates(batch: string, signal?: AbortSignal) {
+    return wire.getMemoryImportCandidates(
+      this.base,
+      this.session(),
+      batch,
+      signal,
+    );
+  }
+  previewMemoryImport(
+    batch: string,
+    items: wire.MemoryImportPreviewRequest['items'],
+    signal?: AbortSignal,
+  ) {
+    const proof = this.session();
+    return wire.previewMemoryImport(
+      this.base,
+      proof,
+      batch,
+      { client_session_id: proof.client_session_id, items },
+      signal,
+    );
+  }
+  memoryImportPreview(batch: string, signal?: AbortSignal) {
+    return wire.getMemoryImportPreview(
+      this.base,
+      this.session(),
+      batch,
+      signal,
+    );
+  }
+  applyMemoryImport(
+    batch: string,
+    command: Omit<wire.MemoryImportApply, 'client_session_id'>,
+    signal?: AbortSignal,
+  ) {
+    const proof = this.session();
+    return wire.applyMemoryImport(
+      this.base,
+      proof,
+      batch,
+      { ...command, client_session_id: proof.client_session_id },
+      signal,
+    );
+  }
+  undoMemoryImport(batch: string, command: string, signal?: AbortSignal) {
+    const proof = this.session();
+    return wire.undoMemoryImport(
+      this.base,
+      proof,
+      batch,
+      { command_id: command, client_session_id: proof.client_session_id },
+      signal,
+    );
+  }
+  memoryReviewOverview(importBatch?: string, signal?: AbortSignal) {
+    return wire.getMemoryReviewOverview(
+      this.base,
+      this.session(),
+      importBatch,
+      signal,
+    );
+  }
+  beginMemoryReview(importBatch?: string, signal?: AbortSignal) {
+    const proof = this.session();
+    return wire.beginMemoryReview(
+      this.base,
+      proof,
+      {
+        client_session_id: proof.client_session_id,
+        ...(importBatch ? { import_batch: importBatch } : {}),
+      },
+      signal,
+    );
+  }
+  memoryReview(run: string, signal?: AbortSignal) {
+    return wire.getMemoryReview(this.base, this.session(), run, signal);
+  }
+  discardMemoryReview(run: string, signal?: AbortSignal) {
+    return wire.discardMemoryReview(this.base, this.session(), run, signal);
+  }
+  cancelMemoryReview(run: string, signal?: AbortSignal) {
+    const proof = this.session();
+    return wire.cancelMemoryReview(
+      this.base,
+      proof,
+      run,
+      { client_session_id: proof.client_session_id },
+      signal,
+    );
+  }
+  memoryReviewProposals(run: string, signal?: AbortSignal) {
+    return wire.getMemoryReviewProposals(
+      this.base,
+      this.session(),
+      run,
+      signal,
+    );
+  }
+  applyMemoryReview(
+    run: string,
+    command: Omit<wire.MemoryReviewApply, 'client_session_id'>,
+    signal?: AbortSignal,
+  ) {
+    const proof = this.session();
+    return wire.applyMemoryReview(
+      this.base,
+      proof,
+      run,
+      { ...command, client_session_id: proof.client_session_id },
+      signal,
+    );
+  }
+  undoMemoryReview(run: string, command: string, signal?: AbortSignal) {
+    const proof = this.session();
+    return wire.undoMemoryReview(
+      this.base,
+      proof,
+      run,
+      { command_id: command, client_session_id: proof.client_session_id },
+      signal,
+    );
+  }
   insights(signal?: AbortSignal) {
     return wire.getInsights(this.base, this.session(), signal);
   }
@@ -2426,6 +3032,9 @@ export class HttpTransport implements ClientTransport {
   }
   learningHardware(refresh = false, signal?: AbortSignal) {
     return wire.getLearningHardware(this.base, this.session(), refresh, signal);
+  }
+  learningModels(search: string, signal?: AbortSignal) {
+    return wire.getLearningModels(this.base, this.session(), search, signal);
   }
   learningConversation(conversation: string, signal?: AbortSignal) {
     return wire.getLearningConversation(
@@ -2738,6 +3347,31 @@ export class HttpTransport implements ClientTransport {
   }
   updateModelContext(body: wire.ModelContextMutation, signal?: AbortSignal) {
     return wire.updateModelContext(this.base, this.session(), body, signal);
+  }
+  localModelSettings(modelRef: string, signal?: AbortSignal) {
+    return wire.getLocalModelSettings(
+      this.base,
+      this.session(),
+      modelRef,
+      signal,
+    );
+  }
+  saveLocalModelSettings(
+    body: wire.LocalModelSettingsMutation,
+    signal?: AbortSignal,
+  ) {
+    return wire.saveLocalModelSettings(this.base, this.session(), body, signal);
+  }
+  reloadLocalModelInLmStudio(
+    body: wire.LocalModelReloadRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.reloadLocalModelInLmStudio(
+      this.base,
+      this.session(),
+      body,
+      signal,
+    );
   }
   updateModelVisibility(
     body: wire.ModelVisibilityMutation,

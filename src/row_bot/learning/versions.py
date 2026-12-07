@@ -31,6 +31,10 @@ logger = logging.getLogger(__name__)
 
 NEEDS_FILE = "needs_you.json"
 EXPORT_NAME = "row-bot-personal-v{version}"
+# In the Needs you file, beside what the person answered: when they last asked to retrain while it couldn't run.
+RETRAIN_ASKED = "asked:retrain"
+# What a retrain the person asked for can wait on by itself: more examples, or more kinds of work.
+WAITS_FOR_EXAMPLES = ("no_data", "narrow_data")
 
 
 class VersionError(ValueError):
@@ -208,7 +212,8 @@ def export_version(version: int, folder: str, *, root: Path | None = None,
 
 def delete_version(version: int, *, root: Path | None = None, jobs: Any = None,
                    withdraw: Callable[..., None] | None = None, clock: Callable[[], float] = time.time) -> dict[str, Any]:
-    """Delete a version: Undo everywhere it answers, out of Ollama, its files gone. Its release record
+    """Delete a version: Undo everywhere it answers, out of Ollama or Row-Bot's own model server, its
+    files gone. Its release record
     stays (retired) for the archive; its job is settled (not used), so a version that was never ready
     isn't made again. The starting model's own copy stays while training in quiet hours is on (the next
     version is compared with it)."""
@@ -228,6 +233,12 @@ def delete_version(version: int, *, root: Path | None = None, jobs: Any = None,
             (withdraw or serving.withdraw)("ollama", int(version), root=root, catalog=serving.refresh_ollama_catalog)
         except Exception:  # noqa: BLE001 - the files still go; Ollama's copy is retried by nothing
             logger.warning("Learning couldn't remove personal model v%s from Ollama", version, exc_info=True)
+    if found.runtime == serving.ROW_BOT:  # off Row-Bot's own server list (nothing if it isn't there)
+        try:
+            (withdraw or serving.withdraw)(serving.ROW_BOT, int(version), root=root)
+        except Exception:  # noqa: BLE001 - the files still go
+            logger.warning("Learning couldn't remove personal model v%s from its model server", version,
+                           exc_info=True)
     if gate.store_exists(root):
         from row_bot.learning.store import LearningStore
 
@@ -260,7 +271,7 @@ def _remove_base(root: Path | None) -> None:
     from row_bot.learning.training import base_model, weights
 
     try:
-        model = weights.MODELS.get(gate.read_settings(root).starting_model, weights.QWEN35_9B)
+        model = weights.model_for(gate.read_settings(root).starting_model, root, weights.QWEN35_9B)
         if base_model.read(model.id, root) is not None:
             base_model.withdraw(model.id, root=root, remove_files=True)
     except Exception:  # noqa: BLE001
@@ -350,15 +361,30 @@ def needs_you(root: Path | None = None, *, jobs: Any = None, now: float | None =
     return sorted(found, key=lambda entry: entry["at"], reverse=True)
 
 
+def retrain_waits(root: Path | None = None, *, jobs: Any = None) -> bool:
+    """The person asked to retrain without a deleted chat while the examples couldn't plan it, and no version
+    was planned since: the next one is planned as soon as they can, without waiting for new examples (L-8)."""
+
+    asked = dismissed(root).get(RETRAIN_ASKED)
+    if not asked or not gate.store_exists(root):
+        return False
+    planned = [job.created_at for job in (jobs or _jobs(root)).all() if job.state not in ("failed", "stopped")]
+    return asked > max(planned, default=0.0)
+
+
 def retrain_without(version: int, *, planner: Any, root: Path | None = None,
                     clock: Callable[[], float] = time.time) -> Any:
     """"Retrain without it": plan the next version now, without the deleted chat's examples (they are
-    already gone from the data). The Needs you line goes once a newer version is planned."""
+    already gone from the data). The Needs you line goes once it is planned, or once it waits only for
+    the examples (L-8): then nothing more is asked of the person, the Training section says what it waits
+    for, and the retrain is remembered (:func:`retrain_waits`)."""
 
     if get(version, root) is None:
         raise VersionError("version_missing")
     outcome = planner.plan(force=True, retrain=True)
-    if outcome.job is not None:
+    if outcome.job is None and outcome.reason in WAITS_FOR_EXAMPLES:
+        dismiss(RETRAIN_ASKED, root=root, clock=clock)
+    if outcome.job is not None or outcome.reason in WAITS_FOR_EXAMPLES:
         dismiss(f"retrain:v{int(version)}", root=root, clock=clock)
     return outcome
 
@@ -377,6 +403,7 @@ __all__ = [
     "needs_you",
     "offered",
     "ready_ref",
+    "retrain_waits",
     "retrain_without",
     "suggested_folder",
 ]

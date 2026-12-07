@@ -130,23 +130,29 @@ def write_state(folder: Path, state: VersionState) -> VersionState:
 
 def couldnt_start(state: VersionState | None) -> bool:
     """A version its runtime couldn't start (a failed load, probe or tool turn) and that was never ready.
-    It stays listed with Try again, Change where it runs and Delete, but it doesn't hold up the next
-    version, and what it was trained on doesn't count as trained (it may have been trained another way,
-    as the preview's first pilot was). A runtime that isn't there yet (``waiting_for_you``) isn't this."""
+    It stays listed with Try again and Change where it runs, and what it was trained on doesn't count as
+    trained (it may have been trained another way, as the preview's first pilot was). A runtime that isn't
+    there yet (``waiting_for_you``) isn't this."""
 
     return state is not None and state.phase == RUNTIME_FAILED and not state.verified_at
 
 
-def holds_back(job: Any, root: Path | None = None) -> bool:
-    """Whether the unsettled ``job`` keeps the next version from being planned: every one does, except a
-    finished run whose version couldn't start."""
+def start_failed(job: Any, root: Path | None = None) -> bool:
+    """``job`` finished training and its version couldn't start (:func:`couldnt_start`)."""
 
-    if job is None:
+    if job is None or job.state != "evaluating" or not job.version:
         return False
-    if job.state != "evaluating" or not job.version:
-        return True
     state = read_state(version_dir(int(job.version), root))
-    return not (state is not None and state.job_id == job.id and couldnt_start(state))
+    return state is not None and state.job_id == job.id and couldnt_start(state)
+
+
+def holds_back(job: Any, root: Path | None = None, *, asked: bool = False) -> bool:
+    """Whether the unsettled ``job`` keeps the next version from being planned: every one does. A finished
+    run whose version couldn't start holds it back until the person asks for a new one (Train now, Retrain
+    without it), never by itself: trained on the same examples with the same recipe, in the same runtime, a
+    new version usually stops at the same check, and nothing would space the runs (L-7)."""
+
+    return job is not None and not (asked and start_failed(job, root))
 
 
 def latest_state(root: Path | None = None, *, started: bool = False) -> VersionState | None:
@@ -201,7 +207,8 @@ def _size(count: int) -> str:
 _REASONS = {
     "held_out": "kept back as hidden tests", "corrected_or_stopped": "corrected, stopped, retried or denied",
     "not_failed": "failed", "not_stopped": "stopped", "not_cancelled": "cancelled", "not_finished": "unfinished",
-    "reply_failed": "a reply failed", "tool_failed": "a tool failed", "too_long": "too long for the recipe",
+    "reply_failed": "a reply failed", "output_limit": "a reply cut short at its length limit",
+    "tool_failed": "a tool failed", "too_long": "too long for the recipe",
     "opted_out": "from chats you switched off", "conversation_gone": "from deleted chats",
     "someone_else": "from chats with other people", "source_off": "from sources you switched off",
     "purged": "deleted", "personal_model": "answered by a personal model", "tool_content_in_answer":
@@ -288,7 +295,7 @@ def model_card(release: Release, dataset: Mapping[str, Any], state: VersionState
     if historical:
         lines.append(f"- {historical:,} of them are replies from past chats.")
     if dataset.get("validation"):
-        lines.append(f"- {int(dataset['validation']):,} newer examples were held back to check it.")
+        lines.append(f"- {int(dataset['validation']):,} examples were held back to check it.")
     left = {key: value for key, value in (dataset.get("left_out") or {}).items() if value}
     if left:
         words = ", ".join(f"{count:,} {_REASONS.get(key, key.replace('_', ' '))}" for key, count in sorted(left.items()))
@@ -418,10 +425,10 @@ class ReleaseMaker:
             return self._weights()
         from row_bot.learning.training import weights
 
-        model = weights.MODELS.get(gate.read_settings(self._root).starting_model, weights.QWEN35_9B)
+        model = weights.model_for(gate.read_settings(self._root).starting_model, self._root, weights.QWEN35_9B)
         remote = _remote_record(job, self._root)
         if remote is not None:  # the model the Hugging Face run trained (C1); its files may not be here
-            model = weights.MODELS.get(remote.model_id, model)
+            model = weights.model_for(remote.model_id, self._root, model)
         found = weights.status(model, self._root)
         return (model, found.folder if found.state == "downloaded" else None,
                 model.weights_bytes or model.download_bytes)

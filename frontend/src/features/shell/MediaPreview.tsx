@@ -188,6 +188,39 @@ async function isPdf(blob: Blob) {
   return String.fromCharCode(...head) === '%PDF-';
 }
 
+const EXTENSIONS: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'video/mp4': 'mp4',
+  'audio/mpeg': 'mp3',
+  'audio/ogg': 'ogg',
+  'audio/wav': 'wav',
+  'audio/flac': 'flac',
+  'audio/aac': 'aac',
+  'application/pdf': 'pdf',
+};
+
+/**
+ * A saved file's name when its message gives none: the prompt (or label) in a
+ * few words, else what it is, with the extension its type needs.
+ */
+export function defaultDownloadName(mime: string, words?: string) {
+  const full = (words ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  // At most 48 characters, ending on a whole word.
+  const slug =
+    full.length <= 48 ? full : full.slice(0, 49).replace(/-[^-]*$/, '');
+  const kind = mime.split('/')[0];
+  const base =
+    slug || (['image', 'video', 'audio'].includes(kind) ? kind : 'file');
+  const extension = EXTENSIONS[mime];
+  return extension ? `${base}.${extension}` : base;
+}
+
 /**
  * Local media from the authenticated controller, embedded by type: images
  * with a full-size view, native audio/video players, an inline PDF viewer,
@@ -199,7 +232,7 @@ export const MediaPreview = memo(function MediaPreview({
   reference,
   mime,
   label,
-  downloadName = 'result',
+  downloadName: givenName,
   caption,
   size,
   fill = false,
@@ -214,6 +247,7 @@ export const MediaPreview = memo(function MediaPreview({
   /** Shown in the media viewer: as large as it fits, with its download below. */
   fill?: boolean;
 }) {
+  const downloadName = givenName || defaultDownloadName(mime, caption || label);
   const accessibleLabel = label || 'Generated result';
   const displayLabel = label || 'generated result';
   const { controller, platform } = useRuntime();
@@ -569,6 +603,118 @@ function FileOnDemand({
             {busy ? 'Downloading…' : 'Download'}
           </span>
         </button>
+      </div>
+    </div>
+  );
+}
+
+/** An attached file shows as its server thumbnail rather than in full. */
+export function showsAsThumbnail(mime: string): boolean {
+  return previewKind(mime, '') === 'image';
+}
+
+/**
+ * An attached picture in the transcript: its small server thumbnail inline.
+ * The whole file is read only when it is opened in the media viewer (a
+ * 10 MB photo costs a few KB until then).
+ */
+export function AttachmentThumbnail({
+  reference,
+  mime,
+  name,
+  size,
+}: {
+  reference: string;
+  mime: string;
+  name: string;
+  size?: number;
+}) {
+  const { controller } = useRuntime();
+  const overlay = useOverlay();
+  const [thumbnail, setThumbnail] = useState<{
+    reference: string;
+    url: string;
+  } | null>(null);
+  const [failed, setFailed] = useState('');
+  useEffect(() => {
+    const abort = new AbortController();
+    let owned = '';
+    controller.attachmentThumbnail(reference, abort.signal).then(
+      (blob) => {
+        if (abort.signal.aborted) return;
+        if (!blob) {
+          setFailed(reference);
+          return;
+        }
+        owned = URL.createObjectURL(blob);
+        setThumbnail({ reference, url: owned });
+      },
+      () => {
+        if (!abort.signal.aborted) setFailed(reference);
+      },
+    );
+    return () => {
+      abort.abort();
+      if (owned) URL.revokeObjectURL(owned);
+    };
+  }, [controller, reference]);
+  const open = () => openMediaViewer(overlay, { reference, mime, name, size });
+  const view = (
+    <IconButton size="sm" label={`View ${name} full size`} onClick={open}>
+      <Maximize2 size={15} aria-hidden />
+    </IconButton>
+  );
+  const shown = thumbnail?.reference === reference ? thumbnail.url : '';
+  if (failed === reference)
+    return (
+      <div
+        className="media-preview"
+        role="group"
+        aria-label={name}
+        data-media-ref={reference}
+        data-kind="image"
+      >
+        <div className="media-file-card">
+          <span className="media-file-icon" aria-hidden>
+            <FileIcon />
+          </span>
+          <span className="media-file-text">
+            <strong>{name}</strong>
+            <small>No preview</small>
+          </span>
+          {view}
+        </div>
+      </div>
+    );
+  if (!shown)
+    return (
+      <p
+        role="status"
+        className="media-preview-status"
+        data-kind="image"
+        data-thumbnail="true"
+        data-media-ref={reference}
+      >
+        Loading {name}…
+      </p>
+    );
+  return (
+    <div
+      className="media-preview"
+      role="group"
+      aria-label={name}
+      data-media-ref={reference}
+      data-kind="image"
+    >
+      <div className="media-image-frame media-thumbnail">
+        <img
+          className="message-media"
+          src={shown}
+          alt={name}
+          onClick={open}
+          onError={() => setFailed(reference)}
+        />
+        <span className="media-image-tools">{view}</span>
       </div>
     </div>
   );

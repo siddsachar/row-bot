@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { BuddyPack, BuddySnapshot } from '../shell/BuddyControls';
-import { revokeLater, type BuddyMediaLoader } from './media';
+import { revokeLater, usePageUnloading, type BuddyMediaLoader } from './media';
 import glyph from '../../assets/row_bot_glyph_256.png';
 import {
   isLivingPack,
@@ -38,6 +38,7 @@ export function BuddyAvatar({
   framing = 'portrait',
   cursor,
   handle,
+  glance = false,
 }: {
   conversation: string | null;
   pack: BuddyPack | null;
@@ -48,9 +49,18 @@ export function BuddyAvatar({
   /** The desktop pet: the cursor relative to Buddy's box. */
   cursor?: { x: number; y: number; age: number } | null;
   handle?: React.RefObject<LivingBuddyHandle | null>;
+  /**
+   * Something is waiting for the person (Proactive): at rest, Buddy looks up
+   * with its "something for you" face. No words; the moment says the rest.
+   */
+  glance?: boolean;
 }) {
   const [still, setStill] = useState('');
-  const asset = stillAsset(pack);
+  const unloading = usePageUnloading();
+  const living = !preview && isLivingPack(pack);
+  // A living Buddy draws its own art: its still is read only where it can't.
+  const [livingStill, setLivingStill] = useState(false);
+  const asset = living && !livingStill ? '' : stillAsset(pack);
   const packId = pack?.id ?? '';
   const revision = pack?.revision ?? '';
   useEffect(() => {
@@ -75,7 +85,22 @@ export function BuddyAvatar({
       if (url) revokeLater(url);
     };
   }, [loadMedia, conversation, packId, asset, revision]);
-  const living = !preview && isLivingPack(pack);
+  const resting = ['idle', 'completed'].includes(snapshot.activity ?? 'idle');
+  const glancing = glance && !preview && resting;
+  const shownSnapshot = useMemo(
+    () =>
+      glancing
+        ? {
+            ...snapshot,
+            status: {
+              ...snapshot.status,
+              mood: 'curious',
+              animation: 'glance',
+            },
+          }
+        : snapshot,
+    [glancing, snapshot],
+  );
   const media = !pack
     ? 'fallback'
     : !pack.available
@@ -85,22 +110,25 @@ export function BuddyAvatar({
         : still
           ? 'still'
           : 'fallback';
+  // No blob: image starts loading while the page unloads (see media.ts).
+  const shown = unloading ? '' : still;
   const image = (
     <img
       className="buddy-avatar"
-      src={still || glyph}
+      src={shown || glyph}
       alt=""
       aria-hidden="true"
-      data-glyph={still ? undefined : 'true'}
-      onError={still ? () => setStill('') : undefined}
+      data-glyph={shown ? undefined : 'true'}
+      onError={shown ? () => setStill('') : undefined}
     />
   );
   return (
     <span
       className="buddy-avatar-frame"
       data-state={snapshot.activity ?? 'idle'}
-      data-buddy-mood={snapshot.status.mood}
-      data-buddy-animation={snapshot.status.animation}
+      data-buddy-mood={shownSnapshot.status.mood}
+      data-buddy-animation={shownSnapshot.status.animation}
+      data-proactive={glancing ? 'glance' : undefined}
       data-media={media}
       data-framing={framing}
       data-collapsed={snapshot.preferences.collapsed ? 'true' : 'false'}
@@ -112,13 +140,14 @@ export function BuddyAvatar({
         <LivingBuddy
           conversation={conversation}
           pack={pack}
-          snapshot={snapshot}
+          snapshot={shownSnapshot}
           loadMedia={loadMedia}
           framing={framing}
           shadow={framing === 'head' ? 0 : 0.22}
           cursor={cursor}
           handle={handle}
           still={image}
+          onStill={setLivingStill}
         />
       ) : (
         image

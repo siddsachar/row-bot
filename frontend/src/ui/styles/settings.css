@@ -1066,6 +1066,15 @@
 .settings-secret-input-row .input {
   flex: 1 1 220px;
 }
+/* A key among a group's rows sits like one of them. */
+.settings-group-surface > .settings-secret-control {
+  margin-top: -1px;
+  border-top: 1px solid var(--border-hairline);
+  padding: 2px 16px;
+}
+.settings-group-surface > .settings-secret-control .settings-secret-input-row {
+  padding-bottom: 12px;
+}
 .settings-saved-control:has(.settings-folder-row) > .field > legend {
   position: absolute;
   width: 1px;
@@ -1602,9 +1611,17 @@
   background: var(--surface-hover);
 }
 .settings-provider-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
   margin: 0;
   color: var(--text-muted);
   font-size: var(--text-13);
+}
+.settings-provider-empty p {
+  flex-basis: 100%;
+  margin: 0;
 }
 @media (max-width: 560px) {
   .settings-provider-tiles {
@@ -1695,6 +1712,34 @@
 }
 .settings-provider-option {
   grid-template-columns: 30px minmax(0, 1fr) auto auto;
+}
+/* A choice is read before it's picked: a long name ("Download with Row-Bot (llama.cpp)") wraps
+   instead of ending in "…", and on a phone the price tag moves under it to give it the width. */
+.settings-provider-option .settings-provider-copy strong,
+.settings-provider-option .settings-provider-copy small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+}
+@media (max-width: 700px) {
+  .settings-provider-option {
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    row-gap: 4px;
+  }
+  .settings-provider-option .settings-provider-mark {
+    grid-row: span 2;
+  }
+  .settings-provider-option > .model-billing {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+  }
+  .settings-provider-option > svg {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
 }
 .settings-provider-option:hover {
   background: var(--surface-hover);
@@ -3327,8 +3372,12 @@
   margin-top: 6px;
 }
 /* Voice's sheet on a small server: where it gets more memory (A2, A4). */
-.voice-sheet-grow {
+.voice-sheet-grow,
+.voice-sheet-cloud {
   margin: 0 0 12px;
+}
+.voice-sheet-cloud {
+  color: var(--text-muted);
 }
 .voice-sheet-grow a svg {
   margin-left: 3px;
@@ -3632,6 +3681,15 @@
 .access-rename .input {
   flex: 1 1 180px;
   min-width: 0;
+}
+/* "This device" keeps its words; the last-seen line wraps under it (W11). */
+.access-devices .entity-row-meta {
+  flex-wrap: wrap;
+  column-gap: 8px;
+  row-gap: 0;
+}
+.access-devices .entity-row-meta .status-indicator {
+  flex: none;
 }
 .access-devices .entity-row-meta > span:not(.status-indicator) {
   white-space: normal;
@@ -5362,15 +5420,45 @@ button.settings-mcp-server-name:hover {
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
 }
-.sandbox-actions,
-.sandbox-confirm {
+/* Something to do before it can answer: in the warning tone, with its icon. */
+.sandbox-hint[data-tone='warning'] {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  color: var(--status-warning-text);
+}
+.sandbox-hint[data-tone='warning'] svg {
+  flex: none;
+  margin-top: 2px;
+}
+.sandbox-actions {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
 }
-.sandbox-confirm span {
+/* Reset or Delete asks on a line of its own under the row. */
+.sandbox-row-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-2);
+  order: 1;
+}
+/* The question takes the room the choices leave, so all sit on one line
+   when they fit and the choices move under it, together, when they don't. */
+.sandbox-row-question {
+  flex: 1 1 16rem;
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
+}
+.sandbox-row-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-2);
+  margin-left: auto;
 }
 .sandbox-new {
   display: flex;
@@ -5381,13 +5469,228 @@ button.settings-mcp-server-name:hover {
 .sandbox-new .field {
   width: 100%;
 }
+/* The person's sign-ins a new one may use (SB4): one switch each, all on at
+   first, read like the form's other rows rather than a raised settings form. */
+.settings-page-content .sandbox-new fieldset.sandbox-sign-ins,
+.sandbox-sign-ins {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  margin: var(--space-2) 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.settings-page-content .sandbox-new fieldset.sandbox-sign-ins > legend,
+.sandbox-sign-ins > legend {
+  float: none;
+  margin: 0 0 var(--space-1);
+  padding: 0;
+  color: var(--text-primary);
+  font-size: inherit;
+  font-weight: var(--weight-semibold);
+}
+.sandbox-sign-ins p {
+  margin: 0 0 var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--type-size-metadata);
+}
+.sandbox-sign-in {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 36px;
+}
+/* How it reaches the sandbox, quietly under its name. */
+.sandbox-sign-in > span {
+  display: flex;
+  flex-direction: column;
+}
+.sandbox-sign-in small {
+  color: var(--text-secondary);
+  font-size: var(--type-size-metadata);
+}
+/* The same row as a chat card (§5): the card's icon first. */
+.transcript-card.sandbox-card {
+  grid-template-columns: 20px minmax(0, 1fr) auto auto;
+}
+.sandbox-card .sandbox-name strong {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.sandbox-card .sandbox-problem,
+.sandbox-card .sandbox-hint,
+.sandbox-card .sandbox-row-confirm {
+  grid-column: 2 / -1;
+}
+.transcript-card.sandbox-card[data-state] {
+  grid-template-columns: 20px minmax(0, 1fr);
+}
+.sandbox-card[data-state='removed'] .transcript-card-icon {
+  color: var(--text-muted);
+}
+/* What a sandbox said back (§5): quoted under its name, apart from Row-Bot's own words. */
+.transcript-card.sandbox-reply {
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  margin: 0;
+}
+.sandbox-reply figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.sandbox-reply figcaption strong {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+/* The card's own quote only: a line the reply quotes (a nested blockquote) flows as one line. */
+.sandbox-reply .transcript-card-text > blockquote {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.sandbox-reply blockquote p {
+  margin: 0;
+}
+.sandbox-reply blockquote blockquote {
+  margin: 0;
+  padding: 0 0 0 10px;
+  border-left: 2px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+.approval-card-sandbox {
+  align-self: flex-start;
+  width: fit-content;
+}
+/* Keeping a sandbox's item here: each step or line that changes, before → after. */
+.approval-card-keep {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 4px 0 0;
+}
+.approval-card-keep > div {
+  display: contents;
+}
+.approval-card-keep dt {
+  color: var(--text-secondary);
+}
+.approval-card-keep dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  /* Shortened until the whole change is shown. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.approval-card-keep[data-whole] {
+  max-height: min(60vh, 520px);
+  overflow: auto;
+  padding-right: 4px;
+}
+.approval-card-keep[data-whole] dd {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+  white-space: pre-wrap;
+}
+.approval-card-keep .approval-card-after {
+  font-weight: var(--weight-regular);
+}
+.approval-card-keep .approval-card-after strong {
+  font-size: inherit;
+  font-weight: var(--weight-semibold);
+  background: var(--accent-subtle);
+  border-radius: 3px;
+}
+/* The old value muted, so before and after tell apart at a glance. */
+.approval-card-keep .approval-card-before,
+.approval-card-keep .approval-card-arrow {
+  color: var(--text-secondary);
+}
+.approval-card-keep .approval-card-before[data-removed] {
+  text-decoration: line-through;
+}
+.approval-card-whole {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-link);
+  font: inherit;
+  font-size: var(--text-13);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.approval-card-held {
+  color: var(--text-secondary);
+}
+.approval-card[data-kind='sandbox-keep'] .approval-card-actions {
+  align-items: center;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-actions {
+  flex-wrap: nowrap;
+  width: 100%;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-actions
+  > .button {
+  flex: 1;
+}
+/* On a phone: the old value, muted, above the new one, with no arrow. */
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-keep {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-keep
+  dd {
+  margin-bottom: 8px;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-keep
+  .approval-card-before {
+  display: block;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-keep
+  .approval-card-arrow {
+  display: none;
+}
 @media (max-width: 767px) {
   .sandbox-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
+  .transcript-card.sandbox-card {
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+  }
+  /* On a phone the actions come last, under every line of text. */
   .sandbox-actions {
     grid-column: 1 / -1;
     flex-wrap: wrap;
+    order: 2;
+  }
+  .sandbox-card .sandbox-actions {
+    grid-column: 2 / -1;
+  }
+}
+/* A finger's size for each action, on a phone or any touch screen. */
+@media (max-width: 767px), (pointer: coarse) {
+  .sandbox-actions .icon-button {
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 
@@ -5410,37 +5713,7 @@ button.settings-mcp-server-name:hover {
   color: var(--text-primary);
 }
 
-/* A phone: the list of pages first, then one page at a time with its way
-   back to the list (D6). The tab bar takes Close's place. */
-.settings-shell[data-mode='list'] {
-  grid-template-rows: auto minmax(0, 1fr);
-  grid-template-areas:
-    'head'
-    'nav';
-}
-.settings-shell[data-mode='list'] .settings-side-navigation {
-  display: flex;
-  max-height: none;
-  padding: 4px 12px 24px;
-  border-right: 0;
-}
-.settings-shell[data-mode='list']
-  .settings-side-navigation
-  .settings-category-list {
-  display: block;
-}
-.settings-shell[data-mode='list'] .settings-side-navigation a {
-  min-height: 44px;
-  font-size: var(--text-15);
-}
-/* A page keeps search above it, as compact Settings always have. */
-.settings-shell[data-mode='page'] {
-  grid-template-rows: auto auto minmax(0, 1fr);
-  grid-template-areas:
-    'head'
-    'nav'
-    'content';
-}
+/* A phone's lists and pages: phone-settings.css (C3). */
 .settings-shell-header .settings-back {
   width: 44px;
   min-width: 44px;
@@ -5448,4 +5721,191 @@ button.settings-mcp-server-name:hover {
   min-height: 44px;
   margin-inline-start: -10px;
   color: var(--text-primary);
+}
+
+/* Settings › Models › This computer (E1). */
+.local-model-settings-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.local-model-settings-message {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+.local-model-settings-update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+.local-model-settings-update .button {
+  gap: 6px;
+}
+.local-model-settings-list {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.local-model-settings-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.local-model-settings-list li span {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+/* On a phone the size wraps under the name, which stays whole. */
+.local-model-settings-list li > span:first-child {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.local-model-settings-list strong {
+  white-space: nowrap;
+}
+.local-model-settings-list small {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.local-model-settings-list li .local-model-settings-actions {
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+/* A local model's settings sheet (U1). */
+.local-model-sheet-body .settings-row-status-line {
+  display: flex;
+  margin-top: 6px;
+}
+.local-model-sheet-reload {
+  display: flex;
+  justify-content: flex-end;
+  padding-bottom: 12px;
+}
+.local-model-sheet-reload .button {
+  gap: 6px;
+}
+@media (max-width: 767px) {
+  .local-model-sheet-reload {
+    justify-content: flex-start;
+  }
+}
+.local-model-sheet-picker.button {
+  justify-content: space-between;
+  min-width: 168px;
+  gap: 8px;
+}
+.local-model-sheet-picker-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 767px) {
+  /* Room under the drag handle, as the title and close sit apart from it. */
+  .dialog.sheet.local-model-sheet > .dialog-header {
+    align-items: flex-start;
+    padding-top: 18px;
+  }
+  .local-model-sheet-picker.button {
+    width: 100%;
+  }
+}
+.local-model-sheet-more {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+}
+.local-model-sheet-more .ui-setting-row:first-child {
+  padding-top: 8px;
+}
+.local-model-sheet-body .settings-row-status-line + .settings-row-status-line {
+  margin-top: 2px;
+}
+/* The person's own sampling values, under the Sampling row. */
+.local-model-sheet-sampling {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  align-items: end;
+  gap: 8px 10px;
+  padding-bottom: 12px;
+}
+.local-model-sheet-sampling .field-label {
+  font-size: var(--text-12);
+}
+.local-model-sheet-message {
+  min-height: 1.4em;
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+/* Settings › Voice › Talk: streaming speech models (VD3). */
+.voice-speech-model-list {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.voice-speech-model-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.voice-speech-model-text {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.voice-speech-model-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.voice-speech-model-text small {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.voice-speech-model-progress {
+  display: grid;
+  gap: 4px;
+}
+.voice-speech-model-progress progress {
+  width: 100%;
+  max-width: 280px;
+  height: 6px;
+}
+.voice-speech-model-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+}
+.local-model-settings-add {
+  margin-top: 12px;
+  padding: 14px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
 }

@@ -14,6 +14,7 @@ import {
   LifeBuoy,
   RefreshCw,
 } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
 import type { ClientController } from '../../api/controller';
 import type {
   AgentRuntimeSettingsState,
@@ -49,6 +50,12 @@ import { type DefaultModelSession } from './DefaultModelSettings';
 import { useProviderSettingsValue } from './provider-settings-sessions';
 import ModelCatalog from './ModelCatalog';
 import YourModels from './YourModels';
+import LocalModelsSettings from '../local-runtime/LocalModelsSettings';
+import {
+  hasLocalModelSettings,
+  LocalModelSheet,
+  modelSettingsPath,
+} from '../local-runtime/LocalModelSheet';
 
 /** A star puts a model in your models, which every picker lists; the Catalog below has the rest. */
 const LISTED_NOTE =
@@ -210,13 +217,15 @@ export default function ModelsPanel({
   const place = usePlace();
   const notify = useNotify();
   const limitId = useId();
+  // A model's own settings sheet, opened from the model picker or the context meter (U1, U3).
+  const [search, setSearch] = useSearchParams();
+  const sheetModel = search.get('model-settings');
   const [state, setState] = useState<ModelsSettingsState | null>(null);
-  const [snapshot, setSnapshot] =
-    useProviderSettingsValue<DefaultModelSnapshot | null>(
-      session,
-      'snapshot',
-      null,
-    );
+  const [, setSnapshot] = useProviderSettingsValue<DefaultModelSnapshot | null>(
+    session,
+    'snapshot',
+    null,
+  );
   const [pending, setPending] = useProviderSettingsValue<{
     commandId: string;
   } | null>(session, 'pending', null);
@@ -305,20 +314,27 @@ export default function ModelsPanel({
       previous && previous !== ref
         ? {
             label: 'Undo',
-            onAction: () => void brainDefault(previous, true).catch(() => {}),
+            onAction: () =>
+              void brainDefault(previous, true).catch(() =>
+                notify("The main model wasn't changed back", 'warning'),
+              ),
           }
         : undefined,
     );
   }
   async function brainDefault(ref: string, undoing = false) {
-    if (!session.active || pending || busy)
+    // The notice's Undo runs this from the render before the save it undoes:
+    // read the pending save and the revision from the session, not the render (F11).
+    if (!session.active || session.get('pending', null) || busy)
       throw { code: 'operation_uncertain' };
     setBusy('brain');
     setError('');
     setBrainNote('');
     const previous = state?.brain.current_ref ?? '';
     try {
-      const current = snapshot ?? (await controller.defaultModel());
+      const current =
+        session.get<DefaultModelSnapshot | null>('snapshot', null) ??
+        (await controller.defaultModel());
       const { provider_id, model_id } = selectionParts(ref);
       const review = await controller.reviewDefaultModel({
         settings_revision: current.revision,
@@ -371,6 +387,8 @@ export default function ModelsPanel({
       }
     } catch (cause) {
       setError(clientError(cause).message);
+      // Show what the server holds, so the page and the next chat agree.
+      await reload().catch(() => undefined);
       throw cause;
     } finally {
       setBusy('');
@@ -457,22 +475,16 @@ export default function ModelsPanel({
   async function context(cap: number | null, undoing = false) {
     if (!state) return;
     const before = state.context.selected_cap ?? null;
-    const kind = state.context.policy_kind;
     setBusy('context');
     setError('');
     try {
-      setState(
-        await controller.updateModelContext({
-          policy_kind: kind,
-          cap,
-        }),
-      );
-      if (undoing) notify('Reading limit changed back');
+      setState(await controller.updateModelContext({ cap }));
+      if (undoing) notify('Cloud reading limit changed back');
       else
         notify(
           cap == null
-            ? 'Reading limit: automatic'
-            : `Reading limit: ${cap.toLocaleString()} tokens`,
+            ? 'Cloud reading limit: automatic'
+            : `Cloud reading limit: ${cap.toLocaleString()} tokens`,
           undefined,
           { label: 'Undo', onAction: () => void context(before, true) },
         );
@@ -675,8 +687,7 @@ export default function ModelsPanel({
           status={
             state.brain.warning || brainNote ? (
               <StatusLine tone="warning">
-                {brainNote ||
-                  state.brain.warning?.replace('Chat', 'Main model')}
+                {brainNote || state.brain.warning}
               </StatusLine>
             ) : undefined
           }
@@ -755,6 +766,11 @@ export default function ModelsPanel({
               status={
                 picker.warning ? (
                   <StatusLine tone="warning">{picker.warning}</StatusLine>
+                ) : surface === 'image' &&
+                  picker.current_ref.startsWith('model:codex:') ? (
+                  <StatusLine>
+                    Uses your ChatGPT plan’s limits, about 3–5 times a message.
+                  </StatusLine>
                 ) : undefined
               }
               control={
@@ -829,25 +845,17 @@ export default function ModelsPanel({
         })}
         <Disclosure
           className="settings-group-disclosure settings-divided"
-          summary="Advanced context"
-          meta="How much the main model reads at once"
+          summary="Cloud models"
+          meta="How much Row-Bot sends at once"
         >
           <SettingsItem
-            label={
-              contextKind === 'local'
-                ? `Models on ${place.name}`
-                : 'Reading limit'
-            }
+            label="Cloud reading limit"
             sub
             anchor="reading-limit"
             bind={false}
             help={
               contextKind === 'local'
-                ? `Automatic gives local models what your computer can hold${
-                    state.context.effective_cap
-                      ? `: about ${state.context.effective_cap.toLocaleString()} tokens now`
-                      : ''
-                  }.`
+                ? `For cloud models only. ${brainName || 'Your main model'} runs ${place.on}: how much it reads is in its own settings.`
                 : state.context.native_max
                   ? `${brainName} can read about ${state.context.native_max.toLocaleString()} tokens at once, roughly ${pages(state.context.native_max)} pages. ${
                       state.context.selected_cap == null
@@ -857,13 +865,23 @@ export default function ModelsPanel({
                   : `Row-Bot reads as much as ${brainName} allows.`
             }
             status={
-              state.context.warning ? (
+              contextKind === 'local' &&
+              hasLocalModelSettings(state.brain.current_ref, true) ? (
+                <StatusLine>
+                  <Link
+                    className="settings-link"
+                    to={modelSettingsPath(state.brain.current_ref)}
+                  >
+                    Settings for {brainName || 'the main model'}
+                  </Link>
+                </StatusLine>
+              ) : contextKind !== 'local' && state.context.warning ? (
                 <StatusLine tone="warning">{state.context.warning}</StatusLine>
               ) : undefined
             }
             control={
               <Segmented
-                label="Reading limit"
+                label="Cloud reading limit"
                 value={limiting ? 'limit' : 'auto'}
                 onChange={(next) => {
                   if (next === 'auto') {
@@ -905,6 +923,20 @@ export default function ModelsPanel({
           </SettingsItem>
         </Disclosure>
       </SettingsGroup>
+      <LocalModelsSettings controller={controller} />
+      {sheetModel && (
+        <LocalModelSheet
+          controller={controller}
+          modelRef={sheetModel}
+          open
+          onOpenChange={(open) => {
+            if (open) return;
+            const next = new URLSearchParams(search);
+            next.delete('model-settings');
+            setSearch(next, { replace: true });
+          }}
+        />
+      )}
       <YourModels
         controller={controller}
         pickers={{

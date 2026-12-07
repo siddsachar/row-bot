@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useClientState, useRuntime } from '../../runtime';
-import { useShellSettled } from '../../shell-settled';
-import { Button, EmptyState } from '../../ui/primitives';
+import { useBackgroundReady } from '../../shell-settled';
+import { Button, EmptyState, StatusDot } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
 import BuddyPanel, { type BuddyPanelSession } from './BuddyPanel';
-import { BuddyCard } from './BuddyCard';
+import { BuddyCard, buddyStatus } from './BuddyCard';
 import { BuddyAvatar, rememberBuddyMedia } from './BuddyAvatar';
 import {
   BuddyDockButton,
@@ -14,6 +14,7 @@ import {
 } from './BuddyGesture';
 import type { BuddyPack, BuddySnapshot } from '../shell/BuddyControls';
 import glyph from '../../assets/row_bot_glyph_256.png';
+import { useProactiveGlance } from '../proactive/SidebarMoment';
 
 export {
   BuddyAvatar,
@@ -34,7 +35,15 @@ function Avatar(props: Omit<Parameters<typeof BuddyAvatar>[0], 'loadMedia'>) {
       ),
     [controller],
   );
-  return <BuddyAvatar {...props} loadMedia={loadMedia} />;
+  // Proactive: a moment waiting gives Buddy its "something for you" face.
+  const glance = useProactiveGlance();
+  return (
+    <BuddyAvatar
+      {...props}
+      glance={!props.preview && glance}
+      loadMedia={loadMedia}
+    />
+  );
 }
 
 function GlobalBuddy() {
@@ -45,7 +54,10 @@ function GlobalBuddy() {
   const [pack, setPack] = useState<BuddyPack | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // Buddy's reads wait until the first screen is up (B29).
+  const ready = useBackgroundReady();
   useEffect(() => {
+    if (!ready) return;
     const request = new AbortController();
     let timer = 0;
     const load = async () => {
@@ -73,7 +85,7 @@ function GlobalBuddy() {
       request.abort();
       window.clearTimeout(timer);
     };
-  }, [attempt, controller]);
+  }, [attempt, controller, ready]);
   if (snapshot && !snapshot.preferences.visible) return null;
   if (buddyPlacement.placement === 'desktop' && buddyPlacement.visible)
     return <BuddyDockButton dock={buddyPlacement.dock} />;
@@ -138,7 +150,9 @@ function GlobalPortrait() {
     snapshot: BuddySnapshot;
     pack: BuddyPack | null;
   } | null>(null);
+  const ready = useBackgroundReady();
   useEffect(() => {
+    if (!ready) return;
     const request = new AbortController();
     void (async () => {
       try {
@@ -153,7 +167,7 @@ function GlobalPortrait() {
       }
     })();
     return () => request.abort();
-  }, [controller]);
+  }, [controller, ready]);
   if (!view) return <PortraitGlyph />;
   if (!view.snapshot.preferences.visible) return null;
   return (
@@ -169,7 +183,7 @@ function SessionPortrait({
   session: BuddyPanelSession;
 }) {
   const view = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const settled = useShellSettled();
+  const settled = useBackgroundReady();
   useEffect(() => {
     if (!settled) return;
     let stop: () => void;
@@ -226,6 +240,79 @@ export function BuddyPortrait() {
   ) : (
     <PortraitGlyph />
   );
+}
+
+function SessionStatus({
+  conversation,
+  session,
+}: {
+  conversation: string;
+  session: BuddyPanelSession;
+}) {
+  const view = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  if (!view.snapshot) return null;
+  const snapshot = view.snapshot;
+  const name = snapshot.preferences.display_name || 'Buddy';
+  const status = buddyStatus(snapshot);
+  return (
+    <section className="phone-buddy-status" aria-label={`${name} now`}>
+      <span className="phone-buddy-status-face" aria-hidden>
+        {snapshot.preferences.visible ? (
+          <Avatar
+            conversation={conversation}
+            pack={view.selectedPack}
+            snapshot={snapshot}
+          />
+        ) : (
+          <PortraitGlyph />
+        )}
+      </span>
+      <span className="phone-buddy-status-text">
+        <strong>{name}</strong>
+        <span role="status">
+          <StatusDot
+            tone={status.tone}
+            pulse={status.pulse}
+            label={status.text}
+            showLabel
+          />
+        </span>
+      </span>
+    </section>
+  );
+}
+
+/**
+ * Buddy's status at the top of a phone's Buddy & Proactive (C3): its face,
+ * name and what it is doing, which a computer shows in the sidebar's card.
+ * It reads the conversation's shared Buddy session (no extra reads). Pop out
+ * is not here: the desktop companion needs Row-Bot's desktop app.
+ */
+export function BuddyStatusCard({
+  conversationId,
+}: {
+  conversationId?: string | null;
+}) {
+  const { buddyOwner } = useRuntime();
+  const state = useClientState();
+  const [search] = useSearchParams();
+  const conversation =
+    (search.get('conversation') ?? conversationId) ||
+    state.selectedConversationId;
+  if (!conversation) return null;
+  let session: BuddyPanelSession | undefined;
+  try {
+    session = buddyOwner?.get()?.get(conversation);
+  } catch {
+    session = undefined;
+  }
+  return session ? (
+    <SessionStatus
+      key={conversation}
+      conversation={conversation}
+      session={session}
+    />
+  ) : null;
 }
 
 function OwnedBuddy({
@@ -316,8 +403,8 @@ export default function BuddySurface({
 }) {
   const { buddyOwner } = useRuntime();
   const state = useClientState();
-  // Buddy's reads wait until the open conversation is confirmed (B29).
-  const shellSettled = useShellSettled();
+  // Buddy's reads wait until the first screen is up (B29).
+  const shellSettled = useBackgroundReady();
   const [search] = useSearchParams();
   const conversation =
     (settings ? (search.get('conversation') ?? conversationId) : null) ||

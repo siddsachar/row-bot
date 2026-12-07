@@ -10,7 +10,7 @@ import json
 import pytest
 
 from row_bot import evolution
-from row_bot.learning import behaviour, changes, diagnosis
+from row_bot.learning import behaviour, changes, diagnosis, spending
 from row_bot.learning.contracts import Attempt, LessonRecord
 from row_bot.learning.packs import visible_tasks
 from row_bot.learning.spending import TokenMeter
@@ -142,14 +142,40 @@ def test_with_too_little_of_its_kind_to_test_a_draft_keeps_waiting(store):
     assert result.verdict == "too_few" and changes.view_state(changes.get(change)) == "waiting_to_test"
 
 
-def test_the_monthly_limit_stops_a_test_and_the_draft_waits(store):
+def test_the_monthly_limit_stops_a_test_and_the_draft_waits(store, monkeypatch):
+    # Runs that cost more than the estimate: the test starts, and the limit stops it before a call that would pass it.
+    monkeypatch.setattr(spending, "RUN_TOKENS", 1)
     change = _draft()
-    tester = changes.Tester(store=store, client=ScriptedClient(_helps_on({"document_lookups"}), tokens=(2_000, 100)),
-                            plan=PLAN, meter=lambda: TokenMeter(5_000), main_ref=lambda: "", container=lambda: False)
+    client = ScriptedClient(_helps_on({"document_lookups"}), tokens=(2_000, 100))
+    tester = changes.Tester(store=store, client=client, plan=PLAN, meter=lambda: TokenMeter(5_000),
+                            main_ref=lambda: "", container=lambda: False)
 
     result = tester.test(change)
 
-    assert result.verdict == "stopped" and "limit" in result.stopped.lower()
+    assert client.calls and result.verdict == "stopped" and "limit" in result.stopped.lower()
+    assert changes.view_state(changes.get(change)) == "waiting_to_test"
+
+
+def test_a_test_that_doesnt_fit_what_the_month_has_left_runs_smaller_and_finishes(store):
+    # FL1: five tasks a side don't fit 250K at about 32K a run, the change's own three do.
+    change = _draft()
+
+    result = changes.Tester(store=store, client=ScriptedClient(_helps_on({"document_lookups"}), tokens=(2_000, 100)),
+                            plan=PLAN, meter=lambda: TokenMeter(250_000), main_ref=lambda: "",
+                            container=lambda: False).test(change)
+
+    assert result.verdict != "stopped"
+    assert [row["label"] for row in result.rows] == ["Document lookups it hadn’t seen"]  # its own kind only
+
+
+def test_when_not_even_the_smallest_test_fits_the_change_waits_and_nothing_is_asked(store):
+    change = _draft()
+    client = ScriptedClient(_helps_on({"document_lookups"}), tokens=(2_000, 100))
+
+    result = changes.Tester(store=store, client=client, plan=PLAN, meter=lambda: TokenMeter(100_000),
+                            main_ref=lambda: "", container=lambda: False).test(change)
+
+    assert result.verdict == "stopped" and "limit" in result.stopped.lower() and client.calls == []
     assert changes.view_state(changes.get(change)) == "waiting_to_test"
 
 
@@ -424,12 +450,10 @@ def test_deleting_a_lesson_in_use_takes_it_out_of_use_and_deletes_its_memory(sto
 # ── The real runtime's seeding (the evaluation worker) ──────────────────────
 
 
-def test_the_worker_seeds_an_arms_lessons_as_memories_and_its_ways_of_working_per_task(memories, learning_on,
-                                                                                     monkeypatch):
+def test_the_worker_seeds_an_arms_lessons_as_memories_and_its_ways_of_working_per_task(memories, learning_on):
     from row_bot import learning
     from row_bot.learning import eval_worker
 
-    monkeypatch.setattr(learning, "_PREVIEW", True)
     saved = eval_worker.seed_arm({"lessons": [["Use the current document", LESSON]],
                                   "ways": [["tool_guidance", "Check the calendar before booking."]]})
 
@@ -447,7 +471,6 @@ def test_with_no_ways_of_working_or_lessons_in_use_the_turn_start_gates_import_n
 
     for name in [name for name in sys.modules if name.startswith("row_bot.learning.")]:
         monkeypatch.delitem(sys.modules, name)
-    monkeypatch.setattr(learning, "_PREVIEW", True)
 
     assert learning.ways_of_working_text() == "" and learning.lesson_memory_ids() == set()
     learning.note_lessons_recalled(["mem_1"])
@@ -456,7 +479,7 @@ def test_with_no_ways_of_working_or_lessons_in_use_the_turn_start_gates_import_n
     assert json.dumps(sorted(path.name for path in data_dir.iterdir())) == "[]"
 
 
-def test_a_reply_whose_turn_recalled_a_lesson_in_use_says_used_a_lesson(learning_on, monkeypatch):
+def test_a_reply_whose_turn_recalled_a_lesson_in_use_says_used_a_lesson(learning_on):
     import uuid
     from datetime import datetime, timezone
 
@@ -465,7 +488,6 @@ def test_a_reply_whose_turn_recalled_a_lesson_in_use_says_used_a_lesson(learning
     from row_bot import learning, threads, turn_context
     from row_bot.runtime.checkpoint_reader import open_checkpoint
 
-    monkeypatch.setattr(learning, "_PREVIEW", True)
     (learning_on / learning.LESSONS_FILE).write_text(json.dumps({"lessons": {"mem_lesson": "proposal_1"}}),
                                                      encoding="utf-8")
 
@@ -491,3 +513,25 @@ def test_a_reply_whose_turn_recalled_a_lesson_in_use_says_used_a_lesson(learning
 
     assert rows["a1"].get("used_lesson") is True
     assert "used_lesson" not in rows["a2"] and "used_lesson" not in rows["h1"]
+
+
+def test_a_lesson_whose_memory_was_removed_elsewhere_shows_removed_until_the_removal_is_undone(store, memories):
+    from row_bot.application import client_learning
+
+    change = _tested(store)
+    memory_id = changes.block(changes.use(change))["memory_id"]
+    saved = memories.get_entity(memory_id)
+
+    def lesson() -> tuple[str, int]:
+        [item] = [item for item in client_learning.read_learning_lessons(validate=lambda: None)["items"]
+                  if item["origin"] == "learning"]
+        return item["status"], item["used"]
+
+    changes.note_recalled([memory_id])
+    assert lesson() == ("in_use", 1)
+
+    assert memories.delete_entity(memory_id)  # Memory's own delete, not Lessons'
+    assert lesson() == ("removed", 0)
+
+    memories.restore_entities([saved])  # its Undo
+    assert lesson() == ("in_use", 1)

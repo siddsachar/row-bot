@@ -82,11 +82,30 @@ const SWITCHES: readonly SwitchDefinition[] = [
         : null,
   },
   {
+    id: 'desktop-notifications',
+    label: 'Desktop notifications',
+    verb: 'are',
+    phrases: ['desktop notifications', 'notification sounds'],
+    href: '/settings/preferences#desktop_notifications',
+    page: 'preferences',
+    field: 'desktop_notifications',
+    read: (snapshot) =>
+      snapshot.preferences.availability === 'available'
+        ? snapshot.preferences.desktop_notifications !== false
+        : null,
+  },
+  {
     id: 'self-improvement',
-    label: 'Learning new skills',
+    label: 'Creating skills while chatting',
     verb: 'is',
-    phrases: ['learn new skills', 'self improvement', 'learning skills'],
-    href: '/settings/preferences#identity.self_improvement_enabled',
+    phrases: [
+      'create skills while chatting',
+      'learn new skills',
+      'self improvement',
+      'learning skills',
+    ],
+    // Its row is Settings › Learning's (D29); Preferences still saves it.
+    href: '/settings/learning#identity.self_improvement_enabled',
     page: 'preferences',
     field: 'identity.self_improvement_enabled',
     read: (snapshot) =>

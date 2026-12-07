@@ -1,0 +1,419 @@
+"""``row-bot run`` answers what waits for a person as nobody can, and leaves a valid ATIF trajectory.
+
+Real Agent turns (``agent.stream_agent`` on the graph ``AgentTurns`` builds) with a scripted model and fake
+tools, driven by the headless run's own turn loop (``headless.run.drive``):
+
+- under Ask, an action that needs approval is refused, does not run, and the run goes on to its answer;
+- under Auto, the reviewer decides first, and only what it would ask the person about is refused;
+- under Hands-off, it runs;
+- a question to the person goes on with its recommended option;
+- a provider error and the round ceiling end the run with their own exit codes;
+- the model reads the headless lines (``harness_text``) in a run, and the app's own lines in the app.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from langchain_core.tools import tool
+
+import row_bot.agent as agent_module
+from row_bot import agent_settings, approval_review, questions, threads
+from row_bot.application import conversation_followups
+from row_bot.approval_review import ReviewVerdict
+from row_bot.headless import atif
+from row_bot.headless.cli import APPROVALS, EXIT_BUDGET, EXIT_DONE, EXIT_PROVIDER, EXIT_REFUSED, RunOptions
+from row_bot.headless.run import drive, harness_text
+from row_bot.tools import approval_gate
+from tests.helpers.atif_schema import problems
+from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
+
+pytestmark = pytest.mark.subsystem
+
+DELETED: list[str] = []
+QUESTION = {"header": "Which", "question": "Which file should go?", "multi_select": False,
+            "options": [{"label": "old.txt (Recommended)"}, {"label": "new.txt"}]}
+
+
+@tool
+def delete_file(path: str) -> str:
+    """Delete one of the person's files (asks first)."""
+    refusal = approval_gate.gate_action({"tool": "delete_file", "label": "Delete a file",
+                                         "description": f"Delete {path}"})
+    if refusal:
+        return refusal
+    DELETED.append(path)
+    return f"Deleted {path}."
+
+
+@tool
+def wait_for(kind: str, label: str, then: str = "", in_minutes: float = 0) -> str:
+    """Wait for something and carry on here when it happens (the app's own wait tool)."""
+    from row_bot.tools.waits_tool import _wait_for
+
+    return _wait_for(kind=kind, label=label, then=then, in_minutes=in_minutes)
+
+
+TOOLS = [delete_file, questions.build_tool(), wait_for]
+
+
+@pytest.fixture(autouse=True)
+def _nothing_deleted_yet():
+    DELETED.clear()
+
+
+def _turns(monkeypatch, *replies, approval: str = "ask", model=None):
+    model = model or ScriptedModel(responses=list(replies), seen=[])
+    return AgentTurns(monkeypatch, model, TOOLS, approval_mode=APPROVALS[approval]), model
+
+
+def _run(monkeypatch, tmp_path, *replies, approval: str = "ask", model=None):
+    turns, model = _turns(monkeypatch, *replies, approval=approval, model=model)
+    options = RunOptions(task="Delete old.txt", workspace=tmp_path, model="test-model", approval=approval)
+    return drive(turns.thread_id, turns.model_ref, options), model, turns
+
+
+def _tool_results(model: ScriptedModel) -> list[str]:
+    return [str(message.content) for message in model.seen[-1] if message.type == "tool"]
+
+
+def test_under_ask_an_action_that_needs_approval_is_refused_and_the_run_goes_on(monkeypatch, tmp_path):
+    result, model, _ = _run(monkeypatch, tmp_path, asks(call("delete_file", "d1", path="old.txt")),
+                            says("I couldn't delete old.txt: nobody approved it."))
+
+    assert DELETED == []
+    assert _tool_results(model) == [approval_gate.NO_PERSON_REFUSAL]
+    assert result.answer == "I couldn't delete old.txt: nobody approved it."
+    assert [item["tool"] for item in result.refused_actions] == ["delete_file"]
+    assert "old.txt" in result.refused_actions[0]["what"]
+    assert (result.status, result.exit_code) == ("refused", EXIT_REFUSED)
+
+
+def test_in_the_app_the_persons_no_keeps_the_apps_own_line(monkeypatch):
+    turns, model = _turns(monkeypatch, asks(call("delete_file", "d1", path="old.txt")), says("I won't."))
+
+    turns.answer(False, turns.send("Delete old.txt"))
+
+    assert DELETED == []
+    [refusal] = _tool_results(model)
+    assert refusal.startswith(approval_gate.APPROVAL_DENIED) and refusal != approval_gate.NO_PERSON_REFUSAL
+
+
+def test_under_hands_off_the_action_runs(monkeypatch, tmp_path):
+    result, _, _ = _run(monkeypatch, tmp_path, asks(call("delete_file", "d1", path="old.txt")),
+                        says("Deleted old.txt."), approval="hands-off")
+
+    assert DELETED == ["old.txt"]
+    assert (result.status, result.exit_code, result.refused_actions) == ("done", EXIT_DONE, [])
+
+
+@pytest.mark.parametrize(("verdict", "deleted", "status"), [("approve", ["old.txt"], "done"), ("ask", [], "refused")])
+def test_under_auto_the_reviewer_decides_and_what_it_would_ask_you_is_refused(monkeypatch, tmp_path,
+                                                                              verdict, deleted, status):
+    seen: list[dict] = []
+
+    def review(payload, *, risks=(), **_kwargs):
+        seen.append(dict(payload))
+        return ReviewVerdict(verdict, "The task asks to delete old.txt." if verdict == "approve" else "Unclear.")
+
+    monkeypatch.setattr(approval_review, "review", review)
+    result, model, _ = _run(monkeypatch, tmp_path, asks(call("delete_file", "d1", path="old.txt")), says("Done."),
+                            approval="auto")
+
+    assert [item["tool"] for item in seen] == ["delete_file"]
+    assert DELETED == deleted
+    assert result.status == status
+    if verdict == "ask":
+        assert _tool_results(model) == [approval_gate.NO_PERSON_REFUSAL]
+
+
+def test_a_question_for_the_person_is_answered_that_no_person_is_there(monkeypatch, tmp_path):
+    result, model, _ = _run(monkeypatch, tmp_path, asks(call("ask_person", "q1", questions=[QUESTION])),
+                            says("I went with old.txt."))
+
+    [answer] = _tool_results(model)
+    assert json.loads(answer)["outcome"] == "no_person"
+    assert result.unanswered_questions == 1
+    assert (result.status, result.exit_code, result.answer) == ("done", EXIT_DONE, "I went with old.txt.")
+
+
+def test_in_the_app_an_unanswered_question_keeps_the_apps_own_answer(monkeypatch):
+    turns, model = _turns(monkeypatch, asks(call("ask_person", "q1", questions=[QUESTION])), says("Went on."))
+    [waiting] = [payload for kind, payload in turns.send("Delete old.txt") if kind == "interrupt"]
+
+    list(turns.agent.resume_stream_agent([], turns.config, False,
+                                         resume_values=questions.resume_values(waiting, questions.timed_out())))
+
+    [answer] = _tool_results(model)
+    assert json.loads(answer)["outcome"] == "timed_out"
+
+
+class _FailingModel(ScriptedModel):
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.seen.append(list(messages))
+        raise RuntimeError("Error code: 401 - the key was refused")
+
+
+def test_a_provider_error_ends_the_run_with_its_own_exit_code(monkeypatch, tmp_path):
+    result, _, _ = _run(monkeypatch, tmp_path, model=_FailingModel(responses=[says("unused")], seen=[]))
+
+    assert (result.status, result.exit_code) == ("provider_error", EXIT_PROVIDER)
+    assert result.reason
+
+
+def _wrap_up_model(monkeypatch) -> ScriptedModel:
+    """The model the round ceiling's wrap-up is asked of, scripted."""
+    wrap_up = ScriptedModel(responses=[says("Partial: nothing was deleted.")], seen=[])
+    monkeypatch.setattr(agent_module, "_chat_only_llm", lambda *args, **kwargs: wrap_up)
+    monkeypatch.setattr(agent_settings, "_round_ceiling", None)
+    agent_settings.limit_rounds(1)
+    return wrap_up
+
+
+def _wrap_up_text(wrap_up: ScriptedModel) -> str:
+    return "\n".join(str(message.content) for request in wrap_up.seen for message in request)
+
+
+def test_the_round_ceiling_ends_the_run_as_a_budget_with_the_headless_wrap_up(monkeypatch, tmp_path):
+    wrap_up = _wrap_up_model(monkeypatch)
+    result, _, _ = _run(monkeypatch, tmp_path, asks(call("ask_person", "q1", questions=[])),
+                        asks(call("ask_person", "q2", questions=[])))
+
+    assert (result.status, result.exit_code) == ("budget", EXIT_BUDGET)
+    assert agent_module.HEADLESS_WRAP_UP in _wrap_up_text(wrap_up)
+
+
+def test_in_the_app_the_round_ceilings_wrap_up_is_the_apps_own(monkeypatch):
+    wrap_up = _wrap_up_model(monkeypatch)
+    turns, _ = _turns(monkeypatch, asks(call("ask_person", "q1", questions=[])))
+
+    assert any(kind == "terminal" for kind, _payload in turns.send("Delete old.txt"))
+
+    assert wrap_up.seen and agent_module.HEADLESS_WRAP_UP not in _wrap_up_text(wrap_up)
+
+
+def test_a_reply_that_stops_on_its_next_step_gets_the_headless_carry_on(monkeypatch, tmp_path):
+    result, model, turns = _run(monkeypatch, tmp_path, says("Next, I'll delete old.txt."), says("Done."))
+
+    assert result.prompts == ["Delete old.txt", conversation_followups.HEADLESS_CARRY_ON_PROMPT]
+    assert any(message.type == "human" and conversation_followups.HEADLESS_CARRY_ON_PROMPT in str(message.content)
+               for message in model.seen[-1])
+    app = conversation_followups.followup_after(turns.thread_id, "Next, I'll delete old.txt.", turns.model_ref)
+    assert app is not None and app.prompt == conversation_followups.CARRY_ON_PROMPT
+
+
+def test_progress_before_a_tool_does_not_replace_a_completed_json_answer(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "YES")
+    answer = '{"deleted": true}'
+    result, model, _ = _run(
+        monkeypatch, tmp_path,
+        asks(call("delete_file", "d1", path="old.txt"), content="I'm checking the file now."),
+        says(answer), approval="hands-off",
+    )
+
+    assert DELETED == ["old.txt"]
+    assert result.turns == 1
+    assert result.answer.endswith(answer)
+    assert len(model.seen) == 2
+
+
+def test_streamed_progress_before_a_tool_does_not_trigger_a_completed_reply_again(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "YES")
+    turns, _ = _turns(monkeypatch, says("unused"))
+    answer = '{"supplier": "Acorn"}'
+    calls = []
+
+    def stream(*_args, **_kwargs):
+        calls.append(True)
+        if len(calls) > 1:
+            yield "token", "Done."
+            yield "done", "Done."
+            return
+        yield "token", "I'm checking the saved supplier now."
+        yield "tool_call", {"name": "search_memory", "args": {"query": "supplier"}}
+        yield "tool_done", {"name": "search_memory", "content": "Supplier: Acorn"}
+        yield "token", answer
+        yield "done", "I'm checking the saved supplier now.\n" + answer
+
+    monkeypatch.setattr(agent_module, "stream_agent", stream)
+    options = RunOptions(task="Return the supplier as JSON", workspace=tmp_path, model="test-model")
+    result = drive(turns.thread_id, turns.model_ref, options)
+
+    assert result.turns == 1
+    assert len(calls) == 1
+    assert result.answer.endswith(answer)
+    assert result.tool_calls == 1
+
+
+def test_an_unfinished_final_reply_still_carries_on_after_progress_and_a_tool(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "YES")
+    result, _, _ = _run(
+        monkeypatch, tmp_path,
+        asks(call("delete_file", "d1", path="old.txt"), content="I'm checking the file now."),
+        says("Next, I'll check the folder is empty."), says("Done."), approval="hands-off",
+    )
+
+    assert result.turns == 2
+    assert result.answer == "Done."
+
+
+def _stop_check_says(monkeypatch, answer: str) -> None:
+    """The chat model's stop check answers *answer* (it can't be reached in these tests otherwise)."""
+    from types import SimpleNamespace
+
+    from langchain_core.messages import AIMessage
+
+    from row_bot import models
+    from row_bot.providers import resolution
+
+    monkeypatch.setattr(resolution, "resolve_provider_config", lambda *a, **k: SimpleNamespace(selection_ref="m"))
+    monkeypatch.setattr(models, "get_llm_for", lambda *a, **k: SimpleNamespace(
+        invoke=lambda messages: AIMessage(content=answer)))
+
+
+def test_a_run_carries_on_again_after_a_carry_on_that_used_tools(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "YES")
+    result, _, _ = _run(monkeypatch, tmp_path, says("Next, I'll delete old.txt."),
+                        asks(call("delete_file", "d1", path="old.txt")), says("Next, I'll check the folder is empty."),
+                        says("Done."), approval="hands-off")
+
+    carry_on = conversation_followups.HEADLESS_CARRY_ON_PROMPT
+    assert result.prompts == ["Delete old.txt", carry_on, carry_on]
+    assert result.status == "done" and result.answer == "Done." and not result.reason
+
+
+def test_a_carry_on_that_ran_no_tool_ends_the_run_and_says_work_was_still_owed(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "YES")
+    result, _, _ = _run(monkeypatch, tmp_path, says("Next, I'll delete old.txt."),
+                        says("Next, I'll check the folder is empty."), says("Done."))
+
+    assert result.prompts == ["Delete old.txt", conversation_followups.HEADLESS_CARRY_ON_PROMPT]
+    assert result.status == "done" and "still says what it would do next" in result.reason
+
+
+def test_a_second_carry_on_needs_a_clear_yes_from_the_stop_check(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "Okay, it seems so.")
+    result, _, _ = _run(monkeypatch, tmp_path, says("Next, I'll delete old.txt."),
+                        asks(call("delete_file", "d1", path="old.txt")), says("Next, I'll check the folder is empty."),
+                        says("Done."), approval="hands-off")
+
+    assert result.prompts == ["Delete old.txt", conversation_followups.HEADLESS_CARRY_ON_PROMPT]
+
+
+def test_the_missing_file_check_comes_once_per_run(monkeypatch, tmp_path):
+    check = conversation_followups.Followup(kind="carry_on", prompt=conversation_followups.file_check_prompt(["a.txt"]),
+                                            note=conversation_followups.FILE_CHECK_NOTE)
+    monkeypatch.setattr(conversation_followups, "followup_after", lambda *args, **kwargs: check)
+    result, _, _ = _run(monkeypatch, tmp_path, says("I saved a.txt."), asks(call("delete_file", "d1", path="old.txt")),
+                        says("I saved a.txt again."), says("unused"), approval="hands-off")
+
+    assert result.prompts == ["Delete old.txt", check.prompt]
+
+
+BUILD_WAIT = call("wait_for", "w1", kind="time", label="the build has had time to finish", in_minutes=30,
+                  then="Report the build.")
+
+
+@pytest.fixture
+def polls(monkeypatch) -> list[str]:
+    """Each look a run takes at its waits, with no pause between them."""
+    from row_bot import waits
+    from row_bot.headless import run as run_module
+
+    looked: list[str] = []
+    real = waits.next_turn
+    monkeypatch.setattr(run_module, "WAIT_POLL_SECONDS", 0)
+    monkeypatch.setattr(waits, "next_turn", lambda conversation_id, now=None: looked.append(conversation_id)
+                        or real(conversation_id, now))
+    return looked
+
+
+def test_a_run_waits_for_the_wait_its_model_set_then_carries_on_and_answers(monkeypatch, tmp_path, polls):
+    import time
+    from types import SimpleNamespace
+
+    from row_bot import waits
+
+    # The clock moves ten minutes each time a wait reads it: the half-hour wait ends after a few looks.
+    clock = iter(range(int(time.time()), 2**40, 600))
+    monkeypatch.setattr(waits, "time", SimpleNamespace(time=lambda: float(next(clock))))
+    result, model, turns = _run(monkeypatch, tmp_path, asks(BUILD_WAIT),
+                                says("The build is running; I'll carry on automatically once it finishes."),
+                                says("The build is done: 3 tests pass."))
+
+    assert len(polls) > 1, "the run waited, looking until the wait ended"
+    assert result.prompts[1].startswith("Checked back: the build has had time to finish.")
+    assert "What you said to do then: Report the build." in result.prompts[1]
+    assert (result.status, result.exit_code, result.answer) == ("done", EXIT_DONE, "The build is done: 3 tests pass.")
+    assert waits.waiting(turns.thread_id) == []
+    # A published trace shows that turn came from Row-Bot's wait, not from the task.
+    assert result.waits == [{"label": "the build has had time to finish", "outcome": "happened"}]
+
+
+def test_the_time_limit_ends_a_run_that_still_waits_with_a_plain_reason(monkeypatch, tmp_path, polls):
+    from types import SimpleNamespace
+
+    from row_bot import waits
+    from row_bot.headless import run as run_module
+
+    class _Timer:
+        """--timeout's timer, run out by hand once the run is waiting."""
+
+        def __init__(self, seconds, run_out):
+            self.daemon, self.run_out = False, run_out
+            timers.append(self)
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            pass
+
+    timers: list[_Timer] = []
+    monkeypatch.setattr(run_module, "threading", SimpleNamespace(Event=__import__("threading").Event, Timer=_Timer))
+    real = waits.next_turn
+    monkeypatch.setattr(waits, "next_turn", lambda conversation_id, now=None: timers[0].run_out()
+                        or real(conversation_id, now))
+    turns, _ = _turns(monkeypatch, asks(BUILD_WAIT), says("I'll carry on once the build finishes."), says("unused"))
+    options = RunOptions(task="Build it", workspace=tmp_path, model="test-model", approval="ask", timeout=600)
+
+    result = drive(turns.thread_id, turns.model_ref, options)
+
+    assert (result.status, result.exit_code) == ("budget", EXIT_BUDGET)
+    assert result.reason == ("the run's --timeout of 600 seconds ran out while it waited for "
+                             "“the build has had time to finish”")
+    assert result.prompts == ["Build it"]
+    assert waits.waiting(turns.thread_id) == [], "a run that gave up leaves no wait to start a turn later"
+    assert result.waits == [{"label": "the build has had time to finish", "outcome": "timed_out"}]
+
+
+def test_a_run_with_nothing_to_wait_for_ends_at_once(monkeypatch, tmp_path, polls):
+    result, _, _ = _run(monkeypatch, tmp_path, says("Nothing to delete: old.txt isn't there."))
+
+    assert (result.status, result.prompts, polls) == ("done", ["Delete old.txt"], [])
+
+
+def test_the_conversation_is_a_valid_atif_trajectory_that_names_its_harness_text(monkeypatch, tmp_path):
+    result, _, turns = _run(monkeypatch, tmp_path, asks(call("delete_file", "d1", path="old.txt")),
+                            says("I couldn't delete old.txt."))
+    usage = {"calls": 2, "input_tokens": 300, "output_tokens": 40, "cache_read_tokens": 100, "cost_usd": 0.0012}
+    text = harness_text()
+
+    document = atif.trajectory(threads.get_latest_checkpoint_messages(turns.thread_id), session_id=turns.thread_id,
+                               agent_version="9.9.9", model_name=turns.model_ref, prompts=result.prompts, usage=usage,
+                               extra={"status": result.status}, agent_extra={"harness_text": text})
+
+    assert problems(document) == []
+    assert document["agent"]["extra"]["harness_text"] == text
+    assert approval_gate.NO_PERSON_REFUSAL in text["lines"].values() and len(text["sha256"]) == 64
+    people = [step for step in document["steps"] if step["source"] == "user" and "extra" not in step]
+    assert [step["message"] for step in people] == ["Delete old.txt"]
+    agents = [step for step in document["steps"] if step["source"] == "agent"]
+    assert [call["function_name"] for call in agents[0]["tool_calls"]] == ["delete_file"]
+    [observed] = agents[0]["observation"]["results"]
+    assert (observed["source_call_id"], observed["content"]) == ("d1", approval_gate.NO_PERSON_REFUSAL)
+    assert agents[-1]["message"] == "I couldn't delete old.txt."
+    assert document["final_metrics"] == {
+        "total_prompt_tokens": 300, "total_completion_tokens": 40, "total_cached_tokens": 100,
+        "total_cost_usd": 0.0012, "total_steps": len(document["steps"]), "extra": {"model_calls": 2}}

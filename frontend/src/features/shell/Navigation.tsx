@@ -38,10 +38,11 @@ import { useClientState, useRuntime } from '../../runtime';
 import { useLive } from '../../live';
 import { fallbackDue } from '../../api/live-updates';
 import AttentionIndicator from './AttentionIndicator';
+import { WakeWordIndicator } from '../voice/WakeWord';
 import SandboxNotice from './SandboxNotice';
 import ViewOnlyNotice from './ViewOnlyNotice';
 import { useWaits } from './Waits';
-import { useShellSettled } from '../../shell-settled';
+import { useBackgroundReady } from '../../shell-settled';
 import { useOverlay } from '../../ui/overlays';
 import {
   Brand,
@@ -170,8 +171,8 @@ const noSession = () => () => {};
 
 /**
  * The agent library's profiles are a sidebar nicety: they are read once per
- * server instance, after the open conversation has loaded, never on a
- * reconnect to the same instance (B29).
+ * server instance, after the first screen is up, never on a reconnect to the
+ * same instance (B29).
  */
 function useProfiles(
   session: GoalProfileSettingsSession | undefined,
@@ -185,7 +186,7 @@ function useProfiles(
   const [profiles, setProfiles] = useState<ProfileSummary[] | null>(null);
   const loaded = useRef('');
   const instance = state.handshake?.instance_id ?? '';
-  const settled = useShellSettled();
+  const settled = useBackgroundReady();
   useEffect(() => {
     const key = `${instance}\u0000${String(refresh)}`;
     if (!session || !settled || !instance || loaded.current === key) return;
@@ -317,6 +318,8 @@ export default function Navigation({
   const state = useClientState();
   const { controller, platform, conversationActionsOwner, goalProfileOwner } =
     useRuntime();
+  // What needs the person is read once the first screen is up.
+  const backgroundReady = useBackgroundReady();
   const overlay = useOverlay();
   // Learning (preview): "Don't learn from this chat" while Learning is on.
   const learningMenuItem = useLearningChatMenu();
@@ -918,8 +921,10 @@ export default function Navigation({
       <SandboxNotice />
       <ViewOnlyNotice />
       <AttentionIndicator
-        load={controller.attention}
-        loadApprovals={controller.pendingApprovals}
+        load={backgroundReady ? controller.attention : undefined}
+        loadApprovals={
+          backgroundReady ? controller.pendingApprovals : undefined
+        }
         conversations={state.conversations}
         onNavigate={openRoute}
       />
@@ -1181,6 +1186,7 @@ export default function Navigation({
       )}
       <footer className="nav-footer" aria-label="Workspace destinations">
         {showBuddy && <BuddySurface />}
+        <WakeWordIndicator row />
         {/* Settings is its own row under Buddy's large avatar (B225). */}
         <Link
           className="button ghost nav-row nav-settings"
@@ -1225,6 +1231,8 @@ export function NavigationRail({
   const overlay = useOverlay();
   const location = useLocation();
   const session = goalProfileOwner?.get();
+  // What needs the person is read once the first screen is up.
+  const backgroundReady = useBackgroundReady();
   return (
     <nav className="navigation-rail" aria-label="Collapsed navigation">
       <div className="navigation-rail-group">
@@ -1268,9 +1276,12 @@ export function NavigationRail({
       <div className="navigation-rail-group navigation-rail-footer">
         <SandboxNotice compact />
         <ViewOnlyNotice compact />
+        <WakeWordIndicator />
         <AttentionIndicator
-          load={controller.attention}
-          loadApprovals={controller.pendingApprovals}
+          load={backgroundReady ? controller.attention : undefined}
+          loadApprovals={
+            backgroundReady ? controller.pendingApprovals : undefined
+          }
           conversations={state.conversations}
           compact
         />

@@ -474,8 +474,16 @@ class Hermes(Source):
 
 
 class Native(Source):
-    id, kind, label = "native", "plugin", "Row-Bot marketplace"
+    id, kind, label, access, network = "native", "plugin", "Row-Bot marketplace", "public", "explicit"
     message = "Saved Row-Bot marketplace; update catalogs to read it again."
+
+    def update(self, cancelled: Callable[[], bool]) -> dict:
+        """The marketplace's index, read again (G30: nothing fetched it, so a new profile never listed a plugin)."""
+        from row_bot.plugins import marketplace
+        plugins = marketplace.fetch_index(force_refresh=True).plugins
+        if not plugins:
+            raise ValueError("source_unavailable")
+        return {"entries": len(plugins)}
 
     def row(self, plugin_id: str, name: str, description: str, version: str) -> tuple[dict, dict]:
         """A marketplace package, added from its GitHub folder and checked against the marketplace's checksum."""
@@ -496,6 +504,9 @@ class Native(Source):
 
     def search(self, search: Search) -> Found:
         from row_bot.application import plugin_commands
+        if search.refresh:  # Search online catalogs: the index is read again (no words of the search are sent).
+            from row_bot.plugins import marketplace
+            marketplace.fetch_index(force_refresh=True)
         found, cursor = Found(), None
         while True:
             page = plugin_commands.read_plugin_catalog(query=search.query, source="marketplace", cursor=cursor, limit=50,
@@ -603,13 +614,25 @@ def featured_install_ref(skill: dict) -> str:
     return f"github:{owner}/{repo}/{skill['path']}?ref={skill['commit']}"
 
 
+def added_featured_skill(install_refs: list[str]) -> dict | None:
+    """The featured entry an added skill came from, found by where it was added from, or None."""
+    wanted = {ref for ref in install_refs if ref}
+    return next((skill for skill in featured_skills().values() if featured_install_ref(skill) in wanted), None)
+
+
 def skill_app(install_refs: list[str]) -> dict | None:
     """The app an added skill works with: the one its featured entry names, found by where it was added
     from. Presentation only; a skill never gains an app's access by it."""
-    wanted = {ref for ref in install_refs if ref}
-    skill = next((skill for skill in featured_skills().values() if featured_install_ref(skill) in wanted), None)
+    skill = added_featured_skill(install_refs)
     app = apps.catalog()[0].get(skill.get("app", "")) if skill else None
     return app.ref() if app else None
+
+
+def featured_attribution(skill: dict) -> dict:
+    """An added featured skill's attribution: Reviewed in the catalog stays Reviewed once added (G29)."""
+    return {"source": FeaturedSkills.id, "item_id": "skill:featured:" + skill["id"],
+            "url": f"https://{skill['repo']}/tree/{skill['commit']}/{skill['path']}", "publisher": skill["publisher"],
+            "version": skill["commit"][:12], "pin": skill["commit"]}
 
 
 class FeaturedSkills(Source):

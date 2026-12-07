@@ -3,18 +3,23 @@ import type {
   ClientPanelSuggestion,
   ClientStatus,
   ResourceView,
+  WorkspaceProjectNote,
 } from '../../api/types';
 import { useRuntime } from '../../runtime';
 import { useShellSettled } from '../../shell-settled';
 import ContextGoal from './ContextGoal';
 import { ContextLive } from './ContextLive';
-import ContextOutputs, { type ConversationOutput } from './ContextOutputs';
+import ContextOutputs from './ContextOutputs';
+import type { OutputView } from '../../api/types';
+import ProjectNotes from './ProjectNotes';
+import { requestWorkspaceFile } from '../panels/workspace-file-requests';
 import {
   Button,
   Disclosure,
   Menu,
   Skeleton,
   StatusDot,
+  type MenuAction,
 } from '../../ui/primitives';
 import {
   Code2,
@@ -31,6 +36,8 @@ type ResourceSummary = {
   primary: string;
   secondary: string;
   state: 'ready' | 'unavailable';
+  /** A code folder's project notes (B2): names and states, never text. */
+  notes?: WorkspaceProjectNote[];
 };
 
 type Props = {
@@ -56,7 +63,11 @@ type Props = {
   agentsWorking?: number;
   /** A delegated agent's own conversation: the section is "This agent" (B242). */
   childConversation?: boolean;
-  outputs?: ConversationOutput[];
+  /** The conversation's outputs list (W3): what it made, newest first, and its working files' count. */
+  outputs?: OutputView[];
+  workingCount?: number;
+  /** Changes when the conversation may have made something: its outputs are read again. */
+  outputsRefresh?: string;
   completedDesignId?: string;
   writerQueued?: boolean;
   onCancelWait?: () => void;
@@ -67,8 +78,12 @@ type Props = {
   onManageConversation: () => void;
   onManageBrowser: () => void;
   onDeleteConversation: () => void;
+  /** Learning (preview): "Don't learn from this chat", as in the sidebar item's menu (FL11). */
+  learningMenu?: MenuAction | null;
   onOpenSuggestion: (suggestion: ClientPanelSuggestion) => void;
   onDismissSuggestion: (suggestion: ClientPanelSuggestion) => void;
+  /** A phone's context line, first in the details (B2). */
+  contextLine?: ReactNode;
 };
 
 function resourceKind(resource: ResourceView) {
@@ -92,6 +107,8 @@ export default function ConversationContextRail({
   agentsWorking = 0,
   childConversation = false,
   outputs = [],
+  workingCount = 0,
+  outputsRefresh = '',
   completedDesignId,
   writerQueued = false,
   onCancelWait,
@@ -102,8 +119,10 @@ export default function ConversationContextRail({
   onManageConversation,
   onManageBrowser,
   onDeleteConversation,
+  learningMenu = null,
   onOpenSuggestion,
   onDismissSuggestion,
+  contextLine,
 }: Props) {
   const { controller } = useRuntime();
   // Goals are read after the open settles so they never compete with it (B29).
@@ -215,6 +234,7 @@ export default function ConversationContextRail({
                 : `${value.status} workspace`,
               secondary: `${running} running · ${value.todos.length} ${value.todos.length === 1 ? 'todo' : 'todos'}`,
               state: value.status === 'unavailable' ? 'unavailable' : 'ready',
+              notes: value.project_notes ?? [],
             },
           ] as const;
         } catch {
@@ -258,7 +278,7 @@ export default function ConversationContextRail({
         ? 'writer'
         : resources.length || loading
           ? 'resources'
-          : suggestions.length || outputs.length
+          : suggestions.length || outputs.length || workingCount
             ? 'outputs'
             : 'goal';
   const firstMark = (section: typeof first) =>
@@ -287,6 +307,7 @@ export default function ConversationContextRail({
                 icon: <Globe size={16} />,
                 onSelect: onManageBrowser,
               },
+              ...(learningMenu ? [learningMenu] : []),
               {
                 label: 'Delete conversation',
                 icon: <Trash2 size={16} />,
@@ -311,6 +332,7 @@ export default function ConversationContextRail({
       </header>
 
       <div className="context-rail-body">
+        {contextLine}
         {!ready && (
           <p
             role="status"
@@ -397,13 +419,25 @@ export default function ConversationContextRail({
                       <small>{summary.secondary}</small>
                     </p>
                   )}
+                  {!!summary?.notes?.length && (
+                    <ProjectNotes
+                      notes={summary.notes}
+                      onOpenFile={(path) => {
+                        requestWorkspaceFile({
+                          resourceId: resource.binding.resource_id,
+                          path,
+                        });
+                        onOpenResource(resource);
+                      }}
+                    />
+                  )}
                 </li>
               );
             })}
           </ul>
         </section>
 
-        {(!!suggestions.length || !!outputs.length) && (
+        {(!!suggestions.length || !!outputs.length || !!workingCount) && (
           <section
             className="context-rail-section"
             aria-labelledby="context-outputs"
@@ -417,11 +451,13 @@ export default function ConversationContextRail({
                 </span>
               )}
             </h3>
-            {!!outputs.length && (
+            {(!!outputs.length || !!workingCount) && (
               <ContextOutputs
                 conversationId={conversationId}
                 conversationRevision={conversationRevision}
                 outputs={outputs}
+                workingCount={workingCount}
+                refresh={outputsRefresh}
                 resources={resources}
                 onUseOutputInCode={onUseOutputInCode}
               />

@@ -4,7 +4,21 @@ import { clientError } from '../../api/errors';
 import { useClientSelector, useRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
 import { commandReceipts, ReceiptStorageError } from './command-receipts';
-import { unusedChat } from './new-chat';
+import {
+  startVoiceOnOpen,
+  takeHomeDraft,
+  unusedChat,
+  type HomeVoice,
+} from './new-chat';
+import { primeVoicePlayback } from '../voice/voice-audio';
+
+// Refusals at the door, before any command runs: this window isn't signed in, its address isn't allowed,
+// or it has no session.
+const REFUSED_UNRUN = new Set([
+  'sign_in_required',
+  'origin_rejected',
+  'authentication_required',
+]);
 
 /** Mount once in the persistent shell. Every New chat entry shares this owner. */
 export default function useNewChat() {
@@ -67,6 +81,7 @@ export default function useNewChat() {
    * Starts a chat. `firstMessage` is sent once the chat is ready unless
    * `send` is false, when it only waits in the composer as a draft.
    * `incognito` starts one that nothing is read from for memory (N11).
+   * `voice` starts dictation or Talk in it once it opens (Home's mic and Talk, D3).
    */
   async function newChat(
     firstMessage = '',
@@ -74,7 +89,8 @@ export default function useNewChat() {
     {
       send = true,
       incognito = false,
-    }: { send?: boolean; incognito?: boolean } = {},
+      voice,
+    }: { send?: boolean; incognito?: boolean; voice?: HomeVoice } = {},
   ) {
     if (
       operation.current ||
@@ -83,8 +99,14 @@ export default function useNewChat() {
     )
       return;
     operation.current = true;
+    // Talk from Home: its playback starts in this tap (Safari and iPhone need one).
+    if (voice === 'talk') primeVoicePlayback();
     setFirstPrompt(null);
     setCreatingChat(true);
+    // Typed in the open chat while this one is on its way: it moves to the new
+    // chat's composer, and the open chat keeps the draft it had (F17).
+    const from = controller.getSnapshot().selectedConversationId;
+    const before = from ? controller.getDraft(from) : null;
     const selection = controller.getSelectionVersion();
     const instance = state.handshake?.instance_id;
     const session = state.handshake?.client_session_id;
@@ -96,8 +118,31 @@ export default function useNewChat() {
       controller.getSnapshot().handshake?.instance_id === instance &&
       controller.getSnapshot().handshake?.client_session_id === session;
     let reserved: string | null = null;
+    // The receipt this press saved, never one an earlier press left.
+    let fresh: string | null = null;
     const opened = (conversationId: string) => {
       setFocusConversationId(conversationId);
+      if (voice) startVoiceOnOpen(conversationId, voice);
+      // Typed on Home while the chat was on its way: it waits in the new chat's composer (M12). A message
+      // asked from Home is that text, already on its way.
+      const typed = takeHomeDraft();
+      if (
+        typed.trim() &&
+        !firstMessage.trim() &&
+        !controller.getDraft(conversationId).text.trim()
+      )
+        controller.setDraft(conversationId, { text: typed, attachments: [] });
+      if (from && before && from !== conversationId && !firstMessage.trim()) {
+        const now = controller.getDraft(from);
+        if (
+          now.text !== before.text &&
+          now.text.trim() &&
+          !controller.getDraft(conversationId).text.trim()
+        ) {
+          controller.setDraft(conversationId, now);
+          controller.setDraft(from, before);
+        }
+      }
       if (firstMessage.trim() && !send) {
         controller.setDraft(conversationId, {
           text: firstMessage,
@@ -142,10 +187,19 @@ export default function useNewChat() {
         return;
       }
       const identity = saved?.commandId ?? crypto.randomUUID();
-      if (!saved)
-        commandReceipts.reserve(key, { commandId: identity, steeringId: null });
-      reserved = identity;
-      setPending(identity);
+      // A window that can only look is refused before anything runs, so it keeps nothing to check after
+      // signing in (RM2).
+      if (saved || snapshot.handshake?.may_act !== false) {
+        if (!saved) {
+          commandReceipts.reserve(key, {
+            commandId: identity,
+            steeringId: null,
+          });
+          fresh = identity;
+        }
+        reserved = identity;
+        setPending(identity);
+      }
       const result = saved
         ? await controller.receipt(identity)
         : await controller.intent(
@@ -190,6 +244,16 @@ export default function useNewChat() {
         );
       }
     } catch (cause) {
+      // Refused at the door (signed out, not allowed): the create never ran, so nothing is left to check.
+      if (fresh && REFUSED_UNRUN.has(clientError(cause).code)) {
+        try {
+          commandReceipts.clear(key, fresh);
+          reserved = null;
+          if (alive.current) setPending(null);
+        } catch {
+          // Storage refused the clear: the receipt stays checkable, as before.
+        }
+      }
       if (current()) {
         if (clientError(cause).code === 'not_found' && reserved)
           setMissing({ key, commandId: reserved });

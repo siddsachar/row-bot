@@ -91,15 +91,16 @@ test('Hands-off is turned on once, on purpose, and reads in words while on', asy
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
 });
 
-test('on a phone the levels sit under + and Hands-off still shows', async ({
+test('on a phone the levels sit under + › Chat settings and Hands-off still shows', async ({
   page,
 }, info) => {
   await forgetFullAutonomy(page);
   await page.setViewportSize(PHONE);
   await newConversation(page);
   await page.getByRole('button', { name: 'Add files and more' }).click();
-  await page.getByRole('menuitem', { name: /^Approvals/ }).press('ArrowRight');
-  const levels = page.getByRole('menu').last();
+  await page.getByRole('menuitem', { name: /^Chat settings/ }).press('Enter');
+  await page.getByRole('menuitem', { name: /^Approvals/ }).press('Enter');
+  const levels = page.getByRole('menu', { name: 'Approvals' });
   await expect(levels.getByRole('menuitemradio')).toHaveText([
     /^Ask/,
     /^Auto/,
@@ -199,6 +200,33 @@ test('a proposed conversation starts with one tap and reads as from this chat (5
   await views(page, info, 'linked-conversation-from-phone');
 });
 
+test('applying a skill proposal asks in words, never with its data', async ({
+  page,
+}, info) => {
+  await newConversation(page);
+  await send(page, 'Add my reply skill apply proposal fixture');
+  const card = page.getByRole('complementary', {
+    name: /^Approval required/,
+  });
+  await expect(card.getByText('Apply a proposed change?')).toBeVisible();
+  await expect(card).toContainText(
+    'Adds the skill “Linen Shop Email Replies”: Turn a customer email into a short, polite reply',
+  );
+  await expect(card).toContainText('Its instructions:');
+  // Its instructions keep their own lines, so a heading never runs on from the line before it.
+  await expect(card.locator('.approval-card-reason')).toHaveCSS(
+    'white-space',
+    'pre-wrap',
+  );
+  await expect(card).not.toContainText('"skill_name"');
+  await views(page, info, 'apply-proposal-card');
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'apply-proposal-card-phone');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await card.getByRole('button', { name: 'Deny', exact: true }).click();
+  await expect(card).toHaveCount(0);
+});
+
 test('the reviewer’s decisions are visible but quiet', async ({
   page,
 }, info) => {
@@ -259,4 +287,39 @@ test('the reviewer’s decisions are visible but quiet', async ({
   await views(page, info, 'activity-decided-without-asking');
   await page.setViewportSize(PHONE);
   await views(page, info, 'activity-decided-without-asking-phone');
+});
+
+test('a paid picture asks with its price, or says the price is unknown (D4)', async ({
+  page,
+}, info) => {
+  const card = page.getByRole('complementary', {
+    name: /^Approval required/,
+  });
+  for (const [prompt, price, basis, name] of [
+    [
+      'Draw a lighthouse paid picture fixture',
+      'About $0.05',
+      "(OpenAI's list price, checked 15 Nov 2026)",
+      'paid-picture-card',
+    ],
+    [
+      'Draw a lighthouse paid picture fixture unknown price',
+      'Price unknown',
+      '(Row-Bot has no list price for this model)',
+      'paid-picture-unknown-card',
+    ],
+  ] as const) {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await newConversation(page);
+    await send(page, prompt);
+    await expect(card).toContainText('It costs money on your');
+    await expect(card.getByText(price, { exact: true })).toBeVisible();
+    await expect(card.getByText(basis, { exact: true })).toBeVisible();
+    await views(page, info, name);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(card.getByText(price, { exact: true })).toBeVisible();
+    await views(page, info, `${name}-phone`);
+    await card.getByRole('button', { name: 'Deny', exact: true }).click();
+    await expect(card).toHaveCount(0);
+  }
 });

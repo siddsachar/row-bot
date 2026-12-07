@@ -42,10 +42,10 @@ def _vault_file(root: Path) -> Path:
     return Path(root) / "learning" / "audit.db"
 
 
-def test_the_vault_is_its_own_file_made_only_while_learning_is_on(data_dir, monkeypatch):
+def test_the_vault_is_its_own_file_made_only_while_learning_is_on(data_dir, learning_off, monkeypatch):
     with pytest.raises(evaluation.EvaluationError, match="learning_off"):
         evaluation.refresh_audit(asked_by="test")
-    assert learning_files(data_dir) == []
+    assert learning_files(data_dir) == ["learning_config.json"]  # only the person's "off"
 
     from tests.fixtures.learning import save_learning_settings
 
@@ -134,6 +134,40 @@ def test_an_audit_check_hands_back_aggregates_only(writer, chats, clock):
     assert not result.clusters and not any(item in json.dumps(result.analysis) for item in held)
     # Eight hidden document tasks and two held decisions, three times for each arm.
     assert len(client.calls) == 2 * 10 * 3
+
+
+def test_an_interrupted_audit_check_goes_on_without_running_a_hidden_problem_again(writer, chats, clock, tmp_path):
+    # L-9: each run is kept as it finishes, replayed decisions too, so the check started again runs only the rest.
+    _work(writer, chats, clock, 8)
+    evaluation.refresh_audit(asked_by="nightly")
+    store = LearningStore(clock=clock)
+    held = store.held_out_ids()
+    arms = [Arm("current"), Arm("candidate", guidance=("Be brief.",))]
+    client = ScriptedClient(says("Booked."))
+
+    def check(**extra):
+        return evaluation.audit_check(arms, asked_by="comparison", client=extra.pop("client", client),
+                                      meter=TokenMeter(10**9), packs=["document_lookups"], store=store, **extra)
+
+    class Interrupted(Exception):
+        pass
+
+    def interrupt(done: int, _total: int) -> None:
+        if done == 52:  # the 48 pack runs and 4 of the 12 replayed decisions' runs are done
+            raise Interrupted
+
+    with pytest.raises(Interrupted):
+        check(journal=evaluation.RunJournal(tmp_path / "runs.jsonl"), on_progress=interrupt)
+    assert len(client.calls) == 52
+    kept = (tmp_path / "runs.jsonl").read_text(encoding="utf-8")
+    assert not any(item in kept for item in held) and "room" not in kept  # hashes, counts and codes (E10)
+
+    resumed = check(journal=evaluation.RunJournal(tmp_path / "runs.jsonl"))
+
+    assert len(client.calls) == 2 * 10 * 3  # the 8 runs left, nothing again
+    straight = check(client=ScriptedClient(says("Booked.")))
+    assert [(arm.total, arm.passed, arm.by_kind, arm.tokens) for arm in resumed.arms] == [
+        (arm.total, arm.passed, arm.by_kind, arm.tokens) for arm in straight.arms]
 
 
 def test_a_proposed_practice_task_gets_a_novelty_yes_or_no(writer, chats, clock):

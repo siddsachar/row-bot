@@ -20,7 +20,7 @@ from row_bot.access.policy import APP_INSTALL_PATHS, require_authenticated_owner
 
 _HASHED_ASSET = re.compile(r"assets/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8,}\.(?:js|css|svg|png|jpg|jpeg|webp|ico|woff2?)$")
 _PUBLIC_SHELL_ASSETS = frozenset(
-    {"app.webmanifest", "service-worker.js", "icon-192.png", "icon-512.png"}
+    {"service-worker.js", *(path.removeprefix("/app-v2/") for path in APP_INSTALL_PATHS)}
 )
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 # Shell documents: the workspace, and the desktop Buddy served at
@@ -215,6 +215,8 @@ def _shell_headers(content: bytes) -> dict[str, str]:
     # origin's scripts can mint blob URLs, and the client frames only bytes it
     # verified as PDF and re-typed as application/pdf. Designer previews keep
     # their own frame-src 'none'.
+    # connect-src stays this origin alone: Live voice fronts are relayed by the host,
+    # so no script on the page can reach (or leak to) a provider.
     return {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
             "Content-Security-Policy": "default-src 'self'; script-src 'self' " + hashes + "; "

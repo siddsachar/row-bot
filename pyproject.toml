@@ -19,6 +19,7 @@ dependencies = [
   "fastapi>=0.115,<1.0",
   "starlette>=1.3.1,<1.4",
   "uvicorn>=0.30,<1.0",
+  "websockets>=15,<16",
   "ollama>=0.5,<1.0",
   "langchain>=1.0,<2.0",
   "langchain-core>=1.0,<2.0",
@@ -62,18 +63,20 @@ dependencies = [
   "Pillow>=11.0,<14.0",
   "qrcode>=8.0,<9.0",
   "pyjwt[crypto]>=2.8,<3.0",
+  "py-vapid>=1.9,<2.0",
   "pywebview>=5.4,<6.0",
 ]
 
 [project.optional-dependencies]
 voice = [
-  "sounddevice>=0.5,<1.0",
   "faster-whisper>=1.1,<2.0",
   "funasr>=1.3.22,<2.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
   "modelscope>=1.38,<2.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
   "torch==2.11.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
   "torchaudio==2.11.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
   "kokoro-onnx>=0.4,<1.0",
+  "pipecat-ai>=1.16,<1.17",
+  "sherpa-onnx>=2.0.1,<2.1",
 ]
 designer = [
   "fpdf2>=2.8,<3.0",
@@ -128,12 +131,13 @@ media = [
 ]
 all = [
   "av>=14,<18",
-  "sounddevice>=0.5,<1.0",
   "faster-whisper>=1.1,<2.0",
   "funasr>=1.3.22,<2.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
   "modelscope>=1.38,<2.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
   "torchaudio==2.11.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
   "kokoro-onnx>=0.4,<1.0",
+  "pipecat-ai>=1.16,<1.17",
+  "sherpa-onnx>=2.0.1,<2.1",
   "fpdf2>=2.8,<3.0",
   "python-pptx>=1.0,<2.0",
   "python-docx>=1.1,<2.0",
@@ -200,9 +204,9 @@ where = ["src"]
 "row_bot.mcp_client" = ["recommended_servers.json", "registry_snapshot.jsonl.xz", "registry_signals.json.xz"]
 "row_bot.integrations" = ["apps.json", "icons.json", "skills.json", "broker_apps.json", "public_suffix_list.dat.xz"]
 "row_bot.computer_use" = ["*.json"]
-"row_bot.providers" = ["model_capabilities.json"]
+"row_bot.providers" = ["model_capabilities.json", "media_prices.json"]
 "row_bot.designer.runtime" = ["runtime_bridge.js", "runtime_bridge.css"]
-"row_bot.voice" = ["realtime_runtime.js", "realtime_runtime.d.ts"]
+"row_bot.voice" = ["realtime_runtime.js", "realtime_runtime.d.ts", "hey_row_bot.onnx"]
 # Learning (preview): the training engine's own locked project and entry (O46), and the recipes.
 "row_bot.learning_engine" = ["pyproject.toml", "uv.lock", "*.py"]
 "row_bot.learning.training.recipes" = ["*.json"]
@@ -222,6 +226,9 @@ version = { attr = "row_bot.version.__version__" }
 
 [tool.uv]
 required-version = ">=0.7"
+# num2words (Pipecat's text transforms, voice extra) depends on docopt only for its command-line
+# script, which Row-Bot never runs. docopt ships only as source, and an update's parts carry wheels.
+override-dependencies = ["docopt; sys_platform == 'never'"]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"

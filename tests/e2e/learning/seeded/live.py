@@ -279,11 +279,8 @@ class PersonRun:
         learning.invalidate()
         if learning.data_dir().resolve() != self.data:
             raise ScratchError(f"Row-Bot's data folder is {learning.data_dir()}, not this person's {self.data}")
-        if not learning.preview_enabled():
-            raise ScratchError("Start the run with ROW_BOT_LEARNING_PREVIEW=1.")
         self.sign_in = SignIn(Path(self.args.eval_profile))
         self.sign_in.install()
-        from row_bot import models
         from row_bot.providers import codex
         from tests.e2e.live_eval import eval_profile
 
@@ -292,7 +289,7 @@ class PersonRun:
             model = eval_profile.choose_model([item.model_id for item in codex.fetch_codex_model_infos()])
             self.state.data["model"] = model
         self.main_ref = f"model:codex:{model}"
-        models.adopt_saved_default(self.main_ref)
+        use_main_model(self.data, self.main_ref)
         self._tools()
         # Which build of Row-Bot ran which days (a run that goes on after an update says so).
         builds = self.state.data.setdefault("builds", [])
@@ -355,7 +352,8 @@ class PersonRun:
         save_learning_settings(self.data, enabled=False, sources={"my_chats": True, "workflows_and_goals": True,
                                                                   "past_chats": True},
                                apply_mode="ask_first", monthly_token_limit=MONTHLY_LIMIT, train_in_quiet_hours=True,
-                               train_where="this_computer", serve_runtime="ollama", model_download="waiting")
+                               train_where="this_computer", serve_runtime="ollama", model_download="waiting",
+                               experimental=bool(self.args.experimental))
         for path, text in sorted(self.history.start_files.items()):
             target = self.workspace / path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -1532,6 +1530,19 @@ class PersonRun:
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 
+def use_main_model(data: Path, model_ref: str) -> None:
+    """The person's main model as their saved default chat model, as choosing it does (first run's
+    ``choose_model``): Learning's night work reads the saved default (``routing.main_model_ref``), not the
+    runtime's in-memory choice, so its tests, practice and jobs run on it through the real runtime."""
+
+    from row_bot import models
+    from row_bot.providers import saved_model_settings
+
+    saved_model_settings.update_saved_model_settings(lambda raw: {**raw, "model": model_ref},
+                                                     path=Path(data) / "model_settings.json")
+    models.adopt_saved_default(model_ref)
+
+
 def _build() -> str:
     """The checkout's commit this process runs (short), or "" when git can't say."""
 
@@ -1634,7 +1645,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="L4a: during the generations, quiet hours run every this many nights")
     parser.add_argument("--monthly-limit", type=int, default=MONTHLY_LIMIT,
                         help="L4a: the person's monthly Learning limit during the generations (trials get 20%%)")
+    parser.add_argument("--experimental", action="store_true",
+                        help="the person turned on experimental learning (O195): practice, the quick question and "
+                             "the strategy trials")
     args = parser.parse_args(argv)
+    if args.generations and not args.experimental:
+        parser.error("--generations compares learning methods, which is experimental learning: add --experimental")
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     check_scratch(Path(args.data), Path(args.eval_profile))
     run = PersonRun(args)

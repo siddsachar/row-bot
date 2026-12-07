@@ -232,9 +232,13 @@ def vision_model_compatibility(model: str | None) -> dict[str, Any]:
 
         if provider_id:
             try:
-                from row_bot.providers.capability_resolution import resolve_capability_snapshot
+                from row_bot.providers.capability_resolution import (
+                    ollama_vision_snapshot,
+                    resolve_capability_snapshot,
+                )
 
-                snapshot = resolve_capability_snapshot(provider_id, model_id)
+                snapshot = (ollama_vision_snapshot(model_id) if provider_id in {"ollama", "local"}
+                            else resolve_capability_snapshot(provider_id, model_id))
                 if snapshot:
                     if not snapshot_supports_surface(snapshot, "vision"):
                         result.update({
@@ -535,7 +539,7 @@ class VisionService:
         tool can say so before it gathers any pictures.
         """
         if not self._enabled:
-            return "Vision is disabled. Enable it in Settings → Models."
+            return "Vision is disabled. Enable it in Settings › Models."
         model = self.effective_model(chat_model)
         if not model:
             return "No model is chosen yet, so Row-Bot can't look at images. Choose a model, then try again."
@@ -549,7 +553,7 @@ class VisionService:
             reason = str(compatibility.get("reason") or "not marked as image-capable")
             return (
                 "The selected Vision model is no longer marked as image-capable. "
-                f"Choose a Vision-capable model in Settings -> Models. ({reason})"
+                f"Choose a Vision-capable model in Settings › Models. ({reason})"
             )
         return ""
 
@@ -677,15 +681,17 @@ class VisionService:
         # On the chat model itself, keep its context size and lifetime so the
         # loaded runner (and its prompt cache) is reused, not reloaded.
         request = ollama_chat_request_settings(runtime_model) or {"keep_alive": "5m"}
-        response = client.chat(
-            model=runtime_model,
-            messages=[{
-                "role": "user",
-                "content": question,
-                "images": list(b64) if isinstance(b64, list) else [b64],
-            }],
-            **request,
-        )
+        from row_bot import local_release
+        with local_release.answering(local_release.OLLAMA, runtime_model):
+            response = client.chat(
+                model=runtime_model,
+                messages=[{
+                    "role": "user",
+                    "content": question,
+                    "images": list(b64) if isinstance(b64, list) else [b64],
+                }],
+                **request,
+            )
         return response["message"]["content"]
 
     def _analyze_cloud(self, b64: str, question: str) -> str:

@@ -82,6 +82,13 @@
       "title": "Platform",
       "type": "string"
     },
+    "port": {
+      "default": 11434,
+      "maximum": 65535,
+      "minimum": 1,
+      "title": "Port",
+      "type": "integer"
+    },
     "schema_version": {
       "const": 1,
       "title": "Schema Version",

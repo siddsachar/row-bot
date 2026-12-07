@@ -37,6 +37,7 @@ import time
 from typing import Any, Awaitable, Callable
 import uuid
 
+from row_bot.browser import demo as _demo
 from row_bot.browser import guard as _guard
 from row_bot.browser.local_access import (
     GRANT_SOURCES,
@@ -76,10 +77,11 @@ MAX_SCREENSHOT_BYTES = 15 * 1024 * 1024
 # The live picture: the pane's size is honoured up to this, a thumbnail is small.
 MAX_PANE_WIDTH = 1600
 THUMB_WIDTH = 480
-# While a recording runs the page keeps this size, whatever the pane does: a 16:9 desktop window drawn at
-# 1920×1080, so the video fills its frame and text stays sharp when a scene zooms in.
-RECORD_METRICS = (1440, 810, 4 / 3)
-MAX_RECORD_SIDE = 1920
+# While a recording runs the page keeps this size, whatever the pane does: a 16:9 desktop window drawn at twice its
+# size (2880×1620), so the video fills its frame and text stays sharp when a scene zooms in (C9); the video made from
+# it is the usual 1920×1080.
+RECORD_METRICS = (1440, 810, 2.0)
+MAX_RECORD_SIDE = 2880
 # The drawn pointer's height in a recording, in the page's CSS pixels.
 RECORD_POINTER_CSS = 24
 RECORD_QUALITY = 90
@@ -808,7 +810,8 @@ class BrowserEngine:
             from row_bot.application.attachments import register_attachment
             from row_bot.file_deliveries import size_words
 
-            kept = register_attachment(owner, name, data)["name"]  # A taken name is kept as name-2, ….
+            # A working file; a taken name is kept as name-2, ….
+            kept = register_attachment(owner, name, data, role="working")["name"]
             self._chat(owner).notes.append(f"Downloaded {kept} ({size_words(len(data))}) to this chat's files.")
         except Exception:
             logger.info("A browser download could not be kept", exc_info=True)
@@ -1013,6 +1016,7 @@ class BrowserEngine:
             "sign_in": (chat.secret if chat else "") or "",
             "tabs": [tab for tab in tabs],
             "recording": bool(chat and chat.id in self._recorders),
+            "demo": _demo.summary(str(chat_id or "default")),
             "revision": self._revision,
         }
 
@@ -1265,9 +1269,17 @@ class BrowserEngine:
             return "no_page"
         page = tab.page
         copied = ""
+        # Show Row-Bot how (C3): while a demo records, each event is described before it plays.
+        demo = _demo.observer(chat.id)
+        stepped = False
         for event in events:
             kind = event.get("type")
             try:
+                if demo is not None:
+                    try:
+                        stepped = await _demo.before_event(demo, event, page) or stepped
+                    except Exception:
+                        logger.debug("A demo step was skipped", exc_info=True)
                 if kind == "copy":
                     copied = str(await page.evaluate(_SELECTION_SCRIPT) or "")[:COPY_LIMIT]
                     continue
@@ -1307,6 +1319,8 @@ class BrowserEngine:
                     # a long typed password can take longer to play than the wait itself.
                     chat.person_at = time.monotonic()
         chat.last_used = time.monotonic()
+        if stepped:
+            self._publish(chat.id)
         return {"status": "ok", "copied": copied}
 
     def person_action(self, chat_id: str, action: str, *, url: str = "", tab: str = "") -> None:
@@ -1358,6 +1372,12 @@ class BrowserEngine:
             finally:
                 self._soon(self._finish_loading(chat))
         await self._refresh_titles(chat)
+        if chat.active is not None:
+            try:
+                url = str(chat.active.page.url or "")
+            except Exception:
+                url = ""
+            _demo.navigated(chat.id, action, url=url, title=self._title_cache(chat.active))
         self._publish(chat.id)
 
     async def _finish_loading(self, chat: _Chat) -> None:
@@ -1879,9 +1899,10 @@ class BrowserEngine:
 
     # ---- Recordings (F2) ------------------------------------------------------------
 
-    def start_recording(self, path: Path, *, max_seconds: float, size_limit: int, on_end: Any,
+    def start_recording(self, path: Path, *, size_limit: int, on_end: Any, show_pointer: bool = False,
                         thread_id: str = "default") -> PageRecorder:
-        """Record this conversation's page; the recording follows its active tab."""
+        """Record this conversation's page until it's stopped, in parts of at most *size_limit* bytes; the
+        recording follows its active tab, and draws a pointer only with *show_pointer*."""
 
         chat = self._chats.get(str(thread_id))
         if thread_id in self._recorders:
@@ -1891,7 +1912,7 @@ class BrowserEngine:
         css_width, css_height, scale = self._record_metrics(chat.active)
         width, height = css_width * scale, css_height * scale
         shrink = min(1.0, MAX_RECORD_SIDE / max(width, height))
-        recorder = PageRecorder(path, max_seconds=max_seconds, size_limit=size_limit,
+        recorder = PageRecorder(path, size_limit=size_limit, show_pointer=show_pointer,
                                 size=(round(width * shrink), round(height * shrink)),
                                 pointer_size=RECORD_POINTER_CSS * scale * shrink,
                                 touch=chat.active.viewport is not None

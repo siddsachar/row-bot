@@ -280,7 +280,8 @@ def test_start_up_docks_buddy_first_and_the_tray_controls_follow_placement(tmp_p
     assert report["config_at_start"] == {"placement": "docked", "visible": True, "overlay": {"x": 300, "y": 200}}
     if sys.platform == "win32":
         assert report["per_monitor_v2"] is True
-    assert report["show_while_docked"] == [409, {"ok": False}]
+    # Docked, Show Buddy brings the main window forward, where Buddy is (G10), and opens no window of its own.
+    assert report["show_while_docked"] == [200, {"ok": True}]
     assert report["windows_while_docked"] == 1
     assert report["visible_after_ready"] is True
     assert report["hide_automatic"] == [200, {"ok": True}]

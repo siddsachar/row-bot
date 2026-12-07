@@ -21,6 +21,10 @@ export function splitModelLabel(label: string): {
 
 /** A provider's sheet in Settings › Models (its connection and models), or the page. */
 export function providerSheetPath(providerId?: string | null): string {
+  // A server of your own (Run on this computer's among them) has no provider sheet: its Probe is in
+  // Custom endpoints, which this jumps to (G15).
+  if (providerId?.startsWith('custom_openai_'))
+    return '/settings/models#custom-endpoints';
   return providerId
     ? `/settings/models?provider=${encodeURIComponent(providerId)}`
     : '/settings/models';

@@ -567,3 +567,22 @@ def test_an_expired_device_code_frees_chatgpt_for_a_new_sign_in(account):
     second = execute(owner, command(provider))["flow"]
     assert second["flow_id"] != first["flow_id"] and second["state"] == "waiting"
     assert calls.count("start") == 2
+
+
+def test_a_second_connect_from_the_same_window_picks_up_its_waiting_sign_in(account):
+    """Pressing Connect again never makes a second page or code that the first page can't finish (V3). Another
+    window's Start, or one when the waiting sign-in is nearly out of time, still starts a new one."""
+    provider, owner, _module, calls, *_ = account
+    now = [0.0]
+    owner._clock = lambda: now[0]
+
+    first = execute(owner, command(provider))["flow"]
+    again = execute(owner, command(provider))["flow"]
+
+    assert again["flow_id"] == first["flow_id"] and again["state"] == "waiting"
+    assert (again["authorization_url"], again["device_code"]) == (first["authorization_url"], first["device_code"])
+    assert calls.count("start") == 1, "nothing new was asked of the provider"
+
+    now[0] += 600 - controls.REUSE_SECONDS + 1
+    newer = execute(owner, command(provider))["flow"]
+    assert newer["flow_id"] != first["flow_id"] and calls.count("start") == 2

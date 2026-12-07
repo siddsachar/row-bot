@@ -10,6 +10,17 @@ export type Selection =
   | { kind: 'folder'; files: File[] }
   | { kind: 'file' | 'folder'; reference: string };
 
+/**
+ * What a file picker offers (the phone's + tiles, B2): `accept` is the
+ * input's list of types ("image/*"), and `capture` opens that camera
+ * straight away. Only the browser's file input reads them for now; the
+ * native shells' bridge (E7) will take the same two.
+ */
+export type FilePickerOptions = {
+  accept?: string;
+  capture?: 'environment' | 'user';
+};
+
 export type SelectionIntent = {
   intentId: string;
   intent: string;
@@ -121,6 +132,22 @@ export type BuddyTarget = { conversationId: string | null; revision: number };
 export const nativeConversationId = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9:_.-]{1,256}$/.test(value);
 
+/** A Proactive place the desktop Buddy may open in the main window (the host's `MAIN_TARGET`). */
+export type MainWindowTarget =
+  'for-you' | 'drafts' | `draft:${string}` | `why:${string}`;
+
+export const mainWindowTarget = (value: unknown): value is MainWindowTarget =>
+  typeof value === 'string' &&
+  /^(?:for-you|drafts|draft:[0-9a-f]{16}|why:[0-9a-f]{16})$/.test(value);
+
+/** The hold-to-talk keys the desktop app can listen for (the host's `voice_hotkey.HOTKEYS`). */
+export const VOICE_HOTKEYS = [
+  'ctrl+alt+space',
+  'ctrl+shift+space',
+  'f13',
+] as const;
+export type VoiceHotkey = (typeof VOICE_HOTKEYS)[number];
+
 export interface ClientPlatform {
   discover(): Promise<CapabilityResult<PlatformInfo>>;
   /**
@@ -140,9 +167,13 @@ export interface ClientPlatform {
   readBuddyTarget(): Promise<CapabilityResult<BuddyTarget>>;
   /** Desktop Buddy: its own pet window (layout, hit mask, drags, state). */
   buddyPet(request: BuddyPetRequest): Promise<CapabilityResult<BuddyPetAnswer>>;
-  /** Desktop Buddy: bring the main window forward on a conversation. */
+  /**
+   * Desktop Buddy: bring the main window forward on a conversation, or on a
+   * Proactive place (`target`: For you, Drafts, a draft or a moment's Why this).
+   */
   showMainWindow(
     conversationId: string | null,
+    target?: MainWindowTarget,
   ): Promise<CapabilityResult<null>>;
   /**
    * Frameless windows: move this window's top-left corner to a screen point
@@ -152,6 +183,7 @@ export interface ClientPlatform {
   selectFile(
     signal?: AbortSignal,
     intent?: SelectionIntent,
+    picker?: FilePickerOptions,
   ): Promise<CapabilityResult<Selection>>;
   selectFolder(
     signal?: AbortSignal,
@@ -181,6 +213,12 @@ export interface ClientPlatform {
     name: string,
     signal?: AbortSignal,
   ): Promise<CapabilityResult<SavedFile>>;
+  /**
+   * Desktop app (Windows): hold this key anywhere to talk, while voice with
+   * push to talk is open here; null stops listening for it. Presses and
+   * releases arrive as `row-bot-voice-hotkey` window events.
+   */
+  voiceHotkey(key: VoiceHotkey | null): Promise<CapabilityResult<null>>;
   /**
    * Desktop windows: whether something the person asked for is waiting on
    * native features that are binding again (the window binds its bridge

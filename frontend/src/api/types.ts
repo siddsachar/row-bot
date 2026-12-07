@@ -11,6 +11,8 @@ export function isCommandReceipt(value: unknown): value is Wire.CommandReceipt {
 }
 
 export type * from '../../../contracts/client-platform/v1/typescript/client';
+/** Row-Bot Voice's socket, opened only by the transport. */
+export type VoiceSocket = WebSocket;
 
 /**
  * What a live picture is for: a pane gives its page area in CSS pixels and
@@ -36,6 +38,17 @@ export type ClientError = {
   recovery: 'authenticate' | 'update' | 'retry' | 'review' | 'none';
   /** Absent when the sentence already says what to change. */
   action?: ErrorAction;
+};
+/** One part of a saved reply, spoken by Read aloud, and how many parts it has. */
+export type ReadAloudSpeech = Wire.ReadAloudSpeech;
+/** What the outputs list shows (W3): one chat's or every chat's, made, uploads or working files. */
+export type OutputFilter = {
+  conversation_id?: string;
+  show?: 'made' | 'uploads' | 'working';
+  query?: string;
+  kind?: Wire.OutputView['kind'];
+  /** The page after one read before (its `next`). */
+  before?: string;
 };
 export type DictationScope = Readonly<{
   conversationId: string;
@@ -294,6 +307,45 @@ export interface ClientTransport {
     body: Wire.BrowserPaneAction,
     signal?: AbortSignal,
   ): Promise<Wire.BrowserPaneState>;
+  /** Show Row-Bot how (C3): the person's steps in the pane, recorded in memory. */
+  browserDemo?(
+    conversation: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.BrowserDemoPage>;
+  startBrowserDemo?(
+    conversation: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.BrowserDemoPage>;
+  controlBrowserDemo?(
+    conversation: string,
+    demo: string,
+    action: 'stop' | 'undo' | 'discard',
+    signal?: AbortSignal,
+  ): Promise<Wire.BrowserDemoPage>;
+  setBrowserDemoAlways?(
+    conversation: string,
+    demo: string,
+    step: number,
+    always: boolean,
+    signal?: AbortSignal,
+  ): Promise<Wire.BrowserDemoPage>;
+  /** One narration clip, transcribed on this computer only. */
+  sendBrowserDemoNarration?(
+    conversation: string,
+    demo: string,
+    offset: number,
+    audio: Blob,
+    signal?: AbortSignal,
+  ): Promise<Wire.BrowserDemoPage>;
+  /** Draft a skill from a stopped demo, for review in the skill sheet. */
+  draftDemoSkill?(
+    conversation: string,
+    demo: string,
+    body: Wire.SkillDemoDraftRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.SkillOfferPage>;
+  /** Try it: a new chat with a saved skill pinned and its request in the composer. */
+  trySkill?(name: string, signal?: AbortSignal): Promise<Wire.SkillTryResult>;
   /** Sites with saved sign-ins in Row-Bot's browser (Settings › Browser). */
   browserSites?(signal?: AbortSignal): Promise<Wire.BrowserSitePage>;
   clearBrowserSites?(
@@ -410,6 +462,97 @@ export interface ClientTransport {
     upload: string,
     signal?: AbortSignal,
   ): Promise<Wire.UploadCancelled>;
+  /** Knowledge › Import memories: one batch of files or pasted answers. */
+  memoryImportSources?(signal?: AbortSignal): Promise<Wire.MemoryImportSources>;
+  beginMemoryImport?(signal?: AbortSignal): Promise<Wire.MemoryImportBatch>;
+  memoryImport?(
+    batch: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryImportBatch>;
+  discardMemoryImport?(
+    batch: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.UploadCancelled>;
+  /** Send one export file in chunks; resolves to its file id. */
+  uploadMemoryImportFile?(
+    batch: string,
+    file: File,
+    progress?: (sent: number) => void,
+    signal?: AbortSignal,
+  ): Promise<string>;
+  removeMemoryImportFile?(
+    batch: string,
+    file: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.UploadCancelled>;
+  addMemoryImportText?(
+    batch: string,
+    text: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryImportBatch>;
+  memoryImportStep?(
+    batch: string,
+    step: 'scan' | 'conversations' | 'cancel',
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryImportBatch>;
+  memoryImportCandidates?(
+    batch: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryImportCandidatePage>;
+  previewMemoryImport?(
+    batch: string,
+    items: Wire.MemoryImportPreviewRequest['items'],
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryImportBatch>;
+  memoryImportPreview?(
+    batch: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryImportPreview>;
+  applyMemoryImport?(
+    batch: string,
+    command: Omit<Wire.MemoryImportApply, 'client_session_id'>,
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryImportReceipt>;
+  undoMemoryImport?(
+    batch: string,
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryImportReceipt>;
+  /** Knowledge › Review memory: one run over every memory, or one import's. */
+  memoryReviewOverview?(
+    importBatch?: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryReviewOverview>;
+  beginMemoryReview?(
+    importBatch?: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryReviewRun>;
+  memoryReview?(
+    run: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryReviewRun>;
+  discardMemoryReview?(
+    run: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.UploadCancelled>;
+  cancelMemoryReview?(
+    run: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryReviewRun>;
+  memoryReviewProposals?(
+    run: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryReviewProposals>;
+  applyMemoryReview?(
+    run: string,
+    command: Omit<Wire.MemoryReviewApply, 'client_session_id'>,
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryReviewReceipt>;
+  undoMemoryReview?(
+    run: string,
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.MemoryReviewReceipt>;
   insights?(signal?: AbortSignal): Promise<Wire.InsightsSnapshot>;
   insightReceipt?(
     command: string,
@@ -426,6 +569,10 @@ export interface ClientTransport {
     refresh?: boolean,
     signal?: AbortSignal,
   ): Promise<Wire.LearningHardware>;
+  learningModels?(
+    search: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.LearningModelSearch>;
   learningConversation?(
     conversation: string,
     signal?: AbortSignal,
@@ -578,47 +725,50 @@ export interface ClientTransport {
     conversation: string,
     body: Wire.TalkStart,
     signal?: AbortSignal,
+  ): Promise<Wire.TalkStarted>;
+  stopTalk?(
+    handle: Wire.DictationHandle,
+    signal?: AbortSignal,
   ): Promise<Wire.TalkSnapshot>;
+  /** A fresh single-use ticket for the Row-Bot Voice socket. */
+  talkTicket?(
+    handle: Wire.DictationHandle,
+    signal?: AbortSignal,
+  ): Promise<Wire.VoiceTicket>;
+  /** The Row-Bot Voice socket on this server's own origin. */
+  openVoiceSocket?(): WebSocket;
+  /** A single-use ticket for the voice socket's wake mode (desktop only). */
+  wakeTicket?(signal?: AbortSignal): Promise<Wire.VoiceTicket>;
   startRealtime?(
     conversation: string,
     body: Wire.TalkStart,
     signal?: AbortSignal,
   ): Promise<Wire.RealtimeStart>;
-  voiceControl?<M extends 'talk' | 'realtime'>(
-    mode: M,
+  stopRealtime?(
     handle: Wire.DictationHandle,
-    action: 'stop' | 'heartbeat',
     signal?: AbortSignal,
-  ): Promise<M extends 'talk' ? Wire.TalkSnapshot : Wire.RealtimeSnapshot>;
-  transcribeTalk?(
+  ): Promise<Wire.RealtimeSnapshot>;
+  /** A fresh single-use ticket for the Live voice socket. */
+  realtimeTicket?(
     handle: Wire.DictationHandle,
-    utterance: string,
-    audio: Blob,
     signal?: AbortSignal,
-  ): Promise<Wire.TalkResult>;
-  talkOutput?(
-    handle: Wire.DictationHandle,
-    run: string,
-    output: string,
-    signal?: AbortSignal,
-  ): Promise<Blob>;
+  ): Promise<Wire.VoiceTicket>;
+  /** The Live voice socket on this server's own origin. */
+  openLiveSocket?(): WebSocket;
   /** The Voice settings test phrase, spoken by the selected output provider. */
   speechTest?(signal?: AbortSignal): Promise<Blob>;
-  realtimeEvent?(
-    handle: Wire.DictationHandle,
-    event: Wire.RealtimeEvent,
+  /** Part *part* of a saved reply, spoken by the selected output provider. */
+  readAloud?(
+    conversationId: string,
+    messageId: string,
+    part: number,
     signal?: AbortSignal,
-  ): Promise<Wire.RealtimeEventResult>;
+  ): Promise<Wire.ReadAloudSpeech>;
   realtimeExchange?(
     handle: Wire.DictationHandle,
     sdp: string,
     signal?: AbortSignal,
   ): Promise<string>;
-  voiceRun?(
-    mode: 'talk' | 'realtime',
-    handle: Wire.DictationHandle,
-    signal?: AbortSignal,
-  ): Promise<Wire.VoiceRunView>;
   startDictation?(
     conversation: string,
     requestId: string,
@@ -703,6 +853,12 @@ export interface ClientTransport {
     body: Wire.SlashCommandRead,
     signal?: AbortSignal,
   ): Promise<Wire.SlashCommandResult>;
+  undoSettingChange?(
+    conversation: string,
+    body: Wire.SettingChangeUndoRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.SettingChangeUndoResult>;
+  guidePage?(route: string, signal?: AbortSignal): Promise<Wire.GuidePageView>;
   library?(
     kind: 'artifact' | 'workspace',
     cursor?: string,
@@ -937,6 +1093,45 @@ export interface ClientTransport {
     conversationId: string,
     signal?: AbortSignal,
   ): Promise<Wire.ConversationLinkPage>;
+  /** The person's ticks and sent choices on a chat's answer components (F3). */
+  answerState?(
+    conversationId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.AnswerStateView>;
+  saveAnswerState?(
+    conversationId: string,
+    change: Wire.AnswerStateChange,
+    signal?: AbortSignal,
+  ): Promise<Wire.AnswerStateView>;
+  /** "Save as a skill" (C1): a chat's offers and drafts. */
+  skillOffers?(
+    conversationId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.SkillOfferPage>;
+  /** Draft a skill from one reply's turn, on the chat's own model. */
+  draftSkill?(
+    conversationId: string,
+    body: Wire.SkillDraftRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.SkillOfferPage>;
+  /** "Not now" on an offer. */
+  dismissSkillOffer?(
+    conversationId: string,
+    offerId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.SkillOfferPage>;
+  /** One frame address for a visual in a reply (F3), served once, no network. */
+  createVisualFrame?(
+    conversationId: string,
+    request: Wire.VisualFrameRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.VisualFrame>;
+  /** The person's "Open as page" on a visual in a reply (F3). */
+  createVisualPage?(
+    conversationId: string,
+    request: Wire.VisualPageRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.PageView>;
   /** One frame address for a page in this theme, loaded once in a sandbox. */
   pageFrame?(
     pageId: string,
@@ -963,6 +1158,11 @@ export interface ClientTransport {
     signal?: AbortSignal,
   ): Promise<Wire.MediaPage>;
   setMediaTags?(ref: string, tags: string[]): Promise<Wire.MediaTags>;
+  /** The outputs list (W3): a chat's, or every chat's. */
+  outputs?(
+    filter: OutputFilter,
+    signal?: AbortSignal,
+  ): Promise<Wire.OutputPage>;
   /** A video project (5.3.1 B3) at one version, the latest by default. */
   videoProject?(
     projectId: string,
@@ -978,10 +1178,101 @@ export interface ClientTransport {
     number: number,
   ): Promise<Wire.VideoProjectView>;
   makeVideoProject?(projectId: string): Promise<Wire.VideoProjectView>;
+  /** Approve storyboard scenes as they are, or take that back (C1). */
+  approveVideoScenes?(
+    projectId: string,
+    approval: Wire.VideoSceneApproval,
+  ): Promise<Wire.VideoProjectView>;
+  /** A storyboard card's frame, a small JPEG (C1). */
+  videoSceneFrame?(
+    projectId: string,
+    sceneId: string,
+    version?: number,
+    signal?: AbortSignal,
+  ): Promise<Blob>;
   videoBrand?(signal?: AbortSignal): Promise<Wire.VideoBrand>;
   /** What conversations wait for (5.3.1); a stopped one starts nothing. */
   waits?(signal?: AbortSignal): Promise<Wire.WaitPage>;
   stopWait?(waitId: string): Promise<Wire.WaitPage>;
+  controlWatch?(
+    waitId: string,
+    body: Wire.WatchControl,
+  ): Promise<Wire.WaitPage>;
+  setWatch?(
+    conversationId: string,
+    body: Wire.WatchCreate,
+  ): Promise<Wire.WaitPage>;
+  /** Proactive Row-Bot: moments, "Why this?", feedback, Activity, settings, rules, drafts. */
+  proactiveMoments?(signal?: AbortSignal): Promise<Wire.ProactiveMomentPage>;
+  proactiveMoment?(
+    momentId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProactiveMomentDetail>;
+  proactiveFeedback?(
+    momentId: string,
+    feedback: Wire.ProactiveFeedback,
+  ): Promise<Wire.ProactiveMomentDetail>;
+  proactiveActivity?(
+    before?: number,
+    limit?: number,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProactiveActivityPage>;
+  /** The activity log (D1): Settings › System › Activity and Monitor's line. */
+  activity?(
+    filters: Wire.ActivityFilters,
+    signal?: AbortSignal,
+  ): Promise<Wire.ActivityPage>;
+  activitySummary?(
+    since: number,
+    signal?: AbortSignal,
+  ): Promise<Wire.ActivitySummary>;
+  exportActivity?(body: Wire.ActivityExportRequest): Promise<Wire.SaveOffer>;
+  clearActivity?(): Promise<Wire.ActivityCleared>;
+  /** Always allow (D1): standing rules, made only from a card; "Would this have asked?". */
+  approvalRules?(signal?: AbortSignal): Promise<Wire.ApprovalRulePage>;
+  createApprovalRule?(
+    body: Wire.ApprovalRuleCreate,
+  ): Promise<Wire.ApprovalRuleView>;
+  updateApprovalRule?(
+    ruleId: string,
+    body: Wire.ApprovalRuleUpdate,
+  ): Promise<Wire.ApprovalRuleView>;
+  deleteApprovalRule?(ruleId: string): Promise<Wire.ApprovalRulePage>;
+  dryRunApprovalRule?(
+    body: Wire.ApprovalRuleDryRunRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.ApprovalRuleDryRun>;
+  proactiveSettings?(signal?: AbortSignal): Promise<Wire.ProactiveSettingsView>;
+  changeProactiveSettings?(
+    change: Wire.ProactiveSettingsChange,
+  ): Promise<Wire.ProactiveSettingsView>;
+  addProactiveRule?(
+    rule: Wire.ProactiveRuleWrite,
+  ): Promise<Wire.ProactiveSettingsView>;
+  changeProactiveRule?(
+    ruleId: string,
+    rule: Wire.ProactiveRuleWrite,
+  ): Promise<Wire.ProactiveSettingsView>;
+  deleteProactiveRule?(ruleId: string): Promise<Wire.ProactiveSettingsView>;
+  proactiveDrafts?(signal?: AbortSignal): Promise<Wire.ProactiveDraftPage>;
+  proactiveDraft?(
+    draftId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProactiveDraftView>;
+  saveProactiveDraft?(
+    draftId: string,
+    edit: Wire.ProactiveDraftEdit,
+  ): Promise<Wire.ProactiveDraftView>;
+  /** Shows the draft's approval card (always); nothing is sent. */
+  askToSendProactiveDraft?(draftId: string): Promise<Wire.ProactiveDraftView>;
+  answerProactiveDraftSend?(
+    draftId: string,
+    answer: Wire.ProactiveDraftSendAnswer,
+  ): Promise<Wire.ProactiveDraftSendOutcome>;
+  proactivePreview?(signal?: AbortSignal): Promise<Wire.ProactivePreview>;
+  noteProactiveBoundary?(
+    boundary: Wire.ProactiveBoundary,
+  ): Promise<Wire.ProactiveBoundaryNoted>;
   /** Sandboxes (5.3.1 B4): second Row-Bots on made-up data. */
   rowBotSandboxes?(signal?: AbortSignal): Promise<Wire.RowBotSandboxPage>;
   createRowBotSandbox?(
@@ -989,7 +1280,7 @@ export interface ClientTransport {
   ): Promise<Wire.RowBotSandboxView>;
   actOnRowBotSandbox?(
     sandboxId: string,
-    action: 'start' | 'stop' | 'reset',
+    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
   ): Promise<Wire.RowBotSandboxView>;
   rowBotSandboxLink?(sandboxId: string): Promise<Wire.RowBotSandboxLink>;
   deleteRowBotSandbox?(sandboxId: string): Promise<Wire.RowBotSandboxPage>;
@@ -1077,6 +1368,38 @@ export interface ClientTransport {
     signal?: AbortSignal,
   ): Promise<Wire.OnboardingReceipt>;
   localRuntime?(signal?: AbortSignal): Promise<Wire.LocalRuntimeSnapshot>;
+  localServers?(signal?: AbortSignal): Promise<Wire.LocalServersSnapshot>;
+  connectLocalServer?(
+    body: Wire.LocalServerConnectRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.LocalServerConnection>;
+  localModelRuntime?(signal?: AbortSignal): Promise<Wire.LocalModelRuntimeView>;
+  installLocalModel?(
+    body: Wire.LocalModelInstallRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.LocalModelRuntimeView>;
+  stopLocalModelRuntime?(
+    signal?: AbortSignal,
+  ): Promise<Wire.LocalModelRuntimeView>;
+  removeLocalModelRuntime?(
+    body: Wire.LocalModelRemoveRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.LocalModelRuntimeView>;
+  repairLocalModelRuntime?(
+    signal?: AbortSignal,
+  ): Promise<Wire.LocalModelRuntimeView>;
+  speechModels?(signal?: AbortSignal): Promise<Wire.SpeechModelsView>;
+  installSpeechModel?(
+    body: Wire.SpeechModelInstallRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.SpeechModelsView>;
+  stopSpeechModelDownload?(
+    signal?: AbortSignal,
+  ): Promise<Wire.SpeechModelsView>;
+  removeSpeechModel?(
+    body: Wire.SpeechModelRemoveRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.SpeechModelsView>;
   testChosenModel?(signal?: AbortSignal): Promise<Wire.ModelTestResult>;
   checkProviderKey?(
     body: Wire.ProviderKeyCheckRequest,
@@ -1452,6 +1775,16 @@ export interface ClientTransport {
     command: string,
     signal?: AbortSignal,
   ): Promise<Wire.SubscriptionFlowSnapshot>;
+  /** Try Row-Bot free: an OpenRouter sign-in. */
+  startOpenRouterSignIn?(signal?: AbortSignal): Promise<Wire.OpenRouterSignIn>;
+  openRouterSignIn?(
+    flow: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.OpenRouterSignIn>;
+  cancelOpenRouterSignIn?(
+    flow: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.OpenRouterSignIn>;
   reviewSubscriptionAction?(
     body: Wire.SubscriptionActionRequest,
     signal?: AbortSignal,
@@ -1591,6 +1924,18 @@ export interface ClientTransport {
     body: Wire.ModelContextMutation,
     signal?: AbortSignal,
   ): Promise<Wire.ModelsSettingsState>;
+  localModelSettings?(
+    modelRef: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.LocalModelSettingsView>;
+  saveLocalModelSettings?(
+    body: Wire.LocalModelSettingsMutation,
+    signal?: AbortSignal,
+  ): Promise<Wire.LocalModelSettingsView>;
+  reloadLocalModelInLmStudio?(
+    body: Wire.LocalModelReloadRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.LocalModelSettingsView>;
   updateModelVisibility?(
     body: Wire.ModelVisibilityMutation,
     signal?: AbortSignal,
@@ -1777,6 +2122,7 @@ export interface ClientTransport {
     cursor?: string,
     signal?: AbortSignal,
     group?: ConversationListGroup,
+    limit?: number,
   ): Promise<Wire.ConversationPage>;
   getConversation(
     id: string,

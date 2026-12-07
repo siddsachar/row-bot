@@ -16,9 +16,11 @@ import {
   Cpu,
   Download,
   HardDrive,
+  Image,
   KeyRound,
   Loader2,
   LogIn,
+  RefreshCw,
   Server,
   Sparkles,
   type LucideIcon,
@@ -27,6 +29,7 @@ import type {
   CachedModelRow,
   LocalRuntimeModel,
   LocalRuntimeSnapshot,
+  LocalServersSnapshot,
   OnboardingSnapshot,
   ProviderLiveCard,
   SubscriptionFlowSnapshot,
@@ -38,6 +41,7 @@ import { copyTextLater, writeClipboardText } from '../../platform/clipboard';
 import {
   Button,
   Disclosure,
+  IconButton,
   Input,
   Segmented,
   StatusDot,
@@ -54,6 +58,11 @@ import { useWorkspaceActions } from './workspace-actions';
 import { markFirstChat } from './first-chat';
 import { DESKTOP_APP_URL, OWN_MODEL_SERVER_GUIDE } from './hosted-links';
 import HostTrialNote from './HostTrialNote';
+import TryFreePanel, { freeFirst } from './TryFree';
+import LocalWays from '../local-runtime/LocalWays';
+import RunOnThisComputer from '../local-runtime/RunOnThisComputer';
+import { useLocalModelRuntime } from '../local-runtime/useLocalModelRuntime';
+import { modelLabel, sizeWords } from '../local-runtime/words';
 
 /** "Set up later" for this window: Home stops opening Setup until next time. */
 export const SETUP_LATER_KEY = 'row-bot:setup-later:v1';
@@ -66,7 +75,7 @@ export function setupDeferred(): boolean {
   }
 }
 
-type Path = 'local' | 'subscription' | 'key' | 'grok';
+type Path = 'local' | 'subscription' | 'key' | 'grok' | 'free';
 type Step =
   | { kind: 'pick' }
   | { kind: 'testing'; label: string; connected?: string }
@@ -97,6 +106,16 @@ export const CODE_COPIED =
   'Paste the code (it’s copied) and approve. Row-Bot notices when you’re done.';
 export const CODE_NOT_COPIED =
   'Enter this code on OpenAI’s page and approve. Row-Bot notices when you’re done.';
+
+/** A ChatGPT plan makes pictures too (paid plans; codex_media). */
+function ChatGptPicturesNote() {
+  return (
+    <p className="first-run-note">
+      <Image size={14} aria-hidden />
+      <span>A paid ChatGPT plan makes pictures too.</span>
+    </p>
+  );
+}
 
 const SUBSCRIPTIONS = [
   { value: 'codex', label: 'ChatGPT' },
@@ -246,13 +265,179 @@ function CopyCommand({ command }: { command: string }) {
   );
 }
 
+type LocalModel = ReturnType<typeof useLocalModelRuntime>;
+type FoundServer = LocalServersSnapshot['servers'][number];
+
+/** The local model servers answering on this computer: asked once when the page opens, and on Check again. */
+function useLocalServers() {
+  const { controller } = useRuntime();
+  const [servers, setServers] = useState<FoundServer[] | null>(null);
+  const read = useCallback(async () => {
+    setServers(null);
+    try {
+      const found = await controller.localServers?.();
+      setServers(found?.servers ?? []);
+    } catch {
+      setServers([]);
+    }
+  }, [controller]);
+  useEffect(() => {
+    void read();
+  }, [read]);
+  return { servers, read };
+}
+
+/**
+ * The local choice: what is already running on this computer first, then
+ * every way to run models here as equal rows (Ollama, LM Studio, vLLM, a
+ * llama.cpp server of your own, Row-Bot's own download).
+ */
 function LocalPanel({
   runtime,
+  local,
   onPick,
 }: {
   runtime: LocalRuntimeSnapshot | null;
+  local: LocalModel;
   onPick: (modelRef: string, label: string) => void;
 }) {
+  const place = usePlace();
+  const found = useLocalServers();
+  return (
+    <div className="first-run-panel-body">
+      <FoundServers
+        servers={found.servers}
+        runtime={runtime}
+        onPick={onPick}
+        onCheck={() => void found.read()}
+        where={place.name}
+      />
+      <h3 className="local-ways-title">Or set one up</h3>
+      <LocalWays
+        from="setup"
+        ollama={<OllamaPanel runtime={runtime} />}
+        ollamaStatus={ollamaWords(runtime)}
+        download={
+          <RunOnThisComputer
+            view={local.view}
+            speed={local.speed}
+            update={local.update}
+            onPick={onPick}
+          />
+        }
+        downloadStatus={downloadWords(local.view)}
+      />
+    </div>
+  );
+}
+
+/** "Found on this computer": each running server with its models and Use. */
+function FoundServers({
+  servers,
+  runtime,
+  onPick,
+  onCheck,
+  where,
+}: {
+  servers: FoundServer[] | null;
+  runtime: LocalRuntimeSnapshot | null;
+  onPick: (modelRef: string, label: string) => void;
+  onCheck: () => void;
+  where: string;
+}) {
+  const { controller } = useRuntime();
+  const [error, setError] = useState<string | null>(null);
+  // Ollama follows Setup's own Ollama watch; the other servers were asked when the page opened.
+  const ollama: FoundServer | null =
+    runtime?.state === 'running'
+      ? {
+          kind: 'ollama',
+          label: 'Ollama',
+          // The port Ollama answers on here (OLLAMA_HOST's), not always its default (G20).
+          port: runtime.port ?? 11434,
+          base_url: `http://127.0.0.1:${runtime.port ?? 11434}`,
+          models: runtime.models.map((model) => model.name),
+          provider_id: 'ollama',
+        }
+      : null;
+  const shown = [
+    ...(ollama ? [ollama] : []),
+    ...(servers ?? []).filter((server) => server.kind !== 'ollama'),
+  ];
+  async function use(server: FoundServer, name: string) {
+    setError(null);
+    try {
+      const connected = await controller.connectLocalServer(
+        server.kind,
+        server.port,
+        name,
+      );
+      const ref = connected?.model_refs.find((item) =>
+        item.endsWith(`:${name}`),
+      );
+      if (!ref) throw new Error(`${server.label} no longer lists ${name}.`);
+      onPick(ref, name);
+    } catch (cause) {
+      setError(clientError(cause).message);
+    }
+  }
+  return (
+    <section className="local-found" aria-label={`Found on ${where}`}>
+      <div className="local-found-head">
+        <h3>Found on {where}</h3>
+        <IconButton
+          label="Check again"
+          disabled={servers === null}
+          onClick={onCheck}
+        >
+          <RefreshCw size={14} aria-hidden />
+        </IconButton>
+      </div>
+      {servers === null && !ollama ? (
+        <p className="first-run-waiting" role="status">
+          <Loader2 size={14} className="spin" aria-hidden /> Looking for model
+          servers on {where}…
+        </p>
+      ) : !shown.length ? (
+        <p className="local-found-none" role="status">
+          No model server is running on {where} right now.
+        </p>
+      ) : (
+        shown.map((server) => (
+          <div
+            key={`${server.kind}:${server.port}`}
+            className="local-found-server"
+          >
+            <p className="local-found-name">
+              <StatusDot tone="success" label="Running" />
+              <strong>{server.label}</strong>
+              <small>port {server.port}</small>
+            </p>
+            {server.kind === 'ollama' && runtime?.models.length ? (
+              <LocalModels models={runtime.models} onPick={onPick} />
+            ) : server.models.length ? (
+              <ModelOptions
+                label={`${server.label} models`}
+                options={server.models.map((name) => ({
+                  ref: `found:${server.kind}:${server.port}:${name}`,
+                  name,
+                  chatOnly: false,
+                }))}
+                onPick={(_ref, name) => void use(server, name)}
+              />
+            ) : (
+              <p>It is running but lists no models yet.</p>
+            )}
+          </div>
+        ))
+      )}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+
+/** Ollama's own steps, under its row: install it, start it, pull a model. Its models show under Found. */
+function OllamaPanel({ runtime }: { runtime: LocalRuntimeSnapshot | null }) {
   const place = usePlace();
   if (!runtime)
     return (
@@ -346,21 +531,52 @@ function LocalPanel({
     );
   return (
     <div className="first-run-panel-body">
-      <h3>Pick a model</h3>
       <p>
         Ollama is running with {runtime.models.length} model
-        {runtime.models.length === 1 ? '' : 's'}. The one you pick becomes the
-        default; you can change it any time.
+        {runtime.models.length === 1 ? '' : 's'}: pick one above, under Found.
+        To add one, run <CopyCommand command="ollama pull qwen3.8:27b" />
       </p>
-      <LocalModels models={runtime.models} onPick={onPick} />
     </div>
   );
+}
+
+/** Ollama's state in a few words, for its row and the local card. */
+function ollamaWords(runtime: LocalRuntimeSnapshot | null): string {
+  return !runtime
+    ? 'Looking for Ollama…'
+    : runtime.state === 'running'
+      ? `Ollama is running · ${runtime.models.length} model${runtime.models.length === 1 ? '' : 's'}`
+      : runtime.state === 'installed'
+        ? 'Ollama is installed · not running'
+        : "Ollama isn't installed yet";
+}
+
+/** Row-Bot's download in a few words, for its row: the model that fits, downloading, or ready. */
+function downloadWords(
+  view: ReturnType<typeof useLocalModelRuntime>['view'],
+): string | undefined {
+  if (!view || !view.on_this_computer || view.state === 'unavailable')
+    return undefined;
+  if (view.state === 'downloading' && view.download) {
+    const share = view.download.total_bytes
+      ? Math.floor((view.download.done_bytes / view.download.total_bytes) * 100)
+      : 0;
+    return `Downloading a model · ${share}%`;
+  }
+  const ready = view.models.find((model) => model.installed);
+  if (ready && view.build_installed) return `${modelLabel(ready)} is ready`;
+  const pick = view.models.find((model) => model.id === view.recommended);
+  return pick
+    ? `${modelLabel(pick)} fits this computer · ${sizeWords(pick.download_bytes)} download`
+    : undefined;
 }
 
 type Option = {
   ref: string;
   name: string;
   chatOnly: boolean;
+  /** Short facts beside the name ("Recommended", "Free"). */
+  tags?: string[];
 };
 
 const localOption = (model: LocalRuntimeModel): Option => ({
@@ -469,6 +685,11 @@ function ModelOptions({
               onClick={() => onPick(option.ref, option.name)}
             >
               <span>{option.name}</span>
+              {option.tags?.map((tag) => (
+                <span key={tag} className="first-run-model-tag">
+                  {tag}
+                </span>
+              ))}
               {option.chatOnly && (
                 <span className="first-run-model-tag">Chat only</span>
               )}
@@ -488,10 +709,13 @@ function ModelOptions({
 function ProviderModels({
   providerId,
   label,
+  free = false,
   onPick,
 }: {
   providerId: string;
   label: string;
+  /** Only its free models, recommended first ("Try it free"). */
+  free?: boolean;
   onPick: (modelRef: string, label: string) => void;
 }) {
   const { controller } = useRuntime();
@@ -512,22 +736,22 @@ function ProviderModels({
           await new Promise((resolve) => window.setTimeout(resolve, 1000));
         }
         // The catalog read that assesses readiness (as Settings › Models does).
+        // Free models are a few among hundreds: ask for them, not the first page.
         const page = await controller.modelCatalogPage(
           'chat',
           providerId,
-          '',
+          free ? 'free' : '',
           undefined,
         );
         if (stopped) return;
-        setRows(
-          (page?.items ?? []).filter(
-            (row) =>
-              row.categories.includes('chat') &&
-              row.configured &&
-              row.runtime_ready &&
-              row.installed !== false,
-          ),
+        const usable = (page?.items ?? []).filter(
+          (row) =>
+            row.categories.includes('chat') &&
+            row.configured &&
+            row.runtime_ready &&
+            row.installed !== false,
         );
+        setRows(free ? freeFirst(usable) : usable);
       } catch (cause) {
         if (!stopped) setError(clientError(cause).message);
       }
@@ -535,7 +759,7 @@ function ProviderModels({
     return () => {
       stopped = true;
     };
-  }, [controller, providerId, attempt]);
+  }, [controller, providerId, free, attempt]);
   if (error)
     return (
       <div className="first-run-panel-body" role="alert">
@@ -565,14 +789,15 @@ function ProviderModels({
     );
   return (
     <div className="first-run-panel-body">
-      <h3>Pick a model from {label}</h3>
+      <h3>{free ? 'Pick a free model' : `Pick a model from ${label}`}</h3>
       <ModelOptions
-        label={`${label} models`}
-        options={rows.map((row) => ({
+        label={free ? 'Free models' : `${label} models`}
+        options={rows.map((row, index) => ({
           ref: row.selection_ref,
           name: row.display_name || row.model_id,
           chatOnly:
             row.runtime_mode === 'chat_only' || row.tool_calling === false,
+          tags: free ? (index ? ['Free'] : ['Recommended', 'Free']) : undefined,
         }))}
         onPick={onPick}
       />
@@ -688,7 +913,7 @@ function KeyPanel({
   );
 }
 
-type Hosted = 'chatgpt' | 'claude' | 'key' | 'grok';
+type Hosted = 'chatgpt' | 'claude' | 'key' | 'grok' | 'free';
 
 /** A promise the click that starts ChatGPT's sign-in copies from (U3). */
 function deferred() {
@@ -842,7 +1067,10 @@ function HostedChoices({
     <section className="first-run first-run-hosted" aria-label="First run">
       <header className="first-run-header">
         <h1>How should Row-Bot think?</h1>
-        <p>Sign in with a plan you already have. You can add others later.</p>
+        <p>
+          Sign in with a plan you already have, or try it free. You can add
+          others later.
+        </p>
       </header>
       <div
         className="first-run-big"
@@ -866,6 +1094,15 @@ function HostedChoices({
         >
           <BadgeCheck size={20} aria-hidden />
           <span>{USE_MY_CLAUDE_PLAN}</span>
+        </button>
+        <button
+          type="button"
+          className="first-run-big-choice first-run-big-choice-wide"
+          aria-pressed={path === 'free'}
+          onClick={() => choose('free')}
+        >
+          <Sparkles size={20} aria-hidden />
+          <span>No plan? Try it free</span>
         </button>
       </div>
       {listed &&
@@ -895,7 +1132,13 @@ function HostedChoices({
       {!listed &&
         path === 'chatgpt' &&
         !connected.has('codex') &&
-        panel(signIn('codex'), 'Sign in with ChatGPT')}
+        panel(
+          <div className="stack">
+            {signIn('codex')}
+            <ChatGptPicturesNote />
+          </div>,
+          'Sign in with ChatGPT',
+        )}
       {!listed &&
         path === 'claude' &&
         !connected.has('claude_subscription') &&
@@ -916,6 +1159,24 @@ function HostedChoices({
             />
           </div>,
           USE_MY_CLAUDE_PLAN,
+        )}
+      {!listed &&
+        path === 'free' &&
+        panel(
+          <TryFreePanel
+            connected={connected.has('openrouter')}
+            models={
+              <ProviderModels
+                providerId="openrouter"
+                label="OpenRouter"
+                free
+                onPick={pick}
+              />
+            }
+            onConnected={() => void reload()}
+            onUseKey={() => choose('key')}
+          />,
+          'Try it free',
         )}
       <Disclosure
         className="first-run-other"
@@ -940,7 +1201,7 @@ function HostedChoices({
           <li>
             <Link
               className="first-run-other-choice"
-              to="/settings/providers?add=custom-endpoint&type=ollama&from=setup"
+              to="/settings/models?add=custom-endpoint&type=ollama&from=setup"
             >
               <Server size={18} aria-hidden />
               <span>
@@ -1014,6 +1275,7 @@ export default function FirstRun({
   // A known host runs this Row-Bot (U3): two big buttons, and no local runtime.
   const host = snapshot.host_name ?? null;
   const runtime = useLocalRuntime(!host);
+  const local = useLocalModelRuntime(!host, 5000);
   const backgroundUpdates = useBackgroundUpdates();
   const { cards, reload } = useProviderCards();
   const [path, setPath] = useState<Path | null>(null);
@@ -1036,13 +1298,14 @@ export default function FirstRun({
   const endpoints = cards.filter(
     (card) => card.group === 'custom' && card.configured,
   );
-  const localStatus = !runtime
-    ? 'Looking for Ollama…'
-    : runtime.state === 'running'
-      ? `Ollama is running · ${runtime.models.length} model${runtime.models.length === 1 ? '' : 's'}`
-      : runtime.state === 'installed'
-        ? 'Ollama is installed · not running'
-        : "Ollama isn't installed yet";
+  // Ollama running with models says so; a model Row-Bot downloaded says it is ready or downloading.
+  const ownStatus = downloadWords(local.view);
+  const localStatus =
+    runtime?.state === 'running' && runtime.models.length > 0
+      ? ollamaWords(runtime)
+      : ownStatus && !ownStatus.includes('fits')
+        ? ownStatus
+        : ollamaWords(runtime);
 
   /** A refusal, not the model: a window that isn't signed in can only look. */
   function refused(label: string, cause: unknown) {
@@ -1279,8 +1542,8 @@ export default function FirstRun({
           title={`On ${place.name}`}
           detail={
             place.kind === 'this_computer'
-              ? 'Private and free, with Ollama.'
-              : 'Free, with Ollama.'
+              ? 'Private and free. No account needed.'
+              : 'Free, and your chats go to no AI provider.'
           }
           status={localStatus}
           pressed={path === 'local'}
@@ -1300,6 +1563,13 @@ export default function FirstRun({
           pressed={path === 'key'}
           onClick={() => setPath('key')}
         />
+        <ChoiceCard
+          icon={Sparkles}
+          title="Try it free"
+          detail="No plan or key. Free models through OpenRouter."
+          pressed={path === 'free'}
+          onClick={() => setPath('free')}
+        />
       </div>
       {path && (
         <section
@@ -1309,10 +1579,14 @@ export default function FirstRun({
               ? `On ${place.name}`
               : path === 'subscription'
                 ? 'With my subscription'
-                : 'With an API key'
+                : path === 'free'
+                  ? 'Try it free'
+                  : 'With an API key'
           }
         >
-          {path === 'local' && <LocalPanel runtime={runtime} onPick={pick} />}
+          {path === 'local' && (
+            <LocalPanel runtime={runtime} local={local} onPick={pick} />
+          )}
           {path === 'subscription' && (
             <div className="first-run-panel-body">
               <Segmented
@@ -1369,14 +1643,33 @@ export default function FirstRun({
                   Signing in is available once Row-Bot is connected.
                 </p>
               )}
+              {subscription === 'codex' && <ChatGptPicturesNote />}
             </div>
           )}
           {path === 'key' && keyPanel}
+          {path === 'free' && (
+            <TryFreePanel
+              connected={connected.has('openrouter')}
+              models={
+                <ProviderModels
+                  providerId="openrouter"
+                  label="OpenRouter"
+                  free
+                  onPick={pick}
+                />
+              }
+              onConnected={() => void reload()}
+              onUseKey={() => {
+                setKeyProvider('openrouter');
+                setPath('key');
+              }}
+            />
+          )}
         </section>
       )}
       {endpointModels}
       <footer className="first-run-footer">
-        <Link to="/settings/providers?add=custom-endpoint">
+        <Link to="/settings/models?add=custom-endpoint">
           Other (custom endpoint)
         </Link>
         <span aria-hidden>·</span>

@@ -40,6 +40,18 @@ def test_local_runtime_is_detected_without_asking(fake_ollama):
     ]
 
 
+def test_local_runtime_names_the_port_ollama_answers_on(fake_ollama, monkeypatch):
+    """G20: setup said "port 11434" for a server on OLLAMA_HOST=127.0.0.1:11435."""
+    from row_bot.api.v1.schemas import LocalRuntimeSnapshot
+
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    assert client_first_run.detect_local_runtime()["port"] == 11434
+    monkeypatch.setenv("OLLAMA_HOST", "127.0.0.1:11435")
+    snapshot = client_first_run.detect_local_runtime()
+    assert snapshot["port"] == 11435
+    LocalRuntimeSnapshot.model_validate({**snapshot, "on_this_computer": True})
+
+
 def test_first_pick_becomes_the_default(tmp_path, monkeypatch, fake_ollama):
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(models, "_current_model", "")
@@ -218,9 +230,15 @@ def test_home_health_follows_the_first_pick_at_once(tmp_path, monkeypatch, fake_
     def model_check() -> dict:
         return next(check for check in client_diagnosis.read_system_health()["checks"] if check["name"] == "Model")
 
+    from row_bot.application.live_updates import live_updates
+
+    def learning_topic() -> int:
+        return live_updates.frame()["topics"]["learning"]
+
     client_diagnosis.run_local_checks()
     assert (model_check()["status"], model_check()["detail"]) == ("warn", "No model selected")
     first = client_onboarding.read_onboarding()
+    before = learning_topic()
     client_onboarding.execute_onboarding(
         command_id=str(uuid4()), expected_revision=first["revision"], action="choose_model",
         profile=[], step="", model_ref="model:ollama:qwen3.8:27b",
@@ -228,6 +246,8 @@ def test_home_health_follows_the_first_pick_at_once(tmp_path, monkeypatch, fake_
     scheduler.jobs[client_diagnosis.DEFAULT_MODEL_JOB].func()
 
     assert model_check()["status"] == "ok"
+    # G6: Learning's Home note names the default model; open windows read it again.
+    assert learning_topic() > before
 
 
 def test_local_models_carry_stars_and_suggested_picks(tmp_path, monkeypatch, fake_ollama):

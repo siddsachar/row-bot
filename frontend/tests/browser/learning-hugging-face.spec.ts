@@ -42,8 +42,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(async ({ page }) => {
-  // Close the app first: restoring turns Learning's start-up flag off, and a
-  // poll still due (download, training) would get a 404 a real app never sees.
+  // Close the app first: restoring deletes Learning's data and its stand-ins, and
+  // a poll still due (download, training) would read them half gone.
   await page.close();
   await c1(page, 'restore');
   await l2x(page, 'restore');
@@ -80,20 +80,17 @@ function notice(page: Page, text: string | RegExp) {
 
 /** Learning on (the download not asked), on an RTX 5090, training on Hugging Face with the fake Hub. */
 async function onHuggingFace(page: Page, signIn = 'signed_out') {
-  await l1a(page, 'preview');
+  await l1a(page, 'stand-ins');
   await l2x(page, 'card', '5090');
   await page.goto('/app-v2/settings/learning');
-  await page.getByRole('button', { name: 'Turn on Learning' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Turn on Learning' });
-  await expect(
-    sheet.getByText('NVIDIA GeForce RTX 5090 (32 GB)'),
-  ).toBeVisible();
-  await sheet.getByRole('button', { name: 'Turn on Learning' }).click();
+  // Learning is on by default (O195): training a personal model is the person's own
+  // step, and turning it on asks to download.
+  await page.getByRole('switch', { name: 'Train during quiet hours' }).click();
   await page
-    .getByRole('dialog', { name: /^Download the training engine and / })
+    .getByRole('dialog', { name: /^Download the training engine/ })
     .getByRole('button', { name: 'Not now', exact: true })
     .click();
-  await expect(notice(page, 'Learning is on.')).toBeVisible();
+  await expect(notice(page, 'Not downloading for now.')).toBeVisible();
   await c1(page, 'hugging-face', signIn);
 }
 
@@ -274,6 +271,24 @@ test('a run that needs credit says so; a finished one says its uploads were dele
   await shoot(page, info, 'hf-run-done');
 });
 
+test('a paid run stopped before its download says its model stays in the account, with a link', async ({
+  page,
+}, info) => {
+  await onHuggingFace(page, 'signed_in');
+  await c1(page, 'run', 'kept');
+  await openModel(page);
+  await expect(card(page)).toContainText(
+    'the model it trained stays in your Hugging Face account, to download or delete there',
+  );
+  const link = card(page).getByRole('link', { name: 'Open it' });
+  await expect(link).toHaveAttribute(
+    'href',
+    /^https:\/\/huggingface\.co\/[\w.-]+\/row-bot-personal-/,
+  );
+  await link.scrollIntoViewIfNeeded(); // the shots show the line on a phone too
+  await shoot(page, info, 'hf-run-kept');
+});
+
 test('the monthly cap holds a run back in plain words', async ({
   page,
 }, info) => {
@@ -307,6 +322,7 @@ test('Settings › Learning shows the account, the model and the cap', async ({
 test('Monitor shows a run on Hugging Face with its cost so far; its Cancel asks first', async ({
   page,
 }, info) => {
+  test.skip(phone(info), 'Monitor is on the computer (D5)');
   await onHuggingFace(page, 'signed_in');
   await c1(page, 'run', 'training');
   await page.goto('/app-v2/?tab=monitor');

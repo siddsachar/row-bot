@@ -11,6 +11,7 @@ model is told is still all there.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -51,6 +52,7 @@ class Env:
         self.dynamic = "Current state:\n- Current model: gpt-4.1"
         self.groups: tuple[str, ...] = ("filesystem", "web_search")
         self.approval = "approve"
+        self.device_zone = ""
         self.recalls = 0
         self.touches = 0
         self.traces = 0
@@ -93,14 +95,14 @@ class Env:
         self.agent._set_active_runtime_context(
             thread_id=THREAD_ID, runtime_surface="normal_chat", requested_runtime_mode="agent",
             selected_runtime_mode="agent", generation_id=turn, approval_mode=self.approval,
-            enabled_tool_names=self.groups,
+            enabled_tool_names=self.groups, device_zone=self.device_zone,
         )
         self.agent._current_authorized_skill_records_var.set(())
 
-    def call(self, state: dict, turn: str) -> list:
+    def call(self, state: dict, turn: str, *, config: dict | None = None) -> list:
         """One model call through the pre-model hook; its ``messages`` update applied as LangGraph does."""
         self.activate(turn)
-        update = self.agent._pre_model_trim(state)
+        update = self.agent._pre_model_trim(state, config)
         if "messages" in update:
             state["messages"] = add_messages(state["messages"], update["messages"])
         return list(update["llm_input_messages"])
@@ -246,7 +248,7 @@ def test_after_the_first_the_turn_context_says_only_what_changed(env):
     state = env.new_turn(None, "Summarise notes.txt.", "t1")
     first = _block(env.call(state, "t1"))
     assert "Current date and time: Sunday, October 11, 2026 at" in first
-    assert "Approval mode for action-capable tools: approve." in first
+    assert "Approval level for this chat: Ask." in first
     assert "Available tool groups for this turn include: filesystem, web_search." in first
     assert "Current model: gpt-4.1" in first
     assert "[id=mem_a]" in first
@@ -267,7 +269,7 @@ def test_after_the_first_the_turn_context_says_only_what_changed(env):
     env.dynamic = "Current state:\n- Current model: gpt-5.5"
     state = env.new_turn(state, "Carry on.", "t3")
     third = _block(env.call(state, "t3"))
-    assert "Approval mode for action-capable tools: block." in third
+    assert "Approval level for this chat: Block." in third
     assert "Available tool groups for this turn include: filesystem." in third
     assert "Current model: gpt-5.5" in third
     assert "Relevant long-term memory" not in third
@@ -278,6 +280,62 @@ def test_after_the_first_the_turn_context_says_only_what_changed(env):
     fourth = _block(env.call(state, "t4"))
     assert "Current date and time: Monday, October 12, 2026 at" in fourth  # a new day says the date again
     assert "Approval mode" not in fourth
+
+
+def test_a_device_in_another_zone_is_named_so_local_time_means_its_zone(env, monkeypatch):
+    """M10: asked from a London browser, "your local time" was the Mac's Los Angeles. The person's device zone is
+    named when it isn't the computer's, once, and again only when it changes."""
+    from row_bot import schedule_zones
+
+    monkeypatch.setattr(schedule_zones, "local_zone_name", lambda: "America/Los_Angeles")
+    env.device_zone = "Europe/London"
+    state = env.new_turn(None, "Every weekday at 8, tell me Sydney's weather.", "t1")
+    assert ("The person's device is in Europe/London (UTC+01:00), not this computer's time zone: their "
+            "\"local time\" is that zone's, and a new workflow schedule keeps it.") in _block(env.call(state, "t1"))
+
+    state["messages"] = [*state["messages"], AIMessage(content="Done.")]
+    state = env.new_turn(state, "Thanks.", "t2")
+    assert "device is in" not in _block(env.call(state, "t2"))  # unchanged, so not repeated
+
+    state["messages"] = [*state["messages"], AIMessage(content="Done.")]
+    env.device_zone = "America/Los_Angeles"
+    state = env.new_turn(state, "Now from the computer itself.", "t3")
+    assert "The person's device is in this computer's time zone." in _block(env.call(state, "t3"))
+
+
+SPOKEN = {"configurable": {"thread_id": THREAD_ID, "voice_mode": True}}
+
+
+def test_a_spoken_turn_is_answered_for_listening_and_the_system_prompt_stays_the_same(env):
+    """VD7: a Talk or Realtime turn's context says to answer for listening, with what's better read kept on
+    screen; a typed turn after it says to write as usual. The line sits in the turn's own context message,
+    never in the person's words, and the system prompt is byte-identical, so the prompt cache holds."""
+    spoken_line = env.agent.VOICE_TURN_LINE
+    state = env.new_turn(None, "What's on my calendar today?", "t1")
+    typed_first = env.call(env.new_turn(None, "What's on my calendar today?", "t0"), "t0")
+    assert spoken_line not in _block(typed_first)
+
+    spoken = env.call(state, "t1", config=SPOKEN)
+    assert spoken_line in _block(spoken)
+    person = [message for message in state["messages"] if isinstance(message, HumanMessage)
+              and not turn_context.is_turn_context_message(message)]
+    assert [message.content for message in person] == ["What's on my calendar today?"]
+    assert spoken_line in str(_contexts(state)[0].content)  # saved in the turn's context, so replayed as is
+    assert spoken[0].content == typed_first[0].content  # the cached system prefix
+
+    _step(state, "call-1", "Stand-up at 10.")
+    later = env.call(state, "t1", config=SPOKEN)
+    assert len(_contexts(state)) == 1 and _block(later) == _block(spoken)
+
+    state["messages"] = [*state["messages"], AIMessage(content="You have stand-up at ten.")]
+    state = env.new_turn(state, "And tomorrow?", "t2")
+    assert spoken_line not in _block(env.call(state, "t2", config=SPOKEN))  # unchanged, so not repeated
+
+    state["messages"] = [*state["messages"], AIMessage(content="Nothing tomorrow.")]
+    state = env.new_turn(state, "Thanks, typing now.", "t3")
+    typed = env.call(state, "t3", config={"configurable": {"thread_id": THREAD_ID}})
+    assert env.agent.TYPED_TURN_LINE in _block(typed)
+    assert typed[0].content == spoken[0].content
 
 
 def test_a_compaction_summary_brings_back_a_full_snapshot(env, monkeypatch):
@@ -305,7 +363,7 @@ def test_a_compaction_summary_brings_back_a_full_snapshot(env, monkeypatch):
 
     assert any("<HISTORICAL_CONTEXT" in str(message.content) for message in request)
     assert "Current date and time:" in third
-    assert "Approval mode for action-capable tools: approve." in third
+    assert "Approval level for this chat: Ask." in third
     assert "Available tool groups for this turn include:" in third
     assert "Current model: gpt-4.1" in third
     assert "[id=mem_a]" in third  # its first showing is summarised away, so it is shown again
@@ -327,7 +385,7 @@ def test_a_compaction_later_in_the_turn_appends_a_full_snapshot(env, monkeypatch
 
     assert len(created) == 1 and messages[-1] is created[0]  # appended after the latest tool result
     snapshot = str(created[0].content)
-    assert "Current date and time:" in snapshot and "Approval mode" in snapshot
+    assert "Current date and time:" in snapshot and "Approval level" in snapshot
     assert created[0].id.endswith("-1")
     assert env.recalls == 2  # the turn's recall is reused, not run again
 
@@ -384,3 +442,52 @@ def test_skill_load_and_a_skill_mention_reach_the_model_without_editing_the_syst
     assert "Report writer" in block and "Write three bullets" in block
     systems = [str(message.content) for message in update["llm_input_messages"] if message.type == "system"]
     assert not any("Write three bullets" in text for text in systems)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """The person's home folder, named after their account, with no workspace chosen yet."""
+    folder = tmp_path / "jane-account"
+    folder.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: folder))
+    monkeypatch.delenv("ROW_BOT_WORKSPACE", raising=False)
+    return folder
+
+
+def test_the_turn_context_names_the_workspace_under_home_without_the_account_name(env, home):
+    state = env.new_turn(None, "Make a packing list.", "t1")
+    first = _block(env.call(state, "t1"))
+
+    assert ("Workspace folder: ~/Documents/Row-Bot. File tools and the shell start here; relative paths are "
+            "inside it, and a file tool asks the person before it uses a full path elsewhere.") in first
+    assert "jane-account" not in first and str(home) not in first
+
+    state["messages"] = [*state["messages"], AIMessage(content="Done.")]
+    state = env.new_turn(state, "Add sun cream.", "t2")
+    assert "Workspace folder" not in _block(env.call(state, "t2"))  # unchanged, so not repeated
+
+
+def test_a_workspace_chosen_outside_home_is_named_as_it_is(env, home, tmp_path):
+    from row_bot.tools import registry
+
+    chosen = tmp_path / "Work"
+    chosen.mkdir()
+    registry.set_tool_config("filesystem", "workspace_root", str(chosen))
+    state = env.new_turn(None, "Make a packing list.", "t1")
+
+    assert f"Workspace folder: {chosen}. File tools" in _block(env.call(state, "t1"))
+
+
+def test_a_bound_code_folder_is_named_with_the_workspace_for_other_files(env, home, reload_for_data_dir):
+    threads, storage = reload_for_data_dir(None, "row_bot.threads", "row_bot.developer.storage")
+    repo = home / "code" / "app"
+    repo.mkdir(parents=True)
+    code_folder = storage.add_or_update_local_workspace(str(repo))
+    threads.create_thread("Fix the build", thread_id=THREAD_ID, thread_type="code",
+                          developer_workspace_id=code_folder.id, project_workspace_id=code_folder.id)
+    state = env.new_turn(None, "Why does the build fail?", "t1")
+    block = _block(env.call(state, "t1"))
+
+    assert ("Code folder: ~/code/app (the shell and Developer tools start here). Workspace folder for other "
+            "files: ~/Documents/Row-Bot.") in block
+    assert "jane-account" not in block

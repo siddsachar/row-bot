@@ -2,8 +2,8 @@ import type { Page, TestInfo } from '@playwright/test';
 import { accessibility, assertNoOverflow, expect, test } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
 
-// Learning (preview), L2a: the personal model's training. The fixture flips the start-up
-// flag, fakes the hardware check and makes the fake trainer the training engine, driven
+// Learning (preview), L2a: the personal model's training. The fixture fakes the hardware
+// check and makes the fake trainer the training engine, driven
 // step by step; nothing reaches a GPU, a download or a provider. Train now → progress →
 // pause on use → it continues → Stop, then Row-Bot closing mid-run and running out of GPU
 // memory, with Monitor's row and Buddy's line. Each test puts the profile back.
@@ -40,8 +40,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(async ({ page }) => {
-  // Close the app first: restoring turns Learning's start-up flag off, and a
-  // poll still due (download, training) would get a 404 a real app never sees.
+  // Close the app first: restoring deletes Learning's data and its stand-ins, and
+  // a poll still due (download, training) would read them half gone.
   await page.close();
   await l2a(page, 'restore');
   await l1a(page, 'restore');
@@ -78,17 +78,14 @@ function notice(page: Page, text: string | RegExp) {
 
 async function turnOn(page: Page) {
   await page.goto('/app-v2/settings/learning');
-  await page.getByRole('button', { name: 'Turn on Learning' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Turn on Learning' });
-  await expect(
-    sheet.getByText('NVIDIA GeForce RTX 5080 Laptop (16 GB)'),
-  ).toBeVisible();
-  await sheet.getByRole('button', { name: 'Turn on Learning' }).click();
-  const ask = page.getByRole('dialog', {
-    name: 'Download the training engine and Qwen3.5 9B?',
-  });
-  await ask.getByRole('button', { name: 'Not now', exact: true }).click();
-  await expect(notice(page, 'Learning is on.')).toBeVisible();
+  // Learning is on by default (O195): training a personal model is the person's own
+  // step, and turning it on asks to download.
+  await page.getByRole('switch', { name: 'Train during quiet hours' }).click();
+  await page
+    .getByRole('dialog', { name: /^Download the training engine/ })
+    .getByRole('button', { name: 'Not now', exact: true })
+    .click();
+  await expect(notice(page, 'Not downloading for now.')).toBeVisible();
 }
 
 async function openModel(page: Page) {
@@ -112,6 +109,7 @@ const LINE = 'Learning: training your personal model';
  * Buddy (the sidebar's, on a desktop) has caught up: its quiet line while training runs,
  * and something else once it stops. Buddy notices what runs every few seconds and the
  * sidebar reads Buddy when a page opens (then every 30 s), so the page is opened again.
+ * Buddy is read once the page's own reads have gone, so it shows a few seconds in.
  */
 async function buddySays(page: Page, info: TestInfo, training: boolean) {
   if (phone(info)) return;
@@ -120,8 +118,8 @@ async function buddySays(page: Page, info: TestInfo, training: boolean) {
     .getByRole('status');
   await expect(async () => {
     await page.reload();
-    if (training) await expect(status).toHaveText(LINE, { timeout: 2_000 });
-    else await expect(status).not.toHaveText(LINE, { timeout: 2_000 });
+    if (training) await expect(status).toHaveText(LINE, { timeout: 8_000 });
+    else await expect(status).not.toHaveText(LINE, { timeout: 8_000 });
   }).toPass({ timeout: 30_000 });
   await expect(card(page)).toBeVisible();
   await expect(
@@ -133,7 +131,7 @@ test('Train now, progress, pause on use, it continues, Stop; Row-Bot closing mid
   page,
 }, info) => {
   test.setTimeout(180_000);
-  await l1a(page, 'preview');
+  await l1a(page, 'stand-ins');
   await l1a(page, 'gpu');
   await turnOn(page);
   await l2a(page, 'engine');
@@ -159,24 +157,33 @@ test('Train now, progress, pause on use, it continues, Stop; Row-Bot closing mid
   await shoot(page, info, 'model-training');
 
   await page.goto('/app-v2/?tab=monitor');
-  const row = page
-    .getByRole('listitem')
-    .filter({ hasText: 'Personal model v1' });
-  await expect(row.getByText('Training · step 340 of 1,000')).toBeVisible();
-  await expect(
-    row.getByRole('button', { name: 'Stop training personal model v1' }),
-  ).toBeVisible();
-  await row.evaluate((element) => element.scrollIntoView({ block: 'center' }));
-  await shoot(page, info, 'monitor-training');
-
   if (phone(info))
-    await page.getByRole('button', { name: 'Toggle navigation' }).click();
-  const buddy = page.getByRole('complementary', { name: 'Buddy companion' });
-  await expect(buddy.getByRole('status')).toHaveText(LINE, {
-    timeout: 15_000,
-  });
-  await shoot(page, info, 'buddy-training');
-  if (phone(info)) await page.keyboard.press('Escape');
+    // Monitor is on the computer (D5): a phone says so.
+    await expect(
+      page.getByRole('region', { name: 'System Monitor' }),
+    ).toContainText('Open this on your computer');
+  else {
+    const row = page
+      .getByRole('listitem')
+      .filter({ hasText: 'Personal model v1' });
+    await expect(row.getByText('Training · step 340 of 1,000')).toBeVisible();
+    await expect(
+      row.getByRole('button', { name: 'Stop training personal model v1' }),
+    ).toBeVisible();
+    await row.evaluate((element) =>
+      element.scrollIntoView({ block: 'center' }),
+    );
+    await shoot(page, info, 'monitor-training');
+  }
+
+  // Buddy's line shows in the sidebar; a phone has no sidebar or drawer (D1).
+  if (!phone(info)) {
+    const buddy = page.getByRole('complementary', { name: 'Buddy companion' });
+    await expect(buddy.getByRole('status')).toHaveText(LINE, {
+      timeout: 15_000,
+    });
+    await shoot(page, info, 'buddy-training');
+  }
 
   // Pause on use: "Pausing after this step…" until it really has paused.
   await openModel(page);

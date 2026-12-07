@@ -149,6 +149,18 @@ class ConversationSkillPayload(WireModel):
         return self
 
 
+class TappedChoice(WireModel):
+    """The reply whose button the person tapped, and the button's label (F3)."""
+    message_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9:_.-]+$")
+    label: str | None = Field(default=None, min_length=1, max_length=40)
+
+
+class VideoPanelRequest(WireModel):
+    """The Video panel's request sent as the person's message (C1): a comment on a storyboard card, a swap of its
+    footage, a new take, or making a storyboard whose footage Row-Bot makes first."""
+    action: Literal["comment", "swap", "new_take", "make"]
+
+
 class SubmitPayload(WireModel):
     submission_id: UUID
     text: Annotated[str, StringConstraints(min_length=1, max_length=200000)]
@@ -159,6 +171,12 @@ class SubmitPayload(WireModel):
     retry: bool = False
     # Send a page's decisions (N5): the person's click; Row-Bot writes the message from the page itself.
     page_id: str | None = Field(default=None, pattern=r"^page-[0-9a-f]{8}$")
+    # A reply button's tap (F3): the reply that offered it. The text is the button's words, the person's own.
+    tapped_choice: TappedChoice | None = None
+    # The Video panel's request (C1): which of its buttons sent the person's words.
+    video_panel: VideoPanelRequest | None = None
+    # The sending device's IANA zone ("Europe/London"): "local time" in this turn means it (M10).
+    time_zone: str | None = Field(default=None, max_length=64)
 
 
 class RenamePayload(WireModel):
@@ -191,6 +209,18 @@ class EmptyPayload(WireModel):
 class DeletePayload(WireModel):
     # Keep it restorable while the client offers Undo (B343).
     undo: bool = False
+
+
+class ForkPayload(WireModel):
+    """A new conversation from an earlier message (B5); the original is never changed.
+
+    "edit" (Edit and resend): *at_message_id* is the person's message, and the new conversation holds what came
+    before it; the client then sends the edited text there. "fork" (Fork from here): it is a reply, and the new
+    conversation holds everything up to the end of its turn.
+    """
+
+    at_message_id: str = Field(min_length=1, max_length=256)
+    mode: Literal["edit", "fork"]
 
 
 ConversationAction = Literal[
@@ -366,6 +396,61 @@ class BrowserTab(WireModel):
     active: bool
 
 
+class BrowserDemoSummary(WireModel):
+    """Show Row-Bot how (C3) in the pane's line: whether the person's steps are being recorded."""
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    status: Literal["recording", "stopped"]
+    ended: Literal["", "done", "step_limit", "time_limit"]
+    steps: int = Field(ge=0, le=200)
+    elapsed_seconds: float = Field(ge=0, le=100_000)
+
+
+class BrowserDemoStep(WireModel):
+    """One recorded step: the page, the control and, for typing, an example value (never a secret's)."""
+    id: int = Field(ge=1, le=1_000_000)
+    at: float = Field(ge=0, le=100_000)
+    kind: Literal["open", "click", "type", "key", "back", "forward", "reload", "tab"]
+    text: str = Field(max_length=600)
+    site: str = Field(max_length=253)
+    path: str = Field(max_length=200)
+    title: str = Field(max_length=200)
+    value: str = Field(max_length=300)
+    secret: Literal["", "password", "code", "card", "sensitive", "sign_in", "hidden"]
+    secret_text: str = Field(max_length=120)
+    always: bool
+    input: bool
+    unsafe: bool
+    narration: str = Field(max_length=2000)
+
+
+class BrowserDemoView(WireModel):
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    status: Literal["recording", "stopped"]
+    ended: Literal["", "done", "step_limit", "time_limit"]
+    elapsed_seconds: float = Field(ge=0, le=100_000)
+    max_steps: int = Field(ge=1, le=1000)
+    max_seconds: int = Field(ge=1, le=100_000)
+    narrated: bool
+    steps: list[BrowserDemoStep] = Field(max_length=200)
+
+
+class BrowserDemoNarration(WireModel):
+    """Whether narration can be transcribed on this computer (a local speech model and ffmpeg)."""
+    ready: bool
+    code: Literal["", "narration_no_model", "narration_no_ffmpeg", "narration_unavailable"]
+
+
+class BrowserDemoPage(WireModel):
+    conversation_id: OpaqueId
+    demo: BrowserDemoView | None
+    narration: BrowserDemoNarration | None = None
+
+
+class BrowserDemoAlways(WireModel):
+    """"Always this": keep one typed value as it is in the skill, instead of making it an input."""
+    always: bool
+
+
 class BrowserPaneState(WireModel):
     """What the Browser pane shows for one conversation: never page content or field values."""
     schema_version: Literal[1]
@@ -383,6 +468,7 @@ class BrowserPaneState(WireModel):
     recording: bool
     tabs: list[BrowserTab] = Field(max_length=32)
     revision: int = Field(ge=0)
+    demo: BrowserDemoSummary | None = None
 
 
 class BrowserFrame(WireModel):
@@ -575,7 +661,7 @@ class KnowledgeEntityDetail(WireModel):
     status: Literal["active", "needs_review", "superseded", "archived"]
     tier: Literal["core", "semantic", "episodic", "resource"]
     source: str = Field(max_length=4096)
-    source_bucket: Literal["manual", "extraction", "document", "wiki", "other"]
+    source_bucket: Literal["manual", "extraction", "document", "wiki", "import", "other"]
     confidence: float | None = Field(ge=0, le=1)
     aliases: list[Annotated[str, StringConstraints(max_length=128)]] = Field(
         max_length=12
@@ -606,6 +692,8 @@ class KnowledgeEntityDetail(WireModel):
     can_archive: bool
     can_restore: bool
     can_resolve: bool
+    # The app an imported memory came from ("ChatGPT"); empty for any other source.
+    source_label: str = Field(max_length=128)
 
 
 class KnowledgeRecallCandidate(WireModel):
@@ -738,11 +826,17 @@ class VoiceRuntimeSettingsSnapshot(WireModel):
     dictation_model: str = Field(max_length=128)
     speech_output_provider: str = Field(max_length=64)
     speech_output_model: str = Field(max_length=128)
-    speech_output_voice: str = Field(max_length=64)
+    # Live voice's OpenAI Realtime: its model and voice.
+    realtime_model: str = Field(default="gpt-realtime-2", max_length=128)
     realtime_voice: str = Field(max_length=32)
     captions_enabled: bool
-    talk_auto_start: bool
-    realtime_fallback_to_local: bool
+    # Row-Bot Voice: how readily a pause ends the person's turn, and push to talk.
+    turn_eagerness: Literal["relaxed", "normal", "eager"] = "normal"
+    push_to_talk: bool = False
+    # What the person speaks: a language code, or "auto" (detect it).
+    speech_language: str = Field(default="auto", min_length=2, max_length=8)
+    # "Hey Row-Bot" on the desktop: off until the person turns it on.
+    wake_word: bool = False
 
 
 class VoiceLocalSettingsSnapshot(WireModel):
@@ -752,12 +846,96 @@ class VoiceLocalSettingsSnapshot(WireModel):
     runtime_state: Literal["cached_unknown"]
 
 
+class KokoroLanguageVoices(WireModel):
+    es: str = Field(max_length=32)
+    fr: str = Field(max_length=32)
+    hi: str = Field(max_length=32)
+    it: str = Field(max_length=32)
+    pt: str = Field(max_length=32)
+
+
+class VoiceLanguageVoiceOptions(WireModel):
+    language: str = Field(min_length=2, max_length=8)
+    label: str = Field(max_length=64)
+    options: list[SettingsChoice] = Field(max_length=16)
+
+
+class VoiceLanguageNotice(WireModel):
+    """An engine in use that can't understand the language chosen, or the one it keeps hearing."""
+
+    use: Literal["talk", "dictation"]
+    engine: str = Field(max_length=64)
+    understands: list[str] = Field(max_length=8)
+    language: str = Field(min_length=2, max_length=8)
+    language_label: str = Field(max_length=64)
+    # True: the language was heard often with Detect automatically; False: it is the one chosen.
+    heard: bool
+    alternatives: list[str] = Field(max_length=4)
+    switch_field: Literal["runtime.talk_model", "runtime.dictation_model"]
+    switch_value: str = Field(max_length=128)
+
+
+class VoiceLanguageSnapshot(WireModel):
+    options: list[SettingsChoice] = Field(max_length=64)
+    # The languages the chosen voice speaks: Kokoro, or a cloud voice with its key saved.
+    spoken: list[str] = Field(max_length=64)
+    voice_options: list[VoiceLanguageVoiceOptions] = Field(max_length=16)
+    notices: list[VoiceLanguageNotice] = Field(max_length=4)
+
+
 class VoiceTtsSettingsSnapshot(WireModel):
+    """Kokoro, the voice that speaks Read aloud and Talk's replies: its voice and speed."""
+
     installed: bool
-    enabled: bool
     voice: str = Field(max_length=32)
     speed: float = Field(ge=0.5, le=2.0)
-    auto_speak: bool
+    # The voice for each other language Kokoro speaks (picked, or its preset).
+    language_voices: KokoroLanguageVoices
+
+
+LiveVoiceId = Literal["openai", "gemini", "grok"]
+LiveVoiceTransport = Literal["openai_realtime", "gemini_live", "grok_voice"]
+
+
+class LiveVoiceProvider(WireModel):
+    """A Live voice option: who hears the audio, its approximate price, and whether its key is saved."""
+
+    id: LiveVoiceId
+    label: str = Field(max_length=64)
+    company: str = Field(max_length=64)
+    price: str = Field(max_length=64)
+    price_checked: str = Field(max_length=32)
+    available: bool
+    reason: Literal["available", "realtime_key_missing", "host_unavailable"]
+    # The front sees what the person shares on camera or screen (and is sent it).
+    shares: bool = False
+
+
+CloudSpeechId = Literal["deepgram", "assemblyai", "openai_transcribe", "gemini_transcribe", "elevenlabs", "cartesia",
+                        "gemini_tts"]
+
+
+class CloudSpeechOption(WireModel):
+    """A cloud listening or speaking option for Row-Bot Voice: who gets the audio (listen) or the
+    text (speak), its approximate price, and whether its key is saved (never the key)."""
+
+    id: CloudSpeechId
+    part: Literal["listen", "speak"]
+    label: str = Field(max_length=64)
+    company: str = Field(max_length=64)
+    price: str = Field(max_length=96)
+    price_checked: str = Field(max_length=32)
+    key_saved: bool
+    # The Voice setting that holds its key ("deepgram.credential"); None when its key is in Providers.
+    key_field: str | None = Field(default=None, max_length=64)
+    key: SettingsCredentialState | None = None
+    # Speaking: its voices and the chosen one; how a voice can be described ("style" or "design").
+    voices: list[SettingsChoice] = Field(default_factory=list, max_length=16)
+    voice: str = Field(default="", max_length=64)
+    describe: Literal["", "style", "design"] = ""
+    description: str = Field(default="", max_length=300)
+    # ElevenLabs: a voice was made from the description.
+    designed: bool = False
 
 
 class VoiceSettingsSnapshot(WireModel):
@@ -765,13 +943,15 @@ class VoiceSettingsSnapshot(WireModel):
     runtime: VoiceRuntimeSettingsSnapshot
     local: VoiceLocalSettingsSnapshot
     tts: VoiceTtsSettingsSnapshot
-    openai_realtime_credential: SettingsCredentialState
+    live_providers: list[LiveVoiceProvider] = Field(max_length=8)
+    cloud_speech: list[CloudSpeechOption] = Field(default_factory=list, max_length=16)
     talk_providers: list[SettingsChoice] = Field(max_length=8)
     dictation_providers: list[SettingsChoice] = Field(max_length=8)
     speech_output_providers: list[SettingsChoice] = Field(max_length=8)
     whisper_options: list[SettingsChoice] = Field(max_length=8)
     realtime_voice_options: list[SettingsChoice] = Field(max_length=16)
     tts_voice_options: list[SettingsChoice] = Field(max_length=32)
+    language: VoiceLanguageSnapshot
 
 
 class SettingsWorkspaceSnapshot(WireModel):
@@ -1285,7 +1465,9 @@ class MigrationSettingsSnapshot(WireModel):
 class PreferenceSettingsSnapshot(WireModel):
     availability: Literal["available", "unavailable"]
     identity: IdentitySettingsSnapshot
-    window_mode: Literal["ask", "native", "browser"]
+    window_mode: Literal["native", "browser"]
+    # Desktop notifications and their sounds on the computer running Row-Bot.
+    desktop_notifications: bool = True
     dream_cycle: DreamCycleSettingsSnapshot
     updates: UpdateSettingsSnapshot
     migration: MigrationSettingsSnapshot
@@ -1298,7 +1480,7 @@ class LearningSourcesSnapshot(WireModel):
 
 
 class LearningSettingsSnapshot(WireModel):
-    """Learning (preview): saved settings only; nothing acts on most of them yet."""
+    """Learning's saved settings (Settings › Learning)."""
 
     availability: Literal["available", "unavailable"]
     enabled: bool
@@ -1306,7 +1488,10 @@ class LearningSettingsSnapshot(WireModel):
     paused: bool
     sources: LearningSourcesSnapshot
     apply_mode: Literal["ask_first", "automatic"]
-    monthly_token_limit: int = Field(ge=0, le=1_000_000_000)
+    # Tokens a month (0: no Learning model calls); null: no limit, its spending still shows.
+    monthly_token_limit: int | None = Field(ge=0, le=1_000_000_000)
+    # Practice, the quick question and the strategy trials (O195).
+    experimental: bool
     train_in_quiet_hours: bool
     train_where: Literal["this_computer", "hugging_face"]
     # Learning data is on this computer (kept after Learning is turned off).
@@ -1436,6 +1621,8 @@ class TaskSummary(WireModel):
     recent_runs: list[TaskRunDigest] = Field(default_factory=list, max_length=10)
     active_run: TaskActiveRun | None = None
     next_run: str | None = Field(default=None, max_length=80)
+    # "failures": Row-Bot switched it off after failed runs in a row (D5).
+    disabled_reason: Literal["", "failures"] = ""
 
 
 class TaskSummaryPage(WireModel):
@@ -1679,6 +1866,16 @@ class SubscriptionActionReceipt(WireModel):
     status: Literal["completed", "rejected", "uncertain"]
     published: bool
     accounts: SubscriptionAccountsSnapshot
+
+
+class OpenRouterSignIn(WireModel):
+    """Try Row-Bot free: an OpenRouter sign-in and where it stands (openrouter_sign_in)."""
+    schema_version: Literal[1]
+    flow_id: str = Field(min_length=36, max_length=36)
+    phase: Literal["waiting", "finishing", "done", "failed", "cancelled", "expired", "unavailable"]
+    route: Literal["this_computer", "device"]
+    url: str | None = Field(default=None, max_length=4096)
+    message: str = Field(max_length=512)
 
 
 class SubscriptionQuiescence(WireModel):
@@ -2048,13 +2245,15 @@ class KnowledgeGraphNode(WireModel):
     subject: str = Field(max_length=256)
     description: str = Field(max_length=1024)
     entity_type: str = Field(max_length=64)
-    source: Literal["manual", "extraction", "document", "wiki", "other"]
+    source: Literal["manual", "extraction", "document", "wiki", "import", "other"]
     updated_at: str = Field(max_length=128)
     relation_count: int = Field(ge=0, le=9007199254740991)
     orphan: bool
     is_user: bool
     status: Literal["active", "needs_review", "superseded", "archived"]
     tier: Literal["core", "semantic", "episodic", "resource"]
+    # The app an imported memory came from ("ChatGPT"); empty for any other source.
+    source_label: str = Field(max_length=128)
 
 
 class KnowledgeGraphEdge(WireModel):
@@ -2080,8 +2279,8 @@ class KnowledgeGraphSnapshot(WireModel):
     entity_types: list[Annotated[str, StringConstraints(max_length=64)]] = Field(
         max_length=64
     )
-    sources: list[Literal["manual", "extraction", "document", "wiki", "other"]] = Field(
-        max_length=5
+    sources: list[Literal["manual", "extraction", "document", "wiki", "import", "other"]] = Field(
+        max_length=6
     )
     # Every saved memory's status, not only the shown ones (B264).
     status_counts: KnowledgeStatusCounts
@@ -2450,6 +2649,13 @@ class MigrationFailedItem(WireModel):
     reason: str = Field(max_length=512)
 
 
+class MigrationMemoryReview(WireModel):
+    batch_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    found: int = Field(ge=0, le=5000)
+    # Past chats in the batch, for the person to look in for memories there (only if they choose).
+    conversations: int = Field(default=0, ge=0)
+
+
 class MigrationApplyReceipt(WireModel):
     schema_version: Literal[1]
     command_id: UUID
@@ -2460,6 +2666,8 @@ class MigrationApplyReceipt(WireModel):
         max_length=64
     )
     failed_items: list[MigrationFailedItem] = Field(max_length=4096)
+    # The memories brought over, waiting in Import memories for the person to review.
+    memory_review: MigrationMemoryReview | None = None
 
 
 class OnboardingStep(WireModel):
@@ -2559,6 +2767,184 @@ class LocalRuntimeSnapshot(WireModel):
     models: list[LocalRuntimeModel] = Field(max_length=256)
     # False on another device (a phone): a download link would land there.
     on_this_computer: bool
+    # The port Ollama answers on (OLLAMA_HOST's, else 11434): what setup names beside it (G20).
+    port: int = Field(default=11434, ge=1, le=65535)
+
+
+LocalModelFit = Literal["gpu", "partial", "cpu", "too_big"]
+LocalModelId = Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[a-z0-9.-]+$")]
+
+
+class LocalModelOption(WireModel):
+    """One pinned model "Run on this computer" can download, and how it would run here."""
+
+    id: LocalModelId
+    name: str = Field(max_length=128)
+    model_ref: str = Field(min_length=1, max_length=256)
+    size_bytes: int = Field(ge=0)
+    fit: LocalModelFit
+    # The window it is served at on this computer (tokens): what it reads.
+    context_tokens: int = Field(ge=0)
+    # Good for everyday chat; long tasks want a larger model or a provider.
+    everyday: bool
+    # "4-bit", "3-bit", "2-bit": the build of the model that fits.
+    quantization: str = Field(max_length=32)
+    # A smaller model of the generation before the default, offered where the default doesn't fit.
+    older: bool
+    installed: bool
+    # Downloaded with its vision projector: it reads the pictures added to a chat (5.4.1 V1).
+    sees_images: bool = False
+    # What pressing Download would fetch now (the build too when it isn't installed, the vision projector when
+    # an installed model hasn't got it); 0 when ready.
+    download_bytes: int = Field(ge=0)
+
+
+class LocalModelDownload(WireModel):
+    model_id: LocalModelId
+    acceleration: str = Field(max_length=32)
+    total_bytes: int = Field(ge=0)
+    done_bytes: int = Field(ge=0)
+    phase: Literal["downloading", "checking", "finished", "stopped", "failed"]
+    reason: str | None = Field(default=None, max_length=64)
+    facts: dict[str, int] | None = None
+
+
+class LocalModelFailure(WireModel):
+    reason: str = Field(max_length=64)
+    needed_bytes: int | None = Field(default=None, ge=0)
+    free_bytes: int | None = Field(default=None, ge=0)
+    download_bytes: int | None = Field(default=None, ge=0)
+
+
+class LocalModelRuntimeView(WireModel):
+    """Run on this computer (E1): this computer, the pinned models and what is installed."""
+
+    schema_version: Literal[1]
+    state: Literal["unavailable", "not_installed", "downloading", "installed", "running", "failed"]
+    computer: str = Field(max_length=256)
+    acceleration: str = Field(max_length=32)
+    acceleration_label: str = Field(max_length=64)
+    note: str | None = Field(default=None, max_length=64)
+    release: str = Field(max_length=32)
+    build_installed: bool
+    # The size of the current build when an older one is installed (it keeps working until updated).
+    update_bytes: int = Field(ge=0)
+    recommended: LocalModelId | None = None
+    models: list[LocalModelOption] = Field(max_length=16)
+    download: LocalModelDownload | None = None
+    failure: LocalModelFailure | None = None
+    disk_bytes: int = Field(ge=0)
+    free_bytes: int = Field(ge=0)
+    # After Remove: the space it gave back.
+    freed_bytes: int | None = Field(default=None, ge=0)
+    # False on another device (a phone): downloads are a desktop action.
+    on_this_computer: bool
+
+
+LocalServerKind = Literal["ollama", "lmstudio", "vllm", "llama_cpp"]
+
+
+class LocalServerFound(WireModel):
+    """A local model server that answered on its usual loopback port when "On this computer" opened."""
+
+    kind: LocalServerKind
+    label: str = Field(max_length=64)
+    port: int = Field(ge=1, le=65535)
+    base_url: str = Field(max_length=128)
+    models: list[str] = Field(max_length=64)
+    # The provider its models are under when it is already connected (Ollama always), else None.
+    provider_id: str | None = Field(default=None, max_length=160)
+
+
+class LocalServersSnapshot(WireModel):
+    schema_version: Literal[1]
+    servers: list[LocalServerFound] = Field(max_length=8)
+
+
+class LocalServerConnectRequest(WireModel):
+    kind: LocalServerKind
+    port: int = Field(ge=1, le=65535)
+    # The model the person chose, which is checked once connected (as adding the endpoint by hand does).
+    model: str | None = Field(default=None, max_length=256)
+
+
+class LocalServerConnection(WireModel):
+    schema_version: Literal[1]
+    provider_id: str = Field(max_length=160)
+    model_refs: list[str] = Field(max_length=64)
+
+
+class LocalModelInstallRequest(WireModel):
+    model_id: LocalModelId
+    # The size the Download button showed; the download starts only while it still holds.
+    download_bytes: int = Field(ge=0)
+
+
+class LocalModelRemoveRequest(WireModel):
+    # One model; absent: the runtime and every model.
+    model_id: LocalModelId | None = None
+
+
+SpeechModelId = Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[a-z0-9-]+$")]
+
+
+class SpeechModelOption(WireModel):
+    """One pinned streaming speech-to-text model Row-Bot Voice can download (VD3)."""
+
+    id: SpeechModelId
+    name: str = Field(max_length=128)
+    # The saved Talk engine id that chooses it ("Speech model" in Settings › Voice).
+    engine_id: str = Field(max_length=128)
+    # The download, and the space it takes once unpacked.
+    size_bytes: int = Field(ge=0)
+    installed_bytes: int = Field(ge=0)
+    # What pressing Download would fetch now (a stopped download resumes); 0 when installed.
+    download_bytes: int = Field(ge=0)
+    installed: bool
+    # The model's language (BCP 47), or None when it detects the language itself.
+    language: str | None = Field(default=None, max_length=16)
+    licence: str = Field(max_length=64)
+    source: str = Field(max_length=256)
+    runs_best_on: Literal["gpu", "cpu"]
+
+
+class SpeechModelDownload(WireModel):
+    model_id: SpeechModelId
+    total_bytes: int = Field(ge=0)
+    done_bytes: int = Field(ge=0)
+    phase: Literal["downloading", "checking", "finished", "stopped", "failed"]
+    reason: str | None = Field(default=None, max_length=64)
+    facts: dict[str, int] | None = None
+
+
+class SpeechModelsView(WireModel):
+    """Settings › Voice: the streaming speech models, the one picked for this computer, the download."""
+
+    schema_version: Literal[1]
+    # unavailable: the speech runtime (the voice extra) isn't installed.
+    state: Literal["unavailable", "not_installed", "downloading", "installed", "failed"]
+    computer: str = Field(max_length=256)
+    recommended: SpeechModelId
+    # Why: "gpu" (an NVIDIA card the runtime uses), "cpu", "mac", or "no_gpu_runtime" (an NVIDIA
+    # card, but the installed speech runtime runs on the processor only).
+    reason: Literal["gpu", "cpu", "mac", "no_gpu_runtime"]
+    models: list[SpeechModelOption] = Field(max_length=8)
+    download: SpeechModelDownload | None = None
+    failure: LocalModelFailure | None = None
+    # The saved Talk engine id now in use.
+    talk_engine: str = Field(max_length=128)
+    disk_bytes: int = Field(ge=0)
+    freed_bytes: int | None = Field(default=None, ge=0)
+
+
+class SpeechModelInstallRequest(WireModel):
+    model_id: SpeechModelId
+    # The size the Download button showed; the download starts only while it still holds.
+    download_bytes: int = Field(ge=0)
+
+
+class SpeechModelRemoveRequest(WireModel):
+    model_id: SpeechModelId
 
 
 class ModelTestResult(WireModel):
@@ -2579,6 +2965,14 @@ class ProviderKeyCheck(WireModel):
     detail: str = Field(max_length=512)
 
 
+class MonitorVoiceLatency(WireModel):
+    """Row-Bot Voice's recent spoken replies: time from the end of speech to the first audio."""
+
+    turns: int = Field(ge=1, le=50)
+    first_audio_p50_ms: int = Field(ge=0, le=600000)
+    first_audio_p90_ms: int = Field(ge=0, le=600000)
+
+
 class MonitorSnapshot(WireModel):
     schema_version: Literal[1]
     dream_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -2589,6 +2983,156 @@ class MonitorSnapshot(WireModel):
     dream_journal: list[MonitorDreamJournalEntry] = Field(max_length=20)
     dream_journal_availability: MonitorAvailability
     logs: MonitorLogs
+    # Only once Row-Bot Voice has spoken a reply since the server started.
+    voice: MonitorVoiceLatency | None = None
+
+
+ActivitySurface = Literal["chat", "workflow", "agent", "goal", "channel", "proactive", "developer"]
+ActivityOutcome = Literal[
+    "ran", "asked", "approved_by_you", "approved_by_reviewer", "hands_off", "allowed_by_rule",
+    "allowed_in_chat", "denied", "changed", "blocked", "failed",
+]
+
+
+class ActivityEntry(WireModel):
+    """One tool action in the activity log (D1): what ran, where, its outcome and who decided."""
+
+    entry_id: int = Field(ge=1, le=9007199254740991)
+    at: str = Field(max_length=40)
+    conversation_id: str = Field(max_length=256)
+    conversation_title: str = Field(max_length=160)
+    surface: ActivitySurface
+    # The workflow (task id) or helper agent run behind it; "" for a chat's own.
+    source_id: str = Field(max_length=256)
+    tool: str = Field(max_length=180)
+    title: str = Field(max_length=160)
+    app_id: str = Field(max_length=256)
+    app_name: str = Field(max_length=128)
+    # The card's words or the reviewed safe arguments, redacted; "In an incognito chat" for one.
+    summary: str = Field(max_length=300)
+    level: Literal["", "block", "approve", "auto", "full"]
+    outcome: ActivityOutcome
+    decided_by: Literal["none", "person", "reviewer", "hands_off", "rule", "chat_grant", "block", "policy"]
+    reason: str = Field(max_length=180)
+    risk: Literal["low", "medium", "high", "critical", "unknown"]
+    # Still waiting for the person's answer (an "asked" row that isn't pending was never answered).
+    pending: bool
+    # The Always allow rule that allowed it ("" when none did).
+    rule_id: str = Field(default="", max_length=32)
+
+
+class ActivityPage(WireModel):
+    schema_version: Literal[1]
+    items: list[ActivityEntry] = Field(max_length=200)
+    # Pass as ``before`` for the next (older) page; null at the end.
+    next_before: int | None = Field(ge=1, le=9007199254740991)
+
+
+class ActivitySummary(WireModel):
+    """Monitor's line: actions since the person's midnight, how many asked them, how many they refused."""
+
+    schema_version: Literal[1]
+    total: int = Field(ge=0, le=2**31 - 1)
+    asked: int = Field(ge=0, le=2**31 - 1)
+    denied: int = Field(ge=0, le=2**31 - 1)
+
+
+class ActivityExportRequest(WireModel):
+    """The filters the page shows, for the CSV the person saves."""
+
+    surface: Literal["", "chat", "workflow", "agent", "goal", "channel", "proactive", "developer"] = ""
+    outcome: Literal["", "needed", "denied", "blocked"] = ""
+    q: str = Field(default="", max_length=200)
+
+
+class ActivityCleared(WireModel):
+    schema_version: Literal[1]
+    removed: int = Field(ge=0, le=2**31 - 1)
+
+
+ApprovalRuleKind = Literal["app", "command", "move"]
+RuleId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]
+
+
+class ApprovalRuleDraft(WireModel):
+    """What one "Always allow" rule covers, in words and in its parts (each shown by name, never a path)."""
+
+    kind: ApprovalRuleKind
+    # "Always allow Notion › Create a page", "Always allow `npm test` in row-bot", "Always allow moving and …".
+    words: str = Field(max_length=800)
+    app_name: str = Field(max_length=128)
+    tool_title: str = Field(max_length=96)
+    command: str = Field(max_length=500)
+    folder_name: str = Field(max_length=260)
+
+
+class ApprovalRuleView(ApprovalRuleDraft):
+    rule_id: RuleId
+    enabled: bool
+    created_at: str = Field(max_length=40)
+    last_used_at: str | None = Field(max_length=40)
+    uses: int = Field(ge=0, le=2**31 - 1)
+
+
+class ApprovalRulePage(WireModel):
+    """Settings › System › Activity › Always allow: every rule, newest first."""
+
+    schema_version: Literal[1]
+    items: list[ApprovalRuleView] = Field(max_length=100)
+    max_rules: int = Field(ge=1, le=100)
+
+
+class ApprovalRuleCreate(WireModel):
+    """Always allow… on a card: only the approval, as the person saw it (its nonce). The server makes the rule
+    from the stored approval; the same command id then approves the card."""
+
+    approval_id: OpaqueId
+    nonce: Annotated[str, StringConstraints(min_length=32, max_length=256)]
+    command_id: UUID
+
+
+class ApprovalRuleUpdate(WireModel):
+    """Switch a rule on or off, or change a command rule's exact command (checked again)."""
+
+    enabled: bool | None = None
+    command: str | None = Field(default=None, min_length=1, max_length=500)
+
+
+class ApprovalRuleDryRunRequest(WireModel):
+    """The draft from a card (``approval_id``), or a rule with an edited command (``rule_id``, ``command``)."""
+
+    approval_id: OpaqueId | None = None
+    rule_id: RuleId | None = None
+    command: str | None = Field(default=None, min_length=1, max_length=500)
+
+
+class ApprovalRuleCounts(WireModel):
+    approved_by_you: int = Field(ge=0, le=2**31 - 1)
+    denied: int = Field(ge=0, le=2**31 - 1)
+    approved_by_reviewer: int = Field(ge=0, le=2**31 - 1)
+    allowed_in_chat: int = Field(ge=0, le=2**31 - 1)
+    changed: int = Field(ge=0, le=2**31 - 1)
+    asked: int = Field(ge=0, le=2**31 - 1)
+
+
+class ApprovalRuleExample(WireModel):
+    at: str = Field(max_length=40)
+    conversation_title: str = Field(max_length=160)
+    title: str = Field(max_length=160)
+    summary: str = Field(max_length=300)
+    outcome: Literal["approved_by_you", "denied", "approved_by_reviewer", "allowed_in_chat", "changed", "asked"]
+
+
+class ApprovalRuleDryRun(WireModel):
+    """Would this have asked? What the draft rule would have allowed in the last 30 days (the activity log)."""
+
+    schema_version: Literal[1]
+    rule: ApprovalRuleDraft
+    days: int = Field(ge=1, le=90)
+    total: int = Field(ge=0, le=2**31 - 1)
+    counts: ApprovalRuleCounts
+    # Newest first, with any the person said no to first; at most 5.
+    examples: list[ApprovalRuleExample] = Field(max_length=5)
 
 
 class DreamRunRequest(WireModel):
@@ -3147,7 +3691,7 @@ class ChannelSource(WireModel):
 class ChannelFieldStatus(WireModel):
     key: OpaqueId
     label: str = Field(max_length=160)
-    field_type: Literal["text", "password", "number", "slider"]
+    field_type: Literal["text", "password", "number", "slider", "toggle"]
     storage: Literal["env", "config"]
     help_text: str = Field(max_length=512)
     configured: bool | None
@@ -3155,6 +3699,8 @@ class ChannelFieldStatus(WireModel):
     fingerprint: str = Field(max_length=128)
     externally_managed: bool
     writable: bool
+    # A switch's current value (field_type "toggle" only); other fields never show theirs.
+    value: bool | None = None
 
 
 class PairedChannelIdentity(WireModel):
@@ -3216,7 +3762,7 @@ class ChannelActionRequest(WireModel):
     revision: KnowledgeRevision
     operation: ChannelOperation
     field_key: OpaqueId | None
-    value: str | int | float | None
+    value: bool | str | int | float | None
     identity_id: KnowledgeRevision | None
 
 
@@ -3389,6 +3935,7 @@ SkillAction = Literal[
     "skill.delete",
     "skill.proposal.apply",
     "skill.proposal.reject",
+    "skill.proposal.edit",
 ]
 
 
@@ -3513,6 +4060,82 @@ class SkillProposalPayload(WireModel):
     review_id: str = Field(min_length=1, max_length=128)
 
 
+class SkillProposalEditPayload(WireModel):
+    """The person's edit of a skill drafted from a chat (C1): its words only; the name stays."""
+    revision: str = Field(min_length=1, max_length=128)
+    proposal_id: str = Field(min_length=1, max_length=128)
+    fields: dict[str, Any]
+    review_id: str = Field(min_length=1, max_length=128)
+
+
+SkillDraftLine = Annotated[str, StringConstraints(max_length=600)]
+
+
+class SkillDraftOverlap(WireModel):
+    name: str = Field(max_length=128)
+    display_name: str = Field(max_length=128)
+    score: float = Field(ge=0, le=1)
+
+
+class SkillDraftView(WireModel):
+    """A skill drafted from a chat, for the review sheet: its fields and the SKILL.md they make."""
+    proposal_id: str = Field(min_length=1, max_length=128)
+    proposal_status: str = Field(max_length=64)
+    name: str = Field(max_length=64)
+    display_name: str = Field(max_length=128)
+    icon: str = Field(max_length=32)
+    description: str = Field(max_length=1024)
+    when_to_use: str = Field(max_length=1200)
+    inputs: list[SkillDraftLine] = Field(max_length=12)
+    steps: list[SkillDraftLine] = Field(max_length=12)
+    checks: list[SkillDraftLine] = Field(max_length=12)
+    instructions: str = Field(max_length=16_400)
+    why: str = Field(max_length=400)
+    source_title: str = Field(max_length=200)
+    overlaps: list[SkillDraftOverlap] = Field(max_length=3)
+    errors: list[Annotated[str, StringConstraints(max_length=240)]] = Field(max_length=6)
+    warnings: list[Annotated[str, StringConstraints(max_length=240)]] = Field(max_length=6)
+    # Show Row-Bot how (C3): the steps the person showed, for "What you showed" (empty otherwise).
+    shown: list[Annotated[str, StringConstraints(max_length=400)]] = Field(default_factory=list, max_length=200)
+
+
+class SkillOfferView(WireModel):
+    """"Save as a skill" under one reply (C1): offered, drafted, saved, rejected or dismissed."""
+    id: OpaqueId
+    message_id: str = Field(max_length=256)
+    origin: Literal["offered", "manual", "demo"]
+    status: Literal["offered", "drafted", "saved", "rejected", "dismissed"]
+    task_name: str = Field(max_length=80)
+    why: str = Field(max_length=400)
+    created_at: str = Field(max_length=64)
+    proposal_id: str | None = Field(max_length=128)
+    skill_id: str | None = Field(max_length=128)
+    draft: SkillDraftView | None
+
+
+class SkillOfferPage(WireModel):
+    conversation_id: OpaqueId
+    revision: str = Field(min_length=1, max_length=128)
+    items: list[SkillOfferView] = Field(max_length=50)
+
+
+class SkillDemoDraftRequest(WireModel):
+    """Draft a skill from the steps the person showed (C3), with their optional "What is this for?"."""
+    purpose: str = Field(default="", max_length=200)
+
+
+class SkillTryResult(WireModel):
+    """Try it: a new chat with the skill pinned and its request in the composer, not sent."""
+    conversation_id: OpaqueId
+    text: str = Field(max_length=2000)
+
+
+class SkillDraftRequest(WireModel):
+    """Draft a skill from the turn that ends with ``message_id``: an offer taken up, or "Save as skill"."""
+    message_id: str = Field(min_length=1, max_length=256)
+    offer_id: OpaqueId | None = None
+
+
 class SkillReceipt(WireModel):
     command_id: UUID
     status: Literal["completed", "partial", "rejected"]
@@ -3531,6 +4154,48 @@ GoalStatus = Literal[
     "cleared",
 ]
 GoalOperation = Literal["start", "pause", "resume", "complete", "clear"]
+# A goal's check (B3): '' before the goal looks done, then pending, running, passed, failed or error.
+GoalCheckState = Literal["", "pending", "running", "passed", "failed", "error"]
+
+
+class GoalCheckResult(WireModel):
+    exit_code: int | None
+    started_at: str = Field(max_length=64)
+    finished_at: str = Field(max_length=64)
+    duration_seconds: int = Field(ge=0)
+    # The last 2,000 characters of its output, redacted.
+    output_tail: str = Field(max_length=8193)
+
+
+class GoalCheck(WireModel):
+    command: str = Field(min_length=1, max_length=2049)
+    runs_in: str = Field(max_length=257)
+    state: GoalCheckState
+    result: GoalCheckResult | None
+
+
+class GoalCheckPlace(WireModel):
+    """Where a check set now would run, and the code folder's own commands to suggest."""
+
+    available: bool
+    runs_in: str = Field(max_length=257)
+    suggestions: list[str] = Field(max_length=4)
+
+
+class GoalCheckClassification(WireModel):
+    shell: Literal["safe", "needs_approval", "private_data", "blocked"]
+    action: str = Field(max_length=64)
+    read_only: bool
+
+
+class GoalCheckReview(WireModel):
+    """What the person approves with Confirm: this command, in this folder, at this level."""
+
+    command: str = Field(min_length=1, max_length=500)
+    workspace_id: str = Field(max_length=128)
+    runs_in: str = Field(max_length=300)
+    level: Literal["block", "approve", "auto", "full"]
+    classification: GoalCheckClassification
 
 
 class GoalSummary(WireModel):
@@ -3553,6 +4218,9 @@ class GoalSummary(WireModel):
     evidence: list[str] = Field(max_length=10)
     blockers: list[str] = Field(max_length=10)
     active_profile_id: str = Field(max_length=256)
+    # What done means in the person's words, and the check that must pass (B3).
+    done_means: str = Field(max_length=4097)
+    check: GoalCheck | None
 
 
 class GoalPage(WireModel):
@@ -3567,6 +4235,7 @@ class GoalPage(WireModel):
     next_cursor: str | None = Field(max_length=80)
     # The turn limit a new goal starts with (Agent runtime); 0 = no limit.
     default_max_turns: int = Field(ge=0, le=1000)
+    check_place: GoalCheckPlace
 
 
 class GoalDetail(WireModel):
@@ -3583,12 +4252,16 @@ class GoalCommandPayload(WireModel):
     max_turns: int | None = Field(ge=1, le=1000)
     max_minutes: int | None = Field(default=None, ge=1, le=10080)
     reason: str | None = Field(max_length=1024)
+    # A goal's start only (B3): what done means, and the command that must exit 0 first.
+    done_means: str | None = Field(default=None, max_length=1000)
+    check_command: str | None = Field(default=None, max_length=500)
 
 
 class GoalReview(GoalCommandPayload):
     schema_version: Literal[1]
     action_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     disclosures: list[str] = Field(max_length=8)
+    check: GoalCheckReview | None = None
     review_id: str = Field(min_length=1, max_length=128)
 
 
@@ -3987,6 +4660,355 @@ class DataBackupReceipt(WireModel):
     state: DataBackupState
 
 
+# Import memory (Knowledge › Import memories): what other assistants know about the person,
+# found in their export files or a pasted answer, reviewed, previewed, then saved, with Undo.
+MemoryImportCategory = Literal[
+    "person", "preference", "fact", "event", "place", "project", "organisation", "concept", "skill", "media",
+]
+MemoryImportBatchId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+MemoryImportCandidateId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{20}$")]
+MemoryImportLine = Annotated[str, StringConstraints(max_length=300)]
+
+
+class MemoryImportModel(WireModel):
+    """The default chat model that finding memories in conversations and the preview use."""
+    name: str = Field(max_length=200)
+    provider: str = Field(max_length=120)
+    on_this_computer: bool
+
+
+class MemoryImportSource(WireModel):
+    id: str = Field(max_length=40)
+    name: str = Field(max_length=80)
+    export: Literal["memories", "history", "none"]
+    prompt_route: bool
+    how_to_get: str = Field(max_length=600)
+
+
+class MemoryImportReceipt(WireModel):
+    batch_id: MemoryImportBatchId
+    command_id: UUID
+    status: Literal["applied", "undone"]
+    applied_at: str = Field(max_length=40)
+    undone_at: str | None = Field(default=None, max_length=40)
+    undo_until: str = Field(max_length=40)
+    sources: list[Annotated[str, StringConstraints(max_length=80)]] = Field(max_length=20)
+    added: int = Field(ge=0)
+    updated: int = Field(ge=0)
+    superseded: int = Field(ge=0)
+    skipped: int = Field(ge=0)
+    failed: int = Field(ge=0)
+
+
+class MemoryImportWaiting(WireModel):
+    """Memories brought over from another app on this computer (Settings › Data), still to review."""
+    batch_id: MemoryImportBatchId
+    sources: list[Annotated[str, StringConstraints(max_length=80)]] = Field(max_length=20)
+    found: int = Field(ge=0)
+    conversations: int = Field(ge=0)
+    staged_at: str = Field(max_length=40)
+    keep_until: str = Field(max_length=40)
+
+
+class MemoryImportSources(WireModel):
+    sources: list[MemoryImportSource] = Field(max_length=40)
+    prompt: str = Field(max_length=8000)
+    continue_prompt: str = Field(max_length=2000)
+    file_max_bytes: int = Field(ge=1)
+    conversation_limit: int = Field(ge=1)
+    character_limit: int = Field(ge=1)
+    model: MemoryImportModel | None = None
+    recent: list[MemoryImportReceipt] = Field(max_length=10)
+    waiting: list[MemoryImportWaiting] = Field(max_length=4)
+
+
+class MemoryImportRequest(WireModel):
+    """Begin an import, scan it, look in its conversations, or stop the running step."""
+    client_session_id: UUID
+
+
+class MemoryImportFileRequest(WireModel):
+    """Room for one file of an export, sent in chunks next."""
+    client_session_id: UUID
+    name: str = Field(min_length=1, max_length=200)
+    size_bytes: int = Field(ge=1)
+
+
+class MemoryImportFileView(WireModel):
+    file_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+    name: str = Field(max_length=200)
+    size_bytes: int = Field(ge=1)
+    received_bytes: int = Field(ge=0)
+    chunk_bytes: Literal[1048576] = 1048576
+
+
+class MemoryImportText(WireModel):
+    """A pasted answer from the old assistant."""
+    client_session_id: UUID
+    text: str = Field(min_length=1, max_length=1_000_000)
+
+
+class MemoryImportJob(WireModel):
+    kind: Literal["scan", "conversations", "preview"]
+    status: Literal["running", "completed", "failed", "cancelled"]
+    done: int = Field(ge=0)
+    total: int | None = Field(default=None, ge=0)
+    code: str | None = Field(default=None, max_length=64)
+
+
+class MemoryImportSourceCount(WireModel):
+    source: str = Field(max_length=40)
+    label: str = Field(max_length=80)
+    facts: int = Field(ge=0)
+    conversations: int = Field(ge=0)
+
+
+class MemoryImportSkipped(WireModel):
+    name: MemoryImportLine
+    reason: MemoryImportLine
+
+
+class MemoryImportConversations(WireModel):
+    """Finding memories in past conversations: how many there are, the bound, and what a run read."""
+    available: int = Field(ge=0)
+    limit: int = Field(ge=0)
+    character_limit: int = Field(ge=1)
+    ran: bool
+    read: int = Field(ge=0)
+    characters: int = Field(ge=0)
+    found: int = Field(ge=0)
+
+
+class MemoryImportBatch(WireModel):
+    batch_id: MemoryImportBatchId
+    status: Literal["open", "applied"]
+    files: list[MemoryImportFileView] = Field(max_length=20)
+    texts: int = Field(ge=0)
+    job: MemoryImportJob | None = None
+    scanned: bool
+    found: int = Field(ge=0)
+    sources: list[MemoryImportSourceCount] = Field(max_length=20)
+    warnings: list[MemoryImportLine] = Field(max_length=50)
+    skipped: list[MemoryImportSkipped] = Field(max_length=100)
+    skipped_count: int = Field(ge=0)
+    conversations: MemoryImportConversations
+    model: MemoryImportModel | None = None
+    preview_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    receipt: MemoryImportReceipt | None = None
+
+
+class MemoryImportCandidate(WireModel):
+    candidate_id: MemoryImportCandidateId
+    text: str = Field(min_length=1, max_length=2000)
+    category: MemoryImportCategory
+    source: str = Field(max_length=40)
+    source_label: str = Field(max_length=200)
+    date: str | None = Field(default=None, max_length=10)
+    origin: Literal["export", "conversation"]
+
+
+class MemoryImportCandidatePage(WireModel):
+    batch_id: MemoryImportBatchId
+    items: list[MemoryImportCandidate] = Field(max_length=5000)
+
+
+class MemoryImportChoice(WireModel):
+    """One memory to preview, with the person's edits."""
+    candidate_id: MemoryImportCandidateId
+    text: str | None = Field(default=None, min_length=1, max_length=2000)
+    category: MemoryImportCategory | None = None
+
+
+class MemoryImportPreviewRequest(WireModel):
+    client_session_id: UUID
+    items: list[MemoryImportChoice] = Field(min_length=1, max_length=5000)
+
+
+class MemoryImportPreviewItem(WireModel):
+    candidate_id: MemoryImportCandidateId
+    action: Literal["add", "update", "supersede", "skip"]
+    text: str = Field(max_length=2000)
+    category: MemoryImportCategory
+    source_label: str = Field(max_length=200)
+    # The subject it is saved under (add, supersede) or the saved memory's (update, skip).
+    subject: str = Field(max_length=200)
+    saved_subject: str | None = Field(default=None, max_length=200)
+    saved_text: str | None = Field(default=None, max_length=2000)
+    # update: the saved memory as it will read.
+    new_text: str | None = Field(default=None, max_length=4000)
+
+
+class MemoryImportPreview(WireModel):
+    batch_id: MemoryImportBatchId
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    items: list[MemoryImportPreviewItem] = Field(max_length=5000)
+
+
+class MemoryImportApply(WireModel):
+    command_id: UUID
+    client_session_id: UUID
+    preview_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    # Previewed memories the person unchecked.
+    exclude: list[MemoryImportCandidateId] = Field(default_factory=list, max_length=5000)
+
+
+class MemoryImportUndo(WireModel):
+    command_id: UUID
+    client_session_id: UUID
+
+
+# Review memory (Knowledge › Review memory): a clean-up over the whole memory, or one import's memories.
+# Every memory gets one proposal with a plain reason; nothing changes before the person approves, memory
+# is backed up first, and Undo puts back exactly what was.
+MemoryReviewRunId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+MemoryReviewProposalId = Annotated[str, StringConstraints(pattern=r"^(?:memory|split):[^\s]{1,128}$")]
+MemoryReviewRevision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+MemoryReviewReason = Literal[
+    "keep", "unchecked", "person_record", "lesson", "long_record", "document", "outdated", "test_data",
+    "not_about_the_person", "run_log", "duplicate", "rewrite", "merge", "split",
+]
+
+
+class MemoryReviewReceipt(WireModel):
+    run_id: MemoryReviewRunId
+    command_id: UUID
+    status: Literal["applied", "undone"]
+    applied_at: str = Field(max_length=40)
+    undone_at: str | None = Field(default=None, max_length=40)
+    undo_until: str = Field(max_length=40)
+    removed: int = Field(ge=0)
+    merged: int = Field(ge=0)
+    rewritten: int = Field(ge=0)
+    split: int = Field(ge=0)
+    added: int = Field(ge=0)
+    failed: int = Field(ge=0)
+    # The copy of memory.db taken first, by file name.
+    backup: str = Field(max_length=120)
+
+
+class MemoryReviewOverview(WireModel):
+    """What a review would read, shown before it runs."""
+    memories: int = Field(ge=0)
+    model_calls: int = Field(ge=0)
+    # More than a few hundred memories: the first step also says how many model calls it takes.
+    many: bool
+    import_batch: MemoryImportBatchId | None = None
+    model: MemoryImportModel | None = None
+    recent: list[MemoryReviewReceipt] = Field(max_length=10)
+
+
+class MemoryReviewRequest(WireModel):
+    """Start a review: of every memory, or of one import's memories and the saved ones closest to them."""
+    client_session_id: UUID
+    import_batch: MemoryImportBatchId | None = None
+
+
+class MemoryReviewCancel(WireModel):
+    client_session_id: UUID
+
+
+class MemoryReviewJob(WireModel):
+    kind: Literal["review"]
+    status: Literal["running", "completed", "failed", "cancelled"]
+    done: int = Field(ge=0)
+    total: int | None = Field(default=None, ge=0)
+    code: str | None = Field(default=None, max_length=64)
+
+
+class MemoryReviewCounts(WireModel):
+    remove: int = Field(ge=0)
+    merge: int = Field(ge=0)
+    rewrite: int = Field(ge=0)
+    split: int = Field(ge=0)
+    keep: int = Field(ge=0)
+
+
+class MemoryReviewRun(WireModel):
+    run_id: MemoryReviewRunId
+    status: Literal["open", "applied"]
+    import_batch: MemoryImportBatchId | None = None
+    job: MemoryReviewJob | None = None
+    counts: MemoryReviewCounts
+    revision: MemoryReviewRevision | None = None
+    # A memory changed since the review was made: review again.
+    stale: bool
+    warnings: list[MemoryImportLine] = Field(max_length=20)
+    model: MemoryImportModel | None = None
+    receipt: MemoryReviewReceipt | None = None
+
+
+class MemoryReviewTarget(WireModel):
+    """The other memory a merge, duplicate or replacement names."""
+    memory_id: str = Field(min_length=1, max_length=128)
+    subject: str = Field(max_length=200)
+    text: str = Field(max_length=2000)
+
+
+class MemoryReviewSplitMemory(WireModel):
+    category: str = Field(max_length=40)
+    subject: str = Field(max_length=200)
+    text: str = Field(max_length=600)
+    # add: a new memory; update: adds to a saved one; skip: already saved.
+    action: Literal["add", "update", "skip"]
+    saved_subject: str | None = Field(default=None, max_length=200)
+    saved_text: str | None = Field(default=None, max_length=2000)
+    new_text: str | None = Field(default=None, max_length=1200)
+
+
+class MemoryReviewSplit(WireModel):
+    contacts_kept: int = Field(ge=0)
+    memories: list[MemoryReviewSplitMemory] = Field(max_length=2000)
+
+
+class MemoryReviewProposal(WireModel):
+    proposal_id: MemoryReviewProposalId
+    memory_id: str = Field(min_length=1, max_length=128)
+    action: Literal["keep", "remove", "merge", "rewrite", "split"]
+    reason_code: MemoryReviewReason
+    reason: str = Field(max_length=300)
+    subject: str = Field(max_length=200)
+    category: str = Field(max_length=40)
+    # The memory as saved (its start, for a long one) and its whole length.
+    text: str = Field(max_length=2000)
+    length: int = Field(ge=0)
+    # rewrite and merge: the text it will read; split: the person's record as it will read.
+    proposed_text: str | None = Field(default=None, max_length=4000)
+    into: MemoryReviewTarget | None = None
+    marks: list[Literal["long_record", "lesson", "person_record"]] = Field(max_length=3)
+    # Chosen at first. A long record, a lesson and the person's record never are.
+    selected: bool
+    # Kept, but the person may remove it themselves, confirming it by name (a long record or a lesson).
+    removable: bool
+    split: MemoryReviewSplit | None = None
+
+
+class MemoryReviewProposals(WireModel):
+    run_id: MemoryReviewRunId
+    revision: MemoryReviewRevision
+    items: list[MemoryReviewProposal] = Field(max_length=20000)
+
+
+class MemoryReviewChoice(WireModel):
+    """One approved proposal, with the person's edit of its text."""
+    proposal_id: MemoryReviewProposalId
+    text: str | None = Field(default=None, min_length=1, max_length=1500)
+    # Remove a kept long record or lesson; ``confirm`` repeats its subject.
+    remove: bool = False
+    confirm: str | None = Field(default=None, max_length=200)
+
+
+class MemoryReviewApply(WireModel):
+    command_id: UUID
+    client_session_id: UUID
+    revision: MemoryReviewRevision
+    choices: list[MemoryReviewChoice] = Field(min_length=1, max_length=20000)
+
+
+class MemoryReviewUndo(WireModel):
+    command_id: UUID
+    client_session_id: UUID
+
+
 class CustomToolLibraryReceipt(WireModel):
     command_id: UUID
     status: Literal["completed", "failed", "uncertain", "approval_required"]
@@ -4058,16 +5080,22 @@ class InsightReceipt(WireModel):
     snapshot: InsightsSnapshot
 
 
-# Learning (preview, O34): only in a build started with ROW_BOT_LEARNING_PREVIEW=1.
+# Learning (preview): in every build, off until the person turns it on (O34).
 
 
 class LearningSpending(WireModel):
     used_tokens: int = Field(ge=0)
-    limit_tokens: int = Field(ge=0, le=1_000_000_000)
+    # null: no limit (used_tokens still counts what Learning used).
+    limit_tokens: int | None = Field(ge=0, le=1_000_000_000)
     # The 1st of next month (local date): when the limit starts again.
     resets_on: str = Field(max_length=16)
     # The default chat model's name; Learning's own model calls use it. "" when none is chosen.
     model_name: str = Field(max_length=256)
+    # The default chat model runs on this computer: its calls count against no limit (D25).
+    model_local: bool = False
+    # Tokens of the limit kept for comparing methods (the strategy trials' unused 20% share, O178); 0 with no limit.
+    kept_for_comparing: int = Field(default=0, ge=0, le=1_000_000_000)
+    # Learning's other work has used all it may: the limit, less what is kept for comparing methods.
     limit_reached: bool
 
 
@@ -4131,6 +5159,10 @@ class LearningExamples(WireModel):
     # Examples the newest version wasn't trained on.
     new_examples: int = Field(ge=0)
     left_out: int = Field(ge=0)
+    # Replies from past chats that count once one chat here has used a tool (O113): their rows are framed like it.
+    waiting_for_tools: int = Field(default=0, ge=0)
+    # Examples that begin the way most of them do: training waits until they cover several kinds of work (FL13).
+    same_start: int = Field(default=0, ge=0)
 
 
 class LearningVersion(WireModel):
@@ -4208,6 +5240,26 @@ class LearningComparisonRow(WireModel):
     cells: list[LearningComparisonCell] = Field(max_length=3)
     # The new version against its baseline: better, no clear difference, worse, or too few tasks to tell.
     verdict: Literal["better", "same", "worse", "too_few"]
+    # The same against the main model (L-10); null when the main model wasn't compared.
+    main_verdict: Literal["better", "same", "worse", "too_few"] | None = None
+
+
+class LearningTradeOff(WireModel):
+    """L-10: the offered kind of work where the main model did clearly better than the new version: both
+    scores, and what the new version gives in return, from what the comparison measured or knows."""
+
+    kind: LearningKindOfWork
+    total: int = Field(ge=0)
+    new_passed: int = Field(ge=0)
+    new_counted: int = Field(ge=0)
+    main_passed: int = Field(ge=0)
+    main_counted: int = Field(ge=0)
+    new_seconds_per_task: float | None = Field(default=None, ge=0)
+    main_seconds_per_task: float | None = Field(default=None, ge=0)
+    # Whether the main model runs on this computer (null: unknown).
+    main_local: bool | None = None
+    # faster: at least 1.5 times, per task; on_this_computer: the main model is a cloud model.
+    gains: list[Literal["faster", "on_this_computer"]] = Field(min_length=1, max_length=2)
 
 
 class LearningComparison(WireModel):
@@ -4224,10 +5276,12 @@ class LearningComparison(WireModel):
     verdict: Literal["better", "mixed", "worse", "no_difference", "unclear"] | None = None
     line: str = Field(max_length=400)
     recommend: LearningKindOfWork | None = None
+    # Set when the main model did clearly better at the recommended kind of work (L-10).
+    trade_off: LearningTradeOff | None = None
     note: str = Field(max_length=400)
     coding_left_out: bool
     baseline_unavailable: bool
-    main_unavailable: Literal["no_main_model", "sign_in_unsupported", "main_failed"] | None = None
+    main_unavailable: Literal["no_main_model", "sign_in_unsupported", "main_failed", "limit"] | None = None
     reviewed: bool
 
 
@@ -4319,6 +5373,70 @@ class LearningHuggingFaceModel(WireModel):
     download_bytes: int = Field(ge=0)
 
 
+class LearningOpenModel(WireModel):
+    """A model found on Hugging Face (C1 Part 4): what it is, its licence, and whether Row-Bot can try it."""
+
+    id: str = Field(max_length=200)
+    repo: str = Field(max_length=192)
+    name: str = Field(max_length=128)
+    family: str | None = Field(default=None, max_length=32)
+    params_b: float | None = Field(default=None, ge=0)
+    licence: str = Field(max_length=96)
+    # permissive: just shown; terms: their key terms, the person's OK once; gated: request access on Hugging Face.
+    licence_kind: Literal["permissive", "terms", "gated"]
+    licence_url: str = Field(max_length=512)
+    terms: list[str] = Field(default_factory=list, max_length=6)
+    downloads: int = Field(ge=0)
+    # Why Row-Bot can't train it, in words (never attempted); None when it can be checked.
+    unsupported: str | None = Field(default=None, max_length=300)
+    # O131: whether this card could run it afterwards (about this much of its memory).
+    runs_here: bool
+    runs_here_gb: float | None = Field(default=None, ge=0)
+
+
+class LearningModelSearch(WireModel):
+    query: str = Field(max_length=80)
+    models: list[LearningOpenModel] = Field(max_length=20)
+    failure: Literal["unreachable", "not_found", "unreadable"] | None = None
+
+
+class LearningModelCheckItem(WireModel):
+    id: Literal["fits", "steps", "export", "tools"]
+    state: Literal["waiting", "running", "passed", "failed", "skipped"]
+    words: str = Field(max_length=300)
+
+
+class LearningModelSample(WireModel):
+    prompt: str = Field(max_length=300)
+    passed: bool
+
+
+class LearningCheckedModel(WireModel):
+    """A model the person chose to check on this computer, and what the check found (C1 Part 4)."""
+
+    id: str = Field(max_length=200)
+    repo: str = Field(max_length=192)
+    name: str = Field(max_length=128)
+    family: str | None = Field(default=None, max_length=32)
+    params_b: float | None = Field(default=None, ge=0)
+    licence: str = Field(max_length=96)
+    licence_kind: Literal["permissive", "terms", "gated"]
+    licence_url: str = Field(max_length=512)
+    terms: list[str] = Field(default_factory=list, max_length=6)
+    licence_agreed: bool
+    state: Literal["not_checked", "downloading", "checking", "passed", "failed", "stopped"]
+    stage: Literal["download", "fits", "steps", "export", "tools"] | None = None
+    failure: str | None = Field(default=None, max_length=64)
+    items: list[LearningModelCheckItem] = Field(max_length=4)
+    # The tool calls it was asked to make, as the person can read them.
+    sample: list[LearningModelSample] = Field(default_factory=list, max_length=6)
+    download_bytes: int = Field(ge=0)
+    downloaded_bytes: int = Field(ge=0)
+    # Where it trains once checked: this computer's card, and/or Hugging Face (its card).
+    trains_here: bool | None = None
+    hugging_face_flavor: str | None = Field(default=None, max_length=64)
+
+
 class LearningHuggingFaceGpu(WireModel):
     flavor: str = Field(max_length=64)
     label: str = Field(max_length=128)
@@ -4369,6 +5487,10 @@ class LearningHuggingFaceLastRun(WireModel):
     # O133: its uploaded examples and the run's files are deleted from Hugging Face (or couldn't be yet).
     cleaned: bool
     cleanup_failed: bool
+    # Training finished (and was paid for) but the run ended before its outputs were downloaded: the model stays
+    # in the person's Hugging Face account, at ``model_url``, to download or delete there.
+    model_kept: bool = False
+    model_url: str | None = Field(default=None, max_length=256)
 
 
 class LearningHuggingFace(WireModel):
@@ -4427,6 +5549,8 @@ class LearningPersonalModel(WireModel):
     stronger_model: LearningStartingModel | None = None
     # C1: training on Hugging Face (None while Learning is off).
     hugging_face: LearningHuggingFace | None = None
+    # C1 Part 4: models the person found on Hugging Face and checked (or is checking) on this computer.
+    other_models: list[LearningCheckedModel] = Field(default_factory=list, max_length=12)
 
 
 class LearningNeedsYou(WireModel):
@@ -4471,6 +5595,21 @@ class LearningOvernight(WireModel):
     method: Literal["switched", "kept"] | None = None
     method_version: int | None = Field(default=None, ge=1)
     method_words: str = Field(default="", max_length=200)
+    # L4b (while practice is on): the practice tasks it made up and ran ("Practised 12 document tasks it made
+    # up: 9 passed"), their kind of work when there was one, and whether coding practice waited for a container.
+    practised: int = Field(default=0, ge=0)
+    practised_passed: int = Field(default=0, ge=0)
+    practice_kind: LearningKindOfWork | None = None
+    practice_needs_container: bool = False
+
+
+class LearningQuickQuestion(WireModel):
+    """The quick question (L4b; UX §3): at most one a day, two answers to tap, ✕ never asks it again."""
+
+    id: str = Field(max_length=128)
+    question: str = Field(max_length=200)
+    answers: list[str] = Field(min_length=2, max_length=2)
+    kind: LearningKindOfWork | Literal["other"]
 
 
 class LearningMethodArm(WireModel):
@@ -4512,11 +5651,41 @@ class LearningMethodStep(WireModel):
 
 class LearningNextTrial(WireModel):
     """When the next strategy trial can run: once 30 new hidden problems have built up and the trials' share of
-    the month allows it."""
+    the month allows it; never while the person's experimental switch is off (O195)."""
 
-    state: Literal["waiting", "ready", "running", "limit"]
+    state: Literal["waiting", "ready", "running", "limit", "off"]
     fresh: int = Field(ge=0)
     needed: int = Field(ge=0)
+
+
+class LearningJobTest(WireModel):
+    """A job's latest test (L4c): the same items for the personal version and the main model, each output checked
+    the way the job's real output is."""
+
+    at: str = Field(max_length=64)
+    version: int = Field(ge=1)
+    # Items done by both (drafting: issues; practice: tasks asked), and how many passed for each.
+    asked: int = Field(ge=0)
+    personal_passed: int = Field(ge=0)
+    main_passed: int = Field(ge=0)
+    verdict: Literal["qualified", "not_matched", "too_few", "limit", "unavailable"]
+
+
+class LearningJob(WireModel):
+    """Who does one of Learning's own jobs (L4c; designs §6 "Jobs your personal model does")."""
+
+    job: Literal["drafting", "practice"]
+    by: Literal["personal", "main"]
+    version: int | None = Field(default=None, ge=1)
+    # The main model's name ("GPT-6.1 Sol"), whoever does the job now.
+    main_model: str = Field(max_length=128)
+    since: str | None = Field(default=None, max_length=64)
+    # Why it went back to the main model, when it did.
+    reason: Literal["", "not_matched", "new_version", "not_served"] = ""
+    last: LearningJobTest | None = None
+    # This month: the personal model's tokens and graphics-card time for this job.
+    tokens: int = Field(default=0, ge=0)
+    seconds: float = Field(default=0.0, ge=0)
 
 
 class LearningMethod(WireModel):
@@ -4534,6 +5703,8 @@ class LearningMethod(WireModel):
     history: list[LearningMethodStep] = Field(default_factory=list, max_length=30)
     can_undo: bool = False
     next_trial: LearningNextTrial
+    # L4c (a build with the jobs switch on): who does drafting and making practice tasks.
+    jobs: list[LearningJob] = Field(default_factory=list, max_length=4)
 
 
 class LearningChangeWhy(WireModel):
@@ -4541,6 +5712,8 @@ class LearningChangeWhy(WireModel):
 
     chats: int = Field(ge=0)
     corrections: int = Field(ge=0)
+    # How many of the corrections were kept back to test the change (never shown to the drafting, E10).
+    held_back: int = Field(default=0, ge=0)
     stops: int = Field(ge=0)
     retries: int = Field(ge=0)
     denials: int = Field(ge=0)
@@ -4567,6 +5740,8 @@ class LearningChangeTest(WireModel):
     # "Testing used 85K tokens · Small test, so expect some variation."
     note: str = Field(max_length=300)
     small: bool
+    # Too few chats of its own kind of work to tell any difference from chance: "Too small a test to tell".
+    too_small: bool = False
     tested_at: str | None = Field(default=None, max_length=64)
     # Experiment details: the mean paired difference on its kind of work, in points, and its 95% interval.
     difference: float | None = None
@@ -4603,6 +5778,11 @@ class LearningChangeView(WireModel):
     snoozed: bool = False
     # A lesson Row-Bot saved for itself during a chat, being tested.
     agent_saved: bool = False
+    # A skill edit: the skill it changes, by the name Skills shows.
+    skill: str = Field(default="", max_length=200)
+    # A skill edit whose skill changed after it was tested (edited: test it again on what the skill says now), or
+    # after it went in (in use: Undo would remove those changes too, so the skill is changed in Skills instead).
+    skill_changed: bool = False
 
 
 class LearningTestingNow(WireModel):
@@ -4644,7 +5824,11 @@ class LearningRunnerStatus(WireModel):
         "train_off", "hugging_face", "no_engine", "no_data", "quiet_hours", "after_dream", "now", "in_use", "chat",
         "workflow", "indexing", "dream", "you", "app_closed", "worker_stopped", "out_of_gpu_memory", "out_of_disk",
         "cannot_resume", "data_unreadable", "engine_error", "learning_off", "learning_paused", "extraction",
-        "planned", "planning", "up_to_date", "gpu_busy", "memory_busy", "comparing",
+        "planned", "planning", "up_to_date", "gpu_busy", "memory_busy", "comparing", "narrow_data",
+        # The newest version couldn't start: the next one waits for the person's Train now (L-7).
+        "couldnt_start",
+        # The examples are being counted (L-4): the count is never made on a screen's read.
+        "counting",
         "hf_signed_out", "hf_no_model", "hf_unknown", "hf_first_run", "hf_over_cap", "hf_no_credit", "hf_network",
         "hf_busy", "hf_not_confirmed",
     ] | None = None
@@ -4726,6 +5910,10 @@ class LearningSnapshot(WireModel):
     testing_now: LearningTestingNow | None = None
     # L4a: how Row-Bot learns (while Learning is on).
     method: LearningMethod | None = None
+    # L4b: the quick question waiting for the person (while it is on).
+    quick_question: LearningQuickQuestion | None = None
+    # Home's one-time note that Learning is on, until the person closes it or turns Learning on themselves (O195).
+    introduce: bool = False
 
 
 class LearningNamedValue(WireModel):
@@ -4853,7 +6041,8 @@ class LearningLessonView(WireModel):
     # learning: tested and put into use by Learning (E5); agent_saved: Row-Bot saved it for itself during
     # a chat (Not tested, with Test it).
     origin: Literal["agent_saved", "learning"]
-    status: Literal["not_tested", "testing", "tested_better", "tested_not_better", "in_use", "off"]
+    # removed: in use, but its memory was removed outside Lessons (it shows In use again if that's undone).
+    status: Literal["not_tested", "testing", "tested_better", "tested_not_better", "in_use", "off", "removed"]
     kind: LearningAnyKind | None = None
     # How often recall used it this month ("used 12 times this month").
     used: int = Field(default=0, ge=0)
@@ -4868,12 +6057,12 @@ class LearningLessonPage(WireModel):
 
 
 class LearningSetupChoices(WireModel):
+    """Turn on Learning's choices. The personal model is set up in Personal model, never here (O195)."""
+
     sources: LearningSourcesSnapshot
     apply_mode: Literal["ask_first", "automatic"]
-    monthly_token_limit: int = Field(ge=0, le=1_000_000_000)
-    train_in_quiet_hours: bool
-    train_where: Literal["this_computer", "hugging_face"]
-    starting_model: Literal["qwen3.5-9b"] = "qwen3.5-9b"
+    # Tokens a month (0: no Learning model calls); null: no limit, its spending still shows.
+    monthly_token_limit: int | None = Field(ge=0, le=1_000_000_000)
 
 
 class LearningCommand(WireModel):
@@ -4889,9 +6078,9 @@ class LearningCommand(WireModel):
         "export_version", "delete_version", "save_advanced", "reset_advanced", "retrain_without", "dismiss",
         "review_version", "use_smaller_model", "change_starting_model",
         "test_change", "use_change", "undo_change", "not_now_change", "dont_suggest_change", "edit_change",
-        "test_lesson", "delete_lesson", "undo_method",
+        "test_lesson", "delete_lesson", "undo_method", "answer_question", "dismiss_question", "close_intro",
         "hf_sign_in", "hf_cancel_sign_in", "hf_sign_out", "hf_choose_model", "hf_choose_flavor", "hf_set_cap",
-        "hf_start", "hf_cancel",
+        "hf_start", "hf_cancel", "check_model", "stop_model_check", "forget_model",
         "hf_check_now",
     ]
     setup: LearningSetupChoices | None = None
@@ -4916,7 +6105,8 @@ class LearningCommand(WireModel):
     tool_call_id: str = Field(default="", max_length=256)
     category: Literal["wrong_answer", "wrong_tool_or_step", "ignored_instructions", "other"] | None = None
     note: str = Field(default="", max_length=2000)
-    # Teach's optional "What should it have done?" (L3b).
+    # Teach's optional "What should it have done?" (L3b); the quick question's answer tapped (L4b, with its id
+    # in ``item_id``).
     answer: str = Field(default="", max_length=2000)
     signal_id: str = Field(default="", max_length=128)
     # L3b: the change an action is for (a lesson's memory for test_lesson and delete_lesson), and an Edit's
@@ -4930,6 +6120,8 @@ class LearningCommand(WireModel):
     quote_cost_cents: int | None = Field(default=None, ge=0, le=100_000)
     # hf_choose_flavor: the Hugging Face card (one the recipe offers).
     flavor: str = Field(default="", max_length=64, pattern=r"^$|^[a-z0-9][a-z0-9-]{0,63}$")
+    # check_model: the person agreed to the model's licence in the same ask (a licence with terms).
+    licence_ok: bool | None = None
 
 
 class LearningReceipt(WireModel):
@@ -5298,12 +6490,15 @@ class RecordingView(WireModel):
     ended_at: str | None = Field(max_length=80)
     # How long it has recorded (so far, or in all).
     seconds: float = Field(ge=0)
-    # It stops by itself after this long.
-    max_seconds: int = Field(ge=1)
-    stopped_by: Literal["", "you", "agent", "limit", "size", "conversation", "quit", "closed", "error"]
+    # It stops by itself after this long (0: it records until it's stopped, a browser recording).
+    max_seconds: int = Field(ge=0)
+    stopped_by: Literal["", "you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error"]
     # The saved video, shown with a preview (None until it is saved).
     media_ref: str | None = Field(max_length=512)
+    # A long browser recording's later parts, in order, after its first (``media_ref``).
+    later_parts: list[str] = Field(max_length=1000)
     mime_type: Literal["video/mp4"] | None
+    # Every part together.
     size_bytes: int | None = Field(ge=0)
     # Why there is no video: not saved, too large for the chat, or nothing was recorded.
     problem: Literal["", "not_saved", "too_large", "nothing_recorded"]
@@ -5359,6 +6554,18 @@ class VideoEditPage(WireModel):
 
 VideoProjectId = Annotated[str, StringConstraints(pattern=r"^vid-[0-9a-f]{8}$")]
 VideoSceneId = Annotated[str, StringConstraints(pattern=r"^s[0-9a-f]{6}$")]
+VideoFootage = Literal["clip", "picture", "ai", "card", "screen"]
+VideoRecipe = Literal["", "film", "youtube", "vlog", "montage", "explainer", "demo", "short"]
+VideoGrade = Literal["natural", "warm", "cinematic", "vivid", "bw"]
+VideoTransitions = Literal["cut", "crossfade"]
+# How captions look: in a box, clean (a soft shadow), bold, centred, or a short's big words, one lit as it's said.
+VideoCaptionStyle = Literal["box", "clean", "bold", "title", "word"]
+
+
+class VideoChapter(WireModel):
+    """Where a chapter of a made video starts, and its title (C7): for a YouTube description."""
+    at: float = Field(ge=0)
+    title: str = Field(max_length=120)
 
 
 class VideoScene(WireModel):
@@ -5382,6 +6589,19 @@ class VideoScene(WireModel):
     # What the live preview plays: its video and its voice line, by reference (None when there's none to play).
     source_ref: str | None = Field(default=None, max_length=512)
     voice_ref: str | None = Field(default=None, max_length=512)
+    # Its storyboard card (C1): its footage type (with no source, footage still to make, unless a card), what it
+    # shows, its music cue, whether the person approved it, whether it has a frame to show (its frame route), and
+    # how the made video got it: drawn now ("new"), unchanged from before ("reused"), or "" (a card, or not made).
+    footage: VideoFootage = "clip"
+    shows: str = Field(default="", max_length=200)
+    cue: str = Field(default="", max_length=80)
+    approved: bool = False
+    has_frame: bool = False
+    made: Literal["", "new", "reused"] = ""
+    # Its sound (C6): who says its line (a character, in its own voice; "" the narrator), and its effects and
+    # ambience (built-in names such as "whoosh" or "rain", or sound files in the chat by name).
+    speaker: str = Field(default="", max_length=40)
+    effects: list[str] = Field(default_factory=list, max_length=4)
 
 
 class VideoSceneWrite(WireModel):
@@ -5394,6 +6614,19 @@ class VideoSceneWrite(WireModel):
     zoom: list[float] | None = Field(default=None, min_length=4, max_length=4)
     card: str = Field(default="", max_length=120)
     line: str = Field(default="", max_length=300)
+    # Its storyboard card: left out, a scene keeps its own.
+    footage: VideoFootage | None = None
+    shows: str | None = Field(default=None, max_length=200)
+    frame: str | None = Field(default=None, max_length=512)
+    cue: str | None = Field(default=None, max_length=80)
+    speaker: str | None = Field(default=None, max_length=40)
+    effects: list[Annotated[str, StringConstraints(max_length=120)]] | None = Field(default=None, max_length=4)
+
+
+class VideoCastMember(WireModel):
+    """A character who speaks in a video, and the voice its lines are said in (C6)."""
+    name: str = Field(min_length=1, max_length=40)
+    voice: str = Field(max_length=64)
 
 
 class VideoVersionView(WireModel):
@@ -5406,30 +6639,59 @@ class VideoVersionView(WireModel):
 
 class VideoExportView(WireModel):
     """The same version in another shape, or as a GIF: the edit that makes it."""
-    shape: Literal["16:9", "1:1", "9:16", "gif"]
+    shape: Literal["16:9", "1:1", "9:16", "4:5", "gif"]
     edit: VideoEditView
 
 
 class VideoProjectExport(WireModel):
-    shape: Literal["16:9", "1:1", "9:16", "gif"]
+    shape: Literal["16:9", "1:1", "9:16", "4:5", "gif"]
+
+
+VideoPlatform = Literal["youtube", "shorts", "tiktok", "reels", "instagram", "facebook", "x", "linkedin"]
+
+
+class VideoPublishFile(WireModel):
+    """A file of a publish kit in the chat's files: a thumbnail in a shape, or the subtitles in a format."""
+    name: str = Field(min_length=1, max_length=240)
+    ref: str = Field(min_length=1, max_length=512)
+    shape: Literal["", "16:9", "1:1", "9:16", "4:5"] = ""
+    format: Literal["", "srt", "vtt"] = ""
+
+
+class VideoPublishKit(WireModel):
+    """A made version's publish kit (C10), made when the person named where it's going: the post's title and
+    description (YouTube's limits), a YouTube video's chapters, a thumbnail in each platform's shape, and its
+    subtitles. Each platform's video is the version's own, or its export in that shape."""
+    platforms: list[VideoPlatform] = Field(min_length=1, max_length=8)
+    title: str = Field(max_length=100)
+    description: str = Field(max_length=5000)
+    chapters: list[VideoChapter] = Field(default_factory=list, max_length=200)
+    thumbnails: list[VideoPublishFile] = Field(max_length=4)
+    subtitles: list[VideoPublishFile] = Field(max_length=2)
 
 
 class VideoBrand(WireModel):
     """The brand kit (5.3.1 B3): the look every video project uses unless a version turns it off."""
     colour: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
-    captions: Literal["box", "bold", "title"]
+    captions: VideoCaptionStyle
     # A picture from Library › Media, by its reference; "" for none.
     logo: str = Field(max_length=512)
     logo_corner: Literal["top-left", "top-right", "bottom-left", "bottom-right"]
     intro: str = Field(max_length=120)
     outro: str = Field(max_length=120)
     music_mood: Literal["calm", "upbeat", "focused", "warm"]
-    # Footage on the backdrop or edge to edge; a camera that follows what was done or stays still.
-    framing: Literal["framed", "full"] = "framed"
-    camera: Literal["follow", "still"] = "follow"
+    # Footage edge to edge (the default) or inset on the backdrop; a camera that follows what was done (zooming in
+    # and ringing it), spotlights it or stays still (C9).
+    framing: Literal["framed", "full"] = "full"
+    camera: Literal["follow", "spotlight", "still"] = "follow"
     # The voice that says every video's lines ("" the one chosen in Settings) and its speed.
     voice: str = Field(default="", max_length=64)
     voice_speed: float = Field(default=1.0, ge=0.9, le=1.25)
+    # Every video's mix is brought to this loudness (LUFS): -14 for social video.
+    loudness: float = Field(default=-14.0, ge=-24, le=-10)
+    # Every word's typeface, and how titles, lower thirds and the end card look (C5).
+    font: Literal["sans", "modern", "serif", "display"] = "sans"
+    titles: Literal["studio", "minimal", "bold"] = "studio"
 
 
 class VideoProjectView(WireModel):
@@ -5441,16 +6703,24 @@ class VideoProjectView(WireModel):
     # Every kept version, newest first.
     versions: list[VideoVersionView] = Field(max_length=50)
     number: int = Field(ge=1)
-    scenes: list[VideoScene] = Field(max_length=60)
+    # The storyboard's one line: what the video is ("" none).
+    logline: str = Field(default="", max_length=160)
+    scenes: list[VideoScene] = Field(max_length=200)
     # The scenes this version added or changed against the one before it.
-    changed: list[VideoSceneId] = Field(max_length=60)
+    changed: list[VideoSceneId] = Field(max_length=200)
+    # A music file, "fit" (music made to fit the cut, in ``music_mood``: the version's own, else the brand kit's) or
+    # "" none; and the cuts on its beat.
     music: str = Field(max_length=200)
     music_volume: float = Field(ge=0, le=1)
+    music_mood: Literal["", "calm", "upbeat", "focused", "warm"] = ""
+    on_beat: bool = False
+    # The voice each character who speaks is said in.
+    cast: list[VideoCastMember] = Field(default_factory=list, max_length=200)
     # One voice file said over the whole video ("" none): its scenes' lines then aren't said one by one.
     narration: str = Field(default="", max_length=200)
     captions: bool
     voice_lines: bool
-    # draft (not made yet), voicing, rendering, made, failed or stopped.
+    # draft (a storyboard: not made yet), voicing, rendering, made, failed or stopped.
     status: Literal["draft", "voicing", "rendering", "made", "failed", "stopped"]
     problem: str = Field(max_length=400)
     # The edit that makes (or made) this version's video.
@@ -5459,27 +6729,54 @@ class VideoProjectView(WireModel):
     checks: list[str] = Field(max_length=12)
     checks_passed: bool | None
     # Its shape ("" keeps its first video's), and its exports in other shapes or as a GIF.
-    aspect: Literal["", "16:9", "1:1", "9:16"]
-    exports: list[VideoExportView] = Field(max_length=4)
+    aspect: Literal["", "16:9", "1:1", "9:16", "4:5"]
+    exports: list[VideoExportView] = Field(max_length=5)
     # Made with the brand kit.
     brand: bool
     # Its own voice and speed for its lines ("" and 0: the brand kit's).
     voice: str = Field(default="", max_length=64)
     voice_speed: float = Field(default=0.0, ge=0, le=1.25)
+    # Its look as it's made (C5): its kind ("" none), and its grade, grain, letterbox and transitions (its own, else
+    # its kind's); its footage's colour is matched to one look first.
+    recipe: VideoRecipe = ""
+    grade: VideoGrade = "natural"
+    grain: bool = False
+    letterbox: bool = False
+    transitions: VideoTransitions = "cut"
+    # How its captions look (its own, else its kind's, else the brand kit's), and a made video's chapters (C7).
+    caption_style: VideoCaptionStyle = "box"
+    chapters: list[VideoChapter] = Field(default_factory=list, max_length=200)
     # The made video's review sheet in the chat's files: frames of each scene, labelled ("" none yet).
     review_sheet: str = Field(default="", max_length=200)
+    # Its publish kit, made when the person named a platform (C10); None none.
+    publish: VideoPublishKit | None = None
 
 
 class VideoProjectChange(WireModel):
     """The person's change in the Video panel, made on version ``base``: a new version, then its video."""
     base: int = Field(ge=1)
-    scenes: list[VideoSceneWrite] = Field(min_length=1, max_length=60)
+    scenes: list[VideoSceneWrite] = Field(min_length=1, max_length=200)
     title: str = Field(default="", max_length=80)
     music_volume: float | None = Field(default=None, ge=0, le=1)
     captions: bool | None = None
     brand: bool | None = None
     voice: str | None = Field(default=None, max_length=64)
+    # A voice for a character who speaks (kept with a saved character in Library › Media).
+    cast: list[VideoCastMember] | None = Field(default=None, max_length=200)
+    # Its look (C5): left out, the version's own (else its kind's).
+    grade: VideoGrade | None = None
+    grain: bool | None = None
+    letterbox: bool | None = None
+    transitions: VideoTransitions | None = None
+    caption_style: VideoCaptionStyle | None = None
     note: str = Field(default="", max_length=200)
+
+
+class VideoSceneApproval(WireModel):
+    """The person approves storyboard scenes of version ``base`` as they are, or takes that back (C1)."""
+    base: int = Field(ge=1)
+    scene_ids: list[VideoSceneId] = Field(min_length=1, max_length=200)
+    approved: bool
 
 
 class VideoProjectRestore(WireModel):
@@ -5503,18 +6800,66 @@ class RowBotSandboxView(WireModel):
     problem: str = Field(max_length=300)
     # No chat model chosen in it yet: the person opens it and signs in to a provider once (decision 4).
     needs_model: bool = False
+    # The person's sign-ins it may use, by name (SB4): copied into its own keychain entry when it was made.
+    sign_ins: list[str] = Field(max_length=64)
+    # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to its pack.
+    saved_at: float | None = None
 
 
 class SandboxPackView(WireModel):
     pack: SandboxPack
     name: str = Field(max_length=80)
+    about: str = Field(default="", max_length=200)
+
+
+class RowBotSignInView(WireModel):
+    """One of the person's sign-ins a new sandbox may use (SB4), and how: an API key saved in this Row-Bot,
+    ``copied``; a ChatGPT or Grok sign-in, ``lent`` while the sandbox runs; or the Claude plan, used through the
+    person's own Claude app and its own sign-in (``own_app``), never copied."""
+    provider_id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=80)
+    how: Literal["copied", "lent", "own_app"] = "copied"
 
 
 class RowBotSandboxPage(WireModel):
-    items: list[RowBotSandboxView] = Field(max_length=5)
+    items: list[RowBotSandboxView] = Field(max_length=500)
     packs: list[SandboxPackView] = Field(max_length=8)
+    # The person's sign-ins a new one may use: keys copied, ChatGPT or Grok lent, the Claude plan through their own
+    # Claude app (no Claude credential is ever read or copied).
+    sign_ins: list[RowBotSignInView] = Field(max_length=64)
     # False inside a sandbox: a sandbox starts no sandboxes of its own.
     available: bool
+
+
+class WatchWorkflowDraft(WireModel):
+    """What "Make this a workflow" fills the workflow editor with (B4); the person reviews it and saves."""
+
+    name: str = Field(min_length=1, max_length=80)
+    prompt: str = Field(min_length=1, max_length=4000)
+    every_minutes: int = Field(ge=1, le=10080)
+
+
+class WatchView(WireModel):
+    """A watch (B4): it checks a command, a page or a question again and again and speaks up only on a change."""
+
+    mode: Literal["command", "page", "judged"]
+    # The command, the page's address or the question.
+    target: str = Field(max_length=500)
+    checks: int = Field(ge=0)
+    changes: int = Field(ge=0)
+    max_changes: int = Field(ge=1)
+    # The last check's time (ISO 8601 in UTC with its offset), "" before the first.
+    checked_at: str = Field(max_length=32)
+    # The last check's result in a line: "No change", "Couldn't check: …", or a judged check's own line.
+    result: str = Field(max_length=200)
+    trouble: bool
+    checking: bool
+    # What its checks and the turns it started used; the cost only when the provider says it.
+    tokens: int = Field(ge=0)
+    cost_usd: float | None = Field(default=None, ge=0)
+    ended: Literal["", "expired", "capped"] = ""
+    can_extend: bool
+    workflow: WatchWorkflowDraft
 
 
 class WaitView(WireModel):
@@ -5523,12 +6868,18 @@ class WaitView(WireModel):
     wait_id: str = Field(pattern=r"^[0-9a-f]{12}$")
     conversation_id: OpaqueId
     conversation_title: str = Field(max_length=160)
-    kind: Literal["process", "check", "time", "conversation"]
+    kind: Literal["process", "check", "time", "conversation", "watch", "video"]
     label: str = Field(min_length=1, max_length=120)
-    # "checks every 5 min", "at 14:00" or "watching".
+    # "checks every 5 min" or "watching"; a watch's "every 10 min" or "every 5–60 min"; "" for a time wait.
     how: str = Field(max_length=40)
+    # When a time wait carries on, "" for the others; and until when any wait waits. ISO 8601 in UTC with its
+    # offset: the client writes them in the viewer's own zone (M5, M11).
+    at: str = Field(default="", max_length=32)
     until: str = Field(max_length=32)
-    status: Literal["waiting", "due"]
+    # "paused" is only ever a watch; "ended", a watch that ran out or reached its change cap and keeps its card
+    # (with "Make this a workflow") until the person puts it away.
+    status: Literal["waiting", "due", "paused", "ended"]
+    watch: WatchView | None = None
 
 
 class WaitPage(WireModel):
@@ -5536,9 +6887,325 @@ class WaitPage(WireModel):
     items: list[WaitView] = Field(max_length=500)
 
 
+class WatchCreate(WireModel):
+    """``/watch 10m https://…`` or ``/watch 5m `cmd` `` (B4), set with no model call. A command must only read;
+    one that doesn't is refused with ``watch_needs_approval`` and goes to the model, which shows the card."""
+
+    mode: Literal["command", "page"]
+    target: str = Field(min_length=1, max_length=500)
+    # 0: it paces itself (every 5 minutes, slower while nothing changes, up to an hour).
+    every_minutes: float = Field(ge=0, le=1440)
+
+
+class WatchControl(WireModel):
+    """The watch card's Pause, Resume, Check now and Extend (B4)."""
+
+    action: Literal["pause", "resume", "check_now", "extend"]
+
+
+# --- Proactive Row-Bot (5.3.4) ------------------------------------------------------------------------------
+
+ProactiveKind = Literal["follow_up", "meeting_prep", "brief", "date", "change", "workflow_offer"]
+ProactiveSource = Literal["mail", "calendar", "chats", "memory", "workflows", "monitor"]
+ProactiveLevel = Literal["off", "quiet", "balanced", "eager"]
+ProactiveRuleType = Literal["never_about", "fewer", "not_at_time"]
+ProactiveClock = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
+ProactiveMomentId = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]
+ProactiveTime = Annotated[str, Field(max_length=40)]
+
+
+class ProactiveAction(WireModel):
+    """One of a moment's (at most two) actions: the client performs it, then reports it with ``act``."""
+
+    id: str = Field(min_length=1, max_length=40, pattern=r"^[a-z_]+$")
+    label: str = Field(min_length=1, max_length=60)
+
+
+class ProactiveMomentView(WireModel):
+    """One thing worth the person's attention (a moment), as For you and Buddy show it."""
+
+    moment_id: ProactiveMomentId
+    kind: ProactiveKind
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(max_length=4000)
+    urgency: Literal["normal", "urgent"]
+    state: Literal["pending", "shown", "acted", "dismissed", "ignored", "expired", "dropped_stale"]
+    # Where it went: "" not yet, "brief" carried by the morning brief, or the one surface it fired on.
+    surface: Literal["", "for_you", "brief", "buddy", "notice", "desktop", "push", "channel"]
+    created_at: ProactiveTime
+    due_at: ProactiveTime
+    expires_at: ProactiveTime
+    shown_at: ProactiveTime
+    actions: list[ProactiveAction] = Field(max_length=2)
+    # What Row-Bot prepared for it (a brief or a drafted reply), "" when nothing.
+    prepared_ref: str = Field(max_length=64)
+    evidence_count: int = Field(ge=0, le=20)
+    # For you's group, decided on the server from what the moment is about (never from when it was shown).
+    group: Literal["now", "later_today", "ready"] = "ready"
+    # When the thing it's about happens (a meeting's start), "" when it has no time of its own.
+    starts_at: ProactiveTime = ""
+
+
+class ProactiveMomentPage(WireModel):
+    """For you: the open moments, urgent first."""
+
+    schema_version: Literal[1]
+    items: list[ProactiveMomentView] = Field(max_length=200)
+
+
+class ProactiveEvidence(WireModel):
+    """A source a moment rests on: an event, a message, a memory, a conversation, a workflow run, a check."""
+
+    type: Literal["event", "message", "thread", "memory", "conversation", "workflow_run", "check", "ask"]
+    id: str = Field(max_length=300)
+    label: str = Field(max_length=300)
+    source: str = Field(max_length=300)
+
+
+class ProactiveActivityEntry(WireModel):
+    """One line of the Activity log: a pass (silent ones too), a moment's step, a rule or a kind going quiet."""
+
+    entry_id: int = Field(ge=1, le=9007199254740991)
+    at: ProactiveTime
+    kind: Literal["pass", "moment", "rule", "quiet"]
+    summary: str = Field(max_length=500)
+    moment_id: str = Field(max_length=16, pattern=r"^([0-9a-f]{16})?$")
+
+
+class ProactiveMomentDetail(WireModel):
+    """"Why this?": a moment with its evidence, why it got through, and its history."""
+
+    schema_version: Literal[1]
+    moment: ProactiveMomentView
+    # The chat an ``act`` with ``continue_in_chat`` carried on in (open it); "" otherwise.
+    conversation_id: str = Field(max_length=256)
+    # The draft workflow an ``act`` with ``make_workflow`` made (open it for review: it is off and
+    # unscheduled); "" otherwise.
+    workflow_id: str = Field(default="", max_length=64)
+    summary: str = Field(max_length=2000)
+    evidence: list[ProactiveEvidence] = Field(max_length=20)
+    why: list[Annotated[str, Field(max_length=300)]] = Field(max_length=8)
+    history: list[ProactiveActivityEntry] = Field(max_length=50)
+
+
+class ProactiveFeedback(WireModel):
+    """What the person did with a moment. ``less_like_this`` names its scope; ``act`` may name the action."""
+
+    action: Literal["act", "dismiss", "not_now", "less_like_this"]
+    scope: Literal["", "topic", "kind", "time"] = ""
+    action_id: str = Field(default="", max_length=40, pattern=r"^[a-z_]*$")
+
+
+class ProactiveActivityPage(WireModel):
+    schema_version: Literal[1]
+    items: list[ProactiveActivityEntry] = Field(max_length=200)
+    # Pass as ``before`` for the next (older) page; null at the end.
+    next_before: int | None = Field(ge=1, le=9007199254740991)
+
+
+class ProactiveLevelView(WireModel):
+    id: ProactiveLevel
+    label: str = Field(max_length=40)
+    example: str = Field(max_length=300)
+
+
+class ProactiveSourceView(WireModel):
+    id: ProactiveSource
+    label: str = Field(max_length=60)
+    on: bool
+    privacy: str = Field(max_length=400)
+    # One of the person's apps for it is on and signed in (mail, calendar); Row-Bot's own are always.
+    connected: bool = True
+
+
+class ProactiveKindCounts(WireModel):
+    """A kind's last 30 days: reached a surface, acted on, dismissed, left alone. Kept on this computer."""
+
+    shown: int = Field(default=0, ge=0, le=1_000_000)
+    acted: int = Field(default=0, ge=0, le=1_000_000)
+    dismissed: int = Field(default=0, ge=0, le=1_000_000)
+    ignored: int = Field(default=0, ge=0, le=1_000_000)
+
+
+class ProactiveKindView(WireModel):
+    id: ProactiveKind
+    label: str = Field(max_length=60)
+    on: bool
+    # May reach a chat app when the person is away.
+    urgent: bool
+    # Went quiet after being ignored; turning it on again lets it speak.
+    quieted: bool
+    last_30_days: ProactiveKindCounts = Field(default_factory=ProactiveKindCounts)
+
+
+class ProactiveRuleView(WireModel):
+    rule_id: str = Field(pattern=r"^[0-9a-f]{12}$")
+    type: ProactiveRuleType
+    kind: Literal["", "follow_up", "meeting_prep", "brief", "date", "change", "workflow_offer"]
+    topic: str = Field(max_length=120)
+    hour: int = Field(ge=-1, le=23)
+    words: str = Field(max_length=200)
+
+
+class ProactiveSettingsView(WireModel):
+    """Settings › Proactive: the person's choices, each source's privacy line, and their rules."""
+
+    schema_version: Literal[1]
+    level: ProactiveLevel
+    levels: list[ProactiveLevelView] = Field(max_length=4)
+    quiet_start: ProactiveClock
+    quiet_end: ProactiveClock
+    day_end: ProactiveClock
+    follow_up_days: int = Field(ge=1, le=30)
+    desktop_context: bool
+    desktop_context_privacy: str = Field(max_length=400)
+    sources: list[ProactiveSourceView] = Field(max_length=6)
+    kinds: list[ProactiveKindView] = Field(max_length=6)
+    # The chat app urgent kinds may reach when the person is away ("" none).
+    channel: str = Field(max_length=64)
+    # The end-of-day wrap comes at day_end (off at Quiet, on at Balanced and Eager until the person chooses).
+    wrap: bool = False
+    # The first-run introduction was answered or dismissed (once per person, on any device).
+    introduced: bool = False
+    rules: list[ProactiveRuleView] = Field(max_length=200)
+    privacy: str = Field(max_length=600)
+
+
+class ProactiveSettingsChange(WireModel):
+    """A change to some of the choices; what is left out stays as it is."""
+
+    level: ProactiveLevel | None = None
+    quiet_start: ProactiveClock | None = None
+    quiet_end: ProactiveClock | None = None
+    day_end: ProactiveClock | None = None
+    follow_up_days: int | None = Field(default=None, ge=1, le=30)
+    desktop_context: bool | None = None
+    sources: dict[ProactiveSource, bool] | None = Field(default=None, max_length=6)
+    kinds: dict[ProactiveKind, bool] | None = Field(default=None, max_length=6)
+    urgent_kinds: list[ProactiveKind] | None = Field(default=None, max_length=6)
+    channel: str | None = Field(default=None, max_length=64)
+    # The person's own choice for the end-of-day wrap, whatever the level.
+    wrap: bool | None = None
+    introduced: bool | None = None
+
+
+class ProactiveRuleWrite(WireModel):
+    type: ProactiveRuleType
+    kind: Literal["", "follow_up", "meeting_prep", "brief", "date", "change", "workflow_offer"] = ""
+    topic: str = Field(default="", max_length=120)
+    hour: int = Field(default=-1, ge=-1, le=23)
+
+
+class ProactiveDraftSendCard(WireModel):
+    """The approval card for sending a reply Row-Bot drafted: always shown, under every approval level."""
+
+    binding: str = Field(max_length=300)
+    action: str = Field(max_length=300)
+    destination: str = Field(max_length=300)
+    account: str = Field(max_length=300)
+    subject: str = Field(max_length=300)
+    text: str = Field(max_length=20_000)
+    reason: str = Field(max_length=300)
+    asked_at: ProactiveTime
+
+
+class ProactiveDraftView(WireModel):
+    """Something Row-Bot prepared for a moment (a meeting brief, a drafted reply): saved, never sent."""
+
+    schema_version: Literal[1] = 1
+    draft_id: str = Field(pattern=r"^[0-9a-f]{16}$")
+    moment_id: ProactiveMomentId
+    kind: Literal["brief", "reply"]
+    title: str = Field(max_length=200)
+    # As the person last saved it (Row-Bot's own words until then).
+    body: str = Field(max_length=20_000)
+    created_at: ProactiveTime
+    # A reply's recipient, subject and the thread it answers ("" for a brief, or when unknown).
+    reply_to: str = Field(default="", max_length=320)
+    subject: str = Field(default="", max_length=300)
+    thread: str = Field(default="", max_length=300)
+    # The person's mail app it goes out through: "Gmail", "Outlook" or "".
+    app: str = Field(default="", max_length=40)
+    updated_at: ProactiveTime = ""
+    sent_at: ProactiveTime = ""
+    # Why it can't be sent now, in words ("" when it can).
+    send_blocked: str = Field(default="", max_length=200)
+    # The approval card while sending it waits for the person's answer (null otherwise).
+    send: ProactiveDraftSendCard | None = None
+
+
+class ProactiveDraftPage(WireModel):
+    schema_version: Literal[1]
+    items: list[ProactiveDraftView] = Field(max_length=100)
+
+
+class ProactiveDraftEdit(WireModel):
+    """The person's edits to a drafted reply; ``to`` and ``subject`` stay as they are when left out."""
+
+    body: str = Field(max_length=20_000)
+    to: str | None = Field(default=None, max_length=320)
+    subject: str | None = Field(default=None, max_length=300)
+
+
+class ProactiveDraftSendAnswer(WireModel):
+    """The person's answer on the card, carrying the binding of exactly the card they saw."""
+
+    binding: str = Field(min_length=1, max_length=300)
+    approved: bool
+
+
+class ProactiveDraftSendOutcome(WireModel):
+    """sent (after approval), denied (nothing sent), changed (the reply changed since the card: look again)
+    or failed (the mail app couldn't send it)."""
+
+    schema_version: Literal[1]
+    outcome: Literal["sent", "denied", "changed", "failed"]
+    words: str = Field(max_length=300)
+    draft: ProactiveDraftView
+
+
+class ProactivePreviewItem(WireModel):
+    moment_id: ProactiveMomentId
+    kind: ProactiveKind
+    title: str = Field(max_length=200)
+    # When it would have come up ("" when it stays on Home).
+    at: ProactiveTime
+    # The surface it went to, or would have: Buddy's bubble, a desktop or in-app notification, the phone, the
+    # chosen chat app, or Home only.
+    where: Literal["buddy", "notification", "phone", "chat_app", "home"]
+    # Carried in the morning brief.
+    in_brief: bool
+
+
+class ProactivePreviewLevel(WireModel):
+    level: ProactiveLevel
+    items: list[ProactivePreviewItem] = Field(max_length=500)
+
+
+class ProactivePreview(WireModel):
+    """What each level would have brought up today, from today's moments; ``example`` when there were none."""
+
+    schema_version: Literal[1]
+    example: bool
+    levels: list[ProactivePreviewLevel] = Field(max_length=4)
+
+
+class ProactiveBoundary(WireModel):
+    """The client says the app just opened: a natural break for moments that wait for one."""
+
+    kind: Literal["app_open"]
+
+
+class ProactiveBoundaryNoted(WireModel):
+    schema_version: Literal[1]
+    noted: Literal["app_open"]
+
+
 class RowBotSandboxCreate(WireModel):
     name: str = Field(default="", max_length=60)
     pack: SandboxPack = "empty"
+    # The sign-ins the person ticked (provider ids from the page's ``sign_ins``).
+    sign_ins: list[str] = Field(default_factory=list, max_length=64)
 
 
 class RowBotSandboxLink(WireModel):
@@ -5648,13 +7315,15 @@ DeliveryId = Annotated[str, StringConstraints(pattern=r"^send-[0-9a-f]{8}$")]
 
 class DeliveryFile(WireModel):
     """One file a delivery sent, or tried to (F7): its name and size, never where it came from."""
-    index: int = Field(ge=0, le=9)
+    index: int = Field(ge=0, le=49)  # A send holds up to file_deliveries.MAX_FILES (50) files.
     name: str = Field(min_length=1, max_length=120)
     size_bytes: int = Field(ge=0)
     mime_type: str = Field(max_length=128)
     sent: bool
     # Sent to the person's devices and not expired: the download works with their session.
     downloadable: bool
+    # Sent to the person's devices as the chat's own file: the card plays it inline, after the link expires too.
+    media_ref: str | None = Field(default=None, max_length=512)
 
 
 class DeliveryView(WireModel):
@@ -5676,7 +7345,7 @@ class DeliveryView(WireModel):
     detail: str = Field(max_length=600)
     # The size limit that applied, when the problem is size.
     limit_bytes: int | None = Field(ge=0)
-    files: list[DeliveryFile] = Field(max_length=10)
+    files: list[DeliveryFile] = Field(max_length=50)
     created_at: str = Field(max_length=80)
     # When the downloads end (devices only).
     expires_at: str | None = Field(max_length=80)
@@ -5756,6 +7425,51 @@ class MediaTagsWrite(WireModel):
 class MediaTags(WireModel):
     ref: str = Field(min_length=3, max_length=300)
     tags: list[MediaTag] = Field(max_length=12)
+
+
+# What a file is to the person (W1): a final, a draft, a working file made on the way, or a file they added.
+OutputRole = Literal["final", "draft", "working", "upload"]
+
+
+class OutputVersionView(WireModel):
+    """One version of an output: a file in its chat."""
+    ref: str = Field(min_length=3, max_length=300)
+    version: int = Field(ge=1, le=100_000)
+    role: OutputRole
+    file_name: str = Field(min_length=1, max_length=240)
+    mime_type: str = Field(max_length=64)
+    size: int = Field(ge=1)
+    created_at: str = Field(max_length=40)
+
+
+class OutputView(OutputVersionView):
+    """One thing in a chat's outputs (W3): the version shown (its final, else its latest draft), its versions
+    newest first, and how many working files were made for it on the way."""
+    id: str = Field(pattern=r"^[0-9a-f]{24}$")
+    conversation_id: str = Field(min_length=1, max_length=256)
+    conversation_title: str = Field(default="", max_length=256)
+    name: str = Field(min_length=1, max_length=240)
+    kind: Literal["video", "image", "audio", "document", "file"]
+    versions: list[OutputVersionView] = Field(min_length=1, max_length=50)
+    version_count: int = Field(ge=1)
+    working_count: int = Field(ge=0)
+    updated_at: str = Field(max_length=40)
+    tags: list[MediaTag] = Field(default_factory=list, max_length=12)
+
+
+class OutputCounts(WireModel):
+    """How many outputs each filter lists in one chat."""
+    made: int = Field(ge=0)
+    uploads: int = Field(ge=0)
+    working: int = Field(ge=0)
+
+
+class OutputPage(WireModel):
+    """A chat's outputs, or every chat's (Library › Media, the phone's Files): newest first."""
+    items: list[OutputView] = Field(max_length=500)
+    counts: OutputCounts | None = None
+    # The page after this one (pass it as ``before``); None on the last page.
+    next: str | None = Field(default=None, max_length=64)
 
 
 class PageTheme(WireModel):
@@ -6043,7 +7757,8 @@ class ProviderStatusSnapshot(WireModel):
 class ClaudePlanStatus(WireModel):
     """Claude Code on the computer running Row-Bot: never a credential, a path or an account name."""
 
-    state: Literal["not_installed", "signed_out", "too_old", "ready", "error"]
+    # not_offered: a sandbox made without the person's Claude plan (SB4).
+    state: Literal["not_installed", "signed_out", "too_old", "ready", "error", "not_offered"]
     version: str = Field(max_length=40)
     minimum_version: str = Field(max_length=40)
     # The plan Claude Code is signed in with ("Claude Max"), when it says.
@@ -6094,6 +7809,8 @@ class ProviderLiveCard(WireModel):
     oauth_client_id_configured: bool
     external_reference_exists: bool
     reconnect_required: bool = False
+    # The provider refused the saved API key when its model list was last read.
+    key_refused: bool = False
     risk_label: str = Field(max_length=80)
     last_runtime_probe_ok: bool | None = None
     billing: Literal["subscription", "pay_per_use", "credits", "local"] | None = None
@@ -6162,6 +7879,8 @@ class CachedModelRow(WireModel):
     runtime_state: Literal["unknown", "ready", "unavailable"] = "unknown"
     offered: bool = False
     favourite_rank: int | None = Field(default=None, ge=1, le=256)
+    # It runs on this computer and has its own settings sheet (U1).
+    local_settings: bool = False
 
 
 class CachedModelPage(WireModel):
@@ -6197,6 +7916,9 @@ class ModelPickerSurface(WireModel):
 
 
 class ModelContextState(WireModel):
+    """The Cloud reading limit (U2): how much Row-Bot sends a cloud model at most; ``policy_kind`` is the main
+    model's (a local one's window is in its own settings)."""
+
     policy_kind: Literal["local", "provider"]
     selected_cap: int | None = Field(default=None, ge=16384, le=10000000)
     native_max: int | None = Field(default=None, ge=1)
@@ -6228,8 +7950,123 @@ class ModelSurfaceMutation(WireModel):
 
 
 class ModelContextMutation(WireModel):
-    policy_kind: Literal["local", "provider"]
+    """The Cloud reading limit; None reads as much as each cloud model allows."""
+
     cap: int | None = Field(default=None, ge=16384, le=10000000)
+
+
+class LocalModelContextChoice(WireModel):
+    tokens: int = Field(ge=1024, le=4194304)
+    # What the model and this context take loaded (file, cache, working memory) where Row-Bot runs the model
+    # (Run on this computer); None elsewhere.
+    memory_bytes: int | None = Field(default=None, ge=0)
+    # A first reply on a long chat is slow at this size here (a Mac above 32K).
+    slow: bool = False
+
+
+class LocalModelContextSettings(WireModel):
+    # False for a server the person runs: its window is the server's.
+    editable: bool
+    # The size the person chose; None is Automatic.
+    chosen: int | None = Field(default=None, ge=1024, le=4194304)
+    # What Automatic gives, with its cache where Row-Bot knows it.
+    automatic: int | None = Field(default=None, ge=1, le=4194304)
+    automatic_memory_bytes: int | None = Field(default=None, ge=0)
+    memory_place: Literal["card", "memory"] | None = None
+    # The card's memory, or the computer's where the model runs on the processor or a Mac.
+    room_bytes: int | None = Field(default=None, ge=0)
+    choices: list[LocalModelContextChoice] = Field(max_length=16)
+    # What a chat with it reads now.
+    current: int | None = Field(default=None, ge=1)
+    # What a server the person runs loaded the model at (None when it didn't say).
+    loaded: int | None = Field(default=None, ge=1)
+    # Sizes LM Studio can be asked to load it at again.
+    reload_choices: list[int] = Field(default_factory=list, max_length=16)
+
+
+class LocalModelThinkingSettings(WireModel):
+    # The model has a Thinking control on this engine.
+    available: bool
+    value: Literal["auto", "on", "off"]
+    # What Automatic gives this model (Row-Bot's default for it); None where the model's template decides.
+    automatic: bool | None = None
+
+
+class LocalModelReplyLimitSettings(WireModel):
+    # None is Automatic.
+    value: int | None = Field(default=None, ge=1024, le=262144)
+    # What Automatic gives (None: the server's own default).
+    automatic: int | None = Field(default=None, ge=1)
+    choices: list[int] = Field(max_length=16)
+
+
+class LocalModelSamplingValues(WireModel):
+    """Sampling values for a local model's replies; a value left out is the engine's own."""
+
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    top_p: float | None = Field(default=None, ge=0, le=1)
+    top_k: int | None = Field(default=None, ge=0, le=1000)
+    min_p: float | None = Field(default=None, ge=0, le=1)
+    presence_penalty: float | None = Field(default=None, ge=-2, le=2)
+
+
+class LocalModelSamplingCard(WireModel):
+    """The model card's values for the model's family, for a reply that thinks and one that doesn't."""
+
+    thinking: LocalModelSamplingValues
+    non_thinking: LocalModelSamplingValues
+
+
+class LocalModelSamplingSettings(WireModel):
+    # "auto": the model card's values (none for a family without a card); "engine": the engine's own; "custom".
+    value: Literal["auto", "engine", "custom"]
+    custom: LocalModelSamplingValues | None = None
+    card: LocalModelSamplingCard | None = None
+    # Whether a reply thinks unless a chat chooses, so which of the card's values it gets.
+    thinks: bool
+    # The values this server is sent (LM Studio has no min_p).
+    fields: list[Literal["temperature", "top_p", "top_k", "min_p", "presence_penalty"]] = Field(max_length=5)
+
+
+class LocalModelSettingsView(WireModel):
+    """One local model's settings sheet (U1): its window, Thinking, reply limit and sampling."""
+
+    schema_version: Literal[1] = 1
+    model_ref: str = Field(min_length=1, max_length=647)
+    name: str = Field(max_length=256)
+    engine: Literal["ollama", "built_in", "server"]
+    engine_name: str = Field(max_length=256)
+    profile: str = Field(max_length=64)
+    context: LocalModelContextSettings
+    thinking: LocalModelThinkingSettings
+    reply_limit: LocalModelReplyLimitSettings
+    sampling: LocalModelSamplingSettings
+    # Whether it reads the pictures added to a chat: Row-Bot's own models (their vision projector, 5.4.1 V1);
+    # None where Row-Bot doesn't know.
+    sees_images: bool | None = None
+    # Row-Bot's own server after a window change: from its next start, restarted now, or once it is idle.
+    applied: Literal["next_start", "restarted", "when_idle"] | None = None
+    # LM Studio's answer to a reload, in words.
+    notice: str | None = Field(default=None, max_length=256)
+
+
+class LocalModelSettingsMutation(WireModel):
+    model_ref: str = Field(min_length=1, max_length=647)
+    # None is Automatic.
+    context: int | None = Field(default=None, ge=1024, le=4194304)
+    thinking: Literal["auto", "on", "off"] = "auto"
+    reply_limit: int | None = Field(default=None, ge=1024, le=262144)
+    # Absent: the sampling saved stays.
+    sampling: Literal["auto", "engine", "custom"] | None = None
+    # The person's values with "custom".
+    sampling_values: LocalModelSamplingValues | None = None
+
+
+class LocalModelReloadRequest(WireModel):
+    """Load a model in LM Studio again at another window (the person pressed it)."""
+
+    model_ref: str = Field(min_length=1, max_length=647)
+    context: int = Field(ge=16384, le=262144)
 
 
 class ModelVisibilityMutation(WireModel):
@@ -6586,6 +8423,8 @@ class TaskEditorSnapshot(WireModel):
     approval_mode: str = Field(max_length=64)
     conversation_id: OpaqueId | None
     legacy_delivery: bool
+    # "failures": Row-Bot switched it off after failed runs in a row (D5).
+    disabled_reason: Literal["", "failures"] = ""
 
 
 class TaskSaveResult(WireModel):
@@ -6609,6 +8448,8 @@ class TaskRunAction(WireModel):
     title: str = Field(min_length=1, max_length=256)
     result: str = Field(max_length=512)
     link: str | None = Field(default=None, max_length=2048)
+    # A file of the run's conversation it made (a sandbox's made-up outbox, X5), opened in the app.
+    file: str | None = Field(default=None, max_length=256)
 
 
 class TaskRunSummary(WireModel):
@@ -7578,6 +9419,7 @@ class Command(WireModel):
         "conversation.incognito",
         "conversation.delete",
         "conversation.restore",
+        "conversation.fork",
         "conversation.submit",
         "conversation.stop",
         "conversation.steer",
@@ -7661,6 +9503,7 @@ class Command(WireModel):
         "skill.delete",
         "skill.proposal.apply",
         "skill.proposal.reject",
+        "skill.proposal.edit",
         "goal.control",
         "profile.mutate",
         "developer.repository.branch.create",
@@ -7762,6 +9605,7 @@ COMMAND_PAYLOADS = {
     "conversation.incognito": IncognitoPayload,
     "conversation.delete": DeletePayload,
     "conversation.restore": EmptyPayload,
+    "conversation.fork": ForkPayload,
     "conversation.submit": SubmitPayload,
     "conversation.stop": StopPayload,
     "conversation.steer": SteerPayload,
@@ -7847,6 +9691,7 @@ COMMAND_PAYLOADS = {
     "skill.delete": SkillDeletePayload,
     "skill.proposal.apply": SkillProposalPayload,
     "skill.proposal.reject": SkillProposalPayload,
+    "skill.proposal.edit": SkillProposalEditPayload,
     "goal.control": GoalCommandWirePayload,
     "profile.mutate": ProfileCommandWirePayload,
     "developer.repository.branch.create": DeveloperRepositoryBranchPayload,
@@ -7983,6 +9828,28 @@ class ApprovalSetup(WireModel):
     folders: list[ApprovalFolderChoice] = Field(default_factory=list, max_length=8)
 
 
+class SettingChange(WireModel):
+    """A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes."""
+
+    label: str = Field(min_length=1, max_length=120)
+    where: str = Field(default="", max_length=200)
+    # The row in the app ("/settings/preferences#dream-cycle"); "" when it has no row (a chat's own model).
+    href: str = Field(default="", max_length=200, pattern=r"^(/settings/[A-Za-z0-9/?=&#._:-]{0,189})?$")
+    before: str = Field(default="", max_length=240)
+    after: str = Field(min_length=1, max_length=240)
+
+
+class ApprovalPrice(WireModel):
+    """What a paid picture or video costs, roughly (D4): "About $0.40", or "Price unknown" when Row-Bot has no price."""
+
+    status: Literal["known", "unknown"]
+    # US dollars; a range when the price depends on a choice the provider makes (OpenAI's "auto" quality).
+    low_usd: float | None = Field(default=None, ge=0, le=100_000)
+    high_usd: float | None = Field(default=None, ge=0, le=100_000)
+    # Where the price comes from, in words: "OpenAI's list price, checked 15 Nov 2026".
+    basis: str = Field(default="", max_length=160)
+
+
 class ApprovalQuestionOption(WireModel):
     """One option of a question card; the recommended one carries its own tag."""
 
@@ -8035,6 +9902,31 @@ class GenerationActivity(WireModel):
     bytes: int = Field(default=0, ge=0)
 
 
+class SandboxAsking(WireModel):
+    name: str = Field(min_length=1, max_length=80)
+    hint: str = Field(default="", max_length=160)
+
+
+class SandboxKeepChange(WireModel):
+    """One row of a keep card, in full: a field, or one step or line of one."""
+
+    label: str = Field(min_length=1, max_length=60)
+    before: str = Field(default="", max_length=16000)
+    after: str = Field(default="", max_length=16000)
+
+
+class SandboxKeep(WireModel):
+    """Keeping one of a sandbox's workflows, skills or agents here (X2): what would change, field by field."""
+
+    name: str = Field(min_length=1, max_length=80)
+    kind: Literal["workflow", "skill", "agent"]
+    item: str = Field(min_length=1, max_length=160)
+    new: bool
+    changes: list[SandboxKeepChange] = Field(max_length=200)
+    # What isn't copied (its approval level there, what it can do there), and a change here since it was brought.
+    notes: list[str] = Field(default_factory=list, max_length=8)
+
+
 class ApprovalRequired(WireModel):
     status: Literal["waiting_approval"]
     approval_id: OpaqueId | None = None
@@ -8058,6 +9950,13 @@ class ApprovalRequired(WireModel):
     memory_text: str = Field(default="", max_length=4096)
     # The folder a command runs in, by its name only, never its path (U7).
     folder: str = Field(default="", max_length=120)
+    # A change to one of Row-Bot's settings: its card shows it in words, with its row.
+    setting_change: SettingChange | None = None
+    # A paid picture or video: what it costs, roughly (D4).
+    price: ApprovalPrice | None = None
+    # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
+    sandbox: SandboxAsking | None = None
+    sandbox_keep: SandboxKeep | None = None
 
 
 class GenerationError(WireModel):
@@ -8171,10 +10070,17 @@ class MediaAvailable(WireModel):
         "audio/flac",
         "audio/aac",
         "application/pdf",
+        "text/markdown",
+        "text/plain",
         "application/octet-stream",
     ]
     # The prompt a media tool made it from, on one line (5.3.3): it names the output in the chat's Outputs.
     prompt: str = Field(default="", max_length=1000)
+    # What it is to the person (finals first): a final (presented, or AI-made), a draft to look at, or a
+    # working file made on the way, which the chat folds away; "" for one from before roles.
+    role: Literal["", "final", "draft", "working"] = ""
+    # A presented final's name in the chat's files.
+    name: str = Field(default="", max_length=240)
     tool_call_id: str = Field(default="", max_length=256)
     message_id: str = Field(default="", max_length=256)
 
@@ -8196,6 +10102,19 @@ class ConversationTokenUsage(WireModel):
     cache_read_percent: int | None = Field(default=None, ge=0, le=100)
     # Only a cost the provider itself returned (OpenRouter); no price table.
     cost_usd: float | None = Field(default=None, ge=0)
+    # Share of the newest turn request's input read from a prompt cache, where the provider reports it.
+    last_cache_read_percent: int | None = Field(default=None, ge=0, le=100)
+
+
+class ContextBreakdown(WireModel):
+    """What fills the context after the last reply, in estimated tokens: counts only, no names."""
+
+    instructions: int = Field(ge=0, le=2147483647)
+    tools: int = Field(ge=0, le=2147483647)
+    skills: int = Field(ge=0, le=2147483647)
+    memory: int = Field(ge=0, le=2147483647)
+    conversation: int = Field(ge=0, le=2147483647)
+    tool_count: int = Field(ge=0, le=2147483647)
 
 
 class ContextUpdated(WireModel):
@@ -8213,6 +10132,10 @@ class ContextUpdated(WireModel):
     scope: Literal["agent", "chat_only", "unknown"] = "unknown"
     capacity_state: str = Field(default="unavailable", max_length=64)
     conversation_usage: ConversationTokenUsage | None = None
+    # Only on a settled measurement; a live per-call event carries none.
+    breakdown: ContextBreakdown | None = None
+    # A summary of older messages is prepared ahead, so reaching the compaction point won't pause (B6).
+    summary_ready: bool = False
 
 
 EVENT_PAYLOADS = {
@@ -8389,9 +10312,13 @@ class CommandReceipt(WireModel):
     revision: Revision | None = None
     approval_id: OpaqueId | None = None
     attachment_ref: Reference | None = None
-    saved_name: str | None = Field(default=None, max_length=128)
+    # media.save: where the file was saved, inside the workspace ("Saved outputs/Birthday montage.mp4").
+    saved_name: str | None = Field(default=None, max_length=300)
     # conversation.link.start (5.3.1 C): the conversation the person started from a proposal.
     linked_conversation_id: OpaqueId | None = None
+    # conversation.fork (B5): the new conversation, and for "edit" the edited message's files, copied into it.
+    forked_conversation_id: OpaqueId | None = None
+    draft_attachments: list[AttachmentView] = Field(default_factory=list, max_length=32)
     binding_id: OpaqueId | None = None
     code: str | None = Field(default=None, max_length=80)
     current_revision: str | None = Field(default=None, min_length=1, max_length=128)
@@ -8423,6 +10350,8 @@ class AttachmentView(WireModel):
         "audio/flac",
         "audio/aac",
         "application/pdf",
+        "text/markdown",
+        "text/plain",
         "application/octet-stream",
     ]
     size_bytes: int = Field(ge=1, le=MAX_ATTACHMENT_BYTES)
@@ -8437,6 +10366,11 @@ class SessionProof(WireModel):
 Cursor = Annotated[str, StringConstraints(max_length=2048)]
 
 
+class ForkOrigin(WireModel):
+    id: OpaqueId
+    title: str = Field(max_length=256)
+
+
 class ConversationView(WireModel):
     id: OpaqueId
     revision: Revision
@@ -8448,6 +10382,8 @@ class ConversationView(WireModel):
     parent_conversation_id: OpaqueId | None = None
     # A conversation another one started (5.3.1 C): that conversation's id.
     started_from: OpaqueId | None = None
+    # A fork (B5): the conversation it was copied from, while that one still exists.
+    forked_from: ForkOrigin | None = None
     activity_state: Literal["active", "attention", "terminal"] | None = None
     activity_phase: str = Field(default="", max_length=64)
     category: Literal["chat", "designer", "code", "workflow"] = "chat"
@@ -8481,10 +10417,118 @@ class MermaidBlock(WireModel):
     text: str = Field(max_length=65600)
 
 
+class AnswerAction(WireModel):
+    """A reply button (F3): tapping it sends ``reply`` as the person's own message, nothing else."""
+    label: str = Field(min_length=1, max_length=40)
+    reply: str = Field(min_length=1, max_length=500)
+
+
 class ChartBlock(WireModel):
     id: OpaqueId
     type: Literal["chart"]
     figure_json: str = Field(max_length=131072)
+    text: str = Field(max_length=4096)
+    actions: list[AnswerAction] = Field(default_factory=list, max_length=4)
+
+
+class TableColumn(WireModel):
+    key: str = Field(min_length=1, max_length=64)
+    label: str = Field(min_length=1, max_length=200)
+    type: Literal["text", "number", "currency", "percent", "date"]
+
+
+class TableBlock(WireModel):
+    """A rowbot-table component: plain-text cells in column order, sorted in the client."""
+    id: OpaqueId
+    type: Literal["table"]
+    title: str = Field(max_length=200)
+    columns: list[TableColumn] = Field(min_length=1, max_length=12)
+    rows: list[list[Annotated[str, StringConstraints(max_length=200)]]] = Field(min_length=1, max_length=200)
+    note: str = Field(max_length=500)
+    actions: list[AnswerAction] = Field(max_length=4)
+    text: str = Field(max_length=262144)
+
+
+class ChecklistItemView(WireModel):
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,96}$")
+    text: str = Field(min_length=1, max_length=200)
+    done: bool
+
+
+class ChecklistBlock(WireModel):
+    id: OpaqueId
+    type: Literal["checklist"]
+    title: str = Field(max_length=200)
+    items: list[ChecklistItemView] = Field(min_length=1, max_length=50)
+    actions: list[AnswerAction] = Field(max_length=4)
+    text: str = Field(max_length=16384)
+
+
+class FigureView(WireModel):
+    label: str = Field(min_length=1, max_length=60)
+    value: float | Annotated[str, StringConstraints(min_length=1, max_length=40)]
+    unit: str = Field(max_length=12)
+    delta: str = Field(max_length=60)
+    tone: Literal["good", "bad", "neutral"]
+
+
+class FiguresBlock(WireModel):
+    id: OpaqueId
+    type: Literal["figures"]
+    title: str = Field(max_length=200)
+    items: list[FigureView] = Field(min_length=1, max_length=6)
+    actions: list[AnswerAction] = Field(max_length=4)
+    text: str = Field(max_length=4096)
+
+
+class ProgressItemView(WireModel):
+    label: str = Field(min_length=1, max_length=100)
+    value: float = Field(ge=0)
+    target: float = Field(gt=0)
+    unit: str = Field(max_length=12)
+
+
+class ProgressBlock(WireModel):
+    id: OpaqueId
+    type: Literal["progress"]
+    title: str = Field(max_length=200)
+    items: list[ProgressItemView] = Field(min_length=1, max_length=10)
+    actions: list[AnswerAction] = Field(max_length=4)
+    text: str = Field(max_length=8192)
+
+
+class VisualBlock(WireModel):
+    """A rowbot-visual (F3): HTML/SVG the client draws only in a sandboxed frame with no network."""
+    id: OpaqueId
+    type: Literal["visual"]
+    title: str = Field(max_length=120)
+    source: str = Field(min_length=1, max_length=204800)
+    text: str = Field(max_length=200)
+
+
+class VisualFrameRequest(WireModel):
+    """A visual's HTML/SVG and the theme shown, for one sandboxed frame."""
+    html: str = Field(min_length=1, max_length=204800)
+    theme: PageTheme
+
+
+class VisualFrame(WireModel):
+    """The visual's frame address, served once to a frame with ``sandbox="allow-scripts"``, no network."""
+    frame_url: Annotated[str, StringConstraints(pattern=r"^/page-frames/[0-9a-f]{32}$")]
+
+
+class VisualPageRequest(WireModel):
+    """The person's "Open as page" on a visual: its title and HTML, made a page in that chat."""
+    title: str = Field(max_length=120)
+    html: str = Field(min_length=1, max_length=204800)
+
+
+class ChoicesBlock(WireModel):
+    """A rowbot-choices component: 2-6 reply buttons; a tap sends that option's words as the person."""
+    id: OpaqueId
+    type: Literal["choices"]
+    prompt: str = Field(max_length=300)
+    options: list[AnswerAction] = Field(min_length=2, max_length=6)
     text: str = Field(max_length=4096)
 
 
@@ -8512,6 +10556,12 @@ TranscriptBlock = Annotated[
         MarkdownBlock,
         MermaidBlock,
         ChartBlock,
+        TableBlock,
+        ChecklistBlock,
+        FiguresBlock,
+        ProgressBlock,
+        ChoicesBlock,
+        VisualBlock,
         YouTubeBlock,
         AttachmentBlock,
     ],
@@ -8531,6 +10581,10 @@ class TraceMediaReference(WireModel):
     mime_type: str = Field(max_length=128)
     # The prompt a media tool made it from, on one line (5.3.3); empty for older chats and other tools.
     prompt: str = Field(default="", max_length=1000)
+    # What it is to the person (finals first): final, draft or working; "" in chats from before roles.
+    role: Literal["", "final", "draft", "working"] = ""
+    # A presented final's name in the chat's files.
+    name: str = Field(default="", max_length=240)
 
 
 class TraceAppRef(WireModel):
@@ -8614,6 +10668,12 @@ class TraceSpecialization(WireModel):
         "linked_conversation",
         # A video project a video step made or changed (5.3.1 B3): its card opens the Video panel.
         "video_project",
+        # A setting Row-Bot changed: its card shows what changed and offers Undo.
+        "setting_change",
+        # A sandbox a sandbox step made or changed: its card is its row in Settings › Data.
+        "row_bot_sandbox",
+        # What a sandbox said back to a send or answer: quoted on its own card, under the sandbox's name.
+        "sandbox_reply",
     ]
     skill_id: str = Field(default="", max_length=180)
     display_name: str = Field(default="", max_length=180)
@@ -8655,6 +10715,12 @@ class TraceSpecialization(WireModel):
     link_id: str = Field(default="", max_length=32, pattern=r"^([0-9a-f]{32})?$")
     # video_project (5.3.1 B3): the card re-reads the project by this id and opens it in the Video panel.
     project_id: str = Field(default="", max_length=32, pattern=r"^(vid-[0-9a-f]{8})?$")
+    # setting_change: what changed, in words, and its row; Undo sends the step's result message id.
+    setting_change: SettingChange | None = None
+    # row_bot_sandbox: the card re-reads the sandbox by this id and acts on it as Settings does.
+    sandbox_id: str = Field(default="", max_length=32, pattern=r"^(box-[0-9a-f]{8})?$")
+    # sandbox_reply: the sandbox's words, quoted under its name (display_name).
+    reply: str = Field(default="", max_length=6000)
 
 
 class TranscriptTraceItem(WireModel):
@@ -8724,6 +10790,13 @@ class ConversationLinkPage(WireModel):
     items: list[ConversationLinkView] = Field(max_length=50)
 
 
+class KeptOut(WireModel):
+    """A key or sign-in code Row-Bot removed from the person's message (V17): a key's provider and its name ("" for
+    a key of no one provider), or ``sign_in_code``."""
+    provider_id: str = Field(default="", max_length=80)
+    name: str = Field(default="", max_length=80)
+
+
 class TranscriptRow(WireModel):
     id: str = Field(min_length=1, max_length=1024)
     message_id: str | None = Field(default=None, max_length=256)
@@ -8743,12 +10816,15 @@ class TranscriptRow(WireModel):
     # Learning (preview): "personal_model_fallback" is the quiet line where the main
     # model finished a turn the personal model got stuck on.
     # "backup_model" is the quiet line where the backup model took over a turn (#140).
+    # "watch": Row-Bot's own line that a watch ran out (B4), written without a model turn.
     note: Literal["continuation", "agent_task", "agent_guidance", "page", "personal_model_fallback",
-                  "linked", "backup_model"] | None = None
+                  "linked", "backup_model", "watch"] | None = None
     # A message from another conversation (5.3.1 C, note "linked"): where it came from.
     linked_from: LinkedFrom | None = None
     # A workflow run's line (note "continuation"): the messages other conversations left for that run.
     held: list[HeldMessage] = Field(default_factory=list, max_length=10)
+    # The person's message had a pasted key or sign-in code removed (V17): the chat says so under it.
+    kept_out: list[KeptOut] = Field(default_factory=list, max_length=8)
     # A workflow run's last line, when the run didn't finish: why, in plain words.
     run_failure: str | None = Field(default=None, max_length=512)
     # A delegated agent's approval announced in its parent conversation: the
@@ -8831,6 +10907,8 @@ class Notice(WireModel):
     at: str = Field(min_length=1, max_length=64)
     # The conversation it is about, when there is one to open (a file Row-Bot sent to the devices).
     conversation_id: str | None = Field(default=None, min_length=1, max_length=256)
+    # The workflow it is about, when there is one to open (a workflow Row-Bot switched off).
+    workflow_id: OpaqueId | None = None
 
 
 class NoticePage(WireModel):
@@ -9095,8 +11173,10 @@ class XPostMedia(WireModel):
     kind: Literal["image", "gif", "video"]
     thumbnail: str = Field(default="", max_length=32768, pattern=r"^(data:image/jpeg;base64,[A-Za-z0-9+/=]+)?$")
     silent: bool = False  # A video with nothing to hear.
-    # Its Library › Media reference, to open it before it goes; "" for a file on this computer.
+    # What opens it to check before it goes, by its post and its place in it (never its path), while the post
+    # waits; "" when it can't be opened.
     ref: str = Field(default="", max_length=256, pattern=r"^([A-Za-z0-9_-]+:[0-9a-f-]{36})?$")
+    missing: bool = False  # A scheduled post's file that is no longer on this computer.
     mime: str = Field(default="", max_length=100, pattern=r"^([a-z]+/[a-z0-9.+-]+)?$")
 
 
@@ -9181,6 +11261,8 @@ class ApprovalView(WireModel):
     app: TraceAppRef | None = None
     # Whether "Allow in this chat" is offered for this action (F21, 5.3.1 B2).
     repeatable: bool = False
+    # Whether "Always allow…" is offered: one action a standing rule may cover (D1); the server makes the rule.
+    rule_eligible: bool = False
     # Under Auto: why the reviewer asked the person rather than approving ("The reviewer asked you: …").
     reviewer_reason: str = Field(default="", max_length=240)
     # The card's question in Row-Bot's own words, when the action has one.
@@ -9193,6 +11275,13 @@ class ApprovalView(WireModel):
     folder: str = Field(default="", max_length=120)
     # A post, reply, quote or delete on X (N7): exactly what goes out, and as which account.
     x_post: XPostApproval | None = None
+    # A change to one of Row-Bot's settings: its card shows it in words, with its row.
+    setting_change: SettingChange | None = None
+    # A paid picture or video: what it costs, roughly (D4).
+    price: ApprovalPrice | None = None
+    # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
+    sandbox: SandboxAsking | None = None
+    sandbox_keep: SandboxKeep | None = None
     policy_revision: Revision
     nonce: str = Field(min_length=32, max_length=256)
 
@@ -9271,6 +11360,7 @@ class SlashCommandSpec(WireModel):
         "agents",
         "agent",
         "goal",
+        "watch",
         "status",
         "tools",
         "export",
@@ -9314,6 +11404,35 @@ class ConversationComposerQuery(WireModel):
     command_limit: int = Field(default=50, ge=1, le=256)
 
 
+class SettingChangeUndoRequest(WireModel):
+    """Undo on a setting step: the step's result message, read again by the server."""
+
+    message_id: str = Field(min_length=1, max_length=256)
+
+
+class SettingChangeUndoResult(WireModel):
+    status: Literal["undone", "changed_since", "unavailable"]
+    message: str = Field(max_length=512)
+
+
+class GuideSectionRef(WireModel):
+    anchor: str = Field(min_length=1, max_length=200)
+    heading: str = Field(max_length=200)
+
+
+class GuidePageView(WireModel):
+    """One of Row-Bot's guides, read from the copy this install ships (offline)."""
+
+    schema_version: Literal[1]
+    route: str = Field(min_length=1, max_length=256, pattern=r"^/docs/[A-Za-z0-9/_-]{0,250}$")
+    title: str = Field(max_length=200)
+    description: str = Field(max_length=1024)
+    markdown: str = Field(max_length=200_000)
+    # The same page on the docs site, opened only when the person asks.
+    web_url: str = Field(max_length=300, pattern=r"^https://row-bot\.ai/docs/[A-Za-z0-9/_-]{0,250}$")
+    sections: list[GuideSectionRef] = Field(max_length=200)
+
+
 class SlashCommandRead(WireModel):
     command_id: Literal["status", "tools", "profiles", "agents", "help"]
 
@@ -9345,7 +11464,6 @@ class ConversationWorkspace(WireModel):
     model_status: ConversationModelStatus | None = None
     profiles: list[ProfileChoice] = Field(max_length=256)
     resources: list[ResourceView] = Field(max_length=200)
-    generated_outputs: list[MediaAvailable] = Field(default_factory=list, max_length=20)
     writer_status: str = Field(default="", max_length=40)
     actions: list[ActionReadiness] = Field(max_length=6)
     context_usage: ContextUsageView | None = None
@@ -9406,6 +11524,27 @@ class DraftSave(WireModel):
     expected_revision: str = Field(min_length=1, max_length=128)
     text: str = Field(max_length=200000)
     attachment_refs: list[Reference] = Field(max_length=32)
+
+
+AnswerBlockId = Annotated[str, StringConstraints(pattern=r"^block:[0-9a-f]{24}$")]
+AnswerItemId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,96}$")]
+
+
+class AnswerStateView(WireModel):
+    """The person's ticks and sent choices on a chat's answer components (F3); never in the transcript."""
+    conversation_id: OpaqueId
+    revision: str = Field(max_length=128)
+    ticks: dict[AnswerBlockId, dict[AnswerItemId, bool]]
+    choices: dict[AnswerBlockId, Annotated[str, StringConstraints(min_length=1, max_length=40)]]
+
+
+class AnswerStateChange(WireModel):
+    """One change: a tick (``item_id`` and ``done``) or the choice a reply button sent (``choice``)."""
+    expected_revision: str = Field(min_length=1, max_length=128)
+    block_id: AnswerBlockId
+    item_id: AnswerItemId | None = None
+    done: bool | None = None
+    choice: Annotated[str, StringConstraints(min_length=1, max_length=40)] | None = None
 
 
 class ResourceChoice(WireModel):
@@ -9594,6 +11733,15 @@ class WorkspaceTodo(WireModel):
     status: str = Field(max_length=80)
 
 
+class WorkspaceProjectNote(WireModel):
+    path: str = Field(max_length=256)
+    state: Literal[
+        "used", "cut", "not_used_injection", "not_used_secret", "not_used_outside", "too_large", "unreadable"
+    ]
+    characters: int = Field(ge=0)
+    used_characters: int = Field(ge=0)
+
+
 class WorkspaceInspector(WireModel):
     resource_id: OpaqueId
     project_workspace_id: OpaqueId
@@ -9612,6 +11760,8 @@ class WorkspaceInspector(WireModel):
     processes: list[WorkspaceProcessStatus] = Field(max_length=200)
     todos: list[WorkspaceTodo] = Field(max_length=200)
     error: str = Field(default="", max_length=128)
+    project_notes: list[WorkspaceProjectNote] = Field(default_factory=list, max_length=8)
+    sandbox_network_note: str = Field(default="", max_length=1024)
 
 
 class WorkspaceChangedFile(WireModel):
@@ -9730,6 +11880,12 @@ class DictationCapability(WireModel):
     realtime_available: bool = False
     talk_reason: str = Field(default="host_unavailable", max_length=128)
     realtime_reason: str = Field(default="host_unavailable", max_length=128)
+    # Read aloud on a reply: "available", or the code saying what it needs (kokoro_model_missing).
+    read_aloud_reason: str = Field(default="host_unavailable", max_length=128)
+    live_providers: list[LiveVoiceProvider] = Field(default_factory=list, max_length=8)
+    # "Hey Row-Bot": "available" in the desktop app on this computer, or why not
+    # (not_this_computer, wake_model_missing, host_unavailable).
+    wake_reason: str = Field(default="host_unavailable", max_length=128)
 
 
 class DictationStart(WireModel):
@@ -9770,49 +11926,37 @@ class TalkStart(WireModel):
     conversation_revision: Revision
     model_selection: ModelSelection
     write_targets: list[WriteTarget] = Field(max_length=2)
+    # Live voice only: the front to talk to (Row-Bot Voice ignores it).
+    live_provider: LiveVoiceId = "openai"
 
 
 class TalkSnapshot(WireModel):
-    schema_version: Literal[1]
+    """A Row-Bot Voice lease; its live states travel over the voice socket."""
+
+    schema_version: Literal[2]
     handle: DictationHandle
-    state: Literal[
-        "listening",
-        "receiving",
-        "transcribing",
-        "thinking",
-        "speaking",
-        "stopping",
-        "stopped",
-    ]
+    state: Literal["starting", "listening", "stopping", "stopped"]
     quiesced: bool
     expires_in_ms: int = Field(ge=0, le=360000)
-    run_id: OpaqueId | None
-    transport: Literal["browser_local"]
-    max_audio_bytes: Literal[33554432]
-    max_utterance_ms: Literal[300000]
+    transport: Literal["row_bot_voice"]
 
 
-class TalkResult(WireModel):
+class TalkStarted(WireModel):
     snapshot: TalkSnapshot
-    utterance_id: UUID
-    outcome: Literal["submitted", "no_speech"]
-    text: str = Field(max_length=4000)
-    run_id: OpaqueId | None
+    # Single use, for the first message on /api/v1/voice/stream.
+    ticket: str = Field(min_length=20, max_length=128)
+    ticket_expires_in_ms: int = Field(ge=0, le=30000)
 
 
-class VoiceRunView(WireModel):
-    handle: DictationHandle
-    run_id: OpaqueId | None
-    state: Literal[
-        "idle", "running", "stopping", "completed", "stopped", "failed", "interrupted"
-    ]
-    output_id: OpaqueId | None
-    text: str | None = Field(max_length=4000)
+class VoiceTicket(WireModel):
+    ticket: str = Field(min_length=20, max_length=128)
+    expires_in_ms: int = Field(ge=0, le=30000)
 
 
-class TalkOutputRequest(DictationIdentity):
-    run_id: OpaqueId
-    output_id: OpaqueId
+class ReadAloudRequest(WireModel):
+    """Which part of a saved reply to speak; the reply's words are read on the server, never sent."""
+
+    part: int = Field(ge=0, le=9999)
 
 
 class RealtimeSnapshot(WireModel):
@@ -9822,57 +11966,16 @@ class RealtimeSnapshot(WireModel):
     quiesced: bool
     expires_in_ms: int = Field(ge=0, le=120000)
     run_id: OpaqueId | None
-    transport: Literal["openai_realtime"]
+    transport: LiveVoiceTransport
 
 
 class RealtimeStart(WireModel):
     snapshot: RealtimeSnapshot
-    client_secret: str | None = Field(max_length=4096)
-    secret_expires_in_ms: int = Field(ge=0, le=60000)
+    # OpenAI Realtime: the host exchanges the call's SDP with an ephemeral secret it keeps.
     exchange_available: bool = False
-
-
-class RealtimeEvent(WireModel):
-    event_id: UUID
-    type: Literal[
-        "connected",
-        "disconnected",
-        "fatal_error",
-        "speech_started",
-        "speech_stopped",
-        "transcript_final",
-        "assistant_transcript_final",
-        "function_call_ready",
-        "consult_fallback_needed",
-        "output_started",
-        "output_item_started",
-        "response_done",
-        "response_cancelled",
-        "output_audio_done",
-        "barge_in_cancelled",
-    ]
-    generation_id: str = Field(default="", max_length=128)
-    response_id: str = Field(default="", max_length=128)
-    output_item_id: str = Field(default="", max_length=128)
-    item_id: str = Field(default="", max_length=128)
-    call_id: str = Field(default="", max_length=128)
-    name: str = Field(default="", max_length=128)
-    arguments: str = Field(default="", max_length=8192)
-    text: str = Field(default="", max_length=4000)
-
-
-class RealtimeEventRequest(DictationIdentity):
-    event: RealtimeEvent
-
-
-class RealtimeEventResult(WireModel):
-    snapshot: RealtimeSnapshot
-    event_id: UUID
-    accepted: bool
-    caption: str = Field(max_length=4000)
-    call_id: str = Field(max_length=128)
-    function_output: str = Field(max_length=8192)
-    silent: bool
+    # Single use, for the first message on /api/v1/voice/live (events, and a relayed front's audio).
+    ticket: str = Field(min_length=20, max_length=128)
+    ticket_expires_in_ms: int = Field(ge=0, le=60000)
 
 
 class StreamReset(WireModel):

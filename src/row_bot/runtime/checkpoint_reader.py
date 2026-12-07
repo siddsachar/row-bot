@@ -186,22 +186,25 @@ class BlobReader:
         return safe
 
     def media_prompt(self, position: int) -> str:
-        """Read only the ``prompt`` of one media tool's encoded arguments, bounded (5.3.3)."""
+        """Read only what names one media tool's output from its encoded arguments, bounded: its ``title`` when it
+        gave one (F8), else its ``prompt`` (5.3.3)."""
 
         node = self.node(position)
         if node.kind != "map" or node.size > 64:
             return ""
+        found: dict[str, str] = {}
         current = node.body
         for _ in range(node.size):
             key = self.text(current, 128)
             current = self.end(current)
             value = self.node(current)
-            if key == "prompt" and value.kind == "str":
+            if key in {"title", "prompt"} and value.kind == "str":
                 self.blob.seek(value.body)
                 # Reads stay within one 1 KiB step, as every bounded read here does.
-                return self._read(min(value.size, 1024)).decode("utf-8", errors="ignore")
+                found[key] = self._read(min(value.size, 1024)).decode("utf-8", errors="ignore")
             current = self.end(current)
-        return ""
+        title = found.get("title", "")
+        return title if title.strip() else found.get("prompt", "")
 
     def safe_attachments(self, position: int) -> list[dict[str, Any]]:
         """Decode only the closed public metadata written at input admission."""
@@ -263,6 +266,23 @@ class BlobReader:
             current = self.end(current)
         return held
 
+    def kept_out(self, position: int) -> list[dict[str, str]]:
+        """What V17 kept out of the person's message, as written at admission: each key's provider and name."""
+        from row_bot.pasted_keys import MAX_KEPT_OUT
+
+        node = self.node(position)
+        if node.kind != "array" or node.size > MAX_KEPT_OUT:
+            return []
+        kept: list[dict[str, str]] = []
+        current = node.body
+        for _ in range(node.size):
+            fields = self.fields(current, {"provider_id", "name"})
+            found = {key: self.text(fields[key], 80) for key in ("provider_id", "name") if key in fields}
+            if re.fullmatch(r"[a-z0-9_]{0,80}", found.get("provider_id", "")):
+                kept.append({"provider_id": found.get("provider_id", ""), "name": found.get("name", "")})
+            current = self.end(current)
+        return kept
+
     def safe_platform_media(self, position: int) -> tuple[list[dict[str, Any]], str]:
         """Decode only opaque generated-media references and public error codes."""
 
@@ -277,15 +297,23 @@ class BlobReader:
         for _ in range(node.size):
             fields = self.fields(current, {"type", "payload"})
             kind = self.text(fields["type"], 32) if "type" in fields else ""
-            payload = self.fields(fields["payload"], {"media_ref", "mime_type", "code"}) if "payload" in fields else {}
+            payload = (self.fields(fields["payload"], {"media_ref", "mime_type", "code", "role", "name", "prompt"})
+                       if "payload" in fields else {})
             if kind == "media.available":
                 reference = self.text(payload["media_ref"], 256) if "media_ref" in payload else ""
                 mime_type = self.text(payload["mime_type"], 128) if "mime_type" in payload else ""
+                # What the file is to the person (finals first), and a presented final's name and caption.
+                role = self.text(payload["role"], 16) if "role" in payload else ""
+                name = self.text(payload["name"], 1024) if "name" in payload else ""
+                prompt = self.text(payload["prompt"], 4096) if "prompt" in payload else ""
                 if _PUBLIC_REFERENCE.fullmatch(reference) and mime_type in PUBLIC_MIME_TYPES:
                     media.append(
                         {
                             "type": kind,
-                            "payload": {"media_ref": reference, "mime_type": mime_type},
+                            "payload": {"media_ref": reference, "mime_type": mime_type,
+                                        **({"role": role} if role in {"final", "draft", "working"} else {}),
+                                        **({"name": name} if name else {}),
+                                        **({"prompt": prompt} if prompt else {})},
                         }
                     )
             elif kind == "media.error":
@@ -403,6 +431,7 @@ class BlobReader:
         note = ""
         linked_from: dict[str, str] | None = None
         held: list[dict[str, str]] = []
+        kept_out: list[dict[str, str]] = []
         approval_id = ""
         chart_position, chart_label = None, ""
         if name == "ToolMessage" and "artifact" in fields:
@@ -437,7 +466,9 @@ class BlobReader:
                     attachments = self.safe_attachments(metadata["platform_attachments"])
                 if "row_bot_ui" in metadata:
                     ui = self.fields(metadata["row_bot_ui"], {"learning_fallback", "backup_model", "linked_from",
-                                                               "held"})
+                                                               "held", "kept_out"})
+                    if "kept_out" in ui and not note:
+                        kept_out = self.kept_out(ui["kept_out"])
                     if "held" in ui and note == "continuation":
                         held = self.held_messages(ui["held"])
                     if "linked_from" in ui and note == "linked":
@@ -462,11 +493,15 @@ class BlobReader:
             elif name == "AIMessage" and "row_bot_ui" in metadata:
                 # A delegated agent's approval notice in its parent (B162):
                 # the row names the approval, so React answers it in place.
-                ui = self.fields(metadata["row_bot_ui"], {"approval_request_id"})
+                ui = self.fields(metadata["row_bot_ui"], {"approval_request_id", "watch_note"})
                 if "approval_request_id" in ui:
                     candidate = self.text(ui["approval_request_id"], 128)
                     if re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", candidate):
                         approval_id = candidate
+                if "watch_note" in ui and self.node(ui["watch_note"]).kind == "str" \
+                        and self.text(ui["watch_note"], 16) == "ended":
+                    # A watch that ran out (B4): Row-Bot's own quiet line, written without a model turn.
+                    note = "watch"
             elif name == "ToolMessage":
                 if "platform_media" in metadata:
                     media, media_error = self.safe_platform_media(metadata["platform_media"])
@@ -483,7 +518,7 @@ class BlobReader:
                 "tool_calls_position": None if note else fields.get("tool_calls"), "tool_ids_lazy": tool_ids_lazy,
                 "tool_call_id": self.text(fields["tool_call_id"]) if "tool_call_id" in fields else "",
                 "attachments": attachments, "media": media, "media_error": media_error, "note": note,
-                "linked_from": linked_from, "held": held,
+                "linked_from": linked_from, "held": held, "kept_out": kept_out,
                 "approval_id": approval_id, "chart_position": chart_position, "chart_label": chart_label,
                 "cut_short": cut_short, "answered_by": answered_by}
 
@@ -684,6 +719,8 @@ class BlobReader:
             row["linked_from"] = record["linked_from"]
         if record.get("held"):
             row["held"] = record["held"]
+        if record.get("kept_out"):
+            row["kept_out"] = record["kept_out"]
         if record.get("approval_id"):
             row["approval_id"] = record["approval_id"]
         if record.get("cut_short"):

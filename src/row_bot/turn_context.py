@@ -46,7 +46,8 @@ NEUTRALIZED_TAG = "[row_bot_turn_context tag removed]"
 STABLE_CONTRACT = (
     "TURN CONTEXT:\n"
     "After the person's message, Row-Bot adds a <row_bot_turn_context> block with what changed since "
-    "the previous one: the current date and time, the approval mode, the tool groups and apps "
+    "the previous one: the current date and time, the approval mode, the workspace folder, the tool "
+    "groups and apps "
     "available, Row-Bot's current state, the active Designer project, skills for the conversation and "
     "relevant long-term memories. A value that isn't repeated is unchanged, and the latest value of "
     "each item is the current one. It describes the moment the turn began: results of tools you call "
@@ -88,6 +89,16 @@ def metadata_of(message: Any) -> dict[str, Any] | None:
     if not isinstance(meta, Mapping) or not str(meta.get("turn_id") or ""):
         return None
     return dict(meta)
+
+
+def turn_began(message: Any) -> datetime | None:
+    """When the turn of a turn-context message began, or None (any other message, or one made
+    before turn contexts kept the time)."""
+    meta = metadata_of(message)
+    try:
+        return datetime.fromisoformat(str((meta or {}).get("at") or ""))
+    except ValueError:
+        return None
 
 
 def is_turn_context_message(message: Any) -> bool:
@@ -315,6 +326,8 @@ def build_message(
         "turn_id": str(turn_id),
         "summary": str(summary_marker or ""),
         "sequence": int(sequence),
+        # When the turn began, in local time: memory extraction dates what was said by it.
+        "at": values.now.isoformat(timespec="seconds"),
         **data,
     }
     suffix = f"-{sequence}" if sequence else ""

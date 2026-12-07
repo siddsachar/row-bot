@@ -67,6 +67,11 @@ export const CLAUDE_PLAN_STATES: Record<
     tone: 'warning',
     detail: 'Row-Bot couldn’t check Claude Code',
   },
+  not_offered: {
+    label: 'Not in this sandbox',
+    tone: 'neutral',
+    detail: 'Left off when this sandbox was made',
+  },
 };
 
 /** Why Claude Code couldn't be installed, in a few plain words. */
@@ -430,6 +435,13 @@ export default function ClaudePlanSetup({
           )}
         </div>
       </>
+    );
+  } else if (plan.state === 'not_offered') {
+    body = (
+      <p role="status">
+        Your Claude plan isn’t offered in this sandbox: it was left off when the
+        sandbox was made.
+      </p>
     );
   } else if (plan.state === 'too_old') {
     body = (

@@ -5,14 +5,16 @@ import hashlib
 import inspect
 import json
 import math
+import os
 import threading
 import time
 import re
 import uuid
-from collections.abc import Mapping
+from collections import OrderedDict
+from collections.abc import Iterable, Mapping
 from typing import Any, Iterator
 
-from row_bot.models import get_llm, get_llm_for, get_context_policy, get_context_size, get_current_model, is_model_local, is_cloud_model, get_cloud_provider, set_active_model_override, _active_model_override
+from row_bot.models import get_llm, get_llm_for, get_context_policy, get_context_size, get_current_model, is_model_local, is_cloud_model, is_local_custom_endpoint, get_cloud_provider, set_active_model_override, _active_model_override
 from row_bot.api_keys import apply_keys
 from row_bot.prompts import get_agent_system_prompt, get_chat_only_system_prompt
 from row_bot.prompt_cache import (
@@ -49,7 +51,7 @@ from langgraph.types import interrupt, Command
 from row_bot.threads import pick_or_create_thread, checkpointer
 import logging
 
-from row_bot.approval_policy import DEFAULT_APPROVAL_MODE, decision_for_action, normalize_approval_mode
+from row_bot.approval_policy import DEFAULT_APPROVAL_MODE, approval_label, decision_for_action, normalize_approval_mode
 from row_bot.agent_budget import (
     AgentNoProgress,
     claim_budget_finalization,
@@ -109,6 +111,10 @@ class ContextUsage:
     checkpoint_message_digest: str = ""
     last_confirmed_input_tokens: int | None = None
     status: str = "ready"
+    # What fills the context, in the estimate's tokens (see _context_breakdown); settled snapshots only.
+    breakdown: dict[str, int] | None = None
+    # A summary of older messages is prepared ahead and still valid (B6); settled snapshots only.
+    summary_ready: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -136,6 +142,8 @@ class PreparationInputs:
     tool_fingerprint: str
     policy_fingerprint: str
     execution_budget: Any = None
+    # Characters of the system prompt's skill and tool-guide sections, for the context breakdown.
+    skill_prompt_chars: int = 0
 
 
 apply_keys()
@@ -268,12 +276,6 @@ def _custom_endpoint_supports_reasoning_replay(provider_id: str | None) -> bool:
     except Exception:
         endpoint = None
     return bool(endpoint and endpoint.get("supports_reasoning_replay"))
-
-
-def _provider_supports_reasoning_fields(provider_id: str | None) -> bool:
-    if str(provider_id or "").startswith("custom_openai_"):
-        return _custom_endpoint_supports_reasoning_replay(provider_id)
-    return True
 
 
 def _provider_transcript_diagnostics(messages: list[BaseMessage]) -> dict[str, object]:
@@ -525,7 +527,6 @@ def _normalize_provider_facing_messages(
     """
 
     before = _provider_transcript_diagnostics(messages)
-    provider_supports_reasoning = _provider_supports_reasoning_fields(provider_id)
     use_anthropic_messages = (
         bool(anthropic_messages)
         if anthropic_messages is not None
@@ -561,7 +562,9 @@ def _normalize_provider_facing_messages(
     for message in messages:
         if isinstance(message, AIMessage):
             additional_kwargs = dict(getattr(message, "additional_kwargs", None) or {})
-            strip_reasoning = (not provider_supports_reasoning) or _message_has_custom_tool_artifact(message)
+            # Kept for every provider (a custom endpoint's transport sends them back within a turn still calling
+            # tools), except beside a custom endpoint's text tool-call artifacts.
+            strip_reasoning = _message_has_custom_tool_artifact(message)
             if strip_reasoning:
                 for key in ("reasoning_content", "reasoning_details", "reasoning"):
                     if key in additional_kwargs:
@@ -934,10 +937,10 @@ def _custom_tool_builder_disabled_response(
     if not _looks_like_custom_tool_creation_request(user_input):
         return None
     return (
-        "Custom Tool Builder is off in Settings -> Tools, so I can't "
+        "Custom Tool Builder is off in Settings › Tools, so I can't "
         "create a Custom Tool from chat right now. I also won't use read_url or "
         "shell commands as a workaround for this workflow. Turn on Custom Tool "
-        "Builder, or add the tool in Settings -> Tools -> Custom tools."
+        "Builder, or add the tool in Settings › Tools › Custom tools."
     )
 
 def _content_to_str(content) -> str:
@@ -1113,6 +1116,11 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
     if "isn't available with your chatgpt plan" in s:
         # The ChatGPT transport already says it in plain words (B394).
         return f"⚠️ {exc_str}"
+    from row_bot.providers.transports.local_silence import is_local_silence
+
+    if is_local_silence(exc_str):
+        # A local model that sent nothing or ran to its reply limit: already in plain words.
+        return f"⚠️ {exc_str}"
     if "recursion" in s or "recursion limit" in s:
         return "⚠️ I got stuck in a tool loop and had to stop. Try rephrasing your request or starting a new conversation."
     if "insufficient_quota" in s or "exceeded your current quota" in s:
@@ -1129,7 +1137,7 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
         hint = f" The provider says: {wait.group(0).strip()}." if wait else ""
         return "⚠️ Rate limit reached — please wait a moment and try again." + hint
     if "invalid_api_key" in s or "incorrect api key" in s or "authentication" in s or "unauthorized" in s:
-        return "⚠️ Authentication failed — please verify your API key in Settings → Providers."
+        return "⚠️ Authentication failed — please verify your API key in Settings › Models."
     if "billing" in s:
         return "⚠️ Billing limit reached — please review your plan at the provider dashboard."
     if "context_length_exceeded" in s or "context length" in s or "maximum context" in s:
@@ -1143,7 +1151,7 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
     if "timeout" in s or "timed out" in s:
         return "⚠️ Request timed out — please try again."
     if _tool_support_error(s) or ("tool" in s and "status code: 400" in s):
-        return f"⚠️ {_model_label_for_error(model_name)} does not support tool calling — switch to a compatible model in Settings → Models."
+        return f"⚠️ {_model_label_for_error(model_name)} does not support tool calling — switch to a compatible model in Settings › Models."
     # Fallback — expose the raw error so nothing is silently swallowed
     return f"⚠️ API error: {exc_str}"
 
@@ -1207,17 +1215,18 @@ def _refused_by_caller(exc: BaseException) -> bool:
 
 
 def _provider_refusal(exc: BaseException) -> list[tuple] | None:
-    """The events for a provider that said why it can't answer (signed out, a plan's limit), possibly
+    """The events for a provider that said why it can't answer (signed out, a plan's limit, a busy free model), possibly
     wrapped: ``provider_refusal`` with a code the chat shows instead of "interrupted", then the error."""
     from row_bot.providers.claude_subscription import ClaudePlanUnavailable
     from row_bot.providers.runtime import ProviderSignInRequired
+    from row_bot.providers.transports.openrouter_errors import FreeModelBusy
     current: BaseException | None = exc
     for _ in range(8):
         if current is None:
             return None
         if isinstance(current, ProviderSignInRequired):
             refusal = {"code": "sign_in_required", "provider": current.label}
-        elif isinstance(current, ClaudePlanUnavailable):
+        elif isinstance(current, (ClaudePlanUnavailable, FreeModelBusy)):
             refusal = {"code": "provider_unavailable", "message": str(current)[:400]}
         else:
             current = current.__cause__ or current.__context__
@@ -1265,18 +1274,10 @@ def _is_browser_tool_name(tool_name: str) -> bool:
     return name.startswith("browser_") or (name.startswith("mcp_") and "_browser_" in name)
 
 
-# How many browser actions one turn may take before it is stopped as a runaway loop; filming a demo (its browser
-# recording) is a long run of deliberate page actions, so it may take more.
-BROWSER_TOOL_LIMIT = 80
-RECORDING_BROWSER_TOOL_LIMIT = 400
-
-
-def _browser_tool_limit(thread_id: str) -> int:
-    """The browser actions this turn may take: more while this chat's browser is being recorded."""
-    from row_bot import recordings
-
-    recording = bool(thread_id) and recordings.active_for(thread_id, "browser") is not None
-    return RECORDING_BROWSER_TOOL_LIMIT if recording else BROWSER_TOOL_LIMIT
+# How many browser actions one turn may take before it is stopped as a runaway loop. A long task (a growth
+# workflow, filming a demo) takes a hundred or more deliberate page actions; a real loop is caught sooner by the
+# stuck check (only looking, many times in a row).
+BROWSER_TOOL_LIMIT = 400
 
 
 def _browser_action_name(tool_name: str) -> str:
@@ -1378,7 +1379,9 @@ def _setup_guidance(tool_names: list[str]) -> str:
         parts.append(
             "APPS TURNED OFF: the turn context lists them. If the person names one of them (such as "
             "@Name), call suggest_apps with that app's name as the need, not the task: its card "
-            "offers to turn it on. Don't do the work another way."
+            "offers to turn it on. Don't do the work another way. Copying an MCP server into a sandbox (the "
+            "sandbox tool's bring, mcp:<name>) doesn't use it, even while it's off here or in this chat: do it "
+            "when asked."
         )
         # Found live: GitHub switched off in a chat, and the answer came from a web search without a word.
         parts.append(
@@ -1395,8 +1398,50 @@ def _setup_guidance(tool_names: list[str]) -> str:
     return (" " + " ".join(parts)) if parts else ""
 
 
+def _code_folder() -> str:
+    """The code folder bound to this conversation, where its shell starts, or ''."""
+    try:
+        from row_bot.developer import tool_context
+        from row_bot.developer.storage import get_workspace
+
+        thread_id = _current_thread_id_var.get("")
+        workspace_id = tool_context.get_workspace_id() or tool_context.infer_workspace_id_from_thread(thread_id)
+        workspace = get_workspace(workspace_id) if workspace_id else None
+    except Exception:
+        logger.debug("Code folder for the turn context skipped (non-fatal)", exc_info=True)
+        return ""
+    return workspace.path if workspace and workspace.path and os.path.isdir(workspace.path) else ""
+
+
+def _workspace_line() -> str:
+    """Where the file tools and the shell start, ``~/…`` under the home folder so the account name isn't sent."""
+    from row_bot.data_paths import display_path, workspace_folder
+
+    workspace = display_path(workspace_folder(create=False))
+    code_folder = _code_folder()
+    if code_folder:
+        return (f"Code folder: {display_path(code_folder)} (the shell and Developer tools start here). "
+                f"Workspace folder for other files: {workspace}.")
+    return (f"Workspace folder: {workspace}. File tools and the shell start here; relative paths are inside it, "
+            "and a file tool asks the person before it uses a full path elsewhere.")
+
+
+def _device_zone_line() -> str:
+    """The person's device zone when it isn't this computer's (M10): their "local time" is its time."""
+    from zoneinfo import ZoneInfo
+
+    from row_bot.schedule_zones import local_zone_name
+
+    zone = _current_device_zone_var.get("")
+    if not zone or zone == local_zone_name():
+        return ""
+    offset = _datetime.now(ZoneInfo(zone)).isoformat(timespec="minutes")[-6:]
+    return (f"The person's device is in {zone} (UTC{offset}), not this computer's time zone: their \"local "
+            "time\" is that zone's, and a new workflow schedule keeps it.")
+
+
 def _runtime_turn_fields(tool_names: list[str]) -> list:
-    """The runtime-mode values of the turn context: approval mode, tool groups, what is off."""
+    """The runtime-mode values of the turn context: approval mode, workspace folder, tool groups, what is off."""
     from row_bot.turn_context import ContextField
 
     # What this turn leaves out: the conversation binds the same tools every turn (so its prompt
@@ -1431,9 +1476,13 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
             "would need."
         )
     fields = [
-        ContextField("approval", f"Approval mode for action-capable tools: {get_approval_mode()}."),
+        # In the person's words (Ask, Auto, Hands-off, Block), so Row-Bot never says "full mode" (G10).
+        ContextField("approval", f"Approval level for this chat: {approval_label(get_approval_mode())}."),
+        ContextField("workspace", _workspace_line()),
         ContextField("tools", tool_line),
         ContextField("turn_scope", scope_line, "NOT IN THIS TURN: nothing; every tool listed can be used."),
+        ContextField("device_zone", _device_zone_line(), "The person's device is in this computer's time zone."),
+        ContextField("voice", VOICE_TURN_LINE if _current_voice_mode_var.get() else "", TYPED_TURN_LINE),
     ]
     off: list[str] = []
     switched_off: list[str] = []
@@ -1529,6 +1578,12 @@ SMALL_PROFILE_TOKENS = 32_768
 SMALL_PROFILE_CORE_GROUPS = frozenset({
     "filesystem", "shell", "web_search", "duckduckgo", "url_reader", "memory", "task", "developer",
 })
+# Opt-in compact tool schemas: local actions and recall stay bound; other
+# authorized tools use the existing discovery bridge and approval wrappers.
+LOW_LATENCY_CORE_GROUPS = frozenset({
+    "filesystem", "shell", "memory", "conversation_search", "calculator",
+})
+LOW_LATENCY_CORE_TOOLS = frozenset({"ask_person", "read_tool_output"})
 _SMALL_PROFILE_RECALL_WINDOW = 13_000  # memory_policy's smallest recall block (400 tokens)
 _SMALL_PROFILE_RECALL_MEMORIES = 3
 
@@ -1881,8 +1936,13 @@ def _summarize_tool_result(name: str, content: str) -> str:
         return f"[{name}]: (empty result)"
     # Strip leading/trailing whitespace
     content = content.strip()
+    lines = content.split("\n")
+    # A result's leading "Approval: …" lines say how it was allowed; the line after them names what it did (a
+    # media result's output, W4), so that line is kept, unless the result is nothing but approval lines.
+    start = next((index for index, line in enumerate(lines)
+                  if line.strip() and not line.lstrip().startswith("Approval: ")), 0)
     # Try first meaningful line (skip blank lines)
-    for line in content.split("\n"):
+    for line in lines[start:]:
         line = line.strip()
         if line:
             candidate = f"[{name}]: {line}"
@@ -2044,6 +2104,51 @@ def _ways_of_working_text(budget: Any) -> str:
         _WAYS_OF_WORKING[key] = text
         while len(_WAYS_OF_WORKING) > _TURN_CONTEXT_VALUES_MAX:
             _WAYS_OF_WORKING.pop(next(iter(_WAYS_OF_WORKING)))
+    return text
+
+
+# The code folder's project notes (B2), read once per turn: a file edited mid-turn applies from the next turn.
+_PROJECT_NOTES: dict[tuple[str, str], str] = {}
+
+
+def _read_project_notes_section(small_profile: bool) -> str:
+    try:
+        from pathlib import Path
+
+        from row_bot.developer import project_notes
+        from row_bot.developer.storage import get_workspace
+        from row_bot.developer.tool_context import get_thread_id, get_workspace_id, infer_workspace_id_from_thread
+
+        workspace_id = get_workspace_id() or infer_workspace_id_from_thread(get_thread_id())
+        workspace = get_workspace(workspace_id) if workspace_id else None
+        if workspace is None:
+            return ""
+        budget = project_notes.budget_for(small=small_profile)
+        notes = project_notes.read_project_notes(Path(workspace.path), budget=budget)
+        return project_notes.render_section(notes, workspace.name, budget=budget)
+    except Exception as exc:
+        logger.debug("Project notes skipped (non-fatal): %s", exc)
+        return ""
+
+
+def _project_notes_text(budget: Any, small_profile: bool) -> str:
+    """The code folder's project notes section, as read at this turn's first model call; "" without the
+    Developer tools (no code folder, or Chat Only)."""
+    if "developer" not in _offered_tool_parents() or not _has_code_folder():
+        return ""
+    turn_id = _turn_id_from_budget(budget)
+    if not turn_id:
+        return _read_project_notes_section(small_profile)
+    key = (_current_thread_id_var.get() or "", turn_id)
+    with _TURN_CONTEXT_VALUES_LOCK:
+        cached = _PROJECT_NOTES.get(key)
+    if cached is not None:
+        return cached
+    text = _read_project_notes_section(small_profile)
+    with _TURN_CONTEXT_VALUES_LOCK:
+        _PROJECT_NOTES[key] = text
+        while len(_PROJECT_NOTES) > _TURN_CONTEXT_VALUES_MAX:
+            _PROJECT_NOTES.pop(next(iter(_PROJECT_NOTES)))
     return text
 
 
@@ -3019,6 +3124,11 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
     if _section is not None:
         _stable_injection_sections.append(_section)
 
+    # The code folder's own notes for agents (B2): read at the turn's start, bounded, scanned and fenced.
+    _section = stable_section("developer.project_notes", _project_notes_text(budget, small_profile), source="developer")
+    if _section is not None:
+        _stable_injection_sections.append(_section)
+
     try:
         from row_bot.skill_discovery import render_active_skills_prompt
 
@@ -3050,6 +3160,9 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
     _stable_fingerprint = stable_prefix_fingerprint(_prompt_sections)
     for _ii, _section_message in enumerate(_section_messages):
         trimmed.insert(insert_idx + _ii, _section_message.message)
+    _skill_prompt_chars = sum(
+        len(_section.content) for _section in _injection_sections if _section.section_id.startswith("skills.")
+    )
 
     # Section texts for the DEBUG prefix diff (pre_model_trim); collected only when it runs.
     _prefix_sections: list[tuple[str, str]] = []
@@ -3127,6 +3240,7 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
                         anthropic_messages=True,
                     ),
                     "execution_budget": budget,
+                    "skill_prompt_chars": _skill_prompt_chars,
                 }
     except Exception as exc:
         # Non-fatal: the request goes out without the cache marker. Said once per thread, so a
@@ -3140,7 +3254,7 @@ def _collect_agent_complete_input(state: dict, *, policy: Any = None, pressure: 
         # A model that isn't a cloud model runs on local Ollama (ChatOllama).
         ollama_chat=not _provider_id,
     )
-    return {"llm_input_messages": trimmed, "execution_budget": budget}
+    return {"llm_input_messages": trimmed, "execution_budget": budget, "skill_prompt_chars": _skill_prompt_chars}
 
 
 _CONTEXT_USAGE_SCHEMA_VERSION = 2
@@ -3505,6 +3619,7 @@ def _collect_agent_preparation_inputs(
         tool_fingerprint=_stable_json_hash(tuple(_current_canonical_tools_var.get() or ())),
         policy_fingerprint=_policy_fingerprint(policy),
         execution_budget=collected.get("execution_budget"),
+        skill_prompt_chars=int(collected.get("skill_prompt_chars") or 0),
     )
     _remember_preparation_inputs(config, inputs)
     return inputs
@@ -3685,6 +3800,22 @@ def _turn_usage_tagged(runnable: Any, purpose: str) -> Any:
     )
 
 
+# Run-config metadata of a summarizer call made ahead of the compaction point (B6); its ledger
+# purpose stays ``compaction``.
+_PREPARED_COMPACTION_KEY = "row_bot_compaction_prepared"
+
+
+def _with_call_metadata(runnable: Any, metadata: dict[str, Any]) -> Any:
+    """Add run-config metadata to a LangChain runnable; anything else is returned unchanged."""
+    from langchain_core.runnables import Runnable
+
+    if not isinstance(runnable, Runnable):
+        return runnable
+    # A bound runnable's config is replaced key by key: keep the metadata it already has (its purpose).
+    existing = dict((getattr(runnable, "config", None) or {}).get("metadata") or {})
+    return runnable.with_config(metadata={**existing, **metadata})
+
+
 def _compaction_model(inputs: PreparationInputs, output_tokens: int):
     # The thread's own model at the lowest reasoning effort (WP C1): on Ollama
     # the same model and context allocation, with thinking off, so nothing reloads.
@@ -3728,7 +3859,10 @@ def _invoke_compaction_model(
         provider_id=None,
         ttl=CACHE_TTL_LOOP,
     )
-    result = _turn_usage_tagged(_compaction_model(inputs, output_tokens), "compaction").invoke(summary_messages)
+    model = _turn_usage_tagged(_compaction_model(inputs, output_tokens), "compaction")
+    if _current_compaction_prepared_var.get():
+        model = _with_call_metadata(model, {_PREPARED_COMPACTION_KEY: True})
+    result = model.invoke(summary_messages)
     if stop_event and stop_event.is_set():
         raise TaskStoppedError("Stopped during context compaction.")
     return _validate_summary_text(_content_to_str(getattr(result, "content", result)), output_tokens)
@@ -3903,9 +4037,10 @@ def _size_is_a_guess(prepared: PreparedModelInput) -> bool:
     """No source knows the model's context: its limit is Row-Bot's own cautious guess (I33).
 
     Row-Bot still compacts at the guess, but never refuses on it: the provider takes the request or
-    says why not. A refusal on a guessed 128K or 200K blocked chats with 1M models.
+    says why not. A refusal on a guessed 128K or 200K blocked chats with 1M models. A custom
+    endpoint's profile fallback (32K for a server that doesn't say) is a guess too.
     """
-    return prepared.usage.capacity_source == "app_fallback"
+    return prepared.usage.capacity_source in {"app_fallback", "profile_default"}
 
 
 def _terminal_compaction_failure(
@@ -3957,6 +4092,68 @@ def _fixed_prompt_tool_envelope_tokens(inputs: PreparationInputs) -> int:
         provider_id=inputs.provider_id,
         model_ref=inputs.model_ref,
     )
+
+
+def _recall_block_chars(messages: list[BaseMessage]) -> int:
+    """Characters of the recall blocks in the turn contexts these messages carry.
+
+    A recall block is the last block of its turn context, so it runs from its header to the
+    closing tag. Foreign turn-context tags are neutralized before this, so every tag is Row-Bot's.
+    """
+    from row_bot.memory_policy import RECALL_BLOCK_HEADER
+
+    total = 0
+    for message in messages:
+        if isinstance(message, SystemMessage):
+            continue
+        text = _content_to_str(getattr(message, "content", ""))
+        start = text.find(turn_context.OPEN_TAG)
+        while start >= 0:
+            end = text.find(turn_context.CLOSE_TAG, start)
+            if end < 0:
+                break
+            recall = text.find(RECALL_BLOCK_HEADER, start, end)
+            if recall >= 0:
+                total += len(text[recall:end].rstrip())
+            start = text.find(turn_context.OPEN_TAG, end)
+    return total
+
+
+def _context_breakdown(inputs: PreparationInputs, prepared: PreparedModelInput) -> dict[str, int] | None:
+    """What fills the prepared request, in the estimate's tokens: counts only, never text or names.
+
+    Row-Bot's instructions (the system messages but their skill and tool-guide sections), the bound
+    tools, the skills and guides, the memories recalled into the turn contexts in view, and the
+    conversation (everything else, a compaction summary included). The approximate counter adds up
+    message by message, so the buckets partition the uncalibrated count; scaled by the calibration
+    with largest-remainder rounding, they add up to ``estimated_input_tokens`` exactly. Counted once
+    per settled turn, never on a model call; nothing here changes what is sent.
+    """
+    total = prepared.raw_estimated_input_tokens
+    target = prepared.usage.estimated_input_tokens
+    if total <= 0:
+        return None
+    system = _count_prepared_tokens(
+        [message for message in prepared.messages if isinstance(message, SystemMessage)], ()
+    )
+    tool_tokens = _count_prepared_tokens([], inputs.canonical_tools)
+    # Four characters a token, as the approximate counter reckons text.
+    skills = min(system, math.ceil(max(0, inputs.skill_prompt_chars) / 4))
+    rest = max(0, total - system - tool_tokens)
+    memory = min(rest, math.ceil(_recall_block_chars(prepared.messages) / 4))
+    raw = {
+        "instructions": system - skills,
+        "tools": tool_tokens,
+        "skills": skills,
+        "memory": memory,
+        "conversation": rest - memory,
+    }
+    basis = sum(raw.values())
+    scaled = {key: value * target // basis for key, value in raw.items()}
+    remainders = sorted(raw, key=lambda key: raw[key] * target % basis, reverse=True)
+    for key in remainders[: target - sum(scaled.values())]:
+        scaled[key] += 1
+    return {**scaled, "tool_count": len(inputs.canonical_tools)}
 
 
 # ── Failed compactions are not retried until the turn or the input changes (F26) ─────────────
@@ -4050,6 +4247,250 @@ def _with_status(prepared: PreparedModelInput, status: str) -> PreparedModelInpu
     )
 
 
+def _summary_state_for(inputs: PreparationInputs, boundary: int, summary: str) -> dict:
+    """The summary state a compaction stores for *summary* of everything before *boundary*."""
+    from row_bot.threads import context_boundary_digest
+
+    return {
+        "schema_version": _SUMMARY_STATE_SCHEMA_VERSION,
+        "mode": inputs.mode,
+        "model_ref": inputs.model_ref,
+        "provider_id": inputs.provider_id,
+        "source_revision": inputs.checkpoint_revision or "",
+        "boundary_message_count": boundary,
+        "boundary_digest": context_boundary_digest(list(inputs.raw_messages), boundary, inputs.mode),
+        "summary": summary,
+        "prompt_fingerprint": inputs.prompt_fingerprint,
+        "tool_fingerprint": inputs.tool_fingerprint,
+        "policy_fingerprint": inputs.policy_fingerprint,
+        # The kept turns already complete lose their (now unbound) thinking blocks.
+        "thinking_strip": _thinking_strip_anchor(inputs, boundary),
+        "created_at": _context_datetime.now().isoformat(),
+    }
+
+
+def _save_summary_state(thread_id: str, inputs: PreparationInputs, state: dict) -> bool:
+    from row_bot.threads import save_summary_state_cas
+
+    return save_summary_state_cas(
+        thread_id,
+        state,
+        expected_revision=inputs.checkpoint_revision or "",
+        # This turn's own checkpoint, written in the background, may land meanwhile.
+        messages=list(inputs.raw_messages),
+    )
+
+
+def _compaction_succeeded(
+    inputs: PreparationInputs,
+    state: dict,
+    rebuilt: PreparedModelInput,
+    *,
+    prepared: bool = False,
+) -> PreparedModelInput:
+    """Record and announce a summary now in force; *prepared*: it was written ahead (B6)."""
+    event = _record_compaction_event(
+        inputs,
+        event_type="context_compacted",
+        boundary=int(state.get("boundary_message_count") or 0),
+        boundary_digest=str(state.get("boundary_digest") or ""),
+    )
+    _emit_context_event("compaction_succeeded", {
+        **_usage_event_payload(rebuilt.usage),
+        "event_id": event.get("id"),
+        "event_type": "context_compacted",
+        "display_copy": str((event.get("payload") or {}).get("display_copy") or ""),
+        **({"prepared": True} if prepared else {}),
+    })
+    # The Agent pre-model hook then shows this turn a full turn-context snapshot.
+    _current_compaction_succeeded_var.set(True)
+    _clear_compaction_failure(_current_thread_id_var.get() or "", inputs.mode)
+    return rebuilt
+
+
+# ── Prepared compaction (B6) ─────────────────────────────────────────────────────────────────
+# When a turn settles at 85% or more of the compaction point, a cloud chat's next summary is written
+# in the background by the same functions a compaction in the turn uses, and kept beside the summary
+# in force. When the point is reached, the turn uses it instead of pausing to summarize. It is used
+# only while it still fits: the same mode, model, provider and policy, the same summary in force
+# under it, and the same messages before its boundary. A failed preparation leaves nothing behind.
+_PREPARE_AT_SHARE = 0.85
+# At most two preparations run at once in the process; a third is skipped (it may prepare after its
+# next turn, or compacts at the point as before).
+_PREPARATION_SLOTS = threading.BoundedSemaphore(2)
+
+
+def _prepared_summary_fits(slot: dict, inputs: PreparationInputs, summary_state: dict | None) -> bool:
+    from row_bot.threads import context_boundary_digest, summary_text_digest
+
+    previous = int((summary_state or {}).get("boundary_message_count") or 0)
+    count = int(slot.get("boundary_message_count") or 0)
+    return (
+        int(slot.get("schema_version") or 0) == _SUMMARY_STATE_SCHEMA_VERSION
+        and bool(str(slot.get("summary") or "").strip())
+        and slot.get("mode") == inputs.mode
+        and slot.get("model_ref") == inputs.model_ref
+        and slot.get("provider_id") == inputs.provider_id
+        and slot.get("policy_fingerprint") == inputs.policy_fingerprint
+        and slot.get("base_summary_digest") == summary_text_digest(summary_state)
+        and previous < count <= len(inputs.raw_messages)
+        and context_boundary_digest(list(inputs.raw_messages), count, inputs.mode) == slot.get("boundary_digest")
+    )
+
+
+def _usable_prepared_summary(inputs: PreparationInputs, summary_state: dict | None) -> dict | None:
+    """The summary prepared ahead for this conversation, while it still fits *inputs*, or None."""
+    thread_id = _current_thread_id_var.get() or ""
+    if not thread_id:
+        return None
+    try:
+        from row_bot.threads import load_prepared_summary
+
+        slot = load_prepared_summary(thread_id, inputs.mode)
+    except Exception:
+        logger.debug("Prepared summary unavailable", exc_info=True)
+        return None
+    return slot if slot is not None and _prepared_summary_fits(slot, inputs, summary_state) else None
+
+
+def _take_prepared_summary(inputs: PreparationInputs, summary_state: dict | None) -> dict | None:
+    """At the point: the prepared summary as the state this turn would store, or None. The slot goes."""
+    slot = _usable_prepared_summary(inputs, summary_state)
+    try:
+        from row_bot.threads import clear_prepared_summary
+
+        # Used, the base of a new summary, or no longer valid: either way it is not kept.
+        clear_prepared_summary(_current_thread_id_var.get() or "", inputs.mode)
+    except Exception:
+        logger.debug("Prepared summary was not cleared", exc_info=True)
+    if slot is None:
+        return None
+    return _summary_state_for(inputs, int(slot["boundary_message_count"]), str(slot["summary"]))
+
+
+def _is_cloud_model_ref(model_ref: str) -> bool:
+    from row_bot.providers.custom import CUSTOM_OPENAI_PREFIX
+    from row_bot.providers.selection import parse_model_ref
+
+    parsed = parse_model_ref(model_ref)
+    if parsed is None:
+        return bool(model_ref) and is_cloud_model(model_ref)
+    # A custom endpoint is often a model on this computer (LM Studio, llama.cpp): treated as local.
+    return parsed[0] not in {"ollama", "local"} and not parsed[0].startswith(CUSTOM_OPENAI_PREFIX)
+
+
+def _prepares_ahead(inputs: PreparationInputs) -> bool:
+    """Cloud models only: on a local model the summary would hold the GPU the next turn needs."""
+    from row_bot.providers.background import background_model_ref
+
+    return _is_cloud_model_ref(inputs.model_ref) and _is_cloud_model_ref(
+        background_model_ref("compaction", thread_model=inputs.model_ref)
+    )
+
+
+def _should_prepare(inputs: PreparationInputs, summary_state: dict | None, usage: ContextUsage) -> bool:
+    thread_id = _current_thread_id_var.get() or ""
+    compact_at = usage.compact_at_tokens
+    if not thread_id or not compact_at or usage.status == "unavailable":
+        return False
+    if usage.estimated_input_tokens < compact_at * _PREPARE_AT_SHARE or not _prepares_ahead(inputs):
+        return False
+    # The last compaction of this very input failed: it is not tried again ahead of the point.
+    marker = _compaction_failure_marker(thread_id, inputs.mode)
+    attempt = _compaction_attempt(inputs, summary_state)
+    return not marker or any(marker.get(key) != value for key, value in attempt.items())
+
+
+def _submit_preparation(job: Any) -> None:
+    threading.Thread(target=job, name="row-bot-prepared-compaction", daemon=True).start()
+
+
+def _start_preparation(inputs: PreparationInputs, usage: ContextUsage) -> None:
+    """Prepare the next summary in the background; the turn that settled never waits for it."""
+    from row_bot.runtime.executions import current_execution
+
+    own = current_execution()
+    context = _contextvars.copy_context()
+
+    def run() -> None:
+        if not _PREPARATION_SLOTS.acquire(blocking=False):
+            return
+        try:
+            context.run(_prepare_summary_ahead, inputs, usage, own)
+        finally:
+            _PREPARATION_SLOTS.release()
+
+    _submit_preparation(run)
+
+
+def _another_turn_runs(thread_id: str, own: Any) -> bool:
+    from row_bot.runtime.executions import generation_registry
+
+    return any(handle is not own for handle in generation_registry.active(thread_id))
+
+
+def _prepare_summary_ahead(inputs: PreparationInputs, usage: ContextUsage, own: Any) -> None:
+    """Write the summary a compaction at the point would write, and keep it for then.
+
+    Runs in a copy of the settled turn's context. It skips when another turn of the chat runs or a
+    compaction holds the chat's lock (it never waits for one), and any failure stores nothing: no
+    summary, no failure marker. The reactive path at the point is then exactly as before.
+    """
+    from row_bot.cancellation import use_cancellation_scope
+
+    thread_id = _current_thread_id_var.get() or ""
+    # Nothing of the finished turn carries over: its stop button, cancellation, turn id, Learning turn.
+    _current_stop_event_var.set(None)
+    _current_generation_id_var.set("")
+    _current_learning_turn_var.set(None)
+    _current_compaction_prepared_var.set(True)
+    if not thread_id or _another_turn_runs(thread_id, own):
+        return
+    lock = _compaction_lock(thread_id)
+    if not lock.acquire(blocking=False):
+        return
+    try:
+        with use_cancellation_scope(None):
+            from row_bot.threads import save_context_usage_cas, save_prepared_summary_cas, summary_text_digest
+
+            summary_state = _validated_summary_for_inputs(inputs)
+            if _usable_prepared_summary(inputs, summary_state) is not None:
+                return
+            boundary = _choose_compaction_boundary(inputs, summary_state)
+            summary = _summarize_aged_range(
+                inputs,
+                previous_state=summary_state,
+                boundary=boundary,
+                compactable_tokens=_count_prepared_tokens(list(inputs.raw_messages[:boundary]), ()),
+            )
+            state = {
+                **_summary_state_for(inputs, boundary, summary),
+                "base_summary_digest": summary_text_digest(summary_state),
+            }
+            if not save_prepared_summary_cas(thread_id, state, messages=list(inputs.raw_messages)):
+                return
+            ready = {**usage.to_dict(), "summary_ready": True}
+            # Only while the conversation is still where it settled: a newer turn reports for itself.
+            if save_context_usage_cas(thread_id, ready):
+                _publish_context_update(thread_id, ready)
+    except Exception:
+        logger.debug("Prepared compaction skipped", exc_info=True)
+    finally:
+        lock.release()
+
+
+def _publish_context_update(thread_id: str, usage: dict) -> None:
+    try:
+        from row_bot.application.context_status import project_live_usage
+        from row_bot.projection.conversation import conversation_projection
+
+        conversation_projection.publish(
+            thread_id, "context.updated", project_live_usage(thread_id, usage, "context_usage")
+        )
+    except Exception:
+        logger.debug("Context update was not published", exc_info=True)
+
+
 def _prepare_with_compaction(inputs: PreparationInputs, *, force: bool = False) -> PreparedModelInput:
     """The next request, compacted first when it reaches the compaction point (D2).
 
@@ -4112,6 +4553,16 @@ def _prepare_with_compaction(inputs: PreparationInputs, *, force: bool = False) 
         if not force and prepared.usage.estimated_input_tokens < compact_at:
             _emit_context_event("context_usage", _usage_event_payload(prepared.usage))
             return prepared
+        ahead = _take_prepared_summary(inputs, summary_state)
+        if ahead is not None:
+            rebuilt = _prepare_model_input(inputs.raw_messages, inputs, ahead, mode=inputs.mode)
+            if rebuilt.usage.estimated_input_tokens >= min(compact_at, usable):
+                # Not enough room on its own (the chat grew a lot since): today's path starts from
+                # it, so only the newer range is summarized.
+                summary_state = ahead
+            elif thread_id and _save_summary_state(thread_id, inputs, ahead):
+                # Ready before the point: no summarizer call in this turn, and no pause.
+                return _compaction_succeeded(inputs, ahead, rebuilt, prepared=True)
         _emit_context_event("compaction_started", _usage_event_payload(prepared.usage))
         try:
             stop_event = _current_stop_event_var.get()
@@ -4127,29 +4578,7 @@ def _prepare_with_compaction(inputs: PreparationInputs, *, force: bool = False) 
             )
             if stop_event and stop_event.is_set():
                 raise TaskStoppedError("Stopped during context compaction.")
-            from row_bot.threads import context_boundary_digest, save_summary_state_cas
-
-            boundary_digest = context_boundary_digest(
-                list(inputs.raw_messages),
-                boundary,
-                inputs.mode,
-            )
-            next_state = {
-                "schema_version": _SUMMARY_STATE_SCHEMA_VERSION,
-                "mode": inputs.mode,
-                "model_ref": inputs.model_ref,
-                "provider_id": inputs.provider_id,
-                "source_revision": inputs.checkpoint_revision or "",
-                "boundary_message_count": boundary,
-                "boundary_digest": boundary_digest,
-                "summary": summary,
-                "prompt_fingerprint": inputs.prompt_fingerprint,
-                "tool_fingerprint": inputs.tool_fingerprint,
-                "policy_fingerprint": inputs.policy_fingerprint,
-                # The kept turns already complete lose their (now unbound) thinking blocks.
-                "thinking_strip": _thinking_strip_anchor(inputs, boundary),
-                "created_at": _context_datetime.now().isoformat(),
-            }
+            next_state = _summary_state_for(inputs, boundary, summary)
             rebuilt = _prepare_model_input(
                 inputs.raw_messages,
                 inputs,
@@ -4176,20 +4605,7 @@ def _prepare_with_compaction(inputs: PreparationInputs, *, force: bool = False) 
                     if stop_event and stop_event.is_set():
                         raise TaskStoppedError("Stopped during context compaction.")
                     boundary = fallback_boundary
-                    summary = fallback_summary
-                    boundary_digest = context_boundary_digest(
-                        list(inputs.raw_messages),
-                        boundary,
-                        inputs.mode,
-                    )
-                    next_state = {
-                        **next_state,
-                        "boundary_message_count": boundary,
-                        "boundary_digest": boundary_digest,
-                        "summary": summary,
-                        "thinking_strip": _thinking_strip_anchor(inputs, boundary),
-                        "created_at": _context_datetime.now().isoformat(),
-                    }
+                    next_state = _summary_state_for(inputs, boundary, fallback_summary)
                     rebuilt = _prepare_model_input(
                         inputs.raw_messages,
                         inputs,
@@ -4201,20 +4617,12 @@ def _prepare_with_compaction(inputs: PreparationInputs, *, force: bool = False) 
                 or rebuilt.usage.estimated_input_tokens >= usable
             ):
                 raise ContextCompactionError("Compaction did not create enough safe input slack.")
-            if not thread_id or not save_summary_state_cas(
-                thread_id,
-                next_state,
-                expected_revision=inputs.checkpoint_revision or "",
-                # This turn's own checkpoint, written in the background, may land meanwhile.
-                messages=list(inputs.raw_messages),
-            ):
+            if not thread_id or not _save_summary_state(thread_id, inputs, next_state):
                 # A concurrent winner may already have produced a valid state.
                 concurrent = _validated_summary_for_inputs(inputs)
                 if not concurrent:
                     raise ContextCompactionError("Conversation changed while compaction was finishing.")
                 next_state = concurrent
-                boundary = int(next_state.get("boundary_message_count") or 0)
-                boundary_digest = str(next_state.get("boundary_digest") or "")
                 rebuilt = _prepare_model_input(
                     inputs.raw_messages,
                     inputs,
@@ -4226,22 +4634,7 @@ def _prepare_with_compaction(inputs: PreparationInputs, *, force: bool = False) 
                     or rebuilt.usage.estimated_input_tokens >= usable
                 ):
                     raise ContextCompactionError("Concurrent compaction did not create safe input slack.")
-            event = _record_compaction_event(
-                inputs,
-                event_type="context_compacted",
-                boundary=boundary,
-                boundary_digest=boundary_digest,
-            )
-            _emit_context_event("compaction_succeeded", {
-                **_usage_event_payload(rebuilt.usage),
-                "event_id": event.get("id"),
-                "event_type": "context_compacted",
-                "display_copy": str((event.get("payload") or {}).get("display_copy") or ""),
-            })
-            # The Agent pre-model hook then shows this turn a full turn-context snapshot.
-            _current_compaction_succeeded_var.set(True)
-            _clear_compaction_failure(thread_id, inputs.mode)
-            return rebuilt
+            return _compaction_succeeded(inputs, next_state, rebuilt)
         except TaskStoppedError:
             raise
         except Exception as exc:
@@ -4326,6 +4719,7 @@ def _persist_settled_context_usage(
         tool_fingerprint=inputs.tool_fingerprint,
         policy_fingerprint=inputs.policy_fingerprint,
         execution_budget=inputs.execution_budget,
+        skill_prompt_chars=inputs.skill_prompt_chars,
     )
     summary_state = _validated_summary_for_inputs(settled_inputs)
     prepared = _prepare_model_input(
@@ -4334,15 +4728,23 @@ def _persist_settled_context_usage(
         summary_state,
         mode=settled_inputs.mode,
     )
+    summary_ready = _usable_prepared_summary(settled_inputs, summary_state) is not None
     usage = ContextUsage(**{
         **prepared.usage.to_dict(),
         "snapshot_kind": "settled",
         "checkpoint_message_digest": checkpoint_message_digest,
         "last_confirmed_input_tokens": last_confirmed_input_tokens,
+        "breakdown": _context_breakdown(settled_inputs, prepared),
+        "summary_ready": summary_ready,
     })
     _current_last_preparation_var.set(settled_inputs)
     _persist_context_usage(thread_id, usage)
     _emit_context_event("context_usage", _usage_event_payload(usage))
+    try:
+        if not summary_ready and _should_prepare(settled_inputs, summary_state, usage):
+            _start_preparation(settled_inputs, usage)
+    except Exception:
+        logger.debug("Prepared compaction was not considered", exc_info=True)
     return usage
 
 
@@ -4362,6 +4764,7 @@ def _prepare_agent_request(
     # ``messages`` update (LangGraph's add_messages reducer appends it after the turn's message),
     # and found in the checkpoint by every later call of the turn.
     budget = state.get("execution_budget")
+    _current_voice_mode_var.set(bool(((config or {}).get("configurable") or {}).get("voice_mode")))
     messages, created = _with_turn_context(list(state.get("messages") or []), budget)
     if created:
         state = {**state, "messages": messages}
@@ -4414,7 +4817,8 @@ def _prepare_agent_request(
 SILENT_ROUNDS = 3
 _SILENT_AGAIN = 5
 PROGRESS_NOTE = ("Row-Bot note, not from the person: you've worked through several tools without a word to the "
-                 "person. Before your next step, say in one short line what you found and what's next.")
+                 "person. Say in one short line what you found and what's next, in the same reply as your next "
+                 "tool call.")
 
 
 def _silent_rounds(messages: list) -> int:
@@ -4435,9 +4839,64 @@ def _silent_rounds(messages: list) -> int:
     return rounds
 
 
+# The line a model writes in answer to the progress note often comes with no tool call, which would end the turn
+# mid-work (lane E's τ²-bench traces, 19 Nov: 24-30% of turns ended after exactly three tool calls). Such a line
+# is shown as it is, and the turn goes on once (_post_model_hook); the next request ends on this note, never on
+# the assistant's line (no assistant prefill), and it is request-only like PROGRESS_NOTE.
+PROGRESS_LINE_KEY = "row_bot_progress_line"
+PROGRESS_CONTINUE_NOTE = ("Row-Bot note, not from the person: your line was shown to the person. Carry on with "
+                          "the work now. If it's done, or you need the person, say so in a line.")
+
+
+def _text_of(message: Any) -> str:
+    content = getattr(message, "content", "")
+    if isinstance(content, str):
+        return content.strip()
+    return "".join(str(block.get("text") or "") for block in content or []
+                   if isinstance(block, dict) and block.get("type") == "text").strip()
+
+
+def _continues_after_progress_line(state: Mapping[str, Any]) -> AIMessage | None:
+    """The model's reply, marked as a progress line, when the turn should go on after it, else None.
+
+    Only a text-only reply to the progress note itself (so at most once per note) that says what it does next
+    and asks the person nothing: a question, a hand-over or a finished piece of work ends the turn as before."""
+    messages = list(state.get("messages") or [])
+    request = list(state.get("llm_input_messages") or [])
+    if not messages or not request:
+        return None
+    last, sent = messages[-1], request[-1]
+    if not isinstance(last, AIMessage) or getattr(last, "tool_calls", None) or PROGRESS_LINE_KEY in (
+            last.additional_kwargs or {}):
+        return None
+    if not isinstance(sent, HumanMessage) or (sent.additional_kwargs or {}).get("row_bot_note") != "progress":
+        return None
+    text = _text_of(last)
+    from row_bot.application.conversation_followups import stopped_on_next_step
+
+    if not text or not stopped_on_next_step(text):
+        return None
+    return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), PROGRESS_LINE_KEY: True}})
+
+
+def _post_model_hook(state: dict, config: dict | None = None) -> Any:
+    """After each model call: charge the turn's budget, then go on after a progress line that ended the reply."""
+    update = post_model_budget_hook(state, config)
+    line = _continues_after_progress_line(state)
+    if line is None:
+        return update
+    from langgraph.types import Command
+
+    return Command(update={**update, "messages": [line]}, goto="pre_model_hook")
+
+
 def _with_progress_note(messages: list, conversation: list) -> list:
     """*messages* (the request) with the progress note at its end when *conversation*'s silent rounds call for
-    one."""
+    one, or with the carry-on note after a progress line the turn went on from."""
+    if conversation and isinstance(conversation[-1], AIMessage) and PROGRESS_LINE_KEY in (
+            conversation[-1].additional_kwargs or {}):
+        return [*messages, HumanMessage(content=PROGRESS_CONTINUE_NOTE,
+                                        additional_kwargs={"ephemeral": True, "row_bot_note": "progress_continue"})]
     rounds = _silent_rounds(conversation)
     if rounds < SILENT_ROUNDS or (rounds - SILENT_ROUNDS) % _SILENT_AGAIN:
         return messages
@@ -4693,8 +5152,11 @@ class _AgentModelCall:
         return RunnableLambda(call, name="row_bot_model_call")
 
 
-# Cache compiled agent graphs keyed by frozenset of enabled tool names
-_agent_cache: dict[frozenset[str], object] = {}
+# Compiled agent graphs by their cache key (tools, model, context, approval mode, fingerprints...), the
+# most recently used last. Each holds its tools and their schemas, a few MB; every workflow configuration
+# and fingerprint change added one for good (P5), so only the newest few stay.
+AGENT_CACHE_SIZE = 8
+_agent_cache: OrderedDict[frozenset[str], object] = OrderedDict()
 _agent_cache_metadata: dict[frozenset[str], dict[str, Any]] = {}
 
 # Thread-local storage for misc flags; background flag uses ContextVar
@@ -4707,6 +5169,32 @@ _tlocal = _threading.local()
 # threads racing during warm-up share one compilation instead of
 # duplicating the work.
 _agent_cache_lock = _threading.Lock()
+# Guards the two dicts above together: a hit reorders them, a build may evict.
+_agent_cache_entries_lock = _threading.Lock()
+
+
+def _cached_agent(cache_key: frozenset[str]) -> tuple[object, dict[str, Any]] | None:
+    with _agent_cache_entries_lock:
+        agent = _agent_cache.get(cache_key)
+        if agent is None:
+            return None
+        _agent_cache.move_to_end(cache_key)
+        return agent, _agent_cache_metadata.get(cache_key, {})
+
+
+def _remember_agent(cache_key: frozenset[str], agent: object, metadata: dict[str, Any]) -> None:
+    with _agent_cache_entries_lock:
+        _agent_cache[cache_key] = agent
+        _agent_cache.move_to_end(cache_key)
+        _agent_cache_metadata[cache_key] = metadata
+        while len(_agent_cache) > AGENT_CACHE_SIZE:
+            evicted, _graph = _agent_cache.popitem(last=False)
+            _agent_cache_metadata.pop(evicted, None)
+
+
+def agent_graph_cache_size() -> int:
+    """How many compiled agent graphs are kept (the hourly perf line reports it)."""
+    return len(_agent_cache)
 
 # ContextVar for background workflow flag — MUST be ContextVar (not
 # threading.local) because LangGraph runs tools in executor threads
@@ -4747,6 +5235,10 @@ _current_last_preparation_var: _contextvars.ContextVar[PreparationInputs | None]
 # Set when a compaction summary was saved during the current Agent preparation.
 _current_compaction_succeeded_var: _contextvars.ContextVar[bool] = _contextvars.ContextVar(
     "current_compaction_succeeded", default=False
+)
+# The summarizer runs ahead of the point, while the chat is idle (B6): its calls say so in their metadata.
+_current_compaction_prepared_var: _contextvars.ContextVar[bool] = _contextvars.ContextVar(
+    "current_compaction_prepared", default=False
 )
 # (section id, text) of the system sections the last Agent request was built from; filled only
 # while the DEBUG prefix diff runs (see prompt_prefix_diff).
@@ -4831,6 +5323,32 @@ def current_person_rules() -> dict | None:
     return dict(rules) if rules else None
 
 
+# The IANA zone of the device that sent this turn's message (M10): "local time" means it. "" when no
+# device said (a channel, a workflow run): the computer's own zone.
+_current_device_zone_var: _contextvars.ContextVar[str] = _contextvars.ContextVar("current_device_zone", default="")
+
+
+def current_device_zone() -> str:
+    """The zone of the device the person sent this turn from, or "" when no device said."""
+    return _current_device_zone_var.get("")
+
+
+# Whether the person hears this turn's answer (Talk, Realtime): its turn context then says to answer for
+# listening (VD7). Read from the request's config on every Agent call; a child Agent's config never has it.
+# The line is part of the turn's saved context message (never the person's own message), so it costs no
+# cache: every later call of the turn and every later turn replays the same bytes, and the system prompt is
+# the same for spoken and typed turns.
+_current_voice_mode_var: _contextvars.ContextVar[bool] = _contextvars.ContextVar("current_voice_mode", default=False)
+VOICE_TURN_LINE = (
+    "This turn is spoken: the person hears your answer read aloud and sees it on screen. Answer "
+    "conversationally, in plain spoken sentences, with no markdown, lists, headings or emoji in what you say. "
+    "Keep it as short as you would out loud. Anything better read than heard (code, tables, long lists, links) "
+    "still goes in your answer in full, formatted as usual; it's shown, not read aloud, so say in a few words "
+    "that it's on screen."
+)
+TYPED_TURN_LINE = "This turn is typed: format your answer as usual."
+
+
 # ── Learning (preview) seams ────────────────────────────────────────────────────────────────────
 # Each seam checks learning.is_enabled() first: while Learning is off it does nothing else and
 # imports nothing else of Learning. On, it hands cheap references to learning.capture, which
@@ -4878,7 +5396,11 @@ def _learning_begin_turn(configurable: dict | None, *, resumed: bool = False) ->
             generation_id=str(values.get("generation_id") or ""),
             surface=surface,
             agent_run_id=str(values.get("agent_run_id") or ""),
-            goal=bool(values.get("internal_goal_continuation")),
+            # A goal step: goals.py's own turns (no follow-up kind) or a conversation's "goal" follow-up. Row-Bot's
+            # other follow-ups (a wait, a linked reply, a carry-on) belong to their conversation, as the person
+            # scoped it (My chats, not Workflows and goals).
+            goal=bool(values.get("internal_goal_continuation"))
+            and str(values.get("followup_kind", "goal")) == "goal",
             person_message=surface in _LEARNING_PERSON_SURFACES and not started_by_row_bot,
             resumed=resumed,
         ))
@@ -5105,6 +5627,7 @@ def _set_active_runtime_context(
     external_discovery_active: bool = False,
     app_scope: dict | None = None,
     person_rules: dict | None = None,
+    device_zone: str = "",
 ) -> None:
     _current_thread_id_var.set(thread_id or "")
     _current_runtime_surface_var.set(runtime_surface or "")
@@ -5129,8 +5652,10 @@ def _set_active_runtime_context(
     _current_external_discovery_active_var.set(bool(external_discovery_active))
     _current_app_scope_var.set(dict(app_scope) if isinstance(app_scope, dict) else None)
     _current_person_rules_var.set(dict(person_rules) if isinstance(person_rules, dict) else None)
+    _current_device_zone_var.set(str(device_zone or ""))
     _current_authorized_skill_records_var.set(None)
     _current_effective_tool_parent_names_var.set(())
+    _current_on_demand_tools_var.set({})
     _current_bound_tool_schema_tokens_var.set(0)
     _current_canonical_tools_var.set(())
     _current_last_preparation_var.set(None)
@@ -5289,15 +5814,21 @@ def is_background_workflow() -> bool:
 _DESTRUCTIVE_LABELS: dict[str, str] = {
     "workspace_file_delete": "Delete file",
     "workspace_move_file": "Move / rename file",
-    "delete_calendar_event": "Delete calendar event",
-    "move_calendar_event": "Move calendar event",
+    # Each calendar change in the words its step and card use, so the activity log reads alike (R1).
+    "create_calendar_event": "Create an event",
+    "create_calendar_events": "Create events",
+    "update_calendar_event": "Change an event",
+    "delete_calendar_event": "Delete an event",
+    "move_calendar_event": "Move an event",
     "send_gmail_message": "Send email",
     "outlook_send_mail": "Send email",
     "outlook_reply_mail": "Reply to email",
     "outlook_forward_mail": "Forward email",
     "outlook_delete_mail": "Delete email",
-    "outlook_cancel_event": "Cancel event",
-    "outlook_respond_event": "Answer invitation",
+    "outlook_create_event": "Add an event",
+    "outlook_update_event": "Change an event",
+    "outlook_cancel_event": "Cancel an event",
+    "outlook_respond_event": "Answer an invitation",
     "delete_memory": "Delete memory",
     "tracker_delete": "Delete tracker / entry",
     "task_delete": "Delete task",
@@ -5341,18 +5872,58 @@ def _enrich_description(tool_name: str, label: str, args_str: str, kwargs: dict)
     return f"{label}: {args_str}"
 
 
+# An app's arguments that invite people or tell an event's guests (any app's calendar tool), as lowercase letters.
+_GUEST_ARGUMENTS = frozenset({"attendees", "guests", "invitees", "requiredattendees", "optionalattendees"})
+_TELL_GUEST_ARGUMENTS = frozenset({"sendupdates", "sendnotifications", "sendinvitations", "notifyattendees",
+                                   "notifyguests"})
+
+
+def _tells_guests(value) -> bool:
+    """Whether a call's own arguments invite people or tell an event's guests (W21), nested ones included."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            word = "".join(ch for ch in str(key).lower() if ch.isalpha())
+            if word in _GUEST_ARGUMENTS and item:
+                return True
+            if word in _TELL_GUEST_ARGUMENTS and item and str(item).strip().casefold() not in {"none", "false", "no"}:
+                return True
+            if _tells_guests(item):
+                return True
+    elif isinstance(value, (list, tuple)):
+        return any(_tells_guests(item) for item in value)
+    return False
+
+
+def _own_approval_card(tool_name: str, given: dict) -> tuple[str, str, bool] | None:
+    """A calendar or Outlook action's own card: its question, what it will do, and whether it invites other people
+    or tells an event's guests; None for other tools, or when it can't be written (the call itself asks)."""
+    from row_bot.tools import calendar_tool
+
+    if tool_name.startswith("outlook_"):
+        from row_bot.tools.outlook_tool import approval_card
+    elif tool_name in calendar_tool.CHANGE_OPERATIONS:
+        approval_card = calendar_tool.approval_card
+    else:
+        return None
+    try:
+        return approval_card(tool_name, given)
+    except Exception:
+        logger.warning("%s's approval card couldn't be written; it asks with the call itself", tool_name, exc_info=True)
+        return None
+
+
 def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False) -> None:
     """Keep sync and async targets behind the same current approval decision, resolved by the approval level
     (``approval_gate``): the person under Ask, the reviewer first under Auto, the level itself under Hands-off.
     ``always_ask``: an app tool its app's access says to ask about (a routine change without Full access, or a
-    high-impact one); the reviewer is told so, and decides as for any other action."""
+    high-impact one); the reviewer is told so, and decides as for any other action. A calendar change that invites
+    other people or tells an event's guests is the person's own to approve under Auto (``CALENDAR_GUESTS_RISK``)."""
     from functools import wraps
-    from row_bot.tools.approval_gate import resolve_approval_line, with_approval
+    from row_bot.approval_rules import APP_ASKS_RISK, CHANGE_RISK
+    from row_bot.tools.approval_gate import CALENDAR_GUESTS_RISK, resolve_approval_line, with_approval
 
     label = _DESTRUCTIVE_LABELS.get(tool.name, tool.name)
-    risks = ("changes or deletes something",) + (
-        ("its app's access says to ask first (a high-impact change, or one without Full access)",)
-        if always_ask else ())
+    risks = (CHANGE_RISK,) + ((APP_ASKS_RISK,) if always_ask else ())
     # BaseTool's default async implementation delegates to its own _run. Keep
     # that delegate on an unwrapped copy so async calls ask exactly once.
     original = tool.model_copy()
@@ -5362,6 +5933,8 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False) -> None:
         mode = get_approval_mode()
         decision = decision_for_action(mode)
         if decision == "block":
+            # Noted as Block's decision, for the activity log.
+            resolve_approval_line({"tool": tool.name, "label": label, "args": kwargs}, approval_mode=mode)
             return (f"BLOCKED: '{label}' is unavailable while this "
                     "thread is in Block approval mode. Do NOT retry this "
                     "tool. Inform the user that this action was skipped "
@@ -5388,14 +5961,13 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False) -> None:
                 if given:
                     args_str += ", " + ", ".join(f"{key}={_argument(value)}" for key, value in given.items())
             description = _enrich_description(tool.name, label, args_str, kwargs)
-        if tool.name.startswith("outlook_"):
-            # Outlook's card names who it goes to and what it says, or the event's time, attendees and place.
-            try:
-                from row_bot.tools.outlook_tool import approval_card
-
-                question, description = approval_card(tool.name, given)
-            except Exception:
-                logger.warning("Outlook's approval card couldn't be written; it asks with the call itself", exc_info=True)
+        # Outlook's and Google Calendar's own cards name who it goes to and what it says, or the event's time,
+        # guests and place; without one, the call's own arguments say whether it reaches other people.
+        card = _own_approval_card(tool.name, given)
+        if card is not None:
+            question, description, guests = card
+        else:
+            guests = _tells_guests(given) or _tells_guests(list(args))
         try:
             from row_bot.tools.discovery import is_external_discovery_invocation
             external_discovery_active = is_external_discovery_invocation()
@@ -5407,9 +5979,10 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False) -> None:
                 "args": kwargs or (args[0] if args else {}),
                 "external_discovery_active": external_discovery_active,
                 **({"question": question} if question else {}),
+                **({"risk_class": "high"} if guests else {}),
             },
             approval_mode=mode,
-            risks=risks,
+            risks=risks + ((CALENDAR_GUESTS_RISK,) if guests else ()),
             # This module's own name, so a test can stand in for the person.
             approval_callback=lambda payload: interrupt(payload),
         )
@@ -5440,10 +6013,29 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False) -> None:
         tool._arun = gated_async
 
 
+def _gate_changes(lc_tools: list, destructive_names: set[str], approval_mode: str,
+                  app_asks: set[str] | frozenset[str] = frozenset()) -> list:
+    """The tools a graph offers at this level, each change behind the approval gate.
+
+    Workflows and chats gate alike: Block leaves the changes out; every other level wraps them, and the gate
+    resolves each call by the level (the person under Ask, the reviewer first under Auto, the level itself under
+    Hands-off). A workflow run pauses when the person is asked. run_command self-gates at runtime via
+    classify_command, and a tool marked row_bot_gates_itself (x_post) asks with its own card, bound to exactly
+    what it sends.
+    """
+    if approval_mode == "block":
+        return [t for t in lc_tools if t.name not in destructive_names]
+    for t in lc_tools:
+        if t.name in destructive_names and not (t.metadata or {}).get("row_bot_gates_itself"):
+            _wrap_with_interrupt_gate(t, always_ask=t.name in app_asks)
+    return lc_tools
+
+
 def clear_agent_cache():
     """Clear the cached agent graphs so tools are rebuilt on next call."""
-    _agent_cache.clear()
-    _agent_cache_metadata.clear()
+    with _agent_cache_entries_lock:
+        _agent_cache.clear()
+        _agent_cache_metadata.clear()
     _TOOL_DISPLAY_NAMES.clear()
 
 
@@ -5735,22 +6327,120 @@ def _collect_agent_tool_candidates(
 # profile limits and guides unchanged). On every window, Developer tools come with a code folder (WP A5):
 # without one each of them fails, and their 22 schemas and guide went with every call of every chat.
 SMALL_CONTEXT_TOKENS = 65_536
-# A local model (Ollama and other on-device runtimes) up to this window gets the middle tier too: its
-# whole prompt is processed on this computer, so every token costs time to the first word.
+# A local model up to this window gets the middle tier too: its whole prompt is processed on this
+# computer, so every token costs time to the first word. Local is Ollama's own models and a custom
+# endpoint saved as local (Run on this computer, a found server, one added by hand), not Learning's
+# personal models, which keep the tier they were trained in (models.is_local_custom_endpoint).
 LOCAL_MIDDLE_CONTEXT_TOKENS = 131_072
 # The middle tier (64K or less, or local up to 128K) also offers Row-Bot's self-management on demand.
 ON_DEMAND_TOOL_GROUPS = frozenset({"row_bot_status"})
 # Rarely used on any window: offered through tool search (and by name), not bound to every call.
 # Pages, questions, helpers, processes, tasks, memory and web stay bound: Row-Bot uses them unasked.
+# B1: the plain-chat tool block stays within its budget (tests/subsystem/agents/test_default_tool_budget.py).
 RARELY_USED_TOOL_GROUPS = frozenset({
     "row_bot_updater", "custom_tool_builder", "video_editing", "file_delivery", "tracker", "wiki", "goal",
     "youtube", "arxiv", "system_info",
+    "sound", "media", "weather", "wikipedia", "linked_conversations", "chart",
 })
 RARELY_USED_TOOLS = frozenset({
     "agent_profiles", "agent_profile_save", "agent_promote", "agent_retry",
     "row_bot_create_skill", "row_bot_patch_skill", "row_bot_send_feedback", "row_bot_apply_proposal",
-    "row_bot_reject_proposal", "row_bot_verify_proposal", "row_bot_review_skill_library",
+    "row_bot_reject_proposal", "row_bot_verify_proposal", "row_bot_review_skill_library", "row_bot_fix",
+    "browser_record", "browser_viewport", "browser_upload", "browser_download", "browser_select",
+    "row_bot_update_setting", "agent_message", "agent_stop", "read_terminal", "clone_repository",
+    "link_memories", "explore_connections", "list_memories", "task_run_now", "task_delete", "export_to_pdf",
+    "list_conversations",
 })
+# M7: a chat that makes media keeps its media tools bound for the rest of it. Deferred, one video chat
+# reached them through 552 tool_invoke calls, and the delivery step was the one forgotten.
+MEDIA_TOOLS = frozenset({
+    "generate_video", "animate_image", "generate_image", "edit_image", "edit_video", "video", "speak",
+    "make_music", "browser_record", "computer_record", "send_file", "present",
+})
+STICKY_MEDIA_GROUPS = frozenset({"video_editing", "sound", "file_delivery", "media"})
+STICKY_MEDIA_TOOLS = frozenset({"browser_record", "computer_record", "present"})
+
+
+@dataclass(frozen=True)
+class StickyMedia:
+    """The tool groups and tools a chat keeps bound because it makes media (``sticky_media_tools``)."""
+
+    groups: frozenset[str] = frozenset()
+    tools: frozenset[str] = frozenset()
+
+    def binds(self, parent: str, name: str) -> bool:
+        return parent in self.groups or name in self.tools
+
+
+def sticky_media_for(called: Iterable[str], *, small: bool) -> StickyMedia:
+    """What a chat binds, beyond its window's own set, once it makes media (M7): the whole rule.
+
+    *called* are the names of the tools the chat has called; one of ``MEDIA_TOOLS`` among them makes
+    it a media chat. Then a large window binds the video-editing, sound, file-delivery and media
+    groups and the recorders (each only when its group is enabled). A *small* one (the middle tier
+    and the small profile: 64K or less, or a local model up to 128K) binds only the media tools the
+    chat has called, and ``present``. A turn's @mention or media scope still refuses a call it
+    leaves out. Learning's training shape calls this too, so the tools it rebuilds are the ones served.
+    """
+    used = frozenset(called) & MEDIA_TOOLS
+    if not used:
+        return StickyMedia()
+    if small:
+        return StickyMedia(tools=used | {"present"})
+    return StickyMedia(groups=STICKY_MEDIA_GROUPS, tools=STICKY_MEDIA_TOOLS)
+
+
+def sticky_media_tools(messages: Any, *, small: bool) -> StickyMedia:
+    """``sticky_media_for`` over a conversation's saved messages (LangChain messages or their dicts):
+    the tools they call, by name or through ``tool_invoke``."""
+    return sticky_media_for(_tools_called(messages), small=small)
+
+
+def _tools_called(messages: Any) -> set[str]:
+    called: set[str] = set()
+    for message in messages or ():
+        calls = message.get("tool_calls") if isinstance(message, Mapping) else getattr(message, "tool_calls", None)
+        for call in calls or ():
+            name = str(call.get("name") or "") if isinstance(call, Mapping) else ""
+            if name == "tool_invoke":
+                args = call.get("args")
+                name = str(args.get("name") or "") if isinstance(args, Mapping) else ""
+            called.add(name)
+    return called
+
+
+def _sticky_media_for_this_chat(*, small: bool) -> StickyMedia:
+    """This chat's sticky media tools from its recorded list: one row read, not its history. A chat from
+    before the list is read from its history once, and the list saved."""
+    thread_id = _current_thread_id_var.get("")
+    if not thread_id:
+        return StickyMedia()
+    from row_bot import threads
+
+    used = threads.load_media_tools(thread_id)
+    if used is None:
+        used = frozenset(_tools_called(threads.get_latest_checkpoint_messages(thread_id))) & MEDIA_TOOLS
+        threads.save_media_tools(thread_id, used)
+    return sticky_media_for(used, small=small)
+
+
+def _note_media_tool_call(call: Any) -> None:
+    """Add the media tool a call runs to the chat's recorded list, as its saved call would add it to the
+    history: the tool list built next (the next turn, or a resume) binds it."""
+    used = frozenset(_tools_called([{"tool_calls": [call]}])) & MEDIA_TOOLS
+    thread_id = _current_thread_id_var.get("")
+    if not used or not thread_id:
+        return
+    try:
+        from row_bot import threads
+
+        known = threads.load_media_tools(thread_id)
+        if known is not None and not used <= known:
+            threads.save_media_tools(thread_id, known | used)
+    except Exception as exc:
+        logger.debug("The chat's media tools were not recorded (%s)", type(exc).__name__)
+
+
 _current_on_demand_tools_var: _contextvars.ContextVar[dict[str, tuple[str, Any]]] = _contextvars.ContextVar(
     "current_on_demand_tools", default={}
 )
@@ -5779,7 +6469,10 @@ def _has_code_folder() -> bool:
 
 
 def _activate_agent_cache_metadata(cache_key: frozenset[str]) -> None:
-    metadata = _agent_cache_metadata.get(cache_key, {})
+    _activate_cached_metadata(_agent_cache_metadata.get(cache_key, {}))
+
+
+def _activate_cached_metadata(metadata: dict[str, Any]) -> None:
     _current_on_demand_tools_var.set(dict(metadata.get("on_demand_tools") or {}))
     deferred_tools.offer(metadata.get("deferred_tool_names") or ())
     _current_effective_tool_parent_names_var.set(tuple(metadata.get("tool_parents") or ()))
@@ -5975,6 +6668,14 @@ def _bind_profile_tool(tool: Any, *, source: str, parent: str,
             out_of_turn = _turn_scope_refusal(tool.name, source=source, parent=parent)
             if out_of_turn is not None:
                 return out_of_turn
+            if _current_runtime_surface_var.get("") == "proactive":
+                # Proactive Row-Bot's background preparation only reads, whatever the approval level.
+                from row_bot.tools.profile_policy import read_only_refusal
+
+                read_only = read_only_refusal(tool.name, call_arguments(argument_function or function, args, kwargs),
+                                              source=source, parent=parent)
+                if read_only is not None:
+                    return read_only
             profile = _dispatch_profile_snapshot()
             allowlist = (_current_tool_allowlist_var.get(())
                          if _current_tool_allowlist_active_var.get(False) else None)
@@ -6198,18 +6899,25 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     effective_context = get_context_size(model_label)
     small_window = normalized_allowlist is None and (
         0 < int(effective_context or 0) <= SMALL_CONTEXT_TOKENS
-        or (0 < int(effective_context or 0) <= LOCAL_MIDDLE_CONTEXT_TOKENS and not is_cloud_model(model_label))
+        or (0 < int(effective_context or 0) <= LOCAL_MIDDLE_CONTEXT_TOKENS
+            and (not is_cloud_model(model_label) or is_local_custom_endpoint(model_label)))
     )
     # A profile's own tool list is bound as chosen; otherwise rarely used tools are offered on demand.
     defer_rarely_used = normalized_allowlist is None
+    low_latency = normalized_allowlist is None and os.environ.get("ROW_BOT_LOW_LATENCY") == "1"
     # 32K or less: core tools bound, the rest through tool search (WP A5, F43).
     small_profile = _small_context_profile(effective_context)
     defer_to_core = small_profile and normalized_allowlist is None
+    # Once this chat makes media its media tools stay bound (M7): one tool-list change, then stable.
+    sticky_media = _sticky_media_for_this_chat(small=small_window) if defer_rarely_used else StickyMedia()
     has_code_folder = _has_code_folder()
     if not has_code_folder and "developer" in enabled_tool_names:
         # Developer tools work only on a code folder (F34); one bound mid-turn is used by the turn after,
         # a configuration change like any other (one new tool list).
         enabled_tool_names = [name for name in enabled_tool_names if name != "developer"]
+    if "presentation" in enabled_tool_names and _current_runtime_surface_var.get("") == "channel":
+        # present shows a final in a Row-Bot chat; a chat app's turn delivers files with send_file.
+        enabled_tool_names = [name for name in enabled_tool_names if name != "presentation"]
     eager_core_entries, external_entries, destructive_names = _collect_agent_tool_candidates(
         enabled_tool_names,
         allow_set,
@@ -6333,6 +7041,8 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
         f"skills:{skill_fingerprint}",
         f"apps_off:{sorted(app_scope.get('off_servers') or [])}:{sorted(app_scope.get('off_tools') or [])}",
         f"small_window:{small_window}:{small_profile}:{defer_to_core}:{has_code_folder}",
+        f"low_latency:{low_latency}",
+        f"sticky_media:{sorted(sticky_media.groups)}:{sorted(sticky_media.tools)}",
     })
     # Designer tool schemas are scoped to the captured project, not whichever
     # project a client currently shows.
@@ -6346,29 +7056,20 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
             f"tool_allow:{name}" for name in sorted(normalized_allowlist)
         )
 
-    if cache_key not in _agent_cache:
+    cached = _cached_agent(cache_key)
+    if cached is None:
         with _agent_cache_lock:
-            if cache_key in _agent_cache:
-                _activate_agent_cache_metadata(cache_key)
-                return _agent_cache[cache_key]
+            cached = _cached_agent(cache_key)
+            if cached is not None:
+                _activate_cached_metadata(cached[1])
+                return cached[0]
             # Collect LangChain tool wrappers for enabled tools.
             eager_core_tools = [entry["tool"] for entry in eager_core_entries]
             external_tools = [entry["tool"] for entry in external_entries]
             lc_tools = eager_core_tools + external_tools
 
             # Append tools from enabled plugins (totally separate registry)
-            # Workflows and chats gate alike: block=strip destructive tools; every other level wraps them,
-            # and the gate resolves each call by the level (the person under Ask, the reviewer first under
-            # Auto, the level itself under Hands-off). A workflow run pauses when the person is asked.
-            # run_command self-gates at runtime via classify_command, and a tool marked
-            # row_bot_gates_itself (x_post) asks with its own card, bound to exactly what it sends.
-            if approval_mode == "block":
-                lc_tools = [t for t in lc_tools
-                            if t.name not in destructive_names]
-            else:
-                for t in lc_tools:
-                    if t.name in destructive_names and not (t.metadata or {}).get("row_bot_gates_itself"):
-                        _wrap_with_interrupt_gate(t, always_ask=t.name in app_asks)
+            lc_tools = _gate_changes(lc_tools, destructive_names, approval_mode, app_asks)
 
             lc_tools = _apply_provider_tool_schema_compatibility(
                 lc_tools,
@@ -6466,10 +7167,13 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
             # Wrapped already (approvals, profile limits, repeat guard), so tool search keeps every boundary.
             on_demand_entries = [
                 entry for entry in eager_core_entries
-                if (small_window and entry["parent"] in ON_DEMAND_TOOL_GROUPS)
-                or (defer_to_core and entry["parent"] not in SMALL_PROFILE_CORE_GROUPS)
-                or (defer_rarely_used and (entry["parent"] in RARELY_USED_TOOL_GROUPS
-                                           or str(getattr(entry["tool"], "name", "")) in RARELY_USED_TOOLS))
+                if not sticky_media.binds(str(entry["parent"]), str(getattr(entry["tool"], "name", "")))
+                and ((small_window and entry["parent"] in ON_DEMAND_TOOL_GROUPS)
+                     or (low_latency and entry["parent"] not in LOW_LATENCY_CORE_GROUPS
+                         and str(getattr(entry["tool"], "name", "")) not in LOW_LATENCY_CORE_TOOLS)
+                     or (defer_to_core and entry["parent"] not in SMALL_PROFILE_CORE_GROUPS)
+                     or (defer_rarely_used and (entry["parent"] in RARELY_USED_TOOL_GROUPS
+                                                or str(getattr(entry["tool"], "name", "")) in RARELY_USED_TOOLS)))
             ]
             if on_demand_entries:
                 eager_core_entries = [entry for entry in eager_core_entries if entry not in on_demand_entries]
@@ -6492,6 +7196,14 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                     ]
                     bridges = list(build_tool_discovery_tools(
                         bridge_records,
+                        # A media tool bound once the chat makes media still runs through tool_invoke: a
+                        # call made before it was bound (an approval's resume) or out of habit (M7).
+                        invokable=[
+                            ExternalToolRecord.from_tool(entry["tool"], source=entry["source"],
+                                                         parent=entry["parent"])
+                            for entry in eager_core_entries
+                            if sticky_media.binds(str(entry["parent"]), str(getattr(entry["tool"], "name", "")))
+                        ],
                         context_tokens=effective_context,
                         in_turn=lambda record: _turn_scope_refusal(
                             record.name, source=record.source, parent=record.parent) is None,
@@ -6589,15 +7301,14 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                 tools=tool_node if tool_node is not None else [],
                 prompt=None,
                 pre_model_hook=_pre_model_trim,
-                post_model_hook=post_model_budget_hook,
+                post_model_hook=_post_model_hook,
                 checkpointer=checkpointer,
                 name="row_bot_agent",
                 state_schema=RowBotAgentState,
                 version="v2",
             )
-            _agent_cache[cache_key] = agent
             bound_names = {str(getattr(tool, "name", "") or "") for tool in lc_tools}
-            _agent_cache_metadata[cache_key] = {
+            metadata = {
                 "on_demand_tools": {
                     str(getattr(entry["tool"], "name", "") or ""): (str(entry["parent"]), entry["tool"])
                     for entry in on_demand_entries
@@ -6614,9 +7325,11 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                 ),
                 "skill_records": tuple(authorized_skill_records),
             }
+            _remember_agent(cache_key, agent, metadata)
+            cached = agent, metadata
 
-    _activate_agent_cache_metadata(cache_key)
-    return _agent_cache[cache_key]
+    _activate_cached_metadata(cached[1])
+    return cached[0]
 
 
 def _paused_at_a_question(state: Any) -> bool:
@@ -6779,6 +7492,7 @@ def _invoke_agent_graph(user_input: str, enabled_tool_names: list[str], config: 
         external_discovery_active=bool(configurable.get("external_discovery_active")),
         app_scope=configurable.get("app_scope"),
         person_rules=configurable.get("person_rules"),
+        device_zone=str(configurable.get("device_time_zone") or ""),
     )
     set_active_model_override(_model_ov or "")
     _log_runtime_decision(
@@ -7267,6 +7981,40 @@ def _learning_tool_call(turn: Any, request: Any, result: Any = None, *, untruste
         logger.debug("Learning could not capture a tool call (%s)", type(exc).__name__)
 
 
+def _activity_tool_call(request: Any, decisions: list, *, result: Any = None,
+                        error: BaseException | None = None) -> None:
+    """Hand one tool call to the activity log (D1): what ran, where, and the approval decisions noted while
+    it ran. Structured only: a result is read for its status and a leading ``BLOCKED`` refusal, nothing else."""
+    try:
+        from row_bot import activity_log
+
+        paused = failed = blocked = False
+        if error is not None:
+            from langgraph.errors import GraphBubbleUp
+
+            paused = isinstance(error, GraphBubbleUp)
+            failed = not paused and not isinstance(error, (InterruptedError, TaskStoppedError))
+        else:
+            failed = getattr(result, "status", "success") == "error"
+            content = getattr(result, "content", None)
+            blocked = isinstance(content, str) and content.lstrip().startswith(("BLOCKED", "🚫 BLOCKED"))
+        call = dict(request.tool_call or {})
+        args = call.get("args")
+        activity_log.record(activity_log.ToolCall(
+            call_id=str(call.get("id") or ""),
+            tool=_tool_call_runtime_name(call),
+            args=dict(args) if isinstance(args, dict) else {},
+            thread_id=_current_thread_id_var.get(""),
+            surface=_current_runtime_surface_var.get(""),
+            agent_run_id=_current_agent_run_id_var.get(""),
+            level=get_approval_mode(),
+            decisions=tuple(decisions),
+            paused=paused, failed=failed, blocked=blocked,
+        ))
+    except Exception as exc:
+        logger.debug("The activity log could not note a tool call (%s)", type(exc).__name__)
+
+
 def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
     from row_bot.application.attachment_context import tool_attachment_scope
     from row_bot.runtime.executions import current_execution, generation_registry
@@ -7276,20 +8024,36 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
         target = _current_on_demand_tools_var.get().get(str((request.tool_call or {}).get("name") or ""))
         if target is not None:
             request = request.override(tool=target[1])
+    if getattr(request, "tool", None) is not None:
+        # A "null" for an optional argument, or an object as JSON text, is what the model meant (S5, S6).
+        from row_bot.tools.argument_repair import repaired_arguments
+
+        call = dict(request.tool_call or {})
+        repaired = repaired_arguments(request.tool, call.get("args"))
+        if repaired != call.get("args"):
+            request = request.override(tool_call={**call, "args": repaired})
     if handle is not None:
         generation_registry.check_dispatch(handle)
         handle.external_outcome = "uncertain"
-    with tool_attachment_scope() as caches:
+    _note_media_tool_call(request.tool_call or {})
+    from row_bot.tool_outputs import QUOTED_CONVERSATIONS_KEY, collect_quoted_conversations
+    from row_bot.tools.approval_gate import NO_PERSON_REFUSAL, collect_activity, refused_for_nobody
+    with tool_attachment_scope() as caches, collect_activity() as decisions, collect_quoted_conversations() as quoted:
         try:
             result = execute(request)
         except BaseException as exc:
+            _activity_tool_call(request, decisions, error=exc)
             if learning_turn is not None:
                 _learning_tool_call(learning_turn, request, error=exc)
             raise
+        _activity_tool_call(request, decisions, result=result)
         if handle is not None:
             handle.external_outcome = "sent"
         if not isinstance(result, ToolMessage):
             return result
+        if refused_for_nobody(decisions):
+            # A headless run: nobody was there to ask, and the result says so in place of the person's no.
+            result = result.model_copy(update={"content": NO_PERSON_REFUSAL})
         # Bounded once, when created (D1); the stamp below is computed on the capped text, and the
         # fence is rendered around it per request, so the tags are never cut.
         from row_bot.tool_outputs import cap_tool_message
@@ -7300,9 +8064,9 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
         media_failed = False
         if caches is not None:
             # A made picture or video becomes a chat file here, so the result names it the way every
-            # media tool finds it, never by its private path (R2).
+            # media tool finds it, never by its private path (R2), on its first line (W4).
             from row_bot.application.generated_media import capture_generated_media, name_saved_files
-            names: list[str] = []
+            names: list[dict] = []
             try:
                 media = capture_generated_media(caches.conversation_id, caches, names=names,
                                                 label=_media_label(request.tool_call or {}))
@@ -7323,6 +8087,11 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
             result = result.model_copy(update={
                 "additional_kwargs": {**dict(result.additional_kwargs), _UNTRUSTED_RESULT_KEY: stamp},
             })
+        if quoted:
+            # Past conversations the result quotes: Learning keeps none of an excluded chat's words.
+            result = result.model_copy(update={
+                "additional_kwargs": {**dict(result.additional_kwargs), QUOTED_CONVERSATIONS_KEY: sorted(set(quoted))},
+            })
         if learning_turn is not None:
             # Undecided counts as untrusted for Learning: the request fences it anyway.
             _learning_tool_call(learning_turn, request, result, untrusted=stamp is not None or stamp_failed)
@@ -7337,18 +8106,27 @@ def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
 
 
 def _media_label(call: dict[str, Any]) -> str:
-    """A made file's name from its prompt: "waves-on-a-beach-at-dusk" (R2); "" when there's none."""
+    """A made file's name: the short title its call gave, as written ("Red Lighthouse at Sunset", F8), else its
+    prompt's first words ("waves-on-a-beach-at-dusk", R2); "" when there's neither."""
     import re
 
     args = call.get("args") if isinstance(call.get("args"), dict) else {}
     if str(call.get("name") or "") == "tool_invoke" and isinstance(args.get("arguments"), dict):
         args = args["arguments"]
-    words = re.findall(r"[a-z0-9]+", str(args.get("prompt") or "").lower())[:6]
+    title = args.get("title")
+    if isinstance(title, str) and title.strip():
+        from row_bot.tools.video_editing_tool import output_name
+
+        # Only what no file name takes goes ("Q3: plan" is "Q3- plan"); 48 characters, as a prompt's words.
+        if named := output_name(" ".join(title.split())[:48], default="", suffix=""):
+            return named
+    # Letters of any language, digits and currency signs: "£480" and "café" stay as written (W4).
+    words = re.findall(r"[^\W_]+(?:[£€$¥][^\W_]*)*|[£€$¥][^\W_]+", str(args.get("prompt") or "").lower())[:6]
     return "-".join(words)[:48].strip("-")
 
 
 def _tool_call_payload(tc: dict[str, Any]) -> ToolCallPayload:
-    from row_bot.application.conversation_traces import media_prompt
+    from row_bot.application.conversation_traces import media_prompt, media_words
 
     raw_name = str(tc.get("name") or "")
     args = tc.get("args")
@@ -7359,8 +8137,9 @@ def _tool_call_payload(tc: dict[str, Any]) -> ToolCallPayload:
         args=_safe_tool_call_args(args),
         call_id=str(tc.get("id") or raw_name),
         runtime_name=effective_name,
-        # A picture's or video's prompt names it in the chat's Outputs (5.3.3); no other argument rides along.
-        media_prompt=media_prompt(effective_name, args.get("prompt") if isinstance(args, dict) else None),
+        # A picture's or video's title, else its prompt, names it in the chat's Outputs (5.3.3, F8); no other
+        # argument rides along.
+        media_prompt=media_prompt(effective_name, media_words(args)),
     )
 
 
@@ -7633,6 +8412,7 @@ def _stream_chat_only_events(
         external_discovery_active=bool(configurable.get("external_discovery_active")),
         app_scope=configurable.get("app_scope"),
         person_rules=configurable.get("person_rules"),
+        device_zone=str(configurable.get("device_time_zone") or ""),
     )
     set_active_model_override(model_label)
     _current_prompt_cache_ttl_var.set(_prompt_cache_ttl_for(configurable))
@@ -8086,6 +8866,7 @@ def stream_agent_without_backup(user_input: str, enabled_tool_names: list[str], 
         external_discovery_active=bool(configurable.get("external_discovery_active")),
         app_scope=configurable.get("app_scope"),
         person_rules=configurable.get("person_rules"),
+        device_zone=str(configurable.get("device_time_zone") or ""),
     )
     # A chat on another of the owner's devices runs like one on this computer.
     auto_allowed = runtime_mode == "auto" and runtime_surface in {"normal_chat", "remote_client", "channel"}
@@ -8191,6 +8972,7 @@ def stream_agent_without_backup(user_input: str, enabled_tool_names: list[str], 
         external_discovery_active=bool(configurable.get("external_discovery_active")),
         app_scope=configurable.get("app_scope"),
         person_rules=configurable.get("person_rules"),
+        device_zone=str(configurable.get("device_time_zone") or ""),
     )
     set_active_model_override(_model_ov or "")
     _graph_build_started = time.perf_counter()
@@ -8259,11 +9041,14 @@ def repair_orphaned_tool_calls(enabled_tool_names: list[str] | None = None,
                                config: dict | None = None,
                                *, agent_graph=None,
                                orphan_message: str = "[Cancelled by user]",
-                               marker_message: str = "\u23f9\ufe0f *[Stopped]*") -> int | None:
+                               marker_message: str | None = "\u23f9\ufe0f *[Stopped]*",
+                               as_node: str | None = None) -> int | None:
     """Patch the checkpoint so every AIMessage tool_call has a ToolMessage.
 
     Called after stop-generation to prevent
-    ``INVALID_CHAT_HISTORY`` errors on the next query.
+    ``INVALID_CHAT_HISTORY`` errors on the next query. ``marker_message=None`` adds no stop marker, so the
+    conversation ends on the patched results; ``as_node`` saves them as that node's output (``"tools"``: the
+    model runs next, as after any tool step).
     """
     if config is None:
         return 0
@@ -8304,11 +9089,10 @@ def repair_orphaned_tool_calls(enabled_tool_names: list[str] | None = None,
             logger.warning("Repairing %d orphaned tool_call(s): %s",
                            len(patches),
                            [p.tool_call_id for p in patches])
-            agent.update_state(config, {"messages": patches})
-            # Add a visible stop marker so the conversation reloads correctly
-            agent.update_state(config, {"messages": [
-                AIMessage(content=str(marker_message or "\u23f9\ufe0f *[Stopped]*"))
-            ]})
+            agent.update_state(config, {"messages": patches}, as_node=as_node)
+            if marker_message is not None:
+                # Add a visible stop marker so the conversation reloads correctly
+                agent.update_state(config, {"messages": [AIMessage(content=str(marker_message))]})
             logger.warning("repair_orphaned_tool_calls: checkpoint patched successfully")
         else:
             logger.debug("repair_orphaned_tool_calls: no orphaned tool_calls in %d messages", len(msgs))
@@ -8316,6 +9100,24 @@ def repair_orphaned_tool_calls(enabled_tool_names: list[str] | None = None,
     except Exception:
         logger.warning("repair_orphaned_tool_calls failed", exc_info=True)
         return None
+
+
+def _save_stopped_browser_step(agent, config: dict, stream_iter) -> None:
+    """Save a turn stopped at its browser limit so the conversation ends on the stopped step's result.
+
+    The turn broke out of its stream as soon as the model asked for the step, before LangGraph saved that
+    model step: the request is only a pending write of the open run. Ending the run first lets its background
+    checkpoint writes land; settling keeps the finished request and drops the step that would run next; the
+    result is then saved as the tools' output, so Resume runs the model on a history every provider accepts.
+    """
+    from langgraph.graph import END
+
+    stream_iter.close()
+    agent.update_state(config, None, as_node=END)
+    # Its unfinished step says why it stopped: not the person.
+    repair_orphaned_tool_calls(config=config, agent_graph=agent,
+                               orphan_message="[Stopped: too many browser actions in one turn]",
+                               marker_message=None, as_node="tools")
 
 
 def _resume_value(approved: bool, interrupt_ids: list[str] | None,
@@ -8402,6 +9204,7 @@ def _resume_stream_agent_turn(enabled_tool_names: list[str], config: dict, appro
         external_discovery_active=bool(configurable.get("external_discovery_active")),
         app_scope=configurable.get("app_scope"),
         person_rules=configurable.get("person_rules"),
+        device_zone=str(configurable.get("device_time_zone") or ""),
     )
     set_active_model_override(_model_ov or "")
     try:
@@ -8499,6 +9302,7 @@ def _resume_invoke_agent_graph(enabled_tool_names: list[str], config: dict, appr
         external_discovery_active=bool(configurable.get("external_discovery_active")),
         app_scope=configurable.get("app_scope"),
         person_rules=configurable.get("person_rules"),
+        device_zone=str(configurable.get("device_time_zone") or ""),
     )
     set_active_model_override(_model_ov or "")
     try:
@@ -8602,6 +9406,16 @@ def _latest_ai_text_from_state(agent, config: dict) -> str:
 def _joined_visible_answer(parts: list[str]) -> str:
     text = "".join(str(part or "") for part in parts)
     return text if text.strip() else ""
+
+
+def _append_step_words(parts: list[str], text: str, new_step: bool) -> None:
+    """Add streamed words to the turn's joined reply; a model step after tool results starts a new paragraph.
+
+    The transcript shows each step as its own row; the joined reply (``row-bot run``, workflow results) read
+    "...in my memories.Based on..." without the break. Only the joined text gets it: live tokens stay exact."""
+    if new_step and "".join(parts)[-1:] not in ("", "\n", " ", "\t") and text[:1] not in ("\n", " ", "\t"):
+        parts.append("\n\n")
+    parts.append(text)
 
 
 # Ends a reply the provider cut off at its output token limit (F17). The saved
@@ -8786,9 +9600,15 @@ def _learning_finalization_call(messages: list, answer: str, reasoning: str, sta
                          latency_ms=(time.perf_counter() - started) * 1000)
 
 
+# A headless run's wrap-up at the round ceiling (Learning reviewed, 23 Nov); the app's own stays as it is.
+HEADLESS_WRAP_UP = "Summarize useful partial results and say what is left undone; nobody can reply in this run."
+
+
 def _terminal_surface(config: dict) -> str:
     configurable = dict(config.get("configurable") or {})
     surface = str(configurable.get("runtime_surface") or "interactive").lower()
+    if configurable.get("headless"):
+        return "headless"  # ``row-bot run``: nobody can send Continue
     # A workflow's run is a chat turn in its own conversation (F31): Continue works there too.
     if configurable.get("agent_run_id") or "child" in surface:
         return "child"
@@ -8844,6 +9664,7 @@ def _handle_agent_terminal(
             "child": "Provide a parent-safe partial summary and state that the child run is incomplete.",
             "interactive": "Summarize useful partial results, then ask whether to keep going: the user may "
                            "send Continue.",
+            "headless": HEADLESS_WRAP_UP,
         }[surface]
         try:
             model_label, _ = _selected_model_label_from_config(config)
@@ -8993,6 +9814,7 @@ def _stream_graph(agent, input_data, config: dict,
     phase_timings = dict(phase_timings or {})
     _graph_stream_started = time.perf_counter()
     full_answer = []
+    _new_step = False  # a tool result came since the last words: the next words start a new model step
     thinking_signalled = False
     decoder = _ReasoningTextStreamDecoder()
     _finish_reason: str | None = None  # tracks API finish_reason from last chunk
@@ -9065,7 +9887,6 @@ def _stream_graph(agent, input_data, config: dict,
     # (a multi-step form) takes dozens of page actions; this only stops a
     # runaway loop.
     _loop_detected = False
-    _browser_thread = str((config.get("configurable") or {}).get("thread_id") or "")
     _browser_tool_count = 0
     _recent_browser_actions: list[str] = []
     _browser_budget_exceeded = False
@@ -9152,7 +9973,7 @@ def _stream_graph(agent, input_data, config: dict,
                 exc_info=True,
             )
             yield ("error", f"{_model_label_for_error()} does not support tool calling. "
-                   "Please switch to a compatible model in Settings → Models.")
+                   "Please switch to a compatible model in Settings › Models.")
             return
         else:
             logger.error(
@@ -9238,8 +10059,7 @@ def _stream_graph(agent, input_data, config: dict,
                                     action in {"snapshot", "take_screenshot", "screenshot"}
                                     for action in _recent_browser_actions[-8:]
                                 )
-                                if _snapshot_heavy or (_browser_tool_count >= BROWSER_TOOL_LIMIT and _browser_tool_count
-                                                       >= _browser_tool_limit(_browser_thread)):
+                                if _snapshot_heavy or _browser_tool_count >= BROWSER_TOOL_LIMIT:
                                     _browser_budget_exceeded = True
 
                     # Tool result returned
@@ -9247,6 +10067,7 @@ def _stream_graph(agent, input_data, config: dict,
                         _finish_provider_call(event_seen_at, "tool_result")
                         _last_tool_result_at = event_seen_at
                         _tool_result_count += 1
+                        _new_step = True
                         yield ("tool_done", {
                             "tool_call_id": str(getattr(m, "tool_call_id", "") or ""),
                             "message_id": str(getattr(m, "id", "") or ""),
@@ -9339,7 +10160,8 @@ def _stream_graph(agent, input_data, config: dict,
                     provider_call["answer_chars"] = int(provider_call.get("answer_chars") or 0) + len(decoded_text)
                     _answer_chars += len(decoded_text)
                     _answer_chunks += 1
-                    full_answer.append(decoded_text)
+                    _append_step_words(full_answer, decoded_text, _new_step)
+                    _new_step = False
                     yield ("token", decoded_text)
             continue
 
@@ -9414,6 +10236,7 @@ def _stream_graph(agent, input_data, config: dict,
                                         )
                                         yield ("tool_call", _tool_call_payload(tc))
                                 if m.type == "tool":
+                                    _new_step = True
                                     yield ("tool_done", {
                                         "tool_call_id": str(getattr(m, "tool_call_id", "") or ""),
                                         "message_id": str(getattr(m, "id", "") or ""),
@@ -9448,7 +10271,8 @@ def _stream_graph(agent, input_data, config: dict,
                             )
                             _answer_chars += len(content)
                             _answer_chunks += 1
-                            full_answer.append(content)
+                            _append_step_words(full_answer, content, _new_step)
+                            _new_step = False
                             yield ("token", content)
             except Exception as retry_exc:
                 if _refused_by_caller(retry_exc):
@@ -9526,11 +10350,9 @@ def _stream_graph(agent, input_data, config: dict,
         )
         logger.warning("Browser tool budget exceeded: %d browser tool calls", _browser_tool_count)
         try:
-            # Its unfinished step says why it stopped: not the person.
-            repair_orphaned_tool_calls(config=config, agent_graph=agent,
-                                       orphan_message="[Stopped: too many browser actions in one turn]")
+            _save_stopped_browser_step(agent, config, stream_iter)
         except Exception:
-            pass
+            logger.warning("The stopped browser step was not saved", exc_info=True)
         _browser_msg = (
             "⚠️ I took a long run of browser steps in this turn without settling, so I stopped to check "
             "with you before going round again. Say carry on and I'll pick up from here, or tell me what to change."
@@ -9657,6 +10479,7 @@ def _stream_graph(agent, input_data, config: dict,
             # answer read back from the checkpoint arrives whole in "done".
             yield ("token", output_limit_notice)
 
+    latest_messages: list = []
     try:
         preparation_inputs = _last_preparation_inputs(config)
         latest_state = agent.get_state(config)
@@ -9689,7 +10512,23 @@ def _stream_graph(agent, input_data, config: dict,
             yield from _platform_output_binding_events(config, output, segment_id=segment_id)
     if str(getattr(latest_ai_message, "id", "")) not in seen_output_ids:
         yield from _platform_output_binding_events(config, latest_ai_message, segment_id=_platform_segment_id)
+    _note_turn_for_skill_offer(
+        config, latest_messages, ended_well=not (_stopped_by_user or _loop_detected or output_limit_notice)
+    )
     yield ("done", _joined_visible_answer(full_answer))
+
+
+def _note_turn_for_skill_offer(config: dict, messages: list, *, ended_well: bool) -> None:
+    """A turn that ended well may be worth a skill (C1); never fails or holds up the reply."""
+    if not ended_well or not messages:
+        return
+    try:
+        from row_bot import skill_offers
+
+        thread_id = str((config.get("configurable") or {}).get("thread_id") or "")
+        skill_offers.note_finished_turn(thread_id, messages, ended_well=True)
+    except Exception:
+        logger.debug("Skill offer check after a turn failed", exc_info=True)
 
 
 def _platform_output_binding_events(config: dict, message: Any, *, segment_id: str = "") -> Iterator[tuple[str, dict]]:

@@ -13,8 +13,10 @@ import {
   ArchiveRestore,
   ArrowLeft,
   ArrowRight,
+  BrushCleaning,
   GitMerge,
   History,
+  Import,
   ListChecks,
   ListFilter,
   Maximize2,
@@ -51,7 +53,7 @@ import { Drawer } from '../../ui/overlays';
 import KnowledgeGraphCanvas, {
   type KnowledgeGraphHandle,
 } from './KnowledgeGraphCanvas';
-import KnowledgeList, { sourceWords } from './KnowledgeList';
+import KnowledgeList, { PhoneMemoryList, sourceWords } from './KnowledgeList';
 import KnowledgeReview, {
   type KnowledgeLifecycleAction,
 } from './KnowledgeReview';
@@ -59,6 +61,7 @@ import KnowledgeActivity from './KnowledgeActivity';
 import { typeSlot } from './knowledge-palette';
 import { When, plural } from './home-format';
 import { humanizeToken, relativeTime } from '../../ui/format';
+import { usePhone } from '../../ui/on-your-computer';
 
 /** Recall tiers from memory_policy.py, in words people use (B8). */
 const MEMORY_TIERS: Record<string, string> = {
@@ -72,12 +75,28 @@ function memoryTierLabel(tier: string) {
   return MEMORY_TIERS[tier.trim().toLowerCase()] ?? humanizeToken(tier);
 }
 
+/** Where an imported memory came from (Knowledge › Import memories). */
+const IMPORTED_FROM: Record<string, string> = {
+  chatgpt: 'ChatGPT',
+  claude: 'Claude',
+  gemini: 'Gemini',
+  copilot: 'Microsoft Copilot',
+  perplexity: 'Perplexity',
+  grok: 'Grok',
+  deepseek: 'DeepSeek',
+  mem0: 'mem0',
+  letta: 'Letta',
+  pasted: 'Pasted answer',
+};
+
 function memorySourceLabel(source: string) {
   const value = source.trim();
   if (!value) return 'Unknown';
   if (value.startsWith('document:'))
     return `Document · ${value.slice('document:'.length) || 'unnamed'}`;
   if (value.startsWith('dream_')) return 'Dream Cycle';
+  if (value.startsWith('import:'))
+    return `Imported · ${IMPORTED_FROM[value.slice('import:'.length)] ?? humanizeToken(value.slice('import:'.length))}`;
   return humanizeToken(value);
 }
 
@@ -107,6 +126,8 @@ export type KnowledgeGraphNode = {
   is_user: boolean;
   status: KnowledgeStatus;
   tier: KnowledgeTier;
+  /** The app an imported memory came from ("ChatGPT"). */
+  source_label?: string;
 };
 
 export type KnowledgeGraphEdge = {
@@ -159,6 +180,7 @@ export type KnowledgeNodeDetail = {
   relations?: KnowledgeNodeRelation[];
   source_context?: string[];
   source_bucket?: string;
+  source_label?: string;
   created_at?: string;
   last_user_modified_at?: string;
   last_evolved_at?: string;
@@ -192,6 +214,10 @@ export type KnowledgeHomeProps = {
   onEdit: (id: string) => void;
   /** Add memory: opens a blank knowledge editor. */
   onAdd?: () => void;
+  /** Import memories: what other assistants know, reviewed before it is saved. */
+  onImport?: () => void;
+  /** Review memory: suggestions to keep, merge, rewrite or remove, approved in a list. */
+  onReview?: () => void;
   /** Open the editor's relations and replacement for this memory. */
   onMerge?: (id: string) => void;
   /** Review, confirm and delete one memory; resolves once it is gone. */
@@ -231,7 +257,7 @@ type DetailRecord = {
 };
 
 type SourceFilter =
-  '' | 'manual' | 'extraction' | 'document' | 'wiki' | 'other';
+  '' | 'manual' | 'extraction' | 'document' | 'wiki' | 'import' | 'other';
 
 type KnowledgeView = 'graph' | 'list' | 'review' | 'activity';
 
@@ -504,6 +530,8 @@ export default function KnowledgeHome({
   loadDetail,
   onEdit,
   onAdd,
+  onImport,
+  onReview,
   onMerge,
   onDelete,
   onDeleteMany,
@@ -518,6 +546,10 @@ export default function KnowledgeHome({
   dreamLastRun,
   onDream,
 }: KnowledgeHomeProps) {
+  // A phone lists memories to search, open, edit and delete (D12 A); the
+  // graph, filters, import, clean-up and Dream Cycle stay on the computer.
+  // The desktop's choices are kept for when the window widens again.
+  const phone = usePhone();
   const [view, setView] = useState<KnowledgeView>('graph');
   const [hiddenTypes, setHiddenTypes] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -806,6 +838,50 @@ export default function KnowledgeHome({
   const hasGraph =
     snapshot?.availability === 'available' && snapshot.total_entities > 0;
 
+  if (phone)
+    return (
+      <section
+        className="knowledge-home phone-memory"
+        aria-labelledby="knowledge-home-title"
+      >
+        <h2 id="knowledge-home-title" className="visually-hidden">
+          Knowledge
+        </h2>
+        {error && (
+          <div className="phone-memory-empty" role="alert">
+            <strong>Memories could not be refreshed</strong>
+            <p>{error}</p>
+            <Button onClick={reload}>Try again</Button>
+          </div>
+        )}
+        {loading && !snapshot && !error && (
+          <p className="phone-memory-empty" role="status">
+            Loading memories…
+          </p>
+        )}
+        {snapshot && snapshot.availability !== 'available' && (
+          <div className="phone-memory-empty">
+            <strong>Memories unavailable</strong>
+            <p>{availabilityCopy(snapshot.availability)}</p>
+            <Button onClick={reload}>Try again</Button>
+          </div>
+        )}
+        {snapshot?.availability === 'available' && (
+          <PhoneMemoryList
+            nodes={allNodes}
+            total={snapshot.total_entities}
+            sources={snapshot.sources}
+            onOpen={onEdit}
+            onAdd={onAdd}
+            onDelete={onDelete && ((id, subject) => void onDelete(id, subject))}
+            onShowAll={
+              snapshot.truncated && !showingAll ? onShowAll : undefined
+            }
+          />
+        )}
+      </section>
+    );
+
   return (
     <section
       className="knowledge-home"
@@ -848,10 +924,26 @@ export default function KnowledgeHome({
                 Memories and their connections appear here as Row-Bot learns
                 about you.
               </p>
-              {onAdd && (
-                <Button className="small" onClick={onAdd}>
-                  Add memory
-                </Button>
+              {(onAdd || onImport) && (
+                <span
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    justifyContent: 'center',
+                    gap: 8,
+                  }}
+                >
+                  {onAdd && (
+                    <Button className="small" onClick={onAdd}>
+                      Add memory
+                    </Button>
+                  )}
+                  {onImport && (
+                    <Button className="small" onClick={onImport}>
+                      Import from another assistant
+                    </Button>
+                  )}
+                </span>
               )}
             </div>
           )}
@@ -1051,6 +1143,16 @@ export default function KnowledgeHome({
             {onAdd && (
               <IconButton size="sm" label="Add memory" onClick={onAdd}>
                 <Plus size={15} aria-hidden />
+              </IconButton>
+            )}
+            {onImport && (
+              <IconButton size="sm" label="Import memories" onClick={onImport}>
+                <Import size={15} aria-hidden />
+              </IconButton>
+            )}
+            {onReview && (
+              <IconButton size="sm" label="Review memory" onClick={onReview}>
+                <BrushCleaning size={15} aria-hidden />
               </IconButton>
             )}
             <IconButton
@@ -1270,7 +1372,7 @@ export default function KnowledgeHome({
             }
             description={
               selectedNode
-                ? `${humanizeToken(selectedDetail?.value?.entity_type ?? selectedNode.entity_type)} · ${sourceWords(selectedValue?.source_bucket ?? selectedNode.source)}`
+                ? `${humanizeToken(selectedDetail?.value?.entity_type ?? selectedNode.entity_type)} · ${sourceWords(selectedValue?.source_bucket ?? selectedNode.source, selectedValue?.source_label ?? selectedNode.source_label)}`
                 : undefined
             }
             closeLabel="Close memory detail"

@@ -44,10 +44,14 @@ PURPOSES: tuple[str, ...] = (
     "verifier",
     "condition",
     "contradiction",
+    "memory_reconcile",
     "approval_review",
     "child",
     "synthesis",
     "finalization",
+    # Skill offers (C1): the judgement after a finished task, and the draft on the person's click.
+    "skill_offer_judge",
+    "skill_draft",
     # Learning (preview, E13): its own model calls, counted against its monthly token limit.
     "learning_diagnosis",
     "learning_test",
@@ -259,8 +263,16 @@ def _totals(row: Any) -> dict[str, Any]:
     }
 
 
+# The conversation's own requests: its turns, not background calls made for it (titles, memory, compaction).
+_TURN_PURPOSES = ("main", "chat_only")
+
+
 def conversation_usage(thread_id: str) -> dict[str, Any] | None:
-    """Totals for one conversation, or ``None`` before its first recorded call."""
+    """Totals for one conversation, or ``None`` before its first recorded call.
+
+    ``last_cache_read_percent`` is the share of the newest turn request's input read from the
+    provider's cache, ``None`` when that request reported no cache numbers.
+    """
     clean = _clean_text(thread_id)
     path = _existing_ledger()
     if not clean or path is None:
@@ -268,11 +280,43 @@ def conversation_usage(thread_id: str) -> dict[str, Any] | None:
     try:
         with closing(_connect(path)) as connection:
             row = connection.execute(_TOTALS_SELECT + " WHERE thread_id = ?", (clean,)).fetchone()
+            last = connection.execute(
+                "SELECT input_tokens, cache_read_tokens FROM model_usage WHERE thread_id = ? AND purpose IN "
+                f"({', '.join('?' for _ in _TURN_PURPOSES)}) ORDER BY created_at DESC, id DESC LIMIT 1",
+                (clean, *_TURN_PURPOSES),
+            ).fetchone()
     except sqlite3.Error:
         logger.debug("Usage ledger read failed", exc_info=True)
         return None
     totals = _totals(row)
-    return totals if totals["calls"] else None
+    if not totals["calls"]:
+        return None
+    return {**totals, "last_cache_read_percent": _cache_percent(last[1], last[0]) if last else None}
+
+
+def usage_for(*, thread_ids: list[str] | tuple[str, ...] = (),
+              generation_ids: list[str] | tuple[str, ...] = ()) -> dict[str, Any]:
+    """Totals of the calls of some threads and some turns (by generation id): a watch's checks and the turns it
+    started (B4). Zeros when there is nothing, or the ledger can't be read."""
+    threads = [_clean_text(value) for value in thread_ids if _clean_text(value)][:64]
+    generations = [_clean_text(value) for value in generation_ids if _clean_text(value)][:64]
+    path = _existing_ledger()
+    empty = _totals((0, 0, 0, None, None, None, 0))
+    if path is None or not (threads or generations):
+        return empty
+    clauses = []
+    if threads:
+        clauses.append(f"thread_id IN ({', '.join('?' for _ in threads)})")
+    if generations:
+        clauses.append(f"generation_id IN ({', '.join('?' for _ in generations)})")
+    try:
+        with closing(_connect(path)) as connection:
+            row = connection.execute(_TOTALS_SELECT + " WHERE " + " OR ".join(clauses),
+                                     (*threads, *generations)).fetchone()
+    except sqlite3.Error:
+        logger.debug("Usage ledger read failed", exc_info=True)
+        return empty
+    return _totals(row)
 
 
 def usage_summary(*, since: float | None = None, thread_id: str | None = None) -> dict[str, Any]:

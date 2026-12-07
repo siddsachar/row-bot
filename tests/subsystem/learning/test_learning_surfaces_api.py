@@ -1,4 +1,4 @@
-"""Learning's API for its surfaces (L1a): the preview flag both ways, the snapshot, and the
+"""Learning's API for its surfaces (L1a): Learning off in every build, the snapshot, and the
 revision-checked commands with their admission receipts: turning on with the setup choices,
 pause and resume, off, Teach and its Undo, "Don't learn from this chat", the download answer
 and deleting learning data. Hardware detection and the past-chat window have their own files."""
@@ -27,7 +27,6 @@ from tests.fixtures.learning import (
     all_record_text,
     learning_files,
     save_learning_settings,
-    set_learning_preview,
 )
 from tests.subsystem.client_protocol.test_settings_snapshot_api import BASE, api
 
@@ -40,8 +39,6 @@ SETUP = {
     "sources": {"my_chats": True, "workflows_and_goals": True, "past_chats": False},
     "apply_mode": "ask_first",
     "monthly_token_limit": 2_000_000,
-    "train_in_quiet_hours": True,
-    "train_where": "this_computer",
 }
 
 
@@ -92,56 +89,39 @@ def _ok(response) -> dict:
 
 
 def _turn_on(client, headers, **choices) -> dict:
+    """Turn on with the setup sheet. Learning is on by default (O195), so this starts from off, with the
+    personal model's training on as Settings saves it."""
+
+    save_learning_settings(learning.data_dir(), enabled=False, train_in_quiet_hours=True)
     return _ok(_command(client, headers, "turn_on", setup={**SETUP, **choices}))
 
 
-# ── The preview flag (O34) ───────────────────────────────────────────────────
+# ── On by default, in every build (O34, O195) ────────────────────────────────
 
 
-def test_without_the_preview_flag_learning_is_unavailable_and_off_whatever_was_saved(api, monkeypatch):
+def test_a_new_profile_has_learning_on_with_past_chats_experimental_parts_and_training_off(api, no_channels):
     client, headers, data, _ = api
-    set_learning_preview(monkeypatch, False)
-    save_learning_settings(data, enabled=True)
-    before = learning_files(data)
-
-    assert learning.is_enabled() is False
-    assert learning.read_settings().enabled is False
-    for path in ("", "/hardware", "/lessons", "/conversations/chat-a", f"/commands/{uuid4()}"):
-        response = client.get(LEARNING + path, headers=headers)
-        assert response.status_code == 404 and response.json()["code"] == "learning_unavailable", path
-    refused = _command(client, headers, "turn_on", revision="0" * 64, setup=SETUP)
-    assert refused.status_code == 404 and refused.json()["code"] == "learning_unavailable"
-    handshake = client.post("/api/v1/handshake", json={}, headers={"Origin": "http://localhost"}).json()
-    assert "learning:preview" not in handshake["application_capabilities"]
-    settings = client.get(BASE, headers=headers).json()
-    assert settings["learning"]["availability"] == "unavailable"
-    request = {"settings_revision": settings["revision"], "page": "learning", "field": "enabled", "value": True}
-    review = client.post(BASE + "/review", headers=headers, json=request)
-    assert review.status_code != 200
-    # Nothing new was created: only the settings file written above.
-    assert learning_files(data) == before == ["learning_config.json"]
-
-
-def test_with_the_preview_flag_the_app_offers_learning_off_with_the_setup_defaults(api, no_channels):
-    client, headers, data, _ = api
-    handshake = client.post("/api/v1/handshake", json={}, headers={"Origin": "http://localhost"}).json()
-    assert "learning:preview" in handshake["application_capabilities"]
-
     snapshot = _snapshot(client, headers)
 
-    assert snapshot["state"] == "off"
-    assert snapshot["sources"] == {"my_chats": True, "workflows_and_goals": True, "past_chats": True}
+    assert snapshot["state"] == "on"
+    assert snapshot["sources"] == {"my_chats": True, "workflows_and_goals": True, "past_chats": False}
     assert snapshot["apply_mode"] == "ask_first"
     assert snapshot["spending"]["limit_tokens"] == 2_000_000 and snapshot["spending"]["used_tokens"] == 0
-    assert snapshot["spending"]["limit_reached"] is False
-    # Quiet hours are Dream Cycle's hours; nothing runs in them yet, so there is no next look.
-    dream = client.get(BASE, headers=headers).json()["preferences"]["dream_cycle"]
-    assert snapshot["quiet_hours"] == {"window_start": dream["window_start"], "window_end": dream["window_end"],
-                                       "next_look_at": None}
+    # Nothing is kept back for comparing methods while they are off.
+    assert snapshot["spending"]["kept_for_comparing"] == 0 and snapshot["spending"]["limit_reached"] is False
+    # Settings › Learning shows it on; quiet hours are Dream Cycle's hours.
+    settings = client.get(BASE, headers=headers).json()
+    assert settings["learning"]["availability"] == "available" and settings["learning"]["enabled"] is True
+    assert settings["learning"]["experimental"] is False
+    dream = settings["preferences"]["dream_cycle"]
+    assert (snapshot["quiet_hours"]["window_start"], snapshot["quiet_hours"]["window_end"]) == (
+        dream["window_start"], dream["window_end"])
     assert snapshot["past_chats"] == {"state": "none", "total": 0, "done": 0}
     model = snapshot["personal_model"]
-    assert model["starting_model"]["name"] == "Qwen3.5 9B" and model["download"] == "not_asked"
-    assert model["engine"] == "not_downloaded"
+    assert model["train_in_quiet_hours"] is False and model["download"] == "not_asked"
+    assert model["starting_model"]["name"] == "Qwen3.5 9B" and model["engine"] == "not_downloaded"
+    # Home's one-time note says Learning is on, until the person closes it.
+    assert snapshot["introduce"] is True
     assert snapshot["data"] == {"exists": False, "bytes": 0, "picture_bytes": 0, "picture_cap_bytes": 10_000_000_000}
     # Reading Learning creates nothing.
     assert learning_files(data) == []
@@ -150,32 +130,118 @@ def test_with_the_preview_flag_the_app_offers_learning_off_with_the_setup_defaul
 # ── Turning on, pause, resume, off ───────────────────────────────────────────
 
 
+def test_home_s_note_closes_once_for_every_device_and_never_shows_after_turning_on(api, no_channels):
+    client, headers, data, _ = api
+    assert _snapshot(client, headers)["introduce"] is True
+
+    receipt = _ok(_command(client, headers, "close_intro"))
+
+    assert receipt["snapshot"]["introduce"] is False and receipt["snapshot"]["state"] == "on"
+    assert _snapshot(client, headers)["introduce"] is False  # every other window reads the same
+    saved = json.loads((data / learning.SETTINGS_FILE).read_text(encoding="utf-8"))
+    assert saved == {"introduced": True}  # Learning itself stays on by default, unsaved
+
+    # Someone who turns Learning on themselves never sees it.
+    save_learning_settings(data, enabled=False, introduced=False)
+    assert _snapshot(client, headers)["introduce"] is False  # off: nothing to say
+    assert _turn_on(client, headers)["snapshot"]["introduce"] is False
+
+
 def test_turning_on_saves_every_setup_choice_creates_the_store_and_is_admitted_once(api, no_channels):
     client, headers, data, _ = api
+    save_learning_settings(data, enabled=False)  # on by default (O195): the person turned it off
     before = _snapshot(client, headers)
     command_id = str(uuid4())
 
     receipt = _ok(_command(client, headers, "turn_on", revision=before["revision"], command_id=command_id,
-                           setup={**SETUP, "apply_mode": "automatic", "monthly_token_limit": 500_000,
-                                  "train_where": "hugging_face"}))
+                           setup={**SETUP, "apply_mode": "automatic", "monthly_token_limit": 500_000}))
 
     assert receipt["summary"] == "Learning is on."
     snapshot = receipt["snapshot"]
     assert snapshot["state"] == "on" and snapshot["revision"] != before["revision"]
     assert snapshot["apply_mode"] == "automatic" and snapshot["spending"]["limit_tokens"] == 500_000
     assert snapshot["sources"]["past_chats"] is False
-    assert snapshot["personal_model"]["train_where"] == "hugging_face"
+    # Turning on leaves the personal model as it was: off, nothing to download (O195).
+    assert snapshot["personal_model"]["train_in_quiet_hours"] is False
+    assert snapshot["personal_model"]["download"] == "not_asked"
     assert snapshot["data"]["exists"] is True
     saved = json.loads((data / learning.SETTINGS_FILE).read_text(encoding="utf-8"))
     assert saved["enabled"] is True and saved["paused"] is False
     assert learning.is_enabled() is True
     # The same command again answers the same receipt and changes nothing.
     again = _command(client, headers, "turn_on", revision=before["revision"], command_id=command_id,
-                     setup={**SETUP, "apply_mode": "automatic", "monthly_token_limit": 500_000,
-                            "train_where": "hugging_face"})
+                     setup={**SETUP, "apply_mode": "automatic", "monthly_token_limit": 500_000})
     assert again.json()["summary"] == receipt["summary"]
     receipt_read = client.get(f"{LEARNING}/commands/{command_id}", headers=headers)
     assert receipt_read.status_code == 200 and receipt_read.json()["summary"] == "Learning is on."
+
+
+def test_with_no_limit_this_months_spending_still_shows_and_the_limit_is_never_reached(api, no_channels):
+    from row_bot.learning import spending
+    from row_bot.prompt_cache import ModelUsage
+    from row_bot.providers.usage_ledger import UsageRecord, record_model_usage
+
+    client, headers, data, _ = api
+    _turn_on(client, headers)
+    assert record_model_usage(UsageRecord(purpose="learning_test", provider="openai", model="m",
+                                          created_at=spending.month_start() + 1,
+                                          usage=ModelUsage(input_tokens=2_900_000, output_tokens=100_000)))
+    limited = _snapshot(client, headers)["spending"]
+    assert (limited["used_tokens"], limited["limit_tokens"], limited["limit_reached"]) == (3_000_000, 2_000_000, True)
+
+    save_learning_settings(data, monthly_token_limit=None)
+
+    unlimited = _snapshot(client, headers)["spending"]
+    assert (unlimited["used_tokens"], unlimited["limit_tokens"], unlimited["limit_reached"]) == (3_000_000, None, False)
+
+
+def test_the_limit_is_reached_for_learnings_other_work_when_only_comparing_methods_share_is_left(api, no_channels):
+    from row_bot.learning import spending
+    from row_bot.prompt_cache import ModelUsage
+    from row_bot.providers.usage_ledger import UsageRecord, record_model_usage
+
+    client, headers, data, _ = api
+    _turn_on(client, headers)
+    save_learning_settings(data, experimental=True)  # comparing methods is experimental (O195)
+
+    def used(tokens: int) -> None:
+        assert record_model_usage(UsageRecord(purpose="learning_test", provider="openai", model="m",
+                                              created_at=spending.month_start() + 1,
+                                              usage=ModelUsage(input_tokens=tokens, output_tokens=0)))
+
+    used(1_500_000)
+    before = _snapshot(client, headers)["spending"]
+    assert (before["limit_tokens"], before["kept_for_comparing"], before["limit_reached"]) == (2_000_000, 400_000,
+                                                                                              False)
+    used(200_000)  # 1.7M: past the 1.6M the 400K kept for comparing methods leaves
+    after = _snapshot(client, headers)["spending"]
+    assert (after["used_tokens"], after["kept_for_comparing"], after["limit_reached"]) == (1_700_000, 400_000, True)
+
+
+def test_the_snapshot_says_when_the_default_model_runs_on_this_computer(api, no_channels, monkeypatch):
+    # FL10: the intro gave a local model a token cap it never counts against.
+    from row_bot.application import client_first_run
+
+    client, headers, _, _ = api
+    _turn_on(client, headers)
+    monkeypatch.setattr(client_first_run, "saved_default_model", lambda: "model:codex:gpt-5.6-sol")
+    assert _snapshot(client, headers)["spending"]["model_local"] is False
+
+    monkeypatch.setattr(client_first_run, "saved_default_model", lambda: "model:ollama:qwen3.8:27b")
+    assert _snapshot(client, headers)["spending"]["model_local"] is True
+
+
+def test_turning_on_with_no_limit_saves_it_and_a_setup_without_a_limit_is_refused(api, no_channels):
+    client, headers, data, _ = api
+    without = {key: value for key, value in SETUP.items() if key != "monthly_token_limit"}
+    refused = _command(client, headers, "turn_on", setup=without)
+    assert refused.status_code >= 400 and learning_files(data) == []
+
+    receipt = _turn_on(client, headers, monthly_token_limit=None)
+
+    assert receipt["snapshot"]["spending"]["limit_tokens"] is None
+    saved = json.loads((data / learning.SETTINGS_FILE).read_text(encoding="utf-8"))
+    assert "monthly_token_limit" in saved and saved["monthly_token_limit"] is None
 
 
 def test_a_command_with_a_stale_revision_is_refused_and_changes_nothing(api, no_channels):
@@ -330,6 +396,7 @@ def test_the_conversation_read_tells_a_chat_whether_to_offer_teach(api, chats, m
         LearningConversation.model_validate_json(response.text)
         return response.json()
 
+    save_learning_settings(_data, enabled=False)
     assert state("chat-a") == {"conversation_id": "chat-a", "state": "off", "reason": ""}
     _turn_on(client, headers)
     assert state("chat-a")["state"] == "learning"
@@ -405,7 +472,7 @@ def test_only_delete_data_ever_deletes_learning_data(api, no_channels, chats, mo
     fields = {"version": 1, "kind": "document_lookups", "job_id": "job_unknown", "runtime": "ollama",
               "folder": "C:/nowhere", "item_id": "item_unknown", "model": "qwen3.5-9b", "download": "not_now",
               "conversation_id": "chat-b", "message_id": "run-msg-3", "signal_id": "sig_unknown",
-              "category": "wrong_answer", "change_id": "proposal_unknown", "text": "Use the ID", "cap_usd": 20,
+              "category": "wrong_answer", "change_id": "proposal_unknown", "text": "Use the ID", "answer": "The newest", "cap_usd": 20,
               "quote_cost_cents": 100, "flavor": "a100-large"}
     # Hugging Face (C1) is a fake here: its commands reach their own checks, never the network.
     from row_bot.learning.remote import training as remote_training
@@ -415,12 +482,21 @@ def test_only_delete_data_ever_deletes_learning_data(api, no_channels, chats, mo
     monkeypatch.setattr(remote_training, "_trainer", remote_training.RemoteTrainer(
         data, hub=hub, sign_in=FakeSignIn(signed_in=False), card_mib=lambda: 32_607, start_threads=False,
         flavors=lambda: []))
+    # Any open model (C1 Part 4): Hugging Face's card can't be read here, so a check stops at its own refusal.
+    from row_bot.learning.training import open_models
+
+    def unreadable(repo, **_kwargs):
+        raise open_models.HubError("not_found")
+
+    monkeypatch.setattr(open_models, "inspect", unreadable)
+    other = {"model": "hf:Qwen/Qwen3-14B"}
     extra = {"turn_on": {"setup": SETUP},
-             "save_advanced": {"advanced": {"rank": 16, "learning_rate": 0.0002, "epochs": 3, "context": 16384}}}
+             "save_advanced": {"advanced": {"rank": 16, "learning_rate": 0.0002, "epochs": 3, "context": 16384}},
+             "check_model": other, "stop_model_check": other, "forget_model": other}
 
     reached = 0
     for action in actions:
-        response = _command(client, headers, action, **fields, **extra.get(action, {}))
+        response = _command(client, headers, action, **{**fields, **extra.get(action, {})})
         reached += response.status_code != 422  # the API took it (it reached Learning's own checks)
 
     assert len(actions) >= 30 and reached == len(actions) and deleted == []
@@ -495,6 +571,7 @@ def test_the_snapshot_says_when_learning_looks_next_and_what_last_night_drafted(
     from row_bot.learning import diagnosis
 
     client, headers, data, _ = api
+    save_learning_settings(data, enabled=False)
     off = _snapshot(client, headers)
     assert off["quiet_hours"]["next_look_at"] is None and off["changes"] == [] and off["overnight"] is None
     _turn_on(client, headers)
@@ -563,6 +640,44 @@ def test_a_tested_change_is_reviewed_used_and_undone_through_the_api(api, no_cha
     assert refused.status_code == 409 and refused.json()["code"] == "learning_change_changed"
 
 
+def test_a_skill_edit_over_later_changes_to_its_skill_is_refused_and_shown_through_the_api(
+        api, no_channels, reload_for_data_dir):
+    # L-c: Use of a skill edit whose skill may have changed since its test is refused and the change waits for Test
+    # again; Undo of one whose skill changed after it went in is refused and it stays in use. Both say which skill.
+    from row_bot import evolution
+
+    client, headers, data, _ = api
+    _turn_on(client, headers)
+    (skills,) = reload_for_data_dir(data, "row_bot.skills")
+    skills.create_skill(name="rota_lookup", display_name="Rota lookup", icon="calendar",
+                        description="Find who is on shift.", instructions="1. Open the rota file.")
+    learning_block = {"issue": "document_lookups:corrected", "attempt_id": None, "kind_of_work": "document_lookups",
+                      "state": "tested", "never_automatic": False, "why": {"chats": 2, "corrections": 2}}
+
+    def skill_edit() -> str:  # drafted before Learning recorded what the skill said
+        return evolution.create_proposal(
+            insight_ids=[], proposal_type="patch_skill", title="Read the newest rota", rationale="r", status="ready",
+            dedupe=False, payload={"target_skill": "rota_lookup", "learning": learning_block,
+                                   "updated_instructions": "1. Open the newest approved rota file."})["id"]
+
+    ready = skill_edit()
+    refused = _command(client, headers, "use_change", change_id=ready)
+    assert refused.status_code == 409 and refused.json()["code"] == "learning_skill_changed"
+    [view] = _snapshot(client, headers)["changes"]
+    assert (view["state"], view["skill"], view["skill_changed"]) == ("edited", "Rota lookup", True)
+
+    in_use = skill_edit()
+    applied = evolution.apply_proposal(in_use, require_approval=False, approved_by_user=True)
+    evolution.update_learning(in_use, {"rollback_ref": applied["action_run"]["rollback_ref"]}, status="applied")
+    assert not next(item for item in _snapshot(client, headers)["changes"] if item["id"] == in_use)["skill_changed"]
+    skills.update_skill(name="rota_lookup", instructions="1. Open the newest approved rota file.\n2. Say who.")
+    view = next(item for item in _snapshot(client, headers)["changes"] if item["id"] == in_use)
+    assert (view["state"], view["skill_changed"]) == ("in_use", True)
+    refused = _command(client, headers, "undo_change", change_id=in_use)
+    assert refused.status_code == 409 and refused.json()["code"] == "learning_skill_changed_in_use"
+    assert skills.get_skill("rota_lookup").instructions.endswith("2. Say who.")
+
+
 def test_how_row_bot_learns_shows_the_method_its_trials_and_history_and_undoes_a_switch(api, no_channels):
     # L4a (designs/learning-ux.md §6): the method in use in plain words, each trial with its denominators, the
     # history, and Undo of the last switch a trial made (then nothing more to undo).
@@ -573,6 +688,8 @@ def test_how_row_bot_learns_shows_the_method_its_trials_and_history_and_undoes_a
 
     client, headers, data, _ = api
     _turn_on(client, headers)
+    assert _snapshot(client, headers)["method"]["next_trial"]["state"] == "off"  # experimental (O195)
+    save_learning_settings(data, experimental=True)
     store = LearningStore(data)
     assert _snapshot(client, headers)["method"]["version"] == 1  # the first method, before anything is kept
     first = archive.ensure_first(store)
@@ -615,3 +732,52 @@ def test_how_row_bot_learns_shows_the_method_its_trials_and_history_and_undoes_a
     assert undone["snapshot"]["method"]["version"] == 1 and not undone["snapshot"]["method"]["can_undo"]
     refused = _command(client, headers, "undo_method")
     assert refused.status_code == 409 and refused.json()["code"] == "learning_method_changed"
+
+
+def test_the_quick_question_shows_on_every_device_and_one_answer_settles_it(api, no_channels, monkeypatch):
+    # L4b (designs/learning-ux.md §3): the question is in the snapshot every client reads; answering it on one
+    # device takes it away everywhere, and a second answer (another device, a stale page) is told it moved on.
+    from row_bot.learning import question
+
+    client, headers, data, _ = api
+    _turn_on(client, headers)
+    store = LearningStore(data)
+    waiting = {"id": "qq_1", "issue": "document_lookups:corrected", "kind": "document_lookups",
+               "question": "When two rota policies share a name, which should I use?",
+               "answers": ["The newest", "Ask me"], "asked_at": START}
+    store.set_meta_values({question.OPEN_KEY: json.dumps(waiting)})
+    assert _snapshot(client, headers)["quick_question"] is None  # with experimental learning off, none shows
+
+    save_learning_settings(data, experimental=True)
+    assert _snapshot(client, headers)["quick_question"] == {
+        "id": "qq_1", "question": waiting["question"], "answers": ["The newest", "Ask me"], "kind": "document_lookups"}
+    answered = _ok(_command(client, headers, "answer_question", item_id="qq_1", answer="The newest"))
+
+    assert answered["summary"] == "Thanks. Row-Bot will learn from this."
+    assert answered["snapshot"]["quick_question"] is None
+    assert question.answers_for(store)["document_lookups:corrected"][0]["answer"] == "The newest"
+    stale = _command(client, headers, "dismiss_question", item_id="qq_1")
+    assert stale.status_code == 409 and stale.json()["code"] == "learning_question_changed"
+
+
+def test_how_row_bot_learns_shows_who_does_each_job_only_in_a_build_with_the_jobs_switch(api, no_channels,
+                                                                                       monkeypatch):
+    # L4c (designs/learning-ux.md §6, "Jobs your personal model does"): who does drafting, since when, its latest
+    # test with its denominators and this month's use; nothing without the switch.
+    from row_bot.learning.improver import jobs
+
+    client, headers, data, _ = api
+    _turn_on(client, headers)
+    store = LearningStore(data)
+    assert _snapshot(client, headers)["method"]["jobs"] == []
+
+    monkeypatch.setenv(learning.JOBS_ENV, "1")
+    monkeypatch.setattr(jobs, "newest_ready", lambda root=None: (3, "model:ollama:row-bot-personal-v3:abcd"))
+    jobs.apply(store, jobs.Qualification(jobs.DRAFTING, 3, "model:ollama:row-bot-personal-v3:abcd", store.now(),
+                                         24, 22, 23, 24, verdict="qualified"))
+    [drafting] = _snapshot(client, headers)["method"]["jobs"]
+
+    assert (drafting["job"], drafting["by"], drafting["version"]) == ("drafting", "personal", 3)
+    assert drafting["since"] and drafting["reason"] == ""
+    assert {key: drafting["last"][key] for key in ("asked", "personal_passed", "main_passed", "verdict")} == {
+        "asked": 24, "personal_passed": 22, "main_passed": 23, "verdict": "qualified"}

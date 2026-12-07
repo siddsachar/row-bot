@@ -1,10 +1,12 @@
-"""React turns and opened conversations count as the person's activity (B188).
+"""React turns count as the person's activity, and opened conversations stay out of extraction (B188).
 
 Memory extraction waits until the person has been away for a while and never
 extracts from the conversation in front of them. Only the NiceGUI page used to
 report either, so React use left the idle timer running and every conversation
 eligible. Admitting a turn now marks activity, and opening a conversation marks
-it as the one in front of the person.
+it as the one in front of the person. Opening one isn't activity (L-3): a page
+load restores its conversation the same way, and Learning's training paused on
+every load.
 """
 from __future__ import annotations
 
@@ -52,7 +54,9 @@ def test_opening_a_conversation_keeps_it_out_of_extraction(service, extraction):
 
     read_open(service, first)
     assert extraction._active_threads == {first}
-    assert extraction.idle_seconds() == 0.0
+    # A page load restores its conversation this way: not activity (L-3), or every load paused training.
+    assert extraction.idle_seconds() == 10_000.0
 
     read_open(service, second)
     assert extraction._active_threads == {second}
+    assert extraction.idle_seconds() == 10_000.0

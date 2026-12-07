@@ -19,7 +19,7 @@ import threading
 from typing import Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import ValidationError
@@ -81,10 +81,6 @@ def _hosted() -> bool:
     return hosted_by() is not None
 
 
-def _learning_preview() -> bool:
-    from row_bot import learning
-
-    return learning.preview_enabled()
 # Settings actions that act on this computer's screen (Computer Use's test
 # opens Calculator; the others open macOS System Settings): desktop app only.
 _SCREEN_SETTINGS_ACTIONS = frozenset({
@@ -103,6 +99,13 @@ def _schedule_zone_name() -> str:
 
 _STATUS = {
     "not_found": 404,
+    # Always allow (D1): a rule that can't be made, changed or read.
+    "rule_not_eligible": 409,
+    "rules_full": 409,
+    "rule_exists": 409,
+    "rule_command_refused": 422,
+    "rule_not_editable": 422,
+    "rules_unavailable": 503,
     "cursor_expired": 410,
     "invalid_command": 422,
     "invalid_task_query": 422,
@@ -230,6 +233,9 @@ _STATUS.update(
             "directory_revision_conflict",
             "snapshot_revision_conflict",
             "draft_revision_conflict",
+            "answer_state_revision_conflict",
+            "answer_choice_taken",
+            "answer_state_full",
         ),
         409,
     )
@@ -284,6 +290,24 @@ _STATUS.update({"queue_content_unavailable": 503, "queue_capacity": 413})
 _STATUS.update({"profile_unavailable": 409, "profile_snapshot_unavailable": 503})
 _STATUS.update(dict.fromkeys(("invalid_fields", "invalid_query"), 422))
 _STATUS.update(
+    {
+        "import_expired": 410,
+        "import_busy": 409,
+        "import_applied": 409,
+        "import_preview_stale": 409,
+        "import_file_too_large": 413,
+        "import_too_many_files": 422,
+        "import_storage_full": 507,
+        "import_storage_unavailable": 503,
+        "import_model_unavailable": 503,
+        "review_expired": 410,
+        "review_busy": 409,
+        "review_stale": 409,
+        "review_backup_failed": 503,
+        "review_storage_unavailable": 503,
+    }
+)
+_STATUS.update(
     dict.fromkeys(
         (
             "goal_revision_conflict",
@@ -300,6 +324,11 @@ _STATUS.update(
 _STATUS.update(
     {
         "goal_library_too_large": 413,
+        # A goal's check that can't be set (B3): it can't run here, the chat only allows checks that read,
+        # or the conversation is a channel's.
+        "goal_check_refused": 422,
+        "goal_check_read_only": 422,
+        "goal_check_unavailable": 422,
         "profile_library_too_large": 413,
         "receipt_unavailable": 404,
         "goal_operation_unconfirmed": 409,
@@ -406,7 +435,10 @@ _STATUS.update(
         "learning_change_changed": 409,
         "learning_change_refused": 409,
         "learning_change_busy": 409,
+        "learning_skill_changed": 409,
+        "learning_skill_changed_in_use": 409,
         "learning_method_changed": 409,
+        "learning_question_changed": 409,
         "learning_hugging_face_unavailable": 409,
         "learning_hugging_face_unreachable": 503,
         "learning_hugging_face_refused": 409,
@@ -414,6 +446,12 @@ _STATUS.update(
         "learning_hugging_face_signed_out": 409,
         "learning_hugging_face_over_cap": 409,
         "learning_quote_changed": 409,
+        "learning_licence_needed": 409,
+        "learning_model_unavailable": 409,
+        "learning_model_check_busy": 409,
+        "learning_model_check_changed": 409,
+        "learning_model_in_use": 409,
+        "learning_engine_needed": 409,
         "invalid_plugin_lifecycle_command": 422,
         "plugin_marketplace_unavailable": 409,
         "plugin_marketplace_entry_unavailable": 404,
@@ -434,6 +472,18 @@ _STATUS.update(
         "browser_disabled": 403,
         "browser_navigation_denied": 403,
         "browser_unavailable": 503,
+        # Show Row-Bot how (C3).
+        "demo_private": 409,
+        "demo_no_page": 409,
+        "demo_browser_busy": 409,
+        "demo_recording": 409,
+        "demo_missing": 404,
+        "demo_changed": 409,
+        "demo_no_steps": 409,
+        "demo_step_missing": 404,
+        "narration_no_model": 409,
+        "narration_no_ffmpeg": 503,
+        "narration_unavailable": 503,
     }
 )
 _STATUS.update(
@@ -500,6 +550,7 @@ _STATUS.update(
         (
             "invalid_task_fields",
             "invalid_task_schedule",
+            "task_schedule_too_often",
             "task_time_passed",
             "invalid_task_identity",
             "invalid_task_revision",
@@ -794,6 +845,21 @@ _STATUS.update(
     )
 )
 _STATUS.update(dict.fromkeys(("skill_missing", "skill_operation_unavailable"), 404))
+# "Save as a skill" (C1): an offer gone or settled, a draft already being written, a chat that is
+# or was incognito, a reply with no steps, the chat's model unavailable, or a draft refused.
+_STATUS.update(
+    {
+        "skill_offer_missing": 404,
+        "skill_offer_changed": 409,
+        "skill_draft_busy": 409,
+        "skill_draft_private": 409,
+        "skill_draft_no_steps": 409,
+        "skill_draft_unavailable": 503,
+        "skill_draft_failed": 422,
+        "skill_draft_refused": 422,
+        "skill_draft_secret": 422,
+    }
+)
 _STATUS.update(
     {
         "skill_unavailable": 503,
@@ -848,6 +914,7 @@ _STATUS.update(
             "buddy_tool_policy_denied",
             "buddy_media_capability_unavailable",
             "buddy_image_model_cannot_edit",
+            "buddy_image_model_unsupported",
             "buddy_data_policy_denied",
             "hatch_source_changed",
             "hatch_job_unavailable",
@@ -1000,6 +1067,10 @@ _STATUS.update(
         "voice_session_expired": 410,
         "whisper_model_missing": 409,
         "sensevoice_unavailable": 409,
+        "speech_model_missing": 409,
+        "cloud_key_missing": 409,
+        "cloud_voice_failed": 503,
+        "cloud_speech_failed": 503,
         "voice_provider_unavailable": 409,
         "ffmpeg_unavailable": 503,
         "unsupported_audio_type": 415,
@@ -1010,6 +1081,12 @@ _STATUS.update(
         "audio_receive_timeout": 408,
         "transcript_too_large": 413,
         "voice_operation_failed": 503,
+        "voice_rate_limited": 429,
+        "kokoro_model_missing": 409,
+        "nothing_to_read": 422,
+        "voice_language_unspoken": 422,
+        "wake_word_off": 409,
+        "wake_model_missing": 409,
     }
 )
 _STATUS.update(
@@ -1019,7 +1096,6 @@ _STATUS.update(
             "voice_output_consumed",
             "voice_output_unavailable",
             "voice_event_consumed",
-            "voice_transcript_changed",
             "realtime_credential_expired",
         ),
         409,
@@ -1040,6 +1116,7 @@ _STATUS.update(
         "realtime_quota_or_rate_limit": 429,
         "realtime_provider_unavailable": 503,
         "realtime_credential_unavailable": 503,
+        "realtime_key_missing": 409,
     }
 )
 _STATUS.update(
@@ -1085,6 +1162,14 @@ _STATUS.update(
         "video_brand_invalid": 422,
         "row_bot_sandbox_unavailable": 404,
         "wait_unavailable": 404,
+        # A watch (B4): a command that needs the approval card goes to the model; a private page, a full set of
+        # watches, a bad interval; one at its 7 days, or paused for Check now.
+        "watch_needs_approval": 409,
+        "watch_page_refused": 422,
+        "watch_limit": 409,
+        "watch_invalid": 422,
+        "watch_lifetime_max": 409,
+        "watch_paused": 409,
         "row_bot_sandbox_refused": 409,
         "sent_file_unavailable": 404,
         "sent_file_expired": 410,
@@ -1231,6 +1316,8 @@ def problem(exc: Exception) -> JSONResponse:
         code = str(exc)
     # Only codes are public. Never interpolate exceptions or validator input.
     if code not in _KNOWN_CODES and code not in _STATUS:
+        # The code alone, never the message: it names the missing mapping.
+        logger.warning("Unmapped error code %r from %s", code, type(exc).__name__)
         code = "dependency_unavailable"
     status = getattr(
         exc,
@@ -1303,11 +1390,13 @@ async def _body(request: Request, model, maximum: int = JSON_LIMIT):
         raise ProtocolError("invalid_command", 422) from None
 
 
-async def _context(request: Request) -> AccessContext:
+async def _context(request: Request, *, reuse: bool = False) -> AccessContext:
+    """The request's access, checked again. ``reuse``, for a check that delivers nothing: this request's
+    last check, while under a second old (P9)."""
     context = request.scope.get(ACCESS_CONTEXT_SCOPE_KEY)
     validate = request.scope.get("row_bot_revalidate_access")
     if validate is not None:
-        context = await validate()
+        context = await validate(reuse=reuse)
     if not isinstance(context, AccessContext) or not context.authenticated:
         raise ProtocolError("authentication_required", 401)
     if request.headers.get("origin") is not None and not request_origin_matches(
@@ -1319,14 +1408,12 @@ async def _context(request: Request) -> AccessContext:
 
 def cached_choices() -> dict:
     """Read existing caches/catalogues; opening a client never refreshes a provider."""
-    from row_bot.providers.model_catalog_cache import read_model_catalog_cache
-    from row_bot.providers.client_status import picker_choices
+    from row_bot.providers.client_status import catalog_is_stale, picker_choices
     from row_bot.providers.model_visibility import annotate, withheld
     from row_bot.tools import registry as tool_registry
     from row_bot.plugins import registry as plugin_registry, state as plugin_state
     from row_bot.mcp_client.runtime import get_catalog_snapshot
 
-    snapshot = read_model_catalog_cache()
     from row_bot.application.provider_default_model import read_default_model
     from row_bot.providers.config import ProviderConfigError
 
@@ -1391,7 +1478,7 @@ def cached_choices() -> dict:
     return {
         "models": models,
         "capabilities": capabilities,
-        "catalog_stale": snapshot.is_stale,
+        "catalog_stale": catalog_is_stale(),
     }
 
 
@@ -1441,6 +1528,13 @@ def create_router(
                 )
 
                 await asyncio.to_thread(expire_backup_uploads)
+                # Abandoned memory imports (never loaded: none was started).
+                memory_imports = sys.modules.get("row_bot.application.memory_import")
+                if memory_imports is not None:
+                    await asyncio.to_thread(memory_imports.sweep)
+                memory_reviews = sys.modules.get("row_bot.application.memory_review")
+                if memory_reviews is not None:
+                    await asyncio.to_thread(memory_reviews.sweep)
 
         cleanup = asyncio.create_task(expire_uploads(), name="client-upload-expiry")
         try:
@@ -1457,6 +1551,12 @@ def create_router(
             data_backups = sys.modules.get("row_bot.application.client_data_backup")
             if data_backups is not None:
                 data_backups.close_uploads()
+            memory_imports = sys.modules.get("row_bot.application.memory_import")
+            if memory_imports is not None:
+                memory_imports.close_batches()
+            memory_reviews = sys.modules.get("row_bot.application.memory_review")
+            if memory_reviews is not None:
+                memory_reviews.close_runs()
             with terminal_clients_lock:
                 closing_terminals = tuple(terminal_clients.values())
                 terminal_clients.clear()
@@ -1491,7 +1591,8 @@ def create_router(
     )
 
     async def session(request: Request, *, lane: str = "query") -> Any:
-        context = await _context(request)
+        # A route's first check, just after admission's: it delivers nothing, so admission's answer serves.
+        context = await _context(request, reuse=True)
         current = security.session(
             context,
             request.headers.get("x-client-session", ""),
@@ -1647,8 +1748,6 @@ def create_router(
                     *(_LOCAL_APPLICATION_CAPABILITIES if local_owner else ()),
                     # A known host runs this Row-Bot (H13): its first chat and phone card (U3, U10).
                     *(("hosted",) if _hosted() else ()),
-                    # Learning (preview) surfaces exist only in a build with its flag (O34).
-                    *(("learning:preview",) if _learning_preview() else ()),
                 ],
                 "presentation_capabilities": sorted(
                     set(body.presentation_features) & _PRESENTATION_FEATURES
@@ -2122,6 +2221,7 @@ def create_router(
     @router.get("/voice/dictation/capability")
     async def dictation_capability(request: Request) -> JSONResponse:
         await session(request)
+        context = await _context(request)
         transport = getattr(service, "dictation", None)
         value = (
             asdict(transport.capability())
@@ -2133,16 +2233,37 @@ def create_router(
                 "reason": "host_unavailable",
             }
         )
+        live: list[dict] = []
+        if getattr(service, "realtime", None) is not None:
+            from row_bot.voice.live_voice import live_voice_readiness
+
+            # Each front is available when the person's provider key is saved (no provider call).
+            live = await call(live_voice_readiness)
+        realtime_reason = (
+            "host_unavailable"
+            if getattr(service, "realtime", None) is None
+            else "available"
+            if any(row["available"] for row in live)
+            else "realtime_key_missing"
+        )
         value.update(
             talk_available=getattr(service, "talk", None) is not None,
-            realtime_available=getattr(service, "realtime", None) is not None,
+            realtime_available=realtime_reason == "available",
             talk_reason="available"
             if getattr(service, "talk", None) is not None
             else "host_unavailable",
-            realtime_reason="available"
-            if getattr(service, "realtime", None) is not None
-            else "host_unavailable",
+            realtime_reason=realtime_reason,
+            live_providers=live,
+            wake_reason="host_unavailable"
+            if getattr(service, "wake", None) is None
+            else "not_this_computer"
+            if not on_this_computer(context)
+            else service.wake.reason(),
         )
+        if transport is not None:
+            from row_bot.application.read_aloud import read_aloud_reason
+
+            value["read_aloud_reason"] = await call(read_aloud_reason)
         return await respond(request, dto.DictationCapability, value)
 
     @router.post("/conversations/{conversation_id}/voice/dictation")
@@ -2201,6 +2322,8 @@ def create_router(
                 request_id=str(body.request_id),
                 validate=validate_start,
                 **({"chat_context": chat_context} if chat_context is not None else {}),
+                **({"csrf": current.csrf} if mode in {"talk", "realtime"} else {}),
+                **({"live_provider": body.live_provider} if mode == "realtime" else {}),
             ),
             name="client-voice-start",
         )
@@ -2217,12 +2340,19 @@ def create_router(
                 raise ProtocolError("voice_session_expired", 410)
             value = asdict(result)
             if mode == "realtime":
-                value.update(
-                    client_secret=None, exchange_available=bool(result.client_secret)
-                )
+                # The host keeps OpenAI's ephemeral secret for the SDP exchange; the browser
+                # holds only the ticket for its socket to Row-Bot.
+                value = {
+                    "snapshot": value["snapshot"],
+                    "exchange_available": bool(result.client_secret),
+                    "ticket": result.ticket,
+                    "ticket_expires_in_ms": result.ticket_expires_in_ms,
+                }
             return await respond(
                 request,
-                dto.RealtimeStart if mode == "realtime" else voice_snapshot_dto(mode),
+                {"realtime": dto.RealtimeStart, "talk": dto.TalkStarted}.get(
+                    mode, dto.DictationSnapshot
+                ),
                 value,
             )
         except BaseException:
@@ -2233,7 +2363,7 @@ def create_router(
             def discard_start(completed: asyncio.Task) -> None:
                 try:
                     snapshot = completed.result()
-                    if mode == "realtime":
+                    if mode in {"realtime", "talk"}:
                         snapshot = snapshot.snapshot
                     transport.stop(owner, snapshot.handle, validate=lambda: None)
                 except BaseException:
@@ -2267,7 +2397,6 @@ def create_router(
         }[mode]
 
     @router.get("/conversations/{conversation_id}/voice/dictation/{lease_id}")
-    @router.get("/conversations/{conversation_id}/voice/talk/{lease_id}")
     @router.get("/conversations/{conversation_id}/voice/realtime/{lease_id}")
     async def inspect_dictation(
         conversation_id: str, lease_id: str, request: Request
@@ -2303,10 +2432,271 @@ def create_router(
         )
         return await respond(request, voice_snapshot_dto(mode), asdict(result))
 
+    @router.post("/conversations/{conversation_id}/voice/talk/{lease_id}/ticket")
+    @router.post("/conversations/{conversation_id}/voice/realtime/{lease_id}/ticket")
+    async def voice_ticket(
+        conversation_id: str, lease_id: str, request: Request
+    ) -> JSONResponse:
+        """A fresh single-use ticket for a Row-Bot Voice or Live voice socket (a reconnect)."""
+        current = await session(request, lane="mutation")
+        identity = await _body(request, dto.DictationIdentity, 1024)
+        handle = dictation_handle(conversation_id, lease_id, identity)
+        owner = await dictation_owner(request, current, conversation_id)
+        _, transport = browser_voice_transport(request)
+        result = await call(
+            transport.ticket,
+            owner,
+            handle,
+            csrf=current.csrf,
+            validate=dictation_validation(request, current, conversation_id),
+        )
+        return await respond(request, dto.VoiceTicket, asdict(result))
+
+    @router.post("/voice/wake")
+    async def wake_ticket(request: Request) -> JSONResponse:
+        """A single-use ticket for the voice socket's wake mode ("Hey Row-Bot").
+
+        Only the desktop app on this computer may arm it, over loopback, and
+        only while the person has turned it on in Settings.
+        """
+        from row_bot.voice.client_transport import DictationOwner
+
+        current = await session(request, lane="mutation")
+        context = await _context(request)
+        require_this_computer(context)
+        wake = getattr(service, "wake", None)
+        if wake is None:
+            raise ProtocolError("dependency_unavailable", 503)
+        owner = DictationOwner(current.id, current.binding, "", service.server_epoch)
+        result = await call(wake.ticket, owner, current.csrf)
+        return await respond(request, dto.VoiceTicket, asdict(result))
+
+    async def wake_socket(websocket: WebSocket, context: Any, ticket: object) -> None:
+        """The voice socket's wake mode: 16 kHz PCM up, ``ready`` and ``wake`` events down."""
+        from row_bot.voice.wake import run_wake_socket
+
+        wake = getattr(service, "wake", None)
+        try:
+            if wake is None or not on_this_computer(context):
+                raise ProtocolError("action_denied", 403)
+            redeemed = await call(wake.redeem, ticket)
+            owner = redeemed.owner
+            current = security.session(context, owner.client_session_id, redeemed.csrf)
+            if current.binding != owner.access_binding or owner.server_epoch != service.server_epoch:
+                raise ProtocolError("action_denied", 403)
+        except Exception:
+            await websocket.close(code=1008)
+            return
+
+        async def send_event(event: dict) -> None:
+            await websocket.send_text(json.dumps(event))
+
+        async def receive() -> Any:
+            incoming = await websocket.receive()
+            if incoming["type"] == "websocket.disconnect":
+                return None
+            if incoming.get("bytes") is not None:
+                return incoming["bytes"]
+            text = incoming.get("text") or ""
+            value = json.loads(text) if len(text) <= 1024 else None
+            if not isinstance(value, dict):
+                raise ProtocolError("invalid_command", 422)
+            return value
+
+        async def revalidate() -> None:
+            latest = await _context(websocket)
+            security.session(latest, current.id, current.csrf)
+            if not on_this_computer(latest):
+                raise ProtocolError("action_denied", 403)
+
+        code = 1000
+        try:
+            await run_wake_socket(wake, send_event=send_event, receive=receive, revalidate=revalidate)
+        except Exception as exc:
+            code = 1011 if not isinstance(exc, (ProtocolError, ValueError)) else 1008
+            logger.warning("Wake word listening ended: %s", type(exc).__name__)
+        try:
+            await websocket.close(code=code)
+        except Exception:
+            pass
+
+    @router.websocket("/voice/stream")
+    async def voice_stream(websocket: WebSocket) -> None:
+        """Row-Bot Voice: the person's audio in, events and speech out.
+
+        The access middleware has authenticated the socket and checked its
+        origin, and closes it when the device's sign-in ends. The first message
+        must present a ticket from an authenticated start: it binds the socket
+        to that client session, conversation and voice lease, once.
+        """
+        import struct
+
+        from row_bot.voice.client_duplex import run_socket_session, session_settings
+
+        transport = getattr(service, "talk", None)
+        try:
+            context = await _context(websocket)
+            if transport is None or websocket.headers.get("origin") is None:
+                raise ProtocolError("origin_required", 403)
+        except Exception:
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        try:
+            async with asyncio.timeout(5):
+                hello = await websocket.receive_text()
+            message = json.loads(hello) if len(hello) <= 1024 else None
+            if not isinstance(message, dict) or message.get("type") != "hello":
+                raise ProtocolError("invalid_command", 422)
+            wake = message.get("mode") == "wake"
+            if not wake:
+                redeemed = await call(transport.redeem, message.get("ticket"))
+                owner = redeemed.owner
+                current = security.session(context, owner.client_session_id, redeemed.csrf)
+                if (
+                    current.binding != owner.access_binding
+                    or owner.server_epoch != service.server_epoch
+                    or (context.scheme != "https" and not context.direct_loopback)
+                ):
+                    raise ProtocolError("action_denied", 403)
+                await readable_conversation(owner.conversation_id)
+        except Exception:
+            await websocket.close(code=1008)
+            return
+        if wake:
+            await wake_socket(websocket, context, message.get("ticket"))
+            return
+        validate = dictation_validation(websocket, current, owner.conversation_id)
+        sending = asyncio.Lock()
+
+        class Link:
+            async def send_event(self, event: dict) -> None:
+                async with sending:
+                    await websocket.send_text(json.dumps(event))
+
+            async def send_audio(self, segment: int, pcm16: bytes) -> None:
+                async with sending:
+                    await websocket.send_bytes(struct.pack("<BI", 1, segment) + pcm16)
+
+        async def receive() -> Any:
+            incoming = await websocket.receive()
+            if incoming["type"] == "websocket.disconnect":
+                return None
+            if incoming.get("bytes") is not None:
+                return incoming["bytes"]
+            text = incoming.get("text") or ""
+            value = json.loads(text) if len(text) <= 4096 else None
+            if not isinstance(value, dict):
+                raise ProtocolError("invalid_command", 422)
+            return value
+
+        async def revalidate() -> None:
+            security.session(await _context(websocket), current.id, current.csrf)
+            await readable_conversation(owner.conversation_id)
+
+        code = 1000
+        try:
+            await run_socket_session(
+                transport,
+                redeemed,
+                link=Link(),
+                receive=receive,
+                validate=validate,
+                revalidate=revalidate,
+                settings=await call(session_settings),
+                tick_seconds=transport.tick_seconds,
+            )
+        except Exception as exc:
+            code = 1011 if not isinstance(exc, (ProtocolError, ValueError)) else 1008
+            logger.warning("Row-Bot Voice session ended: %s", type(exc).__name__)
+        try:
+            await websocket.close(code=code)
+        except Exception:
+            pass
+
+    @router.websocket("/voice/live")
+    async def live_voice_stream(websocket: WebSocket) -> None:
+        """Live voice: the session's events both ways, and a relayed front's audio.
+
+        As the Row-Bot Voice socket: authenticated and origin-checked by the
+        access middleware, bound by the first message's ticket to the client
+        session, conversation and Live voice lease, once.
+        """
+        import struct
+
+        from row_bot.voice.live_relay import run_live_socket
+
+        transport = getattr(service, "realtime", None)
+        try:
+            context = await _context(websocket)
+            if transport is None or websocket.headers.get("origin") is None:
+                raise ProtocolError("origin_required", 403)
+        except Exception:
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        try:
+            async with asyncio.timeout(5):
+                hello = await websocket.receive_text()
+            message = json.loads(hello) if len(hello) <= 1024 else None
+            if not isinstance(message, dict) or message.get("type") != "hello":
+                raise ProtocolError("invalid_command", 422)
+            redeemed = await call(transport.redeem, message.get("ticket"))
+            owner = redeemed.owner
+            current = security.session(context, owner.client_session_id, redeemed.csrf)
+            if (
+                current.binding != owner.access_binding
+                or owner.server_epoch != service.server_epoch
+                or (context.scheme != "https" and not context.direct_loopback)
+            ):
+                raise ProtocolError("action_denied", 403)
+            await readable_conversation(owner.conversation_id)
+        except Exception:
+            await websocket.close(code=1008)
+            return
+        validate = dictation_validation(websocket, current, owner.conversation_id)
+        sending = asyncio.Lock()
+
+        class Link:
+            async def send_event(self, event: dict) -> None:
+                async with sending:
+                    await websocket.send_text(json.dumps(event))
+
+            async def send_audio(self, segment: int, pcm16: bytes) -> None:
+                async with sending:
+                    await websocket.send_bytes(struct.pack("<BI", 1, segment) + pcm16)
+
+        async def receive() -> Any:
+            incoming = await websocket.receive()
+            if incoming["type"] == "websocket.disconnect":
+                return None
+            if incoming.get("bytes") is not None:
+                return incoming["bytes"]
+            text = incoming.get("text") or ""
+            value = json.loads(text) if len(text) <= 32768 else None
+            if not isinstance(value, dict):
+                raise ProtocolError("invalid_command", 422)
+            return value
+
+        async def revalidate() -> None:
+            security.session(await _context(websocket), current.id, current.csrf)
+            await readable_conversation(owner.conversation_id)
+
+        code = 1000
+        try:
+            await run_live_socket(transport, redeemed, link=Link(), receive=receive,
+                                  validate=validate, revalidate=revalidate)
+        except Exception as exc:
+            code = 1011 if not isinstance(exc, (ProtocolError, ValueError)) else 1008
+            logger.warning("Live voice session ended: %s", type(exc).__name__)
+        try:
+            await websocket.close(code=code)
+        except Exception:
+            pass
+
     @router.post(
         "/conversations/{conversation_id}/voice/dictation/{lease_id}/transcribe"
     )
-    @router.post("/conversations/{conversation_id}/voice/talk/{lease_id}/transcribe")
     async def transcribe_dictation(
         conversation_id: str, lease_id: str, request: Request
     ) -> JSONResponse:
@@ -2329,7 +2719,7 @@ def create_router(
                 raise ProtocolError("invalid_command", 422)
             declared_size = int(length)
         owner = await dictation_owner(request, current, conversation_id)
-        mode, transport = browser_voice_transport(request)
+        transport = dictation_transport()
         validate = dictation_validation(request, current, conversation_id)
         started = asyncio.get_running_loop().time()
         before = await call(transport.snapshot, owner, handle, validate=validate)
@@ -2392,11 +2782,7 @@ def create_router(
             )
             disconnect_watch.add_done_callback(voice_worker_finished)
             result = await asyncio.shield(worker)
-            return await respond(
-                request,
-                dto.DictationResult if mode == "dictation" else dto.TalkResult,
-                asdict(result),
-            )
+            return await respond(request, dto.DictationResult, asdict(result))
         except TimeoutError:
             transport.cancel_operation(operation)
             raise ProtocolError("audio_receive_timeout", 408) from None
@@ -2408,25 +2794,6 @@ def create_router(
                 disconnect_watch.cancel()
             if not handed_off:
                 transport.abort_receive(operation)
-
-    @router.post("/conversations/{conversation_id}/voice/talk/{lease_id}/heartbeat")
-    @router.post("/conversations/{conversation_id}/voice/realtime/{lease_id}/heartbeat")
-    async def voice_heartbeat(
-        conversation_id: str, lease_id: str, request: Request
-    ) -> JSONResponse:
-        current = await session(request, lane="acknowledgement")
-        identity = await _body(request, dto.DictationIdentity, 1024)
-        handle = dictation_handle(conversation_id, lease_id, identity)
-        owner = await dictation_owner(request, current, conversation_id)
-        mode, transport = browser_voice_transport(request)
-        result = await call(
-            transport.snapshot,
-            owner,
-            handle,
-            heartbeat=True,
-            validate=dictation_validation(request, current, conversation_id),
-        )
-        return await respond(request, voice_snapshot_dto(mode), asdict(result))
 
     async def voice_work(
         request: Request, operation: Callable[[], Any], cancel: Callable[[], None]
@@ -2454,60 +2821,6 @@ def create_router(
         finally:
             watcher.cancel()
 
-    @router.get("/conversations/{conversation_id}/voice/talk/{lease_id}/run")
-    @router.get("/conversations/{conversation_id}/voice/realtime/{lease_id}/run")
-    async def voice_run(
-        conversation_id: str, lease_id: str, request: Request
-    ) -> JSONResponse:
-        current = await session(request)
-        handle = dictation_handle(conversation_id, lease_id, dictation_headers(request))
-        owner = await dictation_owner(request, current, conversation_id)
-        _, transport = browser_voice_transport(request)
-        validate = dictation_validation(request, current, conversation_id)
-        await call(transport.snapshot, owner, handle, validate=validate)
-        result = await call(service.voice_admission.run_view, owner, handle, validate)
-        return await respond(
-            request, dto.VoiceRunView, {"handle": asdict(handle), **result}
-        )
-
-    @router.post("/conversations/{conversation_id}/voice/talk/{lease_id}/output")
-    async def talk_output(
-        conversation_id: str, lease_id: str, request: Request
-    ) -> Response:
-        current = await session(request, lane="mutation")
-        body = await _body(request, dto.TalkOutputRequest, 2048)
-        handle = dictation_handle(
-            conversation_id,
-            lease_id,
-            dto.DictationIdentity(
-                voice_session_id=body.voice_session_id, server_epoch=body.server_epoch
-            ),
-        )
-        owner = await dictation_owner(request, current, conversation_id)
-        _, transport = browser_voice_transport(request)
-        validate = dictation_validation(request, current, conversation_id)
-        result = await voice_work(
-            request,
-            lambda: transport.output(
-                owner,
-                handle,
-                run_id=body.run_id,
-                output_id=body.output_id,
-                validate=validate,
-            ),
-            lambda: transport.stop(owner, handle, validate=lambda: None),
-        )
-        await call(validate)
-        return Response(
-            result.audio,
-            media_type=result.content_type,
-            headers={
-                **HEADERS,
-                "X-Voice-Run": result.run_id,
-                "X-Voice-Output": result.output_id,
-            },
-        )
-
     @router.post("/settings/voice/speech-test")
     async def voice_speech_test(request: Request) -> Response:
         """Speak the fixed test phrase to this browser, never the host speaker."""
@@ -2519,6 +2832,23 @@ def create_router(
         speech = await call(talk.speech_test, current.id, validate=validate)
         await call(validate)
         return Response(speech.audio, media_type=speech.content_type, headers=HEADERS)
+
+    @router.post("/conversations/{conversation_id}/read-aloud/{message_id}")
+    async def read_aloud(conversation_id: str, message_id: str, request: Request) -> Response:
+        """Speak one part of a saved reply to this browser: the reply's words are read here, never sent."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.ReadAloudRequest, 256)
+        if not 1 <= len(message_id) <= 256:
+            raise ProtocolError("invalid_command", 422)
+        await readable_conversation(conversation_id)
+        validate = dispatch_validation(request, current)
+        from row_bot.application.read_aloud import read_aloud as speak
+
+        result = await call(speak, service, conversation_id, message_id, body.part,
+                            session_key=current.id, validate=validate)
+        await call(validate)
+        return Response(result.audio, media_type=result.content_type, headers={
+            **HEADERS, "X-Read-Aloud-Part": str(result.part), "X-Read-Aloud-Parts": str(result.parts)})
 
     @router.post("/conversations/{conversation_id}/voice/realtime/{lease_id}/exchange")
     async def realtime_exchange(
@@ -2556,36 +2886,6 @@ def create_router(
         )
         await call(validate)
         return Response(result, media_type="application/sdp", headers=HEADERS)
-
-    @router.post("/conversations/{conversation_id}/voice/realtime/{lease_id}/event")
-    async def realtime_event(
-        conversation_id: str, lease_id: str, request: Request
-    ) -> JSONResponse:
-        current = await session(request, lane="observation")
-        body = await _body(request, dto.RealtimeEventRequest, 18432)
-        if body.event.type in {"function_call_ready", "consult_fallback_needed"}:
-            security.rate(current, "mutation")
-        handle = dictation_handle(
-            conversation_id,
-            lease_id,
-            dto.DictationIdentity(
-                voice_session_id=body.voice_session_id, server_epoch=body.server_epoch
-            ),
-        )
-        owner = await dictation_owner(request, current, conversation_id)
-        _, transport = browser_voice_transport(request)
-        from row_bot.voice.client_realtime import RealtimeEvent
-
-        event = RealtimeEvent(**body.event.model_dump(mode="json"))
-        validate = dictation_validation(request, current, conversation_id)
-        result = await voice_work(
-            request,
-            lambda: asyncio.run(
-                transport.event(owner, handle, event, validate=validate)
-            ),
-            lambda: transport.stop(owner, handle, validate=lambda: None),
-        )
-        return await respond(request, dto.RealtimeEventResult, asdict(result))
 
     @router.get("/conversations")
     async def conversations(
@@ -2856,6 +3156,89 @@ def create_router(
         await call(validate)
         result = await call(pane_action, conversation_id, body.action, url=body.url, tab=body.tab)
         return await respond(request, dto.BrowserPaneState, result)
+
+    # Show Row-Bot how (C3): the person's own steps in the pane, recorded in memory for a skill.
+    @router.get("/conversations/{conversation_id}/browser/demo")
+    async def browser_demo(conversation_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="view")
+        validate = await browser_authority(conversation_id, request, current)
+        from row_bot.application.client_browser import demo_page
+
+        await call(validate)
+        return await respond(request, dto.BrowserDemoPage, await call(demo_page, conversation_id))
+
+    @router.post("/conversations/{conversation_id}/browser/demo")
+    async def browser_demo_start(conversation_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        validate = await browser_authority(conversation_id, request, current)
+        from row_bot.application.client_browser import demo_start
+
+        await call(validate)
+        return await respond(request, dto.BrowserDemoPage, await call(demo_start, conversation_id))
+
+    def _demo_id(demo_id: str) -> str:
+        if len(demo_id or "") != 32 or any(char not in "0123456789abcdef" for char in demo_id):
+            raise ProtocolError("demo_missing", 404)
+        return demo_id
+
+    def _demo_control_route(action: str) -> None:
+        async def control(conversation_id: str, demo_id: str, request: Request) -> JSONResponse:
+            current = await session(request, lane="mutation")
+            validate = await browser_authority(conversation_id, request, current)
+            from row_bot.application.client_browser import demo_control
+
+            await call(validate)
+            result = await call(demo_control, conversation_id, _demo_id(demo_id), action)
+            return await respond(request, dto.BrowserDemoPage, result)
+
+        control.__name__ = f"browser_demo_{action}"
+        router.post(f"/conversations/{{conversation_id}}/browser/demo/{{demo_id}}/{action}")(control)
+
+    # Done, Undo last step and Discard.
+    for _action in ("stop", "undo", "discard"):
+        _demo_control_route(_action)
+
+    @router.post("/conversations/{conversation_id}/browser/demo/{demo_id}/narration")
+    async def browser_demo_narration(conversation_id: str, demo_id: str, request: Request,
+                                     offset: float = 0.0) -> JSONResponse:
+        """One narration clip (audio, when it started in the demo), transcribed on this computer only."""
+        from row_bot.voice.narration import MAX_BYTES, MAX_SECONDS
+
+        current = await session(request, lane="mutation")
+        if not 0 <= offset <= MAX_SECONDS:
+            raise ProtocolError("invalid_command", 422)
+        mime = request.headers.get("content-type", "")[:128]
+        validate = await browser_authority(conversation_id, request, current)
+        await call(validate)
+        data = bytearray()
+        try:
+            async with asyncio.timeout(120):
+                async for chunk in request.stream():
+                    if len(data) + len(chunk) > MAX_BYTES:
+                        raise ProtocolError("payload_too_large", 413)
+                    data.extend(chunk)
+        except TimeoutError:
+            raise ProtocolError("audio_receive_timeout", 408) from None
+        audio = bytes(data)
+        del data
+        from row_bot.application.client_browser import demo_narration
+
+        result = await call(demo_narration, conversation_id, _demo_id(demo_id), audio, mime, offset,
+                            session_key=str(current.id))
+        return await respond(request, dto.BrowserDemoPage, result)
+
+    @router.post("/conversations/{conversation_id}/browser/demo/{demo_id}/steps/{step_id}/always")
+    async def browser_demo_always(conversation_id: str, demo_id: str, step_id: int, request: Request) -> JSONResponse:
+        """"Always this" for one typed value, or back to an input."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.BrowserDemoAlways, 1024)
+        validate = await browser_authority(conversation_id, request, current)
+        from row_bot.application.client_browser import demo_control
+
+        await call(validate)
+        result = await call(demo_control, conversation_id, _demo_id(demo_id), "always", step=step_id,
+                            always=body.always)
+        return await respond(request, dto.BrowserDemoPage, result)
 
     @router.get("/browser/sites")
     async def browser_sites(request: Request) -> JSONResponse:
@@ -3135,18 +3518,43 @@ def create_router(
         await readable_conversation(conversation_id)
         return await respond(request, dto.ConversationComposer, result)
 
+    @router.post("/conversations/{conversation_id}/setting-changes/undo")
+    async def undo_setting_change(conversation_id: str, request: Request) -> JSONResponse:
+        """The person's Undo on a setting Row-Bot changed: their own action, so nothing is asked."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.SettingChangeUndoRequest, 1024)
+        await readable_conversation(conversation_id)
+        from row_bot.application.client_self import undo_setting_change as undo
+
+        result = await call(undo, conversation_id, body.message_id)
+        return await respond(request, dto.SettingChangeUndoResult, result)
+
+    @router.get("/guides/page")
+    async def guide_page(request: Request, route: str) -> JSONResponse:
+        """One of Row-Bot's guides, from the copy this install ships."""
+        await session(request)
+        if len(route) > 256:
+            raise ProtocolError("invalid_command", 422)
+        from row_bot.application.client_self import read_guide_page
+
+        return await respond(request, dto.GuidePageView, await call(read_guide_page, route))
+
     @router.post("/conversations/{conversation_id}/composer/command")
     async def composer_command(conversation_id: str, request: Request) -> JSONResponse:
         await session(request, lane="view")
         body = await _body(request, dto.SlashCommandRead, 1024)
         await readable_conversation(conversation_id)
-        if body.command_id in {"status", "tools"}:
+        if body.command_id == "status":
+            # For the person: never the model's overview, its ids or paths (G6).
+            from row_bot.application.client_self import person_status
+
+            # Needs you counts the sidebar's listed conversations too (W3).
+            listed = await call(service.list_conversations)
+            title, text = "Status", await call(person_status, conversation_id, listed["items"])
+        elif body.command_id == "tools":
             from row_bot.tools.row_bot_status_tool import _row_bot_status
 
-            text = _row_bot_status(
-                "overview" if body.command_id == "status" else "tools"
-            )
-            title = "Status" if body.command_id == "status" else "Tools"
+            title, text = "Tools", _row_bot_status("tools")
         elif body.command_id == "profiles":
             from row_bot.agent_commands import format_agent_profiles
 
@@ -3202,6 +3610,91 @@ def create_router(
         await readable_conversation(conversation_id)
         return await respond(request, dto.DraftView, result)
 
+    @router.get("/conversations/{conversation_id}/answer-state")
+    async def answer_state_view(conversation_id: str, request: Request) -> JSONResponse:
+        """The person's ticks and sent choices on this chat's answer components (F3): read as the reply is
+        shown, so it doesn't wait behind background reads (the client paces it the same way)."""
+        await session(request, lane="view")
+        from row_bot.application.answer_state import read_answer_state
+
+        result = await call(read_answer_state, service, conversation_id)
+        return await respond(request, dto.AnswerStateView, result)
+
+    @router.put("/conversations/{conversation_id}/answer-state")
+    async def answer_state_save(conversation_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.AnswerStateChange, 4096)
+        from row_bot.application.answer_state import save_answer_state
+
+        return await respond(
+            request,
+            dto.AnswerStateView,
+            await call(
+                save_answer_state,
+                service,
+                conversation_id,
+                body.model_dump(mode="json"),
+                dispatch_validation(request, current),
+            ),
+        )
+
+    @router.get("/conversations/{conversation_id}/skill-offers")
+    async def skill_offers_view(conversation_id: str, request: Request) -> JSONResponse:
+        """This chat's "Save as a skill" offers and drafts (C1)."""
+        await session(request)
+        from row_bot.application.skill_offer_views import read_skill_offers
+
+        result = await call(read_skill_offers, service, conversation_id)
+        return await respond(request, dto.SkillOfferPage, result)
+
+    @router.post("/conversations/{conversation_id}/skill-offers/draft")
+    async def skill_offer_draft(conversation_id: str, request: Request) -> JSONResponse:
+        """Draft a skill from one reply's turn, on the chat's own model, for the person to review."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.SkillDraftRequest, 4096)
+        from row_bot.application.skill_offer_views import draft_skill
+
+        result = await call(
+            draft_skill, service, conversation_id, body.model_dump(mode="json"),
+            dispatch_validation(request, current),
+        )
+        return await respond(request, dto.SkillOfferPage, result)
+
+    @router.post("/conversations/{conversation_id}/browser/demo/{demo_id}/draft")
+    async def skill_demo_draft(conversation_id: str, demo_id: str, request: Request) -> JSONResponse:
+        """Show Row-Bot how (C3): draft a skill from the steps the person showed, for their review."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.SkillDemoDraftRequest, 4096)
+        if len(demo_id or "") != 32 or any(char not in "0123456789abcdef" for char in demo_id):
+            raise ProtocolError("demo_missing", 404)
+        from row_bot.application.skill_offer_views import draft_demo_skill
+
+        result = await call(
+            draft_demo_skill, service, conversation_id, demo_id, body.model_dump(mode="json"),
+            dispatch_validation(request, current),
+        )
+        return await respond(request, dto.SkillOfferPage, result)
+
+    @router.post("/skills/{name}/try")
+    async def skill_try(name: str, request: Request) -> JSONResponse:
+        """Try it: a new chat with the saved skill pinned and its request in the composer, not sent."""
+        current = await session(request, lane="mutation")
+        from row_bot.application.skill_offer_views import try_skill
+
+        result = await call(try_skill, service, name, dispatch_validation(request, current))
+        return await respond(request, dto.SkillTryResult, result)
+
+    @router.post("/conversations/{conversation_id}/skill-offers/{offer_id}/dismiss")
+    async def skill_offer_dismiss(conversation_id: str, offer_id: str, request: Request) -> JSONResponse:
+        """"Not now": the offer closes; its task isn't offered again for 30 days."""
+        current = await session(request, lane="mutation")
+        from row_bot.application.skill_offer_views import dismiss_skill_offer
+
+        result = await call(
+            dismiss_skill_offer, service, conversation_id, offer_id, dispatch_validation(request, current)
+        )
+        return await respond(request, dto.SkillOfferPage, result)
+
     @router.get("/conversations/{conversation_id}/queue")
     async def queue_view(
         conversation_id: str,
@@ -3235,7 +3728,8 @@ def create_router(
     @router.get("/conversations/{conversation_id}/links")
     async def conversation_links(conversation_id: str, request: Request) -> JSONResponse:
         """The conversations this one started or proposed, with their state (5.3.1 C)."""
-        await session(request)
+        # Its card is in the chat the person is looking at: a view read, never behind background reads.
+        await session(request, lane="view")
         await call(service._metadata, conversation_id)
         from row_bot.linked_conversations import links
 
@@ -4999,6 +5493,7 @@ def create_router(
             "skill.delete",
             "skill.proposal.apply",
             "skill.proposal.reject",
+            "skill.proposal.edit",
         }
         if body.type not in kinds or str(body.client_session_id) != current.id:
             raise ProtocolError("invalid_skill_command", 422)
@@ -5359,8 +5854,9 @@ def create_router(
 
     @router.get("/monitor/scheduled-posts")
     async def monitor_scheduled_posts(request: Request) -> JSONResponse:
-        # Posts approved for a time slot, waiting for it (G3): Home's Review lists them with Cancel.
-        await session(request)
+        # Posts approved for a time slot, waiting for it (G3): Home's Review lists them with Cancel. On screen,
+        # so it doesn't wait behind background reads.
+        await session(request, lane="view")
         from row_bot.tools import x_posting
 
         result = await call(x_posting.scheduled_posts)
@@ -5643,7 +6139,7 @@ def create_router(
 
     @router.get("/video-projects/{project_id}")
     async def video_project(request: Request, project_id: str, version: int | None = None) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")  # Its card and panel are on screen: never behind background reads.
         from row_bot.application.video_project_views import read_video_project
 
         result = await _project_call(read_video_project, _project_id(project_id), version)
@@ -5667,6 +6163,30 @@ def create_router(
         result = await _project_call(restore_video_project, _project_id(project_id), body.number)
         return await respond(request, dto.VideoProjectView, result)
 
+    @router.post("/video-projects/{project_id}/approve")
+    async def approve_video_scenes_route(request: Request, project_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.video_project_views import approve_video_scenes
+
+        body = await _body(request, dto.VideoSceneApproval, 16 * 1024)
+        result = await _project_call(approve_video_scenes, _project_id(project_id), body.model_dump())
+        return await respond(request, dto.VideoProjectView, result)
+
+    @router.get("/video-projects/{project_id}/scenes/{scene_id}/frame")
+    async def video_scene_frame_route(request: Request, project_id: str, scene_id: str,
+                                      version: int | None = None) -> Response:
+        """A storyboard card's frame (C1): a still of the scene's footage, read here, loaded as the card shows."""
+        current = await session(request, lane="view")
+        from row_bot.application.video_project_views import video_scene_frame
+        from row_bot.video_projects import SCENE_ID
+
+        if not SCENE_ID.fullmatch(str(scene_id or "")):
+            raise ProtocolError("video_project_unavailable", 404)
+        data = await _project_call(video_scene_frame, _project_id(project_id), scene_id, version)
+        security.session(await _context(request), current.id, current.csrf)
+        return Response(data, media_type="image/jpeg", headers={
+            **HEADERS, "Content-Disposition": "inline", "Content-Security-Policy": "default-src 'none'; sandbox"})
+
     # Sandboxes (5.3.1 B4): second Row-Bots on made-up data, started, stopped and opened from Settings › Data.
     def _row_bot_sandbox_id(value: str) -> str:
         from row_bot.sandboxes import SANDBOX_ID
@@ -5689,24 +6209,84 @@ def create_router(
 
     def _sandbox_page() -> dict[str, Any]:
         from row_bot import sandboxes
-        from row_bot.sandbox_packs import PACKS
+        from row_bot.sandbox_packs import ABOUT, PACKS
 
         inside = sandboxes.is_sandbox()
         return {"items": [] if inside else [sandboxes.view(item) for item in sandboxes.list_sandboxes()],
-                "packs": [{"pack": pack, "name": name} for pack, name in PACKS.items()], "available": not inside}
+                "packs": [{"pack": pack, "name": name, "about": ABOUT.get(pack, "")} for pack, name in PACKS.items()], "available": not inside,
+                "sign_ins": [] if inside else sandboxes.offered_sign_ins()}
 
     def _wait_page() -> dict:
         from row_bot import waits
         from row_bot.application.client_platform import ClientPlatformError
 
         items = []
-        for record in waits.waiting():
+        # A watch that ran out or reached its change cap keeps its card until the person puts it away (B4).
+        for record in [*waits.waiting(), *waits.ended_watches()]:
             try:
                 meta = service._metadata(record["conversation_id"])
             except ClientPlatformError:
                 continue  # Its conversation is gone: nothing will start there.
             items.append({**waits.view(record), "conversation_title": str(meta.get("name") or "")[:160]})
         return {"schema_version": 1, "items": items[:500]}
+
+    def _wait_id(wait_id: str) -> str:
+        if len(wait_id) != 12 or any(char not in "0123456789abcdef" for char in wait_id):
+            raise ProtocolError("wait_unavailable", 404)
+        return wait_id
+
+    def _set_watch(conversation_id: str, body: Any) -> dict:
+        """``/watch`` with no model call (B4): a public page, or a command that only reads. A command that doesn't
+        is refused (``watch_needs_approval``): it goes to the model, whose wait_for shows the approval card."""
+        from row_bot import goal_checks, waits
+        from row_bot.application.client_platform import ClientPlatformError
+
+        try:
+            service._metadata(conversation_id)
+        except ClientPlatformError:
+            raise ProtocolError("not_found", 404) from None
+        target = body.target.strip()
+        if body.mode == "page":
+            if waits.page_refusal(target):
+                raise ProtocolError("watch_page_refused", 422)
+            spec = {"mode": "page", "url": target}
+        else:
+            try:
+                approval = waits.command_approval(conversation_id, target, "read_only")
+            except goal_checks.CheckRefused as refused:
+                raise ProtocolError(refused.code, 422) from None
+            if not approval["classification"].get("read_only"):
+                raise ProtocolError("watch_needs_approval", 409)
+            spec = {"mode": "command", "command": target, "approval": approval}
+        label = target if len(target) <= 60 else target[:59] + "…"
+        try:
+            waits.create(conversation_id, "watch", label, spec={**spec, "then": "", "focus": "", "ends_when": ""},
+                         every_minutes=body.every_minutes)
+        except waits.WaitError as error:
+            raise ProtocolError("watch_limit" if "already" in str(error) else "watch_invalid",
+                                409 if "already" in str(error) else 422) from None
+        return _wait_page()
+
+    def _control_watch(wait_id: str, action: str) -> dict:
+        from row_bot import waits
+
+        refused = waits.control(wait_id, action)
+        if refused:
+            raise ProtocolError(refused, {"wait_unavailable": 404, "invalid_command": 422}.get(refused, 409))
+        return _wait_page()
+
+    @router.post("/conversations/{conversation_id}/watches")
+    async def set_watch(request: Request, conversation_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.WatchCreate, 4 * 1024)
+        return await respond(request, dto.WaitPage, await call(_set_watch, conversation_id, body))
+
+    @router.post("/waits/{wait_id}/control")
+    async def control_watch(request: Request, wait_id: str) -> JSONResponse:
+        """The watch card's Pause, Resume, Check now and Extend (B4)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.WatchControl, 1024)
+        return await respond(request, dto.WaitPage, await call(_control_watch, _wait_id(wait_id), body.action))
 
     @router.get("/waits")
     async def waits_page(request: Request) -> JSONResponse:
@@ -5725,6 +6305,279 @@ def create_router(
             raise ProtocolError("wait_unavailable", 404)
         return await respond(request, dto.WaitPage, await call(_wait_page))
 
+    # --- The activity log (D1): every tool action, its outcome and who decided ------------------------
+    # Read by the person's own app only; no tool reads, writes or clears it.
+
+    _ACTIVITY_SURFACES = {"", "chat", "workflow", "agent", "goal", "channel", "proactive", "developer"}
+    _ACTIVITY_OUTCOMES = {"", "needed", "denied", "blocked"}
+
+    @router.get("/activity")
+    async def activity_page(request: Request, before: int = 0, limit: int = 50, surface: str = "",
+                            outcome: str = "", conversation: str = "", q: str = "") -> JSONResponse:
+        """Every tool action Row-Bot took, newest first, with its outcome and who decided (Settings › Activity)."""
+        await session(request)
+        if (before < 0 or not 1 <= limit <= 200 or surface not in _ACTIVITY_SURFACES
+                or outcome not in _ACTIVITY_OUTCOMES or len(conversation) > 256 or len(q) > 200):
+            raise ProtocolError("invalid_command", 422)
+        from row_bot.application.client_activity import read_activity
+
+        result = await call(read_activity, before=before, limit=limit, surface=surface, outcome=outcome,
+                            conversation=conversation, q=q)
+        return await respond(request, dto.ActivityPage, result)
+
+    @router.get("/activity/summary")
+    async def activity_summary(request: Request, since: float = 0) -> JSONResponse:
+        """Monitor's line: actions since the person's midnight, how many asked them, how many they refused."""
+        await session(request)
+        if not 0 <= since <= 2**33:
+            raise ProtocolError("invalid_command", 422)
+        from row_bot.application.client_activity import read_summary
+
+        return await respond(request, dto.ActivitySummary, await call(read_summary, since=since))
+
+    @router.post("/activity/export")
+    async def activity_export(request: Request) -> JSONResponse:
+        """The filtered log as a CSV to save (the one save path): the Save dialog, a download or Exports."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.ActivityExportRequest, 4 * 1024)
+        from row_bot.application import client_activity, save_offers
+
+        data = await call(client_activity.export_csv, surface=body.surface, outcome=body.outcome, q=body.q)
+        await call(dispatch_validation(request, current))
+        result = await call(save_offers.offer, current.id, client_activity.export_name(), data)
+        return await respond(request, dto.SaveOffer, result)
+
+    @router.delete("/activity")
+    async def activity_clear(request: Request) -> JSONResponse:
+        """The person's "Clear activity": every row goes (their rules, when there are any, stay)."""
+        await session(request, lane="mutation")
+        from row_bot.application.client_activity import clear_activity
+
+        return await respond(request, dto.ActivityCleared, await call(clear_activity))
+
+    # --- Always allow (D1): the person's standing rules, made only from a real card ----------------------
+    # Person-only: no tool reaches these routes, and a rule's scope always comes from the stored approval.
+
+    def _approval_rule_id(rule_id: str) -> str:
+        if len(rule_id) != 16 or any(char not in "0123456789abcdef" for char in rule_id):
+            raise ProtocolError("not_found", 404)
+        return rule_id
+
+    async def _rules(operation: Callable, *args: Any, **kwargs: Any) -> Any:
+        import sqlite3
+
+        from row_bot.approval_rules import RuleError
+
+        try:
+            return await call(operation, *args, **kwargs)
+        except RuleError as exc:
+            raise ProtocolError(exc.code, _STATUS.get(exc.code, 409)) from None
+        except sqlite3.Error:
+            raise ProtocolError("rules_unavailable", 503) from None
+
+    @router.get("/approval-rules")
+    async def approval_rules_page(request: Request) -> JSONResponse:
+        """Every Always allow rule, with its words, last use and count (Settings › Activity)."""
+        await session(request)
+        from row_bot.application.client_approval_rules import read_rules
+
+        return await respond(request, dto.ApprovalRulePage, await _rules(read_rules))
+
+    @router.post("/approval-rules")
+    async def approval_rule_create(request: Request) -> JSONResponse:
+        """Always allow… on a card the person is looking at: the rule its stored approval offers."""
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.ApprovalRuleCreate, 4 * 1024)
+        view = await call(service.get_approval, body.approval_id)
+        if view.get("status") != "pending":
+            raise ProtocolError("approval_already_resolved", 409)
+        # The nonce of the card they saw, bound to the command that then approves it.
+        security.consume_nonce(current, body.approval_id, str(view["revision"]), str(view["action_digest"]),
+                               body.nonce, str(body.command_id))
+        await call(dispatch_validation(request, current))
+        from row_bot.application.client_approval_rules import create_from_approval
+
+        return await respond(request, dto.ApprovalRuleView, await _rules(create_from_approval, body.approval_id))
+
+    @router.put("/approval-rules/{rule_id}")
+    async def approval_rule_update(request: Request, rule_id: str) -> JSONResponse:
+        """Switch a rule on or off, or change a command rule's exact command (checked again)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ApprovalRuleUpdate, 4 * 1024)
+        if body.enabled is None and body.command is None:
+            raise ProtocolError("invalid_command", 422)
+        from row_bot.application.client_approval_rules import update_rule
+
+        result = await _rules(update_rule, _approval_rule_id(rule_id), enabled=body.enabled, command=body.command)
+        return await respond(request, dto.ApprovalRuleView, result)
+
+    @router.delete("/approval-rules/{rule_id}")
+    async def approval_rule_delete(request: Request, rule_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.client_approval_rules import delete_rule
+
+        return await respond(request, dto.ApprovalRulePage, await _rules(delete_rule, _approval_rule_id(rule_id)))
+
+    @router.post("/approval-rules/dry-run")
+    async def approval_rule_dry_run(request: Request) -> JSONResponse:
+        """Would this have asked? What a draft rule would have allowed in the last 30 days; reads the log only."""
+        await session(request)
+        body = await _body(request, dto.ApprovalRuleDryRunRequest, 4 * 1024)
+        if bool(body.approval_id) == bool(body.rule_id) or (body.approval_id and body.command is not None):
+            raise ProtocolError("invalid_command", 422)
+        from row_bot.application.client_approval_rules import dry_run
+
+        result = await _rules(dry_run, approval_id=body.approval_id, rule_id=body.rule_id, command=body.command)
+        return await respond(request, dto.ApprovalRuleDryRun, result)
+
+    # --- Proactive Row-Bot (5.3.4): For you, "Why this?", feedback, the Activity log and settings ---------
+
+    def _moment_id(moment_id: str) -> str:
+        if len(moment_id) != 16 or any(char not in "0123456789abcdef" for char in moment_id):
+            raise ProtocolError("not_found", 404)
+        return moment_id
+
+    def _rule_id(rule_id: str) -> str:
+        if len(rule_id) != 12 or any(char not in "0123456789abcdef" for char in rule_id):
+            raise ProtocolError("not_found", 404)
+        return rule_id
+
+    @router.get("/proactive/moments")
+    async def proactive_moments(request: Request) -> JSONResponse:
+        """For you: the open moments, urgent first."""
+        await session(request)
+        from row_bot.application.client_proactive import for_you
+
+        return await respond(request, dto.ProactiveMomentPage, await call(for_you))
+
+    @router.get("/proactive/moments/{moment_id}")
+    async def proactive_moment(request: Request, moment_id: str) -> JSONResponse:
+        """"Why this?": the moment's evidence, why it got through, and its history."""
+        await session(request)
+        from row_bot.application.client_proactive import read_moment
+
+        return await respond(request, dto.ProactiveMomentDetail, await call(read_moment, _moment_id(moment_id)))
+
+    @router.post("/proactive/moments/{moment_id}/feedback")
+    async def proactive_moment_feedback(request: Request, moment_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProactiveFeedback, 1024)
+        from row_bot.application.client_proactive import moment_feedback
+
+        result = await call(moment_feedback, _moment_id(moment_id), body.action, scope=body.scope,
+                            action_id=body.action_id)
+        return await respond(request, dto.ProactiveMomentDetail, result)
+
+    @router.get("/proactive/activity")
+    async def proactive_activity(request: Request, before: int = 0, limit: int = 100) -> JSONResponse:
+        """Every proactive pass, silent ones too, and each moment's steps, newest first."""
+        await session(request)
+        if before < 0 or not 1 <= limit <= 200:
+            raise ProtocolError("invalid_command", 422)
+        from row_bot.application.client_proactive import read_activity
+
+        return await respond(request, dto.ProactiveActivityPage, await call(read_activity, before=before, limit=limit))
+
+    @router.get("/proactive/settings")
+    async def proactive_settings(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot.application.client_proactive import read_settings
+
+        return await respond(request, dto.ProactiveSettingsView, await call(read_settings))
+
+    @router.put("/proactive/settings")
+    async def update_proactive_settings(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProactiveSettingsChange, 4 * 1024)
+        from row_bot.application.client_proactive import update_settings
+
+        changes = body.model_dump(exclude_none=True)
+        return await respond(request, dto.ProactiveSettingsView, await call(update_settings, changes))
+
+    @router.post("/proactive/rules")
+    async def create_proactive_rule(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProactiveRuleWrite, 1024)
+        from row_bot.application.client_proactive import save_rule
+
+        return await respond(request, dto.ProactiveSettingsView, await call(save_rule, body.model_dump()))
+
+    @router.put("/proactive/rules/{rule_id}")
+    async def update_proactive_rule(request: Request, rule_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProactiveRuleWrite, 1024)
+        from row_bot.application.client_proactive import save_rule
+
+        result = await call(save_rule, body.model_dump(), rule_id=_rule_id(rule_id))
+        return await respond(request, dto.ProactiveSettingsView, result)
+
+    @router.delete("/proactive/rules/{rule_id}")
+    async def delete_proactive_rule(request: Request, rule_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.client_proactive import delete_rule
+
+        return await respond(request, dto.ProactiveSettingsView, await call(delete_rule, _rule_id(rule_id)))
+
+    @router.get("/proactive/drafts")
+    async def proactive_drafts(request: Request) -> JSONResponse:
+        """Drafts: what Row-Bot prepared (meeting briefs, drafted replies), newest first. None was sent."""
+        await session(request)
+        from row_bot.application.client_proactive import list_drafts
+
+        return await respond(request, dto.ProactiveDraftPage, await call(list_drafts))
+
+    @router.get("/proactive/drafts/{draft_id}")
+    async def proactive_draft(request: Request, draft_id: str) -> JSONResponse:
+        await session(request)
+        from row_bot.application.client_proactive import read_draft
+
+        return await respond(request, dto.ProactiveDraftView, await call(read_draft, _moment_id(draft_id)))
+
+    @router.put("/proactive/drafts/{draft_id}")
+    async def save_proactive_draft(request: Request, draft_id: str) -> JSONResponse:
+        """The person's edits to a drafted reply, saved in Row-Bot (never to the mail account)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProactiveDraftEdit, 64 * 1024)
+        from row_bot.application.client_proactive import save_draft
+
+        result = await call(save_draft, _moment_id(draft_id), body=body.body, to=body.to, subject=body.subject)
+        return await respond(request, dto.ProactiveDraftView, result)
+
+    @router.post("/proactive/drafts/{draft_id}/send")
+    async def send_proactive_draft(request: Request, draft_id: str) -> JSONResponse:
+        """Send a drafted reply: shows its approval card, under every approval level, and sends nothing yet."""
+        await session(request, lane="mutation")
+        from row_bot.application.client_proactive import ask_to_send
+
+        return await respond(request, dto.ProactiveDraftView, await call(ask_to_send, _moment_id(draft_id)))
+
+    @router.post("/proactive/drafts/{draft_id}/send/answer")
+    async def answer_proactive_draft_send(request: Request, draft_id: str) -> JSONResponse:
+        """The person's answer on that card: only their approval of exactly what it showed sends it."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProactiveDraftSendAnswer, 1024)
+        from row_bot.application.client_proactive import answer_send
+
+        result = await call(answer_send, _moment_id(draft_id), binding=body.binding, approved=body.approved)
+        return await respond(request, dto.ProactiveDraftSendOutcome, result)
+
+    @router.get("/proactive/preview")
+    async def proactive_preview(request: Request) -> JSONResponse:
+        """What each level would have brought up today, from today's moments."""
+        await session(request)
+        from row_bot.application.client_proactive import read_preview
+
+        return await respond(request, dto.ProactivePreview, await call(read_preview))
+
+    @router.post("/proactive/boundaries")
+    async def proactive_boundary(request: Request) -> JSONResponse:
+        """The app just opened: moments batched for a natural break may go out."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.ProactiveBoundary, 256)
+        from row_bot.application.client_proactive import note_boundary
+
+        return await respond(request, dto.ProactiveBoundaryNoted, await call(note_boundary, body.kind))
+
     @router.get("/row-bot-sandboxes")
     async def row_bot_sandboxes(request: Request) -> JSONResponse:
         await session(request)
@@ -5735,8 +6588,15 @@ def create_router(
         await session(request, lane="mutation")
         from row_bot import sandboxes
 
-        body = await _body(request, dto.RowBotSandboxCreate, 4 * 1024)
-        created = await _sandbox_call(sandboxes.create, body.name, body.pack)
+        body = await _body(request, dto.RowBotSandboxCreate, 8 * 1024)
+
+        def made() -> Any:
+            from row_bot.models import get_current_model
+
+            # Its chats answer with this Row-Bot's model when its sign-in was lent.
+            return sandboxes.create(body.name, body.pack, model=get_current_model(), sign_ins=body.sign_ins)
+
+        created = await _sandbox_call(made)
         return await respond(request, dto.RowBotSandboxView, sandboxes.view(created))
 
     @router.post("/row-bot-sandboxes/{sandbox_id}/link")
@@ -5752,7 +6612,9 @@ def create_router(
         await session(request, lane="mutation")
         from row_bot import sandboxes
 
-        run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset}.get(action)
+        run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset,
+               "reset-to-pack": lambda sandbox_id: sandboxes.reset(sandbox_id, to_pack=True),
+               "save": sandboxes.save_starting_point}.get(action)
         if run is None:
             raise ProtocolError("row_bot_sandbox_unavailable", 404)
         result = await _sandbox_call(run, _row_bot_sandbox_id(sandbox_id))
@@ -5893,6 +6755,25 @@ def create_router(
                            kind=kind if kind in {"image", "video", "audio"} else "", limit=500)
         return await respond(request, dto.MediaPage, {"items": items})
 
+    @router.get("/outputs")
+    async def outputs_list(request: Request, conversation_id: str = "", show: str = "made", query: str = "",
+                           kind: str = "", before: str = "") -> JSONResponse:
+        # The outputs list (W3): a chat's Outputs pane, or Library › Media and the phone's Files across chats.
+        await session(request, lane="view")
+        from row_bot import media_library
+
+        if (show not in media_library.SHOWS or (kind and kind not in media_library.OUTPUT_KINDS)
+                or (before and not media_library.CURSOR.fullmatch(before))):
+            raise ProtocolError("invalid_command", 422)
+        try:
+            # One chat's outputs come whole; across chats a page at a time, so Library › Media opens fast.
+            page = await call(media_library.outputs, conversation_id=conversation_id[:256], show=show,
+                              query=query[:200], kind=kind, before=before[:64],
+                              limit=500 if conversation_id else media_library.PAGE)
+        except media_library.MediaError:
+            raise ProtocolError("not_found", 404) from None
+        return await respond(request, dto.OutputPage, page)
+
     @router.put("/media/tags")
     async def media_tags(request: Request) -> JSONResponse:
         await session(request, lane="mutation")
@@ -5907,7 +6788,8 @@ def create_router(
 
     @router.get("/pages/{page_id}")
     async def page_read(request: Request, page_id: str) -> JSONResponse:
-        await session(request)
+        # A page card in the chat reads its page's title: on screen, so it doesn't wait behind background reads.
+        await session(request, lane="view")
         from row_bot.pages import require, view
 
         found = await _page_call(require, _page_id(page_id))
@@ -5944,6 +6826,26 @@ def create_router(
 
         found = await _page_call(decide, _page_id(page_id), body.id, body.choice, body.note, body.label)
         return await respond(request, dto.PageView, await call(view, found))
+
+    @router.post("/conversations/{conversation_id}/visual-frame")
+    async def visual_frame(conversation_id: str, request: Request) -> JSONResponse:
+        """One frame address for a visual in a reply (F3): served once, sandboxed, with no network."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.VisualFrameRequest, 256 * 1024)
+        from row_bot.application.answer_components import visual_frame as make
+
+        frame_url = await _page_call(make, service, conversation_id, body.html, body.theme.model_dump())
+        return await respond(request, dto.VisualFrame, {"frame_url": frame_url})
+
+    @router.post("/conversations/{conversation_id}/visual-page")
+    async def visual_page(conversation_id: str, request: Request) -> JSONResponse:
+        """The person's "Open as page" on a visual in a reply (F3): the same HTML as a page in that chat."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.VisualPageRequest, 256 * 1024)
+        from row_bot.application.answer_components import visual_page as make
+
+        made = await _page_call(make, service, conversation_id, body.title, body.html)
+        return await respond(request, dto.PageView, made)
 
     def _standalone(page_id: str, theme: dict) -> tuple[str, str]:
         from row_bot.pages import document, download_name, require
@@ -6313,6 +7215,104 @@ def create_router(
         return await respond(
             request, dto.LocalRuntimeSnapshot, {**snapshot, "on_this_computer": on_machine}
         )
+
+    @router.get("/setup/local-servers")
+    async def setup_local_servers(request: Request) -> JSONResponse:
+        # Asked only when "On this computer" opens: 127.0.0.1 on each runtime's usual port, nowhere else.
+        await session(request)
+        from row_bot.application.client_local_servers import detect
+
+        return await respond(request, dto.LocalServersSnapshot, await call(detect))
+
+    @router.post("/setup/local-servers/connect")
+    async def setup_local_server_connect(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.LocalServerConnectRequest, 1024)
+        from row_bot.application.client_local_servers import connect
+
+        return await respond(request, dto.LocalServerConnection, await call(connect, body.kind, body.port, body.model))
+
+    # Run on this computer (E1): the pinned llama.cpp build and models Row-Bot downloads and runs.
+    async def local_model_runtime(request: Request, result: dict) -> JSONResponse:
+        on_machine = on_this_computer(await _context(request))
+        return await respond(
+            request, dto.LocalModelRuntimeView, {**result, "on_this_computer": on_machine}
+        )
+
+    @router.get("/local-runtime")
+    async def local_runtime_view(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot.application.client_local_runtime import snapshot
+
+        return await local_model_runtime(request, await call(snapshot))
+
+    @router.post("/local-runtime/install")
+    async def local_runtime_install(request: Request) -> JSONResponse:
+        # The person pressed Download (the button named the size). A download lands on the computer
+        # Row-Bot runs on, so only its own desktop app starts one.
+        await session(request, lane="mutation")
+        require_this_computer(await _context(request))
+        body = await _body(request, dto.LocalModelInstallRequest, 1024)
+        from row_bot.application.client_local_runtime import install_model
+
+        return await local_model_runtime(
+            request, await call(install_model, body.model_id, body.download_bytes)
+        )
+
+    @router.post("/local-runtime/stop")
+    async def local_runtime_stop(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.client_local_runtime import stop
+
+        return await local_model_runtime(request, await call(stop))
+
+    @router.post("/local-runtime/remove")
+    async def local_runtime_remove(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        require_this_computer(await _context(request))
+        body = await _body(request, dto.LocalModelRemoveRequest, 1024)
+        from row_bot.application.client_local_runtime import remove
+
+        return await local_model_runtime(request, await call(remove, body.model_id))
+
+    @router.post("/local-runtime/repair")
+    async def local_runtime_repair(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.client_local_runtime import repair
+
+        return await local_model_runtime(request, await call(repair))
+
+    # Row-Bot Voice's streaming speech models (VD3): picked for this computer, downloaded only on Download.
+    @router.get("/voice/speech-models")
+    async def speech_models_view(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot.application.client_speech_models import snapshot
+
+        return await respond(request, dto.SpeechModelsView, await call(snapshot))
+
+    @router.post("/voice/speech-models/install")
+    async def speech_models_install(request: Request) -> JSONResponse:
+        # The person pressed Download (the button named the size).
+        await session(request, lane="mutation")
+        body = await _body(request, dto.SpeechModelInstallRequest, 1024)
+        from row_bot.application.client_speech_models import install
+
+        return await respond(request, dto.SpeechModelsView, await call(install, body.model_id, body.download_bytes))
+
+    @router.post("/voice/speech-models/stop")
+    async def speech_models_stop(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.client_speech_models import stop
+
+        return await respond(request, dto.SpeechModelsView, await call(stop))
+
+    @router.post("/voice/speech-models/remove")
+    async def speech_models_remove(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.SpeechModelRemoveRequest, 1024)
+        from row_bot.application.client_speech_models import remove
+
+        return await respond(request, dto.SpeechModelsView, await call(remove, body.model_id))
 
     @router.post("/setup/model-test")
     async def setup_model_test(request: Request) -> JSONResponse:
@@ -7149,9 +8149,11 @@ def create_router(
         body = await _body(request, dto.ClaudeCodeInstallRequest, 1024)
         from row_bot.providers.claude_install import claude_code_installer
         from row_bot.providers.claude_sign_in import claude_sign_ins
-        from row_bot.providers.claude_subscription import find_claude_code
+        from row_bot.providers.claude_subscription import claude_plan_offered, find_claude_code
 
         await call(dispatch_validation(request, current))
+        if not claude_plan_offered():  # a sandbox made without the Claude plan (SB4)
+            raise ProtocolError("claude_sign_in_unavailable", 409)
         if not body.update and await call(find_claude_code):
             raise ProtocolError("claude_code_present", 409)
         # A sign-in left open (a closed tab, another device) never holds an install or update back.
@@ -8632,6 +9634,56 @@ def create_router(
             request, dto.SubscriptionQuiescence, {"quiescent": quiescent}
         )
 
+    @router.post("/settings/providers/openrouter/sign-in")
+    async def openrouter_sign_in_start(request: Request) -> JSONResponse:
+        """Try Row-Bot free: start an OpenRouter sign-in (openrouter_sign_in)."""
+        current = await session(request, lane="control")
+        await _body(request, dto.EmptyPayload, 1024)
+        from row_bot.application import openrouter_sign_in
+
+        result = await call(openrouter_sign_in.start, owner_id=current.id, device=await account_device(request))
+        return await respond(request, dto.OpenRouterSignIn, result)
+
+    @router.get("/settings/providers/openrouter/sign-in/callback")
+    async def openrouter_sign_in_callback(request: Request) -> Response:
+        """OpenRouter returns a browser here from another device. No session: only a
+        waiting sign-in's one-time state is accepted."""
+        from row_bot.application import openrouter_sign_in
+
+        values = request.query_params
+        if any(len(values.getlist(key)) > 1 for key in ("state", "code")):
+            phase = "invalid"
+        else:
+            phase = await call(openrouter_sign_in.accept_callback, state=values.get("state", ""),
+                               code=values.get("code", ""))
+        message, status = {
+            "done": ("Row-Bot is signed in to OpenRouter. Return to Row-Bot; you can close this tab.", 200),
+            "failed": ("Signing in to OpenRouter didn't finish. Return to Row-Bot and try again.", 400),
+        }.get(phase, ("This sign-in has expired or isn't valid. Return to Row-Bot and sign in again.", 400))
+        return Response(message, status_code=status, media_type="text/plain",
+            headers={**HEADERS, "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'"})
+
+    @router.get("/settings/providers/openrouter/sign-in/{flow_id}")
+    async def openrouter_sign_in_read(flow_id: str, request: Request) -> JSONResponse:
+        current = await session(request)
+        if len(flow_id) != 36:
+            raise ProtocolError("invalid_command", 422)
+        from row_bot.application import openrouter_sign_in
+
+        result = await call(openrouter_sign_in.read, owner_id=current.id, flow_id=flow_id)
+        return await respond(request, dto.OpenRouterSignIn, result)
+
+    @router.post("/settings/providers/openrouter/sign-in/{flow_id}/cancel")
+    async def openrouter_sign_in_cancel(flow_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="control")
+        await _body(request, dto.EmptyPayload, 1024)
+        if len(flow_id) != 36:
+            raise ProtocolError("invalid_command", 422)
+        from row_bot.application import openrouter_sign_in
+
+        result = await call(openrouter_sign_in.cancel, owner_id=current.id, flow_id=flow_id)
+        return await respond(request, dto.OpenRouterSignIn, result)
+
     @router.post("/settings/providers/subscriptions/starts/{command_id}/cancel")
     async def subscription_cancel_start(
         command_id: UUID, request: Request
@@ -8776,13 +9828,73 @@ def create_router(
         try:
             result = await call(
                 update_model_context,
-                body.policy_kind,
                 body.cap,
                 validate=dispatch_validation(request, current),
             )
-        except ValueError as exc:
-            raise ProtocolError(str(exc), 422) from None
+        except ValueError:
+            raise ProtocolError("invalid_command", 422) from None
         return await respond(request, dto.ModelsSettingsState, result)
+
+    def _local_model_problem(error: ValueError) -> ProtocolError:
+        # Not a local model the person may set (a cloud one, Learning's), or a value its sheet doesn't offer.
+        code = str(error)
+        if code == "model_configuration_unavailable":
+            return ProtocolError(code, 409)
+        return ProtocolError("invalid_command", 422)
+
+    @router.get("/settings/models/local-model")
+    async def local_model_settings_view(request: Request, model_ref: str = "") -> JSONResponse:
+        current = await session(request)
+        from row_bot.application.client_local_model_settings import read_local_model_settings
+
+        try:
+            result = await call(
+                read_local_model_settings,
+                model_ref[:647],
+                validate=dispatch_validation(request, current),
+            )
+        except ValueError as exc:
+            raise _local_model_problem(exc) from None
+        return await respond(request, dto.LocalModelSettingsView, result)
+
+    @router.post("/settings/models/local-model")
+    async def local_model_settings_save(request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.LocalModelSettingsMutation, 2048)
+        from row_bot.application.client_local_model_settings import save_local_model_settings
+
+        try:
+            result = await call(
+                save_local_model_settings,
+                body.model_ref,
+                context=body.context,
+                thinking=body.thinking,
+                reply_limit=body.reply_limit,
+                sampling=body.sampling or "keep",
+                sampling_values=body.sampling_values.model_dump() if body.sampling_values else None,
+                validate=dispatch_validation(request, current),
+            )
+        except ValueError as exc:
+            raise _local_model_problem(exc) from None
+        return await respond(request, dto.LocalModelSettingsView, result)
+
+    @router.post("/settings/models/local-model/reload")
+    async def local_model_reload(request: Request) -> JSONResponse:
+        # The person pressed "Reload in LM Studio": one request to their own LM Studio on this computer.
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.LocalModelReloadRequest, 2048)
+        from row_bot.application.client_local_model_settings import reload_in_lm_studio
+
+        try:
+            result = await call(
+                reload_in_lm_studio,
+                body.model_ref,
+                body.context,
+                validate=dispatch_validation(request, current),
+            )
+        except ValueError as exc:
+            raise _local_model_problem(exc) from None
+        return await respond(request, dto.LocalModelSettingsView, result)
 
     @router.post("/settings/models/visibility")
     async def models_visibility_update(request: Request) -> JSONResponse:
@@ -9907,7 +11019,7 @@ def create_router(
         )
         return await respond(request, dto.InsightReceipt, result)
 
-    # Learning (preview): every route answers learning_unavailable without the flag (O34).
+    # Learning (preview).
     @router.get("/learning")
     async def learning_snapshot(request: Request) -> JSONResponse:
         current = await session(request)
@@ -9956,6 +11068,17 @@ def create_router(
                 validate=dispatch_validation(request, current),
                 refresh=refresh,
             ),
+        )
+
+    @router.get("/learning/models")
+    async def learning_models(request: Request, query: str = "") -> JSONResponse:
+        current = await session(request)
+        from row_bot.application.client_learning import read_learning_models
+
+        return await respond(
+            request,
+            dto.LearningModelSearch,
+            await call(read_learning_models, validate=dispatch_validation(request, current), query=query[:80]),
         )
 
     @router.get("/learning/conversations/{conversation_id}")
@@ -10230,6 +11353,297 @@ def create_router(
 
         await call(data.cancel_upload, current.id, upload_id)
         return await respond(request, dto.UploadCancelled, {"cancelled": True})
+
+    # Import memory: export files arrive in chunks, a scan finds candidate memories, an
+    # optional look through the person's own past messages adds more, a preview decides
+    # what each would do, and only Apply writes (with a receipt Undo reverses).
+    async def memory_import_mutation(request: Request, model: Any, maximum: int = 4096) -> tuple[Any, Any]:
+        current = await session(request, lane="mutation")
+        body = await _body(request, model, maximum)
+        if str(body.client_session_id) != current.id:
+            raise ProtocolError("invalid_command", 422)
+        await call(dispatch_validation(request, current))
+        return current, body
+
+    @router.get("/knowledge/import/sources")
+    async def memory_import_sources(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot.application import memory_import
+
+        return await respond(request, dto.MemoryImportSources, await call(memory_import.sources))
+
+    @router.post("/knowledge/import/batches")
+    async def memory_import_begin(request: Request) -> JSONResponse:
+        current, _body_value = await memory_import_mutation(request, dto.MemoryImportRequest)
+        from row_bot.application import memory_import
+
+        view = await call(memory_import.begin, current.id)
+        return await respond(request, dto.MemoryImportBatch, view)
+
+    @router.get("/knowledge/import/batches/{batch_id}")
+    async def memory_import_status(batch_id: str, request: Request) -> JSONResponse:
+        current = await session(request)
+        from row_bot.application import memory_import
+
+        view = await call(memory_import.status, current.id, batch_id)
+        return await respond(request, dto.MemoryImportBatch, view)
+
+    @router.delete("/knowledge/import/batches/{batch_id}")
+    async def memory_import_discard(batch_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="control")
+        from row_bot.application import memory_import
+
+        await call(memory_import.discard, current.id, batch_id)
+        return await respond(request, dto.UploadCancelled, {"cancelled": True})
+
+    @router.post("/knowledge/import/batches/{batch_id}/files")
+    async def memory_import_file(batch_id: str, request: Request) -> JSONResponse:
+        current, body = await memory_import_mutation(request, dto.MemoryImportFileRequest)
+        from row_bot.application import memory_import
+
+        view = await call(
+            memory_import.add_file, current.id, batch_id, name=body.name, size_bytes=body.size_bytes
+        )
+        return await respond(request, dto.MemoryImportFileView, view)
+
+    @router.get("/knowledge/import/batches/{batch_id}/files/{file_id}")
+    async def memory_import_file_status(batch_id: str, file_id: str, request: Request) -> JSONResponse:
+        current = await session(request)
+        from row_bot.application import memory_import
+
+        view = await call(memory_import.file_status, current.id, batch_id, file_id)
+        return await respond(request, dto.MemoryImportFileView, view)
+
+    @router.put("/knowledge/import/batches/{batch_id}/files/{file_id}/chunks")
+    async def memory_import_chunk(
+        batch_id: str, file_id: str, request: Request, offset: int
+    ) -> JSONResponse:
+        # An export of several GB is thousands of chunks: the bounded transfer
+        # admission paces them, as it does backup chunks.
+        current = security.session(
+            await _context(request),
+            request.headers.get("x-client-session", ""),
+            request.headers.get("x-csrf-token", ""),
+        )
+        from row_bot.application import memory_import
+
+        uploads.enter_transfer(current.id)
+        try:
+            chunk = bytearray()
+            async for part in request.stream():
+                if len(chunk) + len(part) > memory_import.CHUNK_BYTES:
+                    raise ProtocolError("payload_too_large", 413)
+                security.session(await _context(request), current.id, current.csrf)
+                chunk.extend(part)
+            security.session(await _context(request), current.id, current.csrf)
+            view = await call(
+                memory_import.write_chunk, current.id, batch_id, file_id, offset, bytes(chunk)
+            )
+        finally:
+            uploads.leave_chunk(current.id)
+        return await respond(request, dto.MemoryImportFileView, view)
+
+    @router.delete("/knowledge/import/batches/{batch_id}/files/{file_id}")
+    async def memory_import_file_remove(batch_id: str, file_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="control")
+        from row_bot.application import memory_import
+
+        await call(memory_import.remove_file, current.id, batch_id, file_id)
+        return await respond(request, dto.UploadCancelled, {"cancelled": True})
+
+    @router.post("/knowledge/import/batches/{batch_id}/text")
+    async def memory_import_text(batch_id: str, request: Request) -> JSONResponse:
+        current, body = await memory_import_mutation(request, dto.MemoryImportText, 4 * 1024 * 1024)
+        from row_bot.application import memory_import
+
+        view = await call(memory_import.add_text, current.id, batch_id, body.text)
+        return await respond(request, dto.MemoryImportBatch, view)
+
+    @router.post("/knowledge/import/batches/{batch_id}/scan")
+    async def memory_import_scan(batch_id: str, request: Request) -> JSONResponse:
+        current, _body_value = await memory_import_mutation(request, dto.MemoryImportRequest)
+        from row_bot.application import memory_import
+
+        view = await call(memory_import.scan, current.id, batch_id)
+        return await respond(request, dto.MemoryImportBatch, view)
+
+    @router.post("/knowledge/import/batches/{batch_id}/conversations")
+    async def memory_import_conversations(batch_id: str, request: Request) -> JSONResponse:
+        current, _body_value = await memory_import_mutation(request, dto.MemoryImportRequest)
+        from row_bot.application import memory_import
+
+        view = await call(memory_import.find_in_conversations, current.id, batch_id)
+        return await respond(request, dto.MemoryImportBatch, view)
+
+    @router.post("/knowledge/import/batches/{batch_id}/cancel")
+    async def memory_import_cancel(batch_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="control")
+        body = await _body(request, dto.MemoryImportRequest, 4096)
+        if str(body.client_session_id) != current.id:
+            raise ProtocolError("invalid_command", 422)
+        from row_bot.application import memory_import
+
+        view = await call(memory_import.cancel_job, current.id, batch_id)
+        return await respond(request, dto.MemoryImportBatch, view)
+
+    @router.get("/knowledge/import/batches/{batch_id}/candidates")
+    async def memory_import_candidates(batch_id: str, request: Request) -> JSONResponse:
+        current = await session(request)
+        from row_bot.application import memory_import
+
+        page = await call(memory_import.candidates, current.id, batch_id)
+        return await respond(request, dto.MemoryImportCandidatePage, page)
+
+    @router.post("/knowledge/import/batches/{batch_id}/preview")
+    async def memory_import_preview(batch_id: str, request: Request) -> JSONResponse:
+        current, body = await memory_import_mutation(
+            request, dto.MemoryImportPreviewRequest, 16 * 1024 * 1024
+        )
+        from row_bot.application import memory_import
+
+        items = [item.model_dump(mode="json", exclude_none=True) for item in body.items]
+        view = await call(memory_import.preview, current.id, batch_id, items)
+        return await respond(request, dto.MemoryImportBatch, view)
+
+    @router.get("/knowledge/import/batches/{batch_id}/preview")
+    async def memory_import_read_preview(batch_id: str, request: Request) -> JSONResponse:
+        current = await session(request)
+        from row_bot.application import memory_import
+
+        result = await call(memory_import.read_preview, current.id, batch_id)
+        return await respond(request, dto.MemoryImportPreview, result)
+
+    @router.post("/knowledge/import/batches/{batch_id}/apply")
+    async def memory_import_apply(batch_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.MemoryImportApply, 512 * 1024)
+        if str(body.client_session_id) != current.id:
+            raise ProtocolError("invalid_command", 422)
+        if request.headers.get("idempotency-key", "") != str(body.command_id):
+            raise ProtocolError("idempotency_mismatch", 409)
+        from row_bot.application import memory_import
+
+        receipt = await call(
+            memory_import.apply,
+            current.id,
+            batch_id,
+            command_id=str(body.command_id),
+            revision=body.preview_revision,
+            exclude=list(body.exclude),
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.MemoryImportReceipt, receipt)
+
+    @router.post("/knowledge/import/batches/{batch_id}/undo")
+    async def memory_import_undo(batch_id: str, request: Request) -> JSONResponse:
+        # One owner: an import applied from one device can be undone from another.
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.MemoryImportUndo, 4096)
+        if str(body.client_session_id) != current.id:
+            raise ProtocolError("invalid_command", 422)
+        if request.headers.get("idempotency-key", "") != str(body.command_id):
+            raise ProtocolError("idempotency_mismatch", 409)
+        from row_bot.application import memory_import
+
+        receipt = await call(
+            memory_import.undo, batch_id, validate=dispatch_validation(request, current)
+        )
+        return await respond(request, dto.MemoryImportReceipt, receipt)
+
+    # Review memory: a background run proposes one change per memory, the person
+    # approves in a list, Apply backs memory up first, and Undo puts back exactly
+    # what was. A run belongs to the window that started it; Undo works from any.
+    @router.get("/knowledge/review/overview")
+    async def memory_review_overview(request: Request, import_batch: str | None = None) -> JSONResponse:
+        await session(request)
+        from row_bot.application import memory_review
+
+        result = await call(memory_review.overview, import_batch)
+        return await respond(request, dto.MemoryReviewOverview, result)
+
+    @router.post("/knowledge/review/runs")
+    async def memory_review_begin(request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.MemoryReviewRequest, 4096)
+        if str(body.client_session_id) != current.id:
+            raise ProtocolError("invalid_command", 422)
+        await call(dispatch_validation(request, current))
+        from row_bot.application import memory_review
+
+        view = await call(memory_review.begin, current.id, import_batch=body.import_batch)
+        return await respond(request, dto.MemoryReviewRun, view)
+
+    @router.get("/knowledge/review/runs/{run_id}")
+    async def memory_review_status(run_id: str, request: Request) -> JSONResponse:
+        current = await session(request)
+        from row_bot.application import memory_review
+
+        view = await call(memory_review.status, current.id, run_id)
+        return await respond(request, dto.MemoryReviewRun, view)
+
+    @router.delete("/knowledge/review/runs/{run_id}")
+    async def memory_review_discard(run_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="control")
+        from row_bot.application import memory_review
+
+        await call(memory_review.discard, current.id, run_id)
+        return await respond(request, dto.UploadCancelled, {"cancelled": True})
+
+    @router.post("/knowledge/review/runs/{run_id}/cancel")
+    async def memory_review_cancel(run_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="control")
+        body = await _body(request, dto.MemoryReviewCancel, 4096)
+        if str(body.client_session_id) != current.id:
+            raise ProtocolError("invalid_command", 422)
+        from row_bot.application import memory_review
+
+        view = await call(memory_review.cancel_job, current.id, run_id)
+        return await respond(request, dto.MemoryReviewRun, view)
+
+    @router.get("/knowledge/review/runs/{run_id}/proposals")
+    async def memory_review_proposals(run_id: str, request: Request) -> JSONResponse:
+        current = await session(request)
+        from row_bot.application import memory_review
+
+        page = await call(memory_review.proposals, current.id, run_id)
+        return await respond(request, dto.MemoryReviewProposals, page)
+
+    @router.post("/knowledge/review/runs/{run_id}/apply")
+    async def memory_review_apply(run_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.MemoryReviewApply, 8 * 1024 * 1024)
+        if str(body.client_session_id) != current.id:
+            raise ProtocolError("invalid_command", 422)
+        if request.headers.get("idempotency-key", "") != str(body.command_id):
+            raise ProtocolError("idempotency_mismatch", 409)
+        from row_bot.application import memory_review
+
+        receipt = await call(
+            memory_review.apply,
+            current.id,
+            run_id,
+            command_id=str(body.command_id),
+            revision=body.revision,
+            choices=[choice.model_dump(mode="json") for choice in body.choices],
+            validate=dispatch_validation(request, current),
+        )
+        return await respond(request, dto.MemoryReviewReceipt, receipt)
+
+    @router.post("/knowledge/review/runs/{run_id}/undo")
+    async def memory_review_undo(run_id: str, request: Request) -> JSONResponse:
+        # One owner: a review applied from one device can be undone from another.
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.MemoryReviewUndo, 4096)
+        if str(body.client_session_id) != current.id:
+            raise ProtocolError("invalid_command", 422)
+        if request.headers.get("idempotency-key", "") != str(body.command_id):
+            raise ProtocolError("idempotency_mismatch", 409)
+        from row_bot.application import memory_review
+
+        receipt = await call(
+            memory_review.undo, run_id, validate=dispatch_validation(request, current)
+        )
+        return await respond(request, dto.MemoryReviewReceipt, receipt)
 
     @router.get("/custom-tools")
     async def custom_tool_library(request: Request) -> JSONResponse:
@@ -10875,12 +12289,17 @@ def create_router(
                 "setup",
                 "app",
                 "repeatable",
+                "rule_eligible",
                 "reviewer_reason",
                 "question",
                 "questions",
                 "memory_text",
                 "folder",
                 "x_post",
+                "setting_change",
+                "price",
+                "sandbox",
+                "sandbox_keep",
                 "policy_revision",
             )
             if k in view
@@ -11131,7 +12550,8 @@ def create_router(
             try:
                 yield ": connected\n\n"
                 while not await request.is_disconnected():
-                    security.session(await _context(request), current.id, current.csrf)
+                    # Topic names and numbers only: a check under a second old serves (P9).
+                    security.session(await _context(request, reuse=True), current.id, current.csrf)
                     frame = live_updates.live_updates.frame()
                     if sent != (frame["epoch"], frame["revision"]):
                         sent = (frame["epoch"], frame["revision"])
@@ -11409,9 +12829,12 @@ def create_router(
         """A conversation's file, or a file offered to this session to save (``save:…``)."""
         from row_bot.application import save_offers
         from row_bot.application.attachments import read_attachment
+        from row_bot.tools import x_posting
 
         if save_offers.is_offer(reference):
             return save_offers.take(reference, session_id)
+        if x_posting.is_post_file(reference):  # A waiting X post's file, to check before it goes.
+            return x_posting.read_post_file(reference)
         return read_attachment(reference)
 
     @router.get("/attachments/{reference}")

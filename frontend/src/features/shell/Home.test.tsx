@@ -7,8 +7,9 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import { learningSnapshot } from '../learning/test-data';
 import Home from './Home';
 
 const onboarding = (extra: Record<string, unknown> = {}) => ({
@@ -122,6 +123,17 @@ const mock = vi.hoisted(() => ({
     setHourlyConnectionChecks: vi.fn(),
     insights: vi.fn(),
     waits: vi.fn(async () => ({ schema_version: 1, items: [] })),
+    dictationCapability: vi.fn(async () => ({
+      schema_version: 1,
+      browser_dictation_available: false,
+      native_capture_available: false,
+      reason: 'host_unavailable',
+      talk_available: false,
+      realtime_available: false,
+      talk_reason: 'host_unavailable',
+      realtime_reason: 'host_unavailable',
+    })),
+    backgroundProcesses: vi.fn(),
   },
 }));
 
@@ -133,6 +145,11 @@ vi.mock('../../runtime', () => ({
     taskEditSessions: mock.taskEditSessions,
   }),
 }));
+// The first screen is up: Buddy beside the greeting reads at once.
+vi.mock('../../shell-settled', async (load) => ({
+  ...(await load<typeof import('../../shell-settled')>()),
+  useBackgroundReady: () => true,
+}));
 
 vi.mock('../../ui/overlays', async (load) => {
   const actual = await load<typeof import('../../ui/overlays')>();
@@ -141,6 +158,12 @@ vi.mock('../../ui/overlays', async (load) => {
     useOverlay: () => ({ open: mock.overlayOpen, notify: mock.overlayNotify }),
   };
 });
+
+// Buddy's card on a phone's Home is the sidebar's own (its tests are its own).
+vi.mock('../buddy/BuddySurface', async (load) => ({
+  ...(await load<typeof import('../buddy/BuddySurface')>()),
+  default: () => <aside aria-label="Buddy companion" />,
+}));
 
 vi.mock('../tasks/TaskLibrary', () => ({
   default: () => (
@@ -219,6 +242,12 @@ beforeEach(() => {
     client_session_id: 'session-a',
   };
   mock.state.conversations = [];
+  mock.controller.backgroundProcesses.mockResolvedValue({
+    items: [],
+    running: 0,
+    limit_per_conversation: 5,
+    limit_total: 20,
+  });
 });
 
 it('opens on Overview with the five Home capability tabs and no pane-backed resources', async () => {
@@ -433,6 +462,17 @@ it('reads what needs you for Overview on any signed-in device', async () => {
   };
   show();
   await waitFor(() => expect(mock.controller.attention).toHaveBeenCalled());
+});
+
+it('reads what needs you once for Overview and Monitor together', async () => {
+  show();
+  await waitFor(() =>
+    expect(mock.controller.monitorSnapshot).toHaveBeenCalledTimes(1),
+  );
+  await waitFor(() => expect(mock.controller.attention).toHaveBeenCalled());
+  chooseTab('Monitor');
+  await screen.findByRole('tab', { name: 'Monitor', selected: true });
+  expect(mock.controller.attention).toHaveBeenCalledTimes(1);
 });
 
 it('checks Dream Cycle from one click and opens the irreversible-change confirmation', async () => {
@@ -1002,4 +1042,163 @@ it('keeps the reminder and explains a failed hide', async () => {
     'Could not hide the setup reminder. Refresh this page and try again.',
   );
   expect(document.body.textContent).not.toContain('private');
+});
+
+// The phone (C1): no sub-tabs to choose; each Home page still opens from its address.
+
+/** A window under 768px: the phone layout. */
+function onPhone() {
+  const media = vi.mocked(window.matchMedia);
+  const original = media.getMockImplementation();
+  media.mockImplementation(
+    (query: string) =>
+      ({
+        matches: query === '(max-width: 767px)',
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }) as unknown as MediaQueryList,
+  );
+  onTestFinished(() => {
+    media.mockImplementation(original!);
+  });
+}
+
+it.each([
+  ['/?tab=monitor', 'System Monitor'],
+  ['/?tab=insights', 'Insights'],
+])(
+  'a phone opens %s as "Open this on your computer", reading nothing for it',
+  async (path, what) => {
+    onPhone();
+    show(path);
+    const notice = await screen.findByRole('region', { name: what });
+    expect(notice).toHaveTextContent('Open this on your computer');
+    expect(notice).toHaveTextContent(`${what} needs a bigger screen.`);
+    expect(
+      within(notice).getByRole('link', { name: 'Go to Home' }),
+    ).toHaveAttribute('href', '/');
+    expect(mock.controller.monitorSnapshot).not.toHaveBeenCalled();
+    expect(mock.controller.insights).not.toHaveBeenCalled();
+  },
+);
+
+it('shows the Learning tab at once on a reload while the Learning read is slow, when it was on (L-4)', async () => {
+  // Learning's read took over a minute on a large profile, and Home had no Learning tab until it answered.
+  const reads: ((snapshot: unknown) => void)[] = [];
+  const learning = vi.fn(() => new Promise((resolve) => reads.push(resolve)));
+  const controller = mock.controller as Record<string, unknown>;
+  Object.assign(controller, {
+    subscribe: () => () => {},
+    getSnapshot: () => mock.state,
+    learning,
+  });
+  onTestFinished(() => {
+    for (const key of ['subscribe', 'getSnapshot', 'learning'])
+      delete controller[key];
+    localStorage.clear();
+  });
+  const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
+
+  // A first visit doesn't know yet: the tab comes with the answer.
+  const first = show();
+  await waitFor(() => expect(reads).toHaveLength(1));
+  expect(tabs()).not.toContain('Learning');
+  act(() => reads[0](learningSnapshot({ state: 'on' })));
+  expect(await screen.findByRole('tab', { name: 'Learning' })).toBeVisible();
+  first.unmount();
+
+  // A reload on the Learning tab (a new session): the tab is there, open, while its read is under way.
+  mock.state.handshake = {
+    instance_id: 'server-a',
+    client_session_id: 'session-b',
+  };
+  const reloaded = show('/?tab=learning');
+  expect(screen.getByRole('tab', { name: 'Learning' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(screen.getByText('Loading Learning…')).toBeVisible();
+  await waitFor(() => expect(reads).toHaveLength(2));
+  // Turned off meanwhile (another device): the answer takes the tab away, and the next load waits for it.
+  act(() => reads[1](learningSnapshot({ state: 'off' })));
+  await waitFor(() => expect(tabs()).not.toContain('Learning'));
+  reloaded.unmount();
+  mock.state.handshake = {
+    instance_id: 'server-a',
+    client_session_id: 'session-c',
+  };
+  show();
+  await waitFor(() => expect(reads).toHaveLength(3));
+  expect(tabs()).not.toContain('Learning');
+});
+
+it('a phone opens ?tab=knowledge as the memory list, read as before', async () => {
+  onPhone();
+  show('/?tab=knowledge');
+  // B4's list on a phone, never the graph.
+  expect(await screen.findByRole('region', { name: 'Knowledge' })).toHaveClass(
+    'phone-memory',
+  );
+  // It opens from Settings › Memory on a phone: the way back.
+  expect(screen.getByRole('link', { name: 'Memory' })).toHaveAttribute(
+    'href',
+    '/settings/knowledge',
+  );
+  await waitFor(() =>
+    expect(mock.controller.knowledgeGraph).toHaveBeenCalledWith(
+      2000,
+      expect.any(AbortSignal),
+    ),
+  );
+});
+
+it('a phone’s Home asks once whether this host can dictate and Talk, for the docked Ask box', async () => {
+  onPhone();
+  mock.controller.dictationCapability.mockResolvedValue({
+    schema_version: 1,
+    browser_dictation_available: true,
+    native_capture_available: false,
+    reason: 'available',
+    talk_available: true,
+    realtime_available: false,
+    talk_reason: 'available',
+    realtime_reason: 'host_unavailable',
+  });
+  render(
+    <MemoryRouter initialEntries={['/']}>
+      <Home onAsk={vi.fn()} />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('button', { name: 'Talk' })).toBeEnabled();
+  expect(
+    screen.getByRole('button', { name: 'Dictate in a new chat' }),
+  ).toBeEnabled();
+  expect(mock.controller.dictationCapability).toHaveBeenCalledTimes(1);
+  // Monitor's reads are for the computer's Home.
+  expect(mock.controller.monitorSnapshot).not.toHaveBeenCalled();
+});
+
+it('a computer’s Home asks the same, for Talk and Dictate in its Ask box', async () => {
+  mock.controller.dictationCapability.mockResolvedValue({
+    schema_version: 1,
+    browser_dictation_available: true,
+    native_capture_available: false,
+    reason: 'available',
+    talk_available: true,
+    realtime_available: false,
+    talk_reason: 'available',
+    realtime_reason: 'host_unavailable',
+  });
+  const onAsk = vi.fn();
+  render(
+    <MemoryRouter initialEntries={['/']}>
+      <Home onAsk={onAsk} />
+    </MemoryRouter>,
+  );
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Talk in a new chat' }),
+  );
+  expect(onAsk).toHaveBeenCalledWith('', { send: false, voice: 'talk' });
+  expect(mock.controller.dictationCapability).toHaveBeenCalledTimes(1);
 });

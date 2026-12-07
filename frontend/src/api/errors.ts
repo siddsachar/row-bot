@@ -36,6 +36,7 @@ const PROVIDERS = open('models', 'Models', 'connections');
 const CUSTOM_ENDPOINTS = open('models', 'Custom endpoints', 'custom-endpoints');
 const IMAGE_MODEL = open('models', 'Image model', 'image-model');
 const VOICE = open('voice', 'Voice settings', 'dictation');
+const READ_ALOUD = open('voice', 'Voice settings', 'read-aloud');
 // Accounts and channels are apps: their fixes open the app.
 const ACCOUNTS = open('apps', 'Apps');
 const GITHUB = open('apps/github', 'GitHub');
@@ -44,7 +45,7 @@ const OUTLOOK = open('apps/outlook', 'Outlook');
 const CHANNELS = open('apps?category=communication', 'Apps');
 const PLUGINS = open('apps', 'Apps');
 const MCP = open('apps', 'Apps');
-const RUNTIMES = open('apps?view=advanced', 'Runtimes', 'chats');
+const RUNTIMES = open('apps?view=advanced', 'Runtimes', 'runtimes');
 const SKILLS = open('skills', 'Skills');
 const TOOLS = open('tools', 'Built-in tools', 'built-in-tools');
 const WIKI = open('knowledge', 'Wiki vault', 'wiki-vault');
@@ -705,6 +706,24 @@ const CATALOG: Record<string, Entry> = {
     "That edit can't be saved: the post is empty or longer than the account can post.",
     'none',
   ],
+  rule_not_eligible: [
+    'Always allow isn’t offered for this action. Approve it on its card.',
+    'none',
+  ],
+  rules_full: [
+    'You have 100 Always allow rules, the most there can be. Delete one in Settings › Activity first.',
+    'none',
+  ],
+  rule_exists: ['You already have a rule for exactly that command.', 'none'],
+  rule_command_refused: [
+    'A rule can only cover one plain command that doesn’t install, delete, use the network, commit, push or start a server.',
+    'review',
+  ],
+  rule_not_editable: ['Only a command rule’s command can be changed.', 'none'],
+  rules_unavailable: [
+    'Your Always allow rules couldn’t be read, so every action asks as usual.',
+    'retry',
+  ],
   approval_edit_invalid: [
     "That edit can't be used for this post. Close it and edit the post on its current card.",
     'review',
@@ -793,6 +812,13 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
+  answer_state_revision_conflict: [
+    'Your ticks changed on another device. Try again.',
+    'retry',
+    RETRY,
+  ],
+  answer_choice_taken: ['A reply was already sent from these buttons.', 'none'],
+  answer_state_full: ["This chat can't keep any more ticks.", 'none'],
   generation_active: [
     'Row-Bot is still answering. Wait for it to finish, or stop it first.',
     'review',
@@ -943,7 +969,7 @@ const CATALOG: Record<string, Entry> = {
     CUSTOM_ENDPOINTS,
   ],
   provider_recovery_unavailable: [
-    "The provider's settings can't be repaired automatically. Check them in Providers.",
+    "The provider's settings can't be repaired automatically. Check them in Settings › Models.",
     'review',
     PROVIDERS,
   ],
@@ -1035,7 +1061,7 @@ const CATALOG: Record<string, Entry> = {
     RETRY,
   ],
   subscription_reference_changed: [
-    'The subscription account changed. Refresh Providers, then try again.',
+    'The subscription account changed. Refresh them in Settings › Models, then try again.',
     'retry',
     PROVIDERS,
   ],
@@ -1336,6 +1362,10 @@ const CATALOG: Record<string, Entry> = {
     "This workflow has settings this editor can't change.",
     'review',
   ],
+  task_schedule_too_often: [
+    'Workflows run at most once a minute; choose 1 minute or more.',
+    'review',
+  ],
   task_time_passed: [
     'That time has passed. Pick a later time, or switch the workflow off.',
     'review',
@@ -1364,6 +1394,57 @@ const CATALOG: Record<string, Entry> = {
   ],
   backup_storage_full: [
     "The computer Row-Bot runs on doesn't have room for that backup. Free up space, then try again.",
+    'none',
+  ],
+  import_expired: ['This import was closed. Start it again.', 'review'],
+  import_busy: [
+    'Row-Bot is still working on this import. Wait for it to finish.',
+    'retry',
+    RETRY,
+  ],
+  import_applied: ['These memories were already imported.', 'none'],
+  import_preview_stale: [
+    'Some saved memories changed since the preview. Preview again before importing.',
+    'review',
+  ],
+  import_file_too_large: [
+    'That file is larger than 8 GB, the most Row-Bot imports at once.',
+    'none',
+  ],
+  import_too_many_files: [
+    'One import takes up to 20 files or pasted answers. Import the rest next.',
+    'none',
+  ],
+  import_storage_full: [
+    "The computer Row-Bot runs on doesn't have room for that file. Free up space, then try again.",
+    'none',
+  ],
+  import_storage_unavailable: [
+    "Row-Bot can't write to its data folder to import that.",
+    'none',
+  ],
+  import_model_unavailable: [
+    "Your chat model didn't answer. Check it in Settings, then try again.",
+    'retry',
+    PROVIDERS,
+  ],
+  review_expired: ['This review was closed. Start it again.', 'review'],
+  review_busy: [
+    'Row-Bot is still reviewing your memory. Wait for it to finish.',
+    'retry',
+    RETRY,
+  ],
+  review_stale: [
+    'Some memories changed since this review. Review again before making changes.',
+    'review',
+  ],
+  review_backup_failed: [
+    "Row-Bot couldn't back up your memory first, so nothing was changed. Check there is free space, then try again.",
+    'retry',
+    RETRY,
+  ],
+  review_storage_unavailable: [
+    "Row-Bot can't write to its data folder to review your memory.",
     'none',
   ],
   data_job_running: [
@@ -1539,7 +1620,7 @@ const CATALOG: Record<string, Entry> = {
     RETRY,
   ],
   export_runtime_missing: [
-    'Exports need Browser Automation. Install it in Settings › System.',
+    'Exports need Row-Bot’s browser. Install it in Settings › System › Browser and computer use.',
     'review',
   ],
   export_size_limit: ['The export is too large.', 'none'],
@@ -1848,6 +1929,27 @@ const CATALOG: Record<string, Entry> = {
   ],
   row_bot_sandbox_unavailable: ['That sandbox is no longer here.', 'none'],
   wait_unavailable: ['That wait has already ended.', 'none'],
+  watch_needs_approval: [
+    'That command needs your approval, so Row-Bot will ask first.',
+    'none',
+  ],
+  watch_page_refused: [
+    'Only a public web page can be watched, not an address on this computer or your network.',
+    'none',
+  ],
+  watch_limit: [
+    'Row-Bot keeps at most 10 watches across your chats, and 5 waits in a chat. Stop one first.',
+    'none',
+  ],
+  watch_invalid: [
+    'That watch can’t be set: a watch checks at most once a minute.',
+    'none',
+  ],
+  watch_lifetime_max: [
+    'A watch lasts at most 7 days. Make it a workflow to keep checking.',
+    'none',
+  ],
+  watch_paused: ['Resume the watch first.', 'none'],
   row_bot_sandbox_refused: [
     'The sandbox can’t do that now: start it first, or delete one (five at most).',
     'none',
@@ -1866,7 +1968,7 @@ const CATALOG: Record<string, Entry> = {
   ],
   sent_file_unavailable: ['That file is no longer here to download.', 'none'],
   sent_file_expired: [
-    'This download has ended: sent files stay for 7 days. Ask Row-Bot to send it again.',
+    'This download has ended: sent files can be downloaded for 7 days. Ask Row-Bot to send it again.',
     'none',
   ],
   sent_files_gone: [
@@ -2180,6 +2282,39 @@ const CATALOG: Record<string, Entry> = {
     "That web address isn't valid. Check it and try again.",
     'review',
   ],
+  // Show Row-Bot how (C3)
+  demo_private: [
+    "This chat is or was incognito, so Row-Bot doesn't keep steps from it.",
+    'none',
+  ],
+  demo_no_page: ['Open a page first, then show Row-Bot how.', 'none'],
+  demo_browser_busy: [
+    'Wait for Row-Bot to finish in the browser, then show it how.',
+    'retry',
+    RETRY,
+  ],
+  demo_recording: ['Row-Bot is already recording your steps here.', 'none'],
+  demo_missing: ['These steps are no longer here.', 'none'],
+  demo_changed: [
+    'These steps changed in another window. Look at them again.',
+    'retry',
+    RETRY,
+  ],
+  demo_no_steps: ['There are no steps yet.', 'none'],
+  demo_step_missing: ['That step is no longer here.', 'none'],
+  narration_no_model: [
+    'Install a speech model in Settings › Voice to narrate.',
+    'none',
+    VOICE,
+  ],
+  narration_no_ffmpeg: [
+    "Narration needs Row-Bot's audio support (ffmpeg). Your steps are still kept.",
+    'none',
+  ],
+  narration_unavailable: [
+    "Narration isn't available right now. Your steps are still kept.",
+    'none',
+  ],
 
   // Computer use (the step in the conversation)
   computer_use_local_only: [
@@ -2218,6 +2353,11 @@ const CATALOG: Record<string, Entry> = {
   buddy_data_policy_denied: ["Buddy isn't allowed to use that data.", 'none'],
   buddy_image_model_cannot_edit: [
     "Your image model can only make new pictures, and Buddy's expressions are edits. Choose a GPT Image or Nano Banana model.",
+    'review',
+    IMAGE_MODEL,
+  ],
+  buddy_image_model_unsupported: [
+    "Buddy can't paint with this image model. Choose a GPT Image, Nano Banana or Grok image model.",
     'review',
     IMAGE_MODEL,
   ],
@@ -2574,6 +2714,41 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
+  // "Save as a skill" (C1).
+  skill_offer_missing: ['This skill offer is no longer here.', 'none'],
+  skill_offer_changed: [
+    'This skill offer changed. Look at it again.',
+    'retry',
+    RETRY,
+  ],
+  skill_draft_busy: [
+    'Row-Bot is already drafting a skill from this chat.',
+    'none',
+  ],
+  skill_draft_private: [
+    "This chat is or was incognito, so it can't be saved as a skill.",
+    'none',
+  ],
+  skill_draft_no_steps: ['This reply has no steps to save as a skill.', 'none'],
+  skill_draft_unavailable: [
+    "Couldn't reach this chat's model to draft a skill. Try again.",
+    'retry',
+    RETRY,
+  ],
+  skill_draft_failed: [
+    "Couldn't draft a skill from this chat. Try again.",
+    'retry',
+    RETRY,
+  ],
+  skill_draft_refused: [
+    "Couldn't draft a skill from this chat: the draft kept adding links, addresses or other things a skill can't hold. Try again.",
+    'retry',
+    RETRY,
+  ],
+  skill_draft_secret: [
+    'Take out the password, key or token before saving.',
+    'none',
+  ],
   skill_receipt_missing: [
     "Row-Bot can't find the earlier install. Check your skills before trying again.",
     'review',
@@ -2599,6 +2774,15 @@ const CATALOG: Record<string, Entry> = {
   // Agent profiles and goals
   goal_action_unavailable: [
     "That goal action isn't available right now.",
+    'none',
+  ],
+  goal_check_read_only: [
+    'This chat is on Block, which only allows checks that just read.',
+    'none',
+  ],
+  goal_check_refused: ["That command can't run here.", 'none'],
+  goal_check_unavailable: [
+    "A channel conversation's goal can't have a check.",
     'none',
   ],
   goal_library_too_large: ['There are too many saved goals to show.', 'none'],
@@ -2849,11 +3033,8 @@ const CATALOG: Record<string, Entry> = {
     RETRY,
   ],
   insight_unavailable: ['This insight is no longer available.', 'none'],
-  // Learning (preview).
-  learning_unavailable: [
-    "Learning isn't part of this version of Row-Bot.",
-    'none',
-  ],
+  // Learning (preview). Unavailable: its state couldn't be read for an action.
+  learning_unavailable: ["Learning didn't load. Try again.", 'retry', RETRY],
   invalid_learning_command: ["That Learning action isn't valid.", 'review'],
   learning_revision_conflict: [
     'Learning changed on another device. Try again.',
@@ -2931,6 +3112,30 @@ const CATALOG: Record<string, Entry> = {
     'A run on Hugging Face is in progress. Cancel it or let it finish first.',
     'review',
   ],
+  learning_licence_needed: [
+    'This model’s licence has terms. Read them and agree before Row-Bot checks it.',
+    'review',
+  ],
+  learning_model_unavailable: [
+    'Row-Bot can’t try this model on this computer. Choose another one.',
+    'review',
+  ],
+  learning_model_check_busy: [
+    'Another model is being checked. Wait for it, or stop it first.',
+    'review',
+  ],
+  learning_model_check_changed: [
+    'That check isn’t running any more.',
+    'review',
+  ],
+  learning_model_in_use: [
+    'Row-Bot trains from this model. Choose another model first.',
+    'review',
+  ],
+  learning_engine_needed: [
+    'Checking a model uses the training engine. Download it first in Settings › Learning.',
+    'review',
+  ],
   learning_quote_changed: [
     'The price changed since you looked. Check the new quote, then start again.',
     'review',
@@ -2967,8 +3172,20 @@ const CATALOG: Record<string, Entry> = {
     'Row-Bot is testing a change right now. It says here when it’s done.',
     'none',
   ],
+  learning_skill_changed: [
+    'The skill changed after this was tested. Test again to try the change on what it says now.',
+    'none',
+  ],
+  learning_skill_changed_in_use: [
+    'The skill changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.',
+    'none',
+  ],
   learning_method_changed: [
     'How Row-Bot learns changed meanwhile, so there’s nothing to undo. It shows the method in use now.',
+    'none',
+  ],
+  learning_question_changed: [
+    'This question was already answered or put away, maybe on another device.',
     'none',
   ],
   knowledge_changed: [
@@ -3061,34 +3278,60 @@ const CATALOG: Record<string, Entry> = {
     RETRY,
   ],
   realtime_auth_unavailable: [
-    'Realtime Talk needs an OpenAI key or sign-in.',
+    'Live voice: the provider refused the key. Check it in Providers.',
+    'review',
+    PROVIDERS,
+  ],
+  realtime_key_missing: [
+    'Live voice needs this provider’s API key. Add it in Providers.',
     'review',
     PROVIDERS,
   ],
   realtime_credential_expired: [
-    'The Realtime Talk session expired. Start Talk again.',
+    'The Live voice session expired. Start it again.',
     'retry',
     RETRY,
   ],
   realtime_credential_unavailable: [
-    "Realtime Talk couldn't get a session. Try again.",
+    "Live voice couldn't get a session. Try again.",
     'retry',
     RETRY,
   ],
   realtime_exchange_timeout: [
-    'Realtime Talk took too long to connect. Try again.',
+    'Live voice took too long to connect. Try again.',
     'retry',
     RETRY,
   ],
   realtime_provider_unavailable: [
-    "The Realtime Talk service isn't responding. Try again.",
+    "The Live voice provider isn't responding. Try again.",
     'retry',
     RETRY,
   ],
   realtime_quota_or_rate_limit: [
-    'The Realtime Talk provider refused the call: its quota or rate limit was reached.',
+    'The Live voice provider refused the call: its quota or rate limit was reached.',
     'review',
     PROVIDERS,
+  ],
+  cloud_key_missing: [
+    'That speech service needs your API key. Add it in Voice settings.',
+    'review',
+    VOICE,
+  ],
+  cloud_voice_failed: [
+    "The voice service didn't answer. Check your key in Voice settings, or try again.",
+    'retry',
+    VOICE,
+  ],
+  cloud_speech_failed: [
+    "The speech service didn't answer. Check your key in Voice settings, or try again.",
+    'retry',
+    VOICE,
+  ],
+  speech_model_missing: [
+    (place) =>
+      `The speech model Talk listens with isn't downloaded ${place.on}. Download it in Voice settings, or choose Whisper.`,
+    'review',
+    VOICE,
   ],
   sensevoice_unavailable: [
     (place) =>
@@ -3167,15 +3410,37 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
-  voice_transcript_changed: [
-    'The transcript changed. Try again.',
-    'retry',
-    RETRY,
-  ],
   whisper_model_missing: [
     'Set up a speech recognition model in Voice settings before using Dictate.',
     'review',
     VOICE,
+  ],
+  kokoro_model_missing: [
+    'Read aloud needs the Kokoro voice. Install it in Voice settings.',
+    'review',
+    READ_ALOUD,
+  ],
+  nothing_to_read: [
+    'This reply is code or a table, with nothing to read aloud.',
+    'none',
+  ],
+  voice_language_unspoken: [
+    'Row-Bot’s voice can’t speak this reply’s language yet, so it stays on screen.',
+    'none',
+  ],
+  wake_word_off: [
+    'The wake word is off. Turn it on in Voice settings.',
+    'review',
+    VOICE,
+  ],
+  wake_model_missing: [
+    'This Row-Bot doesn’t have the wake word model. Update Row-Bot to use it.',
+    'none',
+  ],
+  voice_rate_limited: [
+    'Voice has been used a lot in the last minute. Wait a moment, then try again.',
+    'retry',
+    RETRY,
   ],
 
   // Uploads

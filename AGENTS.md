@@ -70,17 +70,27 @@ Priorities, in order:
 - `src/row_bot/designer/`: Designer Studio state, export, templates, rendering,
   previews, thumbnails, and AI content.
 - `src/row_bot/plugins/`, `skills_hub/`, `skills.py`: plugin and skill systems.
+- `src/row_bot/proactive/`: Proactive Row-Bot: watchers, the moment store
+  (`proactive.db`), the attention budget and timing, desktop context, feedback
+  rules and the Activity log; its client API is `application/client_proactive.py`.
 - `src/row_bot/learning/`: Learning (preview): the switch (`is_enabled`), versioned
   records, the `learning.db` store and blobs, scope (what may be recorded), capture
   (the seams' queue and writer, with redaction), the past-chat import, evaluation
   (replay, task packs in throwaway sandboxes, equal-budget arms), the sealed audit
-  vault (only `evaluation` reads it) and the task packs. Off by default; while off
-  or paused its seams cost one check, and it creates no file and imports nothing
-  beyond the switch. Until the 5.4 cut it exists only in a build started with
-  `ROW_BOT_LEARNING_PREVIEW=1`; its surfaces live in `frontend/src/features/learning/`
+  vault (only `evaluation` reads it) and the task packs. On by default for learning
+  from the person's corrections; its experimental parts (practice, the quick
+  question, the strategy trials) and the personal model are off until the person
+  turns them on (O195). Turned off or paused, its seams cost one check, and it
+  creates no file beyond its setting and imports nothing beyond the switch. Its
+  surfaces live in `frontend/src/features/learning/`
   and `application/client_learning.py`. The training engine is its own locked project
   (`src/row_bot/learning_engine/`), downloaded only when the person agrees into the
   data folder's `runtimes/learning/`, never into Row-Bot's environment or installers.
+- `src/row_bot/local_runtime/`: Run on this computer (E1): the pinned official
+  llama.cpp builds and Qwen3.5 models, downloaded only after the person presses
+  Download into the data folder's `runtimes/llamacpp/` and `local_models/`, and
+  the loopback `llama-server` behind the `llamacpp` endpoint
+  (`docs/LOCAL_RUNTIME.md`). It imports nothing from Learning.
 - `frontend/`: the React client (the only UI), served at `/app-v2/`.
 - `src/row_bot/server.py` and `src/row_bot/app.py`: the FastAPI app, its
   routes, middleware and start-up sequence, run by uvicorn.
@@ -193,6 +203,8 @@ jobs with `ROW_BOT_TEST_SHARD=k/N`.
 - Apps & Skills (catalogs, plans, access, the safe fetcher, apps in chats):
   `tests/subsystem/integrations/`.
 - Agents, approvals, goals: `tests/subsystem/agents/`.
+- Proactive Row-Bot (watchers, budget, timing, the restraint suite):
+  `tests/subsystem/proactive/`.
 - Workflows/tasks/approvals: `tests/subsystem/workflows/`.
 - Memory, knowledge graph, wiki vault, documents, Dream Cycle:
   `tests/subsystem/knowledge_graph/`, `tests/subsystem/dream_cycle/`,

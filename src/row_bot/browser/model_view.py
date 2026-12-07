@@ -53,11 +53,12 @@ def model_sees_images(model: str | None = None) -> bool:
 
         parsed = parse_model_ref(model)
         provider, model_id = parsed if parsed else ("", model)
-        if not provider or provider in {"local", "ollama"}:
-            from row_bot.providers.ollama import is_ollama_vision_capable
-
-            return bool(is_ollama_vision_capable(model_id))
         from row_bot.providers.capabilities import snapshot_supports_surface
+
+        if not provider or provider in {"local", "ollama"}:
+            from row_bot.providers.capability_resolution import ollama_vision_snapshot
+
+            return bool(snapshot_supports_surface(ollama_vision_snapshot(model_id), "vision"))
         from row_bot.providers.capability_resolution import resolve_capability_snapshot
 
         snapshot = resolve_capability_snapshot(provider, model_id)

@@ -12,6 +12,7 @@ from collections.abc import Callable
 from copy import deepcopy
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -24,6 +25,7 @@ from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.integrations.safe import public_url
 from row_bot.runtime import admissions
 
+logger = logging.getLogger(__name__)
 _ID = re.compile(r"[a-z][a-z0-9-]{1,63}")
 _ACTIONS = {
     "plugin.enable",
@@ -1067,9 +1069,12 @@ def execute_plugin_command(
                 "revision": detail["revision"],
             },
         }
-    except Exception:
+    except Exception as error:
         # Once admitted, never infer rollback or replay.  The original receipt
         # remains the sole recovery handle and contains no setting/secret value.
+        # The log names what failed, by its code or type only (never a value).
+        logger.warning("%s for plugin %s ended unconfirmed: %s", action, plugin_id,
+                       str(error) if isinstance(error, PluginCommandError) else type(error).__name__)
         result = {
             "command_id": command_id,
             "status": "partial",

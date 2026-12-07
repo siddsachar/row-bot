@@ -298,6 +298,54 @@ test('the Browser pane in every state, from nothing open to a crash', async ({
   await expect(pane(page).getByRole('alert')).toHaveCount(0);
 });
 
+test('a question with no recommended option offers each alike above the page, none picked for the person', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  const conversation = await newConversation(page);
+  await openPane(page);
+  await paint(page, conversation, RUNNING, 'claim');
+  try {
+    await composer(page).fill('n4 even question fixture');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(pane(page)).toContainText(
+      'Row-Bot is waiting for you. Which of your sign-ins may the new sandbox use?',
+    );
+    const status = pane(page).getByRole('status').filter({
+      hasText: 'Row-Bot is waiting for you.',
+    });
+    await expect(status.getByRole('button')).toHaveText([
+      'My Claude (your Claude plan) sign-in',
+      'None',
+    ]);
+    // A long option never covers the question: each sits beside it or under it.
+    const question = await status
+      .getByText('Which of your sign-ins', { exact: false })
+      .boundingBox();
+    for (const button of await status.getByRole('button').all()) {
+      const box = await button.boundingBox();
+      expect(question && box).toBeTruthy();
+      expect(
+        box!.y >= question!.y + question!.height - 1 ||
+          box!.x >= question!.x + question!.width - 1,
+      ).toBe(true);
+    }
+    await everywhere(
+      page,
+      info,
+      'pane-asks-even',
+      () => paneInView(page),
+      () => paint(page, conversation, RUNNING, 'claim'),
+    );
+    await status.getByRole('button', { name: 'None' }).click();
+    await expect(pane(page)).not.toContainText('Row-Bot is waiting for you.');
+  } finally {
+    await page.request.post('/__n4_fixture/reset', {
+      headers: fixtureHeaders(),
+    });
+  }
+});
+
 test('when Row-Bot asks for something on the page, the question and its answer show above it', async ({
   page,
 }, info) => {

@@ -6,6 +6,7 @@ import type {
   LearningConversation,
   LearningDownload,
   LearningHardware,
+  LearningModelSearch,
   LearningLessonPage,
   LearningReceipt,
   LearningSnapshot,
@@ -14,9 +15,6 @@ import type {
 } from '../../api/types';
 import { useLiveUpdate } from '../../live';
 import { useRuntime } from '../../runtime';
-
-/** The handshake capability of a build started with ROW_BOT_LEARNING_PREVIEW=1 (O34). */
-export const LEARNING_CAPABILITY = 'learning:preview';
 
 export type LearningAction = LearningCommand['action'];
 export type LearningFields = Omit<
@@ -29,12 +27,15 @@ export type LearningIO = {
   snapshot: LearningSnapshot | null;
   /** A read failed (in words); null snapshot with no error means loading. */
   error: string;
+  /** Learning was on when this browser last read it from this Row-Bot (Home's tab while a read is slow). */
+  wasOn?: boolean;
   reload: () => Promise<LearningSnapshot | null>;
   run: (
     action: LearningAction,
     fields?: Partial<LearningFields>,
   ) => Promise<LearningReceipt>;
   hardware: (refresh?: boolean) => Promise<LearningHardware>;
+  models: (search: string) => Promise<LearningModelSearch>;
   lessons: () => Promise<LearningLessonPage>;
   conversation: (id: string) => Promise<LearningConversation>;
   /** Experiment details of one personal-model version (absent in some tests). */
@@ -71,6 +72,8 @@ const RETRY_ON_CHANGE = new Set<LearningAction>([
   'review_version',
   'export_version',
   'stop_compare',
+  'answer_question',
+  'dismiss_question',
 ]);
 
 /** How often the training run is read while it runs, and otherwise. */
@@ -95,13 +98,45 @@ export function trainingLive(training: LearningTraining | null | undefined) {
   );
 }
 
+/** The examples are being counted (L-4): the count is made in the background, never on a read. */
+function counting(training: LearningTraining | null | undefined) {
+  return training?.runner.reason === 'counting';
+}
+
 function pageVisible() {
   return (
     typeof document === 'undefined' || document.visibilityState !== 'hidden'
   );
 }
 
-type View = { snapshot: LearningSnapshot | null; error: string };
+type View = {
+  snapshot: LearningSnapshot | null;
+  error: string;
+  wasOn: boolean;
+};
+
+/** Whether Learning was on when this browser last read it, for one Row-Bot (its instance id). */
+const WAS_ON = 'row-bot.learning-on.v1';
+
+function readWasOn(instance: string): boolean {
+  try {
+    const saved = JSON.parse(localStorage.getItem(WAS_ON) ?? 'null') as {
+      instance?: unknown;
+      on?: unknown;
+    } | null;
+    return saved?.instance === instance && saved.on === true;
+  } catch {
+    return false;
+  }
+}
+
+function saveWasOn(instance: string, on: boolean) {
+  try {
+    localStorage.setItem(WAS_ON, JSON.stringify({ instance, on }));
+  } catch {
+    // A convenience only: Home's tab then waits for the read.
+  }
+}
 
 /**
  * One shared Learning state: Settings, Home and chats see the same. It is read
@@ -111,7 +146,7 @@ type View = { snapshot: LearningSnapshot | null; error: string };
  * done) shows at once, without a reload.
  */
 class LearningStore {
-  private view: View = { snapshot: null, error: '' };
+  private view: View = { snapshot: null, error: '', wasOn: false };
   private listeners = new Set<() => void>();
   private identity = '';
   private reading: Promise<LearningSnapshot | null> | null = null;
@@ -140,7 +175,13 @@ class LearningStore {
   }
 
   set(snapshot: LearningSnapshot) {
-    this.publish({ snapshot, error: '' });
+    const on = snapshot.state === 'on' || snapshot.state === 'paused';
+    if (on !== this.view.wasOn) saveWasOn(this.instance(), on);
+    this.publish({ snapshot, error: '', wasOn: on });
+  }
+
+  private instance() {
+    return this.identity.split(':')[0];
   }
 
   /** The first read on a connection (a new sign-in or restart reads again). */
@@ -149,7 +190,11 @@ class LearningStore {
       return;
     if (identity !== this.identity) {
       this.identity = identity;
-      this.publish({ snapshot: null, error: '' });
+      this.publish({
+        snapshot: null,
+        error: '',
+        wasOn: readWasOn(this.instance()),
+      });
     }
     void this.reload();
   }
@@ -162,10 +207,7 @@ class LearningStore {
         return snapshot;
       },
       (cause: unknown) => {
-        this.publish({
-          snapshot: this.view.snapshot,
-          error: clientError(cause).message,
-        });
+        this.publish({ ...this.view, error: clientError(cause).message });
         return null;
       },
     );
@@ -273,6 +315,7 @@ class LearningStore {
           await this.reload();
         } else
           this.publish({
+            ...this.view,
             snapshot: {
               ...snapshot,
               personal_model: {
@@ -331,14 +374,22 @@ class LearningStore {
       const training = await this.controller.learningTraining();
       const snapshot = this.view.snapshot;
       if (training && snapshot) {
-        this.publish({ snapshot: { ...snapshot, training }, error: '' });
         next = training;
+        if (counting(snapshot.training) && !counting(training)) {
+          // The examples were counted (L-4): their numbers come with the whole snapshot.
+          await this.reload();
+        } else
+          this.publish({
+            ...this.view,
+            snapshot: { ...snapshot, training },
+            error: '',
+          });
       }
     } catch {
       // The next read tries again; the last known run stays shown.
     }
     this.scheduleTraining(
-      trainingLive(next) || next?.state === 'waiting'
+      trainingLive(next) || next?.state === 'waiting' || counting(next)
         ? TRAINING_POLL_MS
         : TRAINING_IDLE_POLL_MS,
     );
@@ -357,7 +408,7 @@ function storeFor(controller: ClientController) {
 }
 
 const NOTHING = () => () => {};
-const EMPTY_VIEW: View = { snapshot: null, error: '' };
+const EMPTY_VIEW: View = { snapshot: null, error: '', wasOn: false };
 
 /** The controller, unless it is a stand-in without a state to follow (some tests). */
 function useOptionalController(): ClientController | null {
@@ -380,27 +431,12 @@ function useSelected<T>(
   );
 }
 
-/** Whether this build has Learning (preview) at all. */
-export function useLearningPreview(): boolean {
-  return useSelected(
-    useOptionalController(),
-    (state) =>
-      Boolean(
-        state.handshake?.application_capabilities?.includes(
-          LEARNING_CAPABILITY,
-        ),
-      ),
-    false,
-  );
-}
-
 /**
- * Learning's shared state and actions, or null without the preview flag.
+ * Learning's shared state and actions, or null without a client.
  * Reading starts when a surface first asks for it.
  */
 export function useLearning(): LearningIO | null {
   const controller = useOptionalController();
-  const preview = useLearningPreview();
   const identity = useSelected(
     controller,
     (state) =>
@@ -415,22 +451,24 @@ export function useLearning(): LearningIO | null {
     store ? store.getView : () => EMPTY_VIEW,
   );
   useEffect(() => {
-    if (store && preview && identity) store.ensure(identity);
-  }, [identity, preview, store]);
+    if (store && identity) store.ensure(identity);
+  }, [identity, store]);
   // Learning's state changed on the server (O127): every surface showing it reads it again at once.
   useLiveUpdate(['learning'], () => {
-    if (store && preview) store.changed();
+    if (store) store.changed();
   });
   return useMemo(
     () =>
-      controller && store && preview
+      controller && store
         ? {
             snapshot: view.snapshot,
             error: view.error,
+            wasOn: view.wasOn,
             reload: store.reload,
             run: store.run,
             hardware: (refresh?: boolean) =>
               controller.learningHardware(refresh),
+            models: (search: string) => controller.learningModels(search),
             lessons: () => controller.learningLessons(),
             conversation: (id: string) => controller.learningConversation(id),
             version: (version: number) => controller.learningVersion(version),
@@ -438,7 +476,7 @@ export function useLearning(): LearningIO | null {
             watchDownload: store.watchDownload,
           }
         : null,
-    [controller, preview, store, view],
+    [controller, store, view],
   );
 }
 
@@ -459,4 +497,12 @@ export function useDownloadWatch(io: LearningIO | null) {
 /** Learning is on, paused or not: the Learning tab and the chat controls exist. */
 export function learningIsOn(io: LearningIO | null) {
   return io?.snapshot?.state === 'on' || io?.snapshot?.state === 'paused';
+}
+
+/**
+ * Home's Learning tab: while Learning is on, and, before this window's first read of it answers, when it
+ * was on last time this browser read it (L-4: on a large profile that read took over a minute).
+ */
+export function learningTabShown(io: LearningIO | null) {
+  return io?.snapshot ? learningIsOn(io) : io?.wasOn === true;
 }

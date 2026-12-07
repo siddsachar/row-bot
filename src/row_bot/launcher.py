@@ -59,6 +59,7 @@ from row_bot.brand import (
     DEFAULT_DATA_DIR_NAME,
     LAUNCHER_APP_LOG_FILENAME,
 )
+from row_bot.data_folder_lock import IN_USE_MESSAGE, RESET_IN_USE_MESSAGE, FolderInUse, alone
 from row_bot.data_paths import (
     describe_data_paths,
     get_access_db_path,
@@ -113,6 +114,14 @@ _NATIVE_HOST_ENV = "ROW_BOT_NATIVE_TRAY_HOST"
 # Dock, System Settings' "Quit & Reopen"): all of Row-Bot quits, not just the window.
 _WINDOW_QUIT_EXIT_CODE = 77
 _APP_QUIT_REQUESTED = threading.Event()
+# The app window says it has loaded its page within this long, or the browser opens instead: a window
+# that dies or hangs while starting never leaves Row-Bot running with nothing on screen.
+_WINDOW_READY_TIMEOUT = 20.0
+_WINDOW_READY_ENV = "ROW_BOT_WINDOW_READY_FILE"
+# Processes this launcher ended itself: a window among them didn't fail.
+_ENDED_HERE: set[int] = set()
+# A window that fails after it opened opens the browser once, not again and again.
+_BROWSER_AFTER_WINDOW_FAILED = threading.Event()
 _LEGACY_RUNTIME_ENV_VARS = frozenset(
     {
         "THOTH_AUTO_START_OLLAMA",
@@ -184,6 +193,9 @@ def _launch_event(event: str, **fields) -> None:
             "reason",
             "control_port",
             "window_pid",
+            "bytes_before",
+            "bytes_after",
+            "removed",
         }
     }
     compact.setdefault("session", _LAUNCH_SESSION_ID)
@@ -280,11 +292,11 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
     quit and this one holds the lock. Never starts a second server.
     """
     wants_server = bool(args.server or args.no_open)
-    changes_data = bool(args.reset_tasks_db or args.reset_db or args.restore_data is not None
-                        or getattr(args, "compact_chats", False))
-    if changes_data:
-        logger.error("%s is running on this data folder; quit it before resetting or restoring data.",
-                     APP_DISPLAY_NAME)
+    if getattr(args, "compact_chats", False):
+        print(IN_USE_MESSAGE)
+        return 1
+    if args.reset_tasks_db or args.reset_db or args.restore_data is not None:
+        print(RESET_IN_USE_MESSAGE)
         return 1
     _launch_event("instance_already_running", mode="server" if wants_server else "desktop")
     deadline = time.monotonic() + _INSTANCE_WAIT_SECONDS
@@ -1372,6 +1384,61 @@ def _process_tree(pid: int) -> set[int]:
         return {pid}
 
 
+_SERVER_JOB: int | None = None  # Windows: the job that ends this launcher's servers and window with it
+
+
+def _end_with_this_launcher(proc: subprocess.Popen) -> bool:
+    """On Windows, end *proc* when this launcher ends, however it ends.
+
+    A launcher that is killed, crashes or is ended by its quit watchdog never runs
+    ``_RowBotProcess.stop()``, and Windows doesn't end a child with its parent: the
+    server ran on with no launcher, and the next start adopted it, so quitting that
+    one left it running. The job ends its processes when its last handle closes,
+    which this process holds until it exits. What the server itself starts breaks
+    away silently, so those programs keep the server's own stop and clean-up."""
+    global _SERVER_JOB
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _Basic(ctypes.Structure):
+            _fields_ = [("user_time", ctypes.c_longlong), ("job_time", ctypes.c_longlong),
+                        ("flags", wintypes.DWORD), ("minimum", ctypes.c_size_t), ("maximum", ctypes.c_size_t),
+                        ("active_limit", wintypes.DWORD), ("affinity", ctypes.c_size_t),
+                        ("priority", wintypes.DWORD), ("scheduling", wintypes.DWORD)]
+
+        class _Extended(ctypes.Structure):
+            _fields_ = [("basic", _Basic), ("io", ctypes.c_ulonglong * 6),
+                        ("process_memory", ctypes.c_size_t), ("job_memory", ctypes.c_size_t),
+                        ("peak_process_memory", ctypes.c_size_t), ("peak_job_memory", ctypes.c_size_t)]
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        kernel.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        kernel.SetInformationJobObject.restype = wintypes.BOOL
+        kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        kernel.AssignProcessToJobObject.restype = wintypes.BOOL
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel.CloseHandle.restype = wintypes.BOOL
+        if _SERVER_JOB is None:
+            job = kernel.CreateJobObjectW(None, None)  # not inheritable: only this process holds it
+            if not job:
+                return False
+            limits = _Extended()
+            limits.basic.flags = 0x2000 | 0x1000  # KILL_ON_JOB_CLOSE | SILENT_BREAKAWAY_OK
+            if not kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+                kernel.CloseHandle(job)
+                return False
+            _SERVER_JOB = job
+        return bool(kernel.AssignProcessToJobObject(_SERVER_JOB, int(proc._handle)))  # type: ignore[attr-defined]
+    except Exception:
+        logger.debug("Could not tie the server to this launcher", exc_info=True)
+        return False
+
+
 def _set_process_launch_environment(
     process: object,
     values: dict[str, str],
@@ -1483,6 +1550,8 @@ class _RowBotProcess:
         except Exception:
             self._close_log_handle()
             raise
+        if not _end_with_this_launcher(self._proc) and sys.platform == "win32":
+            logger.warning("%s server isn't tied to this launcher; it may outlive it", APP_DISPLAY_NAME)
         logger.info(
             "%s server started on %s:%s (PID %s, log=%s)",
             APP_DISPLAY_NAME,
@@ -1522,7 +1591,10 @@ class _RowBotProcess:
             with urllib.request.urlopen(req, timeout=timeout) as response:
                 status = getattr(response, "status", 200)
                 return 200 <= status < 300
-        except (OSError, urllib.error.URLError, TimeoutError):
+        except (OSError, urllib.error.URLError, TimeoutError) as exc:
+            # Only the kind of failure and its status, never the request or its secret.
+            logger.info("%s shutdown request failed: %s %s", APP_DISPLAY_NAME, type(exc).__name__,
+                        getattr(exc, "code", "") or "")
             return False
 
     @staticmethod
@@ -1535,6 +1607,7 @@ class _RowBotProcess:
     ) -> None:
         if proc is None or proc.poll() is not None:
             return
+        _ENDED_HERE.add(proc.pid)
         try:
             proc.terminate()
             proc.wait(timeout=timeout)
@@ -1572,9 +1645,15 @@ class _RowBotProcess:
         server_tree = _process_tree(proc.pid)
         stopped_gracefully = False
         shutdown_started = time.monotonic()
+        # Outside Windows terminate() is SIGTERM, the server's own graceful stop: it first waits up to 5 s for
+        # open browser connections (uvicorn's timeout_graceful_shutdown), then cleans up. Killing it at 5 s cut
+        # that clean-up off whenever a browser tab was connected (RM6).
+        terminate_wait = 5.0
         try:
             if proc.poll() is None:
                 graceful = self._request_graceful_shutdown()
+                if not graceful and sys.platform != "win32":
+                    terminate_wait = _GRACEFUL_SHUTDOWN_EXIT_TIMEOUT
                 if graceful:
                     try:
                         proc.wait(timeout=_GRACEFUL_SHUTDOWN_EXIT_TIMEOUT)
@@ -1599,7 +1678,7 @@ class _RowBotProcess:
                 self._terminate_process(
                     proc,
                     label=f"{APP_DISPLAY_NAME} server",
-                    timeout=5,
+                    timeout=terminate_wait,
                     kill_tree=True,
                 )
         finally:
@@ -1613,6 +1692,13 @@ class _RowBotProcess:
                     cleanup_owned_agents(dead_owner=server_tree)
                 except Exception:
                     logger.debug("Owned tunnel cleanup after a forced stop failed", exc_info=True)
+                # Its sandboxes too: each is a second Row-Bot it started, recorded with its process.
+                try:
+                    from row_bot import sandboxes
+
+                    sandboxes.end_left_overs()
+                except Exception:
+                    logger.debug("Sandbox cleanup after a forced stop failed", exc_info=True)
         logger.info(
             "%s stopped%s",
             APP_DISPLAY_NAME,
@@ -1746,35 +1832,6 @@ def _start_launcher_helper(
     return None
 
 
-def _wait_for_launcher_helper(
-    proc: subprocess.Popen,
-    *,
-    name: str,
-    timeout: float,
-    log_path: Path,
-) -> int | None:
-    try:
-        return proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        logger.warning(
-            "%s helper interaction timed out after %.1fs; terminating (log=%s)",
-            name,
-            timeout,
-            log_path,
-        )
-        _launch_event(
-            "helper_interaction_timeout",
-            status=name,
-            pid=proc.pid,
-            duration_ms=round(timeout * 1000.0, 1),
-            log=str(log_path),
-        )
-        _RowBotProcess._terminate_process(
-            proc, label=f"{name} helper", timeout=1.0, kill_tree=True
-        )
-        return None
-
-
 def _stop_launcher_helper(proc: subprocess.Popen | None, *, name: str) -> None:
     if proc is None or proc.poll() is not None:
         return
@@ -1854,10 +1911,18 @@ try:
             fh.write(f"ready pid={os.getpid()} time={time.time()}\n")
 except Exception:
     pass
-_start, _d = time.monotonic(), [0]
+STATUS = READY_MARKER[:-len("ready")] + "status" if READY_MARKER.endswith(".ready") else ""
+def _status():
+    try:
+        with open(STATUS, encoding="utf-8") as fh: return fh.read().strip()[:80]
+    except OSError: return ""
+_start, _d = [time.monotonic()], [0]
 def _check():
-    _d[0] = (_d[0] % 3) + 1; lbl.configure(text="Loading" + "." * _d[0])
-    if time.monotonic() - _start > TIMEOUT or port_ready(): root.destroy(); return
+    _d[0] = (_d[0] % 3) + 1
+    note = _status() if STATUS else ""
+    if note: _start[0] = time.monotonic()  # Work the launcher names (S9) keeps the window open.
+    lbl.configure(text=note or "Loading" + "." * _d[0])
+    if time.monotonic() - _start[0] > TIMEOUT or port_ready(): root.destroy(); return
     root.after(500, _check)
 root.after(500, _check); root.mainloop()
 """
@@ -2342,6 +2407,7 @@ def _attach_client_v2(window, instance_id, role="main"):
         PyWebViewDriver,
         attach_native_client,
     )
+    from row_bot.voice_hotkey import window_hotkey
 
     def authenticate(attestation, context):
         value = _native_json("/api/v1/native/attest", {
@@ -2538,6 +2604,8 @@ def _attach_client_v2(window, instance_id, role="main"):
         save_reference=save_reference,
         buddy_placement=placement_callback(_BUDDY, "main"),
         publish_buddy_target=_BUDDY.publish_target,
+        # Hold-to-talk on a desktop hotkey (Windows), armed by the page only during push-to-talk voice.
+        voice_hotkey=window_hotkey(window),
     )
     return attach_native_client(
         window,
@@ -2557,6 +2625,22 @@ def _attach_client_v2(window, instance_id, role="main"):
 # browser app instead (parity row 14).
 main_window = webview.create_window(title, url, width=w, height=h, text_select=True)
 _NAMED_WINDOWS["main"] = main_window
+_READY_FILE = os.environ.get("ROW_BOT_WINDOW_READY_FILE") or ""
+_READY_SENT = []
+
+def _report_ready(*_args):
+    # The launcher waits for this before it counts the window as open; without it the browser opens.
+    if not _READY_FILE or _READY_SENT:
+        return
+    _READY_SENT.append(True)
+    try:
+        with open(_READY_FILE, "w", encoding="utf-8") as fh:
+            fh.write(f"ready pid={os.getpid()}\n")
+    except Exception:
+        pass
+
+main_window.events.loaded += _report_ready
+
 try:
     _attach_client_v2(main_window, _native_instance_id())
     _buddy_window_log("client-v2 native bridge ready; terminal capability registered")
@@ -2591,264 +2675,19 @@ webview.start(
 
 
 def _load_window_mode() -> str:
-    """Read the preferred window mode from app_config.json.
+    """The window mode saved in app_config.json: ``'native'`` (the default) or ``'browser'``.
 
-    Returns ``'ask'`` (default / first launch), ``'native'``, or ``'browser'``.
-    """
+    ``'ask'``, the default before 5.4, reads as ``'native'``: the app window opens first, and the browser
+    opens instead when it can't (``_open_window``)."""
     config_path = _row_bot_data_dir() / "app_config.json"
     try:
         import json
 
-        cfg = json.loads(config_path.read_text())
-        mode = cfg.get("window_mode", "ask")
-        if mode in ("ask", "native", "browser"):
-            return mode
+        cfg = json.loads(config_path.read_text(encoding="utf-8-sig"))  # Notepad may add a BOM.
+        if cfg.get("window_mode") == "browser":
+            return "browser"
     except Exception:
         pass
-    return "ask"
-
-
-# Tkinter chooser dialog — shown when window_mode is "ask".
-_CHOOSER_TK = r"""
-import os, sys
-
-py_dir = os.path.dirname(sys.executable)
-os.environ['PATH'] = py_dir + os.pathsep + os.environ.get('PATH', '')
-if os.name == 'nt':
-    if hasattr(os, 'add_dll_directory'):
-        os.add_dll_directory(py_dir)
-    for d in ('tcl/tcl8.6', 'tcl/tk8.6'):
-        p = os.path.join(py_dir, d)
-        if os.path.isdir(p):
-            os.environ['TCL_LIBRARY' if 'tcl8' in d else 'TK_LIBRARY'] = p
-    import ctypes
-    for dll in ('tcl86t.dll', 'tk86t.dll'):
-        p = os.path.join(py_dir, dll)
-        if os.path.exists(p):
-            try: ctypes.CDLL(p, winmode=0)
-            except OSError: pass
-import tkinter as tk
-
-GLYPH_PATH = sys.argv[1] if len(sys.argv) > 1 else ""
-ICON_PATH = sys.argv[2] if len(sys.argv) > 2 else ""
-BRAND_BLUE = sys.argv[3] if len(sys.argv) > 3 else "#4F78A4"
-RESULT_PATH = sys.argv[4] if len(sys.argv) > 4 else ""
-READY_MARKER = sys.argv[5] if len(sys.argv) > 5 else ""
-BG, GREY = "#1e1e1e", "#aaaaaa"
-choice = ["native"]
-
-def pick(mode):
-    choice[0] = mode
-    if RESULT_PATH:
-        try:
-            with open(RESULT_PATH, "w", encoding="utf-8") as fh:
-                fh.write(mode + "\n")
-        except Exception:
-            pass
-    root.destroy()
-
-root = tk.Tk()
-root.title("Row-Bot")
-root.configure(bg=BG)
-root.resizable(False, False)
-try:
-    if ICON_PATH and os.path.isfile(ICON_PATH):
-        root.iconbitmap(ICON_PATH)
-except Exception:
-    pass
-sx, sy = root.winfo_screenwidth(), root.winfo_screenheight()
-root.geometry(f"420x280+{(sx-420)//2}+{(sy-280)//2}")
-root.attributes("-topmost", True)
-
-try:
-    logo = tk.PhotoImage(file=GLYPH_PATH)
-    max_side = max(int(logo.width()), int(logo.height()), 1)
-    factor = max(1, round(max_side / 88))
-    if factor > 1:
-        logo = logo.subsample(factor, factor)
-    root._row_bot_logo = logo
-    tk.Label(root, image=logo, bg=BG).pack(pady=(20,0))
-except Exception:
-    tk.Label(root, text="RB", font=("Segoe UI", 30, "bold"), fg=BRAND_BLUE, bg=BG).pack(pady=(24,0))
-tk.Label(root, text="How would you like to open Row-Bot?",
-         font=("Segoe UI", 14), fg="#ffffff", bg=BG).pack(pady=(10,16))
-
-btn_frame = tk.Frame(root, bg=BG)
-btn_frame.pack()
-
-btn_cfg = dict(font=("Segoe UI", 12), width=18, cursor="hand2",
-               relief="flat", bd=0, pady=8)
-tk.Button(btn_frame, text="\U0001f5d4  Native Window", bg="#2a2a3e", fg="#ffffff",
-          activebackground="#3a3a5e", activeforeground="#ffffff",
-          command=lambda: pick("native"), **btn_cfg).pack(side="left", padx=8)
-tk.Button(btn_frame, text="\U0001f310  System Browser", bg="#2a2a3e", fg="#ffffff",
-          activebackground="#3a3a5e", activeforeground="#ffffff",
-          command=lambda: pick("browser"), **btn_cfg).pack(side="left", padx=8)
-
-tk.Label(root, text="To set a default, go to Settings \u2192 System.",
-         font=("Segoe UI", 10), fg=GREY, bg=BG).pack(pady=(16,0))
-
-root.protocol("WM_DELETE_WINDOW", lambda: pick("native"))
-try:
-    root.update_idletasks()
-    root.update()
-    if READY_MARKER:
-        with open(READY_MARKER, "w", encoding="utf-8") as fh:
-            fh.write(f"ready pid={os.getpid()}\n")
-except Exception:
-    pass
-root.mainloop()
-print(choice[0])
-"""
-
-# Console fallback chooser — used when tkinter is unavailable.
-_CHOOSER_CONSOLE = r"""
-import sys, os
-RESULT_PATH = sys.argv[1] if len(sys.argv) > 1 else ""
-if os.name == 'nt':
-    os.system('title Row-Bot')
-print()
-print("  Row-Bot")
-print("  " + "-" * 36)
-print()
-print("  How would you like to open Row-Bot?")
-print()
-print("  1) Native Window")
-print("  2) System Browser")
-print()
-print("  To set a default, go to")
-print("  Settings \u2192 System.")
-print()
-while True:
-    try:
-        c = input("  Enter 1 or 2: ").strip()
-    except (EOFError, KeyboardInterrupt):
-        c = "1"
-        break
-    if c in ("1", "2"):
-        break
-    print("  Please enter 1 or 2.")
-mode = "native" if c == "1" else "browser"
-if RESULT_PATH:
-    try:
-        with open(RESULT_PATH, "w", encoding="utf-8") as fh:
-            fh.write(mode + "\n")
-    except Exception:
-        pass
-print(mode)
-"""
-
-
-def _ask_window_mode() -> str:
-    """Show the first-run window chooser, defaulting quickly if it fails."""
-    log_dir = _row_bot_data_dir()
-    log_dir.mkdir(parents=True, exist_ok=True)
-    chooser_log = log_dir / "window-mode-chooser.log"
-    ready_marker = _helper_artifact_path("window-mode-chooser", "ready")
-    result_path = _helper_artifact_path("window-mode-chooser", "result")
-    _delete_if_exists(result_path)
-
-    proc = _start_launcher_helper(
-        name="window_mode_chooser_tk",
-        source=_CHOOSER_TK,
-        args=[
-            str(_APP_GLYPH_PATH),
-            str(_APP_ICON_PATH),
-            APP_BRAND_ACCENT,
-            str(result_path),
-        ],
-        ready_marker=ready_marker,
-        log_path=chooser_log,
-        ready_timeout=3.0,
-    )
-    if proc is not None:
-        exit_code = _wait_for_launcher_helper(
-            proc,
-            name="window_mode_chooser_tk",
-            timeout=120.0,
-            log_path=chooser_log,
-        )
-        if exit_code == 0 and result_path.exists():
-            result = (
-                result_path.read_text(encoding="utf-8", errors="replace")
-                .strip()
-                .splitlines()[-1]
-            )
-            if result in ("native", "browser"):
-                logger.info("User chose window mode: %s (GUI)", result)
-                return result
-        logger.warning(
-            "Window mode GUI chooser exited without a valid result (code %s, log=%s): %s",
-            exit_code,
-            chooser_log,
-            _launcher_helper_tail(chooser_log),
-        )
-    else:
-        logger.warning(
-            "Window mode GUI chooser unavailable; defaulting to native unless console fallback is explicitly enabled"
-        )
-
-    if (
-        sys.platform == "win32"
-        and os.environ.get("ROW_BOT_WINDOW_MODE_CONSOLE_FALLBACK") != "1"
-    ):
-        logger.info(
-            "Skipping Windows console window mode fallback; defaulting to native"
-        )
-        return "native"
-
-    try:
-        _delete_if_exists(result_path)
-        flags = 0
-        if sys.platform == "win32":
-            flags = subprocess.CREATE_NEW_CONSOLE
-            console_proc = subprocess.Popen(
-                [sys.executable, "-c", _CHOOSER_CONSOLE, str(result_path)],
-                creationflags=flags,
-            )
-            _wait_for_launcher_helper(
-                console_proc,
-                name="window_mode_chooser_console",
-                timeout=120.0,
-                log_path=chooser_log,
-            )
-            result = (
-                result_path.read_text(encoding="utf-8", errors="replace")
-                .strip()
-                .splitlines()[-1]
-                if result_path.exists()
-                else ""
-            )
-        else:
-            completed = subprocess.run(
-                [sys.executable, "-c", _CHOOSER_CONSOLE, str(result_path)],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                creationflags=flags,
-            )
-            if result_path.exists():
-                result = (
-                    result_path.read_text(encoding="utf-8", errors="replace")
-                    .strip()
-                    .splitlines()[-1]
-                )
-            else:
-                result = (
-                    completed.stdout.strip().splitlines()[-1]
-                    if completed.stdout.strip()
-                    else ""
-                )
-        if result in ("native", "browser"):
-            logger.info("User chose window mode: %s (console)", result)
-            return result
-    except Exception as exc:
-        logger.warning(
-            "Window mode chooser failed: %s; defaulting to native (log=%s): %s",
-            exc,
-            chooser_log,
-            _launcher_helper_tail(chooser_log),
-        )
     return "native"
 
 
@@ -2893,6 +2732,9 @@ def _open_window(
         # interpreter has no path file for them (Windows' has), so the window
         # gets the package's folder itself.
         env = dict(os.environ)
+        ready_file = _helper_artifact_path("window", "ready")
+        _delete_if_exists(ready_file)
+        env[_WINDOW_READY_ENV] = str(ready_file)
         env["PYTHONPATH"] = os.pathsep.join(
             path
             for path in (str(Path(__file__).resolve().parents[1]), env.get("PYTHONPATH", ""))
@@ -2905,18 +2747,22 @@ def _open_window(
             env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        # Ended with the launcher, however it ends: a window left alone shows a dead app.
+        _end_with_this_launcher(proc)
         if proc.stdin is None:
             raise RuntimeError("Native window script pipe is unavailable")
         proc.stdin.write(_WINDOW_SCRIPT)
         proc.stdin.close()
-        time.sleep(0.5)
-        if proc.poll() is not None:
-            logger.warning(
-                "Native window exited during startup; falling back to browser"
-            )
+        failure = _wait_for_window_ready(proc, ready_file)
+        if failure:
+            code = proc.returncode
+            _RowBotProcess._terminate_process(proc, label=f"{APP_DISPLAY_NAME} window", timeout=3, kill_tree=True)
+            logger.warning("Native window %s (code %s); opening the browser instead", failure.replace("_", " "), code)
+            _launch_event("native_window_fallback", port=port, fallback_reason=failure)
             webbrowser.open(_signed_in_client_url(port))
             return None
         logger.info("Native window opened (PID %s, port %s)", proc.pid, port)
+        _open_browser_if_window_fails(proc, port)
         return proc
     except Exception as exc:
         if proc is not None and proc.poll() is None:
@@ -2929,6 +2775,40 @@ def _open_window(
         )
         webbrowser.open(_signed_in_client_url(port))
         return None
+
+
+def _wait_for_window_ready(proc: subprocess.Popen, ready_file: Path) -> str:
+    """Wait until the window has loaded its page: ``''``, else ``exited_while_starting`` or ``did_not_load``."""
+    deadline = time.monotonic() + _WINDOW_READY_TIMEOUT
+    try:
+        while True:
+            if ready_file.exists():
+                return ""
+            if proc.poll() is not None:
+                return "exited_while_starting"
+            if time.monotonic() >= deadline:
+                return "did_not_load"
+            time.sleep(0.1)
+    finally:
+        _delete_if_exists(ready_file)
+
+
+def _open_browser_if_window_fails(window: subprocess.Popen, port: int) -> threading.Thread:
+    """A window that crashes after it opened opens the browser, once: closing or quitting it doesn't."""
+
+    def watch() -> None:
+        code = window.wait()
+        if (code in (0, _WINDOW_QUIT_EXIT_CODE) or window.pid in _ENDED_HERE or _EXIT_REQUESTED.is_set()
+                or _BROWSER_AFTER_WINDOW_FAILED.is_set()):
+            return
+        _BROWSER_AFTER_WINDOW_FAILED.set()
+        logger.warning("Native window ended unexpectedly (code %s); opening the browser", code)
+        _launch_event("native_window_fallback", port=port, fallback_reason="window_ended_unexpectedly")
+        webbrowser.open(_signed_in_client_url(port))
+
+    thread = threading.Thread(target=watch, daemon=True, name="row-bot-window-watch")
+    thread.start()
+    return thread
 
 
 def _wait_for_server(
@@ -2982,6 +2862,7 @@ class RowBotTray:
         )
         self._owns_server = False  # True if *we* started it
         self._restart_lock = threading.Lock()
+        self._crash_restarts = _CrashRestarts()
         self._launcher_control: LauncherControlServer | None = None
         self._window_proc: subprocess.Popen | None = None
         self._window_control_port: int | None = None
@@ -3332,6 +3213,12 @@ class RowBotTray:
                         except Exception:
                             pass
                         _log_startup_failure_hints(self._server._log_file)
+                # A server that stopped on its own starts again, so the window reconnects (G2).
+                if (self._owns_server and not self._quitting and not self._restart_lock.locked()
+                        and self._crash_restarts.allow()):
+                    logger.warning("%s server stopped on its own; starting it again", APP_DISPLAY_NAME)
+                    threading.Thread(target=self._restart_child_from_control, daemon=True,
+                                     name="row-bot-server-again").start()
 
             self._stop_event.wait(_POLL_INTERVAL)
 
@@ -3398,8 +3285,6 @@ class RowBotTray:
             requested_mode = self._preferred_mode or "saved"
             mode = self._preferred_mode or _load_window_mode()
             _stop_launcher_helper(splash_proc, name="splash_tk")
-            if mode == "ask":
-                mode = _ask_window_mode() if _has_display_server() else "browser"
             if mode == "browser":
                 _open_in_browser(self._port)
                 _write_launcher_state(
@@ -3486,11 +3371,31 @@ class RowBotTray:
 # ── Direct / headless launcher mode ─────────────────────────────────────────
 
 
+class _CrashRestarts:
+    """Starts of the server after it stopped on its own (a crash): at most ``LIMIT`` within ``WINDOW`` seconds, so a
+    server that fails at once isn't started over and over (G2: the window sat on "Connection interrupted")."""
+
+    LIMIT, WINDOW = 3, 600.0
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._times: list[float] = []
+
+    def allow(self) -> bool:
+        now = self._clock()
+        self._times = [when for when in self._times if now - when < self.WINDOW]
+        if len(self._times) >= self.LIMIT:
+            return False
+        self._times.append(now)
+        return True
+
+
 def _block_until_interrupted(
     server: _RowBotProcess | None,
     owns_server: bool,
     *,
     restart_in_progress: Callable[[], bool] | None = None,
+    restart: Callable[[], None] | None = None,
 ) -> None:
     stop_requested = threading.Event()
     previous_handlers: dict[int, object] = {}
@@ -3508,10 +3413,15 @@ def _block_until_interrupted(
                 signal.signal(signal_value, _request_stop)
             except (OSError, ValueError):
                 continue
+    crashes = _CrashRestarts()
     try:
         while not stop_requested.wait(1.0) and not _EXIT_REQUESTED.is_set():
             if owns_server and server is not None and not server.is_alive:
                 if restart_in_progress is not None and restart_in_progress():
+                    continue
+                if restart is not None and crashes.allow():
+                    logger.warning("%s server stopped on its own; starting it again", APP_DISPLAY_NAME)
+                    restart()
                     continue
                 raise RuntimeError(f"{APP_DISPLAY_NAME} server exited unexpectedly")
     except KeyboardInterrupt:
@@ -3755,10 +3665,6 @@ def _run_direct(args: argparse.Namespace) -> None:
             selected_mode = "browser"
         else:
             selected_mode = _load_window_mode()
-            if selected_mode == "ask":
-                selected_mode = (
-                    _ask_window_mode() if _has_display_server() else "browser"
-                )
     mode_for_state = selected_mode
     opened_mode = "server" if args.server or args.no_open else "browser"
     fallback_reason: str | None = None
@@ -3830,6 +3736,7 @@ def _run_direct(args: argparse.Namespace) -> None:
                 server,
                 owns_server=True,
                 restart_in_progress=restart_lock.locked,
+                restart=_restart_direct_child,
             )
         finally:
             with window_lock:
@@ -3863,14 +3770,24 @@ def _backup_family(path: Path, backup_dir: Path) -> list[tuple[Path, Path]]:
     return moved
 
 
+def _data_folder_alone(databases: list[Path]):
+    """``--reset-db``, ``--reset-tasks-db`` and ``--restore-data`` replace databases: never under a server (W6)."""
+    return alone(_row_bot_data_dir(), databases, message=RESET_IN_USE_MESSAGE)
+
+
 def _reset_tasks_db() -> int:
     data_dir = _row_bot_data_dir()
     tasks_db = get_tasks_db_path()
     backup_dir = data_dir / "recovery" / f"tasks-db-reset-{_timestamp()}"
-    moved = _backup_family(tasks_db, backup_dir)
-    from row_bot.tasks import ensure_task_schema
+    try:
+        with _data_folder_alone([tasks_db]):
+            moved = _backup_family(tasks_db, backup_dir)
+            from row_bot.tasks import ensure_task_schema
 
-    result = ensure_task_schema(repair=True, force=True)
+            result = ensure_task_schema(repair=True, force=True)
+    except FolderInUse as exc:
+        print(exc)
+        return 1
     logger.info("Data dir: %s", data_dir)
     logger.info("Tasks DB: %s", tasks_db)
     if moved:
@@ -3896,11 +3813,16 @@ def _reset_all_local_dbs() -> int:
         get_access_db_path(),
     ]
     moved: list[tuple[Path, Path]] = []
-    for db_path in dbs:
-        moved.extend(_backup_family(db_path, backup_dir))
-    from row_bot.tasks import ensure_task_schema
+    try:
+        with _data_folder_alone(dbs):
+            for db_path in dbs:
+                moved.extend(_backup_family(db_path, backup_dir))
+            from row_bot.tasks import ensure_task_schema
 
-    result = ensure_task_schema(repair=True, force=True)
+            result = ensure_task_schema(repair=True, force=True)
+    except FolderInUse as exc:
+        print(exc)
+        return 1
     logger.info("Data paths: %s", describe_data_paths())
     if moved:
         for src, dst in moved:
@@ -3916,6 +3838,40 @@ def _reset_all_local_dbs() -> int:
     return 0
 
 
+def _size_words(size: int) -> str:
+    """A file's size in the unit that fits it (W9): "20.0 GB", "3.4 MB", "512 KB"."""
+
+    for unit, scale in (("GB", 1024 ** 3), ("MB", 1024 ** 2)):
+        if size >= scale:
+            return f"{size / scale:.1f} {unit}"
+    return f"{max(1, round(size / 1024))} KB"
+
+
+def _compact_chats_at_start() -> None:
+    """A chat database left large by an older version gives its space back once, before the server opens it
+    (S9); the start-up window says what it's doing, and launcher.log what came of it (T1)."""
+    from row_bot import chat_compact
+
+    status = _helper_artifact_path("splash", "status")
+
+    def say() -> None:
+        try:
+            status.write_text("Making your chat history smaller (one time)…", encoding="utf-8")
+        except OSError:
+            pass
+
+    started = time.perf_counter()
+    try:
+        result = chat_compact.compact_at_start(get_threads_db_path(), on_start=say)
+    finally:
+        _delete_if_exists(status)
+    if "skipped" in result:
+        _launch_event("compact_chats", status="skipped", reason=result["skipped"])
+        return
+    _launch_event("compact_chats", status="compacted", bytes_before=result["before"], bytes_after=result["after"],
+                  removed=result["checkpoints"], duration_ms=round((time.perf_counter() - started) * 1000.0, 1))
+
+
 def _compact_chats() -> int:
     """``--compact-chats``: threads.db made small again, the old file kept beside it (R13)."""
     import sqlite3
@@ -3924,12 +3880,19 @@ def _compact_chats() -> int:
 
     try:
         result = chat_compact.compact(get_threads_db_path())
-    except (RuntimeError, OSError, sqlite3.Error) as exc:
+    except FolderInUse as exc:
+        print(exc)
+        return 1
+    except OSError as exc:
+        print(f"The chat database wasn't compacted: {exc.strerror or exc}")
+        return 1
+    except (RuntimeError, sqlite3.Error) as exc:
         print(f"The chat database wasn't compacted: {exc}")
         return 1
-    gb = 1024 ** 3
-    print(f"Chat database: {result['before'] / gb:.1f} GB -> {result['after'] / gb:.1f} GB "
-          f"({result['checkpoints']:,} old saved states removed).")
+    # The space can come back with no saved state removed: the copy leaves out unused pages (M13).
+    removed = result["checkpoints"]
+    what = f"{removed:,} old saved states removed" if removed else "unused space given back"
+    print(f"Chat database: {_size_words(result['before'])} -> {_size_words(result['after'])} ({what}).")
     print(f"The old file is kept as threads.db{chat_compact.KEPT_SUFFIX} beside it: delete it once Row-Bot "
           "opens your chats as before.")
     return 0
@@ -3955,24 +3918,36 @@ def _restore_data(selector: str | None = None) -> int:
         return 1
 
     pre_restore = recovery_root / f"pre-restore-{_timestamp()}"
+    try:
+        with _data_folder_alone([data_dir / name for name in _RESTORED_FILES if name.endswith(".db")]):
+            return _restore_from(source_dir, data_dir, pre_restore)
+    except FolderInUse as exc:
+        print(exc)
+        return 1
+
+
+_RESTORED_FILES = (
+    "tasks.db",
+    "tasks.db-wal",
+    "tasks.db-shm",
+    "memory.db",
+    "memory.db-wal",
+    "memory.db-shm",
+    "threads.db",
+    "threads.db-wal",
+    "threads.db-shm",
+    "mobile.db",
+    "mobile.db-wal",
+    "mobile.db-shm",
+    "usage.db",
+    "usage.db-wal",
+    "usage.db-shm",
+)
+
+
+def _restore_from(source_dir: Path, data_dir: Path, pre_restore: Path) -> int:
     restored: list[tuple[Path, Path]] = []
-    for name in (
-        "tasks.db",
-        "tasks.db-wal",
-        "tasks.db-shm",
-        "memory.db",
-        "memory.db-wal",
-        "memory.db-shm",
-        "threads.db",
-        "threads.db-wal",
-        "threads.db-shm",
-        "mobile.db",
-        "mobile.db-wal",
-        "mobile.db-shm",
-        "usage.db",
-        "usage.db-wal",
-        "usage.db-shm",
-    ):
+    for name in _RESTORED_FILES:
         src = source_dir / name
         if not src.exists():
             continue
@@ -4005,6 +3980,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     from row_bot.access.cli import add_remote_access_subcommands
 
     add_remote_access_subcommands(subparsers)
+    from row_bot.headless.cli import add_run_subcommand
+
+    add_run_subcommand(subparsers)
     plugins_parser = subparsers.add_parser("plugins", help="Plugin developer utilities")
     plugin_sub = plugins_parser.add_subparsers(dest="plugins_command", required=True)
     validate_parser = plugin_sub.add_parser(
@@ -4183,6 +4161,13 @@ def _request_update_apply(port: int, server: "_RowBotProcess") -> str:
 
 def main(argv: list[str] | None = None) -> None:
     global _ACTIVE_TRAY, _EARLY_SPLASH_PROC
+    args = _build_arg_parser().parse_args(argv)
+    if getattr(args, "command", "") == "run":
+        # Headless (``row-bot run``): before anything below touches a data folder, writes launcher.log or
+        # becomes another user. It picks its own data folder and starts no server, tray or window.
+        from row_bot.headless.cli import dispatch_run_command
+
+        raise SystemExit(dispatch_run_command(args))
     # A host that starts the container as root (Railway): the data folder becomes the image user's, and
     # Row-Bot becomes that user for good, before it writes anything, reads a secret or starts a program.
     from row_bot.container_user import ContainerUserError, run_as_container_user
@@ -4200,7 +4185,6 @@ def main(argv: list[str] | None = None) -> None:
         cwd=os.getcwd(),
         frozen=getattr(sys, "frozen", False),
     )
-    args = _build_arg_parser().parse_args(argv)
     if getattr(args, "command", "") == "access":
         from row_bot.access.cli import dispatch_access_command
 
@@ -4293,6 +4277,7 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(_restore_data(args.restore_data))
     if args.compact_chats:
         raise SystemExit(_compact_chats())
+    _compact_chats_at_start()
 
     # Until the app is up, a second start leaves opening the window to this one.
     _write_launcher_state(

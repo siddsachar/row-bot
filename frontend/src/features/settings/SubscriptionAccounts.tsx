@@ -57,6 +57,8 @@ export type SubscriptionAccountsProps = {
   initialAction?: 'connect' | 'manage' | 'disconnect';
   /** The saved sign-in can't be used any more: it says so and offers Reconnect (B342). */
   signInExpired?: boolean;
+  /** Whether the provider's card counts the sign-in as connected: a saved one that can't be read isn't (R1). */
+  connectedHere?: boolean;
   /** Start the sign-in at once, when nothing else is in progress (U3's one click). */
   autoStart?: boolean;
   /** Runs inside the click that starts a sign-in, before anything is sent. */
@@ -169,6 +171,8 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
       'snapshot',
       null,
     );
+  // Accounts re-read after a stale start, used by its one retry.
+  const latest = useRef<SubscriptionAccountsSnapshot | null>(null);
   const [provider, setProvider] = useProviderSettingsValue<
     SubscriptionFlowSnapshot['provider_id']
   >(session, 'provider', 'codex');
@@ -198,10 +202,16 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
   const [error, setError] = useProviderSettingsValue(session, 'error', '');
   const [notice, setNotice] = useProviderSettingsValue(session, 'notice', '');
   const epoch = useRef(0);
+  // The sign-in page opens from the window that pressed Connect, in its own
+  // browser (V3); the "Open sign-in page" link stays for a blocked one.
+  const openPage = useContext(RuntimeContext)?.platform.openExternal;
   const locked = !!busy || !!pending || cancelling || !session.active;
   const account = snapshot?.accounts.find(
     (item) => item.provider_id === provider,
   );
+  // Saved, but its card says it isn't connected: the sign-in can't be read here (R1).
+  const savedButUnread =
+    props.connectedHere === false && provider === props.initialProvider;
   const active =
     !!flow &&
     (!flow.quiescent ||
@@ -278,11 +288,12 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
     setProvider,
     session,
   ]);
-  async function performDirect(operation: Action) {
+  async function performDirect(operation: Action, retried = false) {
     if (locked || !snapshot) return;
     const intent: Intent = {
       provider_id: provider,
-      provider_revision: snapshot.revision,
+      provider_revision:
+        (retried && latest.current?.revision) || snapshot.revision,
       operation,
       ...(operation === 'submit' ? { value: code } : {}),
       ...(['check', 'submit'].includes(operation) && flow
@@ -313,8 +324,27 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
       )
         throw { code: 'revision_conflict' };
     } catch (cause) {
-      setError(clientError(cause).message);
+      // Something else saved the accounts meanwhile (a model list, an expired
+      // sign-in): read them again and start once more, instead of asking.
+      if (
+        operation === 'start' &&
+        !retried &&
+        clientError(cause).code === 'revision_conflict'
+      ) {
+        try {
+          latest.current = await props.load();
+          if (latest.current) {
+            setSnapshot(latest.current);
+            setBusy('');
+            return performDirect(operation, true);
+          }
+        } catch {
+          /* The conflict below is shown instead. */
+        }
+      }
       setBusy('');
+      if (forgotten(cause)) return;
+      setError(clientError(cause).message);
       if (operation === 'start') props.onStarted?.(null);
       return;
     }
@@ -342,7 +372,12 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
       setCode('');
       setPending(null);
       session.resolved();
-      if (operation === 'start') props.onStarted?.(result.flow ?? null);
+      if (operation === 'start' && props.onStarted)
+        props.onStarted(result.flow ?? null);
+      else if (operation === 'start') {
+        const page = safeLogin(result.flow?.authorization_url ?? null);
+        if (page) void openPage?.(page);
+      }
       // A check that is still waiting says nothing (the status line does).
       setNotice(
         operation === 'check'
@@ -355,6 +390,7 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
       );
       if (generation === epoch.current) props.onSaved(result.accounts);
     } catch (cause) {
+      if (forgotten(cause)) return;
       const refused = clientError(cause);
       setError(refused.message);
       if (operation === 'start') props.onStarted?.(null);
@@ -389,6 +425,21 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
     // performDirect reads the current session; the guard runs it once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.autoStart, snapshot, locked, retained, provider]);
+  /**
+   * The server no longer has this sign-in (Row-Bot restarted, or it ended):
+   * it's cleared so Connect starts a new one (V3). False for any other refusal.
+   */
+  function forgotten(cause: unknown) {
+    if (clientError(cause).code !== 'subscription_flow_unavailable')
+      return false;
+    setFlow(null);
+    setPending(null);
+    setCode('');
+    session.resolved();
+    setError('');
+    setNotice('That sign-in has ended. Connect to start a new one.');
+    return true;
+  }
   async function readReceipt() {
     if (busy || !pending || !session.active) return;
     const abort = session.read();
@@ -481,7 +532,8 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
         }
       }
     } catch (cause) {
-      if (!abort.signal.aborted) setError(clientError(cause).message);
+      if (!abort.signal.aborted && !forgotten(cause))
+        setError(clientError(cause).message);
     } finally {
       session.finishRead(abort);
       setBusy('');
@@ -602,14 +654,17 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
           <p>
             {account.saved_state === 'saved' && props.signInExpired
               ? 'Sign-in expired'
-              : account.saved_state === 'saved'
-                ? 'Connected'
-                : account.saved_state === 'metadata_only'
-                  ? 'CLI login referenced'
-                  : 'Not connected'}
+              : account.saved_state === 'saved' && savedButUnread
+                ? 'Not connected'
+                : account.saved_state === 'saved'
+                  ? 'Connected'
+                  : account.saved_state === 'metadata_only'
+                    ? 'CLI login referenced'
+                    : 'Not connected'}
             {/* An access token renews itself; only a time still ahead means anything. */}
             {account.expires_at &&
             !props.signInExpired &&
+            !savedButUnread &&
             (parseTimestamp(account.expires_at)?.getTime() ?? 0) > Date.now()
               ? ` · Expires ${parseTimestamp(account.expires_at)?.toLocaleString() ?? account.expires_at}`
               : ''}

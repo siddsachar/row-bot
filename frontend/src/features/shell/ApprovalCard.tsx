@@ -1,20 +1,29 @@
 import { useEffect, useState } from 'react';
 import {
+  CircleDollarSign,
+  FlaskConical,
   Folder,
   HatGlasses,
+  Infinity as AlwaysIcon,
   Pencil,
   Power,
+  Settings2,
   ShieldAlert,
   ShieldCheck,
   ShieldQuestion,
+  SquareArrowOutUpRight,
+  X,
 } from 'lucide-react';
 import type {
   ApprovalAnswer,
+  ApprovalPrice,
   ApprovalQuestion,
   ApprovalSetup,
   ApprovalView,
+  SettingChange,
   XPostEdit,
 } from '../../api/types';
+import { AppLink } from '../../ui/app-link';
 import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
@@ -29,6 +38,7 @@ import {
 } from '../../ui/primitives';
 import { absoluteTime, humanizeToken, relativeTime } from '../../ui/format';
 import { PHONE_LAYOUT, useMedia } from '../../ui/use-media';
+import SandboxKeepCard from './SandboxKeepCard';
 import FolderSetupCard from './FolderSetupCard';
 import { BrowserThumbnail } from '../browser/BrowserThumbnail';
 import { ComputerThumbnail } from './ComputerStep';
@@ -36,6 +46,7 @@ import { requestBrowserPane } from '../browser/open-pane';
 import QuestionCard from './QuestionCard';
 import XPostDetails, { XPostEditor } from './XPostDetails';
 import { resolveApproval } from './resolve-approval';
+import { AlwaysAllowSheet } from './AlwaysAllow';
 import { AppIcon } from '../apps/parts';
 import { WaitingSince } from './waiting-since';
 import { readPendingApprovalsNow } from './pending-approvals';
@@ -57,6 +68,7 @@ type Hint_ = {
   reason?: string;
   risk_class?: string;
   setup?: ApprovalSetup | null;
+  setting_change?: SettingChange | null;
   reviewer_reason?: string;
   question?: string;
   questions?: ApprovalQuestion[];
@@ -70,6 +82,44 @@ function ReviewerNote({ reason }: { reason?: string }) {
     <small className="approval-card-meta approval-card-reviewer">
       <ShieldQuestion aria-hidden size={13} />
       The reviewer asked you: {reason}
+    </small>
+  );
+}
+
+/** Dollars as the card says them: "$0.40", or "under $0.01" for a fraction of a cent. */
+function dollars(value: number, floor = false): string {
+  if (value < 0.01) return floor ? '$0.01' : 'under $0.01';
+  return `$${value.toFixed(2)}`;
+}
+
+/** A paid picture or video's price in words (D4): "About $0.40", "About $0.01–$0.21", "Price unknown". */
+export function priceWords(price: ApprovalPrice): string {
+  const { low_usd: low, high_usd: high } = price;
+  if (price.status !== 'known' || low == null || high == null)
+    return 'Price unknown';
+  if (dollars(low) === dollars(high))
+    return low < 0.01 ? 'Under $0.01' : `About ${dollars(low)}`;
+  return `About ${dollars(low, true)}–${dollars(high)}`;
+}
+
+/** Where the price comes from, or why there is none. */
+function priceBasis(price: ApprovalPrice): string {
+  return price.status === 'known' && price.basis
+    ? price.basis
+    : 'Row-Bot has no list price for this model';
+}
+
+/** A paid picture or video: what it costs, roughly, and where that comes from (quiet, one line). */
+function PriceNote({ price }: { price?: ApprovalPrice | null }) {
+  if (!price) return null;
+  return (
+    <small
+      className="approval-card-meta approval-card-price"
+      data-status={price.status}
+    >
+      <CircleDollarSign aria-hidden size={13} />
+      <span className="approval-card-price-words">{priceWords(price)}</span>
+      <span className="approval-card-price-basis">({priceBasis(price)})</span>
     </small>
   );
 }
@@ -135,6 +185,8 @@ const ALLOW_IN_CHAT =
   'Approves this, and actions like it later in this chat, without asking. Sending, posting, deleting and paying still ask.';
 const AUTO_IN_CHAT =
   'Approves this and switches this chat to Auto: a reviewer approves what matches your request, and anything else still asks you.';
+const ALWAYS_ALLOW =
+  'Approve this now and from now on, in any chat. You’ll see what it would have covered first.';
 
 function ApprovalDetails({
   view,
@@ -179,6 +231,14 @@ function ApprovalDetails({
           <>
             <dt>Risk</dt>
             <dd>{risk}</dd>
+          </>
+        )}
+        {view.price && (
+          <>
+            <dt>Price</dt>
+            <dd>
+              {priceWords(view.price)} ({priceBasis(view.price)})
+            </dd>
           </>
         )}
         <dt>This approval covers</dt>
@@ -246,7 +306,9 @@ function editableTarget(target: EventTarget | null) {
  * An inline card anchored at the step that needs a decision: what will
  * happen, how risky it is, and Approve (⌘↵) / Deny. Under Auto it says, quietly,
  * why the reviewer asked rather than approving. "Use Auto in this chat"
- * switches the conversation to reviewed Auto, then approves.
+ * switches the conversation to reviewed Auto, then approves. "Always allow…"
+ * (D1, only on a card the server marks rule_eligible) shows the rule the server
+ * would make from this card and its 30-day dry run, then saves it and approves.
  *
  * Turning on a tool the work needs is a setup card instead (decision 12):
  * "Turn on Web search?" with Turn on (⌘↵) / Not now, in place of sending
@@ -333,6 +395,66 @@ export default function ApprovalCard({
       setError(clientError(cause).message);
       setBusy(false);
     }
+  }
+  /**
+   * Always allow… (D1): the server makes the rule from this card (the client
+   * names only the approval, as the person saw it), then the same command
+   * approves the card.
+   */
+  async function saveRule() {
+    if (!view) return;
+    const identity = crypto.randomUUID();
+    let seen = view;
+    const create = (nonce: string) =>
+      controller.createApprovalRule({
+        approval_id: id,
+        nonce,
+        command_id: identity,
+      });
+    try {
+      await create(seen.nonce);
+    } catch (cause) {
+      if (clientError(cause).code !== 'approval_expired') throw cause;
+      const fresh = await controller.approval(id).catch(() => null);
+      if (!fresh?.nonce || fresh.revision !== view.revision) throw cause;
+      seen = fresh;
+      await create(fresh.nonce);
+    }
+    overlay.close();
+    setBusy(true);
+    try {
+      await resolveApproval(
+        controller,
+        id,
+        seen,
+        { decision: 'approve' },
+        identity,
+      );
+      setResolution('Approved, and saved as a rule.');
+      readPendingApprovalsNow(controller.pendingApprovals);
+      onResolved?.();
+    } catch (cause) {
+      setError(clientError(cause).message);
+      setBusy(false);
+    }
+  }
+  function openAlwaysAllow() {
+    if (!view || busy || resolution) return;
+    overlay.open({
+      kind: 'sheet',
+      // From an approval's sheet (Home on a phone), Back returns to it.
+      over: true,
+      title: 'Always allow this?',
+      description: 'Approve it now and from now on, in any of your chats.',
+      content: (
+        <AlwaysAllowSheet
+          approvalId={id}
+          dryRun={(body, signal) => controller.dryRunApprovalRule(body, signal)}
+          onSave={saveRule}
+          onCancel={() => overlay.close()}
+        />
+      ),
+    });
   }
   /** An X post edited on its card (G2): Row-Bot asks again with it. */
   async function saveEdit(edit: XPostEdit) {
@@ -509,6 +631,16 @@ export default function ApprovalCard({
           },
         ]
       : []),
+    ...(view?.rule_eligible
+      ? [
+          {
+            label: 'Always allow…',
+            description: ALWAYS_ALLOW,
+            icon: <AlwaysIcon size={16} />,
+            onSelect: openAlwaysAllow,
+          },
+        ]
+      : []),
     ...(onAllowInChat
       ? [
           {
@@ -604,39 +736,89 @@ export default function ApprovalCard({
         )}
       </aside>
     );
-  if (setup)
+  // Keeping one of a sandbox's workflows, skills or agents here (X2).
+  const keep = view?.sandbox_keep ?? null;
+  if (keep)
+    return (
+      <SandboxKeepCard
+        keep={keep}
+        settled={!view || busy || Boolean(resolution)}
+        phone={phone}
+        keyboard={keyboard}
+        shortcut={shortcut}
+        resolution={resolution}
+        error={error}
+        onDecide={(decision) => void resolve(decision)}
+      />
+    );
+  // A setting Row-Bot would change, or a tool it would turn on: the change in
+  // words with its row, one primary button, and icons for Settings and Not now.
+  const change = view?.setting_change ?? hint?.setting_change ?? null;
+  if (change || setup?.kind === 'tool') {
+    const turnOn = setup?.kind === 'tool' ? setup.label : '';
+    const title = turnOn ? `Turn on ${turnOn}?` : `Change ${change?.label}?`;
+    // A change's reason is the change itself, shown above in words; only Turn on says why.
+    const reason = turnOn
+      ? view?.reason || hint?.reason || `Row-Bot needs ${turnOn} for this.`
+      : '';
+    const settled = !view || busy || Boolean(resolution);
     return (
       <aside
         className="approval-card"
-        data-kind="setup"
-        aria-label={`Turn on ${setup.label}`}
+        data-kind="setting"
+        data-layout={phone ? 'phone' : undefined}
+        aria-label={turnOn ? `Turn on ${turnOn}` : `Change ${change?.label}`}
       >
         <span className="approval-card-icon" aria-hidden>
-          <Power />
+          {turnOn ? <Power /> : <Settings2 />}
         </span>
         <div className="approval-card-context">
-          <strong>Turn on {setup.label}?</strong>
-          <span className="approval-card-reason">
-            {view?.reason ||
-              hint?.reason ||
-              `Row-Bot needs ${setup.label} for this.`}
-          </span>
+          <strong>{title}</strong>
+          {change && !turnOn && (
+            <span className="approval-card-change">
+              {change.before && (
+                <>
+                  <span className="approval-card-before">{change.before}</span>
+                  <span aria-label="becomes"> → </span>
+                </>
+              )}
+              <span className="approval-card-after">{change.after}</span>
+            </span>
+          )}
+          {reason && <span className="approval-card-reason">{reason}</span>}
+          <ReviewerNote
+            reason={view?.reviewer_reason || hint?.reviewer_reason}
+          />
         </div>
         <div className="approval-card-actions">
-          <Button
-            disabled={!view || busy || Boolean(resolution)}
+          {change?.href && (
+            <Hint label="Show in Settings">
+              <AppLink
+                className="button ghost icon-button icon-action"
+                to={change.href}
+                aria-label="Show in Settings"
+              >
+                <SquareArrowOutUpRight size={16} aria-hidden />
+              </AppLink>
+            </Hint>
+          )}
+          <IconButton
+            label="Not now"
+            disabled={settled}
             onClick={() => void resolve('reject')}
           >
-            Not now
-          </Button>
+            <X size={16} aria-hidden />
+          </IconButton>
           <Button
             variant="primary"
-            aria-keyshortcuts="Control+Enter Meta+Enter"
-            disabled={!view || busy || Boolean(resolution)}
+            aria-keyshortcuts={
+              shortcut ? 'Control+Enter Meta+Enter' : undefined
+            }
+            disabled={settled}
             onClick={() => void resolve('approve')}
           >
-            Turn on
-            {keyboard && (
+            {turnOn ? 'Turn on' : 'Change'}
+            {keyboard && shortcut && (
               <span aria-hidden className="approval-card-kbd">
                 <Kbd keys="Mod+Enter" />
               </span>
@@ -645,9 +827,13 @@ export default function ApprovalCard({
         </div>
         {resolution && (
           <p role="status" className="approval-card-status">
-            {resolution === 'Approval submitted.'
-              ? `Turning on ${setup.label}…`
-              : `${setup.label} stays off.`}
+            {resolution !== 'Approval submitted.'
+              ? turnOn
+                ? `${turnOn} stays off.`
+                : `${change?.label} stays as it was.`
+              : turnOn
+                ? `Turning on ${turnOn}…`
+                : `Changing ${change?.label}…`}
           </p>
         )}
         {error && (
@@ -657,6 +843,7 @@ export default function ApprovalCard({
         )}
       </aside>
     );
+  }
   return (
     <aside
       className="approval-card"
@@ -668,11 +855,22 @@ export default function ApprovalCard({
       data-risk={risk}
     >
       <span className="approval-card-icon" aria-hidden>
-        {app ? <AppIcon icon={app.icon} size={24} /> : <ShieldAlert />}
+        {app ? (
+          <AppIcon icon={app.icon} size={24} />
+        ) : view?.sandbox ? (
+          <FlaskConical />
+        ) : (
+          <ShieldAlert />
+        )}
       </span>
       {view ? (
         <>
           <div className="approval-card-context">
+            {view.sandbox && (
+              <span className="question-card-chip approval-card-sandbox">
+                Sandbox
+              </span>
+            )}
             {app && <span className="approval-card-app">{app.name}</span>}
             <strong>{question}</strong>
             {conversationId && browserAction(view.action_label) && (
@@ -696,7 +894,11 @@ export default function ApprovalCard({
             ) : (
               <span
                 className="approval-card-reason"
-                data-fields={fieldsWritten(view) || undefined}
+                data-fields={
+                  fieldsWritten(view) ||
+                  reasonWords(view).includes('\n') ||
+                  undefined
+                }
               >
                 {reasonWords(view)}
               </span>
@@ -704,6 +906,10 @@ export default function ApprovalCard({
             {argument && (
               <code className="approval-card-argument">{argument}</code>
             )}
+            {view.sandbox?.hint && (
+              <small className="approval-card-meta">{view.sandbox.hint}</small>
+            )}
+            <PriceNote price={view.price} />
             <ReviewerNote
               reason={view.reviewer_reason || hint?.reviewer_reason}
             />
@@ -753,6 +959,18 @@ export default function ApprovalCard({
                 >
                   <Pencil size={16} aria-hidden />
                 </IconButton>
+              )}
+              {view.rule_eligible && (
+                <Hint label={`Always allow… ${ALWAYS_ALLOW}`}>
+                  <IconButton
+                    label="Always allow…"
+                    tooltip={false}
+                    disabled={settled}
+                    onClick={openAlwaysAllow}
+                  >
+                    <AlwaysIcon size={16} aria-hidden />
+                  </IconButton>
+                </Hint>
               )}
               {details}
               {deny}

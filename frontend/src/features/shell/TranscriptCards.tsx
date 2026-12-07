@@ -1,31 +1,49 @@
-import { createContext, useContext, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   FolderCode,
+  Layers,
   Link2,
   MessageCircleQuestion,
   Palette,
+  Settings2,
+  SquareArrowOutUpRight,
+  Undo2,
 } from 'lucide-react';
 import type {
   EventRecord,
   ResourceView,
+  SettingChange,
   TraceAppRef,
   TraceQuestionAnswer,
   TranscriptTraceGroup,
 } from '../../api/types';
 import { clientError } from '../../api/errors';
 import { useOverlay } from '../../ui/overlays';
-import { Button, Disclosure, Input } from '../../ui/primitives';
+import { AppLink } from '../../ui/app-link';
+import {
+  Button,
+  Disclosure,
+  Hint,
+  IconButton,
+  Input,
+} from '../../ui/primitives';
+import { useOptionalRuntime } from '../../runtime';
 import ChatConnect from '../apps/ChatConnect';
 import AppViewFrame from '../apps/AppViewFrame';
 import { ProcessCard } from './BackgroundProcess';
 import { RecordingCard } from './RecordingCard';
+import { RecordingIoContext, recordingLive, useRecordings } from './recordings';
+import { VideoEditIoContext, editLive, useVideoEdits } from './video-edits';
 import { VideoEditCard } from './VideoEditCard';
 import { DeliveryCard } from './DeliveryCard';
+import { SandboxCard, SandboxReplyCard } from './SandboxCard';
 import { SandboxJobCard } from './SandboxJobCard';
 import { SandboxPrepareOffer } from './SandboxPrepare';
 import { PageCard } from '../pages/PageCard';
 import { VideoProjectCard } from '../video/VideoProjectCard';
 import { LinkedConversationCard } from './LinkedConversationCard';
+import { MediaPreview } from './MediaPreview';
+import type { GeneratedMedia } from './TranscriptMessage';
 
 /**
  * Cards the assistant leaves in a turn (decision 12): a design or code folder
@@ -72,12 +90,23 @@ export type TranscriptCard =
   | { kind: 'sandbox_job'; jobId: string }
   /** A sandbox test run that couldn't start for want of its tools: Prepare sandbox (F18). */
   | { kind: 'sandbox_offer'; reason: string }
+  /** A sandbox (a second Row-Bot on made-up data) a step made or changed: its Settings row (§5). */
+  | { kind: 'row_bot_sandbox'; sandboxId: string }
+  /** What a sandbox said back to a send or answer, quoted under its name (§5). */
+  | { kind: 'sandbox_reply'; callId: string; name: string; reply: string }
   /** A page a step made or changed, with Open (N5). */
   | { kind: 'page'; pageId: string }
   /** A video project a step made or changed, with Open (5.3.1 B3). */
   | { kind: 'video_project'; projectId: string }
   /** A conversation this one started or proposed, followed by its link (5.3.1 C). */
   | { kind: 'linked'; linkId: string; title: string }
+  /** A setting Row-Bot changed, with Undo (its result message) and its row. */
+  | {
+      kind: 'setting';
+      callId: string;
+      messageId: string;
+      change: SettingChange;
+    }
   /** Row-Bot's question, answered (or skipped), collapsed to what was chosen (N4). */
   | {
       kind: 'answer';
@@ -90,8 +119,19 @@ type Specialization = NonNullable<
   TranscriptTraceGroup['items'][number]['specialization']
 >;
 
-export function cardOf(value: Specialization | null | undefined, callId = '') {
+export function cardOf(
+  value: Specialization | null | undefined,
+  callId = '',
+  messageId = '',
+) {
   if (!value) return null;
+  if (value.kind === 'setting_change' && value.setting_change)
+    return {
+      kind: 'setting',
+      callId,
+      messageId,
+      change: value.setting_change,
+    } satisfies TranscriptCard;
   if (
     value.kind === 'question_answered' &&
     (value.outcome === 'answered' ||
@@ -146,6 +186,18 @@ export function cardOf(value: Specialization | null | undefined, callId = '') {
     } satisfies TranscriptCard;
   if (value.kind === 'page' && value.page_id)
     return { kind: 'page', pageId: value.page_id } satisfies TranscriptCard;
+  if (value.kind === 'sandbox_reply' && value.display_name && value.reply)
+    return {
+      kind: 'sandbox_reply',
+      callId,
+      name: value.display_name,
+      reply: value.reply,
+    } satisfies TranscriptCard;
+  if (value.kind === 'row_bot_sandbox' && value.sandbox_id)
+    return {
+      kind: 'row_bot_sandbox',
+      sandboxId: value.sandbox_id,
+    } satisfies TranscriptCard;
   if (value.kind === 'video_project' && value.project_id)
     return {
       kind: 'video_project',
@@ -177,6 +229,7 @@ export function cardOf(value: Specialization | null | undefined, callId = '') {
 }
 
 export function cardKey(card: TranscriptCard) {
+  if (card.kind === 'setting') return `setting:${card.callId}`;
   return card.kind === 'resource'
     ? `resource:${card.bindingId}`
     : card.kind === 'apps'
@@ -203,7 +256,11 @@ export function cardKey(card: TranscriptCard) {
                           ? `sandbox_job:${card.jobId}`
                           : card.kind === 'sandbox_offer'
                             ? 'sandbox_offer'
-                            : `connect:${card.target}`;
+                            : card.kind === 'row_bot_sandbox'
+                              ? `row_bot_sandbox:${card.sandboxId}`
+                              : card.kind === 'sandbox_reply'
+                                ? `sandbox_reply:${card.callId}`
+                                : `connect:${card.target}`;
 }
 
 export function tracedCards(groups: TranscriptTraceGroup[]): TranscriptCard[] {
@@ -214,7 +271,7 @@ export function tracedCards(groups: TranscriptTraceGroup[]): TranscriptCard[] {
       const card: TranscriptCard | null =
         item.app?.view && item.status === 'succeeded'
           ? { kind: 'view', callId: item.call_id, app: item.app }
-          : cardOf(item.specialization, item.call_id);
+          : cardOf(item.specialization, item.call_id, item.result_message_id);
       if (!card || seen.has(cardKey(card))) continue;
       seen.add(cardKey(card));
       cards.push(card);
@@ -422,6 +479,113 @@ function ResourceCard({
   );
 }
 
+type UndoState = 'idle' | 'busy' | 'undone' | 'changed_since' | 'unavailable';
+
+/**
+ * A setting Row-Bot changed: what it is now, Undo (the person's own action:
+ * nothing is asked, and it refuses if the setting changed since), and its row
+ * in Settings.
+ */
+function SettingCard({
+  card,
+  conversation,
+}: {
+  card: Extract<TranscriptCard, { kind: 'setting' }>;
+  conversation?: string | null;
+}) {
+  const runtime = useOptionalRuntime();
+  const [state, setState] = useState<UndoState>('idle');
+  const [note, setNote] = useState('');
+  const { label, before, after, href } = card.change;
+  const turnedOn = before === 'Off' && after === 'On';
+  async function undo() {
+    if (!runtime || !conversation || !card.messageId || state === 'busy')
+      return;
+    setState('busy');
+    setNote('');
+    try {
+      const result = await runtime.controller.undoSettingChange(
+        conversation,
+        card.messageId,
+      );
+      setState(result?.status ?? 'unavailable');
+      if (result && result.status !== 'undone') setNote(result.message);
+    } catch (cause) {
+      setState('idle');
+      setNote(clientError(cause).message);
+    }
+  }
+  const canUndo =
+    Boolean(before && card.messageId && conversation && runtime) &&
+    state !== 'undone';
+  return (
+    <div
+      className="transcript-card"
+      data-kind="setting"
+      role="group"
+      aria-label={state === 'undone' ? `Undone: ${label}` : `Changed ${label}`}
+    >
+      <Settings2 className="transcript-card-icon" aria-hidden />
+      <div className="transcript-card-text">
+        <span>
+          {state === 'undone' ? (
+            <>
+              Undone: <strong>{label}</strong> is back to {before}
+            </>
+          ) : turnedOn ? (
+            <>
+              Turned on <strong>{label}</strong>
+            </>
+          ) : (
+            <>
+              Changed <strong>{label}</strong> to {after}
+            </>
+          )}
+        </span>
+      </div>
+      <div className="transcript-card-actions">
+        {canUndo && (
+          <IconButton
+            size="sm"
+            label={
+              state === 'changed_since'
+                ? 'Changed since: open Settings to change it'
+                : turnedOn
+                  ? 'Turn it off again'
+                  : `Undo: back to ${before}`
+            }
+            disabled={
+              state === 'busy' ||
+              state === 'changed_since' ||
+              state === 'unavailable'
+            }
+            aria-busy={state === 'busy' || undefined}
+            onClick={() => void undo()}
+          >
+            <Undo2 size={15} aria-hidden />
+          </IconButton>
+        )}
+        {href && (
+          <Hint label="Show in Settings">
+            <AppLink
+              className="button ghost icon-button icon-action icon-action-sm"
+              to={href}
+              aria-label="Show in Settings"
+            >
+              <SquareArrowOutUpRight size={15} aria-hidden />
+            </AppLink>
+          </Hint>
+        )}
+      </div>
+      {note && (
+        <p role="status" className="transcript-card-error">
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function ConnectCard({
   card,
 }: {
@@ -517,42 +681,140 @@ function AnsweredCard({
 
 export function TranscriptCards({
   cards,
-  earlier = [],
   live = false,
   conversation,
 }: {
   cards: TranscriptCard[];
-  /** Earlier versions of this reply's newest video, folded under it. */
-  earlier?: TranscriptCard[];
   live?: boolean;
   /** The chat a view belongs to; views show only where it is known. */
   conversation?: string | null;
 }) {
-  if (!cards.length && !earlier.length) return null;
+  if (!cards.length) return null;
+  return (
+    <div className="transcript-cards">
+      {cards.map((card) => (
+        <CardView
+          key={cardKey(card)}
+          card={card}
+          live={live}
+          conversation={conversation}
+        />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The working-file rows a person opened, by chat and first file. A finished
+ * turn's saved reply takes over from the live one, so the row is drawn again:
+ * it stays open.
+ */
+const openWorking = new Set<string>();
+
+function workingKey(
+  working: { media: GeneratedMedia[]; cards: TranscriptCard[] },
+  conversation?: string | null,
+) {
+  const first =
+    working.media[0]?.reference ??
+    (working.cards[0] ? cardKey(working.cards[0]) : '');
+  return first ? `${conversation ?? ''}|${first}` : '';
+}
+
+/**
+ * What a reply made on the way (finals first): recordings, edits, frames,
+ * contact sheets and screenshots, as one quiet row under its steps,
+ * "12 working files". They load only when it is opened. A recording or an
+ * edit still running shows above it, with Stop, until it ends.
+ */
+export function WorkingFilesRow({
+  working,
+  conversation,
+}: {
+  working: { media: GeneratedMedia[]; cards: TranscriptCard[] };
+  conversation?: string | null;
+}) {
+  const key = workingKey(working, conversation);
+  const [open, setOpen] = useState(() => openWorking.has(key));
+  const toggle = (next: boolean) => {
+    setOpen(next);
+    if (!key) return;
+    if (next) openWorking.add(key);
+    else openWorking.delete(key);
+  };
+  const chat = conversation ?? undefined;
+  const recordings = useRecordings(useContext(RecordingIoContext), chat);
+  const edits = useVideoEdits(useContext(VideoEditIoContext), chat);
+  const { want: wantRecording } = recordings;
+  const { want: wantEdit } = edits;
+  const wanted = working.cards.map(cardKey).join();
+  useEffect(() => {
+    for (const key of wanted ? wanted.split(',') : []) {
+      const [kind, id] = key.split(':');
+      if (kind === 'recording') wantRecording(id);
+      else if (kind === 'video_edit') wantEdit(id);
+    }
+  }, [wantRecording, wantEdit, wanted]);
+  const running = new Set([
+    ...recordings.items
+      .filter(recordingLive)
+      .map((view) => `recording:${view.recording_id}`),
+    ...edits.items.filter(editLive).map((view) => `video_edit:${view.edit_id}`),
+  ]);
+  const live = working.cards.filter((card) => running.has(cardKey(card)));
+  const cards = working.cards.filter((card) => !running.has(cardKey(card)));
+  const count = working.media.length + cards.length;
   const show = (card: TranscriptCard) => (
     <CardView
       key={cardKey(card)}
       card={card}
-      live={live}
+      live={false}
       conversation={conversation}
     />
   );
   return (
-    <div className="transcript-cards">
-      {cards.map(show)}
-      {earlier.length > 0 && (
+    <>
+      {live.length > 0 && (
+        <div className="transcript-cards">{live.map(show)}</div>
+      )}
+      {count > 0 && (
         <Disclosure
-          className="transcript-earlier-videos"
+          className="transcript-working-files"
+          open={open}
+          onOpenChange={toggle}
           summary={
-            earlier.length === 1
-              ? '1 earlier version'
-              : `${earlier.length} earlier versions`
+            <span className="transcript-working-summary">
+              <Layers size={14} aria-hidden />
+              {count === 1 ? '1 working file' : `${count} working files`}
+            </span>
           }
         >
-          <div className="transcript-cards">{earlier.map(show)}</div>
+          {open && (
+            <>
+              {cards.length > 0 && (
+                <div className="transcript-cards">{cards.map(show)}</div>
+              )}
+              {working.media.length > 0 && (
+                <div
+                  className="message-media-grid working-media-grid"
+                  data-count={working.media.length}
+                >
+                  {working.media.map((item) => (
+                    <MediaPreview
+                      key={item.reference}
+                      reference={item.reference}
+                      mime={item.mime}
+                      caption={item.caption}
+                      label={item.label}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          )}
         </Disclosure>
       )}
-    </div>
+    </>
   );
 }
 
@@ -582,8 +844,14 @@ function CardView({
     <SandboxJobCard jobId={card.jobId} />
   ) : card.kind === 'sandbox_offer' ? (
     <SandboxPrepareOffer conversationId={conversation} reason={card.reason} />
+  ) : card.kind === 'row_bot_sandbox' ? (
+    <SandboxCard sandboxId={card.sandboxId} />
+  ) : card.kind === 'sandbox_reply' ? (
+    <SandboxReplyCard name={card.name} reply={card.reply} />
   ) : card.kind === 'answer' ? (
     <AnsweredCard card={card} />
+  ) : card.kind === 'setting' ? (
+    <SettingCard card={card} conversation={conversation} />
   ) : card.kind === 'page' ? (
     <PageCard pageId={card.pageId} conversationId={conversation} />
   ) : card.kind === 'video_project' ? (

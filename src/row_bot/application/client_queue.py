@@ -84,7 +84,7 @@ def freeze_context(config: dict, bindings: tuple, targets: list | None) -> dict:
         "configurable": {key: copy.deepcopy(config.get("configurable", {}).get(key)) for key in (
             "model_override", "approval_mode", "agent_profile_id", "runtime_mode", "runtime_surface",
             "agent_profile_snapshot", "agent_profile_frozen", "tool_allowlist", "reasoning_snapshot",
-            "app_scope") if key in config.get("configurable", {})},
+            "app_scope", "voice_mode", "voice_still") if key in config.get("configurable", {})},
         "bindings": [asdict(binding) for binding in bindings],
         "resource_revisions": {binding.binding_id: describe(binding).resource_revision for binding in bindings},
         "write_targets": copy.deepcopy(targets),
@@ -118,10 +118,18 @@ def _text(value: str) -> str:
     return value
 
 
+def _kept_out_ids(message: Any) -> tuple[str, ...]:
+    """What V17 already removed from a queued message: its providers' ids (and the sign-in code's mark)."""
+    items = (message.additional_kwargs.get("row_bot_ui") or {}).get("kept_out") or []
+    return tuple(str(item.get("provider_id") or "") for item in items if isinstance(item, dict))
+
+
 def enqueue(service: Any, conversation_id: str, submission_id: str, text: str, *, command_id: str = "") -> dict:
     from langchain_core.messages import HumanMessage
     from row_bot import threads
-    text = _text(text)
+    from row_bot.pasted_keys import kept_out, scrub
+    cleaned = scrub(_text(text))  # V17: a key or sign-in code never waits in the queue either
+    text = cleaned.text
     if not submission_id or len(submission_id) > 128:
         raise admissions.AdmissionError("invalid_submission_id")
     active = next((handle for handle in service.registry.active(conversation_id)
@@ -148,8 +156,9 @@ def enqueue(service: Any, conversation_id: str, submission_id: str, text: str, *
             conn.execute("UPDATE conversation_lifecycle SET next_sequence=? WHERE conversation_id=?", (sequence, conversation_id))
             conn.execute("INSERT INTO generation_passes(pass_id,conversation_id,submission_id,generation_id,admission_sequence,state,command_id,queue_state,queue_source_generation_id,queue_epoch) VALUES(?,?,?,?,?,'queue_preparing',?,'preparing',?,?)",
                          (pass_id, conversation_id, submission_id, generation_id, sequence, command_id, active.generation_id, service.server_epoch))
-        messages.append(HumanMessage(content=text, id=submission_id,
-                                     additional_kwargs={"client_queue": {"revision": 0, "context": context}}))
+        messages.append(HumanMessage(content=text, id=submission_id, additional_kwargs={
+            "client_queue": {"revision": 0, "context": context},
+            **({"row_bot_ui": {"kept_out": kept_out(cleaned.removed)}} if cleaned.removed else {})}))
         try:
             revision = _save(conversation_id, saved, {**values, "messages": messages})
             with admissions.transaction() as conn:
@@ -196,8 +205,12 @@ def change(service: Any, conversation_id: str, submission_id: str, expected_revi
         if remove:
             messages = [message for message in messages if message.id != submission_id]
         else:
-            replacement = match.model_copy(update={"content": _text(text), "additional_kwargs": {
-                "client_queue": {**match.additional_kwargs["client_queue"], "revision": next_revision}}})
+            from row_bot.pasted_keys import kept_out, scrub
+            cleaned = scrub(_text(text))
+            removed = (*_kept_out_ids(match), *cleaned.removed)
+            replacement = match.model_copy(update={"content": cleaned.text, "additional_kwargs": {
+                "client_queue": {**match.additional_kwargs["client_queue"], "revision": next_revision},
+                **({"row_bot_ui": {"kept_out": kept_out(removed)}} if removed else {})}})
             messages = [replacement if message.id == submission_id else message for message in messages]
         checkpoint_revision = _save(conversation_id, saved, {**values, "messages": messages})
         with admissions.transaction() as conn:
@@ -310,7 +323,8 @@ def dispatch(service: Any, conversation_id: str, *, submission_id: str = "", exp
             conn.execute("UPDATE generation_passes SET queue_state='dispatching',queue_revision=queue_revision+1,queue_epoch=? WHERE pass_id=? AND state='queued' AND queue_revision=?", (service.server_epoch, row["pass_id"], row["queue_revision"]))
         try:
             result = service._start(conversation_id, {"submission_id": row["submission_id"], "text": str(message.content)},
-                                    resume=False, command_id=row["command_id"], queue_record=row, frozen_context=context)
+                                    resume=False, command_id=row["command_id"], queue_record=row, frozen_context=context,
+                                    kept_out=_kept_out_ids(message))
         except Exception:
             pause_pending(service, conversation_id)
             raise

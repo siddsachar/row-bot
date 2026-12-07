@@ -20,15 +20,18 @@ Where a version runs is the person's choice ("Runs in"):
   OpenAI-compatible endpoint with the matching profile once the model answers there.
 
 **Ready** means Row-Bot's own probe says the model is Agent-ready **and** one real Agent turn calls a
-tool and answers with its result (O26). Until then the version is not offered anywhere; Learning's
-personal models are never listed in the model picker before L2c2 offers a version itself.
+tool that works and answers with its result (O26; a version whose calls all fail doesn't pass, L-1).
+Until then the version is not offered anywhere; Learning's personal models are never listed in the
+model picker before L2c2 offers a version itself.
 """
 
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import os
+import re
 import shutil
 import sys
 import threading
@@ -87,6 +90,8 @@ CHECK_PROMPT = "Use the calculator to work out 1234 * 5678, then reply with just
 CHECK_ANSWER = "7006652"
 CHECK_TOOLS = ("calculator",)
 CHECK_SECONDS = 300.0
+# A number in a tool's result ("7,006,652", "19753.0"): the result holds the answer when one of them does.
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 CREATE_SECONDS = 1200.0
 
 Outcome = Literal["ready", "waiting_for_you", "failed"]
@@ -122,11 +127,12 @@ def endpoint_id(runtime: str) -> str:
 
 def row_bot_here(check: Any = None) -> bool:
     """Whether Row-Bot's own server has a build for this computer (an NVIDIA card that can train, on
-    Windows or Linux x86-64), installed or not."""
+    Windows or Linux x86-64), installed or not. The card is checked if nothing has asked yet this run: right
+    after a start, Runs in must not say a computer with an NVIDIA card has none (FL4)."""
 
     from row_bot.learning.training import hardware, server_files
 
-    found = check if check is not None else hardware.peek()
+    found = check if check is not None else hardware.check()
     variant = found.variant if found is not None and getattr(found, "can_train", False) else None
     return bool(server_files.plan(variant))
 
@@ -409,14 +415,20 @@ def _check_events(events: Any) -> Any:
             return
 
 
-def agent_tool_turn(model_ref: str, *, timeout: float = CHECK_SECONDS) -> dict[str, Any]:
+def agent_tool_turn(model_ref: str, *, timeout: float = CHECK_SECONDS, prompt: str = CHECK_PROMPT,
+                    tools: tuple[str, ...] = CHECK_TOOLS, expected: str = CHECK_ANSWER) -> dict[str, Any]:
     """One real Agent turn with the model: Row-Bot's own prompt, runtime and the calculator tool, on a
     throwaway conversation that is never saved (no chat appears, Learning records nothing of it) and
-    is removed afterwards. Passes when a tool was called and the answer holds its result."""
+    is removed afterwards. Passes only when a tool call worked (its result no refusal or error, read as
+    the evaluation reads one) and both that result and the answer hold ``expected``: a model whose every
+    call fails fails, however right its own arithmetic (L-1). A model's check (C1 Part 4) asks its own
+    small sample the same way (``prompt``, ``tools``, ``expected``)."""
 
     from row_bot import agent
     from row_bot import threads
     from row_bot.cancellation import CancellationScope, use_cancellation_scope
+    from row_bot.learning import lease
+    from row_bot.learning.eval_worker import result_problem
     from row_bot.thread_cleanup import delete_thread
 
     thread_id = f"learning-check-{uuid.uuid4().hex[:12]}"
@@ -430,17 +442,26 @@ def agent_tool_turn(model_ref: str, *, timeout: float = CHECK_SECONDS) -> dict[s
     timer = threading.Timer(timeout, scope.cancel, args=("time_limit",))
     timer.daemon = True
     calls: list[str] = []
+    worked: list[str] = []  # the results of the calls that worked
+    failed = 0
     answer, errors = "", []
     started = time.monotonic()
+    lease.claim_evaluation()  # a model's check (C1 Part 4) calls this without ``serve``
     timer.start()
     try:
         with use_cancellation_scope(scope):
-            turn = list(_check_events(agent.stream_agent(CHECK_PROMPT, list(CHECK_TOOLS), config, stop_event=stop)))
+            turn = list(_check_events(agent.stream_agent(prompt, list(tools), config, stop_event=stop)))
         for event, payload in turn:
             if event == "tool_call":
                 name = getattr(payload, "runtime_name", "") or getattr(payload, "raw_name", "") or (
                     payload.get("name") if isinstance(payload, Mapping) else str(payload))
                 calls.append(str(name)[:64])
+            elif event == "tool_done" and isinstance(payload, Mapping):
+                content = payload.get("content")
+                if result_problem(str(payload.get("raw_name") or payload.get("name") or ""), content):
+                    failed += 1
+                else:
+                    worked.append(content if isinstance(content, str) else json.dumps(content, default=str))
             elif event == "done":
                 answer = str(payload or "")
             elif event in {"error", "terminal"}:
@@ -451,6 +472,7 @@ def agent_tool_turn(model_ref: str, *, timeout: float = CHECK_SECONDS) -> dict[s
     except Exception as error:  # noqa: BLE001 - a failed turn is a result
         errors.append(type(error).__name__)
     finally:
+        lease.release_evaluation()
         timer.cancel()
         try:
             agent._set_active_runtime_context()  # noqa: SLF001 - leave no turn context behind
@@ -461,10 +483,17 @@ def agent_tool_turn(model_ref: str, *, timeout: float = CHECK_SECONDS) -> dict[s
             threads._purge_thread_rows(thread_id)  # noqa: SLF001 - an unsaved conversation's checkpoints
         except Exception:
             logger.debug("Learning couldn't tidy its check conversation", exc_info=True)
-    digits = "".join(ch for ch in answer if ch.isdigit())
-    passed = bool(calls) and CHECK_ANSWER in digits and not errors
-    return {"ok": passed, "tool_calls": len(calls), "tools": calls[:5], "answered": CHECK_ANSWER in digits,
+    answered = expected in _digits(answer)
+    # The answer holds what a working call returned, not the model's own sum beside calls that all failed.
+    held = any(expected in _digits(number) for result in worked for number in _NUMBER.findall(result))
+    passed = bool(calls) and answered and held and not errors
+    return {"ok": passed, "tool_calls": len(calls), "tools": calls[:5], "answered": answered,
+            "tool_results": len(worked) + failed, "failed_results": failed, "result_held": held,
             "errors": errors[:3], "timed_out": stop.is_set(), "seconds": round(time.monotonic() - started, 1)}
+
+
+def _digits(text: str) -> str:
+    return "".join(ch for ch in str(text or "") if ch.isdigit())
 
 
 # ── Making a version ready ──────────────────────────────────────────────────
@@ -496,74 +525,85 @@ def serve(
     ``tool_turn=False`` checks only Row-Bot's probe (that model never learned the tool bridge).
     ``managed``: Row-Bot's own server (``llama_server.get()`` by default; tests pass a fake)."""
 
-    from row_bot.providers.selection import model_ref as make_ref
+    from row_bot.learning import lease
 
-    if runtime not in RUNTIMES:
-        raise ValueError("unknown runtime")
-    if tag is not None and runtime not in AUTOMATED:
-        raise ValueError("a named model is served by Row-Bot or in Ollama")
-    started = time.monotonic()
-    verifier = verifier or RowBotVerifier()
-    if runtime == ROW_BOT:
-        return _serve_row_bot(tag or model_name(version), gguf=gguf, serve_context=serve_context, root=root,
-                              verifier=verifier, tool_turn=tool_turn, managed=managed, started=started)
-    served = ""  # the Ollama model this call made (none for the runtimes the person starts)
-    if runtime == "ollama":
-        ollama = ollama or OllamaRuntime()
-        if not _loopback(ollama.base_url):
-            return ServeOutcome("failed", runtime, reason="not_local", seconds=time.monotonic() - started)
-        found = ollama.version()
-        if found is None:
-            reason = "not_running" if ollama.executable() else "not_installed"
-            return ServeOutcome("failed", runtime, reason=reason, seconds=time.monotonic() - started)
-        modelfile = Path(folder) / "Modelfile"
-        modelfile.write_text(modelfile_text(gguf, serve_context), encoding="utf-8", newline="\n")
-        served = tag or ollama_tag(version, root)
-        if not ollama.create(served, modelfile):
-            return ServeOutcome("failed", runtime, reason="create_failed", runtime_version=found,
-                                seconds=time.monotonic() - started)
-        try:
-            catalog()
-        except Exception:
-            logger.warning("Learning couldn't refresh the local model catalog", exc_info=True)
-        if save_model_settings is None:
-            from row_bot.models import set_local_model_settings as save_model_settings
-        save_model_settings(served, context=int(serve_context), reasoning="off")
-        reference = make_ref("ollama", served)
-        probe = dict(verifier.probe(reference, runtime=runtime, model_id=served))
-    else:
-        base_url = f"http://127.0.0.1:{PORTS[runtime]}/v1"
-        command = command_for(runtime, gguf=gguf, version=version, serve_context=serve_context,
-                              base_model=base_model, adapter=adapter)
-        listed = list_models(base_url)
-        if listed is None:
-            return ServeOutcome("waiting_for_you", runtime, reason="not_running", command=command,
-                                seconds=time.monotonic() - started)
-        wanted = model_name(version).lower()
-        model_id = next((item for item in listed if wanted in item.lower()), None)
-        if model_id is None:
-            return ServeOutcome("waiting_for_you", runtime, reason="not_loaded", command=command,
-                                seconds=time.monotonic() - started)
-        provider = register(runtime, serve_context=serve_context)
-        reference = make_ref(provider, model_id)
-        probe = dict(verifier.probe(reference, runtime=runtime, endpoint=provider, model_id=model_id))
-        found = None
-    turn: dict[str, Any] = {}
-    reason = "" if probe.get("agent_ready") else "probe_failed"
-    if not reason and tool_turn:
-        turn = dict(verifier.tool_turn(reference))
-        reason = "" if turn.get("ok") else "tool_turn_failed"
-    if served and ollama is not None:
-        # The checks loaded it: its graphics memory goes back now (Ollama would hold it for half an
-        # hour, and the person's own local model, or training, needs the card).
-        ollama.unload(served)
-    if reason:
-        if served and ollama is not None:  # nothing half-working stays in Ollama (the version's file is kept)
-            _take_back(ollama, served, catalog)
-        return ServeOutcome("failed", runtime, model_ref=reference, reason=reason, runtime_version=found,
-                            probe=probe, tool_turn=turn, seconds=time.monotonic() - started)
-    return ServeOutcome("ready", runtime, model_ref=reference, runtime_version=found, probe=probe, tool_turn=turn,
-                        seconds=time.monotonic() - started)
+    # The card is Learning's while the version is registered and checked: Row-Bot doesn't give local models'
+    # memory back meanwhile (``local_release`` reads ``evaluation_holds``).
+    lease.claim_evaluation()
+    try:
+        from row_bot.providers.selection import model_ref as make_ref
+
+        if runtime not in RUNTIMES:
+            raise ValueError("unknown runtime")
+        if tag is not None and runtime not in AUTOMATED:
+            raise ValueError("a named model is served by Row-Bot or in Ollama")
+        started = time.monotonic()
+        verifier = verifier or RowBotVerifier()
+        if runtime == ROW_BOT:
+            return _serve_row_bot(tag or model_name(version), gguf=gguf, serve_context=serve_context, root=root,
+                                  verifier=verifier, tool_turn=tool_turn, managed=managed, started=started)
+        served = ""  # the Ollama model this call made (none for the runtimes the person starts)
+        if runtime == "ollama":
+            ollama = ollama or OllamaRuntime()
+            if not _loopback(ollama.base_url):
+                return ServeOutcome("failed", runtime, reason="not_local", seconds=time.monotonic() - started)
+            found = ollama.version()
+            if found is None:
+                reason = "not_running" if ollama.executable() else "not_installed"
+                return ServeOutcome("failed", runtime, reason=reason, seconds=time.monotonic() - started)
+            modelfile = Path(folder) / "Modelfile"
+            modelfile.write_text(modelfile_text(gguf, serve_context), encoding="utf-8", newline="\n")
+            served = tag or ollama_tag(version, root)
+            if not ollama.create(served, modelfile):
+                return ServeOutcome("failed", runtime, reason="create_failed", runtime_version=found,
+                                    seconds=time.monotonic() - started)
+            try:
+                catalog()
+            except Exception:
+                logger.warning("Learning couldn't refresh the local model catalog", exc_info=True)
+            if save_model_settings is None:
+                from row_bot.models import set_local_model_settings as save_model_settings
+            from row_bot.models import LEARNING_OWNER
+
+            # Marked Learning's (#1045): the person's settings sheet and the family presets leave it as trained.
+            save_model_settings(served, context=int(serve_context), reasoning="off", owner=LEARNING_OWNER)
+            reference = make_ref("ollama", served)
+            probe = dict(verifier.probe(reference, runtime=runtime, model_id=served))
+        else:
+            base_url = f"http://127.0.0.1:{PORTS[runtime]}/v1"
+            command = command_for(runtime, gguf=gguf, version=version, serve_context=serve_context,
+                                  base_model=base_model, adapter=adapter)
+            listed = list_models(base_url)
+            if listed is None:
+                return ServeOutcome("waiting_for_you", runtime, reason="not_running", command=command,
+                                    seconds=time.monotonic() - started)
+            wanted = model_name(version).lower()
+            model_id = next((item for item in listed if wanted in item.lower()), None)
+            if model_id is None:
+                return ServeOutcome("waiting_for_you", runtime, reason="not_loaded", command=command,
+                                    seconds=time.monotonic() - started)
+            provider = register(runtime, serve_context=serve_context)
+            reference = make_ref(provider, model_id)
+            probe = dict(verifier.probe(reference, runtime=runtime, endpoint=provider, model_id=model_id))
+            found = None
+        turn: dict[str, Any] = {}
+        reason = "" if probe.get("agent_ready") else "probe_failed"
+        if not reason and tool_turn:
+            turn = dict(verifier.tool_turn(reference))
+            reason = "" if turn.get("ok") else "tool_turn_failed"
+        if served and ollama is not None:
+            # The checks loaded it: its graphics memory goes back now (Ollama would hold it for half an
+            # hour, and the person's own local model, or training, needs the card).
+            ollama.unload(served)
+        if reason:
+            if served and ollama is not None:  # nothing half-working stays in Ollama (the version's file is kept)
+                _take_back(ollama, served, catalog)
+            return ServeOutcome("failed", runtime, model_ref=reference, reason=reason, runtime_version=found,
+                                probe=probe, tool_turn=turn, seconds=time.monotonic() - started)
+        return ServeOutcome("ready", runtime, model_ref=reference, runtime_version=found, probe=probe, tool_turn=turn,
+                            seconds=time.monotonic() - started)
+    finally:
+        lease.release_evaluation()
 
 
 def _serve_row_bot(name: str, *, gguf: Path, serve_context: int, root: Path | None, verifier: Verifier,

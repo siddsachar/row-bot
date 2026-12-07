@@ -33,23 +33,32 @@ import {
 import { DownloadAsk, LearningSetupSheet } from './LearningSetup';
 import { CancelDownload, downloadView } from './PersonalModelDownload';
 import { HuggingFaceSignIn } from './HuggingFace';
+import { OTHER_MODELS_WORDS, OtherModels } from './OtherModels';
 import { StartingModelSheet } from './StartingModelSheet';
+import { MonthlyLimitPicker } from './MonthlyLimit';
 import {
   HF_ACCESS,
   limitMeaning,
-  limitOptions,
   moneyWords,
   percentWords,
   pictureWords,
   quietHoursWords,
   sizeWords,
+  spendingWords,
   tokenWords,
 } from './words';
 import { usePhone } from './use-phone';
 import './learning.css';
 
 const TURN_OFF_WORDS =
-  'Row-Bot stops recording, testing and training. Changes and models in use stay in use (undo them in Learning). Your learning data is kept until you delete it.';
+  'Row-Bot stops recording, testing and training. Changes and models in use stay in use: to take one out, undo it in Learning first, or turn Learning on again later. Your learning data is kept until you delete it.';
+
+/** The status while a command is under way. */
+const PENDING = {
+  pause: 'Pausing Learning…',
+  resume: 'Resuming Learning…',
+  turn_off: 'Turning Learning off…',
+} as const;
 
 /** "Create skills while chatting": the same setting as Preferences' old "Learn new skills" (D29). */
 function SkillsWhileChatting({
@@ -68,7 +77,7 @@ function SkillsWhileChatting({
         mutation={mutation}
         field="identity.self_improvement_enabled"
         label="Create skills while chatting"
-        hint={`${preferences.identity.name || 'Row-Bot'} writes and improves its own skills as it works. This works with Learning on or off.`}
+        hint={`${preferences.identity.name || 'Row-Bot'} offers to save multi-step work as a skill, and suggests improvements to the skills it uses. Nothing is saved until you approve. This works with Learning on or off.`}
         value={preferences.identity.self_improvement_enabled}
       />
     </SettingsGroup>
@@ -114,7 +123,9 @@ function HuggingFaceSettings({
   hugging: LearningHuggingFace;
 }) {
   const notify = useNotify();
+  const phone = usePhone();
   const [busy, setBusy] = useState(false);
+  const [othersOpen, setOthersOpen] = useState(false);
   const signedIn = hugging.sign_in.state === 'signed_in';
   const choices = hugging.cap_choices ?? [10, 20, 50, 100];
   const caps =
@@ -154,6 +165,16 @@ function HuggingFaceSettings({
           label="Model on Hugging Face"
           anchor="learning-hugging-face-model"
           help="Only models this computer can run afterwards are offered."
+          trailing={
+            <Button
+              className="small"
+              disabled={busy}
+              aria-label="Other models on Hugging Face"
+              onClick={() => setOthersOpen(true)}
+            >
+              Other models…
+            </Button>
+          }
           control={
             <Select
               aria-label="Model on Hugging Face"
@@ -166,7 +187,11 @@ function HuggingFaceSettings({
               {(hugging.models ?? []).map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
-                  {item.recommended ? ' (recommended)' : ''}
+                  {item.recommended
+                    ? ' (recommended)'
+                    : item.certified
+                      ? ''
+                      : ' (not certified)'}
                 </option>
               ))}
             </Select>
@@ -174,6 +199,23 @@ function HuggingFaceSettings({
           bind={false}
         />
       )}
+      <ModalTask
+        open={othersOpen}
+        onOpenChange={setOthersOpen}
+        title="Other models"
+        description={OTHER_MODELS_WORDS}
+        kind={phone ? 'sheet' : 'dialog'}
+        className="learning-starting-model"
+      >
+        <div className="learning-sheet">
+          <OtherModels io={io} titled={false} />
+          <div className="learning-sheet-actions">
+            <Button onClick={() => setOthersOpen(false)} data-initial-focus>
+              Done
+            </Button>
+          </div>
+        </div>
+      </ModalTask>
       {signedIn && (
         <SettingsItem
           label="Monthly spending cap"
@@ -238,17 +280,41 @@ export default function LearningSettings({
   const [modelOpen, setModelOpen] = useState(false);
   const [confirmOff, setConfirmOff] = useState(false);
   const [busy, setBusy] = useState(false);
+  // On a large profile a command takes seconds: the status says what is under way.
+  const [pending, setPending] = useState<keyof typeof PENDING | null>(null);
   const [error, setError] = useState('');
   const deleteData = useDeleteLearningData(io, onSettingsChanged);
   const snapshot = io.snapshot;
   // The download's progress stays fresh while Settings › Learning is open.
   useDownloadWatch(io);
+  // Turning on training is where its download is asked, never turning on Learning (O195).
+  const askAfterTraining = (next: SettingsSnapshot) => {
+    const model = snapshot?.personal_model;
+    if (learning.train_in_quiet_hours || !next.learning.train_in_quiet_hours)
+      return;
+    if (next.learning.train_where !== 'this_computer' || !model) return;
+    if (
+      model.download_state.state === 'downloading' ||
+      (model.engine === 'installed' &&
+        model.starting_model_state === 'downloaded')
+    )
+      return;
+    io.hardware().then(
+      (found) => {
+        if (found.state !== 'gpu') return;
+        setAskHardware(found);
+        setAskOpen(true);
+      },
+      () => undefined,
+    );
+  };
   // A saved Learning setting also changes Learning's own state.
   const mutation: SettingsMutationIO = {
     ...learningMutation,
     onSnapshot: (next) => {
       learningMutation.onSnapshot(next);
       void io.reload();
+      askAfterTraining(next);
     },
   };
 
@@ -276,8 +342,9 @@ export default function LearningSettings({
     }
   }
 
-  async function command(action: 'turn_off' | 'pause' | 'resume') {
+  async function command(action: keyof typeof PENDING) {
     setBusy(true);
+    setPending(action);
     setError('');
     try {
       const receipt = await io.run(action);
@@ -287,6 +354,7 @@ export default function LearningSettings({
       setError(clientError(cause).message);
     } finally {
       setBusy(false);
+      setPending(null);
     }
   }
 
@@ -438,12 +506,15 @@ export default function LearningSettings({
     <div className="stack settings-snapshot-page learning-settings">
       {sheets}
       <SettingsStatus
-        tone={paused ? 'neutral' : 'success'}
-        more={[
-          `${tokenWords(spending.used_tokens)} of ${tokenWords(spending.limit_tokens)} tokens this month`,
-        ]}
+        tone={paused || pending ? 'neutral' : 'success'}
+        pulse={pending !== null}
+        more={[spendingWords(spending)]}
       >
-        {paused ? 'Learning paused' : 'Learning on'}
+        {pending
+          ? PENDING[pending]
+          : paused
+            ? 'Learning paused'
+            : 'Learning on'}
       </SettingsStatus>
       <SettingsPageMenu
         label="More for Learning"
@@ -452,10 +523,12 @@ export default function LearningSettings({
           paused
             ? {
                 label: 'Resume Learning',
+                disabled: busy,
                 onSelect: () => void command('resume'),
               }
             : {
                 label: 'Pause Learning',
+                disabled: busy,
                 onSelect: () => void command('pause'),
               },
         ]}
@@ -554,33 +627,33 @@ export default function LearningSettings({
           field="monthly_token_limit"
           label="Monthly limit"
           value={learning.monthly_token_limit}
-          hint={`Learning uses ${spending.model_name ? `${spending.model_name} (your default model)` : 'your default model'} to find and test improvements. ${limitMeaning(learning.monthly_token_limit)}`}
+          hint={`Learning uses ${spending.model_name ? `${spending.model_name} (your default model)` : 'your default model'} to find and test improvements. ${limitMeaning(learning.monthly_token_limit, learning.experimental)}`}
           row={{
             status: (
               <StatusLine tone={spending.limit_reached ? 'warning' : undefined}>
-                {tokenWords(spending.used_tokens)} of{' '}
-                {tokenWords(spending.limit_tokens)} tokens used this month
+                {spendingWords(spending, 'used this month')}
               </StatusLine>
             ),
           }}
+          confirm={(value) =>
+            value === null
+              ? "With no limit, nothing caps what Learning spends each month, comparing methods included: it can use as many of your default model's tokens as it needs. What it spends still shows here each month."
+              : ''
+          }
           savedMessage={(value) =>
-            Number(value) === 0
-              ? 'Learning makes no model calls now'
-              : `Monthly limit set to ${tokenWords(Number(value))} tokens`
+            value === null
+              ? 'Learning has no monthly limit now'
+              : Number(value) === 0
+                ? 'Learning makes no model calls now'
+                : `Monthly limit set to ${tokenWords(Number(value))} tokens`
           }
         >
           {({ value, setValue, disabled }) => (
-            <Select
-              value={String(value)}
+            <MonthlyLimitPicker
+              value={typeof value === 'number' ? value : null}
               disabled={disabled}
-              onChange={(event) => setValue(Number(event.target.value))}
-            >
-              {limitOptions(Number(value)).map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </Select>
+              onChange={setValue}
+            />
           )}
         </SavedSetting>
         <SettingsItem
@@ -597,6 +670,15 @@ export default function LearningSettings({
           }
           bind={false}
           trailing={<Link to="/settings/preferences#dream-cycle">Change</Link>}
+        />
+      </SettingsGroup>
+      <SettingsGroup title="Experimental" anchor="learning-experimental">
+        <SwitchSetting
+          mutation={mutation}
+          field="experimental"
+          label="Try experimental learning"
+          hint="Practice on tasks Row-Bot makes up from its own mistakes, a quick question when it can’t tell what to change, and trials that compare ways of learning. They use more of the monthly limit."
+          value={learning.experimental}
         />
       </SettingsGroup>
       <SettingsGroup title="Personal model" anchor="personal-model">

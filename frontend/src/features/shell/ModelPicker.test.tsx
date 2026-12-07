@@ -1,4 +1,12 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { useRef, useState } from 'react';
 import { expect, it, vi } from 'vitest';
 import type {
   ConversationModelStatus,
@@ -334,38 +342,24 @@ it('offers a ready personal model with a Personal tag; it can be starred like an
   );
 });
 
-it('with stars, folds the providers under Browse by provider until you open them', async () => {
+it('with stars, lists your models first and every other model you can choose under its provider (R8)', async () => {
   show(
     'model:ollama:qwen3:8b',
     { state: 'ready' },
     { open: true, models: shelf },
   );
   const list = await screen.findByRole('listbox', { name: 'Models' });
-  expect(groupNames(list)).toEqual(['Your models']);
-  expect(names(list).some((row) => row.startsWith('gemma3:4b'))).toBe(false);
-
-  const browse = screen.getByRole('button', { name: 'Browse by provider' });
-  expect(browse).toHaveAttribute('aria-expanded', 'false');
-  await act(async () => fireEvent.click(browse));
-  expect(browse).toHaveAttribute('aria-expanded', 'true');
+  // No search needed: the other connected models show at once, starred first.
   expect(groupNames(list)).toEqual([
     'Your models',
     'ChatGPT / CodexConnectedSubscription',
     'Ollama LocalConnectedRuns on this computerLocal · free',
   ]);
   expect(names(list).some((row) => row.startsWith('gemma3:4b'))).toBe(true);
+  expect(screen.queryByRole('button', { name: /Browse/ })).toBeNull();
 });
 
-it('keeps the providers open with nothing starred, or when the current model is only there', async () => {
-  const { unmount } = show(
-    'model:codex:gpt-5.6-sol',
-    { state: 'ready' },
-    { open: true },
-  );
-  expect(
-    screen.queryByRole('button', { name: 'Browse by provider' }),
-  ).toBeNull();
-  unmount();
+it('lists the providers with nothing starred, and the current model wherever it is', async () => {
   show(
     'model:codex:gpt-5.6-sol',
     { state: 'ready' },
@@ -373,9 +367,6 @@ it('keeps the providers open with nothing starred, or when the current model is 
   );
   const list = await screen.findByRole('listbox', { name: 'Models' });
   expect(names(list).some((row) => row.startsWith('GPT-5.6-Sol'))).toBe(true);
-  expect(
-    screen.queryByRole('button', { name: 'Browse by provider' }),
-  ).toBeNull();
 });
 
 it('typing also searches every connected provider’s models, beyond the listed ones', async () => {
@@ -643,7 +634,37 @@ it('Connect on a model whose provider is not connected opens that provider', asy
       ],
     },
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  // The row itself connects it: no control nested in an option (V7).
+  const row = await screen.findByRole('option', { name: /Claude Opus 5\.5/ });
+  expect(row).not.toHaveAttribute('aria-disabled');
+  expect(within(row).queryByRole('button')).toBeNull();
+  fireEvent.click(row);
+  expect(onConnect).toHaveBeenCalledWith('anthropic');
+});
+
+it('the keyboard reaches a model to connect and Enter connects it (V7)', async () => {
+  const { onConnect } = show(
+    'model:codex:gpt-5.6-sol',
+    { state: 'ready' },
+    {
+      open: true,
+      models: [
+        {
+          provider_id: 'anthropic',
+          model_ref: 'model:anthropic:claude-opus-5-5',
+          label: 'Claude Opus 5.5 - Anthropic API',
+          available: false,
+          unavailable_reason: 'configuration_required',
+          billing: 'pay_per_use',
+        },
+      ],
+    },
+  );
+  const field = await screen.findByRole('combobox', { name: 'Search models' });
+  const row = screen.getByRole('option', { name: /Claude Opus 5\.5/ });
+  await act(async () => fireEvent.keyDown(field, { key: 'ArrowDown' }));
+  expect(row).toHaveAttribute('aria-selected', 'true');
+  await act(async () => fireEvent.keyDown(field, { key: 'Enter' }));
   expect(onConnect).toHaveBeenCalledWith('anthropic');
 });
 
@@ -705,4 +726,93 @@ it('says new chats start on a Thinking level only right after it is chosen here'
   fireEvent.click(screen.getByRole('radio', { name: 'Default' }));
   rerender(picker(reasoning({ kind: 'provider_default' }), true, onThinking));
   expect(screen.queryByText(note)).toBeNull();
+});
+
+function Anchored() {
+  const [open, setOpen] = useState(false);
+  const field = useRef<HTMLDivElement>(null);
+  const plus = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Model under the title
+      </button>
+      <button type="button" ref={plus}>
+        Add files and more
+      </button>
+      <div ref={field} />
+      <ModelPicker
+        models={models}
+        current="model:codex:gpt-5.6-sol"
+        status={{ state: 'ready', local: false }}
+        disabled={false}
+        open={open}
+        onOpenChange={setOpen}
+        onChoose={vi.fn()}
+        reasoning={null}
+        thinkingLabel="Default"
+        onThinking={vi.fn()}
+        onConnect={vi.fn()}
+        onManage={vi.fn()}
+        anchor={field}
+        returnFocusTo={() => plus.current}
+      />
+    </>
+  );
+}
+
+it('gives focus back to what opened a picker over the field, such as a phone header’s model (B1)', async () => {
+  render(<Anchored />);
+  const opener = screen.getByRole('button', { name: 'Model under the title' });
+  opener.focus();
+  await act(async () => fireEvent.click(opener));
+  const picker = screen.getByRole('dialog', { name: 'Choose a model' });
+  expect(
+    within(picker).getByRole('combobox', { name: 'Search models' }),
+  ).toHaveFocus();
+  await act(async () =>
+    fireEvent.keyDown(within(picker).getByRole('combobox'), {
+      key: 'Escape',
+    }),
+  );
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await waitFor(() => expect(opener).toHaveFocus());
+  // Never the composer's + it would otherwise go back to.
+  expect(
+    screen.getByRole('button', { name: 'Add files and more' }),
+  ).not.toHaveFocus();
+});
+
+it('opens a local model’s own settings from the picker, and offers none for a cloud model', () => {
+  const onModelSettings = vi.fn();
+  const { onOpenChange, rerender } = show(
+    'model:ollama:qwen3.8:27b',
+    { state: 'ready', local: true },
+    { open: true, onModelSettings },
+  );
+
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Settings for qwen3.8:27b' }),
+  );
+
+  expect(onModelSettings).toHaveBeenCalledWith('model:ollama:qwen3.8:27b');
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  rerender(
+    <ModelPicker
+      models={models}
+      current="model:codex:gpt-5.6-sol"
+      status={{ state: 'ready', local: false }}
+      disabled={false}
+      open
+      onOpenChange={vi.fn()}
+      onChoose={vi.fn()}
+      onConnect={vi.fn()}
+      onManage={vi.fn()}
+      onModelSettings={onModelSettings}
+      onThinking={vi.fn()}
+      reasoning={null}
+      thinkingLabel="Default"
+    />,
+  );
+  expect(screen.queryByRole('button', { name: /^Settings for/ })).toBeNull();
 });

@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   ArrowUp,
   ArrowUpRight,
+  AudioLines,
   Bot,
   Brain,
   CalendarClock,
@@ -19,14 +20,17 @@ import {
   Code2,
   Copy,
   ExternalLink,
+  FileX,
   HeartPulse,
   Hourglass,
   ImageOff,
   MemoryStick,
   MessageSquare,
+  Mic,
   Palette,
   Paperclip,
   Pencil,
+  Plus,
   RotateCw,
   Send,
   ShieldAlert,
@@ -53,6 +57,8 @@ import { clientError } from '../../api/errors';
 import { writeClipboardText } from '../../platform/clipboard';
 import { useRuntime } from '../../runtime';
 import { Hint, IconButton } from '../../ui/primitives';
+import { usePhone } from '../../ui/on-your-computer';
+import { updateReminderPending, UpdateLink } from '../shell/AttentionIndicator';
 import ApprovalCard from '../shell/ApprovalCard';
 import { openMediaViewer } from '../shell/MediaPreview';
 import { MediaTile, XPostEditor } from '../shell/XPostDetails';
@@ -77,8 +83,15 @@ import {
 import { usePendingApprovals } from '../shell/pending-approvals';
 import FixAction, { RunAgain } from './FixAction';
 import MemoryNoticeActions from './MemoryNotice';
-import { useWaits } from '../shell/Waits';
+import { setHomeDraft, type HomeVoice } from '../shell/new-chat';
+import type { ProcessIo } from '../shell/background-processes';
+import PhoneApprovalCard from './PhoneApprovalCard';
+import { usePhoneNow, working } from './PhoneNow';
+import '../../ui/styles/phone-home.css';
+import { useWaits, waitHow } from '../shell/Waits';
 import { When, greeting, plural } from './home-format';
+import { useProactive, useProactiveOn } from '../proactive/proactive-state';
+import { daysAhead, forYouLead } from '../proactive/words';
 
 export type OverviewHomeProps = {
   conversations: readonly ConversationView[];
@@ -107,10 +120,33 @@ export type OverviewHomeProps = {
   /** Buddy's live avatar beside the greeting. */
   buddy?: ReactNode;
   /**
-   * Start a new chat with this text as its first message, or only waiting in
-   * its composer (`send: false`) to add files and more there.
+   * A phone's one-time notifications offer (D13), given how many things need
+   * the person now: it comes once something has waited for them.
    */
-  onAsk?: (text: string, options?: { send: false }) => void;
+  notificationsOffer?: (waiting: number) => ReactNode;
+  /** Background processes, for the phone's Now (Monitor's own read). */
+  processes?: ProcessIo;
+  /** Whether this host can dictate and Talk: the phone's Ask box offers them. */
+  voice?: { dictate: boolean; talk: boolean };
+  /** Learning's one-time note that it is on (O195): under the greeting, after Recent on a phone. */
+  learningIntro?: ReactNode;
+  /**
+   * Proactive's For you, in place of Today while Proactive is on: it gets
+   * Today's fact rows (for Later today), those on a later day (`ahead`, under
+   * that day's heading) and its memories line (its footer), and renders its
+   * own section. Off, Today shows as it always has.
+   */
+  forYou?: (today: {
+    rows: ReactNode[];
+    ahead: { at: Date; row: ReactNode }[];
+    footer?: string;
+  }) => ReactNode;
+  /**
+   * Start a new chat with this text as its first message, or only waiting in
+   * its composer (`send: false`) to add files and more there, or with
+   * dictation or Talk starting in it (`voice`, the phone's Ask box).
+   */
+  onAsk?: (text: string, options?: { send: false; voice?: HomeVoice }) => void;
   /** A new chat is being made: the Ask box waits. */
   asking?: boolean;
   /** Set up a new design or code folder in a new chat. */
@@ -165,22 +201,11 @@ const SOURCE_TILES: Record<
   agent: { tone: '3', icon: <Bot size={16} /> },
 };
 
-function working(row: ConversationView) {
-  return (
-    row.activity_state === 'active' ||
-    Boolean(
-      row.generation_state?.some(
-        (state) => state.status === 'running' || state.status === 'stopping',
-      ),
-    )
-  );
-}
-
 const titleOf = (row: ConversationView) => row.title || 'Untitled conversation';
 
 /** "Today, 1:00 PM" or "Thu 30 Oct, 9:30 AM": when a scheduled post goes out. */
 function slotWords(at: string, now: Date) {
-  const when = new Date(at);
+  const when = parseTimestamp(at) ?? new Date(Number.NaN);
   const time = when.toLocaleTimeString(undefined, {
     hour: 'numeric',
     minute: '2-digit',
@@ -279,19 +304,91 @@ function ApprovalRow({
   );
 }
 
+/** Home's Ask box; the phone docks it above the tab bar with + · mic · Talk (D3). */
 function AskBox({
   onAsk,
   asking,
+  docked = false,
+  voice,
 }: {
   onAsk: NonNullable<OverviewHomeProps['onAsk']>;
   asking: boolean;
+  docked?: boolean;
+  voice?: OverviewHomeProps['voice'];
 }) {
+  // Shared while Home shows: a New chat opening as the person types takes it along (M12).
   const [text, setText] = useState('');
+  const type = (value: string) => {
+    setText(value);
+    setHomeDraft(value);
+  };
+  useEffect(() => () => setHomeDraft(''), []);
   function submit(event: FormEvent) {
     event.preventDefault();
     const value = text.trim();
     if (value && !asking) onAsk(value);
   }
+  if (docked)
+    return (
+      <form className="phone-ask" onSubmit={submit}>
+        <input
+          className="phone-ask-input"
+          type="text"
+          aria-label="Ask Row-Bot"
+          placeholder="Ask Row-Bot anything"
+          enterKeyHint="send"
+          autoComplete="off"
+          value={text}
+          onChange={(event) => type(event.target.value)}
+        />
+        <div className="phone-ask-controls">
+          <IconButton
+            label="Add photos or files in a new chat"
+            className="phone-ask-plus"
+            disabled={asking}
+            onClick={() => onAsk(text, { send: false })}
+          >
+            <Plus size={20} aria-hidden />
+          </IconButton>
+          {text.trim() ? (
+            <IconButton
+              label="Start chat"
+              type="submit"
+              variant="primary"
+              className="phone-ask-voice"
+              disabled={asking}
+            >
+              <ArrowUp size={20} aria-hidden />
+            </IconButton>
+          ) : (
+            <>
+              <IconButton
+                label={
+                  voice?.dictate
+                    ? 'Dictate in a new chat'
+                    : 'Dictation is unavailable on this host.'
+                }
+                disabled={asking || !voice?.dictate}
+                onClick={() => onAsk(text, { send: false, voice: 'dictate' })}
+              >
+                <Mic size={20} aria-hidden />
+              </IconButton>
+              <IconButton
+                label={
+                  voice?.talk ? 'Talk' : 'Talk is unavailable on this host.'
+                }
+                variant="primary"
+                className="phone-ask-voice"
+                disabled={asking || !voice?.talk}
+                onClick={() => onAsk(text, { send: false, voice: 'talk' })}
+              >
+                <AudioLines size={20} aria-hidden />
+              </IconButton>
+            </>
+          )}
+        </div>
+      </form>
+    );
   return (
     <form className="overview-ask" onSubmit={submit}>
       <input
@@ -302,7 +399,7 @@ function AskBox({
         enterKeyHint="send"
         autoComplete="off"
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => type(event.target.value)}
       />
       <IconButton
         label="Add files in a new chat"
@@ -311,15 +408,43 @@ function AskBox({
       >
         <Paperclip size={17} aria-hidden />
       </IconButton>
-      <IconButton
-        label="Start chat"
-        type="submit"
-        variant="primary"
-        className="overview-ask-send"
-        disabled={asking || !text.trim()}
-      >
-        <ArrowUp size={18} aria-hidden />
-      </IconButton>
+      {voice && !text.trim() ? (
+        // Nothing typed: dictate or talk in a new chat, as the phone's Ask box does.
+        <>
+          {voice.dictate && (
+            <IconButton
+              label="Dictate in a new chat"
+              disabled={asking}
+              onClick={() => onAsk(text, { send: false, voice: 'dictate' })}
+            >
+              <Mic size={17} aria-hidden />
+            </IconButton>
+          )}
+          <IconButton
+            label={
+              voice.talk
+                ? 'Talk in a new chat'
+                : 'Talk is unavailable on this host.'
+            }
+            variant="primary"
+            className="overview-ask-send"
+            disabled={asking || !voice.talk}
+            onClick={() => onAsk(text, { send: false, voice: 'talk' })}
+          >
+            <AudioLines size={18} aria-hidden />
+          </IconButton>
+        </>
+      ) : (
+        <IconButton
+          label="Start chat"
+          type="submit"
+          variant="primary"
+          className="overview-ask-send"
+          disabled={asking || !text.trim()}
+        >
+          <ArrowUp size={18} aria-hidden />
+        </IconButton>
+      )}
     </form>
   );
 }
@@ -438,6 +563,12 @@ function ScheduledMedia({
           Its video has no sound
         </span>
       )}
+      {media.some((file) => file.missing) && (
+        <span className="overview-row-meta x-post-media-silent">
+          <FileX size={14} aria-hidden />
+          File no longer on this computer
+        </span>
+      )}
     </span>
   );
 }
@@ -452,6 +583,11 @@ export default function OverviewHome({
   loadApprovals,
   loadAttention,
   buddy,
+  notificationsOffer,
+  processes,
+  voice,
+  learningIntro,
+  forYou,
   onAsk,
   asking = false,
   onNewResource,
@@ -472,6 +608,8 @@ export default function OverviewHome({
   onEditScheduledPost,
 }: OverviewHomeProps) {
   const navigate = useNavigate();
+  // The phone's Home (D2): Needs you, Now and Recent over a docked Ask box.
+  const phone = usePhone();
   const [tasks, setTasks] = useState<readonly TaskSummary[] | null>(null);
   const [tasksFailed, setTasksFailed] = useState(false);
   const [health, setHealth] = useState<SystemDiagnosis | null>(null);
@@ -891,10 +1029,56 @@ export default function OverviewHome({
       label: 'Open Knowledge',
       onOpen: () => onOpenTab('knowledge'),
     });
+  // For you groups by the real day (W23): a next run on a later day goes under
+  // that day's heading ("Tomorrow"), at its time, not under Later today.
+  const nextAt = next ? parseTimestamp(next.next_run) : null;
+  const nextItem = today.find((item) => item.key === 'next');
+  const nextDay =
+    next && nextAt && nextItem && daysAhead(nextAt, now) > 0
+      ? {
+          at: nextAt,
+          row: (
+            <Row
+              key="next"
+              item={{
+                ...nextItem,
+                title: `${next.name} runs at ${nextAt.toLocaleTimeString(
+                  undefined,
+                  { hour: 'numeric', minute: '2-digit' },
+                )}`,
+              }}
+            />
+          ),
+        }
+      : null;
+  // Proactive on: For you takes Today's place (and its rows).
+  const proactiveOn = useProactiveOn();
+  const { view: proactive } = useProactive();
+  // What waits For you leads Home's sentence when nothing needs the person.
+  const forYouLine =
+    proactiveOn && proactive.moments
+      ? forYouLead(proactive.moments, now, relativeTime)
+      : '';
   const unread = [
     tasksFailed && 'workflows',
     healthFailed && 'health checks',
   ].filter((name): name is string => Boolean(name));
+
+  // The phone's Now (D2): what runs, each opening its chat or workflow.
+  const nowItems = usePhoneNow({
+    conversations,
+    tasks,
+    processes: phone ? (processes ?? null) : null,
+    onOpenConversation,
+    onOpenWorkflows,
+    now,
+  });
+  // The phone has no sidebar: an update shows on Home, as the sidebar shows it.
+  const available = attentionFeed.value?.update;
+  const update =
+    phone && available && !updateReminderPending(available.version)
+      ? available
+      : null;
 
   // What conversations wait for (5.3.1): nothing needs the person; they carry on by themselves.
   const { waits, stop: stopWait } = useWaits();
@@ -903,7 +1087,7 @@ export default function OverviewHome({
     icon: <Hourglass size={15} aria-hidden />,
     tone: '3',
     title: wait.label,
-    meta: `${wait.conversation_title || 'A conversation'} · ${wait.how}`,
+    meta: `${wait.conversation_title || 'A conversation'} · ${waitHow(wait)}`,
     label: `Open ${wait.conversation_title || 'the conversation'}`,
     onOpen: () => onOpenConversation(wait.conversation_id),
     actions: (
@@ -938,13 +1122,15 @@ export default function OverviewHome({
   // One sentence: the most important thing.
   const lead = attention
     ? `${plural(attention, 'thing')} ${attention === 1 ? 'needs' : 'need'} you.`
-    : readingNeeds || (loadTasks && tasks === null && !tasksFailed)
-      ? ''
-      : next
-        ? `Next: ${next.name} ${relativeTime(next.next_run, now)}.`
-        : waits.length
-          ? `Waiting for ${plural(waits.length, 'thing')}.`
-          : 'All quiet.';
+    : forYouLine
+      ? forYouLine
+      : readingNeeds || (loadTasks && tasks === null && !tasksFailed)
+        ? ''
+        : next
+          ? `Next: ${next.name} ${relativeTime(next.next_run, now)}.`
+          : waits.length
+            ? `Waiting for ${plural(waits.length, 'thing')}.`
+            : 'All quiet.';
 
   const quickStarts = [
     onNewResource && (
@@ -990,20 +1176,32 @@ export default function OverviewHome({
       className="overview-home"
       aria-labelledby="overview-title"
       data-entrance={reduced ? undefined : 'stagger'}
+      data-layout={phone ? 'phone' : undefined}
     >
       <header
         className="overview-hero overview-card overview-cell"
         style={{ '--overview-order': 0 } as CSSProperties}
       >
         <div className="overview-greet">
-          {buddy && (
-            <span
-              className="overview-buddy"
-              data-state={attention ? 'waiting' : 'calm'}
-            >
-              {buddy}
-            </span>
-          )}
+          {buddy &&
+            (phone ? (
+              // The phone has no sidebar card: Buddy here opens its settings.
+              <Link
+                className="overview-buddy"
+                to="/settings/buddy"
+                aria-label="Buddy settings"
+                data-state={attention ? 'waiting' : 'calm'}
+              >
+                {buddy}
+              </Link>
+            ) : (
+              <span
+                className="overview-buddy"
+                data-state={attention ? 'waiting' : 'calm'}
+              >
+                {buddy}
+              </span>
+            ))}
           <div className="overview-greet-text">
             <h2 id="overview-title">{greeting(now)}</h2>
             {!needsModel && lead && <p className="overview-summary">{lead}</p>}
@@ -1029,8 +1227,10 @@ export default function OverviewHome({
           </div>
         ) : (
           <>
-            {onAsk && <AskBox onAsk={onAsk} asking={asking} />}
-            {quickStarts.length > 0 && (
+            {onAsk && !phone && (
+              <AskBox onAsk={onAsk} asking={asking} voice={voice} />
+            )}
+            {quickStarts.length > 0 && !phone && (
               <div
                 className="overview-quick"
                 role="group"
@@ -1042,6 +1242,18 @@ export default function OverviewHome({
           </>
         )}
       </header>
+
+      {update && (
+        <div className="phone-home-notices">
+          <UpdateLink update={update} compact={false} />
+        </div>
+      )}
+
+      {!needsModel && !phone && notificationsOffer?.(attention)}
+
+      {/* Learning's one-time note: under the greeting on a computer; on a phone after what needs you
+          and what's at work (below), so it never pushes them below the fold. */}
+      {!needsModel && !phone && learningIntro}
 
       {!needsModel && needRows.length > 0 && (
         <Section
@@ -1066,11 +1278,19 @@ export default function OverviewHome({
               {(needsOpen ? needRows : needRows.slice(0, NEEDS_SHOWN)).map(
                 (need) =>
                   'approval' in need ? (
-                    <ApprovalRow
-                      key={need.key}
-                      item={need.approval}
-                      onChanged={approvalsFeed.refresh}
-                    />
+                    phone ? (
+                      <PhoneApprovalCard
+                        key={need.key}
+                        item={need.approval}
+                        onChanged={approvalsFeed.refresh}
+                      />
+                    ) : (
+                      <ApprovalRow
+                        key={need.key}
+                        item={need.approval}
+                        onChanged={approvalsFeed.refresh}
+                      />
+                    )
                   ) : (
                     <Row key={need.key} item={need.item} />
                   ),
@@ -1095,6 +1315,18 @@ export default function OverviewHome({
               )}
             </button>
           )}
+        </Section>
+      )}
+
+      {!needsModel && phone && notificationsOffer?.(attention)}
+
+      {!needsModel && phone && nowItems.length > 0 && (
+        <Section id="overview-now" title="Now" order={1}>
+          <ul className="overview-rows" aria-label="Now">
+            {nowItems.map((item) => (
+              <Row key={item.key} item={item} />
+            ))}
+          </ul>
         </Section>
       )}
 
@@ -1277,6 +1509,20 @@ export default function OverviewHome({
         </Section>
       )}
 
+      {!needsModel &&
+        !phone &&
+        proactiveOn &&
+        forYou?.({
+          rows: today
+            .filter(
+              (item) =>
+                item.key !== 'memory' && !(item.key === 'next' && nextDay),
+            )
+            .map((item) => <Row key={item.key} item={item} />),
+          ahead: nextDay ? [nextDay] : [],
+          footer: today.find((item) => item.key === 'memory')?.title,
+        })}
+
       {!needsModel && waitRows.length > 0 && (
         <Section id="overview-waiting" title="Waiting" order={2}>
           <ul className="overview-rows" aria-label="Waiting">
@@ -1307,9 +1553,11 @@ export default function OverviewHome({
         </Section>
       )}
 
+      {!needsModel && phone && learningIntro}
+
       {/* Once a model works Row-Bot is set up; the rest is optional, never
           a "needs you" item or a count of what's left (U1, U2). */}
-      {showSetup && (
+      {showSetup && !phone && (
         <Section id="overview-explore" title="Explore" order={4}>
           {showSetup && (
             <div
@@ -1347,22 +1595,31 @@ export default function OverviewHome({
         </Section>
       )}
 
-      {!needsModel && (today.length > 0 || unread.length > 0) && (
-        <Section id="overview-today" title="Today" order={3}>
-          {today.length > 0 && (
-            <ul className="overview-rows" aria-label="Today">
-              {today.map((item) => (
-                <Row key={item.key} item={item} />
-              ))}
-            </ul>
-          )}
-          {unread.length > 0 && (
-            <p className="overview-error" role="status">
-              Couldn’t read {listWords(unread)} just now. Their tabs may say
-              more.
-            </p>
-          )}
-        </Section>
+      {!needsModel &&
+        !phone &&
+        (today.length > 0 || unread.length > 0) &&
+        !(proactiveOn && forYou) && (
+          <Section id="overview-today" title="Today" order={3}>
+            {today.length > 0 && (
+              <ul className="overview-rows" aria-label="Today">
+                {today.map((item) => (
+                  <Row key={item.key} item={item} />
+                ))}
+              </ul>
+            )}
+            {unread.length > 0 && (
+              <p className="overview-error" role="status">
+                Couldn’t read {listWords(unread)} just now. Their tabs may say
+                more.
+              </p>
+            )}
+          </Section>
+        )}
+
+      {phone && !needsModel && onAsk && (
+        <div className="phone-home-dock">
+          <AskBox onAsk={onAsk} asking={asking} docked voice={voice} />
+        </div>
       )}
     </section>
   );

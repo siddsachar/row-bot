@@ -3,7 +3,7 @@
 Provides the agent with a ``run_command`` tool that executes shell commands
 on the user's machine.  Working directory is tracked across calls within
 the same thread (conversation).  The workspace folder is shared with the
-Filesystem tool (configured once in Settings → System Access).
+Filesystem tool (configured once in Settings › Devices & remote access).
 
 Safety
 ------
@@ -37,8 +37,15 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 from row_bot.approval_policy import normalize_approval_mode
+from row_bot.approval_rules import COMMAND_RISK
 from row_bot.brand import APP_DATA_DIR_ENV, DEFAULT_DATA_DIR_NAME
-from row_bot.data_paths import get_row_bot_data_dir, own_workspaces, private_data_dirs, shared_data_folder
+from row_bot.data_paths import (
+    get_row_bot_data_dir,
+    own_workspaces,
+    private_data_dirs,
+    shared_data_folder,
+    workspace_folder,
+)
 from row_bot.process_cancellation import run_cancellable_subprocess
 from row_bot.secret_store import SERVER_SECRETS_DIR_ENV
 from row_bot.tools.base import BaseTool
@@ -58,6 +65,12 @@ logger = logging.getLogger(__name__)
 DATA_DIR = get_row_bot_data_dir()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 _HISTORY_PATH = DATA_DIR / "shell_history.json"
+# What the model is told about a background process's life (an app quit stops it; a row-bot run leaves it running).
+_WHEN_IT_STOPS = "In the app it stops when Row-Bot quits; in a row-bot run task it keeps running after the run ends."
+# How long run_command waits for a command before it carries on in the background. A build or a test run may ask for
+# up to ten minutes, so it ends in one call instead of starting, then checking again and again (T4, Terminal-Bench).
+DEFAULT_WAIT_MINUTES = 2
+MAX_WAIT_MINUTES = 10
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -373,7 +386,7 @@ _HOME_REFERENCES = re.compile(r"(\$env:userprofile|\$env:home|%userprofile%|\$\{
 _DATA_DIR_SEGMENT = re.compile(r"(^|[\s\"'=:])" + re.escape(DEFAULT_DATA_DIR_NAME.lower()) + r"($|[/\s\"'*])")
 PRIVATE_DATA_REFUSAL = (
     "BLOCKED: this command reads Row-Bot's private data folder (conversations, settings, keys), which agents "
-    "can't read. The person can allow it, with approval each time, in Settings > System > Advanced. Connected "
+    "can't read. The person can allow it, with approval each time, in Settings › System › Advanced. Connected "
     "MCP servers are used through their tools, never through their configuration files."
 )
 
@@ -750,8 +763,8 @@ class ShellSession:
 
     def _run_plain(self, command: str, timeout: int, start: float) -> dict:
         """Run *command* as a plain subprocess (no background continuation): stopped at *timeout*."""
-        # Saved keys and Row-Bot's own secrets stay out of the command's environment.
-        from row_bot.api_keys import child_environment
+        # Saved keys, Row-Bot's own secrets and its own Python stay out of the command's environment.
+        from row_bot.developer.runtime import command_environment
 
         try:
             proc = run_cancellable_subprocess(
@@ -760,7 +773,7 @@ class ShellSession:
                 timeout=timeout,
                 text=True,
                 encoding="utf-8", errors="replace",
-                env=child_environment(),
+                env=command_environment(),
             )
             if proc.timed_out:
                 return {"command": command, "output": f"Command timed out after {timeout}s", "exit_code": -1,
@@ -940,20 +953,19 @@ class ShellTool(BaseTool):
         self,
         thread_id: str = "",
         developer_workspace_id: str = "",
-    ) -> str | None:
-        """Resolve shell cwd, preferring Developer workspaces for Developer threads."""
+    ) -> str:
+        """Resolve shell cwd: a Developer thread's code folder, else the workspace folder the file tools use.
+
+        With no workspace chosen in Settings (or the chosen folder missing), it's Row-Bot's default workspace,
+        created if need be, never the home folder: the prompt says the shell starts in the workspace.
+        """
         developer_root = self._get_developer_workspace_root(
             thread_id,
             developer_workspace_id,
         )
         if developer_root:
             return developer_root
-        fs_tool = registry.get_tool("filesystem")
-        if fs_tool:
-            root = fs_tool.get_config("workspace_root", "")
-            if root and os.path.isdir(root):
-                return root
-        return None
+        return str(workspace_folder())
 
     def _get_runtime_configurable(
         self,
@@ -1088,9 +1100,11 @@ class ShellTool(BaseTool):
         runtime_config: RunnableConfig | None = None,
         approval_reason: str = "",
         background: bool = False,
+        wait_minutes: int = DEFAULT_WAIT_MINUTES,
     ) -> str:
         """Run a shell command.  Self-gates with ``interrupt()`` for
-        non-safe commands."""
+        non-safe commands. The turn waits *wait_minutes* (at most ``MAX_WAIT_MINUTES``) for it to end
+        before it carries on in the background."""
         command = command.strip()
         if not command:
             return "No command provided."
@@ -1109,7 +1123,7 @@ class ShellTool(BaseTool):
         if classification != "private_data" and names_private_data(command, session.cwd):
             classification = "private_data"
 
-        risks: tuple[str, ...] = ("runs a command that can change things on this computer",)
+        risks: tuple[str, ...] = (COMMAND_RISK,)
         if background:
             risks += (_BACKGROUND_RISK,)
         if _sets_git_identity(command):
@@ -1128,6 +1142,8 @@ class ShellTool(BaseTool):
                 "args": {"command": command},
                 # Where it runs, by the folder's name only, as Settings names it (U7).
                 "folder": Path(session.cwd).name or session.cwd,
+                # And the folder itself, for a standing rule's scope (never shown, never to the reviewer).
+                "folder_path": str(session.cwd),
             },
             risks=risks,
             private_description=(
@@ -1153,7 +1169,9 @@ class ShellTool(BaseTool):
 
         # ── Execute ──────────────────────────────────────────────────────
         try:
-            result = session.run_command(command, conversation_id=thread_id, background=background)
+            minutes = _wait_minutes(wait_minutes)
+            result = session.run_command(command, timeout=minutes * 60, conversation_id=thread_id,
+                                         background=background)
         except Exception as exc:
             from row_bot.background_processes import ProcessStartError
 
@@ -1172,7 +1190,7 @@ class ShellTool(BaseTool):
         cwd = result["cwd"]
 
         if result.get("process_id"):
-            return with_approval(approval, _carried_on_text(result, started=background))
+            return with_approval(approval, _carried_on_text(result, started=background, waited_minutes=minutes))
 
         parts = [f"$ {command}"]
         if output:
@@ -1234,7 +1252,7 @@ class ShellTool(BaseTool):
             classification=classification,
             payload=start_process_approval(command, str(where), variables, label, approval_reason),
             risks=(
-                "runs a command that can change things on this computer",
+                COMMAND_RISK,
                 _BACKGROUND_RISK,
                 *((approval_gate.GIT_IDENTITY_RISK,) if _sets_git_identity(command) else ()),
             ),
@@ -1304,8 +1322,6 @@ class ShellTool(BaseTool):
 
     def as_langchain_tools(self) -> list:
         """Return ``run_command``, ``read_terminal`` and the background process tools."""
-        from row_bot.background_processes import MAX_RUNNING_PER_CONVERSATION
-
         tool_instance = self
 
         def guarded(call):
@@ -1322,6 +1338,7 @@ class ShellTool(BaseTool):
             command: str,
             approval_reason: str = "",
             background: bool = False,
+            wait_minutes: int = DEFAULT_WAIT_MINUTES,
             config: RunnableConfig = None,
         ) -> str:
             """Execute a shell command on the user's computer.
@@ -1339,14 +1356,17 @@ class ShellTool(BaseTool):
                         why this command is needed if approval is required.
                 background: Start it as a background process and return at
                         once, for a command that takes long (a build, a
-                        download). A command still running after 2 minutes
+                        download). A command still running after its wait
                         carries on in the background anyway.
+                wait_minutes: How long to wait for it here: 2 by default, up
+                        to 10 for a build or a test run.
             """
             return guarded(lambda: tool_instance.execute(
                 command,
                 runtime_config=config,
                 approval_reason=approval_reason,
                 background=bool(background),
+                wait_minutes=wait_minutes,
             ))
 
         def start_process(
@@ -1396,17 +1416,10 @@ class ShellTool(BaseTool):
                 func=run_command,
                 name="run_command",
                 description=(
-                    "Execute a shell command on the user's computer. "
-                    "Commands run in a persistent session — cd persists "
-                    "across calls. Safe commands (ls, pwd, git status, etc.) "
-                    "run automatically; other commands require user approval. "
-                    "When approval may be needed, include approval_reason as "
-                    "one short sentence explaining why the command is needed. "
-                    "Returns the command output and exit code. A command still "
-                    "running after 2 minutes (or started with background=true) "
-                    "carries on as a background process: the result names its "
-                    "process_id for check_process and stop_process. For a server "
-                    "or watcher that should keep running, use start_process."
+                    "Run a shell command on this computer (cd persists). Safe ones run at once; others ask "
+                    "the person: give approval_reason, one short sentence. It waits 2 minutes, or wait_minutes "
+                    "up to 10 for a build or a test run; one still running then (or "
+                    "background=true) carries on in the background. For a server or watcher, use start_process."
                 ),
             ),
             StructuredTool.from_function(
@@ -1414,13 +1427,9 @@ class ShellTool(BaseTool):
                 name="start_process",
                 args_schema=_StartProcessInput,
                 description=(
-                    "Start a program that keeps running (a dev server, file server or watcher) in "
-                    "any folder (the workspace by default), with extra environment variables; "
-                    "use it, not run_command, for anything that serves or watches. Asks like "
-                    "run_command. Returns its process_id, first output and any local address. "
-                    "It belongs to this conversation and stops when Row-Bot quits; at most "
-                    f"{MAX_RUNNING_PER_CONVERSATION} run at once here. Stop one started only to "
-                    "preview or record a page once done."
+                    "Start a program that keeps running (a dev server or watcher): use it, not run_command, for "
+                    "anything that serves or watches. Asks like run_command. Returns its process_id, first output "
+                    "and local address. Stop one used for a preview when done."
                 ),
             ),
             StructuredTool.from_function(
@@ -1428,10 +1437,8 @@ class ShellTool(BaseTool):
                 name="check_process",
                 args_schema=_CheckProcessInput,
                 description=(
-                    "Check a background process of this conversation: running or not, its "
-                    "exit code, how long it ran, the local address it serves and the last lines "
-                    "of its output (the rest through read_tool_output). Without a process_id, "
-                    "list this conversation's background processes."
+                    "A background process of this conversation: running or not, exit code, run time, local "
+                    "address and last output lines. Without a process_id, all of them."
                 ),
             ),
             StructuredTool.from_function(
@@ -1468,23 +1475,20 @@ _TAIL_CHARS = 6_000
 
 
 class _StartProcessInput(BaseModel):
-    command: str = Field(description="The command to run, as you would type it in the shell (e.g. 'npm run dev').")
-    folder: str = Field(default="", description="The folder to run it in; empty for the shell's current folder.")
-    env: dict[str, str] = Field(default_factory=dict, description="Extra environment variables, e.g. {\"PORT\": \"3000\"}.")
-    name: str = Field(default="", description="A short name people see, e.g. 'Dev server'.")
-    approval_reason: str = Field(
-        default="",
-        description="One short user-facing sentence explaining why it is needed if approval is required.",
-    )
+    command: str = Field(description="As typed in the shell, e.g. 'npm run dev'.")
+    folder: str = Field(default="", description="Empty: the shell's current folder.")
+    env: dict[str, str] = Field(default_factory=dict, description="Extra environment variables.")
+    name: str = Field(default="", description="e.g. 'Dev server'.")
+    approval_reason: str = Field(default="", description="One short sentence for the person, if it asks.")
 
 
 class _CheckProcessInput(BaseModel):
-    process_id: str = Field(default="", description="The process_id (proc-…); empty to list this conversation's.")
-    lines: int = Field(default=40, description="How many of the last output lines to show (at most 200).")
+    process_id: str = Field(default="", description="proc-…; empty lists them.")
+    lines: int = Field(default=40, description="Last output lines, at most 200.")
 
 
 class _StopProcessInput(BaseModel):
-    process_id: str = Field(description="The process_id (proc-…) to stop.")
+    process_id: str = Field(description="proc-…")
 
 
 def start_process_approval(
@@ -1569,17 +1573,25 @@ def process_text(record, *, lines: int, conversation_id: str, spill_full: bool =
         parts.append(f'[More output: check_process(process_id="{record.process_id}") saves all of it for reading.]')
     if record.running:
         parts.append(f'Check it with check_process(process_id="{record.process_id}"); stop it with '
-                     f'stop_process(process_id="{record.process_id}"). It stops when Row-Bot quits.')
+                     f'stop_process(process_id="{record.process_id}"). {_WHEN_IT_STOPS}')
     return "\n".join(parts)
 
 
-def _carried_on_text(result: dict, *, started: bool) -> str:
-    """run_command's result for a command that carries on in the background (F6)."""
-    from row_bot import background_processes as processes
+def _wait_minutes(value: object) -> int:
+    """run_command's wait in minutes: the model's number, within 1 and ``MAX_WAIT_MINUTES``."""
+    try:
+        minutes = int(value)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return DEFAULT_WAIT_MINUTES
+    return max(1, min(MAX_WAIT_MINUTES, minutes))
 
+
+def _carried_on_text(result: dict, *, started: bool, waited_minutes: int) -> str:
+    """run_command's result for a command that carries on in the background (F6)."""
     process_id = str(result["process_id"])
+    unit = "minute" if waited_minutes == 1 else "minutes"
     lead = ("started in the background" if started else
-            f"still running after {processes.INLINE_SECONDS // 60} minutes, so it carries on in the background")
+            f"still running after {waited_minutes} {unit}, so it carries on in the background")
     parts = [f"Background process {process_id}: {lead}.", f"$ {result['command']}"]
     output = str(result.get("output") or "").rstrip()
     if output:
@@ -1587,7 +1599,7 @@ def _carried_on_text(result: dict, *, started: bool) -> str:
         parts.append("Output so far (last lines):" if len(shown) < len(output.splitlines()) else "Output so far:")
         parts.append("\n".join(shown))
     parts.append(f'Check it with check_process(process_id="{process_id}"); stop it with '
-                 f'stop_process(process_id="{process_id}"). It stops when Row-Bot quits.')
+                 f'stop_process(process_id="{process_id}"). {_WHEN_IT_STOPS}')
     parts.append(f"\n[Exit code: still running | Duration: {result['duration']}s | cwd: {result['cwd']}]")
     return "\n".join(parts)
 

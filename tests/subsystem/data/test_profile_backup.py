@@ -146,6 +146,25 @@ def test_a_backup_holds_the_profile_without_secrets_caches_or_logs(tmp_path):
     assert WEBHOOK in json.dumps(_rows(data / "tasks.db", "SELECT trigger FROM tasks"))
 
 
+def test_a_backup_holds_the_persons_saved_pronunciations_and_a_restore_brings_them_back(tmp_path, monkeypatch):
+    """M9 (22 Nov): the names someone taught the voice are theirs, kept with the rest of the profile."""
+    from row_bot import sound
+
+    data = _profile(tmp_path)
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(data))
+    sound.remember_pronunciations({"Qwen": "Kwen"})
+    archive = Path(backup.create_backup(data, tmp_path / "Backups", now=datetime(2026, 11, 22, 9, 0))["path"])
+    with zipfile.ZipFile(archive) as bundle:
+        assert json.loads(bundle.read(sound.PRONUNCIATIONS_FILE)) == {"Qwen": "Kwen"}
+
+    target = tmp_path / "other"
+    target.mkdir()
+    backup.stage_restore(archive, target, source_name=archive.name)
+    assert profile_restore.apply_pending(target)["status"] == "applied"
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(target))
+    assert sound.saved_pronunciations() == {"Qwen": "Kwen"}
+
+
 def _zip(path: Path, members: dict[str, str]) -> Path:
     with zipfile.ZipFile(path, "w") as bundle:
         for name, text in members.items():
@@ -287,8 +306,8 @@ def test_the_server_start_restores_first_and_listens_on_loopback(tmp_path):
     assert report["host"] == "127.0.0.1"
     assert report["proxy_headers"] is False
     # Nothing that opens the profile was loaded when the restore ran.
-    assert report["loaded"] == ["row_bot", "row_bot.brand", "row_bot.data_paths", "row_bot.profile_restore",
-                                "row_bot.version"]
+    assert report["loaded"] == ["row_bot", "row_bot.brand", "row_bot.data_folder_lock", "row_bot.data_paths",
+                                "row_bot.profile_restore", "row_bot.version"]
     assert _rows(target / "threads.db", "SELECT title FROM threads") == [("Kept conversation",)]
 
 
@@ -336,6 +355,34 @@ def test_a_backup_leaves_out_upload_staging_and_live_reply_files_but_keeps_attac
         names = archive.namelist()
     assert "media/conversation-1/upload_notes.pdf" in names
     assert [name for name in names if name.startswith("media/") and name != "media/conversation-1/upload_notes.pdf"] == []
+    assert result["skipped"] == []
+
+
+def test_a_backup_leaves_out_what_downloads_or_renders_again_but_keeps_the_videos_and_projects(tmp_path):
+    """F13: a few hours of video made an 858 MB backup, mostly working renders, the managed ffmpeg and catalogs."""
+    data = tmp_path / "profile"
+    files = {
+        "video-projects/conversation-1/vid-1.json": b'{"scenes": []}',
+        "video-projects/conversation-1/vid-1-words/scene-1.json": b'{"words": []}',
+        "video-projects/conversation-1/vid-1-scenes/1920x1080-abc.mkv": b"drawn clip",
+        "video-projects/conversation-1/vid-1-scenes/score-abc.wav": b"music",
+        "media/conversation-1/the-first-snow.mp4": b"finished video",
+        "ffmpeg/bin/ffmpeg.exe": b"tool",
+        "catalogs/registry.json": b"{}",
+    }
+    for name, content in files.items():
+        (data / name).parent.mkdir(parents=True, exist_ok=True)
+        (data / name).write_bytes(content)
+
+    result = backup.create_backup(data, tmp_path / "out", now=datetime(2026, 11, 25, 9, 0))
+
+    with zipfile.ZipFile(result["path"]) as archive:
+        names = set(archive.namelist()) - {backup.MANIFEST}
+    assert names == {
+        "video-projects/conversation-1/vid-1.json",
+        "video-projects/conversation-1/vid-1-words/scene-1.json",
+        "media/conversation-1/the-first-snow.mp4",
+    }
     assert result["skipped"] == []
 
 

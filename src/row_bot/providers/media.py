@@ -5,18 +5,24 @@ import math
 from typing import Any
 
 from row_bot.providers.capabilities import snapshot_supports_surface
+from row_bot.providers.minimax import API_ORIGIN as MINIMAX_API_ORIGIN, H3_IMAGE_MODELS
 
 # Who makes images and videos, and how: each provider's route is the shape of its
 # API ("openai" is POST /images/generations and /images/edits at base_url), so a
-# provider that speaks a known shape is one row here.
+# provider that speaks a known shape is one row here. A provider on an API key
+# ("key") charges for each one; a sign-in whose plan includes them ("risk_label":
+# "subscription") doesn't, nor does a model whose ID ends in the provider's
+# "free_suffix" (``bills_per_call``).
 IMAGE_PROVIDER_META: dict[str, dict[str, str]] = {
     "openai": {"key": "OPENAI_API_KEY", "label": "OpenAI", "emoji": "⬡", "route": "openai",
                "base_url": "https://api.openai.com/v1"},
     "google": {"key": "GOOGLE_API_KEY", "label": "Google", "emoji": "💎", "route": "google"},
     "xai": {"key": "XAI_API_KEY", "label": "xAI", "emoji": "𝕏", "route": "xai"},
     "xai_oauth": {"auth": "oauth", "label": "xAI Grok", "emoji": "X", "risk_label": "subscription", "route": "xai"},
+    # The ChatGPT sign-in: the Codex backend's own image endpoints (codex_media).
+    "codex": {"auth": "oauth", "label": "ChatGPT", "emoji": "C", "risk_label": "subscription", "route": "codex"},
     "openrouter": {"key": "OPENROUTER_API_KEY", "label": "OpenRouter", "emoji": "🌐", "route": "openrouter",
-                   "base_url": "https://openrouter.ai/api/v1"},
+                   "base_url": "https://openrouter.ai/api/v1", "free_suffix": ":free"},
     "vercel": {"key": "AI_GATEWAY_API_KEY", "label": "Vercel AI Gateway", "emoji": "VG", "route": "openai",
                "base_url": "https://ai-gateway.vercel.sh/v1"},
     "together": {"key": "TOGETHER_API_KEY", "label": "Together AI", "emoji": "TG", "route": "together",
@@ -24,7 +30,7 @@ IMAGE_PROVIDER_META: dict[str, dict[str, str]] = {
     "requesty": {"key": "REQUESTY_API_KEY", "label": "Requesty", "emoji": "🛰️", "route": "openai",
                  "base_url": "https://router.requesty.ai/v1"},
     "minimax": {"key": "MINIMAX_API_KEY", "label": "MiniMax", "emoji": "M", "route": "minimax",
-                "base_url": "https://api.minimax.io/v1"},
+                "base_url": f"{MINIMAX_API_ORIGIN}/v1"},
     "zai": {"key": "ZAI_API_KEY", "label": "Z.AI", "emoji": "Z", "route": "zai",
             "base_url": "https://api.z.ai/api/paas/v4"},
     "dashscope": {"key": "DASHSCOPE_API_KEY", "label": "Qwen (Alibaba Cloud)", "emoji": "QW", "route": "dashscope",
@@ -38,11 +44,11 @@ VIDEO_PROVIDER_META: dict[str, dict[str, str]] = {
     "xai": {"key": "XAI_API_KEY", "label": "xAI", "emoji": "𝕏", "route": "xai"},
     "xai_oauth": {"auth": "oauth", "label": "xAI Grok", "emoji": "X", "risk_label": "subscription", "route": "xai"},
     "openrouter": {"key": "OPENROUTER_API_KEY", "label": "OpenRouter", "emoji": "🌐", "route": "openrouter",
-                   "base_url": "https://openrouter.ai/api/v1"},
+                   "base_url": "https://openrouter.ai/api/v1", "free_suffix": ":free"},
     "together": {"key": "TOGETHER_API_KEY", "label": "Together AI", "emoji": "TG", "route": "together",
                  "base_url": "https://api.together.xyz/v2"},
     "minimax": {"key": "MINIMAX_API_KEY", "label": "MiniMax", "emoji": "M", "route": "minimax",
-                "base_url": "https://api.minimax.io/v2"},
+                "base_url": f"{MINIMAX_API_ORIGIN}/v2"},
     "zai": {"key": "ZAI_API_KEY", "label": "Z.AI", "emoji": "Z", "route": "zai",
             "base_url": "https://api.z.ai/api/paas/v4"},
     "dashscope": {"key": "DASHSCOPE_API_KEY", "label": "Qwen (Alibaba Cloud)", "emoji": "QW", "route": "dashscope",
@@ -52,13 +58,15 @@ VIDEO_PROVIDER_META: dict[str, dict[str, str]] = {
 }
 
 # The image and video models of providers whose model lists leave them out: MiniMax
-# lists its text models only and Z.AI's list names no media models. Their refresh adds
+# lists its text models only, Z.AI's list names no media models and ChatGPT's lists
+# its chat models only. Their refresh adds
 # these to the catalog beside the listed ones. Every other provider's media models come
 # from its own list.
 UNLISTED_MEDIA_MODELS: dict[str, dict[str, dict[str, str]]] = {
     "image": {
-        "minimax": {"image-01": "Image-01"},
+        "minimax": {"image-01": "Image-01", **H3_IMAGE_MODELS},
         "zai": {"glm-image": "GLM-Image"},
+        "codex": {"gpt-image-2": "GPT Image 2"},
     },
     "video": {
         "minimax": {"MiniMax-H3": "MiniMax H3", "MiniMax-H3-Highspeed": "MiniMax H3 Highspeed",
@@ -77,6 +85,15 @@ def _media_provider_available(provider_id: str, meta: dict[str, str]) -> bool:
                 return bool(xai_oauth_runtime_available(refresh_if_needed=False))
             except Exception:
                 return False
+        if provider_id == "codex":
+            try:
+                from row_bot.providers.codex import check_codex_token_health
+                from row_bot.providers.codex_media import codex_images_plan_note
+
+                health = check_codex_token_health(refresh_if_needed=False)
+                return bool(health.runnable) and not codex_images_plan_note()
+            except Exception:
+                return False
         return False
 
     return bool(meta.get("key")) and bool(media_api_key(provider_id))
@@ -93,8 +110,41 @@ def media_api_key(provider_id: str) -> str:
         return ""
 
 
-def media_model_options(surface: str, cloud_cache: dict[str, dict[str, Any]]) -> dict[str, str]:
-    """The image or video models a connected provider's own list offers, as {provider/model: label}."""
+def bills_per_call(surface: str, selection: str) -> bool:
+    """Whether one image or video on *selection* ("provider/model") is charged for that call.
+
+    A provider on the person's API key charges for each one, unless the model is one it offers
+    free. A sign-in whose plan includes them (ChatGPT, Grok), a model on this computer and a
+    provider with no key saved (whose request fails before it starts) charge nothing per call.
+    """
+    provider_id, _, model_id = str(selection or "").partition("/")
+    meta = (IMAGE_PROVIDER_META if surface == "image" else VIDEO_PROVIDER_META).get(provider_id)
+    if not meta or meta.get("risk_label") == "subscription" or not meta.get("key"):
+        return False
+    free = meta.get("free_suffix")
+    if free and model_id.endswith(free):
+        return False
+    return bool(media_api_key(provider_id))
+
+
+# A key provider whose models a sign-in's plan also offers: the same model on the plan is not charged per call.
+_PLAN_FOR_KEY = {"xai": "xai_oauth", "openai": "codex"}
+
+
+def on_plan(surface: str, selection: str, cloud_cache: dict[str, dict[str, Any]]) -> str:
+    """*selection* ("provider/model"), or the same model on the person's plan when *selection* is on a metered
+    API key and a signed-in plan offers that model (V10): a Grok or ChatGPT plan before an xAI or OpenAI key."""
+    provider_id, _, model_id = str(selection or "").partition("/")
+    plan = _PLAN_FOR_KEY.get(provider_id)
+    meta = (IMAGE_PROVIDER_META if surface == "image" else VIDEO_PROVIDER_META).get(plan or "")
+    candidate = f"{plan}/{model_id}"
+    if meta and model_id and candidate in _listed(surface, cloud_cache) and _media_provider_available(plan, meta):
+        return candidate
+    return selection
+
+
+def _listed(surface: str, cloud_cache: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The image or video models the providers' own lists offer, as {provider/model: catalog entry}."""
     from row_bot.providers.selection import parse_model_ref
 
     provider_meta = IMAGE_PROVIDER_META if surface == "image" else VIDEO_PROVIDER_META if surface == "video" else {}
@@ -117,9 +167,14 @@ def media_model_options(surface: str, cloud_cache: dict[str, dict[str, Any]]) ->
         if not snapshot_supports_surface(snapshot, surface):
             continue
         entries[f"{provider_id}/{model_id}"] = dict(info)
+    return entries
 
+
+def media_model_options(surface: str, cloud_cache: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """The image or video models a connected provider's own list offers, as {provider/model: label}."""
+    provider_meta = IMAGE_PROVIDER_META if surface == "image" else VIDEO_PROVIDER_META if surface == "video" else {}
     options: dict[str, str] = {}
-    for config_value, info in sorted(entries.items(), key=lambda item: item[0]):
+    for config_value, info in sorted(_listed(surface, cloud_cache).items(), key=lambda item: item[0]):
         provider_id = str(info.get("provider") or config_value.split("/", 1)[0])
         meta = provider_meta.get(provider_id)
         if not meta or not _media_provider_available(provider_id, meta):

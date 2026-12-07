@@ -7,8 +7,9 @@ looks at what is due, after Dream, in this order:
   is using Row-Bot, the vault takes its share of new work and held-out corrections first, then
   ``diagnosis`` groups issues and drafts changes, all by the learning method in use (L4a,
   ``improver.archive``). It stops before its next model call when the person comes back or Learning
-  is paused, and goes on later that night. Its tests follow (L3b), then a **strategy trial** when
-  enough fresh hidden problems have built up (L4a, ``improver.meta``);
+  is paused, and goes on later that night. In a build with them on (L4b), the day's **quick question**
+  (``question``) and the night's **practice** (``practice``) come next. Its tests follow (L3b), then a
+  **strategy trial** when enough fresh hidden problems have built up (L4a, ``improver.meta``);
 
 - a personal-model training run starts or continues when **Train during quiet hours**
   is on, training happens on this computer, the training engine and its weights are
@@ -18,13 +19,15 @@ looks at what is due, after Dream, in this order:
 - a run started with **Train now** and paused because the person used Row-Bot
   continues as soon as the computer is free again, whatever the hour;
 - a run that stopped for the person (their Stop, Row-Bot closing, the engine stopping)
-  waits for Continue or Discard.
+  waits for Continue or Discard;
+- a version that couldn't start waits for the person too: the next one is planned when they
+  ask (Train now), never by itself (L-7).
 
 Until the training engine and starting model are downloaded (L2b) and L2c gives it a dataset
 it finds nothing to do, and its :meth:`LearningRunner.status` says why (``no_engine``,
-``no_data``). It never runs while
-Learning is off or paused, or in a build without the preview flag; it starts no thread
-and imports nothing until Learning is on.
+``no_data``). The status, which the screens read, never counts the examples: only this loop
+does (``counting`` until a count is made, L-4). It never runs while
+Learning is off or paused; it starts no thread and imports nothing until Learning is on.
 """
 
 from __future__ import annotations
@@ -215,17 +218,39 @@ class NightLook:
         except Exception:  # noqa: BLE001 - the changes can't be read: nothing to test tonight
             return True
 
+    def practised_tonight(self) -> bool:
+        """Tonight's practice finished, or practice is off (L4b)."""
+
+        from row_bot.learning import practice
+
+        if not practice.enabled():
+            return True
+        night = self.tonight()
+        found = practice.last_night(self._store()) if gate.store_exists(self._root) else None
+        return bool(night and found and found.get("night") == night and found.get("state") != "stopped")
+
     def tried_tonight(self) -> bool:
-        """Tonight's strategy trial finished, or none could run (L4a)."""
+        """Tonight's strategy trial finished, none could run, or the trials are off (L4a, O195)."""
 
         from row_bot.learning.improver import meta
 
+        if not gate.experimental_enabled(self._root):
+            return True
         night = self.tonight()
         found = meta.last_night(self._store()) if gate.store_exists(self._root) else None
         return bool(night and found and found.get("night") == night and found.get("state") != "stopped")
 
+    def jobs_tested_tonight(self) -> bool:
+        """Tonight's tests of the personal model for Learning's jobs finished, or this build has none (L4c)."""
+
+        from row_bot.learning.improver import jobs
+
+        night = self.tonight()
+        return not night or not gate.store_exists(self._root) or jobs.tested_tonight(self._store(), night)
+
     def done_tonight(self) -> bool:
-        return self.looked_tonight() and self.tested_tonight() and self.tried_tonight()
+        return (self.looked_tonight() and self.practised_tonight() and self.tested_tonight() and self.tried_tonight()
+                and self.jobs_tested_tonight())
 
     def due(self) -> bool:
         """Learning is on, it is quiet hours after Dream, and tonight's look hasn't finished."""
@@ -245,10 +270,16 @@ class NightLook:
         if night is None:
             return None
         report = self._look(night) if not self.looked_tonight() else None
-        if self.looked_tonight() and not self.tested_tonight():
+        if self.looked_tonight() and not self._stop():
+            self._ask(night)
+        if self.looked_tonight() and not self.practised_tonight() and not self._stop():
+            self._practise(night)
+        if self.looked_tonight() and self.practised_tonight() and not self.tested_tonight():
             self._test(night)
         if self.looked_tonight() and self.tested_tonight() and not self.tried_tonight() and not self._stop():
             self._trial(night)
+        if self.tried_tonight() and not self.jobs_tested_tonight() and not self._stop():
+            self._jobs(night)
         return report
 
     def _stop(self) -> bool:
@@ -289,6 +320,10 @@ class NightLook:
         if isinstance(switched, dict) and switched.get("to"):
             parts.append(f"changed how it learns (method v{switched['to']}): {switched.get('words') or 'a new method'}"
                          " (Undo in Learning)")
+        from row_bot.learning import question
+
+        if question.current(store) is not None:
+            parts.append("a quick question for you (in Learning)")
         store.set_meta_values({MORNING_KEY: night})
         if not parts:
             return None
@@ -326,6 +361,9 @@ class NightLook:
         from row_bot.learning.improver import archive
 
         method = archive.current(store)
+        from row_bot.learning.improver import jobs
+
+        client = jobs.client_for(store, jobs.DRAFTING, client)  # the personal model, once it qualified (L4c)
         try:
             return diagnosis.run(store, client=client, night=night, should_stop=self._stop,
                                  check_model=self.check_model or diagnosis.check_default_model,
@@ -333,6 +371,54 @@ class NightLook:
         except Exception:
             logger.exception("Learning's look for things to improve failed")
             diagnosis.note_night(store, night, "failed")
+            return None
+
+    def _client(self) -> Any:
+        if self.client is not None:
+            return self.client
+        from row_bot.learning.calls import LedgerModelClient
+
+        return LedgerModelClient()
+
+    def _ask(self, night: str) -> Any:
+        """Today's quick question, when the night left real uncertainty (L4b; at most one a day)."""
+
+        from row_bot.learning import question
+
+        try:
+            return question.maybe_ask(self._store(), client=self._client(), night=night,
+                                      now=self.clock() if self.clock else None)
+        except Exception:
+            logger.exception("Learning couldn't ask its quick question")
+            return None
+
+    def _practise(self, night: str) -> Any:
+        """Tonight's practice (L4b): tasks made up from the issues, run once, kept; under the same stop rule."""
+
+        from row_bot.learning import practice
+        from row_bot.learning.improver import archive, jobs
+
+        store = self._store()
+        try:
+            method = archive.current(store).strategy
+            client = jobs.client_for(store, jobs.PRACTICE, self._client())  # the personal model, once it qualified
+            return practice.practise(store, night=night, client=client, tester=self._tester(method),
+                                     method=method, should_stop=self._stop, now=self.clock() if self.clock else None)
+        except Exception:
+            logger.exception("Learning's practice failed")
+            practice.note_failed(store, night)
+            return None
+
+    def _jobs(self, night: str) -> Any:
+        """Tonight's tests of the personal model for Learning's jobs, last (L4c): takes a job over or hands it back."""
+
+        from row_bot.learning.improver import jobs
+
+        try:
+            return jobs.run_due(self._store(), client=self._client(), night=night,
+                                now=self.clock() if self.clock else None, should_stop=self._stop)
+        except Exception:
+            logger.exception("Learning couldn't test its personal model for its jobs")
             return None
 
     def _test(self, night: str) -> Any:
@@ -426,15 +512,32 @@ class LearningRunner:
             outcome = self.planner.plan()
             if outcome.job is not None:
                 return RunnerStatus("scheduled", "planned"), outcome.job
-        summary = self.planner.summary(compute=True)
-        if summary is None or not summary.enough:
-            return RunnerStatus("nothing_to_do", "no_data"), None
+        # Only this loop counts in place; a screen's read never does (L-4): it says so while the count is made.
+        summary = self.planner.summary(compute=act)
+        if summary is None and not act and self.planner.counting():
+            return RunnerStatus("nothing_to_do", "counting"), None
+        reason = self.planner.blocked(summary)
+        if reason == "up_to_date":
+            return RunnerStatus("trained", "up_to_date"), None
+        # "planning": the count passes and the next pass plans it (at once after a wait for the count, L-5).
+        return RunnerStatus("nothing_to_do", reason or "planning"), None
+
+    def _trained(self, job: Any) -> RunnerStatus:
         from row_bot.learning.training import releases
 
-        if (releases.latest_state(self._root, started=True) is not None
-                and summary.new_examples < self.planner.recipe().min_new_examples):
-            return RunnerStatus("trained", "up_to_date"), None
-        return RunnerStatus("nothing_to_do", "planning"), None
+        # L-7: a version that couldn't start holds the next one back until the person chooses.
+        return RunnerStatus("trained", "couldnt_start" if releases.start_failed(job, self._root) else None)
+
+    def plan_now(self) -> Any:
+        """Train now with no run to train (L-5, L-7): while the examples pass and wait for the next pass, or
+        after a version that couldn't start, the next version is planned at once. Returns the plan's outcome, or
+        None otherwise (a run is current and Train now trains it; Learning is off; the examples don't pass)."""
+
+        if self.status().reason not in ("planning", "couldnt_start"):
+            return None
+        hugging_face = gate.read_settings(self._root).train_where == "hugging_face"
+        planner = self.remote_planner if hugging_face else self.planner
+        return planner.plan(force=True) if planner is not None else None
 
     def _decide(self, act: bool) -> RunnerStatus:
         settings = gate.read_settings(self._root)
@@ -444,11 +547,6 @@ class LearningRunner:
             return RunnerStatus("paused")
         supervisor = self.supervisor
         job = supervisor.jobs.current() if supervisor.jobs.store.exists() else None
-        if job is not None and job.state == "evaluating":
-            from row_bot.learning.training import releases
-
-            if not releases.holds_back(job, self._root):
-                job = None  # its version couldn't start: the next one is planned (it stays listed)
         if settings.train_where == "hugging_face" and self.remote is not None:
             return self._decide_remote(settings, job, act)
         if supervisor.training() and (job is None or job.state in jobs_module.LIVE):
@@ -463,7 +561,7 @@ class LearningRunner:
         if job.state == "failed":
             return RunnerStatus("failed", job.error_code)
         if job.state in ("evaluating", "ready", "trial", "in_use"):
-            return RunnerStatus("trained")
+            return self._trained(job)
         if job.state == "paused" and job.pause_reason in HELD:
             return RunnerStatus("held", job.pause_reason)
         if job.state in jobs_module.LIVE:
@@ -520,14 +618,18 @@ class LearningRunner:
                     return RunnerStatus("nothing_to_do", outcome.reason or "no_data")
                 job = outcome.job
             else:
-                summary = planner.summary(compute=True)
+                summary = planner.summary(compute=act)
+                if summary is None and not act and planner.counting():
+                    return RunnerStatus("nothing_to_do", "counting")
                 if summary is None or not summary.enough:
                     return RunnerStatus("nothing_to_do", "no_data")
+                if not summary.varied:
+                    return RunnerStatus("nothing_to_do", "narrow_data")
                 return RunnerStatus("nothing_to_do", "planning")
         if job.state == "failed":
             return RunnerStatus("failed", job.error_code)
         if job.state in ("evaluating", "ready", "trial", "in_use"):
-            return RunnerStatus("trained")
+            return self._trained(job)
         if job.state == "unknown_remote":
             return RunnerStatus("training", "hf_unknown")
         if job.state in ("preparing", "running"):

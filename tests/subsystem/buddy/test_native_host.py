@@ -209,7 +209,10 @@ def test_reopen_reclamps_a_remembered_position_from_a_missing_monitor() -> None:
 def test_show_hide_dock_move_and_main_close_follow_placement() -> None:
     harness = Harness()
     host = harness.host
-    assert host.show() is False  # docked: nothing to show
+    # Docked: Buddy is in the window's sidebar, so the tray's Show Buddy brings the window forward (G10);
+    # an automatic show shows nothing.
+    assert host.show(manual=False) is False and not harness.windows
+    assert host.show() is True and ("show",) in harness.main.calls and not harness.windows
     host.tear_off(300, 300)
     window = harness.windows[0]
     # An automatic show waits for the page; a manual one (tray) does not.
@@ -274,6 +277,20 @@ def test_show_main_restores_the_window_and_asks_it_to_open_a_conversation() -> N
     assert host.show_main("'); alert(1); ('") is False
     harness.main = None
     assert host.show_main("conversation-2") is False
+
+
+def test_show_main_can_open_a_proactive_place_and_nothing_else() -> None:
+    harness = Harness()
+    host = harness.host
+    for target in ("for-you", "drafts", "draft:0123456789abcdef", "why:0123456789abcdef"):
+        assert host.show_main(None, target) is True
+    assert harness.main.scripts == [
+        "window.dispatchEvent(new CustomEvent('row-bot-open-target', { detail: \"" + target + "\" }));"
+        for target in ("for-you", "drafts", "draft:0123456789abcdef", "why:0123456789abcdef")]
+    for bad in ("settings", "why:../../x", "draft:XYZ", "for-you\"); alert(1); (\"", 7):
+        assert host.show_main(None, bad) is False
+    assert host.show_main("conversation-2", "for-you") is False, "a conversation or a place, never both"
+    assert len(harness.main.scripts) == 4
 
 
 @pytest.mark.parametrize("role,allowed", [

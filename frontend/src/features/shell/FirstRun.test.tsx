@@ -15,6 +15,9 @@ import FirstRun, { SETUP_LATER_KEY } from './FirstRun';
 const mock = vi.hoisted(() => ({
   controller: {
     localRuntime: vi.fn(),
+    localModelRuntime: vi.fn(),
+    localServers: vi.fn(),
+    connectLocalServer: vi.fn(),
     liveProviderStatus: vi.fn(),
     testChosenModel: vi.fn(),
     refreshChoices: vi.fn(),
@@ -22,7 +25,11 @@ const mock = vi.hoisted(() => ({
     refreshLiveProvider: vi.fn(),
     liveProviderRefresh: vi.fn(),
     updates: vi.fn(),
+    startOpenRouterSignIn: vi.fn(),
+    openRouterSignIn: vi.fn(),
+    cancelOpenRouterSignIn: vi.fn(),
   },
+  platform: { openExternal: vi.fn(async () => null) },
 }));
 
 /** The parts of /system/updates the first run reads. */
@@ -38,7 +45,10 @@ vi.mock('../../runtime', async () => {
   const { createContext } = await import('react');
   return {
     RuntimeContext: createContext(null),
-    useRuntime: () => ({ controller: mock.controller }),
+    useRuntime: () => ({
+      controller: mock.controller,
+      platform: mock.platform,
+    }),
   };
 });
 
@@ -139,11 +149,13 @@ it('on a phone reaching Row-Bot, local models are on the computer Row-Bot runs o
     'On your Row-Bot server',
     'With my subscription',
     'With an API key',
+    'Try it free',
   ]);
   await within(choices).findByText("Ollama isn't installed yet");
   fireEvent.click(
     within(choices).getByRole('button', { name: /On your Row-Bot server/ }),
   );
+  fireEvent.click(screen.getByRole('button', { name: 'Set up Ollama' }));
   expect(
     screen.getByText(/^Ollama runs models on the computer Row-Bot runs on:/),
   ).toBeVisible();
@@ -171,6 +183,7 @@ it('from a phone, says to install Ollama on the computer Row-Bot runs on instead
   fireEvent.click(
     await within(choices).findByRole('button', { name: /On this computer/ }),
   );
+  fireEvent.click(screen.getByRole('button', { name: 'Set up Ollama' }));
   expect(screen.getByRole('heading', { name: 'Install Ollama' })).toBeVisible();
   expect(
     screen.getByText('Install it on that computer, not on this device.'),
@@ -190,13 +203,19 @@ it('asks one question and detects Ollama without a refresh button', async () => 
     within(choices)
       .getAllByRole('button')
       .map((button) => button.querySelector('strong')?.textContent),
-  ).toEqual(['On this computer', 'With my subscription', 'With an API key']);
+  ).toEqual([
+    'On this computer',
+    'With my subscription',
+    'With an API key',
+    'Try it free',
+  ]);
   expect(
     await within(choices).findByText("Ollama isn't installed yet"),
   ).toBeVisible();
   fireEvent.click(
     within(choices).getByRole('button', { name: /On this computer/ }),
   );
+  fireEvent.click(screen.getByRole('button', { name: 'Set up Ollama' }));
   expect(screen.getByRole('heading', { name: 'Install Ollama' })).toBeVisible();
   expect(screen.getByRole('link', { name: 'Download Ollama' })).toHaveAttribute(
     'href',
@@ -300,6 +319,7 @@ it('explains a stopped Ollama and keeps watching', async () => {
   mock.controller.localRuntime.mockResolvedValue(runtime('installed'));
   show();
   fireEvent.click(screen.getByRole('button', { name: /On this computer/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Set up Ollama' }));
   expect(
     await screen.findByRole('heading', { name: 'Start Ollama' }),
   ).toBeVisible();
@@ -404,7 +424,7 @@ it('never traps the person: Set up later and the custom endpoint link', () => {
   show();
   expect(
     screen.getByRole('link', { name: 'Other (custom endpoint)' }),
-  ).toHaveAttribute('href', '/settings/providers?add=custom-endpoint');
+  ).toHaveAttribute('href', '/settings/models?add=custom-endpoint');
   fireEvent.click(screen.getByRole('button', { name: 'Set up later' }));
   expect(sessionStorage.getItem(SETUP_LATER_KEY)).toBe('1');
   expect(location()).toBe('/');
@@ -432,7 +452,12 @@ it('Claude in the first run offers Use my Claude plan: Claude’s own sign-in, n
   });
   show();
   fireEvent.click(screen.getByRole('button', { name: /With my subscription/ }));
+  // ChatGPT, chosen first, says its plan makes pictures too; Claude doesn't.
+  expect(
+    await screen.findByText('A paid ChatGPT plan makes pictures too.'),
+  ).toBeVisible();
   fireEvent.click(await screen.findByRole('radio', { name: 'Claude' }));
+  expect(screen.queryByText(/makes pictures too/)).toBeNull();
   expect(
     await screen.findByText(
       'Row-Bot runs Claude Code, Anthropic’s program, with your own Claude plan. Its limits apply.',
@@ -494,6 +519,74 @@ it("lists a connected provider's usable chat models from the assessed catalog", 
       'model:anthropic:claude-usable',
     ),
   );
+});
+
+it('Try it free signs in to OpenRouter only when asked, then offers its free models, recommended first', async () => {
+  const flow = (phase: 'waiting' | 'done') => ({
+    schema_version: 1,
+    flow_id: '00000000-0000-4000-8000-000000000001',
+    phase,
+    route: 'this_computer',
+    url: 'https://openrouter.ai/auth?code_challenge=synthetic',
+    message: '',
+  });
+  mock.controller.startOpenRouterSignIn.mockResolvedValue(flow('waiting'));
+  mock.controller.openRouterSignIn.mockResolvedValue(flow('done'));
+  mock.controller.refreshLiveProvider.mockResolvedValue({ running: false });
+  mock.controller.liveProviderRefresh.mockResolvedValue({ running: false });
+  const row = (model_id: string) => ({
+    provider_id: 'openrouter',
+    model_id,
+    selection_ref: `model:openrouter:${model_id}`,
+    display_name: model_id,
+    categories: ['chat'],
+    configured: true,
+    runtime_ready: true,
+    installed: true,
+    runtime_mode: 'agent',
+  });
+  mock.controller.modelCatalogPage.mockResolvedValue({
+    items: [
+      row('openai/gpt-5.5'),
+      row('openrouter/free'),
+      row('some-lab/small:free'),
+      row('google/gemma-4-31b-it:free'),
+    ],
+  });
+  show();
+  fireEvent.click(screen.getByRole('button', { name: /Try it free/ }));
+  const panel = screen.getByRole('region', { name: 'Try it free' });
+  expect(
+    within(panel).getByText(
+      'About 50 messages a day. Each step of a longer task counts as one.',
+    ),
+  ).toBeVisible();
+  // Nothing goes to OpenRouter until the person signs in.
+  expect(mock.controller.startOpenRouterSignIn).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(panel).getByRole('button', { name: 'Sign in with OpenRouter' }),
+  );
+  expect(
+    await within(panel).findByText(/Finish signing in on the OpenRouter page/),
+  ).toBeVisible();
+  // The page opens from this window, in its own browser (V3).
+  expect(mock.platform.openExternal).toHaveBeenCalledWith(flow('waiting').url);
+  expect(within(panel).queryByRole('alert')).toBeNull();
+  expect(
+    within(panel).getByRole('link', { name: 'Open the page again' }),
+  ).toHaveAttribute('href', flow('waiting').url);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1600);
+  });
+  const list = await screen.findByRole('list', { name: 'Free models' });
+  const names = within(list)
+    .getAllByRole('button')
+    .map((button) => button.textContent);
+  expect(names).toEqual([
+    'google/gemma-4-31b-it:freeRecommendedFreeUse',
+    'openrouter/freeFreeUse',
+    'some-lab/small:freeFreeUse',
+  ]);
 });
 
 it('lists your models, then Row-Bot’s picks, with every other model one step away', async () => {
@@ -561,4 +654,178 @@ it('lists every local model when there are no favourites or picks', async () => 
   });
   expect(within(list).getAllByRole('button')).toHaveLength(2);
   expect(screen.queryByText(/Show all models/)).toBeNull();
+});
+
+/** Row-Bot's own download (E1): a 12 GB NVIDIA card, nothing downloaded yet. */
+const localModels = (installed = false) => ({
+  schema_version: 1 as const,
+  state: installed ? ('installed' as const) : ('not_installed' as const),
+  computer: 'NVIDIA GeForce RTX 4070 (12 GB)',
+  acceleration: 'cuda-13',
+  acceleration_label: 'NVIDIA (CUDA 13)',
+  note: null,
+  release: 'b12359',
+  build_installed: installed,
+  update_bytes: 0,
+  recommended: 'qwen3.8-27b-q2',
+  models: [
+    {
+      id: 'qwen3.8-27b-q2',
+      name: 'Qwen3.8 27B',
+      model_ref: 'model:custom_openai_llamacpp:qwen3.8-27b-q2',
+      size_bytes: 9_900_000_000,
+      fit: 'gpu' as const,
+      everyday: false,
+      quantization: '2-bit',
+      older: false,
+      installed,
+      download_bytes: installed ? 0 : 10_500_000_000,
+    },
+  ],
+  download: null,
+  failure: null,
+  disk_bytes: 0,
+  free_bytes: 200_000_000_000,
+  on_this_computer: true,
+});
+
+/** LM Studio answering on its usual port, found when the page opened. */
+const studio = {
+  schema_version: 1 as const,
+  servers: [
+    {
+      kind: 'lmstudio' as const,
+      label: 'LM Studio',
+      port: 1234,
+      base_url: 'http://127.0.0.1:1234/v1',
+      models: ['qwen3.8-27b', 'gemma-4'],
+      provider_id: null,
+    },
+  ],
+};
+
+it('On this computer shows what is running first, then every way to run models as equal rows', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(localModels());
+  mock.controller.localServers.mockResolvedValue(studio);
+  show();
+  fireEvent.click(screen.getByRole('button', { name: /On this computer/ }));
+
+  const found = await screen.findByRole('region', {
+    name: 'Found on this computer',
+  });
+  expect(found).toHaveTextContent('LM Studio');
+  expect(
+    within(found).getByRole('list', { name: 'LM Studio models' }),
+  ).toHaveTextContent('qwen3.8-27b');
+  expect(mock.controller.localServers).toHaveBeenCalledTimes(1); // asked once, when the page opened
+
+  const ways = screen.getByRole('list', {
+    name: 'Ways to run models on this computer',
+  });
+  expect(
+    within(ways)
+      .getAllByRole('listitem')
+      .map((row) => row.querySelector('strong')?.textContent),
+  ).toEqual([
+    'Ollama',
+    'LM Studio',
+    'vLLM',
+    'llama.cpp server (your own)',
+    'Download with Row-Bot (llama.cpp)',
+  ]);
+  expect(ways.querySelector('.primary')).toBeNull(); // none is the primary way
+  expect(
+    within(ways).getByRole('link', { name: 'Set up LM Studio' }),
+  ).toHaveAttribute(
+    'href',
+    '/settings/models?add=custom-endpoint&type=lmstudio&from=setup',
+  );
+
+  fireEvent.click(
+    within(ways).getByRole('button', {
+      name: 'Set up Download with Row-Bot (llama.cpp)',
+    }),
+  );
+  expect(
+    await screen.findByRole('button', { name: 'Download 10.5 GB' }),
+  ).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+  await waitFor(() =>
+    expect(mock.controller.localServers).toHaveBeenCalledTimes(2),
+  );
+});
+
+it('names the port Ollama really answers on, not always its default (G20)', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(localModels());
+  mock.controller.localServers.mockResolvedValue({
+    schema_version: 1,
+    servers: [],
+  });
+  mock.controller.localRuntime.mockResolvedValue({
+    ...runtime('running', ['qwen3.5:9b']),
+    port: 11435,
+  });
+  show();
+  fireEvent.click(
+    await screen.findByRole('button', { name: /On this computer/ }),
+  );
+  const found = await screen.findByRole('region', {
+    name: 'Found on this computer',
+  });
+  await waitFor(() => expect(found).toHaveTextContent('Ollama'));
+  expect(found).toHaveTextContent('port 11435');
+  expect(found).not.toHaveTextContent('port 11434');
+});
+
+it('Use on a model of a found server connects it and makes the model the default', async () => {
+  mock.controller.localServers.mockResolvedValue(studio);
+  mock.controller.connectLocalServer.mockResolvedValue({
+    schema_version: 1,
+    provider_id: 'custom_openai_lmstudio-1234',
+    model_refs: [
+      'model:custom_openai_lmstudio-1234:qwen3.8-27b',
+      'model:custom_openai_lmstudio-1234:gemma-4',
+    ],
+  });
+  const actions = show();
+  fireEvent.click(screen.getByRole('button', { name: /On this computer/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /qwen3\.8-27b/ }));
+
+  await waitFor(() =>
+    expect(actions.choose).toHaveBeenCalledWith(
+      'model:custom_openai_lmstudio-1234:qwen3.8-27b',
+    ),
+  );
+  expect(mock.controller.connectLocalServer).toHaveBeenCalledWith(
+    'lmstudio',
+    1234,
+    'qwen3.8-27b',
+  );
+});
+
+it('a model Row-Bot downloaded is picked like any other and becomes the default', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(localModels(true));
+  const actions = show();
+  const choices = screen.getByRole('group', {
+    name: 'How should Row-Bot think?',
+  });
+  await within(choices).findByText('Qwen3.8 27B · 2-bit is ready');
+  fireEvent.click(
+    within(choices).getByRole('button', { name: /On this computer/ }),
+  );
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Set up Download with Row-Bot (llama.cpp)',
+    }),
+  );
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Use Qwen3.8 27B · 2-bit' }),
+  );
+
+  await waitFor(() =>
+    expect(actions.choose).toHaveBeenCalledWith(
+      'model:custom_openai_llamacpp:qwen3.8-27b-q2',
+    ),
+  );
 });

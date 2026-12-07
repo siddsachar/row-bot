@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import logging
 import platform
@@ -861,6 +862,51 @@ def update_proposal_status(
     return False
 
 
+def revise_proposal(
+    proposal_id: str,
+    *,
+    payload: dict[str, Any] | None = None,
+    preview: dict[str, Any] | None = None,
+    title: str | None = None,
+) -> dict[str, Any] | None:
+    """Merge new payload and preview fields into a proposal that isn't settled, and validate it again
+    (a draft that fails validation can't be applied). None when there is no such open proposal."""
+
+    store = _load_store()
+    for proposal in store.get("proposals", []):
+        if proposal.get("id") != proposal_id:
+            continue
+        if proposal.get("status") in TERMINAL_PROPOSAL_STATUSES:
+            return None
+        proposal["payload"] = {**_safe_payload(proposal.get("payload")), **(payload or {})}
+        proposal["preview"] = {**_safe_preview(proposal.get("preview")), **(preview or {})}
+        if title is not None:
+            proposal["title"] = str(title)[:200]
+        validation = validate_proposal(proposal)
+        proposal["preview"]["validation"] = validation
+        if proposal.get("status") in {"draft", "ready"}:
+            proposal["status"] = "ready" if validation.get("ok") else "draft"
+        proposal["updated_at"] = _now()
+        _save_store(store)
+        return proposal
+    return None
+
+
+def remove_unapplied_proposals(proposal_ids: set[str]) -> int:
+    """Remove these proposals unless they were applied (their source chat was deleted). Returns how many."""
+
+    store = _load_store()
+    kept = [
+        proposal for proposal in store.get("proposals", [])
+        if str(proposal.get("id")) not in proposal_ids or proposal.get("status") in ("applied", "verified")
+    ]
+    removed = len(store.get("proposals", [])) - len(kept)
+    if removed:
+        store["proposals"] = kept
+        _save_store(store)
+    return removed
+
+
 def reject_proposal(proposal_id: str, reason: str = "") -> dict[str, Any]:
     store = _load_store()
     for proposal in store.get("proposals", []):
@@ -1156,7 +1202,7 @@ def build_create_skill_proposal(
         confidence=0.72,
         payload=payload,
         preview=preview,
-        verification_plan="Validate metadata, check for overlap, create the skill only after preview approval, then confirm it appears in Settings > Skills.",
+        verification_plan="Validate metadata, check for overlap, create the skill only after preview approval, then confirm it appears in Settings › Skills.",
     )
 
 
@@ -1454,6 +1500,31 @@ def _resolve_skill(name: str):
         return None
 
 
+def instructions_digest(instructions: str) -> str:
+    """A sha256 that stands for a skill's instructions as its SKILL.md reads them (surrounding blank space
+    aside)."""
+
+    return hashlib.sha256(str(instructions or "").strip().encode("utf-8")).hexdigest()
+
+
+def skill_instructions_digest(name: str) -> str | None:
+    """What a skill's instructions say now, as :func:`instructions_digest`, read from its SKILL.md (None: there
+    is no such skill, or its file can't be read). A skill edit replaces the whole text, so Learning compares
+    this with what it was written against before using it, and with what it wrote before undoing it."""
+
+    skill = _resolve_skill(name)
+    if skill is None or not getattr(skill, "path", None):
+        return None
+    from row_bot.skills import _parse_skill_text
+
+    path = Path(skill.path) / "SKILL.md"
+    try:
+        parsed = _parse_skill_text(path.read_text(encoding="utf-8-sig"), path, skill.source)
+    except OSError:
+        return None
+    return instructions_digest(parsed.instructions) if parsed is not None else None
+
+
 def _updated_instructions_for_patch(skill: Any, payload: dict[str, Any]) -> str:
     if "updated_instructions" in payload:
         return str(payload.get("updated_instructions") or "")
@@ -1475,6 +1546,21 @@ def _preview_for_gate(proposal: dict[str, Any]) -> str:
     if proposal.get("proposal_type") == "send_feedback":
         draft = preview.get("feedback_draft") if isinstance(preview.get("feedback_draft"), dict) else {}
         return str(draft.get("body") or "")[:3000]
+    if proposal.get("proposal_type") == "create_skill":  # Read as words on the person's card, never as data (F10).
+        name = str(preview.get("display_name") or preview.get("skill_name") or "")
+        lines = [f"Adds the skill “{name}”: {str(preview.get('description') or '').strip()}"]
+        overlaps = [str(item.get("display_name") or item.get("name") or "") for item in preview.get("overlaps") or []
+                    if isinstance(item, dict)]
+        if any(overlaps):
+            lines.append(f"It overlaps: {', '.join(item for item in overlaps if item)}.")
+        if preview.get("suggested_enabled"):
+            lines.append("It's turned on as soon as it's added.")
+        shown = str(preview.get("instructions_preview") or "").strip()
+        if len(str(preview.get("instructions_preview") or "")) >= 1200:  # The preview is the first part only.
+            shown += (f"… (the first 1,200 characters; about {int(preview.get('estimated_tokens') or 0):,} tokens "
+                      "in all)")
+        lines += ["", "Its instructions:", shown]
+        return "\n".join(lines)[:3000]
     return json.dumps(preview, indent=2, ensure_ascii=False)[:3000]
 
 

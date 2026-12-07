@@ -144,6 +144,27 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+it('never holds the page while it only reads its saved view, but does while saving', async () => {
+  const io = transport();
+  const read = deferred<BuddySnapshot>();
+  vi.mocked(io.snapshot).mockReturnValueOnce(read.promise);
+  const session = createBuddyPanelSession(io, () => {});
+  const loading = session.load();
+  await Promise.resolve();
+  expect(session.getSnapshot().busy).toBe(true);
+  expect(session.hasRetained()).toBe(false);
+  read.resolve(snapshot);
+  await loading;
+
+  const sent = deferred<BuddyReceipt>();
+  vi.mocked(io.execute).mockReturnValueOnce(sent.promise);
+  const saving = session.save({ display_name: 'Pip' }, snapshot.revision);
+  await vi.waitFor(() => expect(io.execute).toHaveBeenCalled());
+  expect(session.hasRetained()).toBe(true);
+  sent.resolve({ command_id: 'saved', status: 'completed' });
+  await saving.catch(() => undefined);
+});
+
 describe('controller-lifetime Buddy commands', () => {
   it('shares status reads across mounted views and aborts the final observer without changing drafts', async () => {
     vi.useFakeTimers();
@@ -191,6 +212,69 @@ describe('controller-lifetime Buddy commands', () => {
     }
   });
 
+  it('follows a running Hatch and shows the new look when it ends, without a refresh (F8)', async () => {
+    vi.useFakeTimers();
+    try {
+      const api = transport();
+      const painted: BuddyPack = {
+        ...pack,
+        id: 'generated-otter',
+        name: 'Otter',
+        generated: true,
+      };
+      const session = createBuddyPanelSession(api, () => {});
+      await session.load();
+      await session.review(request);
+      const started = await session.confirm('review-one');
+      if (!('command_id' in started)) throw new Error('expected a Hatch');
+      const id = started.command_id;
+      api.receipt = vi
+        .fn()
+        .mockResolvedValueOnce({
+          command_id: id,
+          status: 'accepted',
+          hatch: { ...result(id), completed_clips: 4 },
+        })
+        .mockResolvedValue({
+          command_id: id,
+          status: 'completed',
+          hatch: {
+            ...result(id, 'completed'),
+            pack_id: painted.id,
+            selected: true,
+          },
+        });
+      const stop = session.observe();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(session.getSnapshot().result?.completed_clips).toBe(4);
+      api.snapshot = vi.fn(async () => ({
+        ...snapshot,
+        preferences: { ...snapshot.preferences, pack_id: painted.id },
+      }));
+      api.packs = vi.fn(async () => ({
+        revision: 'catalog-two',
+        total: 2,
+        packs: [pack, painted],
+        next_cursor: null,
+      }));
+      api.pack = vi.fn(async () => painted);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(session.getSnapshot().result?.status).toBe('completed');
+      expect(session.getSnapshot().selectedPack?.name).toBe('Otter');
+      expect(
+        session.getSnapshot().packs?.packs.map((item) => item.id),
+      ).toContain('generated-otter');
+      // Ended: no more receipt reads.
+      const reads = vi.mocked(api.receipt).mock.calls.length;
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(vi.mocked(api.receipt).mock.calls.length).toBe(reads);
+      stop();
+      session.purge();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('refreshes current Buddy status without overwriting a retained preference draft', async () => {
     vi.useFakeTimers();
     try {
@@ -214,6 +298,35 @@ describe('controller-lifetime Buddy commands', () => {
           .display_name,
       ).toBe('Retained');
       expect(api.pack).toHaveBeenCalledTimes(1);
+      stop();
+      session.purge();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('reads an unchanged Buddy less and less often, and soon again once the chat moves (F19)', async () => {
+    vi.useFakeTimers();
+    try {
+      const api = transport();
+      const session = createBuddyPanelSession(api, () => {});
+      await session.load();
+      api.snapshot = vi.fn(async () => snapshot);
+      const stop = session.observe();
+      // Unchanged reads at 2, 6, 14, 30 and 46 s: the wait doubles to 16 s.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(api.snapshot).toHaveBeenCalledTimes(5);
+      session.nudge();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(api.snapshot).toHaveBeenCalledTimes(6);
+      api.snapshot = vi.fn(async () => ({
+        ...snapshot,
+        status: { ...snapshot.status, label: 'Working', event_id: 2 },
+      }));
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(session.getSnapshot().snapshot?.status.label).toBe('Working');
+      // A change keeps it reading every 2 s.
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(vi.mocked(api.snapshot).mock.calls.length).toBe(2);
       stop();
       session.purge();
     } finally {
@@ -440,5 +553,37 @@ describe('controller-lifetime Buddy commands', () => {
       screen.queryByRole('button', { name: /stop current run/i }),
     ).not.toBeInTheDocument();
     expect(api.execute).not.toHaveBeenCalled();
+  });
+  it('says a failed refresh in a few words on the sidebar card, never a sentence beside it (G3)', async () => {
+    vi.useFakeTimers();
+    try {
+      const api = transport();
+      const session = createBuddyPanelSession(api, () => {});
+      await session.load();
+      render(
+        <BuddyPanel
+          scopeKey="auth-one"
+          session={session}
+          settingsOpen={false}
+          onSettings={() => {}}
+          renderAvatar={() => <span>Canonical avatar</span>}
+        />,
+      );
+      api.snapshot = vi.fn().mockRejectedValue(new Error('unavailable'));
+      const stop = session.observe();
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      const card = screen.getByRole('complementary', {
+        name: 'Buddy companion',
+      });
+      expect(card).toHaveTextContent("Couldn't refresh");
+      expect(screen.queryByText(/could not be refreshed/)).toBeNull();
+      // The next read that works puts Buddy's status back.
+      api.snapshot = vi.fn(async () => snapshot);
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(card).not.toHaveTextContent("Couldn't refresh");
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

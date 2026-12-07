@@ -27,12 +27,13 @@ TraceGroupKind = Literal["generic", "browser", "computer"]
 TraceSpecializationKind = Literal[
     "skill_load", "delegated_agent", "media", "resource_created", "resource_bound", "setup_needed", "connect_apps",
     "background_process", "recording", "video_edit", "delivery", "sandbox_job", "sandbox_unprepared",
-    "question_answered", "page", "request_corrected", "linked_conversation", "video_project",
+    "question_answered", "page", "request_corrected", "linked_conversation", "video_project", "setting_change",
+    "row_bot_sandbox", "sandbox_reply",
 ]
 CARD_SPECIALIZATIONS = frozenset({
     "resource_created", "resource_bound", "setup_needed", "connect_apps", "background_process", "recording",
     "video_edit", "delivery", "sandbox_job", "sandbox_unprepared", "question_answered", "page",
-    "linked_conversation", "video_project",
+    "linked_conversation", "video_project", "setting_change", "row_bot_sandbox", "sandbox_reply",
 })
 # A recording of Row-Bot's browser or of the screen a step started or stopped (F2): the result's
 # first line after its approval line names it, and the card follows it by that id.
@@ -55,6 +56,11 @@ _REQUEST_TO_FIX = re.compile(r"Error invoking tool '[^'\n]{1,180}' with kwargs |
 # Prepare sandbox (F18): the job a developer_prepare_sandbox step started or followed, by its handle line;
 # and a sandbox test run that failed for want of its tools, which the chat offers to prepare.
 _SANDBOX_JOB_LINE = re.compile(r"Sandbox job (prep-[0-9a-f]{8}): ")
+# A sandbox (a second Row-Bot on made-up data) a sandbox step made, started, stopped or reset: its card.
+_ROW_BOT_SANDBOX_LINE = re.compile(r"Sandbox (box-[0-9a-f]{8}): ")
+# A sandbox's reply, the last line of a send or answer: its name, then its words on one line.
+_SANDBOX_REPLY_LINE = re.compile(r'^"(.{1,80})" sandbox replied: «(.+)»$')
+MAX_SANDBOX_REPLY_CHARS = 6000
 _SANDBOX_RUN_TOOLS = frozenset({"developer_run_detected_test", "developer_run_command"})
 _UNPREPARED_LINE = re.compile(r"^Sandbox not ready for tests: (pytest)?", re.MULTILINE)
 # A background process a step started (F1) or a command that carried on in the background (F6):
@@ -89,6 +95,8 @@ MAX_MEDIA_PROMPT_CHARS = 1000
 # The tools that make a picture or video from a prompt: that prompt names their output in the chat's
 # Outputs (5.3.3). Only it is read, never their other arguments.
 MEDIA_PROMPT_TOOLS: frozenset[str] = frozenset({"generate_image", "edit_image", "generate_video", "animate_image"})
+# A presented final's caption is carried with its media, as a media tool's prompt is.
+_CAPTION_TOOLS = MEDIA_PROMPT_TOOLS | {"present"}
 SAFE_TOOL_CALL_ARG_KEYS: frozenset[str] = frozenset(
     {
         "category",
@@ -138,6 +146,10 @@ class MediaReference:
     media_ref: str
     mime_type: str
     prompt: str = ""
+    # What it is to the person (finals first): final, draft or working; "" in chats from before.
+    role: str = ""
+    # A presented final's name in the chat's files.
+    name: str = ""
 
 
 @dataclass(frozen=True)
@@ -180,6 +192,12 @@ class TraceSpecialization:
     link_id: str = ""
     # video_project (5.3.1 B3): the project its card re-reads and opens in the Video panel.
     project_id: str = ""
+    # setting_change (self system): {label, where, href, before, after}, from the result's own Undo line.
+    setting_change: dict | None = None
+    # row_bot_sandbox: the sandbox its card re-reads by id and acts on, as its row in Settings does.
+    sandbox_id: str = ""
+    # sandbox_reply: what the sandbox said, quoted on its card under its name (display_name).
+    reply: str = ""
 
 
 @dataclass(frozen=True)
@@ -269,9 +287,18 @@ def safe_tool_call_args(args: Any) -> dict[str, Any]:
 def media_prompt(name: Any, prompt: Any) -> str:
     """The prompt a media tool made its picture or video from, on one bounded line; empty for any other tool."""
 
-    if str(name or "") not in MEDIA_PROMPT_TOOLS or not isinstance(prompt, str):
+    if str(name or "") not in _CAPTION_TOOLS or not isinstance(prompt, str):
         return ""
     return " ".join(_clean_text(prompt, MAX_MEDIA_PROMPT_CHARS).split())
+
+
+def media_words(args: Any) -> Any:
+    """What names a media tool's output: the short ``title`` its call gave (F8), else its ``prompt``."""
+
+    if not isinstance(args, dict):
+        return None
+    title = args.get("title")
+    return title if isinstance(title, str) and title.strip() else args.get("prompt")
 
 
 def safe_tool_input(args: Any) -> str:
@@ -459,7 +486,8 @@ def classify_tool_result(
         return "uncertain"
     if text.startswith(("blocked:", "tool blocked:")):
         return "blocked"
-    if text.startswith(("cancelled:", "canceled:", "tool cancelled:")):
+    if text.startswith(("cancelled:", "canceled:", "tool cancelled:", "[stopped:")):
+        # "[Stopped: too many browser actions in one turn]": a step the turn stopped before it ran.
         return "cancelled"
     if text.startswith(("tool error:", "error:")) or (
         "traceback (most recent call last)" in text
@@ -603,8 +631,13 @@ def _media_specialization(result: Any, prompt: str) -> TraceSpecialization | Non
             payload = raw.get("payload") if isinstance(raw.get("payload"), dict) else raw
             media_ref = _clean_text(payload.get("media_ref"), 256)
             mime_type = _clean_text(payload.get("mime_type"), 128)
+            role = _clean_text(payload.get("role"), 16)
             if media_ref and mime_type:
-                references.append(MediaReference(media_ref=media_ref, mime_type=mime_type, prompt=prompt))
+                references.append(MediaReference(
+                    media_ref=media_ref, mime_type=mime_type,
+                    prompt=media_prompt("present", payload.get("prompt")) or prompt,
+                    role=role if role in {"final", "draft", "working"} else "",
+                    name=_clean_text(payload.get("name"), 240)))
     if references and not kind:
         kind = "attachment"
     error_code = _clean_text(wrapper.get("media_error"), 80)
@@ -736,6 +769,22 @@ def _page_specialization(name: str, content: Any) -> TraceSpecialization | None:
     return TraceSpecialization(kind="page", page_id=match.group(1)) if match else None
 
 
+def _setting_change_specialization(name: str, content: Any) -> TraceSpecialization | None:
+    """A setting Row-Bot changed: what its result's Undo line says, in words, with the row."""
+    if name != "row_bot_update_setting" or not isinstance(content, str):
+        return None
+    from row_bot.self_settings import parse_undo
+
+    found = parse_undo(content)
+    if found is None or not found.get("label") or not found.get("after"):
+        return None
+    href = found.get("href", "")
+    change = {"label": _clean_text(found["label"], 120), "where": _clean_text(found.get("where"), 200),
+              "href": href if re.fullmatch(r"/settings/[A-Za-z0-9/?=&#._:-]{0,189}", href) else "",
+              "before": _clean_text(found.get("before"), 240), "after": _clean_text(found["after"], 240)}
+    return TraceSpecialization(kind="setting_change", display_name=change["label"], setting_change=change)
+
+
 def _video_project_specialization(name: str, content: Any) -> TraceSpecialization | None:
     """The video project a video step made or changed (5.3.1 B3): its card opens the Video panel."""
     if name != "video" or not isinstance(content, str):
@@ -748,9 +797,18 @@ def _video_project_specialization(name: str, content: Any) -> TraceSpecializatio
 
 
 def _sandbox_specialization(name: str, content: Any) -> TraceSpecialization | None:
-    """Prepare sandbox's job by its handle line, or the offer under a test run that lacked its tools."""
+    """Prepare sandbox's job by its handle line, or the offer under a test run that lacked its tools; or the
+    sandbox (a second Row-Bot) a sandbox step made or changed, by its line (one sandbox, not a list)."""
     if not isinstance(content, str):
         return None
+    if name == "sandbox":
+        match = _ROW_BOT_SANDBOX_LINE.match(content)
+        if match:
+            return TraceSpecialization(kind="row_bot_sandbox", sandbox_id=match.group(1)) \
+                if not _ROW_BOT_SANDBOX_LINE.search(content, match.end()) else None
+        reply = _SANDBOX_REPLY_LINE.match(content.rstrip().rpartition("\n")[2])
+        return TraceSpecialization(kind="sandbox_reply", display_name=reply.group(1),
+                                   reply=reply.group(2)[:MAX_SANDBOX_REPLY_CHARS]) if reply else None
     if name == "developer_prepare_sandbox":
         first, _newline, rest = content.partition("\n")
         if first.startswith("Approval: "):
@@ -792,6 +850,7 @@ def specialize_tool_result(result: Any, media_prompt: str = "") -> TraceSpeciali
         or _delivery_specialization(name, _content(result))
         or _page_specialization(name, _content(result))
         or _video_project_specialization(name, _content(result))
+        or _setting_change_specialization(name, _content(result))
         or _sandbox_specialization(name, _content(result))
         or _skill_specialization(name, payload)
         or _agent_specialization(name, payload)
@@ -951,6 +1010,9 @@ def _public_specialization(
             **({"page_id": specialization.page_id} if specialization.page_id else {}),
             **({"link_id": specialization.link_id} if specialization.link_id else {}),
             **({"project_id": specialization.project_id} if specialization.project_id else {}),
+            **({"sandbox_id": specialization.sandbox_id} if specialization.sandbox_id else {}),
+            **({"reply": specialization.reply} if specialization.reply else {}),
+            **({"setting_change": dict(specialization.setting_change)} if specialization.setting_change else {}),
             **({"outcome": specialization.outcome,
                 "answers": [dict(answer) for answer in specialization.answers]}
                if specialization.kind == "question_answered" else {}),
@@ -978,7 +1040,9 @@ def _public_specialization(
         "media_kind": specialization.media_kind,
         "media": [
             {"media_ref": item.media_ref, "mime_type": item.mime_type,
-             **({"prompt": item.prompt} if item.prompt else {})}
+             **({"prompt": item.prompt} if item.prompt else {}),
+             **({"role": item.role} if item.role else {}),
+             **({"name": item.name} if item.name else {})}
             for item in specialization.media
         ],
         "error_code": specialization.error_code,

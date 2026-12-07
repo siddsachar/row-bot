@@ -249,6 +249,9 @@ def normalize_custom_endpoint(endpoint: dict[str, Any]) -> dict[str, Any]:
     thinking_budget = _positive_int(endpoint.get("thinking_budget"))
     if thinking_budget:
         normalized["thinking_budget"] = thinking_budget
+    effort = str(endpoint.get("reasoning_effort") or "").strip().lower()
+    if re.fullmatch(r"[a-z]{1,16}", effort):
+        normalized["reasoning_effort"] = effort  # The endpoint's own reasoning effort (low, medium, high, ...).
     manual = endpoint.get("manual_capabilities")
     if isinstance(manual, dict):
         normalized["manual_capabilities"] = dict(manual)
@@ -279,10 +282,11 @@ def normalize_custom_endpoint(endpoint: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
-# Local servers Row-Bot runs itself, by owner (Learning's llama.cpp server for personal models, O75). Such
-# a server runs only while it is needed, on a loopback port with a key it is given at each start, so
-# requests and probes ask its owner for the address and key each time (the owner starts it then).
-MANAGED_SERVERS = {"learning": "row_bot.learning.training.llama_server"}
+# Local servers Row-Bot runs itself, by owner (Learning's llama.cpp server for personal models, O75; the
+# llama.cpp server of Run on this computer, E1). Such a server runs only while it is needed, on a loopback
+# port with a key it is given at each start, so requests and probes ask its owner for the address and key
+# each time (the owner starts it then).
+MANAGED_SERVERS = {"learning": "row_bot.learning.training.llama_server", "local": "row_bot.local_runtime.server"}
 # A managed server runs several models (a version, the starting model, older versions), so each model keeps
 # its own probe evidence (``model_probes``) beside the endpoint's last probe; the newest few are kept.
 MODEL_PROBES_KEPT = 16
@@ -394,6 +398,10 @@ def endpoint_configuration_revision(endpoint: dict) -> str:
     value.pop("model_probes", None)
     if value.get("managed"):
         value.pop("base_url", None)  # the server's address now, which its owner gives at each request
+    if value.get("managed") == "local":
+        # Run on this computer sizes each model's window to this computer (its models list carries them), so a
+        # new window, or the endpoint-wide one it used to save, keeps the same models' probe evidence.
+        value.pop("manual_capabilities", None)
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -685,6 +693,69 @@ def refresh_custom_endpoint_models(endpoint_or_provider_id: str, *, validate: Ca
     except Exception:
         logger.debug("Failed to reset current model after refreshing %s", endpoint["provider_id"], exc_info=True)
     return CustomEndpointModelRefreshResult(infos, default_reset=default_reset)
+
+
+class LmStudioReloadError(ValueError):
+    """LM Studio didn't load the model at the window asked for; ``words`` says why, plainly."""
+
+    def __init__(self, words: str) -> None:
+        self.words = words
+        super().__init__(words)
+
+
+def reload_lmstudio_model(endpoint_or_provider_id: str, model_id: str, context: int, *,
+                          validate: Callable[[], None] = lambda: None) -> int:
+    """Load a model in LM Studio on this computer again with a window of ``context`` tokens (the person
+    pressed "Reload in LM Studio"; U1), through its REST API (LM Studio 0.4+, ``/api/v1``): each loaded
+    instance of it is unloaded (``POST /api/v1/models/unload``), then it is loaded with ``context_length``
+    (``POST /api/v1/models/load``), and the endpoint's models are read again so Row-Bot uses the new window.
+    Returns the window LM Studio loaded. Raises ``ValueError`` for an endpoint that isn't LM Studio on this
+    computer and :class:`LmStudioReloadError` when LM Studio refuses."""
+
+    endpoint = get_custom_endpoint(endpoint_or_provider_id)
+    if (not endpoint or str(endpoint.get("profile") or "") != "lmstudio" or endpoint.get("managed")
+            or str(endpoint.get("execution_location") or "") != "local"):
+        raise ValueError("not_lmstudio")
+    headers = _custom_endpoint_headers(endpoint)
+    guard = _endpoint_probe_authority(endpoint, headers, validate)
+    root = _native_root_url(str(endpoint.get("base_url") or ""))
+
+    def call(method: str, path: str, body: dict | None = None) -> Any:
+        guard()
+        response = _probe_request(method, f"{root}{path}", headers=headers, timeout=_endpoint_timeout(guard, 120),
+                                  validate=guard, json_body=body)
+        if response.status_code >= 400:
+            try:
+                detail = response.json().get("error")
+                detail = detail.get("message") if isinstance(detail, dict) else detail
+            except Exception:  # noqa: BLE001 - its words are optional
+                detail = ""
+            raise LmStudioReloadError(str(detail or f"LM Studio answered {response.status_code}.")[:240])
+        return response.json() if response.content else {}
+
+    try:
+        listed = call("GET", "/api/v1/models")
+    except LmStudioReloadError:
+        raise LmStudioReloadError("This LM Studio can't load models for Row-Bot. Update it to 0.4 or later.") from None
+    item = next((entry for entry in (listed.get("models") or ()) if isinstance(entry, dict)
+                 and model_id in {str(entry.get("key") or ""), str(entry.get("id") or "")}), None)
+    if item is None:
+        raise LmStudioReloadError("LM Studio doesn't list this model any more.")
+    most = _positive_int(item.get("max_context_length"))
+    if most and int(context) > most:
+        raise LmStudioReloadError(f"This model reads at most {most:,} tokens. Choose a smaller size.")
+    for instance in item.get("loaded_instances") or ():
+        if isinstance(instance, dict) and instance.get("id"):
+            call("POST", "/api/v1/models/unload", {"instance_id": str(instance["id"])})
+    loaded = call("POST", "/api/v1/models/load", {"model": str(item.get("key") or model_id),
+                                                  "context_length": int(context), "echo_load_config": True})
+    config = loaded.get("load_config") if isinstance(loaded, dict) else None
+    window = _positive_int(config.get("context_length")) if isinstance(config, dict) else 0
+    try:
+        refresh_custom_endpoint_models(str(endpoint["id"]), validate=validate)
+    except Exception:  # noqa: BLE001 - loaded; the window is read again at the next refresh
+        logger.debug("LM Studio's models weren't read again after a reload", exc_info=True)
+    return window or int(context)
 
 
 def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = None, *,
@@ -1322,6 +1393,49 @@ def _custom_endpoint_headers(endpoint: dict[str, Any]) -> dict[str, str]:
     return headers
 
 
+def store_managed_endpoint_models(endpoint_id: str, models: list[tuple[str, str, int]]) -> None:
+    """A managed endpoint's models as its owner knows them (id, name, context), before any probe."""
+
+    endpoint = get_custom_endpoint(endpoint_id)
+    if endpoint is None or not endpoint.get("managed"):
+        raise ValueError("not_found")
+    payload = {"data": [{"id": model_id, "name": name, "context_window": int(context)}
+                        for model_id, name, context in models]}
+    _store_custom_endpoint_models(endpoint_id, model_infos_from_openai_compatible_catalog(endpoint, payload))
+
+
+def declare_endpoint_model(endpoint_id: str, model_id: str) -> None:
+    """A model its owner states can chat and call tools, kept with no probe (``row-bot run``: the endpoint and
+    the model are named on its command line). The first call shows whether it can. Tool requests stream too; a
+    stream that shows nothing is asked again without streaming."""
+
+    endpoint = get_custom_endpoint(endpoint_id)
+    if endpoint is None:
+        raise ValueError("not_found")
+    _store_custom_endpoint_models(endpoint_id, model_infos_from_openai_compatible_catalog(
+        endpoint, {"data": [{"id": model_id}]}))
+    declared = {"model_id": model_id, "chat_ok": True, "streaming_ok": True, "tool_calling": True,
+                "tool_round_trip": True, "streaming_tool_calling": True, "declared": True,
+                "profile": endpoint.get("profile"), "transport": endpoint.get("transport"), "errors": []}
+    _classify_probe_result(declared)
+    _store_custom_endpoint_probe(endpoint_id, declared)
+
+
+def remove_managed_endpoint(endpoint_id: str) -> bool:
+    """Remove a managed endpoint its owner no longer runs (its models were removed). True when it was saved."""
+
+    with provider_config_transaction():
+        cfg = load_provider_config(strict=True)
+        revision = provider_config_revision(cfg)
+        endpoints = [item for item in cfg.get("custom_endpoints", []) if isinstance(item, dict)]
+        kept = [item for item in endpoints if not (item.get("id") == endpoint_id and item.get("managed"))]
+        if len(kept) == len(endpoints):
+            return False
+        cfg["custom_endpoints"] = kept
+        save_provider_config(cfg, expected_revision=revision)
+        return True
+
+
 def _store_custom_endpoint_models(endpoint_or_provider_id: str, infos: list[ModelInfo], *,
                                   validate: Callable[[], None] = lambda: None,
                                   record_commit: Callable[[dict], None] | None = None) -> None:
@@ -1407,26 +1521,65 @@ def model_infos_from_openai_compatible_catalog(
         metadata = dict(item)
         metadata.update(native_metadata_by_model.get(model_id) or {})
         _apply_native_capability_fields(metadata)
+        if _managed_model_sees_images(normalized, model_id):
+            metadata["vision"] = True
+            _merge_input_modalities(metadata, {"image", "text"})
         manual = normalized.get("manual_capabilities")
         if isinstance(manual, dict):
             metadata.update(manual)
         # A profile fallback is useful compatibility metadata, not evidence of
         # the server's loaded capacity. Auto must remain unknown until the
-        # endpoint reports a value or the user declares one manually.
-        context_window = _metadata_context_window(metadata)
+        # endpoint reports a value or the user declares one manually. A
+        # declared window wins over anything the server reports (Learning
+        # saves each endpoint at the context its model was trained for).
+        context_window = (
+            _positive_int(manual.get("context_window")) if isinstance(manual, dict) else 0
+        ) or _managed_model_context(normalized, model_id) or _metadata_context_window(metadata)
         if context_window:
             metadata["context_window"] = context_window
         results.append(model_info_from_metadata(
             str(normalized["provider_id"]),
             model_id,
             metadata,
-            display_name=str(item.get("name") or item.get("id") or model_id),
+            display_name=str(item.get("name") or _managed_model_name(normalized, model_id) or model_id),
             context_window=context_window,
             transport=transport,
             risk_label=str(normalized.get("risk_label") or "custom_endpoint"),
             source="custom_openai_catalog",
         ))
     return results
+
+
+def _managed_model_name(endpoint: dict[str, Any], model_id: str) -> str | None:
+    """The name Run on this computer gives its model (W12): llama.cpp lists only the id ("qwen3.5-4b")."""
+
+    if endpoint.get("managed") != "local":
+        return None
+    from row_bot import local_runtime
+
+    return local_runtime.model_label(model_id)
+
+
+def _managed_model_context(endpoint: dict[str, Any], model_id: str) -> int:
+    """The window Run on this computer serves its model at (its presets say so); llama.cpp's router reports
+    nothing for a model it hasn't loaded."""
+
+    if endpoint.get("managed") != "local":
+        return 0
+    from row_bot import local_runtime
+
+    return local_runtime.model_context(model_id) or 0
+
+
+def _managed_model_sees_images(endpoint: dict[str, Any], model_id: str) -> bool:
+    """Run on this computer's model reads images once its projector is downloaded (5.4.1 R11): llama.cpp's
+    router says nothing about a model it hasn't loaded, and the person shouldn't have to press Refresh."""
+
+    if endpoint.get("managed") != "local":
+        return False
+    from row_bot import local_runtime
+
+    return local_runtime.model_sees_images(model_id)
 
 
 def _catalog_model_items(payload: dict[str, Any]) -> list[Any]:
@@ -1582,19 +1735,32 @@ def _fetch_custom_endpoint_native_model_metadata(
     if not root_url:
         return {}
     if profile == "llama_cpp":
-        try:
-            validate()
-            response = _probe_request("GET", f"{root_url}/props", headers=headers or {}, timeout=_endpoint_timeout(validate, 10), validate=validate, strict=strict)
-            response.raise_for_status()
-            metadata = _llamacpp_props_metadata_by_id(response.json())
-            if metadata:
-                return metadata
-        except EndpointAuthorityError:
-            raise
-        except Exception:
-            if not strict:
-                logger.debug("llama.cpp props metadata fetch failed for %s/props", root_url, exc_info=True)
-        return {}
+        def props(url: str) -> dict[str, Any]:
+            try:
+                validate()
+                response = _probe_request("GET", url, headers=headers or {}, timeout=_endpoint_timeout(validate, 10), validate=validate, strict=strict)
+                response.raise_for_status()
+                payload = response.json()
+                return payload if isinstance(payload, dict) else {}
+            except EndpointAuthorityError:
+                raise
+            except Exception:
+                if not strict:
+                    logger.debug("llama.cpp props metadata fetch failed for %s", url, exc_info=True)
+                return {}
+
+        # A single-model server answers /props for its one model.
+        metadata = _llamacpp_props_metadata_by_id(props(f"{root_url}/props"))
+        if metadata and (not model_ids or set(metadata).intersection(model_ids)):
+            return metadata
+        # Router mode serves several models, each with its own n_ctx: /props?model=<id> asks that model,
+        # without loading one that isn't (autoload=false), so a model not loaded stays unknown.
+        routed: dict[str, dict[str, Any]] = {}
+        for model_id in (model_ids or [])[:_LLAMACPP_ROUTER_PROPS_MODELS]:
+            found = _llamacpp_props_metadata(props(f"{root_url}/props?model={quote(model_id, safe='')}&autoload=false"))
+            if found:
+                routed[model_id] = found
+        return routed or metadata
     if profile == "litellm":
         for root in _metadata_roots(root_url, str(endpoint.get("base_url") or "")):
             for path in ("/model_group/info", "/model/info"):
@@ -1678,11 +1844,22 @@ def _native_root_url(base_url: str) -> str:
     return value
 
 
+_LLAMACPP_ROUTER_PROPS_MODELS = 64  # router-mode models asked for their own /props on one refresh
+
+
 def _llamacpp_props_metadata_by_id(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
     if not isinstance(payload, dict):
         return {}
     model_id = str(payload.get("model_alias") or "").strip()
     if not model_id:
+        return {}
+    metadata = _llamacpp_props_metadata(payload)
+    return {model_id: metadata} if metadata else {}
+
+
+def _llamacpp_props_metadata(payload: dict[str, Any]) -> dict[str, Any]:
+    """One model's context and modalities from llama.cpp's /props."""
+    if not isinstance(payload, dict):
         return {}
     metadata: dict[str, Any] = {}
     modalities = payload.get("modalities")
@@ -1706,7 +1883,7 @@ def _llamacpp_props_metadata_by_id(payload: dict[str, Any]) -> dict[str, dict[st
     if context_window:
         metadata["context_window"] = context_window
     _apply_native_capability_fields(metadata)
-    return {model_id: metadata} if metadata else {}
+    return metadata
 
 
 def _lmstudio_native_models_by_id(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -1724,8 +1901,26 @@ def _lmstudio_native_models_by_id(payload: dict[str, Any]) -> dict[str, dict[str
             continue
         metadata = dict(item)
         _apply_native_capability_fields(metadata)
+        loaded = _lmstudio_loaded_context(item)
+        if loaded:
+            # What a request gets is the context the model was loaded with, not its trained maximum.
+            metadata["context_window"] = loaded
         result[model_id] = metadata
     return result
+
+
+def _lmstudio_loaded_context(item: dict[str, Any]) -> int:
+    """The context LM Studio loaded the model with: ``loaded_instances[].config.context_length`` (REST
+    v1) or ``loaded_context_length`` (v0); the smallest when several instances are loaded; 0 when it
+    isn't loaded."""
+    found = [_positive_int(item.get("loaded_context_length"))]
+    instances = item.get("loaded_instances")
+    for instance in instances if isinstance(instances, list) else ():
+        config = instance.get("config") if isinstance(instance, dict) else None
+        if isinstance(config, dict):
+            found.append(_positive_int(config.get("context_length")))
+    found = [value for value in found if value > 0]
+    return min(found) if found else 0
 
 
 def _litellm_native_models_by_id(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:

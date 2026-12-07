@@ -25,6 +25,10 @@ def build(tmp_path: Path) -> Path:
              "service-worker.js": b"self.addEventListener('fetch', () => {});",
              "icon-192.png": b"fixture-192",
              "icon-512.png": b"fixture-512",
+             "icon-maskable-192.png": b"fixture-maskable-192",
+             "icon-maskable-512.png": b"fixture-maskable-512",
+             "screenshot-phone.webp": b"fixture-phone",
+             "screenshot-wide.webp": b"fixture-wide",
              "assets/index-abcdef12.js": b"export const fixture = true;",
              "assets/index-abcdef12.css": b"body { color: black }"}
     for name, data in files.items():
@@ -71,6 +75,8 @@ def test_dual_host_cache_history_and_private_manifest(build: Path) -> None:
     # Inline PDF attachments: same-origin blob frames only, no plugins.
     assert directives['frame-src'].split() == ["'self'", 'blob:', 'https://www.youtube-nocookie.com']
     assert directives['object-src'].split() == ["'none'"]
+    # The page reaches only its own origin: Live voice providers are relayed by the host.
+    assert directives['connect-src'].split() == ["'self'"]
     assert host.get("/app-v2/conversations/fixture", headers={"Accept": "text/html"}).content == shell.content
     assert host.head("/app-v2/").content == b""
     assert host.head("/app-v2/").headers["content-length"] == str(len(shell.content))
@@ -109,6 +115,8 @@ def test_a_phone_can_install_the_app_before_signing_in_and_nothing_else_opens(bu
     assert manifest.headers["content-type"].startswith("application/manifest+json")
     assert host.get("/app-v2/icon-192.png").content == b"fixture-192"
     assert host.get("/app-v2/icon-512.png").content == b"fixture-512"
+    assert host.get("/app-v2/icon-maskable-512.png").content == b"fixture-maskable-512"
+    assert host.get("/app-v2/screenshot-phone.webp").content == b"fixture-phone"
     # The service worker, the app and its code still need a sign-in.
     for path in ("/app-v2/service-worker.js", "/app-v2/assets/index-abcdef12.js", "/app-v2/index.html"):
         assert host.get(path).status_code == 401

@@ -462,11 +462,10 @@ function Detail({
   const action = entry.next_action;
   const recovering = entry.blockers.some((b) => RECOVERING.includes(b.code));
   // What Fix fixes, in words: never a lone Fix button (B349).
-  const reason =
-    action.kind === 'fix'
-      ? entry.blockers.find((b) => b.severity === 'blocking' && b.message)
-          ?.message
-      : undefined;
+  const blocking = entry.blockers.find(
+    (b) => b.severity === 'blocking' && b.message,
+  )?.message;
+  const reason = action.kind === 'fix' ? blocking : undefined;
   const tryIt = () => {
     const prompt =
       entry.kind === 'skill'
@@ -601,7 +600,11 @@ function Detail({
         entry.installed &&
         action.kind === 'continue_setup' && (
           <p className="settings-help" role="status">
-            Setup stopped before it finished. Anything already done is kept.
+            {/* What is left, in words: never a stop with no reason (G33). */}
+            Setup stopped before it finished.{blocking
+              ? ` ${blocking}`
+              : ''}{' '}
+            Anything already done is kept.
           </p>
         )}
       {!recovering && !control.plan && reason && (

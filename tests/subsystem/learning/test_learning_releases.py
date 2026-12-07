@@ -159,7 +159,7 @@ def test_the_model_card_says_what_it_was_trained_on_in_plain_words(maker_for):
     card = (releases.version_dir(1, maker_for.root) / releases.MODEL_CARD_FILE).read_text(encoding="utf-8")
     assert card.startswith("# Personal model v1\n")
     assert "120 examples of your own work with Row-Bot, from 2 conversations" in card
-    assert "12 newer examples were held back to check it." in card
+    assert "12 examples were held back to check it." in card
     assert "Left out: 3 kept back as hidden tests, 2 a tool failed." in card
     assert "Answers from: Ollama (on this computer), OpenAI." in card
     assert "may be limited by their terms" in card  # D7
@@ -406,9 +406,11 @@ def test_try_again_still_makes_a_version_that_couldnt_start_ready_while_the_next
     failing.tick()
     folder = releases.version_dir(1, maker_for.root)
     assert releases.couldnt_start(releases.read_state(folder))
-    assert not releases.holds_back(maker_for.jobs.get(job.id), maker_for.root)
+    found = maker_for.jobs.get(job.id)
+    # L-7: it holds the next version back until the person asks for one (Train a new version).
+    assert releases.holds_back(found, maker_for.root) and not releases.holds_back(found, maker_for.root, asked=True)
     assert releases.trained_example_ids(maker_for.root) == set()  # not counted as trained
-    nxt = maker_for.jobs.plan(steps_total=1, checkpoint_every=1)  # the runner planned v2
+    nxt = maker_for.jobs.plan(steps_total=1, checkpoint_every=1)  # the person's Train a new version planned v2
     assert nxt.version == 2 and failing.due() is None
 
     maker_for(server=Server(_ready())).start(maker_for.jobs.get(job.id))  # Try again

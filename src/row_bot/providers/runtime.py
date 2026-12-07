@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -7,9 +8,11 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
 
+from row_bot import secret_store
 from row_bot.providers.capabilities import snapshot_supports_surface
 from row_bot.providers.auth_store import get_provider_secret, provider_secret_status
 from row_bot.providers.catalog import get_provider_definition
+from row_bot.providers.minimax import ANTHROPIC_BASE_URL as MINIMAX_ANTHROPIC_BASE_URL
 from row_bot.providers.presets import PRESETS, get_preset, preset_endpoint
 from row_bot.providers.custom import (
     custom_endpoint_auth_missing_message,
@@ -21,8 +24,36 @@ from row_bot.providers.custom import (
 if TYPE_CHECKING:
     from row_bot.providers.reasoning import ReasoningRequestPlan
 
+logger = logging.getLogger(__name__)
+
 # xAI Chat Completions routes requests with one conversation id to one server.
 XAI_CONVERSATION_HEADER = "x-grok-conv-id"
+# The longest reply of every model this process creates (``row-bot run --max-output-tokens``); None leaves each
+# provider's own default. Never saved.
+_reply_token_limit: int | None = None
+
+
+def limit_reply_tokens(tokens: int | None) -> None:
+    """Cap every reply of every model this process creates at *tokens* (None: each provider's default)."""
+
+    global _reply_token_limit
+    if tokens is not None and int(tokens) <= 0:
+        raise ValueError("tokens must be positive")
+    _reply_token_limit = int(tokens) if tokens is not None else None
+
+
+def with_reply_limit(model: Any) -> Any:
+    """*model* with this process's reply limit (:func:`limit_reply_tokens`) on it, when one is set."""
+
+    if _reply_token_limit is None:
+        return model
+    fields = getattr(type(model), "model_fields", None) or {}
+    for name in ("max_tokens", "num_predict"):  # OpenAI, Anthropic and the compatible transport; Ollama
+        if name in fields:
+            setattr(model, name, _reply_token_limit)
+            return model
+    logger.warning("The reply limit can't be set on %s; its provider's default applies", type(model).__name__)
+    return model
 
 
 @dataclass(frozen=True, repr=False)
@@ -535,7 +566,13 @@ def captured_google_client(credential: str, base_url: str, sync, asynchronous, *
 
 
 def is_provider_available(provider_id: str) -> bool:
-    return bool(get_provider_secret(provider_id, "api_key"))
+    """A key is saved and readable. One the system keychain won't give back (access denied, the entry removed, a
+    profile moved to another computer) is not set up, as its status shows; it never stops what asked (G32)."""
+    try:
+        return bool(get_provider_secret(provider_id, "api_key"))
+    except secret_store.SecretStoreError:
+        logger.warning("The saved key for %s can't be read; it counts as not set up", provider_id)
+        return False
 
 
 def list_configured_provider_ids() -> list[str]:
@@ -597,7 +634,7 @@ def require_signed_in(provider_id: str) -> None:
             raise ProviderSignInRequired(
                 "codex", "ChatGPT",
                 "Codex subscription runtime needs an in-app ChatGPT login with runnable OAuth tokens. "
-                "Connect ChatGPT in Settings -> Providers, then try the Codex model again."
+                "Connect ChatGPT in Settings › Models, then try the Codex model again."
             )
     elif provider_id == "claude_subscription":
         from row_bot.providers.claude_subscription import require_claude_plan
@@ -610,7 +647,7 @@ def require_signed_in(provider_id: str) -> None:
             raise ProviderSignInRequired(
                 "xai_oauth", "xAI Grok",
                 "xAI Grok runtime needs Row-Bot-owned OAuth tokens. "
-                "Connect xAI Grok in Settings -> Providers, then try the provider-qualified model again."
+                "Connect xAI Grok in Settings › Models, then try the provider-qualified model again."
             )
 
 
@@ -763,7 +800,7 @@ def create_chat_model(
     *,
     reasoning_plan: ReasoningRequestPlan | None = None,
 ):
-    primary = _create_chat_model(model_name, provider_id, reasoning_plan=reasoning_plan)
+    primary = with_reply_limit(_create_chat_model(model_name, provider_id, reasoning_plan=reasoning_plan))
     if reasoning_plan is None or reasoning_plan.is_default:
         return _with_usage_ledger(primary, model_name, provider_id)
     from row_bot.providers.resolution import resolve_provider_config
@@ -774,7 +811,7 @@ def create_chat_model(
         provider_id,
         allow_legacy_local=provider_id is not None,
     )
-    provider_default = _create_chat_model(model_name, provider_id, reasoning_plan=None)
+    provider_default = with_reply_limit(_create_chat_model(model_name, provider_id, reasoning_plan=None))
     # The ledger sits on the wrapper: the inner calls run without callbacks.
     return _with_usage_ledger(
         ReasoningFallbackChatModel(
@@ -845,7 +882,7 @@ def _create_chat_model(
 
         api_key = get_provider_secret("ollama_cloud")
         if not api_key:
-            raise ValueError("Ollama Cloud API key not configured. Set it in Settings -> Providers.")
+            raise ValueError("Ollama Cloud API key not configured. Set it in Settings › Models.")
         definition = get_provider_definition("ollama_cloud")
         base_url = definition.base_url if definition and definition.base_url else "https://ollama.com"
         return ChatOllamaCloud(
@@ -867,7 +904,7 @@ def _create_chat_model(
         provider_label = "OpenCode Zen" if provider == "opencode_zen" else "OpenCode Go"
         api_key = get_provider_secret(provider)
         if not api_key:
-            raise ValueError(f"{provider_label} API key not configured. Set it in Settings -> Providers.")
+            raise ValueError(f"{provider_label} API key not configured. Set it in Settings › Models.")
         try:
             route = opencode_model_route(provider, model_name)
         except OpenCodeUnsupportedRouteError:
@@ -971,6 +1008,18 @@ def _create_chat_model(
             kwargs.update({"use_responses_api": True, "output_version": "responses/v1"})
             kwargs.update(_reasoning_constructor_kwargs(reasoning_plan, provider=provider, responses=True))
             return ChatOpenAI(**kwargs)
+        if endpoint.get("transport") == "anthropic_messages":
+            from row_bot.providers.transports.anthropic_cancellable import CustomEndpointChatAnthropic
+
+            headers = endpoint.get("headers")
+            return CustomEndpointChatAnthropic(
+                model=model_name,
+                api_key=api_key,
+                base_url=endpoint["base_url"],
+                endpoint=endpoint,
+                **({"default_headers": dict(headers)} if isinstance(headers, dict) and headers else {}),
+                **_reasoning_constructor_kwargs(reasoning_plan, provider="anthropic"),
+            )
         return ChatOpenAICompatible(
             model_name=model_name,
             api_key=api_key,
@@ -1002,7 +1051,7 @@ def _create_chat_model(
         )
         api_key = get_provider_secret("openai")
         if not api_key:
-            raise ValueError("OpenAI API key not configured. Set it in Settings → Providers.")
+            raise ValueError("OpenAI API key not configured. Set it in Settings › Models.")
         # A custom http_client silently turns stream usage off, so ask for it.
         kwargs = {
             "model": model_name,
@@ -1027,7 +1076,7 @@ def _create_chat_model(
         from row_bot.providers.transports.anthropic_cancellable import CancellableChatAnthropic
         api_key = get_provider_secret("anthropic")
         if not api_key:
-            raise ValueError("Anthropic API key not configured. Set it in Settings → Providers.")
+            raise ValueError("Anthropic API key not configured. Set it in Settings › Models.")
         return CancellableChatAnthropic(
             model=model_name,
             api_key=api_key,
@@ -1042,7 +1091,7 @@ def _create_chat_model(
         ChatGemini = chat_gemini()
         api_key = get_provider_secret("google")
         if not api_key:
-            raise ValueError("Google AI API key not configured. Set it in Settings → Providers.")
+            raise ValueError("Google AI API key not configured. Set it in Settings › Models.")
         return ChatGemini(
             model=model_name,
             google_api_key=api_key,
@@ -1055,7 +1104,7 @@ def _create_chat_model(
         from row_bot.providers.transports.openai_direct import OpenAIRequestStopped
         api_key = get_provider_secret("xai")
         if not api_key:
-            raise ValueError("xAI API key not configured. Set it in Settings → Providers.")
+            raise ValueError("xAI API key not configured. Set it in Settings › Models.")
         return ChatXAI(
             model=model_name,
             api_key=api_key,
@@ -1070,9 +1119,9 @@ def _create_chat_model(
         from row_bot.providers.transports.anthropic_cancellable import CancellableChatAnthropic
         api_key = get_provider_secret("minimax")
         if not api_key:
-            raise ValueError("MiniMax API key not configured. Set it in Settings → Providers.")
+            raise ValueError("MiniMax API key not configured. Set it in Settings › Models.")
         definition = get_provider_definition("minimax")
-        api_url = definition.base_url if definition and definition.base_url else "https://api.minimax.io/anthropic"
+        api_url = definition.base_url if definition and definition.base_url else MINIMAX_ANTHROPIC_BASE_URL
         return CancellableChatAnthropic(
             model=model_name,
             api_key=api_key,
@@ -1084,7 +1133,7 @@ def _create_chat_model(
 
         api_key = get_provider_secret("atlascloud")
         if not api_key:
-            raise ValueError("Atlas Cloud API key not configured. Set it in Settings → Providers.")
+            raise ValueError("Atlas Cloud API key not configured. Set it in Settings › Models.")
         definition = get_provider_definition("atlascloud")
         base_url = definition.base_url if definition and definition.base_url else "https://api.atlascloud.ai/v1"
         return ChatOpenAICompatible(
@@ -1106,7 +1155,7 @@ def _create_chat_model(
 
         api_key = get_provider_secret(provider)
         if not api_key:
-            raise ValueError(f"{preset.name} API key not configured. Set it in Settings → Models.")
+            raise ValueError(f"{preset.name} API key not configured. Set it in Settings › Models.")
         return ChatOpenAICompatible(
             model_name=model_name,
             api_key=api_key,
@@ -1120,7 +1169,7 @@ def _create_chat_model(
 
         api_key = get_provider_secret("requesty")
         if not api_key:
-            raise ValueError("Requesty API key not configured. Set it in Settings → Providers.")
+            raise ValueError("Requesty API key not configured. Set it in Settings › Models.")
         definition = get_provider_definition("requesty")
         base_url = definition.base_url if definition and definition.base_url else "https://router.requesty.ai/v1"
         return ChatOpenAICompatible(
@@ -1140,7 +1189,7 @@ def _create_chat_model(
     from row_bot.providers.transports.openrouter_cancellable import CancellableChatOpenRouter
     api_key = get_provider_secret("openrouter")
     if not api_key:
-        raise ValueError("OpenRouter API key not configured. Set it in Settings → Providers.")
+        raise ValueError("OpenRouter API key not configured. Set it in Settings › Models.")
     return CancellableChatOpenRouter(
         model_name=model_name,
         openrouter_api_key=api_key,
@@ -1163,12 +1212,14 @@ def _validated_runtime_reasoning_plan(
 
 
 def _local_reasoning_default(runtime_model: str) -> dict[str, Any]:
-    """A local model saved as non-thinking (a personal model, O24) is asked not to think unless
-    the conversation chose otherwise (the plan's own setting is applied after this)."""
+    """An Ollama model's saved Thinking, before the conversation's own choice: the person's On or Off, or
+    Learning's off for a personal model (O24), which the transport keeps whatever the conversation chose
+    (``RowBotChatOllama``)."""
     try:
         from row_bot.models import local_model_settings
 
-        return {"reasoning": False} if local_model_settings(runtime_model).get("reasoning") == "off" else {}
+        saved = local_model_settings(runtime_model).get("reasoning")
+        return {"reasoning": saved == "on"} if saved in {"on", "off"} else {}
     except Exception:
         return {}
 
@@ -1234,6 +1285,10 @@ def _custom_endpoint_responses_baseline(endpoint: dict[str, Any]) -> dict[str, A
     if parsed_budget > 0:
         reasoning = baseline.get("reasoning") if isinstance(baseline.get("reasoning"), dict) else {}
         baseline["reasoning"] = {**reasoning, "max_tokens": parsed_budget}
+    effort = str(endpoint.get("reasoning_effort") or "").strip().lower()
+    if effort and mode != "off":  # The endpoint's own effort, in the Responses API's field.
+        reasoning = baseline.get("reasoning") if isinstance(baseline.get("reasoning"), dict) else {}
+        baseline["reasoning"] = {**reasoning, "effort": effort}
     return baseline
 
 
@@ -1243,7 +1298,7 @@ def ensure_chat_model_compatible(model_name: str, provider_id: str | None = None
     if snapshot and not snapshot_supports_surface(snapshot, "chat"):
         raise ValueError(
             f"{model_name} is not compatible with chat for provider {provider}. "
-            "Choose a chat-capable Quick Choice from Settings -> Providers."
+            "Choose a chat-capable Quick Choice from Settings › Models."
         )
 
 
@@ -1280,6 +1335,7 @@ def _infer_provider(model_name: str) -> str:
 
 
 def openai_model_uses_responses_api(model_name: str) -> bool:
-    """Return True for direct OpenAI models that are not chat-completions native."""
-    bare = str(model_name or "").split("/")[-1].strip().lower()
-    return bare.startswith("gpt-5")
+    """Return True for direct OpenAI models that are not chat-completions native: GPT-5 and later."""
+    from row_bot.providers.models import gpt_generation
+
+    return gpt_generation(model_name) >= 5

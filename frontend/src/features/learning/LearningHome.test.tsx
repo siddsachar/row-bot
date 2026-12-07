@@ -9,6 +9,7 @@ import {
   downloadState,
   draftedChange,
   fakeIO,
+  GPU_16GB,
   installedModel,
   learningSnapshot,
   NO_GPU,
@@ -16,6 +17,7 @@ import {
   overnight,
   personalModel,
   runningRun,
+  trainingRun,
 } from './test-data';
 
 function show(io: LearningIO, view: LearningView = 'overview') {
@@ -105,6 +107,52 @@ it('Overview at the monthly limit says when testing resumes and offers Raise lim
   expect(onOpenSettings).toHaveBeenCalledWith('monthly_token_limit');
 });
 
+it('Overview says what is kept for comparing methods when the rest of the limit is used', () => {
+  show(
+    fakeIO(
+      on({
+        spending: {
+          used_tokens: 1_700_000,
+          limit_tokens: 2_000_000,
+          resets_on: '2026-11-01',
+          model_name: 'GPT-5.6 Sol',
+          kept_for_comparing: 400_000,
+          limit_reached: true,
+        },
+      }),
+    ),
+  );
+
+  expect(
+    screen.getByText(
+      /^Monthly limit reached, apart from 400K tokens kept for comparing methods\. Testing resumes on (1 Nov|Nov 1)\. /,
+    ),
+  ).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Raise limit' })).toBeVisible();
+});
+
+it('Overview with no monthly limit still shows what was used and never says the limit was reached', () => {
+  show(
+    fakeIO(
+      on({
+        spending: {
+          used_tokens: 63_400_000,
+          limit_tokens: null,
+          resets_on: '2026-11-01',
+          model_name: 'GPT-5.6 Sol',
+          limit_reached: false,
+        },
+      }),
+    ),
+  );
+
+  expect(
+    screen.getByText(/ · 63\.4M tokens this month \(no limit\)$/),
+  ).toBeVisible();
+  expect(screen.queryByText(/Monthly limit reached/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Raise limit' })).toBeNull();
+});
+
 it('Overview while reading past chats counts them with a real denominator', () => {
   show(fakeIO(on({ past_chats: { state: 'reading', total: 214, done: 61 } })));
 
@@ -114,6 +162,42 @@ it('Overview while reading past chats counts them with a real denominator', () =
   });
   expect(bar).toHaveAttribute('max', '214');
   expect(bar).toHaveAttribute('value', '61');
+});
+
+it('a Pause or Resume that takes a while says so, and is not sent twice', async () => {
+  const io = fakeIO(on(), {
+    after: (action) => ({ state: action === 'pause' ? 'paused' : 'on' }),
+  });
+  // Each command waits until the test lets it finish, as on a large profile.
+  const answer = io.run;
+  let finish = () => {};
+  io.run = vi.fn(
+    (...args: Parameters<LearningIO['run']>) =>
+      new Promise<Awaited<ReturnType<LearningIO['run']>>>((resolve) => {
+        finish = () => resolve(answer(...args));
+      }),
+  );
+  show(io);
+  const user = userEvent.setup();
+  const more = () => screen.getByRole('button', { name: 'More for Learning' });
+
+  await user.click(more());
+  await user.click(await screen.findByRole('menuitem', { name: 'Pause' }));
+  expect(screen.getByText('Pausing…')).toBeVisible();
+  await user.click(more());
+  expect(
+    await screen.findByRole('menuitem', { name: 'Pause' }),
+  ).toHaveAttribute('aria-disabled', 'true');
+  await user.keyboard('{Escape}');
+  await act(async () => finish());
+  expect(screen.getByText('Paused')).toBeVisible();
+
+  await user.click(screen.getByRole('button', { name: 'Resume' }));
+  expect(screen.getByText('Resuming…')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Resume' })).toBeDisabled();
+  await act(async () => finish());
+  expect(screen.getByText('On')).toBeVisible();
+  expect(io.run).toHaveBeenCalledTimes(2);
 });
 
 it('the … menu pauses, opens settings and deletes learning data after a confirm', async () => {
@@ -171,23 +255,28 @@ it('Changes has its four filters, each with a real empty state', () => {
 });
 
 it('the header says when Learning next looks for things to improve', () => {
-  const tonight = new Date(Date.now() + 3 * 3_600_000);
-  tonight.setMinutes(0, 0, 0);
-  show(
-    fakeIO(
-      on({
-        quiet_hours: {
-          window_start: 1,
-          window_end: 5,
-          next_look_at: tonight.toISOString(),
-        },
-      }),
-    ),
-  );
+  // In the evening, the next look is the window's start at 1 AM tonight.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date(2026, 10, 28, 21, 0));
+    show(
+      fakeIO(
+        on({
+          quiet_hours: {
+            window_start: 1,
+            window_end: 5,
+            next_look_at: new Date(2026, 10, 29, 1, 0).toISOString(),
+          },
+        }),
+      ),
+    );
 
-  expect(
-    screen.getByText(/^Next look tonight at .+ · 0 of 2M tokens this month$/),
-  ).toBeVisible();
+    expect(
+      screen.getByText(/^Next look tonight at .+ · 0 of 2M tokens this month$/),
+    ).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('Overnight says what last night found and drafted, in counts', () => {
@@ -309,7 +398,7 @@ it('Changes lists drafts as Waiting to be tested, with why in counts, never as R
   });
   expect(
     within(sheet).getByText(
-      /you stopped it twice \(1 from past chats Learning read\)\. It rests only on what tools or web pages said, so it’s never used by itself\./,
+      /you stopped it twice \(1 from past chats Learning read\)\. It draws on what a tool or web page returned, so it’s never used by itself\./,
     ),
   ).toBeVisible();
   expect(within(sheet).getByText(/^Not tested yet\./)).toBeVisible();
@@ -519,4 +608,157 @@ it('Personal model: after two nights without room on the graphics card it says s
   expect(io.run).toHaveBeenCalledWith('use_smaller_model', {
     model: 'test-small',
   });
+});
+
+it('Personal model: off by default, it says how to start and that downloads ask first (O195)', async () => {
+  const { onOpenSettings } = show(
+    fakeIO(
+      on({ personal_model: personalModel({ train_in_quiet_hours: false }) }),
+    ),
+    'model',
+  );
+  expect(
+    await screen.findByRole('heading', { name: 'Training is off' }),
+  ).toBeVisible();
+  expect(
+    screen.getByText(
+      'Turn on Train during quiet hours to train a model of your own on your work. Row-Bot asks before downloading anything.',
+    ),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Learning settings' }));
+  expect(onOpenSettings).toHaveBeenCalledWith('personal-model');
+});
+
+it('Personal model: a computer that can’t train says so before saying training is off', async () => {
+  show(
+    fakeIO(
+      on({ personal_model: personalModel({ train_in_quiet_hours: false }) }),
+      { hardware: NO_GPU },
+    ),
+    'model',
+  );
+  expect(
+    await screen.findByRole('heading', {
+      name: 'This computer can’t train a model',
+    }),
+  ).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'Training is off' })).toBeNull();
+});
+
+it('Personal model: an NVIDIA driver older than 570 says to update it, with Check again', async () => {
+  const io = fakeIO(on(), { hardware: { ...GPU_16GB, state: 'old_driver' } });
+  show(io, 'model');
+  expect(
+    await screen.findByRole('heading', {
+      name: 'Update your NVIDIA driver to train here',
+    }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+  await act(async () => undefined);
+  expect(io.hardware).toHaveBeenLastCalledWith(true);
+});
+
+it('Personal model: this computer says why it recommends a smaller model and what larger ones need of its memory (O105, O112)', async () => {
+  show(
+    fakeIO(on(), {
+      hardware: {
+        ...GPU_16GB,
+        tier: {
+          id: '16gb',
+          label: '16 GB',
+          certified: true,
+          summary: 'Can train models up to about 9B on your tasks.',
+          card_need_gb: 15.3,
+          system_memory_gb: 30,
+        },
+        recommended: {
+          id: 'small',
+          label: 'small',
+          certified: true,
+          summary: '',
+          card_need_gb: 8,
+        },
+        card_free_gb: 9.6,
+        starting_models: [
+          {
+            id: 'test-small',
+            name: 'A small model',
+            licence: 'Apache 2.0',
+            download_bytes: 4_570_000_000,
+          },
+          GPU_16GB.starting_models[0],
+        ],
+        memory_short: [
+          {
+            id: '24gb',
+            label: '24 GB',
+            certified: true,
+            summary: 'Can train models up to about 9B on your tasks.',
+            system_memory_gb: 41,
+          },
+        ],
+        memory: { limit_gb: 36, free_gb: 20, system: 'windows' },
+      },
+    }),
+    'model',
+  );
+  const facts = screen.getByLabelText('Personal model', { selector: 'dl' });
+  expect(
+    await within(facts).findByText(
+      'Your graphics card has about 9 GB free now (your display and other apps use the rest), so Row-Bot recommends A small model. Larger models need about 16 GB free on it.',
+    ),
+  ).toBeVisible();
+  expect(
+    within(facts).getByText(
+      /^Larger models need about 41 GB of RAM and virtual memory to train, and this computer has 36 GB\. Raise Windows’ virtual memory/,
+    ),
+  ).toBeVisible();
+});
+
+it('Personal model: while the examples are counted it says so in place of the setup states (L-4)', () => {
+  show(
+    fakeIO(
+      on({
+        personal_model: installedModel({ examples: null }),
+        training: trainingRun({
+          runner: { state: 'nothing_to_do', reason: 'counting' },
+        }),
+      }),
+    ),
+    'model',
+  );
+  expect(screen.getByText('Counting your examples…')).toBeVisible();
+  expect(
+    screen.queryByRole('heading', { name: 'No personal model yet' }),
+  ).toBeNull();
+});
+
+it('Personal model: examples that mostly start the same way say training waits for more kinds of work (FL13)', () => {
+  show(
+    fakeIO(
+      on({
+        personal_model: installedModel({
+          examples: {
+            examples: 97,
+            needed: 90,
+            new_examples: 97,
+            left_out: 0,
+            same_start: 93,
+          },
+        }),
+        training: trainingRun({
+          runner: { state: 'nothing_to_do', reason: 'narrow_data' },
+        }),
+      }),
+    ),
+    'model',
+  );
+  expect(
+    screen.getByText(
+      'Needs more varied examples · 93 of 97 start the same way',
+    ),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole('heading', { name: 'No personal model yet' }),
+  ).toBeNull();
 });

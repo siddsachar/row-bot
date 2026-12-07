@@ -73,6 +73,59 @@ it('shows a run paused while the person uses Row-Bot, and when it continues', as
   expect(io.run).toHaveBeenCalledWith('train_now', { job_id: 'job_1' });
 });
 
+it('says a paused run waits for the graphics card, not for you, once that is what it waits for (L-2)', async () => {
+  const paused = {
+    state: 'paused',
+    pause_reason: 'in_use',
+    resumes: 'when_free',
+    seconds_left: null,
+    can_train_now: true,
+  } as const;
+  const { io } = show(
+    runningRun({ ...paused, runner: { state: 'waiting', reason: 'gpu_busy' } }),
+  );
+  expect(
+    screen.getByText(
+      'Training v1 paused at step 340 of 1,000. It continues when the graphics card is free.',
+      SHOWN,
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/^Another app is using the graphics card’s memory/, SHOWN),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/while you use Row-Bot/, SHOWN)).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: 'Train now' }));
+  expect(io.run).toHaveBeenCalledWith('train_now', { job_id: 'job_1' });
+  cleanup();
+
+  // A chat on a local model stopped it; the chat's model is still loaded.
+  show(
+    runningRun({
+      ...paused,
+      pause_reason: 'local_gpu',
+      runner: { state: 'waiting', reason: 'memory_busy' },
+    }),
+  );
+  expect(
+    screen.getByText(
+      'Training v1 paused at step 340 of 1,000. It continues when this computer has the memory free.',
+      SHOWN,
+    ),
+  ).toBeInTheDocument();
+  cleanup();
+
+  // While you're still using Row-Bot, it says so.
+  show(
+    runningRun({ ...paused, runner: { state: 'waiting', reason: 'in_use' } }),
+  );
+  expect(
+    screen.getByText(
+      'Training v1 paused at step 340 of 1,000 while you use Row-Bot.',
+      SHOWN,
+    ),
+  ).toBeInTheDocument();
+});
+
 it('says a chat on a local model stopped training at once, and where it continues from', () => {
   show(
     runningRun({
@@ -244,6 +297,87 @@ it('says how many more examples training needs, then that it is getting them rea
   expect(
     screen.getByText('Getting 154 examples ready to train…', SHOWN),
   ).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Train now' })).toBeNull();
+});
+
+it('offers Train now while the examples are got ready, which plans them at once (L-5)', async () => {
+  const snapshot = learningSnapshot({
+    state: 'on',
+    training: trainingRun({
+      can_train_now: true,
+      runner: { state: 'nothing_to_do', reason: 'planning' },
+    }),
+    personal_model: installedModel({
+      examples: { examples: 685, needed: 90, new_examples: 685, left_out: 0 },
+    }),
+  });
+  const io = fakeIO(snapshot);
+  render(
+    <OverlayProvider>
+      <TrainingProgress io={io} snapshot={snapshot} />
+    </OverlayProvider>,
+  );
+  expect(
+    screen.getByText('Getting 685 examples ready to train…', SHOWN),
+  ).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Train now' }));
+  expect(io.run).toHaveBeenCalledWith('train_now', { job_id: '' });
+});
+
+it('says the next version waits for you when the newest couldn’t start, with a way to train one (L-7)', async () => {
+  const snapshot = learningSnapshot({
+    state: 'on',
+    training: trainingRun({
+      state: 'evaluating',
+      job_id: 'job_1',
+      version: 1,
+      step: 39,
+      steps_total: 39,
+      can_train_now: true,
+      runner: { state: 'trained', reason: 'couldnt_start' },
+    }),
+    personal_model: installedModel({
+      version: versionState({
+        phase: 'runtime_failed',
+        failure: 'tool_turn_failed',
+      }),
+    }),
+  });
+  const io = fakeIO(snapshot);
+  render(
+    <OverlayProvider>
+      <TrainingProgress io={io} snapshot={snapshot} />
+    </OverlayProvider>,
+  );
+  expect(
+    screen.getByText(
+      'The next version waits for you: v1 couldn’t start.',
+      SHOWN,
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      'Trained the same way, a new version would likely stop at the same check, so Row-Bot doesn’t train one by itself. Try v1 again, or train a new version now.',
+      SHOWN,
+    ),
+  ).toBeInTheDocument();
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Train a new version' }),
+  );
+  expect(io.run).toHaveBeenCalledWith('train_now', { job_id: 'job_1' });
+});
+
+it('says the examples are being counted while the count is made in the background (L-4)', () => {
+  withModel(
+    trainingRun({ runner: { state: 'nothing_to_do', reason: 'counting' } }),
+    { examples: null },
+  );
+  expect(
+    screen.getByText('Counting your examples…', SHOWN),
+  ).toBeInTheDocument();
+  // Never a guess at the count, or that there is nothing to train.
+  expect(screen.queryByText(/Needs more examples|Nothing to train/)).toBeNull();
+  expect(screen.queryByRole('button')).toBeNull();
 });
 
 it('says a version has learned from everything so far', () => {
@@ -408,4 +542,61 @@ it('says plainly while Hugging Face waits for a free card, and that cancelling t
     ),
   ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+});
+
+it('says past chats count once one chat here uses a tool, and never readies a stale 0 (FL7)', () => {
+  withModel(
+    trainingRun({ runner: { state: 'nothing_to_do', reason: 'no_data' } }),
+    {
+      examples: {
+        examples: 0,
+        needed: 90,
+        new_examples: 0,
+        left_out: 193,
+        waiting_for_tools: 193,
+      },
+    },
+  );
+  expect(
+    screen.getByText(
+      '193 replies from your past chats count once you have one chat here that uses a tool, such as a search or a calculation.',
+      SHOWN,
+    ),
+  ).toBeInTheDocument();
+  cleanup();
+  withModel(
+    trainingRun({ runner: { state: 'nothing_to_do', reason: 'planning' } }),
+    { examples: { examples: 0, needed: 90, new_examples: 0, left_out: 0 } },
+  );
+  expect(
+    screen.getByText('Getting your examples ready to train…', SHOWN),
+  ).toBeInTheDocument();
+});
+
+it('says training waits for more kinds of work when most examples start the same way (FL13)', () => {
+  withModel(
+    trainingRun({ runner: { state: 'nothing_to_do', reason: 'narrow_data' } }),
+    {
+      examples: {
+        examples: 97,
+        needed: 90,
+        new_examples: 97,
+        left_out: 0,
+        same_start: 93,
+      },
+    },
+  );
+  expect(
+    screen.getByText(
+      'Needs more varied examples · 93 of 97 start the same way',
+      SHOWN,
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      /Training starts once your examples cover more kinds of work/,
+      SHOWN,
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Train now' })).toBeNull();
 });

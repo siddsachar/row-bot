@@ -21,6 +21,7 @@ import {
   RefreshCw,
   Rows2,
   Sparkles,
+  WifiOff,
 } from 'lucide-react';
 import type {
   WorkspaceInspector as Inspector,
@@ -32,6 +33,12 @@ import type {
   WorkspaceChangeSetFiles,
 } from '../../api/types';
 import { usePlace } from '../../api/place';
+import { OnYourComputer, usePhone } from '../../ui/on-your-computer';
+import '../../ui/styles/phone-panels.css';
+import {
+  onWorkspaceFileRequest,
+  takeWorkspaceFile,
+} from './workspace-file-requests';
 type WorkspaceChangeSet = WorkspaceChangeSetPage['items'][number];
 import { humanizeToken } from '../../ui/format';
 import {
@@ -303,6 +310,9 @@ const BOUNDARY_WORDS: Record<string, string> = {
  */
 export function WorkspaceInspector(props: WorkspaceInspectorProps) {
   const place = usePlace();
+  // A phone reviews: Changes and Files, read only. Run, Git and editing stay
+  // on the computer (D5); a chip that leads there says so.
+  const phone = usePhone();
   const callbacks = useRef(props);
   callbacks.current = props;
   const epoch = useRef(0);
@@ -622,9 +632,37 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
         void loadChanges(result.snapshot_revision);
         void loadFolder('');
         void loadLedger(result.snapshot_revision);
+        openRequestedFile();
       },
     );
   }
+
+  // A file asked for from outside (the details card's project notes) opens
+  // in the Files tab once the summary is read.
+  function openRequestedFile() {
+    const path = takeWorkspaceFile(callbacks.current.resourceId);
+    if (!path) return;
+    setTab({
+      owner: callbacks.current.resourceId,
+      value: 'files',
+      chosen: true,
+    });
+    void loadFile(path);
+  }
+  const openRequested = useRef(openRequestedFile);
+  openRequested.current = openRequestedFile;
+  useEffect(
+    () =>
+      onWorkspaceFileRequest((request) => {
+        if (
+          request.resourceId === callbacks.current.resourceId &&
+          callbacks.current.visible &&
+          owner === request.resourceId
+        )
+          openRequested.current();
+      }),
+    [owner],
+  );
 
   function loadDiff(
     nextPath: string,
@@ -786,6 +824,12 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
       (complete || !Object.values(setPaths).flat().includes(item.path)),
   );
   const policy = current.policy;
+  // A sandbox with its network on runs without it while its network gate can't start.
+  const networkNote =
+    policy.execution_mode === 'docker' ? current.sandbox_network_note : '';
+  const sandboxNetwork = networkNote
+    ? 'off for now'
+    : humanizeToken(policy.sandbox_network).toLowerCase();
   const stale =
     errors.summary ||
     current.status !== 'ready' ||
@@ -862,7 +906,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
         {!current.is_git && (
           <p className="dev-empty">
             This folder is not a Git repository, so there is no diff to show.
-            Files and Run still work.
+            {phone ? ' Its files are in Files.' : ' Files and Run still work.'}
           </p>
         )}
         {current.is_git && (
@@ -1531,7 +1575,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
                 Show changes
               </Button>
             )}
-            {props.editableFile && props.saveFile && filePath && (
+            {props.editableFile && props.saveFile && filePath && !phone && (
               <Button
                 onClick={() => {
                   if (props.editSessions) props.editSessions.open(filePath);
@@ -1725,11 +1769,11 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
         )}
         <span
           className="dev-strip-item"
-          title={`Network in the sandbox: ${humanizeToken(policy.sandbox_network)}`}
+          title={`Network in the sandbox: ${humanizeToken(policy.sandbox_network)}${networkNote ? ', off for now' : ''}`}
         >
           {policy.execution_mode === 'docker' ? 'Docker sandbox' : 'Local'}
           {policy.execution_mode === 'docker'
-            ? ` · network ${humanizeToken(policy.sandbox_network).toLowerCase()}`
+            ? ` · network ${sandboxNetwork}`
             : ''}
         </span>
         <span className="dev-strip-actions">
@@ -1808,6 +1852,12 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
           </Popover.Root>
         </span>
       </div>
+      {networkNote && (
+        <p className="dev-network-note" role="status">
+          <WifiOff size={14} aria-hidden />
+          <span>{networkNote}</span>
+        </p>
+      )}
       {stale && (
         <div className="dev-stale" role="status">
           <span>
@@ -1842,10 +1892,12 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
           <TabsPrimitive.Trigger className="dev-tab" value="files">
             Files
           </TabsPrimitive.Trigger>
-          <TabsPrimitive.Trigger className="dev-tab" value="run">
-            Run
-          </TabsPrimitive.Trigger>
-          {props.renderGit && (
+          {!phone && (
+            <TabsPrimitive.Trigger className="dev-tab" value="run">
+              Run
+            </TabsPrimitive.Trigger>
+          )}
+          {props.renderGit && !phone && (
             <TabsPrimitive.Trigger className="dev-tab" value="git">
               Git
             </TabsPrimitive.Trigger>
@@ -1863,7 +1915,11 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
           forceMount
           hidden={activeTab !== 'run'}
         >
-          {props.renderRun ? (
+          {phone ? (
+            <OnYourComputer what="Run">
+              Running commands and checks needs a bigger screen.
+            </OnYourComputer>
+          ) : props.renderRun ? (
             props.renderRun({ checks })
           ) : checks.length ? (
             <ul className="dev-checks" aria-label="Detected checks">
@@ -1878,7 +1934,7 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
           ) : (
             <p className="dev-empty">No checks detected in this folder.</p>
           )}
-          {current.processes.length > 0 && (
+          {!phone && current.processes.length > 0 && (
             <section
               className="dev-run-section dev-managed"
               aria-label="Workspace process status"
@@ -1912,7 +1968,13 @@ export function WorkspaceInspector(props: WorkspaceInspectorProps) {
             forceMount
             hidden={activeTab !== 'git'}
           >
-            {props.renderGit(gitContext)}
+            {phone ? (
+              <OnYourComputer what="Git">
+                Branches, commits and pushes need a bigger screen.
+              </OnYourComputer>
+            ) : (
+              props.renderGit(gitContext)
+            )}
           </TabsPrimitive.Content>
         )}
       </TabsPrimitive.Root>

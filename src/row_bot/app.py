@@ -44,9 +44,15 @@ for _discord_noisy in _DISCORD_BENIGN_VOICE_LOGGERS:
     logging.getLogger(_discord_noisy).setLevel(logging.ERROR)
 
 os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
-# A confirmed restore from a backup applies here, before anything below opens
-# the profile's databases; the current profile is kept aside (decision 21).
 if __name__ == "__main__":
+    # Every way a server starts runs this (`python app.py`, the launcher's server for the app, `row-bot serve`
+    # and the container, a sandbox's `-m row_bot.app`): it holds the data folder's lock while it runs, so chats
+    # can't be compacted under it, and it doesn't start while they are (W6). First, before anything opens the folder.
+    from row_bot.data_folder_lock import hold_for_server
+
+    hold_for_server()
+    # A confirmed restore from a backup applies here, before anything below opens
+    # the profile's databases; the current profile is kept aside (decision 21).
     from row_bot.profile_restore import apply_on_start
 
     apply_on_start()
@@ -122,6 +128,7 @@ def _safe_console_print(message: object) -> None:
         builtins.print(text.encode(encoding, errors="replace").decode(encoding, errors="replace"))
 
 from row_bot.stability import (
+    freeze_start_up_heap,
     install_asyncio_exception_handler,
     mark_shutdown,
     setup_stability_monitoring,
@@ -170,20 +177,51 @@ _CHANNEL_MODULES = (
     "row_bot.channels.discord_channel",
     "row_bot.channels.whatsapp",
 )
+_CHANNEL_DISPLAY_NAMES = {
+    "row_bot.channels.telegram": "Telegram",
+    "row_bot.channels.slack": "Slack",
+    "row_bot.channels.sms": "SMS",
+    "row_bot.channels.discord_channel": "Discord",
+    "row_bot.channels.whatsapp": "WhatsApp",
+}
 
 
 def _load_channel_modules() -> list[str]:
-    """Import channel adapters so installed extras self-register."""
+    """Import channel adapters so installed extras self-register; return a start-up warning for each that didn't.
+
+    One whose packages are installed but that failed to import is tried once more after the others, under
+    start-up's import lock (RM4), before it is reported.
+    """
     import importlib
 
-    skipped: list[str] = []
-    for module_name in _CHANNEL_MODULES:
+    from row_bot import startup_imports
+
+    def _import(module_name: str) -> ImportError | None:
         try:
             importlib.import_module(module_name)
         except ImportError as exc:
-            skipped.append(f"{module_name}: {exc}")
-            logger.info("Optional channel module skipped: %s (%s)", module_name, exc)
-    return skipped
+            return exc
+        return None
+
+    warnings: list[str] = []
+    with startup_imports.serially():
+        failed = [(name, exc) for name in _CHANNEL_MODULES if (exc := _import(name)) is not None]
+        for module_name, exc in failed:
+            if not startup_imports.package_missing(exc):
+                logger.warning("Channel module %s failed to load; trying again: %s", module_name, exc)
+                exc = _import(module_name)
+                if exc is None:
+                    logger.info("Channel module %s loaded on the second try", module_name)
+                    continue
+            display = _CHANNEL_DISPLAY_NAMES.get(module_name, module_name)
+            if startup_imports.package_missing(exc):
+                logger.info("Optional channel module skipped: %s (%s)", module_name, exc)
+                warnings.append(f"{display} isn't available: its package isn't installed. "
+                                "Install the channels extra to enable it.")
+            else:
+                logger.error("Channel module %s didn't load", module_name, exc_info=exc)
+                warnings.append(f"{display} didn't load. Restart Row-Bot to try again.")
+    return warnings
 
 
 def _startup_fields(**fields) -> str:
@@ -433,10 +471,9 @@ def _schedule_local_embedding_prewarm():
 
 # The process's one voice owner: React Talk and Dictation share the
 # microphone through it (bound to the client platform below).
-from row_bot.voice import get_voice_service
 from row_bot.voice.coordinator import VoiceSessionCoordinator
 
-_voice_coordinator = VoiceSessionCoordinator(get_voice_service())
+_voice_coordinator = VoiceSessionCoordinator()
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -466,7 +503,7 @@ def _check_oauth_tokens(at_startup: bool = False) -> list[str]:
                 label = "token healthy" if status == "valid" else "token refreshed"
                 _safe_console_print(f"[oauth] ✅ {display} {label}")
             elif status == "expired":
-                msg = f"⚠️ {display} token expired — re-authenticate in Settings → Accounts"
+                msg = f"⚠️ {display} token expired — re-authenticate in Settings › Apps"
                 warnings.append(msg)
                 _safe_console_print(f"[oauth] {msg}")
             elif status == "error":
@@ -549,7 +586,8 @@ async def _run_startup_sequence_guarded():
     except Exception as exc:
         startup_state.status = f"Startup error: {exc}"
         _startup_warning(
-            "Row-Bot didn't finish starting. Some features may be unavailable; Monitor shows which.",
+            "Row-Bot didn't finish starting, so workflows, memory saving and updates may not run. "
+            "Quit and open Row-Bot again; if this stays, Monitor's logs show the cause.",
         )
         logger.info(
             "startup.phase name=startup_sequence_total duration_ms=%.1f success=false",
@@ -686,6 +724,9 @@ async def _run_startup_sequence():
         from row_bot import server_memory
 
         def _close_idle_browser() -> None:
+            from row_bot import startup_imports
+
+            startup_imports.warm()  # Its first tick may come while start-up still imports the tools (RM4).
             from row_bot.tools.browser_tool import get_session_manager as _get_bs_mgr
 
             _get_bs_mgr().close_when_idle()
@@ -730,6 +771,14 @@ async def _run_startup_sequence():
     except Exception:
         logger.warning("Could not fold the model lists into stars; the old files are kept", exc_info=True)
 
+    # Once (5.3.4): new installs start with Buddy Tile; a profile set up before keeps its Glyph.
+    try:
+        from row_bot.buddy.config import keep_earlier_default_pack
+        with _startup_phase("buddy_default_pack"):
+            await asyncio.to_thread(keep_earlier_default_pack)
+    except Exception:
+        logger.warning("Could not keep this profile's Buddy", exc_info=True)
+
     # Once: Claude now runs the person's own Claude Code; the old Claude sign-in's stored tokens go (N1).
     try:
         from row_bot.providers.claude_subscription import retire_old_claude_sign_in
@@ -746,7 +795,19 @@ async def _run_startup_sequence():
     except Exception:
         logger.warning("Could not apply the Developer tool's new default", exc_info=True)
 
-    await _load_cached_model_catalog(_set)
+    # A step that fails here is logged and start-up carries on, as for the steps around it (G32).
+    try:
+        await _load_cached_model_catalog(_set)
+    except Exception:
+        logger.warning("The saved model couldn't be loaded at start-up; it loads on first use", exc_info=True)
+
+    # The knowledge graph, the MCP runtime and the tools import once, here, before the workers below that use
+    # them start (the approval monitor, the prewarms, the connection checks): first imports from several
+    # threads at once broke on a slow disk (RM4). Off the event loop, so the first screen keeps loading.
+    _set("🧰 Loading tools…")
+    from row_bot import startup_imports
+    with _startup_phase("shared_imports"):
+        await asyncio.to_thread(startup_imports.warm)
 
     _set("🔄 Scheduling memory extraction…")
     with _startup_phase("memory_extraction_scheduler"):
@@ -774,10 +835,12 @@ async def _run_startup_sequence():
     with _startup_phase("dream_cycle_daemon"):
         await asyncio.to_thread(start_dream_loop)
 
-    # Learning (preview): an unfinished past-chat import carries on. Off: one check, nothing else.
+    # Learning: its store exists while it is on (on by default, O195); an unfinished past-chat import carries
+    # on. Off: one check, nothing else.
     from row_bot import learning as _learning
 
     if _learning.is_enabled():
+        await asyncio.to_thread(_learning.ensure_store)
         await asyncio.to_thread(_learning.start_past_chat_import)
         # Training left running when Row-Bot closed pauses at its newest checkpoint; the
         # quiet-hours runner starts (L2a).
@@ -901,6 +964,14 @@ async def _run_startup_sequence():
             await asyncio.to_thread(owned_processes.cleanup, _server_ledger, tree=True)
     except Exception as exc:
         logger.warning("Learning model server cleanup skipped (non-fatal): %s", exc)
+    # Run on this computer's model server (E1) a crashed run left running: only when its record exists.
+    try:
+        from row_bot import owned_processes
+        _local_ledger = owned_processes.ledger_path("local-runtime-server.json")
+        if _local_ledger.is_file():
+            await asyncio.to_thread(owned_processes.cleanup, _local_ledger, tree=True)
+    except Exception as exc:
+        logger.warning("Local model server cleanup skipped (non-fatal): %s", exc)
     try:
         from row_bot.mcp_client.runtime import discover_enabled_servers
         with _startup_phase("mcp_discovery"):
@@ -911,16 +982,16 @@ async def _run_startup_sequence():
     # Prepare channels via registry. Actual live channel handshakes run after
     # core UI readiness so slow providers do not block the local app shell.
     _set("📡 Preparing channels…")
-    # Ensure channel modules are imported so they self-register.
+    # Ensure channel modules are imported so they self-register: off the event loop, under start-up's
+    # import lock (RM4).
     with _startup_phase("channel_module_import"):
-        skipped_channels = _load_channel_modules()
+        channel_warnings = await asyncio.to_thread(_load_channel_modules)
+    from row_bot import sandbox_outbox
+
+    sandbox_outbox.register_channels()  # A sandbox's made-up delivery targets (X5); elsewhere nothing.
     _schedule_background_task(_prewarm_apps_background(), name="row-bot-apps-prewarm")
-    for skipped_channel in skipped_channels:
-        _startup_warning(
-            f"Channel adapter unavailable: {skipped_channel}. "
-            "Install the channels extra to enable it.",
-            source="channels",
-        )
+    for channel_warning in channel_warnings:
+        _startup_warning(channel_warning, source="channels")
     try:
         from row_bot.channels.auth_store import migrate_legacy_channel_secrets
         with _startup_phase("channel_secret_migration"):
@@ -1132,6 +1203,13 @@ async def _run_startup_sequence():
     except Exception as exc:
         logger.warning("Could not schedule waits: %s", exc)
     try:
+        from row_bot.proactive import engine as proactive_engine
+        from row_bot.tasks import _get_scheduler
+        with _startup_phase("proactive_scheduler"):
+            proactive_engine.schedule(_get_scheduler())
+    except Exception as exc:
+        logger.warning("Could not schedule Proactive Row-Bot: %s", exc)
+    try:
         from row_bot.providers import claude_update
         from row_bot.tasks import _get_scheduler
         with _startup_phase("claude_code_update_scheduler"):
@@ -1154,6 +1232,8 @@ async def _run_startup_sequence():
     _schedule_auto_start_channels(auto_start_channels)
     _app_boot_event("startup_sequence_complete")
     logger.info("%s startup complete", APP_DISPLAY_NAME)
+    # Full garbage collections stop every thread while they walk the heap: start-up's objects leave it (P2).
+    freeze_start_up_heap()
 
 
 # ── Webhook API Route ────────────────────────────────────────────────────────
@@ -1295,6 +1375,13 @@ async def _cleanup_runtime(reason: str = "shutdown") -> bool:
         _shutdown_cleanup_started = False
         return False
     stop_performance_monitor()
+    # Run on this computer's model server (E1), only if it ran: it ends with the models it loaded.
+    _local_server = sys.modules.get("row_bot.local_runtime.server")
+    if _local_server is not None:
+        try:
+            await asyncio.to_thread(_local_server.shutdown, 5.0)
+        except Exception:
+            logger.debug("Stopping the local model server failed", exc_info=True)
     # Learning (preview), only if it ran: the past-chat import stops, training stops with its
     # whole process tree (it continues from its newest checkpoint next time), the model server
     # stops with the models it loaded, a download stops
@@ -1514,6 +1601,40 @@ async def _launcher_sign_in_handler(request: Request) -> JSONResponse:
 
 
 app.add_route("/api/launcher/sign-in", _launcher_sign_in_handler, methods=["POST"])
+
+
+async def _sandbox_sign_in_handler(request: Request) -> JSONResponse:
+    """A running sandbox borrows a ChatGPT or Grok sign-in the person lent it (SB4).
+
+    It gets a current access token, renewed here first when it's about to end, and never the refresh
+    or ID token, so only this Row-Bot renews. Its own lending token, given at start and forgotten when
+    it stops or is deleted, is the only way in, from this computer only.
+    """
+    import json
+
+    from row_bot import sandboxes
+    from row_bot.access.policy import context_from_scope
+
+    context = context_from_scope(request.scope)
+    header = request.headers.get("authorization", "")
+    token = header[7:].strip() if header[:7].lower() == "bearer " else ""
+    body = await request.body()
+    try:
+        provider_id = str(json.loads(body.decode("utf-8")).get("provider_id") or "") if len(body) <= 1024 else ""
+    except (ValueError, AttributeError):
+        provider_id = ""
+    if context is None or not context.direct_loopback or not token or not provider_id:
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+    try:
+        lent = await asyncio.to_thread(sandboxes.lend, token, provider_id)
+    except sandboxes.SandboxError:
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+    if lent is None:
+        return JSONResponse({"ok": False, "error": "sign_in_unavailable"}, status_code=409)
+    return JSONResponse({"ok": True, **lent}, headers={"Cache-Control": "no-store"})
+
+
+app.add_route("/api/launcher/sandbox-sign-in", _sandbox_sign_in_handler, methods=["POST"])
 from row_bot.api.v1.routes import install_client_platform
 from row_bot.application.client_platform import client_platform_service
 from row_bot.application.folder_selections import FolderSelections
@@ -1579,8 +1700,10 @@ if __name__ in {"__main__", "__mp_main__"}:
         port=_APP_PORT,
         log_level="warning",
         proxy_headers=False,
-        # The React client uses HTTP and server-sent events only.
-        ws="none",
+        # HTTP and server-sent events, and the voice WebSockets (/api/v1/voice/stream
+        # for Row-Bot Voice, /api/v1/voice/live for Live voice), authenticated and
+        # same-origin like every route.
+        ws="websockets",
         # Open event streams never end on their own; stop waiting for them so
         # the shutdown sequence (tunnels, channels, sessions) always runs.
         timeout_graceful_shutdown=5,

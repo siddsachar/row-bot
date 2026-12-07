@@ -515,10 +515,34 @@ def _reviewed(row, plan):
     return plans.resume(ctx(review_digest=review["digest"]), paused["plan_id"])
 
 
+def _package_commands(monkeypatch, *, needs_key: bool = False) -> list[str]:
+    """The installed package's own commands (its check, turning it on), recorded as sent; its check passes."""
+    from row_bot.application import plugin_commands
+    sent: list[str] = []
+    health = {"status": "not_tested"}
+
+    def detail(plugin_id, **_):
+        assert plugin_id == "kit"
+        return {"revision": "r", "health": dict(health), "settings": [],
+                "secrets": [{"name": "token", "required": True, "configured": False}] if needs_key else []}
+
+    def execute(*, command, **_):
+        sent.append(command["type"])
+        if command["type"] == "plugin.test":
+            health["status"] = "passed"
+        return {"status": "completed"}
+
+    monkeypatch.setattr(plugin_commands, "read_plugin_detail", detail)
+    monkeypatch.setattr(plugin_commands, "review_plugin_command", lambda kind, payload, **_: {"action_digest": kind})
+    monkeypatch.setattr(plugin_commands, "execute_plugin_command", execute)
+    return sent
+
+
 def test_a_package_is_added_only_after_the_person_has_seen_what_it_runs_and_may_do(monkeypatch):
     from row_bot.application import client_plugin_lifecycle as lifecycle
     from row_bot.plugins import hermes_catalog
     row = facts.finish(facts.entry("plugin", "kit", "Kit", lifecycle="available"))
+    checked = _package_commands(monkeypatch)
     monkeypatch.setattr(hermes_catalog, "inspect_package", lambda **_: _found(
         tools=["Sample Tool"], permissions=["shell_processes", "external_send"],
         servers=[{"key": "notes", "transport": "stdio", "command": "node", "args": ["server.js"], "url": ""}]))
@@ -536,7 +560,67 @@ def test_a_package_is_added_only_after_the_person_has_seen_what_it_runs_and_may_
         "Says it comes from Example; Row-Bot hasn't checked that."]
     assert plans.resume(ctx(review_digest="sha256:" + "2" * 64), paused["plan_id"])["pause"] == "digest_changed"
     assert sent == []  # Agreeing to something else adds nothing.
-    assert plans.resume(ctx(review_digest=review["digest"]), paused["plan_id"])["state"] == "completed" and sent == ["install"]
+    done = plans.resume(ctx(review_digest=review["digest"]), paused["plan_id"])
+    assert done["state"] == "completed" and sent == ["install"]
+    # G33: added, then its own check and turned on, so Add ends Ready rather than "Setup stopped".
+    assert checked == ["plugin.test", "plugin.enable"]
+    assert [(s["id"], s["state"]) for s in done["steps"]][-3:] == [("enable", "done"), ("check", "done"), ("turn_on", "done")]
+
+
+def test_an_added_package_that_needs_a_key_is_not_checked_or_turned_on_before_it_has_one(monkeypatch):
+    from row_bot.application import client_plugin_lifecycle as lifecycle
+    from row_bot.plugins import hermes_catalog
+    row = facts.finish(facts.entry("plugin", "kit", "Kit", lifecycle="available"))
+    checked = _package_commands(monkeypatch, needs_key=True)
+    monkeypatch.setattr(hermes_catalog, "inspect_package", lambda **_: _found())
+    monkeypatch.setattr(lifecycle, "review_plugin_lifecycle", lambda action, plugin_id, **_: {"changes": [], "revision": "r"})
+    monkeypatch.setattr(lifecycle, "execute_plugin_lifecycle", lambda command, **_: {"status": "completed"})
+    reference = {"kind": "plugin", "reference": "https://github.com/example/kit"}
+    plan = plans.compute(row, reference, intent="add")
+    paused = plans.start(ctx(), row, reference, digest=plan["digest"], intent="add")
+    review = next(s for s in paused["steps"] if s.get("review"))["review"]
+    done = plans.resume(ctx(review_digest=review["digest"]), paused["plan_id"])
+    assert done["state"] == "completed" and checked == []
+    assert [(s["id"], s["state"]) for s in done["steps"]][-2:] == [("check", "skipped"), ("turn_on", "skipped")]
+
+
+def test_a_package_that_does_not_start_says_what_failed_and_trying_again_sends_a_fresh_command(monkeypatch):
+    """A2: turning it on ended unconfirmed (its start timed out). Sending that command again would only replay its
+    receipt, so the plan says what failed instead of waiting behind Continue; Try again sends a new command."""
+    from row_bot.application import client_plugin_lifecycle as lifecycle
+    from row_bot.application import plugin_commands
+    from row_bot.plugins import hermes_catalog
+    row = facts.finish(facts.entry("plugin", "kit", "Kit", lifecycle="available"))
+    checked = _package_commands(monkeypatch)
+    answer = plugin_commands.execute_plugin_command
+    turn_on: list[str] = []
+
+    def execute(*, command, **kwargs):
+        if command["type"] != "plugin.enable":
+            return answer(command=command, **kwargs)
+        turn_on.append(command["command_id"])
+        return {"command_id": command["command_id"], "status": "partial", "code": "plugin_operation_unconfirmed"}
+
+    monkeypatch.setattr(plugin_commands, "execute_plugin_command", execute)
+    monkeypatch.setattr(hermes_catalog, "inspect_package", lambda **_: _found())
+    monkeypatch.setattr(lifecycle, "review_plugin_lifecycle", lambda action, plugin_id, **_: {"changes": [], "revision": "r"})
+    monkeypatch.setattr(lifecycle, "execute_plugin_lifecycle", lambda command, **_: {"status": "completed"})
+    reference = {"kind": "plugin", "reference": "https://github.com/example/kit"}
+
+    def add():
+        plan = plans.compute(row, reference, intent="add")
+        paused = plans.start(ctx(), row, reference, digest=plan["digest"], intent="add")
+        review = next(s for s in paused["steps"] if s.get("review"))["review"]
+        return plans.resume(ctx(review_digest=review["digest"]), paused["plan_id"])
+
+    failed = add()
+    said = "Couldn't turn on Kit: it didn't start. Try again; if it happens again, Row-Bot's log has the details."
+    assert (failed["state"], failed["message"]) == ("failed", said)
+    assert [(s["id"], s["state"]) for s in failed["steps"]][-2:] == [("check", "done"), ("turn_on", "failed")]
+    assert checked == ["plugin.test"] and len(turn_on) == 1
+
+    again = add()
+    assert again["state"] == "failed" and len(turn_on) == 2 and turn_on[0] != turn_on[1]
 
 
 def _updating_kit(monkeypatch, origin, entries):

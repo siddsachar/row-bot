@@ -221,6 +221,20 @@ def read_monitor_logs(*, limit: int = 15) -> dict[str, Any]:
     }
 
 
+def _voice_latency() -> dict[str, int] | None:
+    """Row-Bot Voice's timing since start-up; None when it never spoke (its engine never loaded)."""
+    import sys
+
+    latency = sys.modules.get("row_bot.voice.engine.latency")
+    if latency is None:
+        return None
+    summary = latency.recent_turns.summary()
+    stage = summary["stages"].get("voice_to_ear") or summary["stages"].get("voice_to_voice")
+    if not summary["turns"] or not stage:
+        return None
+    return {"turns": summary["turns"], "first_audio_p50_ms": stage["p50"], "first_audio_p90_ms": stage["p90"]}
+
+
 def read_monitor_snapshot(*, include_logs: bool) -> dict[str, Any]:
     """Return a passive status/journal snapshot with independent availability."""
     root = get_row_bot_data_dir(create=False).absolute()
@@ -292,6 +306,9 @@ def read_monitor_snapshot(*, include_logs: bool) -> dict[str, Any]:
         "dream_journal_availability": dream_journal_availability,
         "logs": logs,
     }
+    voice = _voice_latency()
+    if voice is not None:
+        result["voice"] = voice
     result["dream_revision"] = _digest(
         {"dream": result["dream"], "journal": result["dream_journal"][:1]}
     )
@@ -493,10 +510,18 @@ def _workflow_problems() -> list[dict[str, Any]]:
     problems = []
     for row in tasks.iter_task_summary_snapshot():
         words = _FAILED_RUNS.get(str(row.get("last_status") or "").lower())
-        if words is None or row.get("active_run_json"):
+        switched_off = row.get("disabled_reason") == "failures"
+        if (words is None and not switched_off) or row.get("active_run_json"):
             continue
         task_id, name = str(row["id"]), str(row.get("name") or "A workflow")
         href = f"/?tab=workflows&workflow={task_id}" if _TASK_ID.fullmatch(task_id) else "/?tab=workflows"
+        if switched_off:
+            # Row-Bot switched it off after failed runs in a row (D5): it stays listed until it's back on.
+            problems.append(_problem(
+                f"workflow:{task_id}", f"{name} was switched off",
+                f"It failed {tasks.FAILURES_BEFORE_OFF} times in a row. Open it to see why, then turn it back on.",
+                "workflows", _open(href, name)))
+            continue
         blocked = str(row.get("last_status") or "").lower() == "blocked"
         if blocked and _TASK_ID.fullmatch(task_id) and tasks.newest_run_fix(task_id) == "choose_folder":
             # Its code folder was removed (N9): the fix is choosing another, in its settings.

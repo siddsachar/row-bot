@@ -122,7 +122,8 @@ def test_system_diagnosis_runs_only_on_an_explicit_request_from_any_device(tmp_p
     assert result.json() == {"schema_version": 1, "hourly_network_checks": True, "checks": [
         {"id": "ollama", "name": "Ollama", "status": "warn", "detail": "Server offline",
          "checked_at": 1.0, "settings_tab": "Models", "network": True, "stale": True,
-         "fix": {"kind": "check_again", "href": "/settings/providers", "target": None, "name": "Ollama"}},
+         "fix": {"kind": "check_again", "href": "/settings/models#providers-local", "target": None,
+                 "name": "Ollama"}},
         {"id": "disk", "name": "Disk", "status": "ok", "detail": "40.0 GB free",
          "checked_at": 1.0, "settings_tab": "System", "network": False, "stale": True, "fix": None},
     ]}
@@ -391,3 +392,37 @@ def test_attention_is_quiet_when_healthy_and_names_what_needs_you(tmp_path, monk
         elsewhere = remote.get("/api/v1/monitor/attention", headers=remote_headers)
         assert elsewhere.status_code == 200, elsewhere.text
         assert elsewhere.json()["update"] == {"version": "9.1.0", "ready": False}
+
+
+def test_monitor_shows_row_bot_voice_timing_once_it_has_spoken(tmp_path, monkeypatch):
+    from row_bot.voice.engine import latency
+
+    _monitor_store(tmp_path, monkeypatch)
+    log = latency.LatencyLog()
+    monkeypatch.setattr(latency, "recent_turns", log)
+    assert "voice" not in client_monitor.read_monitor_snapshot(include_logs=False)
+    for total in (700, 900, 1500):
+        log.record({"voice_to_voice": total - 40, "voice_to_ear": total})
+    snapshot = client_monitor.read_monitor_snapshot(include_logs=False)
+    assert snapshot["voice"] == {"turns": 3, "first_audio_p50_ms": 900, "first_audio_p90_ms": 1500}
+
+
+def test_read_aloud_health_is_never_an_alarm_on_a_new_profile(tmp_path, monkeypatch):
+    """Kokoro not yet downloaded is a note in Health, not a Home alarm; once installed it names the voice."""
+    from row_bot import status_checks, tts
+
+    monkeypatch.setattr(tts, "_MODEL_PATH", tmp_path / "kokoro.onnx")
+    monkeypatch.setattr(tts, "_VOICES_PATH", tmp_path / "voices.bin")
+    monkeypatch.setattr(tts, "_SETTINGS_PATH", tmp_path / "tts_settings.json")
+    # Never set up a voice: a note in Monitor, not a warning Home shows (G7).
+    missing = status_checks.check_tts()
+    assert (missing.status, missing.detail) == ("inactive", "Model not installed")
+    # A voice was set up and its model is gone: that warns.
+    (tmp_path / "tts_settings.json").write_text('{"voice": "af_heart"}', encoding="utf-8")
+    assert status_checks.check_tts().status == "warn"
+
+    (tmp_path / "kokoro.onnx").write_bytes(b"model")
+    (tmp_path / "voices.bin").write_bytes(b"voices")
+    installed = status_checks.check_tts()
+    assert installed.status == "ok"
+    assert installed.detail == f"Kokoro · {tts.TTSService().voice}"

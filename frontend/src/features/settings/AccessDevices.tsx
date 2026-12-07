@@ -13,11 +13,13 @@ import {
   EntityList,
   EntityRow,
   ErrorState,
+  IconButton,
   InlineEmpty,
   Input,
   Skeleton,
 } from '../../ui/primitives';
 import { When } from '../../ui/When';
+import { usePhone } from '../../ui/on-your-computer';
 
 function ipv4(address: string): number[] | null {
   const parts = address.split('.').map(Number);
@@ -63,6 +65,19 @@ function isPhone(device: AccessDevice) {
  * Signing out ends every session of that device at once; it needs a new code
  * to come back. Signed-out devices are not listed.
  */
+/**
+ * Still signed in: not signed out, and a session left that hasn't run out. A
+ * temporary browser's 12 hours ending signs it out (F7).
+ */
+function signedIn(device: AccessDevice) {
+  if (device.revoked_at) return false;
+  if (device.sessions.length === 0) return true;
+  return device.sessions.some(
+    (session) =>
+      !session.revoked_at && Date.parse(session.expires_at) > Date.now(),
+  );
+}
+
 export default function AccessDevices({
   client = accessClient,
   reloadKey = 0,
@@ -73,6 +88,8 @@ export default function AccessDevices({
 }) {
   const place = usePlace();
   const overlay = useOverlay();
+  // A phone keeps Connect under Advanced, below this list (C3).
+  const phone = usePhone();
   const nameId = useId();
   const [devices, setDevices] = useState<AccessDevice[] | null>(null);
   const [error, setError] = useState('');
@@ -128,7 +145,7 @@ export default function AccessDevices({
     });
   }
 
-  const listed = devices?.filter((device) => !device.revoked_at) ?? [];
+  const listed = devices?.filter(signedIn) ?? [];
   return (
     <section
       className="settings-section-flat access-devices"
@@ -161,7 +178,11 @@ export default function AccessDevices({
       )}
       {!devices && !error ? <Skeleton label="Loading devices" /> : null}
       {devices && listed.length === 0 && (
-        <InlineEmpty>No devices yet. Connect one above.</InlineEmpty>
+        <InlineEmpty>
+          {phone
+            ? 'No devices yet. Connect one under Advanced.'
+            : 'No devices yet. Connect one above.'}
+        </InlineEmpty>
       )}
       {listed.length > 0 && (
         <EntityList label="Your devices">
@@ -194,17 +215,19 @@ export default function AccessDevices({
                   )
                 }
                 action={
-                  <Button
-                    variant="secondary"
+                  // An icon with its tooltip leaves the row's words room on a
+                  // phone (W11).
+                  <IconButton
+                    label={
+                      busy === `sign-out:${device.id}`
+                        ? `Signing out ${device.display_name}…`
+                        : `Sign out ${device.display_name}`
+                    }
                     disabled={Boolean(busy)}
-                    aria-label={`Sign out ${device.display_name}`}
                     onClick={(event) => signOut(device, event.currentTarget)}
                   >
                     <LogOut size={16} aria-hidden />
-                    {busy === `sign-out:${device.id}`
-                      ? 'Signing out…'
-                      : 'Sign out'}
-                  </Button>
+                  </IconButton>
                 }
                 menu={[
                   {

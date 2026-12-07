@@ -85,6 +85,7 @@ def test_filesystem_empty_workspace_defaults_to_row_bot_documents(tmp_path, monk
     home.mkdir()
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.delenv("ROW_BOT_WORKSPACE", raising=False)  # the home folder's default workspace
 
     import row_bot.tools.filesystem_tool as filesystem_tool
 
@@ -112,6 +113,7 @@ def test_shell_workspace_root_falls_back_to_developer_thread(tmp_path, monkeypat
     threads = importlib.reload(threads)
     storage = importlib.reload(storage)
     monkeypatch.setattr(shell_tool.registry, "get_tool", lambda name: None)
+    monkeypatch.setenv("ROW_BOT_WORKSPACE", str(tmp_path / "workspace"))
 
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -124,7 +126,9 @@ def test_shell_workspace_root_falls_back_to_developer_thread(tmp_path, monkeypat
 
     tool = shell_tool.ShellTool()
     assert tool._get_workspace_root(thread_id) == str(repo.resolve())
-    assert tool._get_workspace_root("") is None
+    # Any other conversation starts in the workspace (the default one here: nothing chosen), never home.
+    assert tool._get_workspace_root("") == str(tmp_path / "workspace")
+    assert (tmp_path / "workspace").is_dir()
 
 
 def test_shell_run_command_uses_runnable_config_developer_workspace(tmp_path, monkeypatch):
@@ -194,3 +198,31 @@ def test_pytest_default_data_dir_is_workspace_local():
     assert ".tmp" in data_dir.parts
     assert Path.cwd().resolve() in data_dir.parents
     assert "pytest_row_bot" in Path("tests/conftest.py").read_text(encoding="utf-8")
+
+
+def test_an_interrupted_tool_settings_save_holds_later_saves(tmp_path, reload_for_data_dir):
+    # The test moves to a data folder of its own, as the media and vision tests that save tool settings do.
+    from row_bot import tasks  # noqa: F401 -- already bound, as on a worker that ran other tests
+    reload_for_data_dir(tmp_path)
+    from row_bot import tool_configuration
+    from row_bot.runtime import admissions
+    from row_bot.tools import registry
+
+    admissions.claim_command("tools:legacy-settings", "interrupted", {"command_id": "interrupted",
+        "type": "tool.configuration.legacy_save"}, "settings:tools")  # A save that stopped part-way.
+
+    with pytest.raises(tool_configuration.ToolConfigurationError, match="tool_configuration_recovery_required"):
+        registry.set_tool_config("filesystem", "workspace_root", "after")
+    assert not (tmp_path / "tools_config.json").exists()
+
+
+def test_tool_settings_save_whatever_an_earlier_test_left_unfinished(tmp_path, reload_for_data_dir):
+    # Runs after the test above, on the same worker: its unfinished save stays in that test's tasks database.
+    from row_bot import tasks  # noqa: F401
+    reload_for_data_dir(tmp_path)
+    from row_bot.tools import registry
+
+    registry.set_tool_config("filesystem", "workspace_root", "saved")
+
+    assert json.loads((tmp_path / "tools_config.json").read_text(encoding="utf-8"))["tool_configs"] == {
+        "filesystem": {"workspace_root": "saved"}}

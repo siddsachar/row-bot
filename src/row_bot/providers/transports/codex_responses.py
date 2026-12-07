@@ -32,6 +32,17 @@ CODEX_ORIGINATOR = "codex_cli_rs"
 CODEX_USER_AGENT = "codex_cli_rs/0.0.0 (row-bot)"
 CODEX_INCLUDE = [ENCRYPTED_REASONING_INCLUDE]
 CODEX_TRANSPORT = "codex"
+#: ChatGPT that says it's overloaded, or fails on its side (5xx), before any of the reply reached the person is
+#: asked again after these waits, as the other providers do (OpenAI-compatible endpoints, OpenRouter), and so is a
+#: network failure (a dropped or refused connection, a timeout). A usage limit (429) is not: it lasts far longer than a
+#: wait.
+CODEX_BUSY_WAITS_S = (2.0, 5.0)
+_RESTART = "row_bot.restart"  # The events so far are void: the request is asked again from its start.
+_SERVER_SIDE = re.compile(r"overloaded|server[_ ]error|try again later|temporarily unavailable", re.IGNORECASE)
+
+
+class CodexBusyError(RuntimeError):
+    """ChatGPT failed on its side (overloaded, or a 5xx): worth asking again after a wait."""
 
 logger = logging.getLogger(__name__)
 
@@ -137,10 +148,16 @@ class ChatCodexResponses(BaseChatModel):
         writing = _ToolCallProgress()
         completed: list[dict[str, Any]] = []
         reasoning_events: list[dict[str, Any]] = []
-        for event in self._events_with_reasoning_recovery(body):
+        delivered = False
+        for event in self._events_when_free(body, delivered=lambda: delivered):
             if scope is not None and scope.is_cancelled():
                 return
             event_type = event.get("type")
+            if event_type == _RESTART:
+                writing, tool_index = _ToolCallProgress(), 0
+                completed.clear()
+                reasoning_events.clear()
+                continue
             if event_type in _FINAL_RESPONSE_EVENTS:
                 completed[:] = [event]
                 continue
@@ -159,7 +176,7 @@ class ChatCodexResponses(BaseChatModel):
                         thread_id,
                         generation_id,
                     )
-                saw_text_delta = True
+                saw_text_delta = delivered = True
                 chunk = ChatGenerationChunk(message=AIMessageChunk(content=delta))
                 if run_manager:
                     run_manager.on_llm_new_token(delta, chunk=chunk)
@@ -176,12 +193,14 @@ class ChatCodexResponses(BaseChatModel):
                 chunk_payload = _tool_call_chunk_from_item(item, tool_index)
                 if chunk_payload:
                     tool_index += 1
+                    delivered = True
                     yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=[chunk_payload]))
                 continue
             if not saw_text_delta and item.get("type") == "message" and item.get("role") == "assistant":
                 for text in _assistant_text_parts_from_message_item(item):
                     if not text:
                         continue
+                    delivered = True
                     chunk = ChatGenerationChunk(message=AIMessageChunk(content=text))
                     if run_manager:
                         run_manager.on_llm_new_token(text, chunk=chunk)
@@ -201,7 +220,34 @@ class ChatCodexResponses(BaseChatModel):
 
     def _request_events(self, messages: list[BaseMessage], **kwargs: Any) -> list[dict[str, Any]]:
         body = self._request_body(messages, **kwargs)
-        return list(self._events_with_reasoning_recovery(body))
+        events: list[dict[str, Any]] = []
+        for event in self._events_when_free(body, delivered=lambda: False):
+            if event.get("type") == _RESTART:
+                events.clear()
+            else:
+                events.append(event)
+        return events
+
+    def _events_when_free(self, body: dict[str, Any], *, delivered: Callable[[], bool]) -> Iterator[dict[str, Any]]:
+        """The response's events; while ChatGPT is busy and none of the reply has been *delivered*, asked again
+        after a wait, with a restart event first so the caller drops what the failed attempt sent."""
+        import httpx
+
+        from row_bot.providers.transports.openai_compatible import _wait_unless_cancelled
+
+        scope = current_cancellation_scope()
+        for wait in (*CODEX_BUSY_WAITS_S, None):
+            try:
+                yield from self._events_with_reasoning_recovery(body)
+                return
+            except (CodexBusyError, httpx.TransportError) as exc:
+                if wait is None or delivered():
+                    raise
+                logger.warning("codex_sse: ChatGPT is busy (%s); asking again in %.0fs model=%s", exc, wait,
+                               self.model_name)
+                if not _wait_unless_cancelled(wait, scope):
+                    return
+            yield {"type": _RESTART}
 
     def _events_with_reasoning_recovery(self, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
         """Stream the response; retry once without replayed reasoning the server can't read."""
@@ -346,9 +392,9 @@ class ChatCodexResponses(BaseChatModel):
         else:
             credentials = codex_auth.codex_runtime_credentials(refresh_if_needed=False,_snapshot=self._captured_snapshot)
         if not credentials.access_token:
-            raise RuntimeError("Codex access token is missing. Connect ChatGPT in Settings -> Providers.")
+            raise RuntimeError("Codex access token is missing. Connect ChatGPT in Settings › Models.")
         if not credentials.account_id:
-            raise RuntimeError("Codex account id is missing. Reconnect ChatGPT in Settings -> Providers.")
+            raise RuntimeError("Codex account id is missing. Reconnect ChatGPT in Settings › Models.")
         return {
             "Authorization": f"Bearer {credentials.access_token}",
             "ChatGPT-Account-ID": credentials.account_id,
@@ -385,7 +431,8 @@ def _request_failed(status_code: int, response: Any, model: str) -> RuntimeError
         # ChatGPT stops serving a model to plans; a workflow chosen with it says so plainly (B394).
         return RuntimeError(f"{model} isn't available with your ChatGPT plan. Choose another model. "
                             f"ChatGPT said: {detail}")
-    return RuntimeError(f"Codex Responses request failed with HTTP {status_code}: {detail}")
+    failed = CodexBusyError if status_code >= 500 else RuntimeError
+    return failed(f"Codex Responses request failed with HTTP {status_code}: {detail}")
 
 
 def _safe_response_text(response: Any) -> str:
@@ -647,7 +694,9 @@ def _sse_event_from_lines(event_name: str, data_lines: list[str]) -> dict[str, A
     if isinstance(payload, dict):
         payload.setdefault("type", event_name)
         if payload.get("type") == "response.failed":
-            raise RuntimeError(f"Codex Responses stream failed: {_response_error_message(payload)}")
+            message = _response_error_message(payload)
+            failed = CodexBusyError if _SERVER_SIDE.search(message) else RuntimeError
+            raise failed(f"Codex Responses stream failed: {message}")
         return payload
     return None
 

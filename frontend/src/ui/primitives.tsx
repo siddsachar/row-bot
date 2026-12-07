@@ -3,6 +3,7 @@ import {
   forwardRef,
   Fragment,
   isValidElement,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -13,12 +14,14 @@ import {
   type CSSProperties,
   type InputHTMLAttributes,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
   type SelectHTMLAttributes,
 } from 'react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import * as Dropdown from '@radix-ui/react-dropdown-menu';
+import { PHONE_SHEETS } from './sheet-swipe';
 import * as Popover from '@radix-ui/react-popover';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import {
@@ -314,6 +317,41 @@ const MenuItem = forwardRef<
   );
 });
 
+/**
+ * A menu's open state, opened on the click where menus rise as phone sheets.
+ * Radix opens a menu on the press and chooses an item on the click that
+ * follows; a sheet rises under the finger, so that click would choose
+ * whatever item it lands on. Elsewhere Radix's press-and-drag stays.
+ */
+export function useMenuOpen(
+  open?: boolean,
+  onOpenChange?: (open: boolean) => void,
+) {
+  const [inner, setInner] = useState(false);
+  const shown = open ?? inner;
+  const change = useCallback(
+    (next: boolean) => {
+      if (open === undefined) setInner(next);
+      onOpenChange?.(next);
+    },
+    [open, onOpenChange],
+  );
+  const sheetPress = useRef(false);
+  const triggerProps = {
+    onPointerDown: (event: ReactPointerEvent) => {
+      sheetPress.current = window.matchMedia?.(PHONE_SHEETS).matches === true;
+      // Radix skips its own opening once the press is marked handled.
+      if (sheetPress.current) event.preventDefault();
+    },
+    onClick: () => {
+      if (!sheetPress.current) return;
+      sheetPress.current = false;
+      change(!shown);
+    },
+  };
+  return { open: shown, onOpenChange: change, triggerProps };
+}
+
 export function Menu({
   label,
   actions,
@@ -347,6 +385,7 @@ export function Menu({
 }) {
   const opener = useRef<HTMLButtonElement>(null);
   const afterClose = useRef<(() => void) | null>(null);
+  const menu = useMenuOpen(open, onOpenChange);
   // A row's one-line description describes it; it is not part of its name.
   const descriptions = useId();
   const trigger = (
@@ -363,6 +402,7 @@ export function Menu({
         variant={variant}
         iconOnly={iconOnly}
         tabIndex={tabIndex}
+        {...menu.triggerProps}
       >
         {children ?? label}
         {!iconOnly && <ChevronDown size={16} aria-hidden />}
@@ -370,7 +410,7 @@ export function Menu({
     </Dropdown.Trigger>
   );
   return (
-    <Dropdown.Root open={open} onOpenChange={onOpenChange}>
+    <Dropdown.Root open={menu.open} onOpenChange={menu.onOpenChange}>
       {hint ? <Hint label={hint}>{trigger}</Hint> : trigger}
       <Dropdown.Portal>
         <Dropdown.Content
@@ -400,7 +440,8 @@ export function Menu({
           }}
         >
           {orderMenuActions(actions).map((action, index) => (
-            <Fragment key={action.label}>
+            // Two rows may share a label (a headset is a microphone and a speaker).
+            <Fragment key={`${index}:${action.label}`}>
               {action.separatorBefore && index > 0 && (
                 <Dropdown.Separator className="menu-separator" />
               )}
@@ -558,12 +599,57 @@ export function ErrorState({
     </div>
   );
 }
-export function Skeleton({ label = 'Loading' }: { label?: string }) {
+/** A load that ends within 150 ms shows no placeholder at all. */
+function useShownAfterAMoment() {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setVisible(true), 150);
     return () => clearTimeout(timer);
   }, []);
+  return visible;
+}
+const SKELETON_WIDTHS = [72, 54, 64, 46, 80, 58, 68, 50];
+/**
+ * A list's loading state in its rows' own shape (an icon, a title, a date),
+ * so the rows take its place without moving anything. The list's container
+ * class gives the rows their height and spacing.
+ */
+export function ListSkeleton({
+  label,
+  rows = 8,
+  className,
+}: {
+  label: string;
+  rows?: number;
+  className?: string;
+}) {
+  const visible = useShownAfterAMoment();
+  return (
+    <div
+      className={['skeleton-list', className].filter(Boolean).join(' ')}
+      role="status"
+      aria-label={label}
+      aria-busy="true"
+    >
+      <span className="visually-hidden">{label}</span>
+      {visible &&
+        Array.from({ length: rows }, (_, index) => (
+          <div key={index} aria-hidden className="skeleton-row">
+            <span className="skeleton skeleton-icon" />
+            <span
+              className="skeleton skeleton-line"
+              style={{
+                maxWidth: `${SKELETON_WIDTHS[index % SKELETON_WIDTHS.length]}%`,
+              }}
+            />
+            <span className="skeleton skeleton-meta" />
+          </div>
+        ))}
+    </div>
+  );
+}
+export function Skeleton({ label = 'Loading' }: { label?: string }) {
+  const visible = useShownAfterAMoment();
   if (!visible)
     return (
       <span role="status" className="visually-hidden">

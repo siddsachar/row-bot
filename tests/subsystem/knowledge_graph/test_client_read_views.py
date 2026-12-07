@@ -61,7 +61,10 @@ def test_cold_read_does_not_create_or_import_owners(tmp_path, monkeypatch):
     assert not target.exists()
 
 
-def test_full_library_paging_and_private_projection(saved):
+def test_full_library_paging_and_private_projection(saved, monkeypatch):
+    # Paging and what's kept private, not the read's time budget: a stalled CI runner took over 2 s on a page that
+    # reads in 40 ms here, and the page came back unavailable (CI flakes, 4 Dec).
+    monkeypatch.setattr(views, "_QUERY_SECONDS", 600.0)
     found, cursor = [], None
     while True:
         page = views.list_saved_entities(limit=80, cursor=cursor)
@@ -272,6 +275,36 @@ def test_entity_filters_are_normalized_combined_and_cursor_bound(saved):
     }.items():
         with pytest.raises(views.KnowledgeViewError, match="invalid_knowledge_query"):
             views.list_saved_entities(**{key: value})
+
+
+def test_imported_memories_name_the_app_they_came_from(saved):
+    """5.3.5: memories imported from ChatGPT showed their source as "Other"."""
+    with sqlite3.connect(saved.DB_PATH) as conn:
+        conn.execute(
+            "UPDATE entities SET properties=?, source=? WHERE id='entity-0001'",
+            (
+                json.dumps({"source_context": {"kind": "import", "display_name": "ChatGPT custom instructions",
+                                               "batch_id": "batch-1"}}),
+                "import:chatgpt",
+            ),
+        )
+        # A memory the person saved, that an import later added to, is still theirs.
+        conn.execute(
+            "UPDATE entities SET properties=?, source='manual' WHERE id='entity-0002'",
+            (json.dumps({"source_context": {"kind": "import", "display_name": "Pasted answer"}}),),
+        )
+
+    graph = views.read_knowledge_graph(limit=250)
+    nodes = {node.id: node for node in graph.nodes}
+    detail = views.read_saved_entity_detail("entity-0001")
+    imported = views.list_saved_entities(source="import")
+
+    assert (nodes["entity-0001"].source, nodes["entity-0001"].source_label) == ("import", "ChatGPT")
+    assert (detail.source_bucket, detail.source_label) == ("import", "ChatGPT")
+    assert [item.id for item in imported.items] == ["entity-0001"]
+    assert "import" in graph.sources
+    assert (nodes["entity-0002"].source, nodes["entity-0002"].source_label) == ("manual", "")
+    assert (nodes["entity-0003"].source, nodes["entity-0003"].source_label) == ("document", "")
 
 
 def test_entity_detail_is_passive_bounded_and_tolerates_optional_metadata(saved):
