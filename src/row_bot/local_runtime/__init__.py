@@ -58,6 +58,16 @@ def model_context(model_id: str) -> int | None:
     return models.context_for(found, hardware.peek(), chosen_context(model_id)) if found is not None else None
 
 
+def model_sees_images(model_id: str) -> bool:
+    """Whether a pinned model reads images on this computer: its vision projector is downloaded, so the
+    presets start it with ``mmproj`` (5.4.1 R11)."""
+
+    from row_bot.local_runtime import install, models
+
+    found = models.get(model_id)
+    return found is not None and install.projector_installed(found)
+
+
 def is_local_runtime_provider(provider_id: str | None) -> bool:
     return str(provider_id or "") == PROVIDER_ID
 

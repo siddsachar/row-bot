@@ -210,6 +210,13 @@ class SandboxClient:
         self.command(f"/api/v1/approvals/{approval_id}/commands", "approval.resolve", payload, str(view["revision"]))
 
 
+SKILL_IMPORT_REFUSED = (
+    "The sandbox refused that skill's SKILL.md. It needs YAML front matter with a name (2 to 64 lowercase letters, "
+    "numbers, hyphens or underscores, starting with a letter) and instructions after it, and a skill that lists "
+    "tools can't be brought in."
+)
+
+
 class NoSuchChat(SandboxChatError):
     """The chat (or approval) isn't in the sandbox any more: a reset clears its chats."""
 
@@ -226,6 +233,8 @@ def _refused(status: int, answer: Any) -> SandboxChatError:
     if code in {"revision_conflict", "approval_not_pending"}:
         return SandboxChatError("That changed in the sandbox meanwhile: send with its chat and no message to see "
                                 "what it waits on now.")
+    if code == "invalid_skill_import":  # what skill_commands' import checks (5.4.1 real-user test R4)
+        return SandboxChatError(SKILL_IMPORT_REFUSED)
     return _Unauthorized() if status in {401, 403} else SandboxChatError(
         f"The sandbox refused that ({code or status}).")
 
