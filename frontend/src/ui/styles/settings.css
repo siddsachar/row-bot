@@ -4297,25 +4297,25 @@
    space there, then the move's confirm or progress. */
 .downloads-location-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 8px;
   min-width: 0;
 }
 .downloads-location-row > .settings-folder-chip {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
 }
 .downloads-location-facts {
+  margin: 0;
   color: var(--text-muted);
   font-size: var(--text-13);
   font-variant-numeric: tabular-nums;
 }
 .downloads-location-actions {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 8px;
-  margin-inline-start: auto;
 }
 .downloads-location-plan {
   display: grid;

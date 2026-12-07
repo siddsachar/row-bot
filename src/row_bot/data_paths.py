@@ -56,6 +56,11 @@ def downloads_dir() -> Path:
     return chosen_downloads_dir() or get_row_bot_data_dir(create=False)
 
 
+def models_folder_words() -> str:
+    """Where a download card says a model or runtime is kept: "Row-Bot's models folder (~/…)"."""
+    return f"Row-Bot's models folder ({display_path(downloads_dir())})"
+
+
 def default_workspace_root() -> Path:
     """The workspace folder until the person chooses one: ``ROW_BOT_WORKSPACE`` (a sandbox's own), else
     Documents/Row-Bot in their home."""

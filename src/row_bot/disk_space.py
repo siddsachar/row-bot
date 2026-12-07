@@ -15,10 +15,15 @@ from pathlib import Path
 
 # Kept free on the disk after a big write, so the app, its databases and the system can still work.
 MARGIN_BYTES = 1024**3
+# Said to the model after a download refused for want of room: the person frees space or moves the models folder.
+TELL_THE_PERSON = ("Tell the person; they can free up space or choose another models folder in Settings › Storage. "
+                   "Don't delete files to make room.")
 
 
 def size_words(size: int) -> str:
-    """A size in decimal units, as a file manager says it: "9.4 GB", "38 MB"."""
+    """A size in decimal units, as a file manager says it: "1.4 TB", "9.4 GB", "38 MB"."""
+    if size >= 1_000_000_000_000:
+        return f"{size / 1_000_000_000_000:.1f} TB"
     if size >= 1_000_000_000:
         return f"{size / 1_000_000_000:.1f} GB"
     return f"{max(1 if size else 0, round(size / 1_000_000))} MB"

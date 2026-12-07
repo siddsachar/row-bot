@@ -38,6 +38,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Literal
 
+from row_bot.data_paths import models_folder_words
+
 logger = logging.getLogger(__name__)
 
 PACKAGE = "imageio-ffmpeg"
@@ -142,6 +144,14 @@ WHEELS: dict[str, Wheel] = {
 
 class FfmpegError(RuntimeError):
     """ffmpeg couldn't be found or installed; the message says why in plain words."""
+
+
+class FfmpegNoRoom(FfmpegError):
+    """There isn't room to install it: ``shortfall`` says by how much."""
+
+    def __init__(self, message: str, shortfall: Any) -> None:
+        super().__init__(message)
+        self.shortfall = shortfall
 
 
 class FfmpegStopped(FfmpegError):
@@ -383,7 +393,7 @@ def consent_request(purpose: str, tool: str, *, wheel: Wheel | None = None, also
     description = (
         f"Row-Bot will download {PACKAGE} {PACKAGE_VERSION} for {wheel.platform} ({size}) from PyPI "
         f"({HOST}), check it against the fingerprint saved in Row-Bot, and keep only its ffmpeg program in "
-        f"Row-Bot's data folder. ffmpeg is free software ({wheel.licence}); Row-Bot runs it as a separate "
+        f"{models_folder_words()}. ffmpeg is free software ({wheel.licence}); Row-Bot runs it as a separate "
         "program. This happens once."
     )
     return {
@@ -403,7 +413,7 @@ def consent_request(purpose: str, tool: str, *, wheel: Wheel | None = None, also
 def consent_risks(wheel: Wheel | None = None) -> tuple[str, ...]:
     wheel = wheel or current_wheel()
     size = size_words(wheel.size) if wheel else "about 30 MB"
-    return (f"downloads a program (ffmpeg, {size}) from PyPI and keeps it in Row-Bot's data folder",)
+    return (f"downloads a program (ffmpeg, {size}) from PyPI and keeps it in Row-Bot's models folder",)
 
 
 # ── Downloading ─────────────────────────────────────────────────────────────
@@ -541,7 +551,7 @@ def install(*, check: Callable[[], None] = lambda: None) -> Ffmpeg:
         if missing is not None:
             message = f"There isn't room for ffmpeg. {missing.words()} Free up space, then try again."
             _set(status="failed", error=message)
-            raise FfmpegError(message)
+            raise FfmpegNoRoom(message, missing)
         _set(status="downloading", received=0, total=wheel.size, error="")
         try:
             data = fetch(wheel.url, hosts={HOST}, max_bytes=wheel.size, timeout=20, duration=DOWNLOAD_SECONDS,

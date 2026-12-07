@@ -343,6 +343,34 @@ def test_without_the_speech_model_transcribing_asks_once_to_download_it(chat, mo
     assert len(cards) == 2
 
 
+def test_without_room_for_the_speech_model_the_model_tells_the_person_and_deletes_nothing(chat, monkeypatch, tmp_path):
+    """A full disk refuses the download before it starts; the result says what's missing and that the person acts
+    (Learning review, L3-1): no agent clears files to make room."""
+    from row_bot import disk_space, voice as voice_module
+    from row_bot.application.attachments import register_attachment
+    from row_bot.tools import approval_gate
+    from row_bot.tools.sound_tool import _transcribe
+
+    register_attachment(chat, "memo.wav", _wav(1.0))
+    monkeypatch.setattr(disk_space, "free_bytes", lambda _path: 300_000_000)
+
+    def install() -> None:
+        disk_space.require(tmp_path, 500_000_000)
+
+    monkeypatch.setattr(voice_module, "get_voice_service", lambda: SimpleNamespace(
+        whisper_size="small", whisper_model_available=lambda: False, install_whisper_model=install))
+    cards: list[dict] = []
+    monkeypatch.setattr(approval_gate, "approval_check",
+                        lambda payload, **_: cards.append(payload) or (None, "Approval: asked; approved by you"))
+
+    result = _transcribe("memo.wav")
+
+    assert result.startswith("The speech model couldn't be downloaded: Needs 1.6 GB, 300 MB free on ")
+    assert result.endswith("Tell the person; they can free up space or choose another models folder in "
+                           "Settings › Storage. Don't delete files to make room.")
+    assert "Row-Bot's models folder (" in cards[0]["description"], "the card names where it's kept"
+
+
 def test_transcribing_says_what_it_cannot_read(chat, monkeypatch):
     from row_bot import voice as voice_module
     from row_bot.application.attachments import register_attachment

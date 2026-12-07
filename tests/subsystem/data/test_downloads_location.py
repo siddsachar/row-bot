@@ -70,6 +70,7 @@ def test_a_big_write_is_refused_before_it_starts_with_what_is_missing(tmp_path, 
     assert error.errno == errno.ENOSPC and disk_space.disk_full(error)
     assert str(error).startswith("Needs 9.4 GB, 3.1 GB free on "), "the size with the margin, then what is free"
     assert disk_space.size_words(0) == "0 MB" and disk_space.size_words(38_000_000) == "38 MB"
+    assert disk_space.size_words(1_375_500_000_000) == "1.4 TB"
 
 
 # ── Where the models and runtimes are ───────────────────────────────────────

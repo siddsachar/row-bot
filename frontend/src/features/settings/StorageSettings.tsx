@@ -9,6 +9,13 @@ import type { SettingsFolderPicker } from './SettingsSnapshotPanels';
 
 const POLL_MS = 1000;
 
+/** A size as a file manager says it, up to a big drive's free space ("1.4 TB"). */
+function diskWords(bytes: number): string {
+  return bytes >= 1_000_000_000_000
+    ? `${(bytes / 1_000_000_000_000).toFixed(1)} TB`
+    : sizeWords(bytes);
+}
+
 /** Why a move can't start, in words the person can act on. */
 function problemWords(plan: DownloadsMovePlan): string {
   switch (plan.problem) {
@@ -19,7 +26,7 @@ function problemWords(plan: DownloadsMovePlan): string {
     case 'not_writable':
       return 'Row-Bot can’t write to that folder. Choose another one.';
     case 'not_enough_space':
-      return `Not enough space there: ${sizeWords(plan.size_bytes)} needed, ${sizeWords(plan.free_bytes)} free on ${plan.drive}.`;
+      return `Not enough space there: ${diskWords(plan.size_bytes)} needed, ${diskWords(plan.free_bytes)} free on ${plan.drive}.`;
     case 'busy':
       return 'A move is already running.';
     case 'downloading':
@@ -175,10 +182,6 @@ export function DownloadsLocation({
           <Folder size={14} aria-hidden />
           <span>{view.path}</span>
         </span>
-        <span className="downloads-location-facts">
-          {sizeWords(view.size_bytes)} · {sizeWords(view.free_bytes)} free
-          {view.drive ? ` on ${view.drive}` : ''}
-        </span>
         {!view.shared_from_host && !moving && (
           <span className="downloads-location-actions">
             {view.chosen && (
@@ -198,6 +201,10 @@ export function DownloadsLocation({
           </span>
         )}
       </div>
+      <p className="downloads-location-facts">
+        {diskWords(view.size_bytes)} · {diskWords(view.free_bytes)} free
+        {view.drive ? ` on ${view.drive}` : ''}
+      </p>
       {view.shared_from_host && (
         <p className="settings-row-status-line">
           This sandbox uses your Row-Bot’s models and runtimes.
@@ -218,9 +225,9 @@ export function DownloadsLocation({
             <p role="alert">{problemWords(plan.plan)}</p>
           ) : (
             <p>
-              Move {sizeWords(plan.plan.size_bytes)} to{' '}
+              Move {diskWords(plan.plan.size_bytes)} to{' '}
               <strong>{plan.plan.target}</strong>?{' '}
-              {sizeWords(plan.plan.free_bytes)} free on {plan.plan.drive}.
+              {diskWords(plan.plan.free_bytes)} free on {plan.plan.drive}.
               Row-Bot copies them first and deletes the old copies once they’re
               in place. You can cancel until then.
             </p>
@@ -246,7 +253,7 @@ export function DownloadsLocation({
           <span>
             {move.state === 'cleaning'
               ? 'Removing the old copies…'
-              : `Copying ${sizeWords(done)} of ${sizeWords(move.total_bytes)}…`}
+              : `Copying ${diskWords(done)} of ${diskWords(move.total_bytes)}…`}
           </span>
           <progress
             aria-label="Moving the models and runtimes"
