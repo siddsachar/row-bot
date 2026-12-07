@@ -5664,7 +5664,8 @@ def p4_runtime_installation(x_fixture_token: str = Header(default="")) -> dict:
     from row_bot.application.mcp_runtime_installation import _OPERATIONS
     if any(item.thread and item.thread.is_alive() for item in _OPERATIONS.values()):
         raise HTTPException(status_code=409, detail="Synthetic runtime still owned")
-    requirements.RUNTIMES_DIR = predecessor.DATA / 'synthetic-runtimes' / str(uuid4())
+    synthetic = predecessor.DATA / 'synthetic-runtimes' / str(uuid4())
+    requirements.runtimes_dir = lambda: synthetic
     _installation_fixture.clear()
     output = io.BytesIO()
     with zipfile.ZipFile(output, 'w') as archive:

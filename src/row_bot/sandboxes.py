@@ -12,7 +12,8 @@ launcher:
   environment carries no keys, tokens or passwords. The real data folder is private to it,
   the way Row-Bot's own data folder is to itself.
 - It never updates the install or counts installs, and starts no Ollama of its own: local
-  models are the computer's.
+  models are the computer's. It uses this Row-Bot's models and runtimes (SB1: llama.cpp and its
+  models, voice and speech models, ffmpeg, browsers, Node.js, uv), so it downloads none again.
 - It may use the person's sign-ins they chose when it was made (SB4): their API keys are copied
   into the sandbox's own keychain entry then, kept through a reset, and removed when it is
   deleted. A ChatGPT or Grok sign-in renews itself, so it is lent instead, never copied: while
@@ -394,11 +395,11 @@ def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] |
                 lend: str = "") -> dict[str, str]:
     """The sandbox process's environment: this one's minus anything secret and Row-Bot's own settings, plus its
     own data folder, port, workspace and launch secret, updates and install counting off, its mark and the
-    level its new chats start at. Given a lending token, where it borrows its lent sign-ins. Without the Claude
+    level its new chats start at, and this Row-Bot's models-and-runtimes location. Given a lending token, where it borrows its lent sign-ins. Without the Claude
     plan, the flag that keeps its Claude unavailable."""
     from row_bot.app_port import get_app_port
     from row_bot.approval_policy import SANDBOX_LEVEL_ENV
-    from row_bot.data_paths import get_row_bot_data_dir
+    from row_bot.data_paths import DOWNLOADS_DIR_ENV, downloads_dir, get_row_bot_data_dir
     from row_bot.providers.claude_subscription import NOT_OFFERED_ENV
     from row_bot.providers.lent_sign_ins import LENT_ENV
 
@@ -421,6 +422,8 @@ def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] |
         "ROW_BOT_DISABLE_SPLASH": "1",
         SANDBOX_ENV: "1",
         SANDBOX_OF_ENV: str(get_row_bot_data_dir(create=False)),
+        # This Row-Bot's models and runtimes (SB1): nothing is downloaded twice, and no download stops it.
+        DOWNLOADS_DIR_ENV: str(downloads_dir().absolute()),
     })
     if sandbox.approval:
         kept[SANDBOX_LEVEL_ENV] = sandbox.approval
@@ -573,8 +576,11 @@ def save_starting_point(sandbox_id: str) -> Sandbox:
     needed = sum(path.stat().st_size for name in ("data", "workspace") for path in (folder / name).rglob("*")
                  if path.is_file() and not path.is_symlink()
                  and not (name == "data" and path.relative_to(folder / "data").parts[0] in left_out))
-    if needed > shutil.disk_usage(folder).free:
-        raise SandboxError(f"There isn't room to save it: about {max(needed / 1e9, 0.1):.1f} GB is needed.")
+    from row_bot import disk_space
+
+    missing = disk_space.shortfall(folder, needed)
+    if missing is not None:
+        raise SandboxError(f"There isn't room to save it. {missing.words()}")
     was_running = sandbox.status in {"running", "starting"}
     with _LOCK:
         stop(sandbox_id)

@@ -29,7 +29,6 @@ logger = logging.getLogger(__name__)
 
 # ── Paths ────────────────────────────────────────────────────────────────────
 _ROW_BOT_DIR = get_row_bot_data_dir()
-_KOKORO_DIR = _ROW_BOT_DIR / "kokoro"
 _SETTINGS_PATH = _ROW_BOT_DIR / "tts_settings.json"
 
 # ── Model download URLs ─────────────────────────────────────────────────────
@@ -39,8 +38,21 @@ _KOKORO_RELEASE_BASE = (
 _MODEL_FILENAME = "kokoro-v1.0.fp16.onnx"
 _VOICES_FILENAME = "voices-v1.0.bin"
 
-_MODEL_PATH = _KOKORO_DIR / _MODEL_FILENAME
-_VOICES_PATH = _KOKORO_DIR / _VOICES_FILENAME
+
+
+def kokoro_dir() -> Path:
+    """Where the Kokoro model and voices are kept: the models-and-runtimes location (SB1)."""
+    from row_bot.data_paths import downloads_dir
+
+    return downloads_dir() / "kokoro"
+
+
+def model_path() -> Path:
+    return kokoro_dir() / _MODEL_FILENAME
+
+
+def voices_path() -> Path:
+    return kokoro_dir() / _VOICES_FILENAME
 
 _MODEL_URL = f"{_KOKORO_RELEASE_BASE}/{_MODEL_FILENAME}"
 _VOICES_URL = f"{_KOKORO_RELEASE_BASE}/{_VOICES_FILENAME}"
@@ -151,8 +163,8 @@ class TTSService:
 
                 onnxruntime_telemetry.switch_off()  # before Kokoro opens its ONNX Runtime session
                 from kokoro_onnx import Kokoro
-                logger.info("Loading Kokoro TTS model from %s", _MODEL_PATH)
-                _SHARED_KOKORO.append(_SerialKokoro(Kokoro(str(_MODEL_PATH), str(_VOICES_PATH))))
+                logger.info("Loading Kokoro TTS model")
+                _SHARED_KOKORO.append(_SerialKokoro(Kokoro(str(model_path()), str(voices_path()))))
                 self._kokoro = _SHARED_KOKORO[0]
                 logger.info("Kokoro TTS model loaded successfully")
             except Exception:
@@ -179,7 +191,7 @@ class TTSService:
 
     def is_installed(self) -> bool:
         """True if the Kokoro model and voices file are both present."""
-        return _MODEL_PATH.exists() and _VOICES_PATH.exists()
+        return model_path().exists() and voices_path().exists()
 
     # ── Synthesis ────────────────────────────────────────────────────────
 
@@ -209,14 +221,18 @@ class TTSService:
     def download_model(
         self, progress: Callable[[float], None] | None = None
     ) -> None:
-        """Download the Kokoro ONNX model and voices file."""
-        _KOKORO_DIR.mkdir(parents=True, exist_ok=True)
+        """Download the Kokoro ONNX model and voices file (refused before it starts when the disk is short)."""
+        from row_bot import disk_space
+
+        folder = kokoro_dir()
+        disk_space.require(folder, _MODEL_BYTES + _VOICES_BYTES)
+        folder.mkdir(parents=True, exist_ok=True)
 
         logger.info("Downloading Kokoro TTS model from %s", _MODEL_URL)
-        _download_file(_MODEL_URL, _MODEL_PATH, progress, size=_MODEL_BYTES, sha256=_MODEL_SHA256)
+        _download_file(_MODEL_URL, model_path(), progress, size=_MODEL_BYTES, sha256=_MODEL_SHA256)
 
         logger.info("Downloading Kokoro voices from %s", _VOICES_URL)
-        _download_file(_VOICES_URL, _VOICES_PATH, None, size=_VOICES_BYTES, sha256=_VOICES_SHA256)
+        _download_file(_VOICES_URL, voices_path(), None, size=_VOICES_BYTES, sha256=_VOICES_SHA256)
 
     # ── Internal ─────────────────────────────────────────────────────────
 

@@ -1,0 +1,117 @@
+{
+  "$defs": {
+    "DownloadsMoveView": {
+      "additionalProperties": false,
+      "description": "The running or last move of the models-and-runtimes location (S8).",
+      "properties": {
+        "done_bytes": {
+          "minimum": 0,
+          "title": "Done Bytes",
+          "type": "integer"
+        },
+        "leftovers": {
+          "items": {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Leftovers",
+          "type": "array"
+        },
+        "problem": {
+          "maxLength": 40,
+          "title": "Problem",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "copying",
+            "cleaning",
+            "done",
+            "cancelled",
+            "failed"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "target": {
+          "maxLength": 4096,
+          "title": "Target",
+          "type": "string"
+        },
+        "total_bytes": {
+          "minimum": 0,
+          "title": "Total Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "state",
+        "target",
+        "done_bytes",
+        "total_bytes",
+        "problem",
+        "leftovers"
+      ],
+      "title": "DownloadsMoveView",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Settings \u203a Storage: where Row-Bot keeps the models and runtimes it downloads (SB1, S8).",
+  "properties": {
+    "chosen": {
+      "title": "Chosen",
+      "type": "boolean"
+    },
+    "drive": {
+      "maxLength": 300,
+      "title": "Drive",
+      "type": "string"
+    },
+    "free_bytes": {
+      "minimum": 0,
+      "title": "Free Bytes",
+      "type": "integer"
+    },
+    "in_data_folder": {
+      "title": "In Data Folder",
+      "type": "boolean"
+    },
+    "move": {
+      "$ref": "#/$defs/DownloadsMoveView"
+    },
+    "move_available": {
+      "title": "Move Available",
+      "type": "boolean"
+    },
+    "path": {
+      "maxLength": 4096,
+      "title": "Path",
+      "type": "string"
+    },
+    "shared_from_host": {
+      "title": "Shared From Host",
+      "type": "boolean"
+    },
+    "size_bytes": {
+      "minimum": 0,
+      "title": "Size Bytes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "path",
+    "drive",
+    "in_data_folder",
+    "shared_from_host",
+    "chosen",
+    "size_bytes",
+    "free_bytes",
+    "move",
+    "move_available"
+  ],
+  "title": "DownloadsLocationView",
+  "type": "object"
+}

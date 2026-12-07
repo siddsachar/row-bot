@@ -4611,6 +4611,46 @@ class DataBackupState(WireModel):
     restore_result: DataRestoreResult | None = None
 
 
+class DownloadsMoveView(WireModel):
+    """The running or last move of the models-and-runtimes location (S8)."""
+    state: Literal["idle", "copying", "cleaning", "done", "cancelled", "failed"]
+    target: str = Field(max_length=4096)
+    done_bytes: int = Field(ge=0)
+    total_bytes: int = Field(ge=0)
+    problem: str = Field(max_length=40)
+    leftovers: list[Annotated[str, StringConstraints(max_length=4096)]] = Field(max_length=64)
+
+
+class DownloadsLocationView(WireModel):
+    """Settings › Storage: where Row-Bot keeps the models and runtimes it downloads (SB1, S8)."""
+    path: str = Field(max_length=4096)
+    drive: str = Field(max_length=300)
+    in_data_folder: bool
+    # A sandbox uses its host's location and can't move it.
+    shared_from_host: bool
+    chosen: bool
+    size_bytes: int = Field(ge=0)
+    free_bytes: int = Field(ge=0)
+    move: DownloadsMoveView
+    # Choose… opens the desktop app's folder picker on this computer's screen.
+    move_available: bool
+
+
+class DownloadsMoveRequest(WireModel):
+    """Plan or start a move: the desktop pick of a folder, or None to go back to the data folder."""
+    folder_grant: OpaqueId | None = None
+
+
+class DownloadsMovePlan(WireModel):
+    """What a move would take, before it starts; ``problem`` says why it can't, if so."""
+    target: str = Field(max_length=4096)
+    size_bytes: int = Field(ge=0)
+    free_bytes: int = Field(ge=0)
+    drive: str = Field(max_length=300)
+    problem: Literal["", "sandbox", "same_place", "inside", "not_writable", "not_enough_space", "busy", "downloading"]
+    started: bool
+
+
 class DataRestoreReview(WireModel):
     review_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     source_name: str = Field(max_length=200)

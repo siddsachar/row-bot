@@ -66,9 +66,9 @@ def installed_playwright_contract() -> PlaywrightContract:
 
 
 def runtime_root() -> Path:
-    from row_bot.mcp_client.requirements import RUNTIMES_DIR
+    from row_bot.mcp_client.requirements import runtimes_dir
 
-    return Path(RUNTIMES_DIR) / RUNTIME_ID
+    return Path(runtimes_dir()) / RUNTIME_ID
 
 
 def manifest_path(root: Path | None = None) -> Path:

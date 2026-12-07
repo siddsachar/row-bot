@@ -75,6 +75,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "CustomToolLibrary", "CustomToolLibraryCommand", "CustomToolLibraryReceipt",
     "DataBackupState", "DataBackupCommand", "DataBackupReceipt", "DataRestoreReview",
     "DataBackupUploadRequest", "DataBackupUploadView",
+    "DownloadsMoveView", "DownloadsLocationView", "DownloadsMoveRequest", "DownloadsMovePlan",
     "MemoryImportModel", "MemoryImportSource", "MemoryImportReceipt", "MemoryImportWaiting", "MemoryImportSources",
     "MemoryImportRequest",
     "MemoryImportFileRequest", "MemoryImportFileView", "MemoryImportText", "MemoryImportJob", "MemoryImportBatch",
@@ -432,6 +433,10 @@ OPERATIONS = (
     ("get", "/data/backup/uploads/{upload_id}", None, "DataBackupUploadView"),
     ("put", "/data/backup/uploads/{upload_id}/chunks", "bytes", "DataBackupUploadView"),
     ("delete", "/data/backup/uploads/{upload_id}", None, "UploadCancelled"),
+    ("get", "/storage/downloads", None, "DownloadsLocationView"),
+    ("post", "/storage/downloads/plan", "DownloadsMoveRequest", "DownloadsMovePlan"),
+    ("post", "/storage/downloads/move", "DownloadsMoveRequest", "DownloadsMovePlan"),
+    ("post", "/storage/downloads/move/cancel", None, "DownloadsLocationView"),
     ("get", "/knowledge/import/sources", None, "MemoryImportSources"),
     ("post", "/knowledge/import/batches", "MemoryImportRequest", "MemoryImportBatch"),
     ("get", "/knowledge/import/batches/{batch_id}", None, "MemoryImportBatch"),
@@ -1442,6 +1447,14 @@ export const getCustomToolLibraryReceipt = (base: string, proof: SessionProof, c
   jsonRequest(base, `/custom-tools/commands/${id(command)}`, 'CustomToolLibraryReceipt', proof, 'GET', undefined, undefined, signal);
 export const sendCustomToolLibraryCommand = (base: string, proof: SessionProof, command: CustomToolLibraryCommand, signal?: AbortSignal): Promise<CustomToolLibraryReceipt> =>
   jsonRequest(base, '/custom-tools/commands', 'CustomToolLibraryReceipt', proof, 'POST', validateWire('CustomToolLibraryCommand', command), command.command_id, signal);
+export const getDownloadsLocation = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>
+  jsonRequest(base, '/storage/downloads', 'DownloadsLocationView', proof, 'GET', undefined, undefined, signal);
+export const planDownloadsMove = (base: string, proof: SessionProof, body: DownloadsMoveRequest, signal?: AbortSignal): Promise<DownloadsMovePlan> =>
+  jsonRequest(base, '/storage/downloads/plan', 'DownloadsMovePlan', proof, 'POST', validateWire('DownloadsMoveRequest', body), undefined, signal);
+export const startDownloadsMove = (base: string, proof: SessionProof, body: DownloadsMoveRequest, signal?: AbortSignal): Promise<DownloadsMovePlan> =>
+  jsonRequest(base, '/storage/downloads/move', 'DownloadsMovePlan', proof, 'POST', validateWire('DownloadsMoveRequest', body), undefined, signal);
+export const cancelDownloadsMove = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>
+  jsonRequest(base, '/storage/downloads/move/cancel', 'DownloadsLocationView', proof, 'POST', undefined, undefined, signal);
 export const getDataBackup = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DataBackupState> =>
   jsonRequest(base, '/data/backup', 'DataBackupState', proof, 'GET', undefined, undefined, signal);
 export const sendDataBackupCommand = (base: string, proof: SessionProof, command: DataBackupCommand, signal?: AbortSignal): Promise<DataBackupReceipt> =>

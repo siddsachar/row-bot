@@ -422,8 +422,10 @@ def _buddy(root: Path) -> dict[str, Any]:
     }
 
 
-def _whisper_installed(root: Path, size: str) -> bool:
-    cache = Path(os.environ.get("ROW_BOT_WHISPER_CACHE_DIR") or root / "cache" / "whisper")
+def _whisper_installed(size: str) -> bool:
+    from row_bot.data_paths import downloads_dir
+
+    cache = Path(os.environ.get("ROW_BOT_WHISPER_CACHE_DIR") or downloads_dir() / "cache" / "whisper")
     model_dir = cache / f"models--Systran--faster-whisper-{size}"
     try:
         return model_dir.is_dir() and any(model_dir.iterdir())
@@ -577,7 +579,7 @@ def _voice(root: Path) -> dict[str, Any]:
         },
         "local": {
             "whisper_model": whisper,
-            "whisper_installed": _whisper_installed(root, whisper),
+            "whisper_installed": _whisper_installed(whisper),
             "sensevoice_path_configured": bool(
                 _text(local.get("sensevoice_model_path"))
             ),

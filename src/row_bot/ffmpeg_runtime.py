@@ -219,9 +219,9 @@ def unavailable_reason(system: str | None = None, machine: str | None = None) ->
 
 
 def install_root() -> Path:
-    from row_bot.data_paths import get_row_bot_data_dir
+    from row_bot.data_paths import downloads_dir
 
-    return get_row_bot_data_dir() / _FOLDER
+    return downloads_dir() / _FOLDER
 
 
 def install_folder(wheel: Wheel) -> Path:
@@ -535,6 +535,13 @@ def install(*, check: Callable[[], None] = lambda: None) -> Ffmpeg:
         found = installed(wheel)
         if found is not None:
             return found
+        from row_bot import disk_space
+
+        missing = disk_space.shortfall(install_root(), wheel.size + wheel.binary_size)
+        if missing is not None:
+            message = f"There isn't room for ffmpeg. {missing.words()} Free up space, then try again."
+            _set(status="failed", error=message)
+            raise FfmpegError(message)
         _set(status="downloading", received=0, total=wheel.size, error="")
         try:
             data = fetch(wheel.url, hosts={HOST}, max_bytes=wheel.size, timeout=20, duration=DOWNLOAD_SECONDS,
