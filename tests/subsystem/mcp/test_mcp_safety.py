@@ -53,7 +53,9 @@ def test_an_apps_tools_that_move_money_are_told_from_its_reads(monkeypatch) -> N
     names = {"create_payment": "Create a payment.", "refund_charge": "Refund a charge.",
              "transfer_funds": "Transfer funds between accounts.", "list_payments": "List payments.",
              "get_payment": "Get a payment.", "get_charge": "Get a charge.", "create_customer": "Create a customer.",
-             "delete_customer": "Delete a customer."}
+             "delete_customer": "Delete a customer.", "place_order": "Place an order.",
+             "create_payout": "Send a payout.", "create_subscription": "Start a subscription.",
+             "get_subscription": "Get a subscription.", "transfer_repository": "Transfer a repository."}
     server_cfg = {"enabled": True, "transport": "stdio", "tools": {"enabled": {name: True for name in names}}}
     monkeypatch.setattr(runtime.mcp_config, "get_config", lambda: {"enabled": True, "servers": {"shop": server_cfg}})
     with runtime._runtime_lock:
@@ -62,7 +64,8 @@ def test_an_apps_tools_that_move_money_are_told_from_its_reads(monkeypatch) -> N
             "shop", server_cfg, [FakeMcpTool(name, text, {"type": "object"}) for name, text in names.items()])
     try:
         assert runtime.get_money_tool_names() == {
-            "mcp_shop_create_payment", "mcp_shop_refund_charge", "mcp_shop_transfer_funds"}
+            "mcp_shop_create_payment", "mcp_shop_refund_charge", "mcp_shop_transfer_funds", "mcp_shop_place_order",
+            "mcp_shop_create_payout", "mcp_shop_create_subscription"}
     finally:
         with runtime._runtime_lock:
             runtime._catalog.clear()

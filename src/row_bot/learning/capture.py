@@ -93,6 +93,9 @@ _EXTERNAL_FENCE = "<EXTERNAL_CONTENT"
 _SAVED_OUTPUT = re.compile(r"The full output is saved as (out_[0-9a-f]{16})")
 _REVIEWER_APPROVED = "Approval: approved by the reviewer: "
 _REVIEWER_ASKED = ". The reviewer asked you: "
+# A person-only question's lines (approval_gate.APPROVAL_GIVEN and APPROVAL_CHANGED).
+_PERSON_APPROVED = "Approval: asked; approved by you"
+_PERSON_APPROVED_OTHER = "Approval: asked; what you approved has changed since — did not run"
 
 _STATUSES = {"completed", "failed", "stopped", "cancelled", "waiting"}
 _FIDELITY_RANK = {"exact": 0, "redacted": 1, "partial": 2}
@@ -553,15 +556,20 @@ class Capture:
         reason = ""
         if blocked:
             decided_by, outcome = "policy", "denied"
+        elif str(response or "").strip().casefold() == "expired":
+            # The approval monitor withdrew it after a day without an answer (G2): nobody said no, so it is no
+            # correction.
+            decided_by, outcome = "monitor", "expired"
+        elif payload.get("person_only"):
+            # Only the person answers it, at any level (a payment, PAY0); its answer is bound to the details, so
+            # the line says how it went. A yes for other details is no "no": cancelled, not denied.
+            decided_by = "person"
+            outcome = {_PERSON_APPROVED: "approved", _PERSON_APPROVED_OTHER: "cancelled"}.get(text, "denied")
         elif level == "hands_off":
             decided_by, outcome = "hands_off", "approved"
         elif text.startswith(_REVIEWER_APPROVED):
             decided_by, outcome = "reviewer", "approved"
             reason = text[len(_REVIEWER_APPROVED):]
-        elif str(response or "").strip().casefold() == "expired":
-            # The approval monitor withdrew it after a day without an answer (G2): nobody said no, so it is no
-            # correction.
-            decided_by, outcome = "monitor", "expired"
         else:
             decided_by = "person"
             if response is True:

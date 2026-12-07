@@ -332,12 +332,14 @@ def person_approval(
     binding: str,
     reason: str = PERSON_RULE_REASON,
     approval_callback: Callable[[dict[str, Any]], Any] | None = None,
+    learn: bool = False,
 ) -> tuple[bool, str]:
     """Ask the person themselves, whatever the level: (approved, its approval line).
 
     The reviewer never decides it and Hands-off never skips it. It is approved only by
     the person's answer for exactly *binding*; an answer for other details never
-    runs it, and changed arguments are a new question, asked again.
+    runs it, and changed arguments are a new question, asked again. *learn* lets
+    Learning (preview) read the decision (payments only, for now).
     """
 
     payload = {**payload, "person_only": True, "binding": str(binding)}
@@ -347,6 +349,8 @@ def person_approval(
     line = {"allow": APPROVAL_GIVEN, "changed": APPROVAL_CHANGED}.get(outcome, APPROVAL_DENIED)
     _record(line)
     _note_for_activity(payload, current_approval_mode(), outcome)
+    if learn:
+        _note_for_learning(payload, current_approval_mode(), response, line)
     return outcome == "allow", line
 
 
@@ -371,7 +375,7 @@ def payment_approval(
         return blocked_message, ""
     description = f"{str(payload.get('description') or '').rstrip()}\n{PAYMENT_REASON}".strip()
     approved, line = person_approval({**payload, "description": description, "risk_class": "high"}, binding=binding,
-                                     reason=PAYMENT_REASON, approval_callback=approval_callback)
+                                     reason=PAYMENT_REASON, approval_callback=approval_callback, learn=True)
     return (None, line) if approved else (with_approval(line, cancelled_message), line)
 
 
