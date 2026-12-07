@@ -668,3 +668,51 @@ def test_the_sheet_says_whether_a_built_in_model_sees_images(tmp_path, monkeypat
 
     assert _sheet(seeing.id)["sees_images"] is True
     assert _sheet(reading.id)["sees_images"] is False
+
+
+def test_a_downloaded_projector_lets_the_built_in_model_see_images_with_no_refresh(tmp_path, monkeypatch):
+    """5.4.1 R11: after Qwen3.8 27B's image reader was downloaded, llama-server ran with it, but a picture in a
+    chat got "The chat model can't see images" until the person pressed Refresh on the endpoint."""
+    import httpx
+
+    from row_bot import local_runtime
+    from row_bot.providers import custom
+    from row_bot.vision import vision_model_compatibility
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
+    _card(monkeypatch, 24)
+    seeing = models.get("qwen3.8-27b-q4")
+    downloaded = {"projector": False}
+    monkeypatch.setattr(install, "installed_models", lambda root=None: [seeing])
+    monkeypatch.setattr(install, "projector_installed", lambda model, root=None: downloaded["projector"])
+    ref = local_runtime.model_ref(seeing.id)
+
+    server.save_endpoint(port=9931)
+    assert vision_model_compatibility(ref)["usable"] is False, "a model without its projector reads text only"
+
+    downloaded["projector"] = True
+    server.save_endpoint(port=9931)  # what the end of the download, and each start of the server, run
+
+    assert custom.get_custom_endpoint(local_runtime.PROVIDER_ID)["models"][0]["vision"] is True
+    assert vision_model_compatibility(ref)["usable"] is True
+
+    # A later refresh, while llama.cpp's router reports nothing for the unloaded model, keeps it.
+    class Answer:
+        status_code = 200
+
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.payload
+
+    monkeypatch.setattr(server, "endpoint_connection", lambda start=True: ("http://127.0.0.1:9931/v1", "key"))
+    monkeypatch.setattr(httpx, "get", lambda url, *args, **kwargs: Answer(
+        {"data": [{"id": seeing.id, "status": {"value": "unloaded"}}]} if str(url).endswith("/v1/models") else {}))
+    custom.refresh_custom_endpoint_models(local_runtime.PROVIDER_ID)
+
+    assert vision_model_compatibility(ref)["usable"] is True
