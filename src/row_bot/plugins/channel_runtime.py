@@ -809,11 +809,22 @@ def _capture_generated_files(
     return files
 
 
+# S3: a file made for a channel reply is only the way it travels; a week later it has been delivered or never will be.
+CHANNEL_OUTPUT_DAYS = 7
+
+
 def _save_channel_output(data: bytes, filename: str) -> str:
     from row_bot.data_paths import get_row_bot_data_dir
 
     output_dir = get_row_bot_data_dir() / "channel_outputs"
     output_dir.mkdir(parents=True, exist_ok=True)
+    cutoff = time.time() - CHANNEL_OUTPUT_DAYS * 86400
+    for old in output_dir.iterdir():
+        try:
+            if old.is_file() and not old.is_symlink() and old.stat().st_mtime < cutoff:
+                old.unlink()
+        except OSError:
+            log.debug("An old channel output couldn't be deleted", exc_info=True)
     safe_name = pathlib.Path(filename).name or "output.bin"
     path = output_dir / f"{int(time.time() * 1000)}_{safe_name}"
     path.write_bytes(data)
