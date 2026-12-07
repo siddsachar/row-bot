@@ -46,7 +46,8 @@ _ACTIONS = {
     "skill.proposal.reject",
     "skill.proposal.edit",
 }
-_NAME = re.compile(r"[a-z][a-z0-9_]{1,63}")
+# Hyphens too: the usual SKILL.md name ("shop-tone"), which the library loads (5.4.1 real-user test R4).
+_NAME = re.compile(r"[a-z][a-z0-9_-]{1,63}")
 _FIELDS = {
     "display_name",
     "icon",

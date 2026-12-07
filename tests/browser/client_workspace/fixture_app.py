@@ -2797,7 +2797,8 @@ def _sb5_resume(config: dict, thread: str, asked: dict, answer):
                    else "Approval: not approved, so the sandbox's Row-Bot was told no.") + (
             "\nIn the \"Caf\u00e9 demo\" sandbox (box-0a1b2c3d), its chat sandbox-chat: the next send goes on there "
             "unless chat is new.\n\"Caf\u00e9 demo\" sandbox replied: "
-            + ("\u00abSent the reply to Ana Ortiz. / It went to the made-up customer only.\u00bb" if approved
+            + ("\u00abSent the reply to Ana Ortiz. / It went to the made-up customer only. / "
+               "> Subject: `Re: order 1042`; ships **Friday**, by post.\u00bb" if approved
                else "\u00abI won't send it.\u00bb"))
         result_id = fixture_id(identity + ":result")
         append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=asked["id"], name="sandbox",
@@ -3830,6 +3831,15 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         try:
             yield "thinking", None
             yield from _natural_final(call, call["conversation_id"], _C2_ANSWERS[text.strip()], "c2")
+        finally:
+            call["quiesced"] = True
+        return
+    if text.strip() in _R6_ANSWERS:
+        # A run's notice is plain text (R6): the brief answers with a bold date line and a Markdown list.
+        call = predecessor._record("submit", config, "r6")
+        try:
+            yield "thinking", None
+            yield from _natural_final(call, call["conversation_id"], _R6_ANSWERS[text.strip()], "r6")
         finally:
             call["quiesced"] = True
         return
@@ -4980,6 +4990,31 @@ def phone_c2_reset(x_fixture_token: str = Header(default="")) -> dict:
     return {"ok": True}
 
 
+# A run's notice is plain text (5.4.1 real-user test R6): a brief whose answer opens with a bold date line and a
+# Markdown list, run for real from Workflows.
+_R6_PREFIX = "browser-r6-"
+_R6_PROMPT = "Give me today's brief: meetings, mail and weather."
+_R6_ANSWERS = {
+    _R6_PROMPT: "**Sunday 6 December**\n\n- **Meetings:** Nothing on the calendar today.\n"
+                "- **Mail:** A reply from Sam about Friday.\n- **Weather:** Rain after 4.",
+}
+
+
+@app.post("/__r6_fixture/brief")
+def r6_brief(x_fixture_token: str = Header(default="")) -> dict:
+    """One workflow, R6 Morning Brief, never scheduled: its run answers with the brief above."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import tasks
+
+    for task in tasks.list_tasks():
+        if str(task["id"]).startswith(_R6_PREFIX):
+            tasks.delete_task(task["id"])
+    task_id = tasks.create_task(
+        "R6 Morning Brief", prompts=[_R6_PROMPT], icon="📰", schedule=None, enabled=True, safety_mode="approve",
+        apply_default_skills=False, task_id=f"{_R6_PREFIX}{os.urandom(4).hex()}")
+    return {"task_id": task_id}
+
+
 @app.post("/__p3_fixture/large-library")
 def large_library(x_fixture_token: str = Header(default="")) -> dict:
     """Seed 1,001 ordinary conversations and 10,001 durable messages once."""
@@ -5701,6 +5736,24 @@ def sb4_chatgpt_sign_in(on: int = 1, x_fixture_token: str = Header(default="")) 
     else:  # As before: no ChatGPT entry at all, so a later sign-in starts from scratch.
         from row_bot.providers.config import update_provider_config
         update_provider_config(lambda cfg: cfg.setdefault("providers", {}).pop("codex", None))
+    return {"ready": True}
+
+
+@app.post("/__r1_fixture/chatgpt-unreadable")
+def r1_chatgpt_unreadable(x_fixture_token: str = Header(default="")) -> dict:
+    """A saved ChatGPT sign-in whose secrets can't be read here, as in a copied profile folder (5.4.1 R1): the
+    config still records it, but its references name keychain entries this folder doesn't have."""
+    p4_subscriptions(x_fixture_token)
+    from row_bot.providers import codex
+    from row_bot.providers.config import update_provider_config
+    codex.save_codex_oauth_tokens(codex.CodexTokenSet(
+        access_token="synthetic-browser-access", refresh_token="synthetic-browser-refresh",
+        expires_at="2030-01-01T00:00:00+00:00", account_id="synthetic-browser-account"))
+
+    def elsewhere(cfg: dict) -> None:
+        for reference in cfg["providers"]["codex"]["oauth_bundle_ref"]["values"].values():
+            reference["generation"] = "0" * 32
+    update_provider_config(elsewhere)
     return {"ready": True}
 
 

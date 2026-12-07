@@ -577,7 +577,7 @@ it('asks for a ChatGPT sign-in, not a key, and names the plan as ChatGPT does (U
     within(sheet).getByRole('button', { name: 'Connect ChatGPT / Codex' }),
   );
   // Its sign-in has its own dialog: the sheet steps aside.
-  expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', false);
+  expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', false, false);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   unmount();
   render(
@@ -625,7 +625,7 @@ it('a ChatGPT sign-in that expired says Reconnect and offers it (B342)', async (
   fireEvent.click(
     within(sheet).getByRole('button', { name: 'Reconnect ChatGPT' }),
   );
-  expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', true);
+  expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', true, true);
 });
 
 const claude = (plan: Partial<NonNullable<ProviderLiveCard['claude_plan']>>) =>

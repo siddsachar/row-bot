@@ -57,6 +57,8 @@ export type SubscriptionAccountsProps = {
   initialAction?: 'connect' | 'manage' | 'disconnect';
   /** The saved sign-in can't be used any more: it says so and offers Reconnect (B342). */
   signInExpired?: boolean;
+  /** Whether the provider's card counts the sign-in as connected: a saved one that can't be read isn't (R1). */
+  connectedHere?: boolean;
   /** Start the sign-in at once, when nothing else is in progress (U3's one click). */
   autoStart?: boolean;
   /** Runs inside the click that starts a sign-in, before anything is sent. */
@@ -207,6 +209,9 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
   const account = snapshot?.accounts.find(
     (item) => item.provider_id === provider,
   );
+  // Saved, but its card says it isn't connected: the sign-in can't be read here (R1).
+  const savedButUnread =
+    props.connectedHere === false && provider === props.initialProvider;
   const active =
     !!flow &&
     (!flow.quiescent ||
@@ -649,14 +654,17 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
           <p>
             {account.saved_state === 'saved' && props.signInExpired
               ? 'Sign-in expired'
-              : account.saved_state === 'saved'
-                ? 'Connected'
-                : account.saved_state === 'metadata_only'
-                  ? 'CLI login referenced'
-                  : 'Not connected'}
+              : account.saved_state === 'saved' && savedButUnread
+                ? 'Not connected'
+                : account.saved_state === 'saved'
+                  ? 'Connected'
+                  : account.saved_state === 'metadata_only'
+                    ? 'CLI login referenced'
+                    : 'Not connected'}
             {/* An access token renews itself; only a time still ahead means anything. */}
             {account.expires_at &&
             !props.signInExpired &&
+            !savedButUnread &&
             (parseTimestamp(account.expires_at)?.getTime() ?? 0) > Date.now()
               ? ` · Expires ${parseTimestamp(account.expires_at)?.toLocaleString() ?? account.expires_at}`
               : ''}
