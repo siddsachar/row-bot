@@ -71,11 +71,23 @@ test('Settings › Data makes a sandbox from a made-up pack, and deletes it afte
   await views(page, info, 'sandboxes-phone', section);
   await page.setViewportSize(DESKTOP);
 
+  // S4: unused for weeks, the idle pass gives a week's notice before deleting it; using it keeps it.
+  await fixture(page, '/__l32_fixture/sandboxes-unused');
+  await page.reload();
+  await expect(row).toContainText(
+    /Unused for weeks: deleted on .+ unless you start it/,
+  );
+  await views(page, info, 'sandboxes-unused', section);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'sandboxes-unused-phone', section);
+  await page.setViewportSize(DESKTOP);
+
   // X3: saved as its starting point, Reset goes back there, or to the pack when picked.
   await row
     .getByRole('button', { name: 'Save Demo shop as its starting point' })
     .click();
   await expect(row).toContainText('Starting point saved');
+  await expect(row).not.toContainText('Unused for weeks');
   await row
     .getByRole('button', { name: 'Reset Demo shop to its starting point' })
     .click();

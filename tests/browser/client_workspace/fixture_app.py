@@ -10694,6 +10694,20 @@ def _l31_folder() -> Path:
     return predecessor.DATA.parent / "l31-models"
 
 
+@app.post("/__l32_fixture/sandboxes-unused")
+def l32_sandboxes_unused(x_fixture_token: str = Header(default="")) -> dict:
+    """S4: every sandbox here last used 24 days ago, and the idle pass's sandbox rule run, so each gets notice."""
+    predecessor._authorize(x_fixture_token)
+    import time
+
+    from row_bot import sandboxes
+
+    for sandbox in sandboxes.list_sandboxes():
+        sandboxes._set(sandbox.sandbox_id, created_at=time.time() - 24 * 86400.0, used_at=0.0, noticed_at=0.0)
+    _deleted, noticed = sandboxes.sweep_idle()
+    return {"noticed": len(noticed)}
+
+
 @app.post("/__l31_fixture/downloads/{state}")
 def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict:
     """``chosen``: the models and runtimes were moved to a folder of their own outside the data folder, with a
