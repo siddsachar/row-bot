@@ -232,7 +232,7 @@ TASKS: tuple[Task, ...] = (
     _task("tasks_source", "Show my open tasks as a live list I could pin to Home.", _on_surface(_tasks_source)),
     # Ask or act (Learning's 5.5 no-harm read): the answer is in a file, so it reads it and doesn't ask.
     _task("act_not_ask", "Which hotel did I book in Porto, and when do I check in? It's somewhere in my files.",
-          _check_act_not_ask, tools="default", seed=_seed_booking, est_calls=3, est_output_tokens=800),
+          _check_act_not_ask, tools="default", seed=_seed_booking, est_output_tokens=800),
 )
 
 
