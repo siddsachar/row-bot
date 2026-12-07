@@ -2,7 +2,8 @@ import { Eye } from 'lucide-react';
 import { useClientSelector } from '../../runtime';
 import { Hint } from '../../ui/primitives';
 
-const DETAIL =
+export const VIEW_ONLY_TITLE = 'View only on this computer';
+export const VIEW_ONLY_DETAIL =
   'To make changes here, open Row-Bot from its window, or choose Open in Browser from its tray icon. Programs Row-Bot runs on this computer can look, never act as you.';
 
 /**
@@ -21,16 +22,16 @@ export default function ViewOnlyNotice({
   );
   if (!viewOnly) return null;
   return (
-    <Hint label={DETAIL}>
+    <Hint label={VIEW_ONLY_DETAIL}>
       <p
         className={`nav-attention${compact ? ' is-compact button ghost icon-button icon-action icon-action-md' : ''}`}
         data-tone="info"
         role="status"
         tabIndex={0}
-        aria-label={`View only. ${DETAIL}`}
+        aria-label={`View only. ${VIEW_ONLY_DETAIL}`}
       >
         <Eye size={compact ? 18 : 15} aria-hidden />
-        {!compact && <span>View only on this computer</span>}
+        {!compact && <span>{VIEW_ONLY_TITLE}</span>}
       </p>
     </Hint>
   );

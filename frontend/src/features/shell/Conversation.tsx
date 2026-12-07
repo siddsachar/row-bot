@@ -46,6 +46,7 @@ import {
   type MenuAction,
 } from '../../ui/primitives';
 import ResourceSetup from './ResourceSetup';
+import PhoneNotices from './PhoneNotices';
 export { MediaPreview as Media } from './MediaPreview';
 import ComposerControls from './ComposerControls';
 import VoiceControls from './VoiceControls';
@@ -3747,6 +3748,8 @@ export default function Conversation({
             })()}
             breadcrumb={breadcrumb}
           >
+            {/* A phone has no sidebar: a sandbox or a view-only tab says so here, one icon (R7). */}
+            {phone && <PhoneNotices combined />}
             {missingReceipt &&
               (missingReceipt.key === steeringKey ||
                 missingReceipt.key === submitKey ||
