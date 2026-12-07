@@ -417,3 +417,21 @@ def test_the_conversation_is_a_valid_atif_trajectory_that_names_its_harness_text
     assert document["final_metrics"] == {
         "total_prompt_tokens": 300, "total_completion_tokens": 40, "total_cached_tokens": 100,
         "total_cost_usd": 0.0012, "total_steps": len(document["steps"]), "extra": {"model_calls": 2}}
+
+
+def test_a_run_does_not_offer_present_as_it_has_no_chat_to_show_finals_in(monkeypatch, tmp_path):
+    """T7 (Terminal-Bench, 5 Dec): offering present cost a round in 9 trials."""
+    from row_bot.tools import registry
+
+    offered: list[list[str]] = []
+
+    def stream_agent(prompt, tools, config, *, stop_event=None):
+        offered.append(list(tools))
+        yield ("done", "Done.")
+
+    monkeypatch.setattr(agent_module, "stream_agent", stream_agent)
+    assert registry.is_enabled("presentation"), "on in the app"
+    result = drive("run-thread", "test-model", RunOptions(task="Fix the build", workspace=tmp_path, model="test-model"))
+
+    assert result.answer == "Done." and offered
+    assert "presentation" not in offered[0] and "filesystem" in offered[0]
