@@ -74,6 +74,10 @@ MEDIUM, CLOSE, PUSH_TO = 1.5, 2.2, 1.3
 # Crop safety (V15): a view in on a picture moves its top and bottom edges at most this far (of its height) to cut
 # between lines of text, never through one.
 CALM_REACH = 0.05
+# Text kept off live UI (V15): a recording's title and captions go to the top of the frame when the band at its
+# bottom, where they sit, shows on-screen text (rows at least this busy on average) and the band at its top half
+# that or less.
+WORDS_BAND, BUSY = 0.3, 6.0
 # Threads to decode a scene's video and to encode the clip: past 8, a 4K clip's decoding and the encoder's frames held
 # for them doubled the memory (1.5 GB, from 0.7) and drew no faster.
 THREADS = 8
@@ -186,6 +190,15 @@ def calm_edges(key: Key, busy: Any) -> Key:
     shifts = [shift for shift in range(-reach, reach + 1) if 0 <= top + shift <= rows - seen]
     shift = min(shifts or [0], key=lambda shift: (round(cut(top + shift) + cut(top + shift + seen), 1), abs(shift)))
     return when, x, round((top + shift + seen / 2) / rows, 4), zoom
+
+
+def words_go_high(picture: Any) -> bool:
+    """Whether a recorded scene's title and captions go at the top of the frame, off the live UI: its picture's
+    bottom band, where they sit, is busy with on-screen text and its top band calm."""
+    busy = busy_rows(picture)
+    band = max(1, round(len(busy) * WORDS_BAND))
+    top, bottom = float(busy[:band].mean()), float(busy[-band:].mean())
+    return bottom >= BUSY and top * 2 <= bottom
 
 
 class _Camera:
@@ -917,9 +930,13 @@ def prepare(inputs: list[Any], step: Any, folder: Path, *, stopped: Callable[[],
         at = written / fps
         written += count
         clips.append((clip, count / fps))
+        # A recording's words (its title, its captions) laid over it: off the live UI it shows (V15).
+        worded = scene.card or step.style == "caption"
+        high = bool(worded and not scene.matched and frame.framing == "full"
+                    and words_go_high(_card_picture(clip, picture=False, at=count / fps / 2)))
         # Its times are now the video's: what its recording logged moves with it.
         shift = at - start
-        scenes.append(replace(scene, input=0, start=round(at, 3), end=round(at + count / fps, 3), zoom=None,
+        scenes.append(replace(scene, input=0, start=round(at, 3), end=round(at + count / fps, 3), zoom=None, high=high,
                               camera=(), actions=(), waits=tuple((begin + shift, until + shift) for begin, until in scene.waits)))
     if matching:
         _keep_tones(shelf, {path.name: noted[path.name] for path, _seconds in clips if path.name in noted})

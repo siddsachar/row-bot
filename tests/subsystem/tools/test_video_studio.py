@@ -462,6 +462,8 @@ def test_two_hundred_scenes_from_a_hundred_videos_and_pictures_make_one_short_ff
             drawn.append("closed")
 
     monkeypatch.setattr(video_studio, "Studio", Drawing)
+    # Nor is a drawn clip's picture, read for where its words go.
+    monkeypatch.setattr(video_studio, "_card_picture", lambda *_args, **_kwargs: Image.new("RGB", (16, 9)))
     phone = VideoInfo(duration=600.0, width=2160, height=3840, fps=29.97, has_audio=True)
     picture = VideoInfo(duration=0.0, width=4032, height=3024, fps=30.0, has_audio=False, still=True)
     given = [InputVideo(path=f"D:/Footage/clip-{index:02d}.mov", info=phone) for index in range(80)]
@@ -543,3 +545,25 @@ def test_a_close_view_of_a_screenshot_never_slices_a_line_of_text_at_its_top_or_
     held = _frames(tmp_path / "scenes.mkv")[1][-1].to_image()
     assert _row_busy(held, 1) < 8 and _row_busy(held, 178) < 8, "both edges between lines"
     assert any(_row_busy(held, y) > 20 for y in range(180)), "lines of text in view"
+
+
+def test_a_recordings_words_go_to_the_top_only_when_its_bottom_shows_live_ui_and_its_top_is_calm(tmp_path):
+    """V15: a recorded scene (here a screenshot held) with lines of text along its bottom and a calm top has its
+    title and captions laid at the top; a calm one, or footage matched as a clip is, keeps them at the bottom."""
+    from row_bot.video_editing import InputVideo, Look, SceneCut, Step, VideoInfo
+
+    busy = Image.new("RGB", (640, 360), (245, 245, 245))
+    for top in range(260, 352, 18):  # A form's rows of words along the bottom.
+        for left in range(20, 620, 14):
+            busy.paste((30, 30, 30), (left, top, left + 7, top + 10))
+    busy.save(tmp_path / "form.png")
+    Image.new("RGB", (640, 360), (245, 245, 245)).save(tmp_path / "blank.png")
+    inputs = [InputVideo(path=str(tmp_path / name), info=VideoInfo(0.0, 640, 360, 0.0, False, still=True))
+              for name in ("form.png", "blank.png")]
+    step = Step(op="scenes", aspect="16:9", style="caption", look=Look(framing="full"), scenes=[
+        SceneCut(input=0, end=2.0, card="Fill it in"), SceneCut(input=1, end=2.0, card="Done"),
+        SceneCut(input=0, end=2.0, card="Again", matched=True)])
+
+    _joined, made, _drawn = video_studio.prepare(inputs, step, tmp_path)
+
+    assert [scene.high for scene in made.scenes] == [True, False, False]
