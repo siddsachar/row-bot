@@ -270,6 +270,14 @@ _DURATION = re.compile(
 
 # Waiting to look again is about time, not the message's topic ("check back in 2 minutes").
 _WAITING = re.compile(r"\b(check|come|get) back\b", re.IGNORECASE)
+# When something was ("from last month") and where a file is ("my Documents folder", "on my Desktop") say which
+# files, not what the message is about: "Documents" there is a folder, not a knowledge base (G27).
+_PAST = re.compile(r"\b(last|past|previous)\s+(week|month|year|day|night|weekend)s?\b", re.IGNORECASE)
+_PLACES = "documents|desktop|downloads|pictures|photos|music|videos|movies|home"
+_PLACE = re.compile(
+    rf"\b(?:(?:my|the|your)\s+)?(?:{_PLACES})\s+(?:folder|directory)s?\b"
+    rf"|\b(?:in|on|to|from|into|onto)\s+(?:my|the|your)\s+(?:{_PLACES})\b",
+    re.IGNORECASE)
 # A shorter word stands for a longer one only when the rest is an ending ("summarize", "summarized"), never a
 # second word ("check" is not "checklist").
 _WORD_ENDINGS = frozenset({"ing", "ings", "ation", "ations", "ment", "ments", "ness", "able", "ible"})
@@ -300,7 +308,7 @@ def _topic_text(text: str) -> str:
         suffix = pathlib.PurePath(bare.replace("\\", "/")).suffix if bare else ""
         if not (suffix and mimetypes.guess_type("name" + suffix)[0]):
             kept.append(word)
-    return _WAITING.sub(" ", _DURATION.sub(" ", " ".join(kept)))
+    return _PLACE.sub(" ", _PAST.sub(" ", _WAITING.sub(" ", _DURATION.sub(" ", " ".join(kept)))))
 
 
 def _is_generic_query(query_tokens: set[str]) -> bool:
@@ -976,7 +984,11 @@ def _skill_score(
     query_tokens: set[str],
     telemetry: dict,
     corpus: SkillSearchCorpus | None = None,
+    *,
+    close_only: bool = False,
 ) -> tuple[float, str]:
+    """How well *skill* fits the message, and why. *close_only*: the person dismissed a suggestion in this chat,
+    so only a close match (an activation phrase, its name or its description) is offered next (G35)."""
     if corpus is None:
         corpus = _build_skill_search_corpus([skill])
     profile = corpus.profiles_by_name.get(skill.name) or _build_skill_search_profile(skill)
@@ -1105,6 +1117,8 @@ def _skill_score(
     )
     if not evidence_ok:
         return -5.0, "insufficient specific evidence"
+    if close_only and not (strong_phrase or name_evidence):
+        return -5.0, "only a close match after a dismissal"
     if body_only_evidence:
         score += 2.2
 
@@ -1163,7 +1177,8 @@ def suggest_skills(
     for skill in available_skills:
         if skill.name in excluded:
             continue
-        score, reason = _skill_score(skill, query_norm, query_tokens, store.get("telemetry", {}), corpus)
+        score, reason = _skill_score(skill, query_norm, query_tokens, store.get("telemetry", {}), corpus,
+                                     close_only=bool(state.get("dismissed")))
         if score < SUGGESTION_MIN_SCORE:
             continue
         ranked.append(SuggestedSkill(
@@ -1233,6 +1248,7 @@ def suggest_skills_from_snapshot(
             query_tokens,
             store.get("telemetry", {}),
             corpus,
+            close_only=bool(state["dismissed"]),
         )
         if score < SUGGESTION_MIN_SCORE:
             continue

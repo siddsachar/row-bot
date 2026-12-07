@@ -129,6 +129,51 @@ def test_a_real_tiny_encode(studio, tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="No ffmpeg on this computer")
+def test_a_real_recording_in_parts_is_one_video_to_an_edit(studio, tmp_path):
+    """V8: a long recording carried on in parts, each saved to the chat; an edit reads them joined, in order."""
+    from row_bot import ffmpeg_runtime, recordings
+    from row_bot.application.attachments import read_attachment
+    from row_bot.tools import video_editing_tool as video_tool
+    from row_bot.video_editing import parse_probe, probe_command
+
+    real = ffmpeg_runtime.find()
+    made = []
+    for number in (1, 2):
+        part = tmp_path / f"part-{number}.mp4"
+        subprocess.run([real.executable, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "testsrc2=size=320x180:rate=30:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                        str(part)], check=True)
+        made.append(part)
+
+    class Capture:
+        def __init__(self, record, path):
+            self.record, self.path = record, path
+            self.parts = [path, path.with_name(f"{path.stem}-2{path.suffix}")]
+
+        def request_stop(self, reason):
+            for source, written in zip(made, self.parts):
+                written.write_bytes(source.read_bytes())
+            recordings.finished(self.record, reason, self.path)
+
+    record = recordings.start(studio["chat"], "browser", max_minutes=None, begin=Capture)
+    recordings.stop(record.recording_id, by="agent")
+    assert recordings.wait(record, 30) and record.status == "saved", record.problem
+    assert len(record.later_parts) == 1 and "in 2 parts" in recordings.summary(record)
+    assert not list(recordings.working_path(record).parent.glob("rec-*.mp4")), "the capture's own files go"
+
+    result = video_tool._edit_video(inputs=[record.recording_id], name="joined",
+                                    steps=[{"op": "trim", "start": 0.5, "end": 3.5}])
+
+    assert "\nSaved 0:03 of video" in result, result
+    edit = studio["edits"].get(result.split(":", 1)[0].removeprefix("Video edit "))
+    output = tmp_path / "out.mp4"
+    output.write_bytes(read_attachment(edit.media_ref)[1])
+    info = parse_probe(subprocess.run([real.executable, *probe_command(output)], capture_output=True,
+                                      text=True).stderr)
+    assert abs(info.duration - 3.0) < 0.2, "the trim runs on from the first part into the second"
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="No ffmpeg on this computer")
 def test_a_real_video_given_music_is_its_picture_then_its_mix_at_minus_14(studio, tmp_path):
     """C6: the picture's run, the mix, then the sound laid beside the picture copied as it was made."""
     from row_bot import ffmpeg_runtime, music

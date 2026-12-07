@@ -2,11 +2,14 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderPlain,
   screen,
   within,
 } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { OverlayProvider } from '../../ui/overlays';
+import { openMediaViewer } from '../shell/MediaPreview';
 import type {
   TaskRunPage,
   TaskRunResult,
@@ -14,6 +17,12 @@ import type {
   TaskRunSummary,
 } from '../../api/types';
 import TaskRun, { runTime, type TaskRunProps } from './TaskRun';
+
+vi.mock('../shell/MediaPreview', () => ({ openMediaViewer: vi.fn() }));
+
+// A run's outbox file opens in the app's viewer, an overlay.
+const render = (ui: ReactElement) =>
+  renderPlain(ui, { wrapper: OverlayProvider });
 
 // The card a waiting run waits on is the chat's own approval card, tested with it.
 vi.mock('../shell/ApprovalCard', () => ({
@@ -466,6 +475,38 @@ it('shows how a run ended and what it did outside Row-Bot, with links (F31)', as
     'href',
     'https://x.com/row_bot_ai/status/2114329103603990962',
   );
+});
+
+it('opens a sandbox run’s outbox file in one tap (X5)', async () => {
+  const name = '2026-12-04 090212 made-up-slack-order-replies.md';
+  const delivered = {
+    ...runSummary('run-a', 'completed'),
+    actions: [
+      {
+        title: 'Made-up outbox',
+        result: `Sent to the made-up outbox: outbox/${name}`,
+        link: '',
+        file: 'conversation-a:7d0c1a52-8a5e-4c41-9f0b-5f1b6f2f6a10',
+      },
+      { title: 'Post to X', result: 'Posted on X as @row_bot_ai', link: '' },
+    ],
+  };
+  render(
+    <TaskRun
+      {...props({
+        loadHistory: vi.fn().mockResolvedValue(history([delivered])),
+      })}
+    />,
+  );
+  const selected = await screen.findByRole('region', { name: 'Selected run' });
+  const done = within(selected).getByRole('list', { name: 'What it did' });
+  expect(within(done).getAllByRole('button')).toHaveLength(1);
+  fireEvent.click(within(done).getByRole('button', { name: `Open ${name}` }));
+  expect(openMediaViewer).toHaveBeenCalledWith(expect.anything(), {
+    reference: 'conversation-a:7d0c1a52-8a5e-4c41-9f0b-5f1b6f2f6a10',
+    mime: 'text/markdown',
+    name,
+  });
 });
 
 it('shows the card a waiting run waits on, never a summary to approve (F31)', async () => {

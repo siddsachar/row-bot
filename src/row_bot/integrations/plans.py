@@ -85,6 +85,11 @@ _WHY = {
     "input_invalid": "one of its settings isn't a value it accepts. Open its settings and check them.",
 }
 _UNEXPECTED = "something unexpected went wrong. Retry; if it happens again, Row-Bot's log has the details."
+# A package command that ended without confirming its change (A2): what failed. It is never sent again; Try again
+# starts a fresh plan, which sends a fresh one.
+_UNCONFIRMED = {"plugin.enable": "Couldn't turn on {name}: it didn't start.",
+                "plugin.disable": "Couldn't turn off {name}.",
+                "plugin.test": "{name}'s check didn't finish."}
 
 
 def _failure(record: dict, step: dict | None, code: object) -> str:
@@ -382,6 +387,11 @@ def compute(row: dict, reference: dict, *, intent: str = "", cleanup: bool = Fal
                  _step("enable", title="Add and turn on" if kind == "skill" else "Add " + name)]
         if kind == "plugin":  # A package for a desktop app (Blender): its program is open before it is turned on.
             steps[-1:-1] = _local_app_step(apps.catalog()[0].get((row["app"] or {}).get("id", "")))
+            if intent == "add":
+                # Added, then its own check and turned on, as Finish setting up does: Add ends Ready, not
+                # "Setup stopped before it finished" (G33).
+                steps += [{**_step("test", title="Check it " + on_server(remote=remote)), "id": "check"},
+                          {**_step("enable", title="Turn on " + name), "id": "turn_on"}]
         consent["downloads"] = [row["source_url"] or name]
         declaration = {key: reference.get(key) for key in ("reference", "pin", "identity", "revision", "entry_id", "install_ref",
                                                             "link", "upload")}
@@ -612,6 +622,9 @@ def _read(ctx: Context, plan_id: str) -> dict:
             except Exception:
                 seen = "uncertain"
         if seen == "resume":
+            # What the step started has finished; it carries on when continued. It is no longer running (G25).
+            if step is not None and step["state"] == "running":
+                step["state"] = "waiting"
             record.update(state="paused", pause="resume", message="")
         elif seen == "failed":
             step["state"] = "failed"
@@ -1746,13 +1759,20 @@ def _package_review(summary: dict, remote: bool) -> dict:
 def _package_test(ctx: Context, record: dict, step: dict) -> str:
     from row_bot.plugins.hermes_catalog import inspect_package
     reference = record["reference"]
-    if record["intent"] == "fix":  # The package's own local check, nothing more.
-        result = _plugin_command(ctx, record, "test:check", "plugin.test")
-        if result.get("status") in {"accepted", "partial"}:
+    if record["intent"] == "fix" or step["id"] == "check":  # The package's own local check, nothing more.
+        from row_bot.application.plugin_commands import read_plugin_detail
+        if step["id"] == "check" and _needs_settings(read_plugin_detail(_plugin_id(record), validate=ctx.validate)):
+            # Its settings come first (in its advanced settings): checking it now could only fail.
+            for later in record["steps"]:
+                if later["id"] in {"check", "turn_on"}:
+                    later.update(state="skipped", message="")
+            step["message"] = "Add its settings, then finish setting it up."
+            return "skipped"
+        result = _plugin_command(ctx, record, step["id"] + ":check", "plugin.test")
+        if result.get("status") == "accepted":
             return "running"
         _completed(result)
-        from row_bot.application.plugin_commands import read_plugin_detail
-        if read_plugin_detail(record["item_id"].removeprefix("plugin:"), validate=ctx.validate)["health"]["status"] != "passed":
+        if read_plugin_detail(_plugin_id(record), validate=ctx.validate)["health"]["status"] != "passed":
             raise PlanError("package_failed", "The package's check didn't pass. Open its advanced settings to see why.")
         step["message"] = "Checks passed."
         return "done"
@@ -1842,8 +1862,8 @@ def _switch(ctx: Context, record: dict, step: dict) -> str:
                    "preference": "availability", "value": value}
         result = _skill_command(ctx, record, "enable:skill", "skill.preference", payload, review_skill_command, execute_skill_command)
     else:
-        result = _plugin_command(ctx, record, "enable:package", "plugin.enable" if value else "plugin.disable")
-    if result.get("status") in {"accepted", "partial"}:
+        result = _plugin_command(ctx, record, step["id"] + ":package", "plugin.enable" if value else "plugin.disable")
+    if result.get("status") == "accepted":
         return "running"
     _completed(result)
     return "done"
@@ -1852,15 +1872,22 @@ def _switch(ctx: Context, record: dict, step: dict) -> str:
 def _plugin_command(ctx: Context, record: dict, name: str, kind: str) -> dict:
     """One package command (test, enable, disable), reviewed in this run and recorded before it is sent."""
     from row_bot.application.plugin_commands import execute_plugin_command, read_plugin_detail, review_plugin_command
-    plugin_id = record["item_id"].removeprefix("plugin:")
+    plugin_id = _plugin_id(record)
 
     def build():
         payload = {"plugin_id": plugin_id, "revision": read_plugin_detail(plugin_id, validate=ctx.validate)["revision"]}
         review = review_plugin_command(kind, payload, validate=ctx.validate)
         return {"command_id": str(uuid4()), "type": kind, "payload": {**payload, "action_digest": review["action_digest"]}}, review
     command, review = _once(record, name, build)
-    return execute_plugin_command(owner_id=ctx.owner_id, key=command["command_id"], command=command,
+    result = execute_plugin_command(owner_id=ctx.owner_id, key=command["command_id"], command=command,
         validate=ctx.validate, validate_review=_bound(review))
+    if result.get("status") == "partial":
+        # Sending it again only replays this receipt. One still in flight leaves the plan uncertain (reads
+        # reconcile it); one that ended says what failed.
+        raise PlanError(result.get("code") or "plugin_operation_unconfirmed",
+                        _UNCONFIRMED[kind].format(name=record["name"]) + " Try again; if it happens again, "
+                        "Row-Bot's log has the details.")
+    return result
 
 
 def _skill_command(ctx: Context, record: dict, name: str, kind: str, payload: dict, review_command, execute_command) -> dict:
@@ -1912,7 +1939,19 @@ def _update(ctx: Context, record: dict, step: dict) -> str:
     return "done"
 
 
+def _plugin_id(record: dict) -> str:
+    """The package a plan works on: the one it added (a link's or a catalog's), else its installed item's."""
+    return record.get("_package", {}).get("plugin_id") or record["item_id"].removeprefix("plugin:")
+
+
+def _needs_settings(detail: dict) -> bool:
+    """Whether an installed package still needs a required setting or key before it can run."""
+    return any(field["required"] and not field["configured"] for field in [*detail["settings"], *detail["secrets"]])
+
+
 def _enable(ctx: Context, record: dict, step: dict) -> str:
+    if step["id"] == "turn_on":  # An added package, checked: turned on, as Finish setting up turns it on.
+        return _switch(ctx, record, step)
     return {"turn_on": _switch, "turn_off": _switch, "fix": _switch, "remove": _remove, "update": _update}.get(
         record["intent"], _add)(ctx, record, step)
 

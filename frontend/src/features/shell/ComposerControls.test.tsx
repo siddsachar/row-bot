@@ -258,10 +258,10 @@ it('changes model without forwarding the previous model reasoning setting', asyn
   const unavailable = models.getByRole('option', {
     name: /^Unavailable model/,
   });
-  expect(unavailable).toHaveAttribute('aria-disabled', 'true');
-  expect(
-    within(unavailable).getByRole('button', { name: 'Connect' }),
-  ).toBeVisible();
+  // Its row connects its provider (V7): reachable, never a nested control.
+  expect(unavailable).not.toHaveAttribute('aria-disabled');
+  expect(within(unavailable).getByText('Connect')).toBeVisible();
+  expect(within(unavailable).queryByRole('button')).toBeNull();
   await act(async () =>
     fireEvent.click(
       models.getByRole('option', { name: 'Other provider model' }),

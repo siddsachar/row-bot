@@ -51,6 +51,19 @@ AGREEMENT_BONUS = 0.15  # Meaning and words agree.
 RECENCY_WEIGHT = 0.10
 TIER_SOURCE_WEIGHT = 0.05
 AUTO_RECALL_RELATIVE_CUTOFF = 0.20  # Below the best memory by more than this, a memory is left out.
+# A request for a suggestion, recommendation, advice or a likely reason is answered from the person's own tastes and situation, so
+# their memories come in at a lower bar and a few more are shown (LongMemEval-S, 27 Nov: saved preferences were
+# held back as below the bar, or sixth of five, and the answers came out generic).
+# Request forms only: "the suggested time" or "a good idea" in a correction isn't one (Learning's replay over seeded
+# people, 27 Nov: vague requests pulled weak records in at 0.33, useful memories scored 0.36-0.44).
+AUTO_RECALL_OPEN_MIN_SCORE = 0.35
+AUTO_RECALL_OPEN_MAX_MEMORIES = 6
+AUTO_RECALL_OPEN_TOP_K = 20
+_OPEN_REQUEST = re.compile(
+    r"\b(?:recommend(?:s|ations?)?|suggest(?:s|ions?)?|ideas|tips|advice|advise|ways to|(?:best|good|easiest) way to"
+    r"|should i|what (?:can|could|should) i|help me (?:choose|pick|decide|plan|find)|do you think (?:i|we) should"
+    r"|do you think (?:it|that) (?:might|could) be|(?:could|might) there be a reason)\b",
+    re.IGNORECASE)
 FOLLOW_UP_TERMS = 3  # A latest message with fewer words than this is read with the one before it.
 RUNTIME_REQUEST_MAX_TERMS = 6
 
@@ -379,10 +392,22 @@ def _build_query(latest_user_text: str, recent_user_texts: list[str]) -> str:
     for piece in pieces:
         if not piece:
             continue
-        if len(query) + len(piece) + 1 > AUTO_RECALL_MAX_QUERY_CHARS:
+        remaining = AUTO_RECALL_MAX_QUERY_CHARS - len(query) - bool(query)
+        if remaining <= 0:
             break
-        query = f"{query} {piece}".strip()
+        query = f"{query} {_start_and_end(piece, remaining)}".strip()
     return query[:AUTO_RECALL_MAX_QUERY_CHARS]
+
+
+def _start_and_end(text: str, limit: int) -> str:
+    """A message longer than ``limit`` keeps its start and its end: a pasted document is usually
+    introduced at the top or asked about at the bottom ("... summarise this for my manager")."""
+    if len(text) <= limit:
+        return text
+    if limit < 3:
+        return text[:limit]
+    start = (limit - 1) // 2
+    return f"{text[:start]} {text[-(limit - 1 - start):]}"
 
 
 def build_auto_recall(
@@ -466,9 +491,10 @@ def build_auto_recall(
             retrieve_ms = (perf_counter() - retrieve_started) * 1000.0
             return _finish(False, "no_memories", [], 0, gating_ms=gating_ms, retrieve_ms=retrieve_ms)
         retrieval_diagnostics: dict[str, object] = {}
+        open_request = bool(_OPEN_REQUEST.search(latest))
         candidates = kg.retrieve_memory_candidates(
             query,
-            top_k=10,
+            top_k=AUTO_RECALL_OPEN_TOP_K if open_request else 10,
             threshold=0.28,
             hops=1,
             max_results=24,
@@ -497,7 +523,7 @@ def build_auto_recall(
 
     rank_started = perf_counter()
     query_terms = set(_terms(query))
-    is_broad = len(query_terms) <= 2 and not bool(query_terms & _PERSONAL_ANCHORS)
+    is_broad = len(query_terms) <= 2 and not bool(query_terms & _PERSONAL_ANCHORS) and not open_request
     wants_history = bool(query_terms & _HISTORY_WORDS)
     scored: list[tuple[float, dict, dict]] = []
     rejected: list[dict] = []
@@ -519,7 +545,8 @@ def build_auto_recall(
         if not _resource_is_anchored(candidate, query, tier):
             rejected.append({**debug, "reason": "resource_not_anchored"})
             continue
-        min_score = AUTO_RECALL_BROAD_MIN_SCORE if is_broad else AUTO_RECALL_MIN_SCORE
+        min_score = (AUTO_RECALL_OPEN_MIN_SCORE if open_request and tier != "resource"
+                     else AUTO_RECALL_BROAD_MIN_SCORE if is_broad else AUTO_RECALL_MIN_SCORE)
         if _is_weak_description_match(candidate, score, min_score):
             rejected.append({**debug, "reason": "weak_description_match"})
             continue
@@ -577,7 +604,7 @@ def build_auto_recall(
     subjects: set[str] = set()
     words_only_count = 0
     for score, candidate, debug in scored:
-        if len(selected) >= AUTO_RECALL_MAX_MEMORIES:
+        if len(selected) >= (AUTO_RECALL_OPEN_MAX_MEMORIES if open_request else AUTO_RECALL_MAX_MEMORIES):
             break
         subject = " ".join(str(candidate.get("subject") or "").lower().split())
         if subject in subjects:  # Two records with one name ("Row-Bot", "row-bot"): the better one.
@@ -601,6 +628,7 @@ def build_auto_recall(
     trace.update({
         "candidates_seen": len(candidates),
         "selected_count": len(selected),
+        "open_request": open_request,
         "top_scores": [debug for _score, _cand, debug in scored[:5]],
         "rejected": rejected[:8],
     })
@@ -627,10 +655,31 @@ _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(r"(?<![\w])\+?\d[\d ()-]{8,}\d(?![\w])")
 
 
+_ISO_DATES = re.compile(r"(\d{4}-\d{2}-\d{2})(?: ?- ?(\d{4}-\d{2}-\d{2}))?(?: (\d{2}))?")
+
+
+def _redact_phone_match(match: re.Match[str]) -> str:
+    """Keep valid ISO dates, and a range of two ("2026-12-21 - 2027-01-04"); a captured hour also needs the
+    following :MM."""
+    value = match.group(0)
+    dates = _ISO_DATES.fullmatch(value)
+    if dates is None:
+        return "[phone]"
+    first, second, hour = dates.groups()
+    if hour is not None and (int(hour) > 23 or not re.match(r":[0-5]\d(?!\d)", match.string[match.end():])):
+        return "[phone]"
+    try:
+        for day in filter(None, (first, second)):
+            datetime.strptime(day, "%Y-%m-%d")
+    except ValueError:
+        return "[phone]"
+    return value
+
+
 def recalled_text(content: str, query: str) -> str:
     """What of one memory a turn is shown: the sentences about what it asks (else how it starts), within
     ``RECALLED_MEMORY_CHARS``, with emails and phone numbers left out (search_memory reads it all)."""
-    text = _PHONE.sub("[phone]", _EMAIL.sub("[email]", " ".join(str(content or "").split())))
+    text = _PHONE.sub(_redact_phone_match, _EMAIL.sub("[email]", " ".join(str(content or "").split())))
     if len(text) <= RECALLED_MEMORY_CHARS:
         return text
     wanted = set(_terms(query))

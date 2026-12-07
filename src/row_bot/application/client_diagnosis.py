@@ -423,7 +423,11 @@ def _recheck_channels() -> None:
 
 def recheck_default_model() -> None:
     """The default model was chosen or changed (first run, Settings): check it again now, so Home doesn't keep
-    "No model selected" from a check that ran before the choice (B295)."""
+    "No model selected" from a check that ran before the choice (B295). Learning's Home note names the default
+    model too: its clients read it again (G6)."""
+    from row_bot.application.live_updates import publish
+
+    publish("learning")
     if _scheduler is not None:
         _scheduler.add_job(_recheck_default_model, id=DEFAULT_MODEL_JOB, replace_existing=True)
 

@@ -144,6 +144,70 @@ def test_a_run_is_a_turn_in_the_workflows_own_conversation_with_every_chat_tool(
     assert len(notes) == 2 and all(note.startswith("Run · ") for note in notes)
 
 
+def test_a_runs_notice_quotes_its_answer_not_the_line_it_opened_with(workflows, platform):  # noqa: F811
+    """G19: the finish toast quoted "I'll help you review … Let me check your plan" instead of the answer."""
+    opening = "I'll help you review your Spanish plan. Let me check spanish-plan.md."
+    answer = "You have three weeks left: verbs, food words, then a review week."
+    fake = Recording(reply(f"{opening}\n\n{answer}", ("token", opening),
+                           ("tool_done", {"name": "workspace_read_file", "result": "Week 1…"}), ("token", answer)))
+    task = create(workflows, "Review my Spanish plan.", name="Spanish Review")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", answer)
+
+
+def test_a_runs_channels_get_its_answer_not_the_lines_it_worked_through(workflows, platform, monkeypatch):  # noqa: F811
+    """F4: the delivered message opened with "Let me take a look at what's in the inbox." and each step's line,
+    and the replies it drafted were cut off when it kept its notes for the next run after writing them."""
+    from row_bot.agent import ToolCallPayload
+    opening = "Let me take a look at what's in the inbox."
+    answer = "Reply to Maya: thanks for waiting, I'm checking order 1042 now."
+    notes = "Notes for the next run are updated."  # Live tokens carry no break between steps.
+    read = ToolCallPayload("Read file", raw_name="workspace_read_file", call_id="read-1")
+    keep = ToolCallPayload("Update workflow", raw_name="task_update", call_id="notes-1")
+    fake = Recording(reply(f"{opening}\n\n{answer}\n\n{notes}", ("token", opening), ("tool_call", read),
+                           ("tool_done", {"tool_call_id": "read-1", "name": "Read file"}), ("token", answer),
+                           ("tool_call", keep), ("tool_done", {"tool_call_id": "notes-1", "name": "Update workflow"}),
+                           ("token", notes)))
+    delivered: list[str] = []
+    monkeypatch.setattr(workflows, "_deliver_to_channels", lambda task, text, **_: (delivered.append(text), ("", ""))[1])
+    task = create(workflows, "Draft replies to the inbox.", name="Email replies")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", answer)
+    assert delivered == [f"Finished · nothing was posted or sent\n\n{answer}\n\n{notes}"]
+
+
+@pytest.mark.parametrize("heading", ["## Meetings & schedule", "**Meetings & schedule**"])
+def test_a_runs_notice_skips_an_answer_that_opens_with_a_heading(workflows, platform, heading):  # noqa: F811
+    """A3: a morning brief's notice said only "Meetings & schedule", its first section's title."""
+    said = "Two meetings today: design review at 10, then the 1:1 at 3."
+    fake = Recording(reply(f"{heading}\n\n{said}\n\n## Weather\n\nSunny.", ("token", f"{heading}\n\n{said}")))
+    task = create(workflows, "Brief me on my day.", name="Morning brief")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", said)
+
+
+@pytest.mark.parametrize(("answer", "notice"), [
+    ("**Saturday 6 December**\n\n- **Meetings:** Nothing on the calendar today.\n- **Weather:** Sunny.",
+     "Meetings: Nothing on the calendar today."),
+    ("1. *Call* the bank about the __card__.\n2. Pay rent.", "Call the bank about the card."),
+    ("* Renew the passport_photo order.", "Renew the passport_photo order."),
+])
+def test_a_runs_notice_is_plain_text_without_a_list_marker_or_emphasis(workflows, platform, answer, notice):  # noqa: F811
+    """5.4.1 real-user test R6: the brief's notice read "- **Meetings:** Nothing…", marks and all, in the digest."""
+    fake = Recording(reply(answer, ("token", answer)))
+    task = create(workflows, "Brief me on my day.", name="Morning brief")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", notice)
+
+
 def test_a_post_asks_on_its_full_card_and_the_run_ends_with_the_posts_link(workflows, platform):  # noqa: F811
     fake = Recording((("interrupt", X_POST),), posted())
     task = create(workflows)
@@ -446,3 +510,49 @@ def test_a_run_the_main_model_cant_answer_is_finished_by_the_backup_model(workfl
     record = latest(workflows, task["id"])
     assert models == ["model:ollama:qwen3:8b", backup_ref]
     assert (record["status"], record["notice"]) == ("completed", "Here is today's research.")
+
+
+@pytest.fixture
+def real_delivery(platform):  # noqa: F811
+    """The real delivery, taken before ``workflows`` stands in for it."""
+    from row_bot import tasks
+    return tasks._deliver_to_channels
+
+
+def test_in_a_sandbox_a_run_delivers_to_its_made_up_outbox_and_says_which_file(
+        platform, real_delivery, workflows, tmp_path, monkeypatch):  # noqa: F811
+    """X5: in a sandbox's own process a workflow's delivery is written to its outbox, never sent to anyone, a
+    made-up target made for each channel it needs; the run's "What it did" names each file and opens it."""
+    from row_bot import sandbox_outbox
+    from row_bot.application.attachments import read_attachment
+    from row_bot.application.task_delivery_controls import _snapshot
+    from row_bot.channels import registry
+    from tests.fixtures.channels import FakeChannel
+
+    monkeypatch.setattr(workflows, "_deliver_to_channels", real_delivery)
+    monkeypatch.setattr(registry, "_channels", {})
+    monkeypatch.setattr(registry, "_channel_sources", {})
+    real = FakeChannel(name="telegram", display_name="Telegram", default_target="owner")
+    real._running = True
+    registry.register(real)
+    workspace = tmp_path / "box" / "workspace"
+    monkeypatch.setenv("ROW_BOT_WORKSPACE", str(workspace))
+    monkeypatch.setenv("ROW_BOT_SANDBOX_OF", str(tmp_path / "host"))
+    assert sandbox_outbox.register_channels()
+    assert [item["label"] for item in _snapshot()["channels"]] == ["Made-up email", "Made-up Telegram", "Telegram"]
+    task_id = workflows.create_task("Daily read", prompts=["Read what's new."],
+                                    channels=["made-up-slack", "telegram"], apply_default_skills=False)
+    assert "Made-up Slack" in [item["label"] for item in _snapshot()["channels"]], "made when a workflow needs it"
+
+    report = run(workflows, platform, Recording(reply("Two new posts.")), workflows.get_task(task_id))
+
+    assert report["status"] == "completed" and real.messages == [], "nothing reaches anyone"
+    actions = json.loads(report["actions_json"])
+    assert [item["result"].split(" ", 1)[0] for item in actions] == ["Sent", "Sent"]
+    slack = next(item for item in actions if "made-up-slack" in item["result"])
+    name = slack["result"].removeprefix("Sent to the made-up outbox: ")
+    assert name.startswith("outbox/") and name.endswith(".md")
+    written = (workspace / name).read_text(encoding="utf-8")
+    assert written.startswith("# Daily read") and "Made-up Slack" in written and "Two new posts." in written
+    metadata, data = read_attachment(slack["file"])  # One tap from the run: the file itself, in its chat.
+    assert data.decode("utf-8") == written and metadata["mime_type"] == "text/markdown"

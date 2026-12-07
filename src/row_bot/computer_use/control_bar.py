@@ -173,6 +173,8 @@ class ControlBar:
 
 
 def _launch_helper() -> subprocess.Popen:
+    from row_bot import with_code_on_path
+
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     return subprocess.Popen(  # noqa: S603 - this interpreter, a fixed module, no shell
         [sys.executable, "-m", "row_bot.computer_use.control_bar"],
@@ -182,7 +184,7 @@ def _launch_helper() -> subprocess.Popen:
         text=True,
         encoding="utf-8",
         creationflags=flags,
-        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        env=with_code_on_path({**os.environ, "PYTHONIOENCODING": "utf-8"}),
     )
 
 

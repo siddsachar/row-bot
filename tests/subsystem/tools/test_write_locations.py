@@ -98,3 +98,21 @@ def test_a_failed_write_says_so_and_names_no_place(files):
 
     assert result.startswith("Error")
     assert "Saved" not in result
+
+
+def test_a_file_made_in_this_chat_is_saved_into_the_workspace_by_its_name(files, monkeypatch):
+    from row_bot import media_sources, tool_outputs
+    from row_bot.application import attachments
+
+    monkeypatch.setattr(tool_outputs, "current_thread_id", lambda: "conversation-1")
+    monkeypatch.setattr(media_sources, "find", lambda name, conversation, **_k: (
+        [media_sources.Media(label="Navigate Example.mp4", kind="video", ref="conversation-1:a")]
+        if (name, conversation) == ("Navigate Example.mp4", "conversation-1") else []))
+    monkeypatch.setattr(attachments, "read_attachment", lambda ref: ({}, b"video bytes"))
+
+    result = files.tools["workspace_copy_file"].invoke(
+        {"source_path": str(files.workspace / "Navigate Example.mp4"), "destination_path": "videos/navigate.mp4"})
+
+    assert (files.workspace / "videos" / "navigate.mp4").read_bytes() == b"video bytes"
+    assert result == ("Copied Navigate Example.mp4 from this chat to ~/Documents/Row-Bot/videos/navigate.mp4 "
+                      "in the workspace.")

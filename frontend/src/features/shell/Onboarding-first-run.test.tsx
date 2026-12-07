@@ -123,3 +123,29 @@ it('keeps the first run on screen while the chosen model is tested, then opens H
     }),
   );
 });
+
+it('leaves the first run for Home when a model is chosen on another device', async () => {
+  let snapshot = fresh;
+  const load = vi.fn(async () => snapshot);
+  render(
+    <MemoryRouter initialEntries={['/setup']}>
+      <OnboardingCenter owner={{ load, send: vi.fn() }} />
+      <Location />
+    </MemoryRouter>,
+  );
+  expect(
+    await screen.findByRole('button', { name: /On this computer/ }),
+  ).toBeVisible();
+  snapshot = {
+    ...fresh,
+    revision: 'd'.repeat(64),
+    needs_model: false,
+    default_model: 'model:ollama:qwen3.8:27b',
+  };
+  // The button can show before the effect that listens for focus has run (the 2 Dec nightly): focus again
+  // until the look-again happens.
+  await waitFor(() => {
+    fireEvent.focus(window);
+    expect(screen.getByLabelText('Current location')).toHaveTextContent(/^\/$/);
+  });
+});

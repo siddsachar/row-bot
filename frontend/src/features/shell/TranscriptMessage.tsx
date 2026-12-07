@@ -11,6 +11,7 @@ import {
   Cpu,
   Eye,
   GraduationCap,
+  KeyRound,
   Pencil,
   Repeat2,
   RotateCcw,
@@ -89,6 +90,59 @@ export type GeneratedMedia = {
   /** Shown before and presented since: marked final where it already shows. */
   final?: boolean;
 };
+
+/**
+ * V17: in place of a kept-out key the model reads where it goes instead; the
+ * person's message shows it short ("[OpenRouter key removed]"), and the line
+ * under it says the rest.
+ */
+const KEPT_OUT_NOTE =
+  /\[((?:[^[\]:]{1,80} )?key removed|sign-in code removed): Row-Bot kept it out of this chat[^\]]*\]/g;
+
+function keptOutShort(row: TranscriptRow): TranscriptRow['blocks'] {
+  if (row.role !== 'user' || !row.kept_out?.length) return row.blocks;
+  return row.blocks.map((block) =>
+    'text' in block && typeof block.text === 'string'
+      ? { ...block, text: block.text.replace(KEPT_OUT_NOTE, '[$1]') }
+      : block,
+  );
+}
+
+/**
+ * A key or sign-in code Row-Bot kept out of the person's message (V17): it
+ * never reached the chat's history, its memory or the model. A key says where
+ * it goes instead.
+ */
+function KeptOutChip({
+  item,
+}: {
+  item: { provider_id?: string; name?: string };
+}) {
+  const code = item.provider_id === 'sign_in_code';
+  const provider = !code && item.provider_id ? item.provider_id : '';
+  return (
+    <span
+      className="turn-chip"
+      data-tone="neutral"
+      data-kind="kept-out"
+      title={
+        code
+          ? 'Paste it into Claude’s sign-in instead.'
+          : 'It never reached this chat’s history, memory or the model.'
+      }
+    >
+      <KeyRound aria-hidden />
+      {code
+        ? 'Sign-in code kept out of this chat'
+        : `${item.name ? `${item.name} key` : 'Key'} kept out of this chat`}
+      {provider && (
+        <Link to={`/settings/models?provider=${encodeURIComponent(provider)}`}>
+          Add it in Settings
+        </Link>
+      )}
+    </span>
+  );
+}
 
 function downloadName(item: GeneratedMedia) {
   return item.presented
@@ -469,7 +523,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
       : row.role === 'assistant'
         ? 'Row-Bot'
         : 'Tool result';
-  const stop = stoppedMarker(row.blocks);
+  const stop = stoppedMarker(keptOutShort(row));
   const shown = stop.blocks;
   const text = expanded || visibleText(shown);
   const failure =
@@ -971,6 +1025,10 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             Cut short by the output limit
           </span>
         )}
+        {row.role === 'user' &&
+          row.kept_out?.map((item) => (
+            <KeptOutChip key={item.provider_id || 'key'} item={item} />
+          ))}
         {children}
         {row.approval_id && (
           // A delegated agent asked its parent for a go-ahead (B162).

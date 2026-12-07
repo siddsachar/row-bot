@@ -135,10 +135,7 @@ def test_a_chart_becomes_the_existing_chart_block_with_the_given_series():
     ("figures", {"items": [{"label": "x", "value": 1, "tone": "great"}]}),
     ("progress", {"items": [{"label": "x", "value": -1, "target": 5}]}),
     ("progress", {"items": [{"label": "x", "value": 1, "target": 0}]}),
-    ("choices", {"options": [{"label": "Only", "reply": "Only"}]}),
-    ("choices", {"options": [{"label": str(index), "reply": "r"} for index in range(7)]}),
     ("figures", {"items": [{"label": "<b></b>", "value": 1}]}),
-    ("choices", {"options": [{"label": "Clear", "reply": "/clear"}, {"label": "Keep", "reply": "Keep it"}]}),
     ("table", {**TABLE, "actions": [{"label": "Goal", "reply": "/goal Ship it"}]}),
 ])
 def test_a_body_that_does_not_fit_stays_an_ordinary_code_block_with_its_text(tag, body):
@@ -146,6 +143,38 @@ def test_a_body_that_does_not_fit_stays_an_ordinary_code_block_with_its_text(tag
     blocks = _project(f"Before\n\n{fence}\n\nAfter")
     assert [block["type"] for block in blocks] == ["markdown"]
     assert fence in blocks[0]["text"]
+
+
+def test_choices_that_do_not_fit_whole_show_what_they_can_never_their_json():
+    # G5: a local model wrote labels over a button's 40 characters.
+    long_label = "Make the slides darker and add speaker notes to every slide"
+    blocks = _project("Done.\n\n" + _fence("choices", {"prompt": "What next?", "options": [
+        {"label": long_label, "reply": "Make the slides darker and add notes"},
+        {"label": "Export as PDF", "reply": "Export it as a PDF"},
+        {"label": "Clear", "reply": "/clear"},
+    ]}))
+    assert [block["type"] for block in blocks] == ["markdown", "choices"]
+    choices = blocks[1]
+    assert choices["prompt"] == "What next?"
+    labels = [option["label"] for option in choices["options"]]
+    assert len(labels) == 2 and all(len(label) <= 40 for label in labels)
+    assert labels[0].endswith("…") and long_label.startswith(labels[0][:-1])
+    # The reply is sent whole; a slash command never becomes a button.
+    assert [option["reply"] for option in choices["options"]] == [
+        "Make the slides darker and add notes", "Export it as a PDF"]
+
+    many = _project(_fence("choices", {"options": [{"label": str(index), "reply": "r"} for index in range(7)]}))
+    assert [block["type"] for block in many] == ["choices"]
+    assert len(many[0]["options"]) == 6
+
+    # Fewer than two buttons left: the options as a plain list, not code.
+    fence = _fence("choices", {"prompt": "Pick one", "options": [
+        {"label": "Clear", "reply": "/clear"}, {"label": "Keep", "reply": "Keep it"}]})
+    blocks = _project(f"Before\n\n{fence}\n\nAfter")
+    assert all(block["type"] == "markdown" for block in blocks)
+    text = "\n".join(block["text"] for block in blocks)
+    assert "Pick one\n1. Clear\n2. Keep" in text
+    assert "rowbot-choices" not in text and "reply" not in text
 
 
 def test_an_unknown_tag_and_an_oversized_body_stay_code():

@@ -50,6 +50,7 @@ _CHANGE_ERRORS = {
     "empty": "invalid_learning_command", "too_long": "invalid_learning_command",
     "unknown_slot": "invalid_learning_command", "slot_full": "learning_change_refused",
     "apply_failed": "learning_change_changed", "running": "learning_change_busy",
+    "skill_changed": "learning_skill_changed", "skill_changed_since_use": "learning_skill_changed_in_use",
 }
 # Using the personal model (L2c2): its comparison, trial, keep and undo, Export…, Delete version,
 # Advanced and Retrain without it. Every one of them is the person's own choice (D24).
@@ -89,7 +90,9 @@ _RUNNER_REASONS = frozenset({
     "train_off", "hugging_face", "no_engine", "no_data", "quiet_hours", "after_dream", "now", "in_use", "chat",
     "workflow", "indexing", "dream", "you", "app_closed", "worker_stopped", "out_of_gpu_memory", "out_of_disk",
     "cannot_resume", "data_unreadable", "engine_error", "learning_off", "learning_paused", "extraction",
-    "planned", "planning", "up_to_date", "gpu_busy", "memory_busy", "comparing",
+    "planned", "planning", "up_to_date", "gpu_busy", "memory_busy", "comparing", "narrow_data", "couldnt_start",
+    # The examples are being counted (L-4): the count is never made on a screen's read.
+    "counting",
     # C1: training on Hugging Face.
     "hf_signed_out", "hf_no_model", "hf_unknown", "hf_first_run", "hf_over_cap", "hf_no_credit", "hf_network",
     "hf_busy", "hf_not_confirmed",
@@ -147,6 +150,22 @@ def _next_month(today: date) -> date:
     return date(today.year + (today.month == 12), today.month % 12 + 1, 1)
 
 
+def _default_model_local() -> bool:
+    """Whether the default chat model runs on this computer (Learning's calls on it count against no limit)."""
+
+    try:
+        from row_bot.application.client_first_run import saved_default_model
+        from row_bot.learning.spending import is_local_provider
+        from row_bot.providers.selection import parse_model_ref
+
+        ref = saved_default_model()
+        parsed = parse_model_ref(ref) if ref else None
+        return bool(parsed) and is_local_provider(parsed[0])
+    except Exception:
+        logger.debug("Learning could not tell where the default model runs", exc_info=True)
+        return False
+
+
 def _default_model_name() -> str:
     """The default chat model's name as the catalog knows it (Learning's calls use it), or ""."""
 
@@ -192,6 +211,7 @@ def _spending(settings: learning.LearningSettings) -> dict[str, Any]:
         "limit_tokens": limit,
         "resets_on": _next_month(date.today()).isoformat(),
         "model_name": _default_model_name(),
+        "model_local": _default_model_local(),
         # What comparing methods still has of its share: the rest of Learning's work stops before it (O178).
         "kept_for_comparing": max(0, int(kept)),
         "limit_reached": settings.enabled and limit is not None and (limit == 0 or used >= limit - kept),
@@ -376,7 +396,7 @@ def _testing_now() -> dict[str, Any] | None:
 _CHANGE_OF = {"lesson": "lesson", "behaviour": "way_of_working", "create_skill": "skill", "patch_skill": "skill"}
 _CHANGE_VERDICTS = frozenset({"better", "no_difference", "worse", "worse_elsewhere"})
 _KINDS = ("document_lookups", "structured_transforms", "small_coding", "tool_workflows", "other")
-_WHY = ("chats", "corrections", "stops", "retries", "denials", "failures", "imported")
+_WHY = ("chats", "corrections", "held_back", "stops", "retries", "denials", "failures", "imported")
 
 
 def _test_view(meta: dict[str, Any]) -> dict[str, Any] | None:
@@ -392,7 +412,8 @@ def _test_view(meta: dict[str, Any]) -> dict[str, Any] | None:
         return None if value is None else round(float(value) * 100, 1)
 
     return {"verdict": test["verdict"], "rows": rows, "note": _text(test.get("note"), 300),
-            "small": bool(test.get("small")), "tested_at": _iso(test.get("tested_at")),
+            "small": bool(test.get("small")), "too_small": bool(test.get("too_small")),
+            "tested_at": _iso(test.get("tested_at")),
             "difference": points(own.get("difference")), "low": points(own.get("low")),
             "high": points(own.get("high"))}
 
@@ -443,6 +464,10 @@ def _changes() -> list[dict[str, Any]]:
         text = payload.get("text") or payload.get("description") or payload.get("updated_instructions") or ""
         kind = str(meta.get("kind_of_work") or "other")
         reason = str(meta.get("state") or "")
+        # A skill edit whose skill changed after it was tested (Use refused it: test again), or after it went in
+        # (Undo would remove those changes too) (L-c).
+        skill_changed = (state == "edited" and bool(meta.get("skill_changed_at"))) or (
+            state == "in_use" and changes.skill_changed_since_use(proposal))
         found.append({
             "id": _text(proposal.get("id"), 128),
             "change": change,
@@ -463,6 +488,8 @@ def _changes() -> list[dict[str, Any]]:
                          if state == "not_used" else None),
             "snoozed": bool(meta.get("snoozed_at")) and state == "ready",
             "agent_saved": meta.get("origin") == "agent_saved",
+            "skill": _text(changes.skill_of(proposal), 200),
+            "skill_changed": skill_changed,
         })
     return found[:50]
 
@@ -921,7 +948,10 @@ def _runtimes() -> list[dict[str, Any]]:
 
 
 def _examples(settings: learning.LearningSettings, engine_installed: bool) -> dict[str, Any] | None:
-    """How many examples of the person's work there are and how many training needs (no store is made)."""
+    """How many examples of the person's work there are and how many training needs (no store is made).
+
+    The count as last made: counting compiles every example, so it never happens on this read (L-4). None
+    until a count is made; the runner's status says it is under way."""
 
     if not settings.enabled or not engine_installed or not learning.store_exists():
         return None
@@ -931,14 +961,16 @@ def _examples(settings: learning.LearningSettings, engine_installed: bool) -> di
     if planner is None:
         return None
     try:
-        summary = planner.summary(compute=True)
+        summary = planner.summary(compute=False)
     except Exception:
         logger.debug("Learning could not count its examples", exc_info=True)
         return None
     if summary is None:
         return None
     return {"examples": max(0, summary.examples), "needed": max(1, summary.needed),
-            "new_examples": max(0, summary.new_examples), "left_out": max(0, summary.left_out)}
+            "new_examples": max(0, summary.new_examples), "left_out": max(0, summary.left_out),
+            "waiting_for_tools": max(0, int(summary.by_reason.get("past_chat_waiting", 0))),
+            "same_start": max(0, summary.same_start)}
 
 
 def _iso(at: float | None) -> str | None:
@@ -1001,6 +1033,48 @@ def _comparing_now(version: int) -> bool:
         return False
 
 
+def _comparison_arms(items: Any) -> list[dict[str, Any]]:
+    arms = []
+    for arm in items if isinstance(items, list) else ():
+        if not isinstance(arm, dict) or arm.get("role") not in ("new", "baseline", "main"):
+            continue
+        arms.append({
+            "key": _text(arm.get("key"), 32), "label": _text(arm.get("label"), 128), "role": arm["role"],
+            "ran": max(0, int(arm.get("ran") or 0)), "cached": max(0, int(arm.get("cached") or 0)),
+            "seconds_per_task": float(arm["seconds_per_task"]) if arm.get("seconds_per_task") is not None else None,
+            "cloud_tokens_per_task": int(arm["cloud_tokens_per_task"]) if arm.get("cloud_tokens_per_task") is not None
+            else None,
+        })
+    return arms[:8]
+
+
+def _trade_off_view(found: Any, recommend: str | None) -> dict[str, Any] | None:
+    """L-10: the offer where the main model did clearly better, with both scores and what the new version
+    gives in return; None for any other offer."""
+
+    if not isinstance(found, dict) or recommend is None or found.get("kind") != recommend:
+        return None
+    gains = [item for item in found.get("gains") or () if item in ("faster", "on_this_computer")]
+    if not gains:
+        return None
+
+    def seconds(value: Any) -> float | None:
+        number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        return float(value) if number and value >= 0 else None
+
+    return {
+        "kind": recommend, "total": max(0, int(found.get("total") or 0)),
+        "new_passed": max(0, int(found.get("new_passed") or 0)),
+        "new_counted": max(0, int(found.get("new_counted") or 0)),
+        "main_passed": max(0, int(found.get("main_passed") or 0)),
+        "main_counted": max(0, int(found.get("main_counted") or 0)),
+        "new_seconds_per_task": seconds(found.get("new_seconds_per_task")),
+        "main_seconds_per_task": seconds(found.get("main_seconds_per_task")),
+        "main_local": found["main_local"] if isinstance(found.get("main_local"), bool) else None,
+        "gains": list(dict.fromkeys(gains)),
+    }
+
+
 def _comparison_view(item: Any) -> dict[str, Any] | None:
     """A ready version's comparison: waiting, running (with its real denominator), paused, or its result."""
 
@@ -1019,22 +1093,15 @@ def _comparison_view(item: Any) -> dict[str, Any] | None:
         "version": item.version, "state": state,
         "done": max(0, int(progress.get("done") or 0)) if state != "done" else 0,
         "total": max(0, int(progress.get("total") or 0)) if state != "done" else 0,
-        "compared_at": None, "arms": [], "rows": [], "verdict": None, "line": "", "recommend": None, "note": "",
+        "compared_at": None, "arms": [], "rows": [], "verdict": None, "line": "", "recommend": None,
+        "trade_off": None, "note": "",
         "coding_left_out": False, "baseline_unavailable": False, "main_unavailable": None, "reviewed": False,
     }
     if result is None:
+        # While it runs: the models in it, so its line names only those (FL2).
+        view["arms"] = _comparison_arms(progress.get("arms"))
         return view
-    arms = []
-    for arm in result.get("arms") or ():
-        if arm.get("role") not in ("new", "baseline", "main"):
-            continue
-        arms.append({
-            "key": _text(arm.get("key"), 32), "label": _text(arm.get("label"), 128), "role": arm["role"],
-            "ran": max(0, int(arm.get("ran") or 0)), "cached": max(0, int(arm.get("cached") or 0)),
-            "seconds_per_task": float(arm["seconds_per_task"]) if arm.get("seconds_per_task") is not None else None,
-            "cloud_tokens_per_task": int(arm["cloud_tokens_per_task"]) if arm.get("cloud_tokens_per_task") is not None
-            else None,
-        })
+    arms = _comparison_arms(result.get("arms"))
     keys = {arm["key"] for arm in arms}
     rows = []
     for row in result.get("rows") or ():
@@ -1046,17 +1113,19 @@ def _comparison_view(item: Any) -> dict[str, Any] | None:
             "cells": [{"key": key, "passed": max(0, int(value)), "counted": max(0, int(counted.get(key, row.get("total") or 0)))}
                       for key, value in (row.get("passed") or {}).items() if key in keys],
             "verdict": row.get("verdict") if row.get("verdict") in _VERDICTS else "too_few",
+            "main_verdict": row.get("main_verdict") if row.get("main_verdict") in _VERDICTS else None,
         })
     overall = result.get("overall") or {}
+    recommend = overall.get("recommend") if overall.get("recommend") in _ROW_KINDS - {"own_work"} else None
     view.update({
         "compared_at": _iso(result.get("compared_at")), "arms": arms, "rows": rows,
         "verdict": overall.get("verdict") if overall.get("verdict") in _OVERALL else "unclear",
         "line": _text(overall.get("line"), 400),
-        "recommend": overall.get("recommend") if overall.get("recommend") in _ROW_KINDS - {"own_work"} else None,
+        "recommend": recommend, "trade_off": _trade_off_view(overall.get("trade_off"), recommend),
         "note": _text(result.get("note"), 400), "coding_left_out": bool(result.get("left_out")),
         "baseline_unavailable": bool(result.get("baseline_unavailable")),
         "main_unavailable": result.get("main_unavailable") if result.get("main_unavailable") in (
-            "no_main_model", "sign_in_unsupported", "main_failed") else None,
+            "no_main_model", "sign_in_unsupported", "main_failed", "limit") else None,
         "reviewed": bool(result.get("reviewed_at")),
     })
     return view
@@ -1135,10 +1204,10 @@ def _needs_you(settings: learning.LearningSettings) -> list[dict[str, Any]]:
             for item in items[:20] if item.get("type") in ("compare", "keep", "retrain")]
 
 
-def _no_training(runner: dict[str, Any]) -> dict[str, Any]:
+def _no_training(runner: dict[str, Any], *, can_train_now: bool = False) -> dict[str, Any]:
     return {"state": "none", "job_id": None, "version": None, "step": 0, "steps_total": None,
             "checkpoint_step": None, "seconds_left": None, "pause_reason": None, "resumes": None,
-            "failure": None, "recovered": None, "trigger": None, "can_train_now": False, "runner": runner}
+            "failure": None, "recovered": None, "trigger": None, "can_train_now": can_train_now, "runner": runner}
 
 
 def _training(settings: learning.LearningSettings) -> dict[str, Any]:
@@ -1159,7 +1228,10 @@ def _training(settings: learning.LearningSettings) -> dict[str, Any]:
         supervisor = runner.supervisor
         job = supervisor.jobs.current() if learning.store_exists() else None
         if job is None or job.state not in _SHOWN_STATES:
-            return _no_training(runner_view)
+            # L-5: the examples pass and the next run is about to be planned: Train now plans it at once.
+            return _no_training(runner_view, can_train_now=(
+                status.reason == "planning" and not settings.paused and settings.train_where == "this_computer"
+                and bool(supervisor.engine.ready())))
         state, reason = job.state, job.pause_reason
         remote = job.backend == "hugging_face"
         if state in LIVE and supervisor.live_job_id() != job.id and not remote:
@@ -1171,9 +1243,12 @@ def _training(settings: learning.LearningSettings) -> dict[str, Any]:
         resumes = None
         if state == "paused":
             resumes = "ask" if reason in HELD else "when_free" if job.trigger == "train_now" else "quiet_hours"
-        can_train_now = (
-            not settings.paused and supervisor.engine.ready()
-            and state in ("planned", "paused") and settings.train_where == "this_computer" and not remote
+        can_train_now = not settings.paused and (
+            (state in ("planned", "paused") and settings.train_where == "this_computer" and not remote
+             and supervisor.engine.ready())
+            # L-7: the newest version couldn't start; Train now plans a new one (it never does by itself).
+            or (status.reason == "couldnt_start"
+                and (settings.train_where == "hugging_face" or supervisor.engine.ready()))
         )
         failure = None
         if state == "failed":
@@ -1738,18 +1813,52 @@ def _target(action: str, command: dict[str, Any]) -> str:
     return "learning:settings"
 
 
+def _waits_words(outcome: Any, then: str) -> str:
+    """Why a plan the person asked for didn't happen, in the Personal model view's own words for that block
+    (L-8); ``then`` begins what happens once it clears ("Training starts", "Row-Bot retrains without that chat")."""
+
+    summary = outcome.summary
+    if outcome.reason == "narrow_data":
+        same = (f": {summary.same_start:,} of {summary.examples:,} start the same way"
+                if summary is not None and summary.same_start else "")
+        return f"Needs more varied examples{same}. {then} once your examples cover more kinds of work."
+    if outcome.reason == "no_data":
+        count = f": {summary.examples:,} of {summary.needed:,} so far" if summary is not None else ""
+        return f"Needs more examples{count}. {then} once there are enough."
+    if outcome.reason == "up_to_date":
+        return ("Your personal model has learned from everything so far. The next version trains once there are "
+                "enough new examples.")
+    if outcome.reason == "no_engine":
+        return "The training engine and starting model need downloading first."
+    return "Row-Bot couldn’t get your examples ready to train. Try again later."
+
+
 def _train(action: str, job_id: str) -> str:
     """The person's action on the current training run: what happened, in words."""
 
     from row_bot.learning import runner as runner_module
     from row_bot.learning.training.supervisor import TrainingError
 
-    supervisor = runner_module.get().supervisor
+    runner = runner_module.get()
+    supervisor = runner.supervisor
     try:
+        if action == "train_now":
+            # No run to train yet (L-5), or the newest version couldn't start (L-7): plan one now.
+            outcome = runner.plan_now()
+            if outcome is not None and outcome.job is None and outcome.reason not in ("current", "later"):
+                return _waits_words(outcome, "Training starts")
+            if outcome is not None and outcome.job is not None:
+                if outcome.job.backend == "hugging_face":
+                    runner_module.start_background()
+                    return f"v{outcome.job.version} is planned on Hugging Face."
+                job_id = outcome.job.id
         if action in ("train_now", "continue_training"):
             job = supervisor.train_now(job_id or None)
             if job.state == "waiting":
-                summary = "Training starts when Row-Bot is free."
+                # What it waits for (L-2): Row-Bot's own idle chat model was already asked to give the card back.
+                summary = ("Training starts when Row-Bot is free." if supervisor.lease.read().busy
+                           else "Training starts when the graphics card is free." if not supervisor.gpu_free()
+                           else "Training starts when this computer has the memory free.")
             elif job.recovered == "start_over":
                 summary = "Training starts again from the beginning."
             elif job.steps_done:
@@ -1919,7 +2028,9 @@ def _use_action(action: str, wire: dict[str, Any]) -> str:
             if outcome.job is None:
                 if outcome.reason == "current":
                     return "A new version is already planned. It trains without that chat."
-                return "Row-Bot retrains once there are enough examples without that chat."
+                # L-8: the real block, as the Training section words it (the Needs you line goes: it waits on
+                # the examples alone, and Row-Bot remembers the retrain).
+                return _waits_words(outcome, "Row-Bot retrains without that chat")
             return f"v{outcome.job.version} is planned without that chat. It trains during quiet hours."
         if action == "dismiss":
             versions.dismiss(wire["item_id"])

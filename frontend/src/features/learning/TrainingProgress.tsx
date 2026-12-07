@@ -334,6 +334,24 @@ export function trainingView(
           actions: ask,
           announce: `You stopped ${run}.`,
         };
+      // L-2: the runner says what it waits for now. Once you're done, that may be the graphics card.
+      const room =
+        training.runner.state === 'waiting' &&
+        (training.runner.reason === 'gpu_busy' ||
+          training.runner.reason === 'memory_busy')
+          ? training.runner.reason
+          : null;
+      if (room)
+        return {
+          title:
+            room === 'gpu_busy'
+              ? `${Run} paused at ${steps}. It continues when the graphics card is free.`
+              : `${Run} paused at ${steps}. It continues when this computer has the memory free.`,
+          detail: [WAITING_FOR[room], recovered].filter(Boolean).join(' '),
+          progress,
+          actions: trainNow,
+          announce: `${Run} paused.`,
+        };
       const when =
         training.pause_reason === 'learning_paused' ||
         training.pause_reason === 'learning_off'
@@ -368,6 +386,20 @@ export function trainingView(
       };
     }
     case 'evaluating':
+      // L-7: its version couldn't start, and the next one waits for you (never trained by itself).
+      if (training.runner.reason === 'couldnt_start') {
+        const name = training.version
+          ? `v${training.version}`
+          : 'the newest version';
+        return {
+          title: `The next version waits for you: ${name} couldn’t start.`,
+          detail: `Trained the same way, a new version would likely stop at the same check, so Row-Bot doesn’t train one by itself. Try ${name} again, or train a new version now.`,
+          actions: training.can_train_now
+            ? [{ label: 'Train a new version', action: 'train_now' }]
+            : [],
+          announce: 'The next version waits for you.',
+        };
+      }
       // The version's own card says how it is being prepared and made ready.
       if (
         training.version &&
@@ -407,10 +439,21 @@ export function trainingView(
     }
     case 'none': {
       const reason = training.runner.reason;
+      // L-4: the count is made in the background, never while the view waits for it.
+      if (reason === 'counting')
+        return {
+          title: 'Counting your examples…',
+          detail:
+            'On a large profile this takes a minute or two. The count shows here when it’s done.',
+          actions: [],
+          announce: '',
+        };
       if (reason === 'no_data' && examples)
         return {
           title: `Needs more examples · ${examplesWords(examples.examples, examples.needed)}`,
-          detail: `Training starts once Row-Bot has ${plural(examples.needed, 'example')} of your work it can learn from. Keep using Row-Bot; Teach on a reply that went wrong helps too.`,
+          detail: examples.waiting_for_tools
+            ? `${plural(examples.waiting_for_tools, 'reply', 'replies')} from your past chats count once you have one chat here that uses a tool, such as a search or a calculation.`
+            : `Training starts once Row-Bot has ${plural(examples.needed, 'example')} of your work it can learn from. Keep using Row-Bot; Teach on a reply that went wrong helps too.`,
           actions: [],
           announce: '',
         };
@@ -421,14 +464,26 @@ export function trainingView(
           actions: [],
           announce: '',
         };
+      // FL13: trained mostly on one kind of work, a personal model does everything that way.
+      if (reason === 'narrow_data')
+        return {
+          title: examples?.same_start
+            ? `Needs more varied examples · ${examples.same_start.toLocaleString()} of ${examples.examples.toLocaleString()} start the same way`
+            : 'Needs more varied examples',
+          detail:
+            'Trained mostly on one kind of work, a personal model learns to do everything that way. Training starts once your examples cover more kinds of work, so keep using Row-Bot for different things.',
+          actions: [],
+          announce: '',
+        };
+      // L-5: the examples pass; Train now plans them at once instead of at the runner's next pass.
       if (reason === 'planning')
         return {
-          title: examples
+          title: examples?.examples
             ? `Getting ${plural(examples.examples, 'example')} ready to train…`
             : 'Getting your examples ready to train…',
           detail:
             'Then it trains tonight in quiet hours, or sooner with Train now.',
-          actions: [],
+          actions: trainNow,
           announce: '',
         };
       if (reason === 'up_to_date') {

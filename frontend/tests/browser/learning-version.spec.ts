@@ -254,6 +254,29 @@ test('the personal model: needs more examples, training, preparing, making ready
   await shoot(page, info, 'model-export-failed');
 });
 
+test('L-4: while the examples are counted the Personal model says so, then shows the count', async ({
+  page,
+}, info) => {
+  await turnOn(page);
+  await l2c(page, 'setup');
+  await l2c(page, 'examples', 'counting');
+  await openModel(page);
+  await expect(
+    training(page).getByText('Counting your examples…'),
+  ).toBeVisible();
+  await expect(training(page).getByText(/Needs more examples/)).toHaveCount(0);
+  await shoot(page, info, 'model-counting-examples');
+
+  // The count is made: the open view reads Learning again by itself and shows it, as it did before.
+  await l2c(page, 'examples', '37');
+  await expect(
+    training(page).getByText(/^Needs more examples · 37 of 100/),
+  ).toBeVisible();
+  await expect(training(page).getByText('Counting your examples…')).toHaveCount(
+    0,
+  );
+});
+
 test('training waits while another app holds the graphics card', async ({
   page,
 }, info) => {
@@ -292,6 +315,82 @@ test('training waits while other apps hold the computer’s memory (O105)', asyn
     ),
   ).toBeVisible();
   await shoot(page, info, 'model-memory-busy');
+});
+
+test('L-2: a run a chat paused says it waits for the graphics card once you’re done', async ({
+  page,
+}, info) => {
+  await turnOn(page);
+  await l2c(page, 'setup');
+  await l2c(page, 'train');
+  await l2c(page, 'card-held');
+  await openModel(page);
+  await expect(
+    training(page).getByText(
+      'Training v1 paused at step 10 of 39. It continues when the graphics card is free.',
+    ),
+  ).toBeVisible();
+  await expect(
+    training(page).getByText(
+      /^Another app is using the graphics card’s memory/,
+    ),
+  ).toBeVisible();
+  await expect(training(page).getByText(/while you use Row-Bot/)).toHaveCount(
+    0,
+  );
+  await expect(
+    training(page).getByRole('button', { name: 'Train now' }),
+  ).toBeVisible();
+  await shoot(page, info, 'model-paused-waits-for-card');
+});
+
+test('L-5: Train now while the examples are got ready plans them at once', async ({
+  page,
+}, info) => {
+  await turnOn(page);
+  await l2c(page, 'setup');
+  await l2c(page, 'examples', '685');
+  await openModel(page);
+  await expect(
+    training(page).getByText('Getting 685 examples ready to train…'),
+  ).toBeVisible();
+  const trainNow = training(page).getByRole('button', { name: 'Train now' });
+  await expect(trainNow).toBeVisible();
+  await shoot(page, info, 'model-getting-ready');
+  await trainNow.click();
+  await expect(notice(page, 'Training started.')).toBeVisible();
+  await expect(
+    training(page).getByText(/^(Starting training v1…|Training v1 · step)/),
+  ).toBeVisible();
+});
+
+test('L-7: a version that couldn’t start holds the next one until you choose', async ({
+  page,
+}, info) => {
+  await turnOn(page);
+  await l2c(page, 'setup');
+  await l2c(page, 'train');
+  await l2c(page, 'finish');
+  await l2c(page, 'version', 'runtime-failed');
+  await openModel(page);
+  await expect(
+    version(page).getByText(/^v1 couldn’t start in LM Studio\./),
+  ).toBeVisible();
+  await expect(
+    training(page).getByText(
+      'The next version waits for you: v1 couldn’t start.',
+    ),
+  ).toBeVisible();
+  const again = training(page).getByRole('button', {
+    name: 'Train a new version',
+  });
+  await expect(again).toBeVisible();
+  await shoot(page, info, 'model-next-version-waits');
+  await again.click();
+  await expect(notice(page, 'Training started.')).toBeVisible();
+  await expect(
+    training(page).getByText(/^(Starting training v2…|Training v2 · step)/),
+  ).toBeVisible();
 });
 
 test('the Docker image says training is unavailable', async ({

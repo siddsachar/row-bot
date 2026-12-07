@@ -17,6 +17,7 @@ import {
   overnight,
   personalModel,
   runningRun,
+  trainingRun,
 } from './test-data';
 
 function show(io: LearningIO, view: LearningView = 'overview') {
@@ -254,23 +255,28 @@ it('Changes has its four filters, each with a real empty state', () => {
 });
 
 it('the header says when Learning next looks for things to improve', () => {
-  const tonight = new Date(Date.now() + 3 * 3_600_000);
-  tonight.setMinutes(0, 0, 0);
-  show(
-    fakeIO(
-      on({
-        quiet_hours: {
-          window_start: 1,
-          window_end: 5,
-          next_look_at: tonight.toISOString(),
-        },
-      }),
-    ),
-  );
+  // In the evening, the next look is the window's start at 1 AM tonight.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date(2026, 10, 28, 21, 0));
+    show(
+      fakeIO(
+        on({
+          quiet_hours: {
+            window_start: 1,
+            window_end: 5,
+            next_look_at: new Date(2026, 10, 29, 1, 0).toISOString(),
+          },
+        }),
+      ),
+    );
 
-  expect(
-    screen.getByText(/^Next look tonight at .+ · 0 of 2M tokens this month$/),
-  ).toBeVisible();
+    expect(
+      screen.getByText(/^Next look tonight at .+ · 0 of 2M tokens this month$/),
+    ).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('Overnight says what last night found and drafted, in counts', () => {
@@ -392,7 +398,7 @@ it('Changes lists drafts as Waiting to be tested, with why in counts, never as R
   });
   expect(
     within(sheet).getByText(
-      /you stopped it twice \(1 from past chats Learning read\)\. It rests only on what tools or web pages said, so it’s never used by itself\./,
+      /you stopped it twice \(1 from past chats Learning read\)\. It draws on what a tool or web page returned, so it’s never used by itself\./,
     ),
   ).toBeVisible();
   expect(within(sheet).getByText(/^Not tested yet\./)).toBeVisible();
@@ -707,4 +713,52 @@ it('Personal model: this computer says why it recommends a smaller model and wha
       /^Larger models need about 41 GB of RAM and virtual memory to train, and this computer has 36 GB\. Raise Windows’ virtual memory/,
     ),
   ).toBeVisible();
+});
+
+it('Personal model: while the examples are counted it says so in place of the setup states (L-4)', () => {
+  show(
+    fakeIO(
+      on({
+        personal_model: installedModel({ examples: null }),
+        training: trainingRun({
+          runner: { state: 'nothing_to_do', reason: 'counting' },
+        }),
+      }),
+    ),
+    'model',
+  );
+  expect(screen.getByText('Counting your examples…')).toBeVisible();
+  expect(
+    screen.queryByRole('heading', { name: 'No personal model yet' }),
+  ).toBeNull();
+});
+
+it('Personal model: examples that mostly start the same way say training waits for more kinds of work (FL13)', () => {
+  show(
+    fakeIO(
+      on({
+        personal_model: installedModel({
+          examples: {
+            examples: 97,
+            needed: 90,
+            new_examples: 97,
+            left_out: 0,
+            same_start: 93,
+          },
+        }),
+        training: trainingRun({
+          runner: { state: 'nothing_to_do', reason: 'narrow_data' },
+        }),
+      }),
+    ),
+    'model',
+  );
+  expect(
+    screen.getByText(
+      'Needs more varied examples · 93 of 97 start the same way',
+    ),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole('heading', { name: 'No personal model yet' }),
+  ).toBeNull();
 });

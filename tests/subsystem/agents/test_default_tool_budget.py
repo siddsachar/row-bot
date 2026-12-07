@@ -26,8 +26,10 @@ pytestmark = pytest.mark.subsystem
 
 # Provider-facing characters: about 9,500 tokens at four characters a token. The plan aimed at 32,000; the
 # owner chose about 36,000 to keep the helper, page, wait, process and setup tools bound, with room for the
-# next few tools: the plain chat was 35,920 when this was set (16 Nov 2026).
-BUDGET = 38_000
+# next few tools: the plain chat was 35,920 when this was set (16 Nov 2026). Raised to 39,000 (4 Dec 2026, 5.4.1)
+# to bind sandbox (1,848 characters, its detail in its help action): offered on demand, the model reached for one
+# in 3 of 15 runs where the person wanted something tried or shown safely; bound, in 13 to 15 of 15.
+BUDGET = 39_000
 SNAPSHOT = Path(__file__).resolve().parents[2] / "snapshots" / "tools" / "plain_chat_tool_set.txt"
 OPTIONAL_DEFAULT_MODULES = ("row_bot.tools.developer_tool", "row_bot.tools.chart_tool", "row_bot.tools.browser_tool")
 MODEL = "anthropic:claude-test"
@@ -143,9 +145,12 @@ def test_a_tool_offered_on_demand_runs_when_called_by_its_own_name(plain_chat):
     assert seen == ["speak"]
 
 
-def test_a_destructive_tool_found_by_search_asks_on_the_same_card(plain_chat):
+@pytest.mark.parametrize("low_latency", ["0", "1"])
+def test_a_destructive_tool_found_by_search_asks_on_the_same_card(plain_chat, monkeypatch, low_latency):
     """Security: deferring a tool never removes its approval. task_delete, found with tool_search and run
     through tool_invoke, asks the person exactly as it did when it was bound."""
+    monkeypatch.setenv("ROW_BOT_LOW_LATENCY", low_latency)
+
     def search_and_invoke(graph, on_demand):
         bound = graph.tools.tools_by_name
         found = json.loads(bound["tool_search"].invoke({"query": "delete a task", "limit": 5}))["results"]
@@ -158,7 +163,9 @@ def test_a_destructive_tool_found_by_search_asks_on_the_same_card(plain_chat):
     assert "not found" in str(result)
 
 
-def test_under_block_a_destructive_tool_offered_on_demand_is_refused(plain_chat):
+@pytest.mark.parametrize("low_latency", ["0", "1"])
+def test_under_block_a_destructive_tool_offered_on_demand_is_refused(plain_chat, monkeypatch, low_latency):
+    monkeypatch.setenv("ROW_BOT_LOW_LATENCY", low_latency)
     plain_chat.approval = "block"
 
     def search_and_invoke(graph, on_demand):
@@ -174,9 +181,56 @@ def test_under_block_a_destructive_tool_offered_on_demand_is_refused(plain_chat)
     assert plain_chat.asked == []
 
 
-def test_a_profile_with_its_own_tool_list_binds_exactly_that_list(plain_chat):
+@pytest.mark.parametrize("low_latency", ["0", "1"])
+def test_a_profile_with_its_own_tool_list_binds_exactly_that_list(plain_chat, monkeypatch, low_latency):
+    monkeypatch.setenv("ROW_BOT_LOW_LATENCY", low_latency)
     plain_chat.allowlist = ("sound", "task")
     bound, on_demand = plain_chat.graph()
 
     assert {"speak", "make_music", "transcribe", "task_create", "task_delete", "task_run_now"} <= set(bound)
     assert not on_demand
+
+
+def test_low_latency_reduces_eager_schemas_without_losing_authorized_tools(plain_chat, monkeypatch):
+    monkeypatch.delenv("ROW_BOT_LOW_LATENCY", raising=False)
+    ordinary, ordinary_deferred = plain_chat.graph()
+    ordinary_size = sum(_chars(tool) for tool in ordinary.values())
+
+    monkeypatch.setenv("ROW_BOT_LOW_LATENCY", "1")
+    eager, deferred = plain_chat.graph()
+
+    assert {"search_conversations", "search_memory", "save_memory", "ask_person", "run_command"} <= set(eager)
+    assert set(eager) | set(deferred) == set(ordinary) | set(ordinary_deferred)
+    assert not set(eager) & set(deferred)
+    assert "delegate_work" in deferred and "page_update" in deferred
+    assert sum(_chars(tool) for tool in eager.values()) < ordinary_size * 0.8
+
+    # The graph cache separates modes and returns the original schema set when disabled.
+    monkeypatch.delenv("ROW_BOT_LOW_LATENCY", raising=False)
+    restored, restored_deferred = plain_chat.graph()
+    assert set(restored) == set(ordinary)
+    assert set(restored_deferred) == set(ordinary_deferred)
+
+
+@pytest.mark.parametrize("low_latency", ["0", "1"])
+def test_compact_schemas_do_not_restore_a_disabled_tool_group(plain_chat, monkeypatch, low_latency):
+    monkeypatch.setenv("ROW_BOT_LOW_LATENCY", low_latency)
+    plain_chat.enabled = [name for name in plain_chat.enabled if name != "memory"]
+
+    bound, deferred = plain_chat.graph()
+
+    assert not {"search_memory", "save_memory"} & (set(bound) | set(deferred))
+
+
+@pytest.mark.parametrize("window", [16_384, 32_768])
+def test_compact_schemas_preserve_small_context_restrictions(plain_chat, monkeypatch, window):
+    monkeypatch.setattr(plain_chat.agent, "get_context_size", lambda *args, **kwargs: window)
+    monkeypatch.delenv("ROW_BOT_LOW_LATENCY", raising=False)
+    ordinary, ordinary_deferred = plain_chat.graph()
+    monkeypatch.setenv("ROW_BOT_LOW_LATENCY", "1")
+
+    bound, deferred = plain_chat.graph()
+
+    assert set(bound) | set(deferred) == set(ordinary) | set(ordinary_deferred)
+    assert {"search_memory", "save_memory", "run_command"} <= set(bound)
+    assert {"task_create", "read_url", "calculate"} <= set(deferred)

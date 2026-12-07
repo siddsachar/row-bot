@@ -46,6 +46,7 @@ import {
   type MenuAction,
 } from '../../ui/primitives';
 import ResourceSetup from './ResourceSetup';
+import PhoneNotices from './PhoneNotices';
 export { MediaPreview as Media } from './MediaPreview';
 import ComposerControls from './ComposerControls';
 import VoiceControls from './VoiceControls';
@@ -80,7 +81,7 @@ import WaitingMessages, {
   type WaitingAction,
   type WaitingMessage,
 } from './WaitingMessages';
-import { WaitsStrip } from './Waits';
+import { useWaits, WaitingChip, WaitsStrip } from './Waits';
 import ContextUsage from './ContextUsage';
 import ContextLine from './ContextLine';
 import DelegatedActivity, {
@@ -324,6 +325,7 @@ export default function Conversation({
   onResourceOpened,
   onResourceRemoved,
   onNewChat = () => undefined,
+  newChatOpening = false,
   focusConversationId,
   onComposerFocused,
   firstPrompt,
@@ -342,6 +344,8 @@ export default function Conversation({
   /** A resource is being removed (Undo on its card): close its panels. */
   onResourceRemoved?: (resourceRef: string) => void;
   onNewChat?: () => void;
+  /** New chat is on its way: Enter here waits, and the text moves to it (F17). */
+  newChatOpening?: boolean;
   focusConversationId?: string | null;
   onComposerFocused?: () => void;
   firstPrompt?: { conversationId: string; text: string } | null;
@@ -622,6 +626,8 @@ export default function Conversation({
   const chatContentRef = useRef<HTMLDivElement>(null);
   const chatWorkspaceRef = useRef<HTMLDivElement>(null);
   const [narrowChat, setNarrowChat] = useState(false);
+  // What chats wait for: read once for the header's chip and the strip (V18).
+  const waits = useWaits();
   const [roomyChat, setRoomyChat] = useState(false);
   const contextHost = useContextHost();
   const compactPlacement = contextPlacement === 'compact';
@@ -1785,6 +1791,8 @@ export default function Conversation({
     tapped?: Tapped,
   ) {
     const outgoing = example ? { text: example, attachments } : draft;
+    // New chat is opening: what was typed goes with it, not into this chat (F17).
+    if (!example && newChatOpening) return;
     // A message typed while Row-Bot's turn waits on one question answers it,
     // in the person's own words ("done, signed in"), and the turn goes on.
     const waiting = example || questionChecked ? null : waitingApproval(state);
@@ -2769,6 +2777,11 @@ export default function Conversation({
       onManageConversation={manageConversation}
       onManageBrowser={manageBrowser}
       onDeleteConversation={() => deleteConversation()}
+      learningMenu={learningMenuItem({
+        id,
+        title: state.conversation?.id === id ? state.conversation.title : '',
+        incognito,
+      })}
       onOpenSuggestion={(suggestion) => {
         onPanel(suggestion.descriptor);
         controller.dismissSuggestion(suggestion);
@@ -3715,6 +3728,19 @@ export default function Conversation({
             leading={headerLeading}
             incognito={incognito}
             workingOn={workingOn}
+            waiting={
+              id ? (
+                <WaitingChip
+                  conversationId={id}
+                  waits={waits.waits}
+                  onOpen={
+                    (hosted || compactContext) && !contextShown && contextReady
+                      ? toggleContext
+                      : undefined
+                  }
+                />
+              ) : undefined
+            }
             // Incognito is in + › Chat settings on a phone (B2).
             menuActions={headerMenu}
             trailingMenuActions={(() => {
@@ -3725,6 +3751,8 @@ export default function Conversation({
             })()}
             breadcrumb={breadcrumb}
           >
+            {/* A phone has no sidebar: a sandbox or a view-only tab says so here, one icon (R7). */}
+            {phone && <PhoneNotices combined />}
             {missingReceipt &&
               (missingReceipt.key === steeringKey ||
                 missingReceipt.key === submitKey ||
@@ -4305,7 +4333,9 @@ export default function Conversation({
               onAction={waitingAction}
             />
             {/* Conversation details list the waits while they show. */}
-            {!detailsShown && <WaitsStrip conversationId={id ?? ''} />}
+            {!detailsShown && (
+              <WaitsStrip conversationId={id ?? ''} waits={waits} />
+            )}
             <div
               className="composer-field"
               ref={composerFieldRef}

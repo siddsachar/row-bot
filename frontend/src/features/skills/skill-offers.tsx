@@ -61,7 +61,15 @@ export function useChatSkillOffers(
     }
     controller.skillOffers(conversationId).then(
       (value) => {
-        if (value?.conversation_id === conversationId) setPage(value);
+        if (value?.conversation_id !== conversationId) return;
+        // The same offers keep the same page: a new one, read as every turn
+        // settles, drew each reply of a long chat again (L-b).
+        setPage((page) =>
+          page?.conversation_id === value.conversation_id &&
+          page.revision === value.revision
+            ? page
+            : value,
+        );
       },
       () => {},
     );

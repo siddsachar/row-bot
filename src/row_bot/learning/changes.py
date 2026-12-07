@@ -33,6 +33,11 @@ L3a drafts **lessons**, **ways of working** and **skill** creates or patches as 
 **E9 at use time**: a change's words may not add recipients, links, credentials or permissions
 (``evolution.injection_problems``), checked again when it is used and after every Edit.
 
+**A skill edit never writes over later changes to its skill** (L-c): it is a whole new text for the skill,
+written against what the skill said when it was drafted. If the skill changed since, by the person, an agent or
+a sandbox, Use refuses it and it waits for Test again; if the skill changed after it went in, Undo refuses too
+(putting the backup back would remove those changes) and the person changes the skill in Skills instead.
+
 What the person's changes are lives with evolution's proposals (``controlled_evolution.json``) and the
 ways-of-working file, both outside ``learning.db``: changes in use stay in use while Learning is off or
 paused and after "Delete learning data" (UX §8). ``learning.db`` keeps the provenance: each lesson's
@@ -80,7 +85,7 @@ _TYPES = {"lesson": "lesson", "behaviour": "way_of_working", "create_skill": "sk
 class ChangeError(ValueError):
     """A refused action; ``code`` is stable (``not_found``, ``not_ready``, ``edited``, ``not_in_use``,
     ``e9``, ``never_automatic``, ``running``, ``claude_plan``, ``empty``, ``too_long``, ``unknown_slot``,
-    ``slot_full``, ``apply_failed``)."""
+    ``slot_full``, ``apply_failed``, ``skill_changed``, ``skill_changed_since_use``)."""
 
     def __init__(self, code: str, detail: str = "") -> None:
         self.code = code
@@ -92,7 +97,8 @@ class ChangeError(ValueError):
 class TestPlan:
     """How much one change's test runs (the product's defaults; the paper's own runs set more).
 
-    Own work: up to ``own`` hidden problems of its kind (held-out corrections first) and ``other`` of other
+    Own work: the hidden problems from the chats its evidence came from (up to ``related``, more than ``own``
+    when there are), then up to ``own`` of its kind (held-out corrections first) and ``other`` of other
     kinds, ``repeats`` runs per arm. Packs: up to ``visible_own`` visible tasks of its kind and
     ``visible_other`` of each other pack, ``hidden_own`` of its pack's hidden tasks (``repeats`` runs) and
     ``harder_own`` of the harder split (O31), through the real runtime unless ``runtime`` is off. Practice (L4b, in
@@ -109,6 +115,7 @@ class TestPlan:
     task_tokens: int = 150_000
     runtime: bool = True
     practice: int = 0
+    related: int = 16
 
     @classmethod
     def of(cls, method: Any = None, **overrides: Any) -> TestPlan:
@@ -141,12 +148,15 @@ class Result:
     stopped: str = ""
     tested_at: float = 0.0
     problems: int = 0
+    # Too few of its own kind of work's chats to tell any difference from chance (``evaluation.can_tell``).
+    too_small: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {"verdict": self.verdict, "rows": self.rows, "note": self.note, "tokens": int(self.tokens),
                 "local_tokens": int(self.local_tokens), "own": self.own, "rest": self.rest,
                 "runs": list(self.runs)[:64], "small": bool(self.small), "stopped": self.stopped,
-                "tested_at": round(float(self.tested_at), 3), "problems": int(self.problems)}
+                "tested_at": round(float(self.tested_at), 3), "problems": int(self.problems),
+                "too_small": bool(self.too_small)}
 
 
 # ── Reading changes ─────────────────────────────────────────────────────────
@@ -230,6 +240,51 @@ def e9_problems(proposal: Mapping[str, Any]) -> list[str]:
     """E9 at use time: what the change's words would add (recipient, url, credential, permission)."""
 
     return _evolution().injection_problems(words_of(proposal))
+
+
+# ── A skill edit and later changes to its skill (L-c) ───────────────────────
+
+
+def _skill_now(proposal: Mapping[str, Any]) -> str | None:
+    return _evolution().skill_instructions_digest(str((proposal.get("payload") or {}).get("target_skill") or ""))
+
+
+def skill_changed_since_test(proposal: Mapping[str, Any]) -> bool:
+    """A skill edit (``patch_skill``) is a whole new text for its skill, written against what the skill said
+    when it was drafted, or when the person last asked to test it on what the skill says now (``skill_base``).
+    True when the skill says something else now, or nothing recorded what it said (drafted before Learning kept
+    it): using it would write over the later words."""
+
+    if proposal.get("proposal_type") != "patch_skill":
+        return False
+    base = block(proposal).get("skill_base")
+    return not base or base != _skill_now(proposal)
+
+
+def skill_changed_since_use(proposal: Mapping[str, Any]) -> bool:
+    """A skill edit in use whose skill changed after it went in: Undo, which puts the backup back, would remove
+    those changes too. What Learning wrote is ``skill_written``; a change used before Learning kept that wrote
+    its own text, so that is what the skill says while nothing changed it."""
+
+    if proposal.get("proposal_type") != "patch_skill":
+        return False
+    written = block(proposal).get("skill_written") or _evolution().instructions_digest(
+        str((proposal.get("payload") or {}).get("updated_instructions") or ""))
+    return written != _skill_now(proposal)
+
+
+def skill_of(proposal: Mapping[str, Any]) -> str:
+    """The skill a skill edit changes, by the name Skills shows ("" for any other change)."""
+
+    if proposal.get("proposal_type") != "patch_skill":
+        return ""
+    from row_bot import skills
+
+    name = str((proposal.get("payload") or {}).get("target_skill") or "")
+    if not skills.skills_loaded():
+        skills.load_skills()
+    found = skills.get_skill(name)
+    return found.display_name if found is not None else name
 
 
 # ── What is in use now ──────────────────────────────────────────────────────
@@ -412,6 +467,7 @@ class Tester:
         self.check_model = check_model
         # ``learning_meta`` for a strategy trial's own tests (they count toward the trials' share, E13).
         self.purpose = purpose
+        self._told_at = 0.0
 
     @property
     def store(self) -> Any:
@@ -452,6 +508,11 @@ class Tester:
             atomic.write_text(path, json.dumps(current, sort_keys=True))
         except OSError:
             logger.debug("Learning couldn't save its test's progress", exc_info=True)
+        now = float(self.clock())
+        if "state" in values or now - self._told_at >= gate.PROGRESS_SECONDS:
+            # Started, moved on or ended (done, stopped, failed): the screens read it again (O127, FL5).
+            self._told_at = now
+            gate.changed()
 
     # ── One change ─────────────────────────────────────────────────────
 
@@ -479,27 +540,42 @@ class Tester:
                            subject_kind="attempt", subject_id=str(meta.get("attempt_id") or "") or None),
         ]
 
-    def _visible(self, kind: str, container: bool, practice: Sequence[Any] | None = None) -> list[Any]:
+    def _visible(self, kind: str, container: bool, practice: Sequence[Any] | None = None,
+                 plan: TestPlan | None = None) -> list[Any]:
         from row_bot.learning.packs import PACKS, visible_tasks
 
+        plan = plan or self.plan
         chosen = []
         for pack in PACKS:
             if pack == "small_coding" and not container:
                 continue
-            take = self.plan.visible_own if pack == kind else self.plan.visible_other
+            take = plan.visible_own if pack == kind else plan.visible_other
             chosen.extend(visible_tasks([pack])[: max(0, take)])
-        if kind in PACKS and self.plan.harder_own:
+        if kind in PACKS and plan.harder_own:
             from row_bot.learning.packs import harder
 
             chosen.extend([task for task in harder.tasks([kind])
-                           if container or task.verifier.kind != "code_tests"][: self.plan.harder_own])
-        if self.plan.practice > 0 and kind in PACKS:
+                           if container or task.verifier.kind != "code_tests"][: plan.harder_own])
+        if plan.practice > 0 and kind in PACKS:
             from row_bot.learning import practice as practice_module
 
             made = list(practice) if practice is not None else practice_module.pool(self.store, kind)
             chosen.extend([task for task in made if container or task.verifier.kind != "code_tests"][
-                : self.plan.practice])
+                : plan.practice])
         return chosen
+
+    def _smaller(self) -> list[TestPlan]:
+        """The plan, then the smaller tests tried when it doesn't fit what the month has left (FL1): one run of
+        each hidden problem (O84's three when the limit allows), then mostly its own kind of work, four problems of it."""
+
+        one = replace(self.plan, repeats=1)
+        own = replace(one, visible_other=0, harder_own=0, own=min(one.own, 4), other=min(one.other, 1),
+                      hidden_own=min(one.hidden_own, 2), practice=min(one.practice, 2), related=min(one.related, 4))
+        found: list[TestPlan] = []
+        for plan in (self.plan, one, own):
+            if plan not in found:
+                found.append(plan)
+        return found
 
     def test(self, change_id: str, *, should_stop: Callable[[], bool] = lambda: False) -> Result:
         """Test one drafted change now and keep the result on it (and its Attempt). Raises
@@ -543,24 +619,31 @@ class Tester:
         main_ref = self._main()
         arms = self.arms(proposal, main_ref)
         container = self._has_container()
-        visible = self._visible(kind, container, practice)
         meter = meter if meter is not None else (self._meter or evaluation.TokenMeter.for_month)()
         budget = evaluation.Budget(task_tokens=self.plan.task_tokens)
         # A trial's arms each pay for their whole test: a result one arm kept would make the next arm's cheaper
         # (equal budget, pre-registration §4).
         cache = evaluation.ArmCache(self._root, clock=self.clock) if leave_out is None else None
-        focus = evaluation.Focus(kind, own=self.plan.own, other=self.plan.other)
         packs = [kind] if kind in kinds.FAMILIES and (container or kind != "small_coding") else []
         verifiers = None if container else ["answer", "json_answer", "file", "app_state"]
-        focus = _with_pack_limit(focus, self.plan.hidden_own)
-        hidden_total = 0
-        if self.store.exists():
-            try:
-                hidden_total = evaluation.audit_size(asked_by=ASKED_BY, store=self.store, packs=packs, verifiers=verifiers,
-                                                     focus=focus, leave_out=leave_out)
-            except Exception:  # noqa: BLE001 - no vault yet: nothing hidden to run
-                hidden_total = 0
-        total = (len(visible) * self.plan.visible_repeats + hidden_total * self.plan.repeats) * len(arms)
+        cloud = 0 if _local(main_ref) else len(arms)
+        # Its own work is first the hidden problems from the chats its evidence came from (L-a).
+        chats = self._chats_of(meta)
+        # A change's own test is sized to what the month has left, so it finishes instead of stopping half-run
+        # (FL1); a trial's arms keep the trial's size (equal budget, pre-registration §4).
+        plans = self._smaller() if leave_out is None and cloud else [self.plan]
+        for plan in plans:
+            visible = self._visible(kind, container, practice, plan)
+            focus = _with_pack_limit(evaluation.Focus(kind, own=plan.own, other=plan.other, conversations=chats,
+                                                      related=plan.related), plan.hidden_own)
+            hidden_total = self._hidden_size(packs, verifiers, focus, leave_out)
+            runs = len(visible) * plan.visible_repeats + hidden_total * plan.repeats
+            if len(plans) == 1 or meter.fits(runs * cloud):
+                break
+        else:
+            # Not even its smallest test fits: the change waits for next month's limit.
+            return Result("stopped", stopped=meter.note(), tested_at=float(self.clock()))
+        total = runs * len(arms)
         if progress:
             self._progress(change_id=str(proposal.get("id") or ""), title=str(proposal.get("title") or ""),
                            state="running", done=0, total=total, started_at=float(self.clock()))
@@ -586,7 +669,7 @@ class Tester:
         try:
             shown = evaluation.compare(arms, tasks=visible, runner=runner, cache=cache, meter=meter, store=self.store,
                                        client=client, clock=self.clock, on_case=counted, budget=budget,
-                                       repeats=self.plan.visible_repeats, kind_key=_family_key,
+                                       repeats=plan.visible_repeats, kind_key=_family_key,
                                        save=leave_out is None) if visible else None
             hidden = None
             if hidden_total and not (shown is not None and shown.stopped):
@@ -596,7 +679,7 @@ class Tester:
                 hidden = evaluation.audit_check(
                     arms, asked_by=ASKED_BY, store=self.store, client=client, runner=runner, cache=cache,
                     meter=meter, clock=self.clock, packs=packs, verifiers=verifiers, budget=budget,
-                    on_progress=hidden_progress, repeats=self.plan.repeats, combine_with=shown, kind_key=_family_key,
+                    on_progress=hidden_progress, repeats=plan.repeats, combine_with=shown, kind_key=_family_key,
                     focus=focus, leave_out=leave_out, save=leave_out is None)
         except _Stop:
             if progress:
@@ -608,10 +691,37 @@ class Tester:
                     close()
                 except Exception:  # noqa: BLE001
                     logger.debug("Learning couldn't stop its evaluation worker", exc_info=True)
-        result = self._result(kind, shown, hidden)
+        result = self._result(kind, shown, hidden, self._unchecked(focus) if hidden_total else 0)
         if progress:
             self._progress(state="done", done=done[0])
         return result
+
+    def _chats_of(self, meta: Mapping[str, Any]) -> frozenset[str] | None:
+        """The chats a change's evidence came from, those kept back to test it included (None: not known, as for
+        a lesson Row-Bot saved for itself)."""
+
+        from row_bot.learning import diagnosis
+
+        return diagnosis.issue_conversations(self.store, str(meta.get("issue") or ""), now=self.store.now())
+
+    def _unchecked(self, focus: Any) -> int:
+        """How many hidden problems from its own chats no check could decide, so its test didn't run them."""
+
+        from row_bot.learning import evaluation
+
+        return evaluation.unchecked_size(asked_by=ASKED_BY, store=self.store, focus=focus)
+
+    def _hidden_size(self, packs: Sequence[str], verifiers: Sequence[str] | None, focus: Any,
+                     leave_out: str | None) -> int:
+        from row_bot.learning import evaluation
+
+        if not self.store.exists():
+            return 0
+        try:
+            return evaluation.audit_size(asked_by=ASKED_BY, store=self.store, packs=packs, verifiers=verifiers,
+                                         focus=focus, leave_out=leave_out)
+        except Exception:  # noqa: BLE001 - no vault yet: nothing hidden to run
+            return 0
 
     def _runner(self, arms: Sequence[Any], main_ref: str) -> tuple[Any, Callable[[], None] | None]:
         """The real runtime for the packs (O56): one worker, both arms with what they carry. Without a
@@ -644,7 +754,7 @@ class Tester:
         runner = eval_worker.RuntimeRunner(worker, worker_arms, record_usage=eval_worker.ledger_recorder(self.purpose))
         return runner, worker.stop
 
-    def _result(self, kind: str, shown: Any, hidden: Any) -> Result:
+    def _result(self, kind: str, shown: Any, hidden: Any, unchecked: int = 0) -> Result:
         from row_bot.learning import evaluation
 
         analysis: Mapping[str, Any] = {}
@@ -672,12 +782,16 @@ class Tester:
         if local:
             used += f" (and {evaluation._short_tokens(local)} on this computer)"  # noqa: SLF001
         note = used + (" · " + evaluation.VARIANCE_NOTE.rstrip(".") if small else "") + "."
+        if unchecked:
+            note += (f" {unchecked} {'task' if unchecked == 1 else 'tasks'} from the same chats "
+                     f"{'wasn’t' if unchecked == 1 else 'weren’t'} run: Learning can’t check long written answers yet.")
         if stopped:
             note = f"{note} {stopped}"
-        keep = ("problems", "difference", "low", "high", "p_value", "baseline", "arm", "interval_verdict")
+        keep = ("problems", "clusters", "difference", "low", "high", "p_value", "baseline", "arm", "interval_verdict")
         runs = [arm.run.id for item in parts for arm in item.arms]
         return Result(found, rows, note, tokens, local, {key: own.get(key) for key in keep if key in own}, rest, runs,
-                      small, stopped, float(self.clock()), int(own.get("problems") or 0) + int(rest.get("problems") or 0))
+                      small, stopped, float(self.clock()), int(own.get("problems") or 0) + int(rest.get("problems") or 0),
+                      too_small=bool(own.get("problems")) and not evaluation.can_tell(own))
 
     def _record(self, change_id: str, proposal: Mapping[str, Any], result: Result, started: float) -> None:
         meta = block(proposal)
@@ -811,6 +925,11 @@ def use(change_id: str, *, by: str = "person", store: Any = None, clock: Callabl
     if by == "automatic" and meta.get("never_automatic"):
         raise ChangeError("never_automatic")
     now = float(clock())
+    if skill_changed_since_test(proposal):
+        # Using it would write over the skill's later words: it waits for the person's Test again, never used
+        # by itself.
+        _evolution().update_learning(change_id, {"state": EDITED, "skill_changed_at": now}, status="draft")
+        raise ChangeError("skill_changed")
     saved = _store_or_none(store)
     kind = change_kind(proposal)
     payload = proposal.get("payload") or {}
@@ -843,6 +962,8 @@ def use(change_id: str, *, by: str = "person", store: Any = None, clock: Callabl
         if not applied.get("ok"):
             raise ChangeError("apply_failed", str(applied.get("message") or "")[:200])
         values["rollback_ref"] = str((applied.get("action_run") or {}).get("rollback_ref") or "")
+        if proposal.get("proposal_type") == "patch_skill":
+            values["skill_written"] = _skill_now(proposal)  # Undo checks the skill still says this
     updated = _evolution().update_learning(change_id, values, status="applied")
     _evolution().record_proposal_outcome(change_id, "applied", feedback=values["used_by"])
     _attempt_kept(saved, meta, True)
@@ -886,6 +1007,8 @@ def undo(change_id: str, *, store: Any = None, clock: Callable[[], float] = time
         except Exception:  # noqa: BLE001
             logger.info("Learning couldn't switch off the skill it created")
     else:
+        if skill_changed_since_use(proposal):
+            raise ChangeError("skill_changed_since_use")  # it stays in use, and the skill as it is now
         _restore_skill(str(payload.get("target_skill") or ""), str(meta.get("rollback_ref") or ""))
     _evolution().update_learning(change_id, {"state": UNDONE, "undone_at": now})
     _evolution().reject_proposal(change_id, "undone")
@@ -980,7 +1103,12 @@ def test_again(change_id: str) -> dict[str, Any]:
     proposal = get(change_id)
     if view_state(proposal) not in ("edited", "waiting_to_test"):
         raise ChangeError("not_ready")
-    return _evolution().update_learning(change_id, {"state": WAITING, "queued_at": time.time()}) or proposal
+    values: dict[str, Any] = {"state": WAITING, "queued_at": time.time()}
+    if block(proposal).get("skill_changed_at"):
+        # Its skill changed after it was tested, and the person asked to try it on what the skill says now:
+        # from here Use checks the skill against that.
+        values.update({"skill_base": _skill_now(proposal), "skill_changed_at": None})
+    return _evolution().update_learning(change_id, values) or proposal
 
 
 def draft_saved_lesson(memory_id: str, *, clock: Callable[[], float] = time.time) -> dict[str, Any]:
@@ -1280,6 +1408,9 @@ __all__ = [
     "progress",
     "relink_lesson",
     "rest_of",
+    "skill_changed_since_test",
+    "skill_changed_since_use",
+    "skill_of",
     "test_again",
     "test_waiting",
     "testing",

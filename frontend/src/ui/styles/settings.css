@@ -1713,6 +1713,34 @@
 .settings-provider-option {
   grid-template-columns: 30px minmax(0, 1fr) auto auto;
 }
+/* A choice is read before it's picked: a long name ("Download with Row-Bot (llama.cpp)") wraps
+   instead of ending in "…", and on a phone the price tag moves under it to give it the width. */
+.settings-provider-option .settings-provider-copy strong,
+.settings-provider-option .settings-provider-copy small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+}
+@media (max-width: 700px) {
+  .settings-provider-option {
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    row-gap: 4px;
+  }
+  .settings-provider-option .settings-provider-mark {
+    grid-row: span 2;
+  }
+  .settings-provider-option > .model-billing {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+  }
+  .settings-provider-option > svg {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+}
 .settings-provider-option:hover {
   background: var(--surface-hover);
 }
@@ -5392,15 +5420,45 @@ button.settings-mcp-server-name:hover {
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
 }
-.sandbox-actions,
-.sandbox-confirm {
+/* Something to do before it can answer: in the warning tone, with its icon. */
+.sandbox-hint[data-tone='warning'] {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  color: var(--status-warning-text);
+}
+.sandbox-hint[data-tone='warning'] svg {
+  flex: none;
+  margin-top: 2px;
+}
+.sandbox-actions {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
 }
-.sandbox-confirm span {
+/* Reset or Delete asks on a line of its own under the row. */
+.sandbox-row-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-2);
+  order: 1;
+}
+/* The question takes the room the choices leave, so all sit on one line
+   when they fit and the choices move under it, together, when they don't. */
+.sandbox-row-question {
+  flex: 1 1 16rem;
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
+}
+.sandbox-row-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-2);
+  margin-left: auto;
 }
 .sandbox-new {
   display: flex;
@@ -5411,13 +5469,228 @@ button.settings-mcp-server-name:hover {
 .sandbox-new .field {
   width: 100%;
 }
+/* The person's sign-ins a new one may use (SB4): one switch each, all on at
+   first, read like the form's other rows rather than a raised settings form. */
+.settings-page-content .sandbox-new fieldset.sandbox-sign-ins,
+.sandbox-sign-ins {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  margin: var(--space-2) 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.settings-page-content .sandbox-new fieldset.sandbox-sign-ins > legend,
+.sandbox-sign-ins > legend {
+  float: none;
+  margin: 0 0 var(--space-1);
+  padding: 0;
+  color: var(--text-primary);
+  font-size: inherit;
+  font-weight: var(--weight-semibold);
+}
+.sandbox-sign-ins p {
+  margin: 0 0 var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--type-size-metadata);
+}
+.sandbox-sign-in {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 36px;
+}
+/* How it reaches the sandbox, quietly under its name. */
+.sandbox-sign-in > span {
+  display: flex;
+  flex-direction: column;
+}
+.sandbox-sign-in small {
+  color: var(--text-secondary);
+  font-size: var(--type-size-metadata);
+}
+/* The same row as a chat card (§5): the card's icon first. */
+.transcript-card.sandbox-card {
+  grid-template-columns: 20px minmax(0, 1fr) auto auto;
+}
+.sandbox-card .sandbox-name strong {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.sandbox-card .sandbox-problem,
+.sandbox-card .sandbox-hint,
+.sandbox-card .sandbox-row-confirm {
+  grid-column: 2 / -1;
+}
+.transcript-card.sandbox-card[data-state] {
+  grid-template-columns: 20px minmax(0, 1fr);
+}
+.sandbox-card[data-state='removed'] .transcript-card-icon {
+  color: var(--text-muted);
+}
+/* What a sandbox said back (§5): quoted under its name, apart from Row-Bot's own words. */
+.transcript-card.sandbox-reply {
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  margin: 0;
+}
+.sandbox-reply figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.sandbox-reply figcaption strong {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+/* The card's own quote only: a line the reply quotes (a nested blockquote) flows as one line. */
+.sandbox-reply .transcript-card-text > blockquote {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.sandbox-reply blockquote p {
+  margin: 0;
+}
+.sandbox-reply blockquote blockquote {
+  margin: 0;
+  padding: 0 0 0 10px;
+  border-left: 2px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+.approval-card-sandbox {
+  align-self: flex-start;
+  width: fit-content;
+}
+/* Keeping a sandbox's item here: each step or line that changes, before → after. */
+.approval-card-keep {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 4px 0 0;
+}
+.approval-card-keep > div {
+  display: contents;
+}
+.approval-card-keep dt {
+  color: var(--text-secondary);
+}
+.approval-card-keep dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  /* Shortened until the whole change is shown. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.approval-card-keep[data-whole] {
+  max-height: min(60vh, 520px);
+  overflow: auto;
+  padding-right: 4px;
+}
+.approval-card-keep[data-whole] dd {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+  white-space: pre-wrap;
+}
+.approval-card-keep .approval-card-after {
+  font-weight: var(--weight-regular);
+}
+.approval-card-keep .approval-card-after strong {
+  font-size: inherit;
+  font-weight: var(--weight-semibold);
+  background: var(--accent-subtle);
+  border-radius: 3px;
+}
+/* The old value muted, so before and after tell apart at a glance. */
+.approval-card-keep .approval-card-before,
+.approval-card-keep .approval-card-arrow {
+  color: var(--text-secondary);
+}
+.approval-card-keep .approval-card-before[data-removed] {
+  text-decoration: line-through;
+}
+.approval-card-whole {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-link);
+  font: inherit;
+  font-size: var(--text-13);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.approval-card-held {
+  color: var(--text-secondary);
+}
+.approval-card[data-kind='sandbox-keep'] .approval-card-actions {
+  align-items: center;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-actions {
+  flex-wrap: nowrap;
+  width: 100%;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-actions
+  > .button {
+  flex: 1;
+}
+/* On a phone: the old value, muted, above the new one, with no arrow. */
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-keep {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-keep
+  dd {
+  margin-bottom: 8px;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-keep
+  .approval-card-before {
+  display: block;
+}
+.approval-card[data-kind='sandbox-keep'][data-layout='phone']
+  .approval-card-keep
+  .approval-card-arrow {
+  display: none;
+}
 @media (max-width: 767px) {
   .sandbox-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
+  .transcript-card.sandbox-card {
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+  }
+  /* On a phone the actions come last, under every line of text. */
   .sandbox-actions {
     grid-column: 1 / -1;
     flex-wrap: wrap;
+    order: 2;
+  }
+  .sandbox-card .sandbox-actions {
+    grid-column: 2 / -1;
+  }
+}
+/* A finger's size for each action, on a phone or any touch screen. */
+@media (max-width: 767px), (pointer: coarse) {
+  .sandbox-actions .icon-button {
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 
@@ -5496,6 +5769,14 @@ button.settings-mcp-server-name:hover {
   align-items: baseline;
   gap: 8px;
   min-width: 0;
+}
+/* On a phone the size wraps under the name, which stays whole. */
+.local-model-settings-list li > span:first-child {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.local-model-settings-list strong {
+  white-space: nowrap;
 }
 .local-model-settings-list small {
   color: var(--text-muted);

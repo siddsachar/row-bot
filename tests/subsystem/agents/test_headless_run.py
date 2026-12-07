@@ -47,7 +47,15 @@ def delete_file(path: str) -> str:
     return f"Deleted {path}."
 
 
-TOOLS = [delete_file, questions.build_tool()]
+@tool
+def wait_for(kind: str, label: str, then: str = "", in_minutes: float = 0) -> str:
+    """Wait for something and carry on here when it happens (the app's own wait tool)."""
+    from row_bot.tools.waits_tool import _wait_for
+
+    return _wait_for(kind=kind, label=label, then=then, in_minutes=in_minutes)
+
+
+TOOLS = [delete_file, questions.build_tool(), wait_for]
 
 
 @pytest.fixture(autouse=True)
@@ -193,6 +201,197 @@ def test_a_reply_that_stops_on_its_next_step_gets_the_headless_carry_on(monkeypa
                for message in model.seen[-1])
     app = conversation_followups.followup_after(turns.thread_id, "Next, I'll delete old.txt.", turns.model_ref)
     assert app is not None and app.prompt == conversation_followups.CARRY_ON_PROMPT
+
+
+def test_progress_before_a_tool_does_not_replace_a_completed_json_answer(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "YES")
+    answer = '{"deleted": true}'
+    result, model, _ = _run(
+        monkeypatch, tmp_path,
+        asks(call("delete_file", "d1", path="old.txt"), content="I'm checking the file now."),
+        says(answer), approval="hands-off",
+    )
+
+    assert DELETED == ["old.txt"]
+    assert result.turns == 1
+    assert result.answer.endswith(answer)
+    assert len(model.seen) == 2
+
+
+def test_streamed_progress_before_a_tool_does_not_trigger_a_completed_reply_again(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "YES")
+    turns, _ = _turns(monkeypatch, says("unused"))
+    answer = '{"supplier": "Acorn"}'
+    calls = []
+
+    def stream(*_args, **_kwargs):
+        calls.append(True)
+        if len(calls) > 1:
+            yield "token", "Done."
+            yield "done", "Done."
+            return
+        yield "token", "I'm checking the saved supplier now."
+        yield "tool_call", {"name": "search_memory", "args": {"query": "supplier"}}
+        yield "tool_done", {"name": "search_memory", "content": "Supplier: Acorn"}
+        yield "token", answer
+        yield "done", "I'm checking the saved supplier now.\n" + answer
+
+    monkeypatch.setattr(agent_module, "stream_agent", stream)
+    options = RunOptions(task="Return the supplier as JSON", workspace=tmp_path, model="test-model")
+    result = drive(turns.thread_id, turns.model_ref, options)
+
+    assert result.turns == 1
+    assert len(calls) == 1
+    assert result.answer.endswith(answer)
+    assert result.tool_calls == 1
+
+
+def test_an_unfinished_final_reply_still_carries_on_after_progress_and_a_tool(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "YES")
+    result, _, _ = _run(
+        monkeypatch, tmp_path,
+        asks(call("delete_file", "d1", path="old.txt"), content="I'm checking the file now."),
+        says("Next, I'll check the folder is empty."), says("Done."), approval="hands-off",
+    )
+
+    assert result.turns == 2
+    assert result.answer == "Done."
+
+
+def _stop_check_says(monkeypatch, answer: str) -> None:
+    """The chat model's stop check answers *answer* (it can't be reached in these tests otherwise)."""
+    from types import SimpleNamespace
+
+    from langchain_core.messages import AIMessage
+
+    from row_bot import models
+    from row_bot.providers import resolution
+
+    monkeypatch.setattr(resolution, "resolve_provider_config", lambda *a, **k: SimpleNamespace(selection_ref="m"))
+    monkeypatch.setattr(models, "get_llm_for", lambda *a, **k: SimpleNamespace(
+        invoke=lambda messages: AIMessage(content=answer)))
+
+
+def test_a_run_carries_on_again_after_a_carry_on_that_used_tools(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "YES")
+    result, _, _ = _run(monkeypatch, tmp_path, says("Next, I'll delete old.txt."),
+                        asks(call("delete_file", "d1", path="old.txt")), says("Next, I'll check the folder is empty."),
+                        says("Done."), approval="hands-off")
+
+    carry_on = conversation_followups.HEADLESS_CARRY_ON_PROMPT
+    assert result.prompts == ["Delete old.txt", carry_on, carry_on]
+    assert result.status == "done" and result.answer == "Done." and not result.reason
+
+
+def test_a_carry_on_that_ran_no_tool_ends_the_run_and_says_work_was_still_owed(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "YES")
+    result, _, _ = _run(monkeypatch, tmp_path, says("Next, I'll delete old.txt."),
+                        says("Next, I'll check the folder is empty."), says("Done."))
+
+    assert result.prompts == ["Delete old.txt", conversation_followups.HEADLESS_CARRY_ON_PROMPT]
+    assert result.status == "done" and "still says what it would do next" in result.reason
+
+
+def test_a_second_carry_on_needs_a_clear_yes_from_the_stop_check(monkeypatch, tmp_path):
+    _stop_check_says(monkeypatch, "Okay, it seems so.")
+    result, _, _ = _run(monkeypatch, tmp_path, says("Next, I'll delete old.txt."),
+                        asks(call("delete_file", "d1", path="old.txt")), says("Next, I'll check the folder is empty."),
+                        says("Done."), approval="hands-off")
+
+    assert result.prompts == ["Delete old.txt", conversation_followups.HEADLESS_CARRY_ON_PROMPT]
+
+
+def test_the_missing_file_check_comes_once_per_run(monkeypatch, tmp_path):
+    check = conversation_followups.Followup(kind="carry_on", prompt=conversation_followups.file_check_prompt(["a.txt"]),
+                                            note=conversation_followups.FILE_CHECK_NOTE)
+    monkeypatch.setattr(conversation_followups, "followup_after", lambda *args, **kwargs: check)
+    result, _, _ = _run(monkeypatch, tmp_path, says("I saved a.txt."), asks(call("delete_file", "d1", path="old.txt")),
+                        says("I saved a.txt again."), says("unused"), approval="hands-off")
+
+    assert result.prompts == ["Delete old.txt", check.prompt]
+
+
+BUILD_WAIT = call("wait_for", "w1", kind="time", label="the build has had time to finish", in_minutes=30,
+                  then="Report the build.")
+
+
+@pytest.fixture
+def polls(monkeypatch) -> list[str]:
+    """Each look a run takes at its waits, with no pause between them."""
+    from row_bot import waits
+    from row_bot.headless import run as run_module
+
+    looked: list[str] = []
+    real = waits.next_turn
+    monkeypatch.setattr(run_module, "WAIT_POLL_SECONDS", 0)
+    monkeypatch.setattr(waits, "next_turn", lambda conversation_id, now=None: looked.append(conversation_id)
+                        or real(conversation_id, now))
+    return looked
+
+
+def test_a_run_waits_for_the_wait_its_model_set_then_carries_on_and_answers(monkeypatch, tmp_path, polls):
+    import time
+    from types import SimpleNamespace
+
+    from row_bot import waits
+
+    # The clock moves ten minutes each time a wait reads it: the half-hour wait ends after a few looks.
+    clock = iter(range(int(time.time()), 2**40, 600))
+    monkeypatch.setattr(waits, "time", SimpleNamespace(time=lambda: float(next(clock))))
+    result, model, turns = _run(monkeypatch, tmp_path, asks(BUILD_WAIT),
+                                says("The build is running; I'll carry on automatically once it finishes."),
+                                says("The build is done: 3 tests pass."))
+
+    assert len(polls) > 1, "the run waited, looking until the wait ended"
+    assert result.prompts[1].startswith("Checked back: the build has had time to finish.")
+    assert "What you said to do then: Report the build." in result.prompts[1]
+    assert (result.status, result.exit_code, result.answer) == ("done", EXIT_DONE, "The build is done: 3 tests pass.")
+    assert waits.waiting(turns.thread_id) == []
+    # A published trace shows that turn came from Row-Bot's wait, not from the task.
+    assert result.waits == [{"label": "the build has had time to finish", "outcome": "happened"}]
+
+
+def test_the_time_limit_ends_a_run_that_still_waits_with_a_plain_reason(monkeypatch, tmp_path, polls):
+    from types import SimpleNamespace
+
+    from row_bot import waits
+    from row_bot.headless import run as run_module
+
+    class _Timer:
+        """--timeout's timer, run out by hand once the run is waiting."""
+
+        def __init__(self, seconds, run_out):
+            self.daemon, self.run_out = False, run_out
+            timers.append(self)
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            pass
+
+    timers: list[_Timer] = []
+    monkeypatch.setattr(run_module, "threading", SimpleNamespace(Event=__import__("threading").Event, Timer=_Timer))
+    real = waits.next_turn
+    monkeypatch.setattr(waits, "next_turn", lambda conversation_id, now=None: timers[0].run_out()
+                        or real(conversation_id, now))
+    turns, _ = _turns(monkeypatch, asks(BUILD_WAIT), says("I'll carry on once the build finishes."), says("unused"))
+    options = RunOptions(task="Build it", workspace=tmp_path, model="test-model", approval="ask", timeout=600)
+
+    result = drive(turns.thread_id, turns.model_ref, options)
+
+    assert (result.status, result.exit_code) == ("budget", EXIT_BUDGET)
+    assert result.reason == ("the run's --timeout of 600 seconds ran out while it waited for "
+                             "“the build has had time to finish”")
+    assert result.prompts == ["Build it"]
+    assert waits.waiting(turns.thread_id) == [], "a run that gave up leaves no wait to start a turn later"
+    assert result.waits == [{"label": "the build has had time to finish", "outcome": "timed_out"}]
+
+
+def test_a_run_with_nothing_to_wait_for_ends_at_once(monkeypatch, tmp_path, polls):
+    result, _, _ = _run(monkeypatch, tmp_path, says("Nothing to delete: old.txt isn't there."))
+
+    assert (result.status, result.prompts, polls) == ("done", ["Delete old.txt"], [])
 
 
 def test_the_conversation_is_a_valid_atif_trajectory_that_names_its_harness_text(monkeypatch, tmp_path):

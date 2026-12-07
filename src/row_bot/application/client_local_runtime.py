@@ -48,9 +48,17 @@ def _ready(model: models.Model) -> None:
     from row_bot.local_runtime import server
 
     server.save_endpoint()
+    # A projector added to a model that was running: the server starts again with it (now, or once idle).
+    server.apply_settings()
     try:
         from row_bot.providers.custom import probe_custom_endpoint
 
+        # Row-Bot's own Ollama model, still on the card from the last chat, would leave no room to load this
+        # one, and the check would fail for good (G15): it goes first, unless a chat is being answered.
+        if not server._chat_running():
+            from row_bot.models import release_current_ollama_model
+
+            release_current_ollama_model()
         if server.get().connection(start=True) is not None:
             probe_custom_endpoint(local_runtime.PROVIDER_ID, model.id)
     except Exception:  # noqa: BLE001 - the model is installed; the probe can run again from Settings
@@ -102,6 +110,8 @@ def snapshot() -> dict[str, Any]:
             "quantization": model.quantization,
             "older": model.older,
             "installed": model.id in installed_ids,
+            # It reads the pictures added to a chat: its vision projector is downloaded too (5.4.1 V1).
+            "sees_images": model.id in installed_ids and install.projector_installed(model),
             "download_bytes": install.remaining_bytes(build, model) if build is not None else 0,
         })
     if build is None:

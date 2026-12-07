@@ -9,6 +9,7 @@ import type {
   LearningKindState,
   LearningOvernight,
   LearningSnapshot,
+  LearningTradeOff,
 } from '../../api/types';
 
 export type TeachCategory = NonNullable<LearningCommand['category']>;
@@ -108,16 +109,21 @@ export function spendingWords(
 }
 
 /**
- * "About 20 tests of a change" (a change's test takes about 100K tokens). With experimental
- * learning on, a fifth is kept for comparing methods (O178, O195).
+ * "About 2 tests of a change": a change's test takes about 1M tokens (about 32 runs at
+ * 32K, `spending.RUN_TOKENS`; a test sizes itself to what the month has left, FL1). With
+ * experimental learning on, a fifth is kept for comparing methods (O178, O195).
  */
 export function limitMeaning(limit: number | null, comparing = false): string {
   if (limit === null)
     return `No monthly cap: nothing limits Learning's spending${comparing ? ', comparing methods included' : ''}. What it spends still shows each month. Local models don't count.`;
   if (limit <= 0)
     return 'Learning makes no model calls. Local models still work.';
-  const tests = Math.max(1, Math.round(limit / 100_000));
-  return `About ${tests} ${tests === 1 ? 'test' : 'tests'} of a change.${comparing ? ' A fifth of it is kept for comparing methods.' : ''} Local models don't count.`;
+  const tests = Math.floor((comparing ? limit * 0.8 : limit) / 1_000_000);
+  const buys =
+    tests < 1
+      ? 'Enough for a small test of a change.'
+      : `About ${tests} ${tests === 1 ? 'test' : 'tests'} of a change.`;
+  return `${buys}${comparing ? ' A fifth of it is kept for comparing methods.' : ''} Local models don't count.`;
 }
 
 /**
@@ -336,7 +342,39 @@ export const MAIN_UNAVAILABLE: Record<string, string> = {
     'Your main model wasn’t compared: Row-Bot can’t use its sign-in for tests yet.',
   main_failed:
     'Your main model wasn’t compared: it couldn’t run the test tasks here. Check it works in a chat, then Compare again.',
+  limit:
+    'Your main model wasn’t compared: what is left of this month’s Learning limit couldn’t cover its runs. The new version was compared with its starting model, on this computer.',
 };
+
+/** 26 s against 7.7 s → "about 3×"; 12 s against 7.5 s → "about 1.6×". */
+function speedWords(slower: number, faster: number) {
+  const ratio = slower / faster;
+  return `about ${ratio >= 2 ? Math.round(ratio) : ratio.toFixed(1)}×`;
+}
+
+/**
+ * L-10: an offer where the main model did better says so, with both scores and what the version
+ * gives in return (only what the comparison measured): "Your main model passed 24 of 24
+ * document lookups; v1 passed 15. v1 is about 3× faster."
+ */
+export function tradeOffWords(trade: LearningTradeOff, version: number) {
+  const name = `v${version}`;
+  const of =
+    trade.new_counted === trade.main_counted ? '' : ` of ${trade.new_counted}`;
+  const scores = `Your main model passed ${trade.main_passed} of ${trade.main_counted} ${kindPhrase(trade.kind)}; ${name} passed ${trade.new_passed}${of}.`;
+  const gains: string[] = [];
+  if (
+    trade.gains.includes('faster') &&
+    trade.main_seconds_per_task &&
+    trade.new_seconds_per_task
+  )
+    gains.push(
+      `is ${speedWords(trade.main_seconds_per_task, trade.new_seconds_per_task)} faster`,
+    );
+  if (trade.gains.includes('on_this_computer'))
+    gains.push('runs on this computer');
+  return gains.length ? `${scores} ${name} ${gains.join(' and ')}.` : scores;
+}
 
 /** Why the personal model's download stopped (designs/learning-ux.md §9). */
 export const DOWNLOAD_FAILURES: Record<string, string> = {
@@ -377,7 +415,9 @@ export function timesWords(count: number): string {
 
 /**
  * "Next look tonight at 1:00 AM" within the next day, else "Next look Fri 1:00 AM"
- * (designs/learning-ux.md §3). Never a time already past: then it looks once Row-Bot is free.
+ * (designs/learning-ux.md §3); quiet hours in the day say "today" or "tomorrow" (FL10).
+ * "Tonight" is only the coming night: once tonight's look has run, tomorrow evening's is
+ * "tomorrow at 9:00 PM". Never a time already past: then it looks once Row-Bot is free.
  */
 export function nextLookWords(iso: string, now: Date = new Date()): string {
   const when = new Date(iso);
@@ -388,8 +428,20 @@ export function nextLookWords(iso: string, now: Date = new Date()): string {
     hour: 'numeric',
     minute: '2-digit',
   }).format(when);
-  if (when.getTime() - now.getTime() <= 24 * 3_600_000)
-    return `Next look tonight at ${time}`;
+  if (when.getTime() - now.getTime() <= 24 * 3_600_000) {
+    const hour = when.getHours();
+    const today = when.toDateString() === now.toDateString();
+    const nextDay = new Date(now);
+    nextDay.setDate(nextDay.getDate() + 1);
+    const tonight =
+      (hour >= 18 && today) ||
+      (hour < 6 &&
+        (today ||
+          (when.toDateString() === nextDay.toDateString() &&
+            now.getHours() >= 6)));
+    if (tonight) return `Next look tonight at ${time}`;
+    return `Next look ${today ? 'today' : 'tomorrow'} at ${time}`;
+  }
   const day = new Intl.DateTimeFormat(undefined, { weekday: 'short' }).format(
     when,
   );
@@ -546,8 +598,11 @@ export const CHANGE_NAMES: Record<LearningChangeView['change'], string> = {
 export function whyWords(change: LearningChangeView): string {
   const { why } = change;
   const parts: string[] = [];
+  const kept = why.held_back
+    ? ` (${why.held_back.toLocaleString()} kept back to test the change)`
+    : '';
   if (why.corrections)
-    parts.push(`you corrected Row-Bot ${timesWords(why.corrections)}`);
+    parts.push(`you corrected Row-Bot ${timesWords(why.corrections)}${kept}`);
   if (why.stops) parts.push(`you stopped it ${timesWords(why.stops)}`);
   if (why.retries)
     parts.push(`you asked it to try again ${timesWords(why.retries)}`);
@@ -592,6 +647,18 @@ export const CHANGE_STATE_WORDS: Record<
   not_used: 'Not used',
 };
 
+/**
+ * A skill edit whose skill changed since (L-c): after its test, it waits to be tested again on what the
+ * skill says now; once in use, Undo would remove the later changes too. Null for any other change.
+ */
+export function skillChangedWords(change: LearningChangeView): string | null {
+  if (!change.skill_changed) return null;
+  const skill = change.skill ? `The skill “${change.skill}”` : 'The skill';
+  return change.state === 'in_use'
+    ? `${skill} changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.`
+    : `${skill} changed after this was tested. Test again to try the change on what it says now.`;
+}
+
 /** A lesson's state on its row (designs §7). */
 export const LESSON_STATUS: Record<
   | 'not_tested'
@@ -634,6 +701,47 @@ export const VERDICT_LINES: Record<
     'Better on its own kind of work but worse on other tasks. Not used.',
 };
 
+/**
+ * The verdict line under a test's table. The table counts whole tasks, but the verdict reads every
+ * try (each task runs 3 times): when the counts tie, the line says the difference was in the tries.
+ * A test of too few chats to tell any difference from chance says so instead (L-a).
+ */
+export function verdictWords(
+  test: NonNullable<LearningChangeView['test']>,
+): string {
+  const own = test.rows?.[0];
+  if (own !== undefined && tooSmallToTell(test))
+    return `Too small a test to tell: only ${plural(own.total, 'task')} like it that it hadn’t seen. Not used.`;
+  const tie = own !== undefined && own.without === own.with_change;
+  if (tie && test.verdict === 'worse')
+    return 'Worse on its own kind of work: as many tasks passed, but they passed less often over repeated tries. Not used.';
+  if (tie && test.verdict === 'better')
+    return 'Better on work it hadn’t seen: as many tasks passed, but they passed more often over repeated tries.';
+  return VERDICT_LINES[test.verdict];
+}
+
+function tooSmallToTell(
+  test: NonNullable<LearningChangeView['test']>,
+): boolean {
+  return (
+    Boolean(test.too_small) &&
+    test.rows?.[0] !== undefined &&
+    (test.verdict === 'no_difference' || test.verdict === 'worse')
+  );
+}
+
+/**
+ * The note after the verdict line ("Testing used 1.6M tokens · Small test, so expect some variation.").
+ * When the line already says the test was too small to tell, the note doesn’t say it again.
+ */
+export function testNoteWords(
+  test: NonNullable<LearningChangeView['test']>,
+): string {
+  return tooSmallToTell(test)
+    ? test.note.replace(' · Small test, so expect some variation', '')
+    : test.note;
+}
+
 /** "Lesson for document lookups", "Way of working for tool workflows · How Row-Bot uses its tools". */
 export function changeKindWords(change: LearningChangeView): string {
   const kind = change.kind === 'other' ? 'your work' : kindPhrase(change.kind);
@@ -650,7 +758,7 @@ export function changeKindWords(change: LearningChangeView): string {
 export function testDetailWords(
   test: NonNullable<LearningChangeView['test']>,
 ): string {
-  const parts = [VERDICT_LINES[test.verdict]];
+  const parts = [verdictWords(test)];
   if (test.difference !== null && test.difference !== undefined) {
     const sign = test.difference > 0 ? '+' : '';
     const interval =

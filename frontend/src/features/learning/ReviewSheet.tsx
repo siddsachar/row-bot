@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { Button, Menu, type MenuAction } from '../../ui/primitives';
 import { Drawer } from '../../ui/overlays';
@@ -19,6 +19,8 @@ export type ReviewChange = {
   change: string;
   /** The text was edited since it was tested: test again before using it. */
   edited?: boolean;
+  /** Why it can't be used (or undone) as it is, when it isn't just edited: its skill changed since. */
+  note?: string;
   results: {
     rows: { label: string; total: number; without: number; with: number }[];
     /** "Testing used 85K tokens · Small test, so expect some variation." */
@@ -56,8 +58,16 @@ export default function ReviewSheet({
   onDetails: () => void;
   /** A results view of its own (a version's comparison table) instead of Without/With. */
   results?: ReactNode;
-  /** The primary action, when it isn't "Use this change" (none: nothing to use). */
-  primary?: { label: string; onSelect: () => void; disabled?: boolean };
+  /**
+   * The primary action, when it isn't "Use this change" (none: nothing to use). Its `note` is
+   * one line above it that the button is described by (a personal model's trade-off, L-10).
+   */
+  primary?: {
+    label: string;
+    onSelect: () => void;
+    disabled?: boolean;
+    note?: string;
+  };
   notNowLabel?: string;
   /** More actions in the … menu, before Experiment details. */
   menuActions?: MenuAction[];
@@ -67,6 +77,10 @@ export default function ReviewSheet({
 }) {
   const custom = results !== undefined;
   const shown = useRef<HTMLElement>(null);
+  const noteId = useId();
+  const note = custom ? primary?.note : undefined;
+  const status =
+    change.note ?? (change.edited ? 'Edited: test again before using.' : '');
   useEffect(() => {
     // Opened from the … menu below: bring the details into view.
     if (detailsOpen) shown.current?.scrollIntoView?.({ block: 'start' });
@@ -105,9 +119,7 @@ export default function ReviewSheet({
             <blockquote className="learning-review-quote">
               {change.change}
             </blockquote>
-            {change.edited && (
-              <p role="status">Edited: test again before using.</p>
-            )}
+            {status && <p role="status">{status}</p>}
             {onEdit && (
               <div>
                 <Button variant="ghost" className="small" onClick={onEdit}>
@@ -162,12 +174,18 @@ export default function ReviewSheet({
         )}
       </div>
       <div className="learning-review-actions">
+        {note && (
+          <p id={noteId} className="learning-review-note">
+            {note}
+          </p>
+        )}
         {custom ? (
           primary && (
             <Button
               variant="primary"
               disabled={primary.disabled}
               onClick={primary.onSelect}
+              aria-describedby={note ? noteId : undefined}
             >
               {primary.label}
             </Button>

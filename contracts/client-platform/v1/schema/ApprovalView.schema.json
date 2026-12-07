@@ -191,6 +191,113 @@
       "title": "ApprovalSetup",
       "type": "object"
     },
+    "SandboxAsking": {
+      "additionalProperties": false,
+      "properties": {
+        "hint": {
+          "default": "",
+          "maxLength": 160,
+          "title": "Hint",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "SandboxAsking",
+      "type": "object"
+    },
+    "SandboxKeep": {
+      "additionalProperties": false,
+      "description": "Keeping one of a sandbox's workflows, skills or agents here (X2): what would change, field by field.",
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/SandboxKeepChange"
+          },
+          "maxItems": 200,
+          "title": "Changes",
+          "type": "array"
+        },
+        "item": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Item",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "workflow",
+            "skill",
+            "agent"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "new": {
+          "title": "New",
+          "type": "boolean"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8,
+          "title": "Notes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "item",
+        "new",
+        "changes"
+      ],
+      "title": "SandboxKeep",
+      "type": "object"
+    },
+    "SandboxKeepChange": {
+      "additionalProperties": false,
+      "description": "One row of a keep card, in full: a field, or one step or line of one.",
+      "properties": {
+        "after": {
+          "default": "",
+          "maxLength": 16000,
+          "title": "After",
+          "type": "string"
+        },
+        "before": {
+          "default": "",
+          "maxLength": 16000,
+          "title": "Before",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 60,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "SandboxKeepChange",
+      "type": "object"
+    },
     "SettingChange": {
       "additionalProperties": false,
       "description": "A change to one of Row-Bot's settings, in words: the row's name, where it is, what it was and becomes.",
@@ -384,6 +491,11 @@
           "pattern": "^([a-z]+/[a-z0-9.+-]+)?$",
           "title": "Mime",
           "type": "string"
+        },
+        "missing": {
+          "default": false,
+          "title": "Missing",
+          "type": "boolean"
         },
         "name": {
           "maxLength": 256,
@@ -581,6 +693,28 @@
       "maxLength": 1024,
       "title": "Safe Argument Summary",
       "type": "string"
+    },
+    "sandbox": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SandboxAsking"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "sandbox_keep": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SandboxKeep"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "scope": {
       "default": "",

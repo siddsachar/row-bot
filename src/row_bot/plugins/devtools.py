@@ -244,21 +244,39 @@ def _manifest_summary(manifest: PluginManifest | None) -> dict[str, Any]:
 
 
 def _checksum_tree(plugin_dir: Path) -> str:
-    return compute_plugin_checksum(plugin_dir)
+    return compute_index_checksum(plugin_dir)
 
 
-def compute_plugin_checksum(plugin_dir: str | Path) -> str:
-    plugin_path = Path(plugin_dir)
+def _tree_digest(plugin_path: Path, files: list[Path]) -> str:
     digest = hashlib.sha256()
-    for path in sorted(plugin_path.rglob("*")):
-        if not path.is_file():
-            continue
+    for path in files:
         rel = path.relative_to(plugin_path).as_posix()
         digest.update(rel.encode("utf-8"))
         digest.update(b"\0")
         digest.update(path.read_bytes())
         digest.update(b"\0")
     return "sha256:" + digest.hexdigest()
+
+
+def compute_plugin_checksum(plugin_dir: str | Path) -> str:
+    """This computer's digest of a package folder (kept in its state and compared on this computer)."""
+    plugin_path = Path(plugin_dir)
+    return _tree_digest(plugin_path, [path for path in sorted(plugin_path.rglob("*")) if path.is_file()])
+
+
+def compute_index_checksum(plugin_dir: str | Path) -> str:
+    """The checksum a marketplace index publishes, the same on every computer.
+
+    Files go in by their path parts compared without case (exact name breaks a tie): the order the
+    published indexes were built in, so a Mac or Linux computer checks a package as Windows does.
+    """
+    plugin_path = Path(plugin_dir)
+
+    def order(path: Path) -> tuple[list[str], str]:
+        rel = path.relative_to(plugin_path).as_posix()
+        return [part.lower() for part in rel.split("/")], rel
+
+    return _tree_digest(plugin_path, sorted((path for path in plugin_path.rglob("*") if path.is_file()), key=order))
 
 
 def _print_result(result: PluginValidationResult) -> int:

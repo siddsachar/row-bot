@@ -277,6 +277,29 @@ it('runs a real subscription runtime test from the sheet and shows its outcome',
   ).toBeVisible();
 });
 
+it("offers Row-Bot's own download among the ways to run models on this computer", async () => {
+  const onDownload = vi.fn();
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [{ ...card }, unconnected('mistral', 'Mistral')],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      onDownload={onDownload}
+    />,
+  );
+  const gallery = await openGallery('On this computer');
+  fireEvent.click(
+    within(gallery).getByRole('button', {
+      name: /Download with Row-Bot \(llama\.cpp\)/,
+    }),
+  );
+  expect(onDownload).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('dialog', { name: 'Add a provider' })).toBeNull();
+});
+
 it('keeps providers not connected in Add a provider, by how they are paid', async () => {
   const onAddServer = vi.fn();
   render(
@@ -470,7 +493,7 @@ it('offers no model server on this computer when Row-Bot is hosted (U3)', async 
   ).toBeVisible();
 });
 
-it('says in plain words when a subscription can borrow another app’s sign-in', async () => {
+it('never offers Codex’s own sign-in on this computer, which chats can’t use (V3)', async () => {
   render(
     <ProviderStatus
       load={async () => ({
@@ -484,6 +507,7 @@ it('says in plain words when a subscription can borrow another app’s sign-in',
             configured: false,
             runtime_enabled: false,
             source: 'external_cli_detected',
+            external_reference_exists: true,
             model_count: 4,
             chat_count: 4,
           },
@@ -491,15 +515,24 @@ it('says in plain words when a subscription can borrow another app’s sign-in',
       })}
       refresh={vi.fn()}
       refreshState={vi.fn()}
+      onSubscription={vi.fn()}
+      onSubscriptionOption={vi.fn()}
     />,
   );
   const gallery = await openGallery('Subscription');
   expect(
-    within(gallery).getByText(
-      /Codex is signed in on this computer; not used yet · 4 models/,
-    ),
+    within(gallery).getByText(/Sign in with your ChatGPT account · 4 models/),
   ).toBeVisible();
-  expect(within(gallery).queryByText(/CLI|chat/)).toBeNull();
+  fireEvent.click(
+    within(gallery).getByRole('button', { name: /ChatGPT \/ Codex/ }),
+  );
+  const sheet = await screen.findByRole('dialog', { name: 'ChatGPT / Codex' });
+  expect(
+    within(sheet).getByRole('button', { name: 'Connect ChatGPT / Codex' }),
+  ).toBeVisible();
+  expect(
+    within(sheet).queryByRole('button', { name: /Codex sign-in/ }),
+  ).toBeNull();
 });
 
 it('asks for a ChatGPT sign-in, not a key, and names the plan as ChatGPT does (U8)', async () => {
@@ -544,7 +577,7 @@ it('asks for a ChatGPT sign-in, not a key, and names the plan as ChatGPT does (U
     within(sheet).getByRole('button', { name: 'Connect ChatGPT / Codex' }),
   );
   // Its sign-in has its own dialog: the sheet steps aside.
-  expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', false);
+  expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', false, false);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   unmount();
   render(
@@ -592,7 +625,7 @@ it('a ChatGPT sign-in that expired says Reconnect and offers it (B342)', async (
   fireEvent.click(
     within(sheet).getByRole('button', { name: 'Reconnect ChatGPT' }),
   );
-  expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', true);
+  expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', true, true);
 });
 
 const claude = (plan: Partial<NonNullable<ProviderLiveCard['claude_plan']>>) =>

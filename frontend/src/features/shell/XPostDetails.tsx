@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Clock, Film, ImageIcon, VolumeX, X } from 'lucide-react';
 import type { XPostApproval, XPostEdit } from '../../api/types';
 import { parseTimestamp } from '../../ui/format';
-import { Button, IconButton } from '../../ui/primitives';
+import { Button, Hint, IconButton } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
 import { formatBytes, openMediaViewer } from './MediaPreview';
 
@@ -77,27 +77,41 @@ export function Slot({ at }: { at: string }) {
 type Media = NonNullable<XPost['media']>[number];
 
 /** A post's file as a small picture (or a film or picture icon), a button
- * that opens it full size when it can be opened. */
+ * that opens it full size, wherever it came from; one no longer on this
+ * computer says so instead. */
 export function MediaTile({
   item,
   onOpen,
 }: {
-  item: Pick<Media, 'name' | 'kind' | 'thumbnail'>;
+  item: Pick<Media, 'name' | 'kind' | 'thumbnail' | 'missing'>;
   onOpen?: () => void;
 }) {
   const tile = item.thumbnail ? (
-    <img
-      src={item.thumbnail}
-      alt={onOpen ? '' : `Preview of ${item.name}`}
-      width={56}
-      height={56}
-    />
+    <img src={item.thumbnail} alt="" width={56} height={56} />
   ) : (
     <span className="x-post-media-icon" aria-hidden>
       {item.kind === 'video' ? <Film size={18} /> : <ImageIcon size={18} />}
     </span>
   );
-  if (!onOpen) return tile;
+  if (!onOpen) {
+    // Nothing to open: it says why, on hover, focus or a tap.
+    const why = item.missing
+      ? `${item.name}: file no longer on this computer`
+      : item.name;
+    return (
+      <Hint label={why}>
+        <span
+          className="x-post-media-still"
+          data-missing={item.missing ? '' : undefined}
+          role="img"
+          aria-label={why}
+          tabIndex={0}
+        >
+          {tile}
+        </span>
+      </Hint>
+    );
+  }
   return (
     <button
       type="button"
@@ -131,8 +145,7 @@ function MediaList({
         <li key={`${item.name}-${item.sha256}`}>
           <MediaTile
             item={item}
-            // A file from Library › Media opens full size, to check before it
-            // goes; a file on this computer shows only its facts.
+            // Every file opens full size, to check before it goes.
             onOpen={
               item.ref && item.mime
                 ? () =>

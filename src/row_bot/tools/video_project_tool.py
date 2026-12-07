@@ -55,7 +55,9 @@ class _Scene(BaseModel):
                                                              "what was done. [x, y, width, height], 0-1: hold there "
                                                              "(on a picture: push in to there).")
     card: str = Field(default="", description="A title laid over its first 3 seconds.")
-    line: str = Field(default="", description="The words said over it (voiced when the video is made).")
+    line: str = Field(default="", description="The words said over it, voiced when the video is made and shown in "
+                                              "the captions. Use normal spelling: to change how a word sounds, teach "
+                                              "it once with speak's pronunciations and remember.")
     voice: str = Field(default="", description="A voice file made with speak for this line (empty: voiced for you).")
     fit: bool | None = Field(default=None, description="true: its whole picture inset on the brand colour; false: "
                                                        "it fills the frame, cropped around the action; leave it out "

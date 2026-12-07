@@ -1621,7 +1621,7 @@ const CATALOG: Record<string, Entry> = {
     RETRY,
   ],
   export_runtime_missing: [
-    'Exports need Browser Automation. Install it in Settings › System.',
+    'Exports need Row-Bot’s browser. Install it in Settings › System › Browser and computer use.',
     'review',
   ],
   export_size_limit: ['The export is too large.', 'none'],
@@ -3171,6 +3171,14 @@ const CATALOG: Record<string, Entry> = {
   ],
   learning_change_busy: [
     'Row-Bot is testing a change right now. It says here when it’s done.',
+    'none',
+  ],
+  learning_skill_changed: [
+    'The skill changed after this was tested. Test again to try the change on what it says now.',
+    'none',
+  ],
+  learning_skill_changed_in_use: [
+    'The skill changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead.',
     'none',
   ],
   learning_method_changed: [

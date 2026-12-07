@@ -236,6 +236,7 @@ const STOPPED_BY: Record<RecordingView['stopped_by'], string> = {
   agent: 'Stopped by Row-Bot',
   limit: 'Stopped at its time limit',
   size: 'Stopped before it got too large for the chat',
+  disk: 'Stopped when the disk was nearly full',
   conversation: 'Stopped with its conversation',
   quit: 'Stopped when Row-Bot closed',
   closed: 'Stopped when the browser closed',
@@ -269,6 +270,7 @@ export function recordingStatus(
         label: [
           clockWords(seconds),
           view.size_bytes ? sizeWords(view.size_bytes) : '',
+          view.later_parts.length ? `${view.later_parts.length + 1} parts` : '',
         ]
           .filter(Boolean)
           .join(' · '),

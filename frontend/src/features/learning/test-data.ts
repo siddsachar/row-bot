@@ -406,6 +406,68 @@ export function noDifferenceComparison(
   });
 }
 
+/**
+ * L-10's real test: v1 beat its starting model at document lookups (15 of 24, against 12) but the
+ * main model, on this computer too, passed all 24; v1 took 7.7 s a task against its 26 s.
+ */
+export function tradeOffComparison(
+  overrides: Partial<LearningComparison> = {},
+): LearningComparison {
+  const base = comparisonState();
+  const seconds: Record<string, number> = { base: 7.0, v1: 7.7, main: 26.0 };
+  return comparisonState({
+    arms: base.arms.map((arm) => ({
+      ...arm,
+      label: arm.role === 'main' ? 'qwen3.8:27b' : arm.label,
+      seconds_per_task: seconds[arm.key] ?? null,
+      cloud_tokens_per_task: 0,
+    })),
+    rows: [
+      {
+        kind: 'document_lookups',
+        label: 'Document lookups',
+        total: 24,
+        cells: [
+          { key: 'base', passed: 12, counted: 24 },
+          { key: 'v1', passed: 15, counted: 24 },
+          { key: 'main', passed: 24, counted: 24 },
+        ],
+        verdict: 'better',
+        main_verdict: 'worse',
+      },
+      {
+        kind: 'tool_workflows',
+        label: 'Tool workflows',
+        total: 24,
+        cells: [
+          { key: 'base', passed: 12, counted: 24 },
+          { key: 'v1', passed: 7, counted: 24 },
+          { key: 'main', passed: 18, counted: 24 },
+        ],
+        verdict: 'worse',
+        main_verdict: 'worse',
+      },
+    ],
+    verdict: 'mixed',
+    line: 'Better than the starting model at document lookups, worse at tool workflows. Your main model did better at document lookups.',
+    recommend: 'document_lookups',
+    trade_off: {
+      kind: 'document_lookups',
+      total: 24,
+      new_passed: 15,
+      new_counted: 24,
+      main_passed: 24,
+      main_counted: 24,
+      new_seconds_per_task: 7.7,
+      main_seconds_per_task: 26.0,
+      main_local: true,
+      gains: ['faster'],
+    },
+    note: 'Testing used 0 tokens (and 3.4M on this computer).',
+    ...overrides,
+  });
+}
+
 /** One ready version in the Versions list. */
 export function versionRow(
   overrides: Partial<LearningVersionRow> = {},

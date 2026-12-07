@@ -103,6 +103,13 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
         card = _setting_change_card(change)
         if card:  # The change in words, with its row (self system).
             projected["setting_change"] = card
+    sandbox = item.get("sandbox") if len(items) == 1 else None
+    if isinstance(sandbox, Mapping) and _text(sandbox.get("name"), 80):
+        # What one of the person's sandboxes waits on (SB5): the card names the sandbox, with its hint.
+        projected["sandbox"] = {"name": _text(sandbox.get("name"), 80), "hint": _text(sandbox.get("hint"), 160)}
+    keep = _sandbox_keep_card(item.get("sandbox_keep")) if len(items) == 1 else None
+    if keep:  # Keeping a sandbox's item here (X2): what would change, field by field.
+        projected["sandbox_keep"] = keep
     price = _price_card(item.get("price")) if len(items) == 1 else None
     if price:  # A paid picture or video: what it costs, roughly (D4).
         projected["price"] = price
@@ -138,6 +145,8 @@ _HANDLE = re.compile(r"^[A-Za-z0-9_]{1,50}$")
 _TARGET_URL = re.compile(r"^https://x\.com/[A-Za-z0-9_]+/status/[0-9]+$")
 _THUMBNAIL = re.compile(r"^data:image/jpeg;base64,[A-Za-z0-9+/=]+$")
 _SLOT = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d)?$")
+_POST_FILE = re.compile(r"^(xpost:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$")
+_MIME = re.compile(r"^([a-z]+/[A-Za-z0-9.+-]{1,100})?$")
 
 
 def _x_post_card(post: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -161,9 +170,13 @@ def _x_post_card(post: Mapping[str, Any]) -> dict[str, Any] | None:
                 or not re.fullmatch(r"[0-9a-f]{12}", str(entry.get("sha256") or ""))
                 or entry.get("kind") not in {"image", "gif", "video"}):
             return None
+        ref, mime = str(entry.get("ref") or ""), str(entry.get("mime") or "")
         media.append({"name": _text(entry.get("name"), 256), "size": size, "sha256": entry["sha256"],
                       "kind": entry["kind"],
-                      "thumbnail": thumbnail if len(thumbnail) <= 32768 and _THUMBNAIL.fullmatch(thumbnail) else ""})
+                      "thumbnail": thumbnail if len(thumbnail) <= 32768 and _THUMBNAIL.fullmatch(thumbnail) else "",
+                      # What opens it full size while the card waits, and a video with nothing to hear.
+                      "ref": ref if _POST_FILE.fullmatch(ref) else "", "mime": mime if _MIME.fullmatch(mime) else "",
+                      "silent": entry.get("silent") is True})
     limit = post.get("limit")
     return {"account_id": account_id, "username": username, "name": _text(post.get("name"), 80), "action": action,
             "text": post["text"], "target_id": target_id, "target_url": target_url,
@@ -184,6 +197,22 @@ def _setting_change_card(change: Mapping[str, Any]) -> dict[str, Any] | None:
     return {"label": label, "where": _text(change.get("where"), 200),
             "href": href if _SETTINGS_HREF.fullmatch(href) else "",
             "before": _text(change.get("before"), 240), "after": after}
+
+
+def _sandbox_keep_card(keep: Any) -> dict[str, Any] | None:
+    """A keep preview as its card shows it, checked; None without a sandbox, a kind or an item."""
+    if not isinstance(keep, Mapping) or keep.get("kind") not in {"workflow", "skill", "agent"}:
+        return None
+    name, item = _text(keep.get("name"), 80), _text(keep.get("item"), 160)
+    # In full: the person approves every word of it (the tool refuses a change too big for one card).
+    changes = [{"label": _text(change.get("label"), 60), "before": _text(change.get("before"), 16000),
+                "after": _text(change.get("after"), 16000)}
+               for change in keep.get("changes") or [] if isinstance(change, Mapping)][:200]
+    if not name or not item:
+        return None
+    notes = [_text(note, 300) for note in keep.get("notes") or [] if _text(note, 300)][:8]
+    return {"name": name, "kind": keep["kind"], "item": item, "new": keep.get("new") is True,
+            "changes": [change for change in changes if change["label"]], "notes": notes}
 
 
 def _price_card(price: Any) -> dict[str, Any] | None:

@@ -7,6 +7,8 @@ recency and tier carried a third of the bar. These tests pin the behaviour that 
 
 from __future__ import annotations
 
+import pytest
+
 
 def _modules(tmp_path, monkeypatch, reload_for_data_dir):
     (kg,) = reload_for_data_dir(tmp_path / "data", "row_bot.knowledge_graph")
@@ -159,3 +161,100 @@ def test_a_learning_lesson_is_recalled_on_the_turn_it_applies_to(tmp_path, monke
     decision = _recall(policy, "render the narrated launch video and check the voice-over before sending it")
 
     assert [m["id"] for m in decision.selected] == [lesson["id"]]
+
+
+def test_a_request_for_a_suggestion_brings_in_the_persons_own_taste(tmp_path, monkeypatch, reload_for_data_dir):
+    """LongMemEval-S (27 Nov): a saved preference sat just under the bar, so "suggest …" got a generic answer."""
+    kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    podcasts = kg.save_entity("preference", "Podcast taste", "Likes true crime; wants to try history and science.")
+    _meaning(kg, monkeypatch, {podcasts["id"]: 0.56}, mean=0.40)
+
+    plain = _recall(policy, "something to listen to on the drive to work this week")
+    asked = _recall(policy, "can you suggest something to listen to on the drive to work this week")
+
+    assert plain.selected == [] and any(r["reason"] == "below_threshold" for r in plain.trace["rejected"])
+    assert [m["id"] for m in asked.selected] == [podcasts["id"]]
+
+
+
+def test_a_word_like_suggested_in_a_correction_is_not_a_request(tmp_path, monkeypatch, reload_for_data_dir):
+    kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    podcasts = kg.save_entity("preference", "Podcast taste", "Likes true crime; wants to try history and science.")
+    _meaning(kg, monkeypatch, {podcasts["id"]: 0.56}, mean=0.40)
+
+    corrected = _recall(policy, "the suggested time for something to listen to on the drive to work was wrong")
+
+    assert corrected.selected == [] and corrected.trace.get("open_request") is not True
+
+def test_a_request_for_a_suggestion_shows_a_few_more_memories(tmp_path, monkeypatch, reload_for_data_dir):
+    kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    notes = [kg.save_entity("preference", f"Trip note {n}", f"Something the person likes on trips, number {n}.")
+             for n in range(10)]
+    _meaning(kg, monkeypatch, {e["id"]: 0.80 for e in notes}, mean=0.40)
+
+    plain = _recall(policy, "the weekend trip to the coast with my sister")
+    asked = _recall(policy, "any ideas for the weekend trip to the coast with my sister")
+
+    assert len(plain.selected) == policy.AUTO_RECALL_MAX_MEMORIES
+    assert len(asked.selected) == policy.AUTO_RECALL_OPEN_MAX_MEMORIES
+
+
+def test_a_long_request_still_retrieves_memories(tmp_path, monkeypatch, reload_for_data_dir):
+    kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    preference = kg.save_entity("preference", "Garden paths", "The owner prefers gravel garden paths.")
+    seen = []
+    _meaning(kg, monkeypatch, {preference["id"]: 0.9}, mean=0.4)
+    original = kg.retrieve_memory_candidates
+
+    def retrieve(query, **kwargs):
+        seen.append(query)
+        return original(query, **kwargs)
+
+    monkeypatch.setattr(kg, "retrieve_memory_candidates", retrieve)
+    decision = _recall(policy, "Plan my garden paths. " + "Detailed requirements. " * 150)
+
+    assert [m["id"] for m in decision.selected] == [preference["id"]]
+    assert seen and 0 < len(seen[0]) <= policy.AUTO_RECALL_MAX_QUERY_CHARS
+
+
+def test_a_short_follow_up_keeps_context_from_a_long_previous_request(tmp_path, monkeypatch, reload_for_data_dir):
+    _kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    query = _recall(policy, "try now", ["The garden paths need gravel. " * 150]).query
+
+    assert query.startswith("try now The garden paths need gravel.")
+    assert len(query) <= policy.AUTO_RECALL_MAX_QUERY_CHARS
+
+
+@pytest.mark.parametrize("length", [1_999, 2_000, 2_001, 8_000])
+def test_recall_query_stays_within_the_character_limit(tmp_path, monkeypatch, reload_for_data_dir, length):
+    _kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    message = ("Garden paths need gravel. " * 400)[:length].strip()
+
+    query = _recall(policy, message).query
+
+    if length <= policy.AUTO_RECALL_MAX_QUERY_CHARS:
+        assert query == message
+    else:
+        assert len(query) == policy.AUTO_RECALL_MAX_QUERY_CHARS
+        assert query.startswith(message[:900]) and query.endswith(message[-900:])
+
+
+def test_a_question_at_the_end_of_a_long_paste_reaches_the_memory_search(
+        tmp_path, monkeypatch, reload_for_data_dir):
+    kg, policy = _modules(tmp_path, monkeypatch, reload_for_data_dir)
+    manager = kg.save_entity("person", "Dana", "The user's manager; prefers three-line summaries.")
+    seen = []
+    _meaning(kg, monkeypatch, {manager["id"]: 0.9}, mean=0.4)
+    original = kg.retrieve_memory_candidates
+
+    def retrieve(query, **kwargs):
+        seen.append(query)
+        return original(query, **kwargs)
+
+    monkeypatch.setattr(kg, "retrieve_memory_candidates", retrieve)
+    paste = "Quarterly logistics report. " + "Shipment volumes held steady across regions. " * 120
+    decision = _recall(policy, paste + "\n\nSummarise this for Dana, my manager.")
+
+    assert seen and seen[0].startswith("Quarterly logistics report.")
+    assert seen[0].endswith("Summarise this for Dana, my manager.")
+    assert [m["id"] for m in decision.selected] == [manager["id"]]

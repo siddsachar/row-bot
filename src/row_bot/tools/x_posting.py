@@ -152,6 +152,70 @@ def _library_ref(source: str) -> str:
     return source if media_library.REF.fullmatch(source) else ""
 
 
+# Every file of a post opens in the viewer to check it before it goes, whatever its source: by the post and the file's
+# place in it. The server reads the file it keeps for that post itself, and only while the post still waits, on the
+# person's answer (its card) or on its time (Home's Review). The client never sends or sees a path.
+_FILE_REF = re.compile(r"xpost:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _file_ref(post: str, index: int) -> str:
+    key = "\n".join(("row-bot-x-post-file", post, str(index)))
+    return f"xpost:{uuid.uuid5(uuid.NAMESPACE_URL, key)}"
+
+
+def is_post_file(reference: str) -> bool:
+    return bool(_FILE_REF.fullmatch(reference))
+
+
+def _waiting_files() -> list[tuple[str, int, dict[str, Any]]]:
+    """Each file of a post that still waits, with its post and its place in it: an approval card not answered yet
+    (the files it asks about), then a scheduled post not sent, cancelled or dismissed."""
+    from row_bot.tasks import get_pending_approvals
+
+    files = []
+    for approval in get_pending_approvals():
+        try:
+            context = json.loads(str(approval.get("approval_payload_json") or "{}"))
+        except ValueError:
+            continue
+        asked = (context.get("interrupts") or context.get("interrupt")) if isinstance(context, dict) else None
+        for item in asked if isinstance(asked, list) else [asked]:
+            if isinstance(item, dict) and item.get("tool") == "x_post" and isinstance(item.get("x_post_files"), list):
+                files += [(f"card:{item.get('binding')}", index, entry)
+                          for index, entry in enumerate(item["x_post_files"]) if isinstance(entry, dict)]
+    with _SCHEDULE_LOCK:
+        items = _scheduled()
+    for item in items:
+        if item.get("status") in ("scheduled", *_NOT_SENT):
+            files += [(f"post:{item.get('id')}", index, entry)
+                      for index, entry in enumerate(item.get("media") or []) if isinstance(entry, dict)]
+    return files
+
+
+def read_post_file(reference: str) -> tuple[dict[str, Any], bytes]:
+    """A waiting post's file, by the reference its card or Review gave, as ``read_attachment`` reads a chat's file:
+    ``not_found`` for any other reference, a post that went, was cancelled or doesn't exist, or a file gone or
+    changed since (its SHA-256)."""
+    from row_bot.application.attachments import MAX_ATTACHMENT_BYTES, AttachmentError
+
+    if is_post_file(reference):
+        for post, index, entry in _waiting_files():
+            if _file_ref(post, index) != reference:
+                continue
+            try:
+                path, name, mime, _ = _find(str(entry.get("path") or ""), "")
+                if path.stat().st_size > MAX_ATTACHMENT_BYTES:
+                    break
+                data = path.read_bytes()
+            except (XPostError, OSError):
+                break
+            if hashlib.sha256(data).hexdigest() != entry.get("sha256"):
+                break
+            return {"attachment_ref": reference, "name": str(entry.get("name") or name)[:256],
+                    "size_bytes": len(data), "mime_type": mime or "application/octet-stream"}, data
+    raise AttachmentError("not_found")
+
+
 def _silent(path: Path) -> bool:
     """A video with nothing to hear (no sound track, or only silence): X plays it silent too."""
     from row_bot.sound import has_sound
@@ -168,7 +232,16 @@ def media_facts(paths: list[str] | None, conversation_id: str = "") -> list[Medi
             raise XPostError(f"X takes JPEG, PNG, WebP or GIF pictures and MP4 or MOV videos; {name} isn't "
                              "one, so nothing was posted.")
         kind = "video" if mime.startswith("video/") else "gif" if mime == "image/gif" else "image"
-        found.append(Media(path, name[:256], path.stat().st_size, _sha256(path), mime, kind,
+        digest = _sha256(path)
+        if conversation_id and not _library_ref(source):
+            # A picture or video this chat made, named by where it was saved ("Saved to: ..."): it is that chat
+            # file, so the card and Review open it to check before it goes.
+            from row_bot.application.attachments import file_with_digest
+
+            same = file_with_digest(conversation_id, digest)
+            if same is not None:
+                name, source = str(same["name"]), str(same["attachment_ref"])
+        found.append(Media(path, name[:256], path.stat().st_size, digest, mime, kind,
                            _thumbnail(path) if kind != "video" else "", source,
                            silent=kind == "video" and _silent(path)))
     singles = [item for item in found if item.kind != "image"]
@@ -287,17 +360,17 @@ def slot(value: str | None, now: datetime | None = None, *, late_ok: bool = Fals
 
 
 def card(account: XAccount, action: str, text: str, target: str, media: list[Media], *,
-         target_text: str = "", post_at: datetime | None = None) -> dict[str, Any]:
-    """What the person's card shows; never a path or a token."""
+         target_text: str = "", post_at: datetime | None = None, post: str = "") -> dict[str, Any]:
+    """What the person's card shows; never a path or a token. Its files open by *post* while it waits."""
     return {
         "account_id": account.id, "username": account.username, "name": account.name, "action": action,
         "text": text, "target_id": target,
         "target_url": account.post_url(target) if action == "delete" and target else target_url(target),
         "target_text": target_text[:_MAX_TEXT],
         "media": [{"name": item.name, "size": item.size, "sha256": item.short, "kind": item.kind,
-                   "thumbnail": item.thumbnail, "silent": item.silent, "ref": _library_ref(item.source),
-                   "mime": item.mime}
-                  for item in media],
+                   "thumbnail": item.thumbnail, "silent": item.silent,
+                   "ref": _file_ref(post, index) if post else "", "mime": item.mime}
+                  for index, item in enumerate(media)],
         "limit": _LIMITS.get(account.id, 0),  # How long a post the account may send, when X said (0: unknown).
         "post_at": post_at.isoformat(timespec="minutes") if post_at else "",
     }
@@ -331,7 +404,11 @@ def approval_payload(account: XAccount, action: str, text: str, target: str, med
             "args": {"account": account.handle, "action": action, "text": text, "tweet_id": target,
                      "media": [item.name for item in media],
                      **({"post_at": post_at.isoformat(timespec="minutes")} if post_at else {})},
-            "x_post": card(account, action, text, target, media, target_text=target_text, post_at=post_at)}
+            "x_post": card(account, action, text, target, media, target_text=target_text, post_at=post_at,
+                           post=f"card:{binding}"),
+            # What its card's files open (never shown): as a scheduled post keeps them.
+            "x_post_files": [{"path": item.source or str(item.path), "sha256": item.sha256, "name": item.name}
+                             for item in media]}
 
 
 class PostEdited(Exception):
@@ -447,7 +524,7 @@ def scheduled_posts() -> list[dict[str, Any]]:
     for item in waiting:
         account = accounts.get(str(item.get("account_id")))
         files = []
-        for entry in item.get("media") or []:
+        for index, entry in enumerate(item.get("media") or []):
             path = None
             try:
                 path, name, mime, _ = _find(str(entry.get("path") or ""), "")
@@ -458,8 +535,10 @@ def scheduled_posts() -> list[dict[str, Any]]:
             kind = "video" if mime.startswith("video/") else "gif" if mime == "image/gif" else "image"
             files.append({"name": name[:256], "size": size, "sha256": str(entry.get("sha256") or "")[:12],
                           "kind": kind, "silent": kind == "video" and path is not None and _silent(path),
-                          "ref": _library_ref(str(entry.get("path") or "")) if path is not None else "",
-                          "mime": mime})
+                          "thumbnail": _thumbnail(path) if path is not None and kind != "video" else "",
+                          # Every file opens to check it before it goes; one gone from the computer says so.
+                          "ref": _file_ref(f"post:{item.get('id')}", index) if path is not None else "",
+                          "missing": path is None, "mime": mime})
         shown.append({"id": item["id"], "account_id": str(item.get("account_id") or ""),
                       "username": account.username if account else "", "name": account.name[:80] if account else "",
                       # The editor's count: the limit X already said for the account, never a call to X here.

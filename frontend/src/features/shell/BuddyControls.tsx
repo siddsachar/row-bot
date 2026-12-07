@@ -97,6 +97,8 @@ export type BuddyControlsProps = {
   onNewLook?(): void;
   /** The New look tile's second line (a generation in progress). */
   newLookStatus?: string;
+  /** A short note in place of the sidebar card's status ("Couldn't refresh"). */
+  statusNotice?: string;
   /** Buddy can go on the desktop here (the native app): its desktop choices show. */
   desktopPet?: boolean;
   save(
@@ -386,6 +388,7 @@ export default function BuddyControls(props: BuddyControlsProps) {
             snapshot.preferences.bubble_verbosity !== 'quiet' &&
             !snapshot.preferences.collapsed
           }
+          notice={props.statusNotice}
           onSettings={props.onSettings}
           onUndock={props.onUndock}
           onHide={() => void hide(snapshot)}

@@ -765,8 +765,9 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // reply's ticks and sent choices are read as it is shown (and again before
   // the person's tick is saved), a page card its page's title, the details
   // card its chat's goal, Home's Review the posts scheduled to go out and
-  // the sidebar's Buddy card its status and look (R9) and a proposed or
-  // started conversation's card its state (5.3.1 C): the person is looking
+  // the sidebar's Buddy card its status and look (R9), a proposed or
+  // started conversation's card its state (5.3.1 C) and a video card its
+  // project (every two seconds while it's made): the person is looking
   // at them, so they never wait behind background reads. (The server counts
   // each of these as a view read too.)
   const view = /^\/conversations\/[^/?]+(?:\/(?:open|workspace|delegated|answer-state|goals|links))?(?:\?|$)/.test(path)
@@ -774,7 +775,7 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     // A surface's values filled in on this computer, and the Home Board, are read as they are shown.
     || method === 'POST' && /^\/conversations\/[^/]+\/surface-data$/.test(path)
     || method === 'GET' && path === '/boards'
-    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts)(?:\?|$)/.test(path)
+    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
   // Following a computer-use session (about once a second) is observation.
   const observation = path.startsWith('/events') || path.startsWith('/live') || /^\/conversations\/[^/]+\/subscriptions$/.test(path) || /^\/subscriptions\/[^/]+$/.test(path)
@@ -1081,8 +1082,8 @@ export const getRowBotSandboxes = (base: string, proof: SessionProof, signal?: A
   jsonRequest(base, '/row-bot-sandboxes', 'RowBotSandboxPage', proof, 'GET', undefined, undefined, signal);
 export const createRowBotSandbox = (base: string, proof: SessionProof, body: RowBotSandboxCreate, signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, '/row-bot-sandboxes', 'RowBotSandboxView', proof, 'POST', validateWire('RowBotSandboxCreate', body), undefined, signal);
-/** Start, stop, or reset it to its pack. */
-export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset', signal?: AbortSignal): Promise<RowBotSandboxView> =>
+/** Start, stop, reset (to its saved starting point, else its pack), back to its pack, or save its starting point. */
+export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save', signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/${action}`, 'RowBotSandboxView', proof, 'POST', undefined, undefined, signal);
 /** Its address with a one-time sign-in, for the person's own window or browser. */
 export const rowBotSandboxLink = (base: string, proof: SessionProof, sandbox: string, signal?: AbortSignal): Promise<RowBotSandboxLink> =>

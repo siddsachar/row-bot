@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -54,13 +55,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const DONE = [{ label: 'Done', recommended: true }, { label: "I can't" }];
+
 function setup(
   state: Partial<BrowserPaneState> | null,
   {
     frame = FRAME,
     running = false,
     asked = false,
-  }: { frame?: BrowserFrame | null; running?: boolean; asked?: boolean } = {},
+    options = DONE,
+  }: {
+    frame?: BrowserFrame | null;
+    running?: boolean;
+    asked?: boolean;
+    options?: { label: string; recommended?: boolean }[];
+  } = {},
 ) {
   const sent: BrowserInputEvent[][] = [];
   const snapshot = {
@@ -91,10 +100,7 @@ function setup(
                     header: 'Sign in',
                     question:
                       'Sign in to ChatGPT in the browser, then press Done.',
-                    options: [
-                      { label: 'Done', recommended: true },
-                      { label: "I can't" },
-                    ],
+                    options,
                   },
                 ],
               },
@@ -134,7 +140,7 @@ function setup(
         {
           header: 'Sign in',
           question: 'Sign in to ChatGPT in the browser, then press Done.',
-          options: [{ label: 'Done', recommended: true }, { label: "I can't" }],
+          options,
         },
       ],
     })),
@@ -266,6 +272,37 @@ it('when Row-Bot asks for something on the page, Done above it answers', async (
         nonce: 'n'.repeat(40),
         answers: [{ choices: [0] }],
       },
+      '0',
+    ),
+  );
+});
+
+it('with no option recommended, offers each alike, so none is picked for the person', async () => {
+  const { controller } = setup(
+    { sign_in: 'password' },
+    {
+      asked: true,
+      options: [
+        { label: 'My Claude (your Claude plan) sign-in' },
+        { label: 'None' },
+      ],
+    },
+  );
+  expect(await screen.findByText('Row-Bot is waiting for you.')).toBeVisible();
+  const status = screen
+    .getByText('Row-Bot is waiting for you.')
+    .closest('[role="status"]') as HTMLElement;
+  const buttons = within(status).getAllByRole('button');
+  expect(buttons.map((button) => button.textContent)).toEqual([
+    'My Claude (your Claude plan) sign-in',
+    'None',
+  ]);
+  await userEvent.click(within(status).getByRole('button', { name: 'None' }));
+  await waitFor(() =>
+    expect(controller.intent).toHaveBeenCalledWith(
+      'approval-1',
+      'approval.resolve',
+      expect.objectContaining({ answers: [{ choices: [1] }] }),
       '0',
     ),
   );

@@ -273,6 +273,26 @@ def test_cli_status_can_be_authenticated_while_api_token_is_invalid(monkeypatch)
     assert status.anonymous_ok
 
 
+def test_a_public_rate_limit_is_a_note_not_a_warning_without_a_github_account(monkeypatch):
+    """G18: a profile that never set up GitHub isn't warned on Home about the shared address's limit."""
+    from row_bot import status_checks
+
+    limited = github_account.rate_limit_message(github_account.GitHubRateLimit(limit=60, remaining=0, limited=True))
+    statuses = {
+        "anonymous": github_account.GitHubAccountStatus(
+            connected=False, message=limited, state=github_account.GITHUB_STATE_RATE_LIMITED,
+            settings_message=limited),
+        "token": github_account.GitHubAccountStatus(
+            connected=False, source="saved", message=limited, state=github_account.GITHUB_STATE_RATE_LIMITED,
+            authenticated=True, token_valid=True, token_limited=True, settings_message=limited),
+    }
+    for who, expected in (("anonymous", "inactive"), ("token", "warn")):
+        monkeypatch.setattr(github_account, "get_verified_github_account_status",
+                            lambda use_cache=True, status=statuses[who]: status)
+        result = status_checks.check_github_oauth()
+        assert (result.status, result.detail) == (expected, limited), who
+
+
 def test_status_bar_registers_github_account_pill():
     from row_bot import status_checks
 

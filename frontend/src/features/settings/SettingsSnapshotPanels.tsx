@@ -481,6 +481,9 @@ export function SavedSetting({
   } | null>(null);
   const abort = useRef<AbortController | null>(null);
   const running = useRef(false);
+  // "Settings changed after you opened them": the next save (Retry) reads them again first and makes the
+  // change on what is saved now (L-6). Sent with the old revision it could only fail again.
+  const stale = useRef(false);
   const dirty = !sameValue(draft, value);
   // Actions dressed as fields (verify a path, grant a folder) and secrets
   // have nothing to go back to.
@@ -552,6 +555,13 @@ export function SavedSetting({
     const before = value;
     let submitted = false;
     try {
+      if (stale.current && mutation.refreshSnapshot) {
+        const current = await mutation.refreshSnapshot();
+        if (abort.current.signal.aborted) return;
+        mutation.onSnapshot(current);
+        request.settings_revision = current.revision;
+        stale.current = false;
+      }
       const result = await mutation.review(request, abort.current.signal);
       if (
         result.operation !== 'settings.update' ||
@@ -605,7 +615,9 @@ export function SavedSetting({
       }
     } catch (cause) {
       if (!abort.current.signal.aborted) {
-        setError(clientError(cause).message);
+        const failure = clientError(cause);
+        stale.current = failure.code === 'settings_changed';
+        setError(failure.message);
         if (submitted) setNotice("Row-Bot couldn't confirm that. Check again.");
       }
     } finally {
@@ -3329,22 +3341,30 @@ function BrowserComputerSetup({
                   mutation={mutation}
                   field="browser.enabled"
                   label="Enable Browser tool"
-                  hint={`Runtime: ${savedStateLabel(snapshot.browser.runtime_state)}`}
                   value={snapshot.browser.enabled === true}
                 />
                 <SettingsItem
                   label="Browser runtime"
                   help="Downloads Row-Bot's managed Playwright Chromium. Installed Chrome or Edge remains preferred."
                   bind={false}
+                  status={
+                    snapshot.browser.runtime_state === 'installed' ? (
+                      <StatusLine tone="success">Installed</StatusLine>
+                    ) : snapshot.browser.runtime_state === 'not_installed' ? (
+                      <StatusLine tone="neutral">Not installed</StatusLine>
+                    ) : undefined
+                  }
                   control={
-                    <ReviewedSettingsAction
-                      mutation={mutation}
-                      field="browser.install"
-                      label="Install browser runtime"
-                      text="Install"
-                      description="Downloads Row-Bot's managed Playwright Chromium. Installed Chrome or Edge remains preferred."
-                      presentation="button"
-                    />
+                    snapshot.browser.runtime_state !== 'installed' && (
+                      <ReviewedSettingsAction
+                        mutation={mutation}
+                        field="browser.install"
+                        label="Install browser runtime"
+                        text="Install"
+                        description="Downloads Row-Bot's managed Playwright Chromium. Installed Chrome or Edge remains preferred."
+                        presentation="button"
+                      />
+                    )
                   }
                 />
                 <SettingsItem
@@ -6601,7 +6621,7 @@ function PreferencesPage({
           mutation={mutation}
           field="window_mode"
           label="Open in"
-          hint="Its own app window, your default browser, or ask each launch."
+          hint="Its own app window, or your default browser. If the window can't open, the browser opens instead."
           value={snapshot.window_mode}
           savedMessage={() => 'Row-Bot opens there from the next launch'}
           options={[
@@ -6615,7 +6635,6 @@ function PreferencesPage({
               label: 'Browser',
               icon: <Globe2 size={14} aria-hidden />,
             },
-            { value: 'ask', label: 'Ask each time' },
           ]}
         />
       </SettingsGroup>

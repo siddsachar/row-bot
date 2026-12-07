@@ -183,6 +183,9 @@
 .app-facts li {
   display: flex;
   gap: var(--space-2);
+  /* A long link (a GitHub tree URL) wraps inside the dialog, never widens it (G28). */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .app-facts svg {
   flex: none;

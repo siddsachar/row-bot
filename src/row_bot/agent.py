@@ -278,12 +278,6 @@ def _custom_endpoint_supports_reasoning_replay(provider_id: str | None) -> bool:
     return bool(endpoint and endpoint.get("supports_reasoning_replay"))
 
 
-def _provider_supports_reasoning_fields(provider_id: str | None) -> bool:
-    if str(provider_id or "").startswith("custom_openai_"):
-        return _custom_endpoint_supports_reasoning_replay(provider_id)
-    return True
-
-
 def _provider_transcript_diagnostics(messages: list[BaseMessage]) -> dict[str, object]:
     tool_call_ids: list[str] = []
     tool_result_ids: list[str] = []
@@ -533,7 +527,6 @@ def _normalize_provider_facing_messages(
     """
 
     before = _provider_transcript_diagnostics(messages)
-    provider_supports_reasoning = _provider_supports_reasoning_fields(provider_id)
     use_anthropic_messages = (
         bool(anthropic_messages)
         if anthropic_messages is not None
@@ -569,7 +562,9 @@ def _normalize_provider_facing_messages(
     for message in messages:
         if isinstance(message, AIMessage):
             additional_kwargs = dict(getattr(message, "additional_kwargs", None) or {})
-            strip_reasoning = (not provider_supports_reasoning) or _message_has_custom_tool_artifact(message)
+            # Kept for every provider (a custom endpoint's transport sends them back within a turn still calling
+            # tools), except beside a custom endpoint's text tool-call artifacts.
+            strip_reasoning = _message_has_custom_tool_artifact(message)
             if strip_reasoning:
                 for key in ("reasoning_content", "reasoning_details", "reasoning"):
                     if key in additional_kwargs:
@@ -1386,7 +1381,9 @@ def _setup_guidance(tool_names: list[str]) -> str:
         parts.append(
             "APPS TURNED OFF: the turn context lists them. If the person names one of them (such as "
             "@Name), call suggest_apps with that app's name as the need, not the task: its card "
-            "offers to turn it on. Don't do the work another way."
+            "offers to turn it on. Don't do the work another way. Copying an MCP server into a sandbox (the "
+            "sandbox tool's bring, mcp:<name>) doesn't use it, even while it's off here or in this chat: do it "
+            "when asked."
         )
         # Found live: GitHub switched off in a chat, and the answer came from a web search without a word.
         parts.append(
@@ -1583,6 +1580,12 @@ SMALL_PROFILE_TOKENS = 32_768
 SMALL_PROFILE_CORE_GROUPS = frozenset({
     "filesystem", "shell", "web_search", "duckduckgo", "url_reader", "memory", "task", "developer",
 })
+# Opt-in compact tool schemas: local actions and recall stay bound; other
+# authorized tools use the existing discovery bridge and approval wrappers.
+LOW_LATENCY_CORE_GROUPS = frozenset({
+    "filesystem", "shell", "memory", "conversation_search", "calculator",
+})
+LOW_LATENCY_CORE_TOOLS = frozenset({"ask_person", "read_tool_output"})
 _SMALL_PROFILE_RECALL_WINDOW = 13_000  # memory_policy's smallest recall block (400 tokens)
 _SMALL_PROFILE_RECALL_MEMORIES = 3
 
@@ -4816,7 +4819,8 @@ def _prepare_agent_request(
 SILENT_ROUNDS = 3
 _SILENT_AGAIN = 5
 PROGRESS_NOTE = ("Row-Bot note, not from the person: you've worked through several tools without a word to the "
-                 "person. Before your next step, say in one short line what you found and what's next.")
+                 "person. Say in one short line what you found and what's next, in the same reply as your next "
+                 "tool call.")
 
 
 def _silent_rounds(messages: list) -> int:
@@ -6344,7 +6348,7 @@ RARELY_USED_TOOLS = frozenset({
     "agent_profiles", "agent_profile_save", "agent_promote", "agent_retry", "board_show",
     "row_bot_create_skill", "row_bot_patch_skill", "row_bot_send_feedback", "row_bot_apply_proposal",
     "row_bot_reject_proposal", "row_bot_verify_proposal", "row_bot_review_skill_library", "row_bot_fix",
-    "browser_record", "sandbox", "browser_viewport", "browser_upload", "browser_download", "browser_select",
+    "browser_record", "browser_viewport", "browser_upload", "browser_download", "browser_select",
     "row_bot_update_setting", "agent_message", "agent_stop", "read_terminal", "clone_repository",
     "link_memories", "explore_connections", "list_memories", "task_run_now", "task_delete", "export_to_pdf",
     "list_conversations",
@@ -6902,6 +6906,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     )
     # A profile's own tool list is bound as chosen; otherwise rarely used tools are offered on demand.
     defer_rarely_used = normalized_allowlist is None
+    low_latency = normalized_allowlist is None and os.environ.get("ROW_BOT_LOW_LATENCY") == "1"
     # 32K or less: core tools bound, the rest through tool search (WP A5, F43).
     small_profile = _small_context_profile(effective_context)
     defer_to_core = small_profile and normalized_allowlist is None
@@ -7038,6 +7043,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
         f"skills:{skill_fingerprint}",
         f"apps_off:{sorted(app_scope.get('off_servers') or [])}:{sorted(app_scope.get('off_tools') or [])}",
         f"small_window:{small_window}:{small_profile}:{defer_to_core}:{has_code_folder}",
+        f"low_latency:{low_latency}",
         f"sticky_media:{sorted(sticky_media.groups)}:{sorted(sticky_media.tools)}",
     })
     # Designer tool schemas are scoped to the captured project, not whichever
@@ -7165,6 +7171,8 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                 entry for entry in eager_core_entries
                 if not sticky_media.binds(str(entry["parent"]), str(getattr(entry["tool"], "name", "")))
                 and ((small_window and entry["parent"] in ON_DEMAND_TOOL_GROUPS)
+                     or (low_latency and entry["parent"] not in LOW_LATENCY_CORE_GROUPS
+                         and str(getattr(entry["tool"], "name", "")) not in LOW_LATENCY_CORE_TOOLS)
                      or (defer_to_core and entry["parent"] not in SMALL_PROFILE_CORE_GROUPS)
                      or (defer_rarely_used and (entry["parent"] in RARELY_USED_TOOL_GROUPS
                                                 or str(getattr(entry["tool"], "name", "")) in RARELY_USED_TOOLS)))
@@ -9402,6 +9410,16 @@ def _joined_visible_answer(parts: list[str]) -> str:
     return text if text.strip() else ""
 
 
+def _append_step_words(parts: list[str], text: str, new_step: bool) -> None:
+    """Add streamed words to the turn's joined reply; a model step after tool results starts a new paragraph.
+
+    The transcript shows each step as its own row; the joined reply (``row-bot run``, workflow results) read
+    "...in my memories.Based on..." without the break. Only the joined text gets it: live tokens stay exact."""
+    if new_step and "".join(parts)[-1:] not in ("", "\n", " ", "\t") and text[:1] not in ("\n", " ", "\t"):
+        parts.append("\n\n")
+    parts.append(text)
+
+
 # Ends a reply the provider cut off at its output token limit (F17). The saved
 # message keeps the model's own text; the client marks that row instead.
 _OUTPUT_LIMIT_NOTICE = (
@@ -9798,6 +9816,7 @@ def _stream_graph(agent, input_data, config: dict,
     phase_timings = dict(phase_timings or {})
     _graph_stream_started = time.perf_counter()
     full_answer = []
+    _new_step = False  # a tool result came since the last words: the next words start a new model step
     thinking_signalled = False
     decoder = _ReasoningTextStreamDecoder()
     _finish_reason: str | None = None  # tracks API finish_reason from last chunk
@@ -10050,6 +10069,7 @@ def _stream_graph(agent, input_data, config: dict,
                         _finish_provider_call(event_seen_at, "tool_result")
                         _last_tool_result_at = event_seen_at
                         _tool_result_count += 1
+                        _new_step = True
                         yield ("tool_done", {
                             "tool_call_id": str(getattr(m, "tool_call_id", "") or ""),
                             "message_id": str(getattr(m, "id", "") or ""),
@@ -10142,7 +10162,8 @@ def _stream_graph(agent, input_data, config: dict,
                     provider_call["answer_chars"] = int(provider_call.get("answer_chars") or 0) + len(decoded_text)
                     _answer_chars += len(decoded_text)
                     _answer_chunks += 1
-                    full_answer.append(decoded_text)
+                    _append_step_words(full_answer, decoded_text, _new_step)
+                    _new_step = False
                     yield ("token", decoded_text)
             continue
 
@@ -10217,6 +10238,7 @@ def _stream_graph(agent, input_data, config: dict,
                                         )
                                         yield ("tool_call", _tool_call_payload(tc))
                                 if m.type == "tool":
+                                    _new_step = True
                                     yield ("tool_done", {
                                         "tool_call_id": str(getattr(m, "tool_call_id", "") or ""),
                                         "message_id": str(getattr(m, "id", "") or ""),
@@ -10251,7 +10273,8 @@ def _stream_graph(agent, input_data, config: dict,
                             )
                             _answer_chars += len(content)
                             _answer_chunks += 1
-                            full_answer.append(content)
+                            _append_step_words(full_answer, content, _new_step)
+                            _new_step = False
                             yield ("token", content)
             except Exception as retry_exc:
                 if _refused_by_caller(retry_exc):

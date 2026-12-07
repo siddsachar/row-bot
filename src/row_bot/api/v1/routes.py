@@ -436,6 +436,8 @@ _STATUS.update(
         "learning_change_changed": 409,
         "learning_change_refused": 409,
         "learning_change_busy": 409,
+        "learning_skill_changed": 409,
+        "learning_skill_changed_in_use": 409,
         "learning_method_changed": 409,
         "learning_question_changed": 409,
         "learning_hugging_face_unavailable": 409,
@@ -6138,7 +6140,7 @@ def create_router(
 
     @router.get("/video-projects/{project_id}")
     async def video_project(request: Request, project_id: str, version: int | None = None) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")  # Its card and panel are on screen: never behind background reads.
         from row_bot.application.video_project_views import read_video_project
 
         result = await _project_call(read_video_project, _project_id(project_id), version)
@@ -6208,11 +6210,12 @@ def create_router(
 
     def _sandbox_page() -> dict[str, Any]:
         from row_bot import sandboxes
-        from row_bot.sandbox_packs import PACKS
+        from row_bot.sandbox_packs import ABOUT, PACKS
 
         inside = sandboxes.is_sandbox()
         return {"items": [] if inside else [sandboxes.view(item) for item in sandboxes.list_sandboxes()],
-                "packs": [{"pack": pack, "name": name} for pack, name in PACKS.items()], "available": not inside}
+                "packs": [{"pack": pack, "name": name, "about": ABOUT.get(pack, "")} for pack, name in PACKS.items()], "available": not inside,
+                "sign_ins": [] if inside else sandboxes.offered_sign_ins()}
 
     def _wait_page() -> dict:
         from row_bot import waits
@@ -6586,8 +6589,15 @@ def create_router(
         await session(request, lane="mutation")
         from row_bot import sandboxes
 
-        body = await _body(request, dto.RowBotSandboxCreate, 4 * 1024)
-        created = await _sandbox_call(sandboxes.create, body.name, body.pack)
+        body = await _body(request, dto.RowBotSandboxCreate, 8 * 1024)
+
+        def made() -> Any:
+            from row_bot.models import get_current_model
+
+            # Its chats answer with this Row-Bot's model when its sign-in was lent.
+            return sandboxes.create(body.name, body.pack, model=get_current_model(), sign_ins=body.sign_ins)
+
+        created = await _sandbox_call(made)
         return await respond(request, dto.RowBotSandboxView, sandboxes.view(created))
 
     @router.post("/row-bot-sandboxes/{sandbox_id}/link")
@@ -6603,7 +6613,9 @@ def create_router(
         await session(request, lane="mutation")
         from row_bot import sandboxes
 
-        run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset}.get(action)
+        run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset,
+               "reset-to-pack": lambda sandbox_id: sandboxes.reset(sandbox_id, to_pack=True),
+               "save": sandboxes.save_starting_point}.get(action)
         if run is None:
             raise ProtocolError("row_bot_sandbox_unavailable", 404)
         result = await _sandbox_call(run, _row_bot_sandbox_id(sandbox_id))
@@ -8173,9 +8185,11 @@ def create_router(
         body = await _body(request, dto.ClaudeCodeInstallRequest, 1024)
         from row_bot.providers.claude_install import claude_code_installer
         from row_bot.providers.claude_sign_in import claude_sign_ins
-        from row_bot.providers.claude_subscription import find_claude_code
+        from row_bot.providers.claude_subscription import claude_plan_offered, find_claude_code
 
         await call(dispatch_validation(request, current))
+        if not claude_plan_offered():  # a sandbox made without the Claude plan (SB4)
+            raise ProtocolError("claude_sign_in_unavailable", 409)
         if not body.update and await call(find_claude_code):
             raise ProtocolError("claude_code_present", 409)
         # A sign-in left open (a closed tab, another device) never holds an install or update back.
@@ -12320,6 +12334,8 @@ def create_router(
                 "x_post",
                 "setting_change",
                 "price",
+                "sandbox",
+                "sandbox_keep",
                 "policy_revision",
             )
             if k in view
@@ -12849,9 +12865,12 @@ def create_router(
         """A conversation's file, or a file offered to this session to save (``save:…``)."""
         from row_bot.application import save_offers
         from row_bot.application.attachments import read_attachment
+        from row_bot.tools import x_posting
 
         if save_offers.is_offer(reference):
             return save_offers.take(reference, session_id)
+        if x_posting.is_post_file(reference):  # A waiting X post's file, to check before it goes.
+            return x_posting.read_post_file(reference)
         return read_attachment(reference)
 
     @router.get("/attachments/{reference}")

@@ -6,13 +6,14 @@ in Ollama."""
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from row_bot.learning.training import serving
+from row_bot.learning.training import hardware, server_files, serving
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]  # processes, paths and the model settings file
 
@@ -254,36 +255,140 @@ def test_a_saved_context_and_thinking_off_are_how_row_bot_serves_that_model(mode
     assert models.local_model_settings("row-bot-personal-v1:abcd1234") == {}
 
 
-def test_the_check_turn_passes_only_with_a_tool_call_and_its_result_and_leaves_no_chat(monkeypatch):
+@pytest.fixture
+def check_turn(monkeypatch):
+    """The check turn's Agent turn, scripted: the events ``stream_agent`` yields (``script``), what it was
+    asked (``seen``) and the conversations removed after it (``removed``)."""
+
     from row_bot import agent, thread_cleanup, threads
 
-    removed: list[str] = []
-    monkeypatch.setattr(thread_cleanup, "delete_thread", lambda thread_id: removed.append(thread_id))
-    monkeypatch.setattr(threads, "_purge_thread_rows", lambda thread_id: removed.append(thread_id))
-    script: list = []
-    seen: dict = {}
+    turn = SimpleNamespace(script=[], seen={}, removed=[])
+    monkeypatch.setattr(thread_cleanup, "delete_thread", lambda thread_id: turn.removed.append(thread_id))
+    monkeypatch.setattr(threads, "_purge_thread_rows", lambda thread_id: turn.removed.append(thread_id))
 
     def stream(prompt, tools, config, stop_event=None):
-        seen.update(prompt=prompt, tools=tools, config=config["configurable"])
-        yield from script
+        turn.seen.update(prompt=prompt, tools=tools, config=config["configurable"])
+        yield from turn.script
 
     monkeypatch.setattr(agent, "stream_agent", stream)
-    script[:] = [("tool_call", {"name": "calculate"}), ("done", "1234 * 5678 = 7,006,652")]
+    return turn
+
+
+def _called(name: str, result: str) -> list[tuple[str, dict]]:
+    """One tool call and its result, as the Agent turn reports them."""
+
+    return [("tool_call", {"name": name}), ("tool_done", {"raw_name": name, "content": result})]
+
+
+def test_the_check_turn_passes_only_with_a_tool_call_and_its_result_and_leaves_no_chat(check_turn):
+    check_turn.script[:] = [*_called("calculate", "1234 * 5678 = 7006652"), ("done", "1234 * 5678 = 7,006,652")]
 
     passed = serving.agent_tool_turn("model:ollama:row-bot-personal-v1:abcd1234")
 
-    assert passed["ok"] and passed["tool_calls"] == 1 and passed["answered"]
+    seen = check_turn.seen
+    assert passed["ok"] and passed["tool_calls"] == 1 and passed["answered"] and passed["result_held"]
     assert seen["prompt"] == serving.CHECK_PROMPT and seen["tools"] == ["calculator"]
     assert seen["config"]["thread_id"].startswith("learning-check-") and seen["config"]["approval_mode"] == "approve"
-    assert removed == [seen["config"]["thread_id"]] * 2  # never a chat in the list
+    assert check_turn.removed == [seen["config"]["thread_id"]] * 2  # never a chat in the list
 
-    script[:] = [("done", "7006652")]  # answered without the tool
+    check_turn.script[:] = [("done", "7006652")]  # answered without the tool
     assert serving.agent_tool_turn("model:x").get("ok") is False
-    script[:] = [("tool_call", {"name": "calculate"}), ("done", "It is about seven million.")]
+    check_turn.script[:] = [*_called("calculate", "1234 * 5678 = 7006652"), ("done", "It is about seven million.")]
     assert serving.agent_tool_turn("model:x").get("ok") is False
-    script[:] = [("tool_call", {"name": "shell"}), ("interrupt", {}), ("done", "7006652")]
+    check_turn.script[:] = [("tool_call", {"name": "shell"}), ("interrupt", {}), ("done", "7006652")]
     asked = serving.agent_tool_turn("model:x")
     assert asked["ok"] is False and asked["errors"] == ["asked_for_approval"]
+
+
+def test_a_check_turn_whose_tool_calls_all_fail_fails_however_right_its_answer(check_turn):
+    # L-1: v1 called "calculator:calculate" through tool_invoke, was told three times that no such tool exists,
+    # then answered 7006652 by itself. The check passed it and it was made ready, its tool calls all failing.
+    unknown = json.dumps({"ok": False, "error": {"code": "unknown_tool",
+                                                 "message": "target is no longer available in this invocation"}})
+    check_turn.script[:] = [*_called("tool_invoke", unknown) * 3, ("done", "7006652")]
+
+    failed = serving.agent_tool_turn("model:x")
+
+    assert failed["ok"] is False and failed["answered"] and not failed["result_held"]
+    assert (failed["tool_calls"], failed["tool_results"], failed["failed_results"]) == (3, 3, 3)
+    # A call that worked but whose result isn't the answer, answered from the model's own sum: still not ready.
+    check_turn.script[:] = [*_called("tool_invoke", "1234 + 5678 = 6912"), ("done", "7006652")]
+    assert serving.agent_tool_turn("model:x")["ok"] is False
+
+
+def test_a_check_turn_that_finds_the_tool_and_answers_with_its_result_passes(check_turn):
+    found = json.dumps({"ok": True, "query": "calculator", "results": [
+        {"name": "calculate", "source": "core", "description": "Evaluate a math expression.", "input_schema": {}}]})
+    refused = json.dumps({"ok": False, "error": {"code": "invalid_arguments", "fields": ["expression"]}})
+    # A first call refused and put right, through the bridge, as a served personal model reaches the calculator.
+    check_turn.script[:] = [*_called("tool_search", found), *_called("tool_invoke", refused),
+                            *_called("tool_invoke", "1234 * 5678 = 7006652"), ("done", "7,006,652")]
+
+    passed = serving.agent_tool_turn("model:x")
+
+    assert passed["ok"] is True and passed["result_held"]
+    assert (passed["tool_calls"], passed["tool_results"], passed["failed_results"]) == (3, 3, 1)
+
+
+class _HoldsVerifier(FakeVerifier):
+    """Notes whether Learning's lease says a check holds the card while each check runs."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        super().__init__()
+        self.fail = fail
+        self.held: list[bool] = []
+
+    def probe(self, model_ref, **kwargs):
+        from row_bot.learning import lease
+
+        self.held.append(lease.evaluation_holds())
+        return super().probe(model_ref, **kwargs)
+
+    def tool_turn(self, model_ref):
+        from row_bot.learning import lease
+
+        self.held.append(lease.evaluation_holds())
+        if self.fail:
+            raise RuntimeError("the model's runtime went away")
+        return super().tool_turn(model_ref)
+
+
+def test_a_versions_ready_check_holds_the_card_while_it_runs_and_not_after(version_files, data_dir, model_settings):
+    # Row-Bot gives local models' memory back when it is idle (local_release); never in the middle of a check.
+    from row_bot.learning import lease
+
+    assert lease.evaluation_holds() is False
+    verifier = _HoldsVerifier()
+    assert _serve_ollama(version_files, data_dir, ollama=FakeOllama(), verifier=verifier, saved=[]).state == "ready"
+    assert verifier.held == [True, True] and lease.evaluation_holds() is False
+
+    failing = _HoldsVerifier(fail=True)
+    with pytest.raises(RuntimeError):
+        _serve_ollama(version_files, data_dir, ollama=FakeOllama(), verifier=failing, saved=[])
+    assert failing.held == [True, True] and lease.evaluation_holds() is False
+
+
+def test_the_check_turn_holds_the_card_while_it_runs_and_not_after_even_when_it_fails(check_turn, monkeypatch):
+    # A model's check (C1 Part 4) runs the check turn without ``serve``.
+    from row_bot import agent
+    from row_bot.learning import lease
+
+    held: list[bool] = []
+
+    def stream(prompt, tools, config, stop_event=None):
+        held.append(lease.evaluation_holds())
+        yield from [*_called("calculate", "1234 * 5678 = 7006652"), ("done", "7006652")]
+
+    monkeypatch.setattr(agent, "stream_agent", stream)
+    assert serving.agent_tool_turn("model:x")["ok"] and held == [True] and lease.evaluation_holds() is False
+
+    def broken(prompt, tools, config, stop_event=None):
+        held.append(lease.evaluation_holds())
+        raise RuntimeError("the runtime went away")
+
+    monkeypatch.setattr(agent, "stream_agent", broken)
+    assert serving.agent_tool_turn("model:x")["ok"] is False
+    assert held == [True, True] and lease.evaluation_holds() is False
 
 
 # ── Row-Bot's own server (L2x, O75) ──────────────────────────────────────────
@@ -446,3 +551,14 @@ def test_the_check_turns_time_limit_reaches_a_request_stuck_in_the_runtime(monke
     result = serving.agent_tool_turn("model:x", timeout=0.1)
 
     assert closed.is_set() and result["timed_out"] and result["ok"] is False
+
+
+@pytest.mark.skipif(not server_files.plan("cu130"), reason="Row-Bot's own server has no build for this platform")
+def test_runs_in_offers_row_bots_own_runner_before_anything_else_asked_about_the_card(monkeypatch):
+    # FL4: right after a start nothing has checked the card yet; a computer with an NVIDIA card still has one.
+    hardware.forget()
+    monkeypatch.setattr(hardware, "detect",
+                        lambda: hardware.classify([hardware.Gpu("NVIDIA RTX 5090", 32607, "610")]))
+
+    assert serving.ROW_BOT in serving.available_runtimes()
+    assert serving.effective_runtime(None) == serving.ROW_BOT

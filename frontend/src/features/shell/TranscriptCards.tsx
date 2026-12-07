@@ -36,6 +36,7 @@ import { RecordingIoContext, recordingLive, useRecordings } from './recordings';
 import { VideoEditIoContext, editLive, useVideoEdits } from './video-edits';
 import { VideoEditCard } from './VideoEditCard';
 import { DeliveryCard } from './DeliveryCard';
+import { SandboxCard, SandboxReplyCard } from './SandboxCard';
 import { SandboxJobCard } from './SandboxJobCard';
 import { SandboxPrepareOffer } from './SandboxPrepare';
 import { PageCard } from '../pages/PageCard';
@@ -90,6 +91,10 @@ export type TranscriptCard =
   | { kind: 'sandbox_job'; jobId: string }
   /** A sandbox test run that couldn't start for want of its tools: Prepare sandbox (F18). */
   | { kind: 'sandbox_offer'; reason: string }
+  /** A sandbox (a second Row-Bot on made-up data) a step made or changed: its Settings row (§5). */
+  | { kind: 'row_bot_sandbox'; sandboxId: string }
+  /** What a sandbox said back to a send or answer, quoted under its name (§5). */
+  | { kind: 'sandbox_reply'; callId: string; name: string; reply: string }
   /** A page a step made or changed, with Open (N5). */
   | { kind: 'page'; pageId: string }
   /** An interface pinned to Home that board_show named: shown live, as on Home (generative UI). */
@@ -189,6 +194,18 @@ export function cardOf(
       kind: 'pinned_surface',
       pinId: value.pin_id,
     } satisfies TranscriptCard;
+  if (value.kind === 'sandbox_reply' && value.display_name && value.reply)
+    return {
+      kind: 'sandbox_reply',
+      callId,
+      name: value.display_name,
+      reply: value.reply,
+    } satisfies TranscriptCard;
+  if (value.kind === 'row_bot_sandbox' && value.sandbox_id)
+    return {
+      kind: 'row_bot_sandbox',
+      sandboxId: value.sandbox_id,
+    } satisfies TranscriptCard;
   if (value.kind === 'video_project' && value.project_id)
     return {
       kind: 'video_project',
@@ -242,14 +259,18 @@ export function cardKey(card: TranscriptCard) {
                     : card.kind === 'pinned_surface'
                       ? `pinned_surface:${card.pinId}`
                       : card.kind === 'video_project'
-                        ? `video_project:${card.projectId}`
-                        : card.kind === 'linked'
-                          ? `linked:${card.linkId}`
-                          : card.kind === 'sandbox_job'
-                            ? `sandbox_job:${card.jobId}`
-                            : card.kind === 'sandbox_offer'
-                              ? 'sandbox_offer'
-                              : `connect:${card.target}`;
+                      ? `video_project:${card.projectId}`
+                      : card.kind === 'linked'
+                        ? `linked:${card.linkId}`
+                        : card.kind === 'sandbox_job'
+                          ? `sandbox_job:${card.jobId}`
+                          : card.kind === 'sandbox_offer'
+                            ? 'sandbox_offer'
+                            : card.kind === 'row_bot_sandbox'
+                              ? `row_bot_sandbox:${card.sandboxId}`
+                              : card.kind === 'sandbox_reply'
+                                ? `sandbox_reply:${card.callId}`
+                                : `connect:${card.target}`;
 }
 
 export function tracedCards(groups: TranscriptTraceGroup[]): TranscriptCard[] {
@@ -833,6 +854,10 @@ function CardView({
     <SandboxJobCard jobId={card.jobId} />
   ) : card.kind === 'sandbox_offer' ? (
     <SandboxPrepareOffer conversationId={conversation} reason={card.reason} />
+  ) : card.kind === 'row_bot_sandbox' ? (
+    <SandboxCard sandboxId={card.sandboxId} />
+  ) : card.kind === 'sandbox_reply' ? (
+    <SandboxReplyCard name={card.name} reply={card.reply} />
   ) : card.kind === 'answer' ? (
     <AnsweredCard card={card} />
   ) : card.kind === 'setting' ? (

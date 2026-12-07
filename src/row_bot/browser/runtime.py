@@ -217,7 +217,7 @@ def playwright_chromium_launch_options(*, headless: bool = True) -> dict[str, An
     if not readiness.ready or not readiness.executable_path:
         raise BrowserRuntimeMissing(
             "The Python Playwright-matched Chromium runtime is not ready. "
-            "Install or repair Browser Automation in Settings."
+            "Install it in Settings › System › Browser and computer use."
         )
     return {
         "headless": bool(headless),

@@ -781,9 +781,7 @@ it('asks to post on X as the named account with the full text, the reply link an
     within(card).getByRole('link', { name: 'x.com/i/status/42' }),
   ).toHaveAttribute('href', 'https://x.com/i/status/42');
   const files = within(card).getByRole('list', { name: '2 attached files' });
-  expect(
-    within(files).getByRole('img', { name: 'Preview of launch.png' }),
-  ).toBeVisible();
+  expect(within(files).getByRole('img', { name: 'launch.png' })).toBeVisible();
   expect(within(files).getByText('launch.png')).toBeVisible();
   expect(within(files).getByText('0123456789ab')).toBeVisible();
   expect(within(files).getByText('ba9876543210')).toBeVisible();

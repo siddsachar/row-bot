@@ -228,6 +228,8 @@
             "audio/flac",
             "audio/aac",
             "application/pdf",
+            "text/markdown",
+            "text/plain",
             "application/octet-stream"
           ],
           "title": "Mime Type",

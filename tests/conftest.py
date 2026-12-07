@@ -13,7 +13,10 @@ import re
 import socket
 import sqlite3
 import sys
+import threading
+import time
 import types
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -390,6 +393,73 @@ def _test_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.Te
     folder = tmp_path_factory.getbasetemp() / "workspaces" / f"workspace-{next(_TEST_WORKSPACES)}"
     monkeypatch.setenv("ROW_BOT_WORKSPACE", str(folder))
     yield
+
+
+_TEST_TASK_DATABASES = itertools.count(1)
+_TASK_DATABASE_TEMPLATE: list[bytes] = []
+
+
+@pytest.fixture(autouse=True)
+def _own_tasks_database(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory):
+    # row_bot.tasks binds its database when first imported, so tests on a worker shared one: a tool-settings save
+    # left unfinished there (by a thread that outlived its test, claiming in one database and finishing in
+    # another) refused every later test's saves (tool_configuration_recovery_required). Each test gets a copy
+    # of a ready database, its schema marked ready, so a thread left running never builds a schema across the
+    # switch. A test that binds _DB_PATH or reloads row_bot.tasks still does.
+    tasks = sys.modules.get("row_bot.tasks")
+    if tasks is None:  # A test that imports it first binds it under its own folder.
+        yield
+        return
+    folder = tmp_path_factory.getbasetemp() / "tasks"
+    folder.mkdir(exist_ok=True)
+    if not _TASK_DATABASE_TEMPLATE:
+        template = folder / "template.db"
+        with closing(sqlite3.connect(template)) as connection:  # Small pages: an 18 KB copy per test.
+            connection.execute("PRAGMA page_size=512")
+            connection.execute("VACUUM")
+        with monkeypatch.context() as building:
+            building.setattr(tasks, "_DB_PATH", str(template))
+            tasks.ensure_task_schema(force=True)
+        with closing(sqlite3.connect(template)) as connection:
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        _TASK_DATABASE_TEMPLATE.append(template.read_bytes())
+    path = folder / f"tasks-{next(_TEST_TASK_DATABASES)}.db"
+    path.write_bytes(_TASK_DATABASE_TEMPLATE[0])
+    monkeypatch.setattr(tasks, "_DB_PATH", str(path))
+    monkeypatch.setattr(tasks, "_SCHEMA_READY_PATH", str(path))
+    yield
+    for leftover in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+        try:
+            leftover.unlink(missing_ok=True)
+        except OSError:  # Still open (Windows): pytest's own clean-up of old runs takes it.
+            pass
+
+
+# Threads a test's turns start, which must end with it, in the order they start each other: a turn's worker
+# (the execution registry's thread for a conversation's turn), then the linked-conversations delivery its end starts.
+_TURN_WORKERS = ("row-bot-conversation", "linked-delivery")
+_TURN_WORKER_JOIN_S = 5.0
+_real_monotonic = time.monotonic  # tests patch time.monotonic itself (codex_responses.time is the time module)
+
+
+@pytest.fixture(autouse=True)
+def _turn_workers_end_with_their_test(request: pytest.FixtureRequest):
+    # A turn's worker that outlived its test ended its turn (goals, workflow run) in the next test's tasks
+    # database (nightly 47655227008); a linked delivery opened the next test's tasks database while that test
+    # made it, which was then locked (PR 1239's run 47670358004). Set up after _own_tasks_database, so this joins
+    # the test's own threads while its databases are still bound; one still running then is a leak, named with
+    # the test.
+    before = {thread for thread in threading.enumerate() if thread.name in _TURN_WORKERS}
+    yield
+    deadline = _real_monotonic() + _TURN_WORKER_JOIN_S
+    for name in _TURN_WORKERS:
+        for thread in threading.enumerate():
+            if thread.name == name and thread not in before:
+                thread.join(max(0.0, deadline - _real_monotonic()))
+    left = [thread for thread in threading.enumerate() if thread.name in _TURN_WORKERS and thread not in before]
+    if left:
+        pytest.fail(f"{request.node.nodeid} left {len(left)} turn thread(s) running "
+                    f"{_TURN_WORKER_JOIN_S:.0f} s after it ended: {', '.join(repr(t) for t in left)}", pytrace=False)
 
 
 @pytest.fixture(autouse=True)

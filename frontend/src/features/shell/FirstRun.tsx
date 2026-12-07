@@ -353,8 +353,9 @@ function FoundServers({
       ? {
           kind: 'ollama',
           label: 'Ollama',
-          port: 11434,
-          base_url: 'http://127.0.0.1:11434',
+          // The port Ollama answers on here (OLLAMA_HOST's), not always its default (G20).
+          port: runtime.port ?? 11434,
+          base_url: `http://127.0.0.1:${runtime.port ?? 11434}`,
           models: runtime.models.map((model) => model.name),
           provider_id: 'ollama',
         }

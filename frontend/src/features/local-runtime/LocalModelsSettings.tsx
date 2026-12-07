@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState, type ComponentProps } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import {
   CircleStop,
   Download,
   HardDrive,
+  ImagePlus,
   Plus,
   Server,
   Trash2,
@@ -89,7 +90,20 @@ export default function LocalModelsSettings({
   const overlay = useOverlay();
   const local = useLocalModelRuntime(true, 0, controller);
   const runtimes = useLocalRuntimes(controller);
-  const [adding, setAdding] = useState(false);
+  // Add a provider › Download with Row-Bot lands here with its row open (G13).
+  const asked = useLocation().hash === '#download-with-row-bot';
+  const [adding, setAdding] = useState(asked);
+  const [way, setWay] = useState<ComponentProps<typeof LocalWays>['open']>(
+    asked ? 'row_bot' : undefined,
+  );
+  const [seen, setSeen] = useState(asked);
+  if (asked !== seen) {
+    setSeen(asked);
+    if (asked) {
+      setAdding(true);
+      setWay('row_bot');
+    }
+  }
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const view = local.view;
@@ -149,7 +163,10 @@ export default function LocalModelsSettings({
     });
   }
 
-  const update = downloaded.find((model) => model.download_bytes > 0);
+  // A newer llama.cpp build to download (a model's image reader alone is added from its row).
+  const update = view?.update_bytes
+    ? downloaded.find((model) => model.download_bytes > 0)
+    : undefined;
   const managed = view && managedShown && (
     <SettingsItem
       label="Download with Row-Bot (llama.cpp)"
@@ -229,6 +246,7 @@ export default function LocalModelsSettings({
                 <small>
                   {sizeWords(model.size_bytes)} ·{' '}
                   {readsWords(model.context_tokens)}
+                  {model.sees_images && ' · sees images'}
                 </small>
               </span>
               <span className="local-model-settings-actions">
@@ -239,6 +257,26 @@ export default function LocalModelsSettings({
                   size="sm"
                   onClosed={() => void local.reload()}
                 />
+                {here &&
+                  !model.sees_images &&
+                  model.download_bytes > 0 &&
+                  !update && (
+                    <IconButton
+                      label={`Let ${modelLabel(model)} see images: download its image reader (${sizeWords(model.download_bytes)})`}
+                      size="sm"
+                      disabled={busy || view.state === 'downloading'}
+                      onClick={() =>
+                        void act(() =>
+                          controller.installLocalModel(
+                            model.id,
+                            model.download_bytes,
+                          ),
+                        )
+                      }
+                    >
+                      <ImagePlus size={14} aria-hidden />
+                    </IconButton>
+                  )}
                 {here && (
                   <IconButton
                     label={`Remove ${modelLabel(model)}`}
@@ -326,8 +364,12 @@ export default function LocalModelsSettings({
         />
       )}
       {adding && (
-        <div className="local-model-settings-add">
+        <div
+          className="local-model-settings-add"
+          data-setting-anchor="download-with-row-bot"
+        >
           <LocalWays
+            {...(way !== undefined && { open: way, onOpen: setWay })}
             download={
               <RunOnThisComputer
                 controller={controller}

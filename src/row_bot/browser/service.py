@@ -1899,9 +1899,10 @@ class BrowserEngine:
 
     # ---- Recordings (F2) ------------------------------------------------------------
 
-    def start_recording(self, path: Path, *, max_seconds: float, size_limit: int, on_end: Any,
+    def start_recording(self, path: Path, *, size_limit: int, on_end: Any, show_pointer: bool = False,
                         thread_id: str = "default") -> PageRecorder:
-        """Record this conversation's page; the recording follows its active tab."""
+        """Record this conversation's page until it's stopped, in parts of at most *size_limit* bytes; the
+        recording follows its active tab, and draws a pointer only with *show_pointer*."""
 
         chat = self._chats.get(str(thread_id))
         if thread_id in self._recorders:
@@ -1911,7 +1912,7 @@ class BrowserEngine:
         css_width, css_height, scale = self._record_metrics(chat.active)
         width, height = css_width * scale, css_height * scale
         shrink = min(1.0, MAX_RECORD_SIDE / max(width, height))
-        recorder = PageRecorder(path, max_seconds=max_seconds, size_limit=size_limit,
+        recorder = PageRecorder(path, size_limit=size_limit, show_pointer=show_pointer,
                                 size=(round(width * shrink), round(height * shrink)),
                                 pointer_size=RECORD_POINTER_CSS * scale * shrink,
                                 touch=chat.active.viewport is not None

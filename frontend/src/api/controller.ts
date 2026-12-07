@@ -1084,6 +1084,9 @@ export class ClientController {
           )
             continue;
           const listed = new Set(page.items.map((row) => row.id));
+          const open = this.state.selectedConversationId;
+          const openWasListed =
+            !!open && this.state.conversations.some((row) => row.id === open);
           const below = page.has_more
             ? this.state.conversations.filter((row) => !listed.has(row.id))
             : [];
@@ -1094,6 +1097,11 @@ export class ClientController {
             loadingConversations: false,
             conversationListError: null,
           });
+          // The open chat left the list's first page: deleted in another
+          // window, maybe. Ask the server, so this window goes Home at once
+          // instead of keeping a chat that is gone (G37).
+          if (open && openWasListed && !listed.has(open))
+            void this.confirmOpenConversation(open);
         } catch {
           // The next change, or the sidebar's own read, tries again.
         }
@@ -1105,6 +1113,18 @@ export class ClientController {
     });
     this.listRefresh = run;
     return run;
+  }
+  /** The open conversation, read once: one the server no longer has closes. */
+  private async confirmOpenConversation(id: string): Promise<void> {
+    const ticket = this.selectionNumber;
+    try {
+      await this.transport.getConversation(id, this.selection.signal);
+    } catch (error) {
+      if (aborted(error) || ticket !== this.selectionNumber) return;
+      const code = clientError(error).code;
+      if (code === 'not_found' || code === 'conversation_deleting')
+        this.forgetConversation(id);
+    }
   }
   /** Recheck one visible active row without resetting the sidebar cursor or page. */
   async refreshListedConversation(
@@ -3137,7 +3157,7 @@ export class ClientController {
     this.query(() => this.transport.createRowBotSandbox?.(body));
   actOnRowBotSandbox = (
     sandboxId: string,
-    action: 'start' | 'stop' | 'reset',
+    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
   ) => this.query(() => this.transport.actOnRowBotSandbox?.(sandboxId, action));
   rowBotSandboxLink = (sandboxId: string) =>
     this.query(() => this.transport.rowBotSandboxLink?.(sandboxId));

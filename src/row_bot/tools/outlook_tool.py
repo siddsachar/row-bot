@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field, field_validator
 
-from row_bot import microsoft_account
+from row_bot import microsoft_account, sandbox_outbox
 from row_bot.microsoft_account import GraphError, SignInError, segment
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
@@ -232,6 +232,15 @@ def _folder(name: str) -> str:
     return key
 
 
+def _made_up_original(message_id: str) -> dict:
+    """The message a sandbox's made-up reply or forward answers, read for its subject and people; {} when it
+    can't be read (the outbox then names it by its id)."""
+    try:
+        return _get_message(message_id)
+    except Exception:  # noqa: BLE001 - only the outbox file's wording depends on it
+        return {}
+
+
 def _get_message(message_id: str, fields: str = "id,subject,from,toRecipients,ccRecipients,receivedDateTime,webLink,hasAttachments") -> dict:
     return microsoft_account.graph("GET", f"/me/messages/{segment(message_id)}", params={"$select": fields})
 
@@ -298,6 +307,8 @@ def draft_mail(to: list[str], subject: str, body: str, cc: Optional[list[str]] =
 @_run
 def send_mail(to: list[str], subject: str, body: str, cc: Optional[list[str]] = None,
               bcc: Optional[list[str]] = None, attachments: Optional[list[str]] = None) -> str:
+    if sandbox_outbox.active():  # A sandbox's email is made up: written to its outbox, never sent (X5).
+        return sandbox_outbox.sent_line(sandbox_outbox.write("Made-up email", ", ".join(to), subject, body))
     message, large = _message(to, subject, body, cc, bcc, attachments)
     if large:
         # A file over 3 MB goes onto a draft through an upload session, then the draft is sent.
@@ -313,6 +324,14 @@ def send_mail(to: list[str], subject: str, body: str, cc: Optional[list[str]] = 
 
 @_run
 def reply_mail(message_id: str, body: str, reply_all: bool = False) -> str:
+    if sandbox_outbox.active():
+        original = _made_up_original(message_id)
+        sender = _person(original.get("from")) if original else ""
+        everyone = _people([original.get("from"), *original.get("toRecipients", []),
+                            *original.get("ccRecipients", [])]) if original else ""
+        subject = f"Re: {original.get('subject') or '(no subject)'}" if original else f"Reply to {message_id}"
+        to = (everyone or "everyone on it") if reply_all else (sender or "the sender")
+        return sandbox_outbox.sent_line(sandbox_outbox.write("Made-up email", to, subject, body))
     original = _get_message(message_id)
     microsoft_account.graph("POST", f"/me/messages/{segment(message_id)}/{'replyAll' if reply_all else 'reply'}",
                             body={"comment": body})
@@ -322,6 +341,10 @@ def reply_mail(message_id: str, body: str, reply_all: bool = False) -> str:
 
 @_run
 def forward_mail(message_id: str, to: list[str], comment: str = "") -> str:
+    if sandbox_outbox.active():
+        original = _made_up_original(message_id)
+        subject = f"Fwd: {original.get('subject') or '(no subject)'}" if original else f"Forward of {message_id}"
+        return sandbox_outbox.sent_line(sandbox_outbox.write("Made-up email", ", ".join(to), subject, comment))
     original = _get_message(message_id)
     microsoft_account.graph("POST", f"/me/messages/{segment(message_id)}/forward",
                             body={"toRecipients": _recipients(to), "comment": comment})

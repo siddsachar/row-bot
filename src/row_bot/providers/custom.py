@@ -249,6 +249,9 @@ def normalize_custom_endpoint(endpoint: dict[str, Any]) -> dict[str, Any]:
     thinking_budget = _positive_int(endpoint.get("thinking_budget"))
     if thinking_budget:
         normalized["thinking_budget"] = thinking_budget
+    effort = str(endpoint.get("reasoning_effort") or "").strip().lower()
+    if re.fullmatch(r"[a-z]{1,16}", effort):
+        normalized["reasoning_effort"] = effort  # The endpoint's own reasoning effort (low, medium, high, ...).
     manual = endpoint.get("manual_capabilities")
     if isinstance(manual, dict):
         normalized["manual_capabilities"] = dict(manual)
@@ -1403,8 +1406,8 @@ def store_managed_endpoint_models(endpoint_id: str, models: list[tuple[str, str,
 
 def declare_endpoint_model(endpoint_id: str, model_id: str) -> None:
     """A model its owner states can chat and call tools, kept with no probe (``row-bot run``: the endpoint and
-    the model are named on its command line). The first call shows whether it can; streamed tool calls are not
-    assumed, so tool requests take the non-streamed path."""
+    the model are named on its command line). The first call shows whether it can. Tool requests stream too; a
+    stream that shows nothing is asked again without streaming."""
 
     endpoint = get_custom_endpoint(endpoint_id)
     if endpoint is None:
@@ -1412,7 +1415,7 @@ def declare_endpoint_model(endpoint_id: str, model_id: str) -> None:
     _store_custom_endpoint_models(endpoint_id, model_infos_from_openai_compatible_catalog(
         endpoint, {"data": [{"id": model_id}]}))
     declared = {"model_id": model_id, "chat_ok": True, "streaming_ok": True, "tool_calling": True,
-                "tool_round_trip": True, "streaming_tool_calling": False, "declared": True,
+                "tool_round_trip": True, "streaming_tool_calling": True, "declared": True,
                 "profile": endpoint.get("profile"), "transport": endpoint.get("transport"), "errors": []}
     _classify_probe_result(declared)
     _store_custom_endpoint_probe(endpoint_id, declared)
@@ -1518,6 +1521,9 @@ def model_infos_from_openai_compatible_catalog(
         metadata = dict(item)
         metadata.update(native_metadata_by_model.get(model_id) or {})
         _apply_native_capability_fields(metadata)
+        if _managed_model_sees_images(normalized, model_id):
+            metadata["vision"] = True
+            _merge_input_modalities(metadata, {"image", "text"})
         manual = normalized.get("manual_capabilities")
         if isinstance(manual, dict):
             metadata.update(manual)
@@ -1563,6 +1569,17 @@ def _managed_model_context(endpoint: dict[str, Any], model_id: str) -> int:
     from row_bot import local_runtime
 
     return local_runtime.model_context(model_id) or 0
+
+
+def _managed_model_sees_images(endpoint: dict[str, Any], model_id: str) -> bool:
+    """Run on this computer's model reads images once its projector is downloaded (5.4.1 R11): llama.cpp's
+    router says nothing about a model it hasn't loaded, and the person shouldn't have to press Refresh."""
+
+    if endpoint.get("managed") != "local":
+        return False
+    from row_bot import local_runtime
+
+    return local_runtime.model_sees_images(model_id)
 
 
 def _catalog_model_items(payload: dict[str, Any]) -> list[Any]:

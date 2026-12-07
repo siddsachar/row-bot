@@ -361,6 +361,40 @@ it('puts your apps first, attention first, and only searches online when asked',
   );
 });
 
+it('a category with nothing on the first page reads on with a loading sign, never "No apps here yet" (G24)', async () => {
+  const files = entry({
+    id: 'mcp:files',
+    name: 'Files on your Row-Bot server',
+    app: {
+      id: 'files',
+      name: 'Files',
+      category: 'local_tools',
+    } as IntegrationEntry['app'],
+  });
+  let answer!: () => void;
+  const integrationItems = vi.fn(
+    async ({ scope, cursor }: { scope: string; cursor?: string }) => {
+      if (scope === 'installed') return page([]);
+      if (!cursor) return { ...page([entry()]), next_cursor: 'next' };
+      await new Promise<void>((done) => (answer = done));
+      return page([files]);
+    },
+  );
+  show('/settings/apps?category=local_tools', { integrationItems });
+  const all = await screen.findByRole('region', { name: 'All apps' });
+  await waitFor(() =>
+    expect(integrationItems).toHaveBeenCalledWith(
+      expect.objectContaining({ cursor: 'next' }),
+    ),
+  );
+  expect(all).toHaveAttribute('aria-busy', 'true');
+  expect(within(all).getByRole('status')).toHaveTextContent('Loading apps');
+  expect(screen.queryByText('No apps here yet')).toBeNull();
+  await act(async () => answer());
+  expect(await screen.findByRole('link', { name: /Files/ })).toBeVisible();
+  expect(screen.queryByText('Loading apps')).toBeNull();
+});
+
 it('a result opened while the search is settling stays open', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const integrationItems = vi.fn(async () => page([entry()]));
@@ -676,6 +710,60 @@ it('connects after one consent, follows the plan, and shows the access chosen th
       '/settings/apps/item?id=mcp%3Aabc',
     ),
   );
+});
+
+it('carries on by itself when what a step started has finished, once a step, never spinning beside Continue (G25)', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const at = (current: string, state: 'running' | 'paused') =>
+    plan({
+      plan_id: 'b1b1b1b1-0000-4000-8000-000000000009',
+      state,
+      pause: state === 'paused' ? 'resume' : null,
+      current_step: current,
+      steps: [
+        step('consent', 'done'),
+        step('runtime', current === 'runtime' ? 'waiting' : 'done', {
+          id: 'runtime',
+        }),
+        step('runtime', current === 'runtime1' ? 'waiting' : 'pending', {
+          id: 'runtime1',
+        }),
+        step('enable', 'pending'),
+      ],
+    });
+  const controller = {
+    integrationDetail: vi.fn(async () => detail()),
+    reviewInstallPlan: vi.fn(async () => plan()),
+    startInstallPlan: vi.fn(async () => at('runtime', 'running')),
+    installPlan: vi
+      .fn()
+      .mockResolvedValueOnce(at('runtime', 'paused'))
+      .mockResolvedValueOnce(at('runtime1', 'paused'))
+      .mockResolvedValue(at('runtime1', 'paused')),
+    continueInstallPlan: vi.fn(async () => at('runtime1', 'running')),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect' }));
+  const consent = await screen.findByRole('dialog', { name: 'Connect Notion' });
+  fireEvent.click(within(consent).getByRole('button', { name: 'Connect' }));
+  // Node.js is set up: the plan goes on to the next step without a Continue.
+  await act(() => vi.advanceTimersByTimeAsync(800));
+  await waitFor(() =>
+    expect(controller.continueInstallPlan).toHaveBeenCalledTimes(1),
+  );
+  expect(controller.continueInstallPlan).toHaveBeenCalledWith(
+    'b1b1b1b1-0000-4000-8000-000000000009',
+    {},
+  );
+  // The next step finishes too, then stops again on the same step: that one waits for the person.
+  await act(() => vi.advanceTimersByTimeAsync(800));
+  await act(() => vi.advanceTimersByTimeAsync(800));
+  await act(() => vi.advanceTimersByTimeAsync(800));
+  expect(controller.continueInstallPlan).toHaveBeenCalledTimes(2);
+  expect(await screen.findByRole('button', { name: 'Continue' })).toBeVisible();
+  expect(
+    screen.getByRole('list', { name: 'Setup steps' }),
+  ).not.toHaveTextContent(': running');
 });
 
 it('shows the recovery banner for an unfinished change, and Retry continues the same plan', async () => {
@@ -1113,7 +1201,12 @@ it('after an abandoned sign-in, Retry leads back to one clear way to finish conn
           entry: entry({
             ...installed,
             readiness: 'needs_setup',
-            blockers: [blocker('tools_not_accepted')],
+            blockers: [
+              {
+                ...blocker('tools_not_accepted'),
+                message: 'Test the connection and accept its tools.',
+              },
+            ],
             next_action: { kind: 'continue_setup', label: 'Continue setup' },
           }),
           plan: ready,
@@ -1136,8 +1229,9 @@ it('after an abandoned sign-in, Retry leads back to one clear way to finish conn
   const next = await screen.findByRole('button', { name: 'Continue setup' });
   expect(screen.queryByText(/finishing your last change/i)).toBeNull();
   expect(
+    // What is left, in words (G33).
     screen.getByText(
-      'Setup stopped before it finished. Anything already done is kept.',
+      'Setup stopped before it finished. Test the connection and accept its tools. Anything already done is kept.',
     ),
   ).toBeVisible();
   expect(screen.getByText('Finish setup')).toBeVisible();
@@ -1484,6 +1578,14 @@ it('lists catalogs with something to do, and the rest in one line', async () => 
         }),
         source('builtin', 'Built in', 'none', null),
         source('examples-free', 'Vendor recommendations', 'none', null),
+        {
+          ...source('native', 'Row-Bot marketplace', 'explicit', {
+            state: 'failed',
+            updated_at: null,
+            entries: null,
+          }),
+          kinds: ['plugin'],
+        },
       ],
     })),
     catalogSchedule: vi.fn(async () => null),
@@ -1491,6 +1593,9 @@ it('lists catalogs with something to do, and the rest in one line', async () => 
   });
   expect(
     await screen.findByRole('button', { name: 'Update Official MCP Registry' }),
+  ).toBeVisible();
+  expect(
+    screen.getByText("Plugins · Couldn't update. The last copy is still used."),
   ).toBeVisible();
   expect(
     screen.getByText(

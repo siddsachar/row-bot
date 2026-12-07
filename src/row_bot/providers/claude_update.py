@@ -75,9 +75,12 @@ def _record_check(now: datetime) -> None:
 
 
 def update_claude_code() -> Outcome:
-    """One look: check for (and install) a newer Claude Code when a check is due and Claude is free."""
+    """One look: check for (and install) a newer Claude Code when a check is due and Claude is free. A sandbox
+    never does: it uses this computer's Claude Code, which the person's own Row-Bot keeps current."""
     from row_bot.providers.claude_install import claude_code_installer
 
+    if os.environ.get("ROW_BOT_SANDBOX") == "1":
+        return "no_plan"
     status = claude_plan_status()
     if status.state not in {"ready", "too_old"}:
         return "no_plan"

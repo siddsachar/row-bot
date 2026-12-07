@@ -74,6 +74,7 @@ from pydantic import Field, model_validator
 
 from row_bot.providers.transports import local_silence
 from row_bot.cancellation import CancellationScope, current_cancellation_scope
+from row_bot import local_release
 from row_bot.providers import deferred_tools, sampling_presets
 
 logger = logging.getLogger(__name__)
@@ -477,6 +478,16 @@ class RowBotChatOllama(ChatOllama):
         stop: list[str] | None = None,
         **kwargs: Any,
     ) -> Iterator[Mapping[str, Any] | str]:
+        # In flight while it streams: Row-Bot never releases a model it is answering with (local_release).
+        with local_release.answering(local_release.OLLAMA, self.model):
+            yield from self._asked_chat_stream(messages, stop, **kwargs)
+
+    def _asked_chat_stream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        **kwargs: Any,
+    ) -> Iterator[Mapping[str, Any] | str]:
         scope = current_cancellation_scope()
         asking = _Asking(messages, kwargs)
         while True:
@@ -503,6 +514,16 @@ class RowBotChatOllama(ChatOllama):
             return
 
     async def _acreate_chat_stream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[Mapping[str, Any] | str]:
+        with local_release.answering(local_release.OLLAMA, self.model):
+            async for response in self._asked_achat_stream(messages, stop, **kwargs):
+                yield response
+
+    async def _asked_achat_stream(
         self,
         messages: list[BaseMessage],
         stop: list[str] | None = None,

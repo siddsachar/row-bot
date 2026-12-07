@@ -413,8 +413,13 @@ def test_read_aloud_health_is_never_an_alarm_on_a_new_profile(tmp_path, monkeypa
 
     monkeypatch.setattr(tts, "_MODEL_PATH", tmp_path / "kokoro.onnx")
     monkeypatch.setattr(tts, "_VOICES_PATH", tmp_path / "voices.bin")
+    monkeypatch.setattr(tts, "_SETTINGS_PATH", tmp_path / "tts_settings.json")
+    # Never set up a voice: a note in Monitor, not a warning Home shows (G7).
     missing = status_checks.check_tts()
-    assert (missing.status, missing.detail) == ("warn", "Model not installed")
+    assert (missing.status, missing.detail) == ("inactive", "Model not installed")
+    # A voice was set up and its model is gone: that warns.
+    (tmp_path / "tts_settings.json").write_text('{"voice": "af_heart"}', encoding="utf-8")
+    assert status_checks.check_tts().status == "warn"
 
     (tmp_path / "kokoro.onnx").write_bytes(b"model")
     (tmp_path / "voices.bin").write_bytes(b"voices")

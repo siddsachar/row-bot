@@ -707,6 +707,22 @@ describe('finals first', () => {
     ]);
   });
 
+  it('shows a sandbox once, as it was last made or changed (§5)', () => {
+    const sandbox = card('row_bot_sandbox', 'sandbox_id', 'box-0000000a');
+    const items = buildTranscript([
+      person('1', 'Try my workflow somewhere safe.'),
+      reply('a1', [savedTrace('c1', 'sandbox', sandbox)], 'Made it.'),
+      person('2', 'Stop it for now.'),
+      reply('a2', [savedTrace('c2', 'sandbox', sandbox)], 'Stopped.'),
+    ]);
+    expect(items.map((item) => item.cards.map(cardKey))).toEqual([
+      [],
+      [],
+      [],
+      ['row_bot_sandbox:box-0000000a'],
+    ]);
+  });
+
   it('folds the turn in flight the same way, live', () => {
     const items = buildTranscript([
       person('1', 'Make a tutorial.'),
@@ -778,5 +794,44 @@ describe('finals first', () => {
       presented: true,
       label: 'Tutorial.mp4',
     });
+  });
+});
+
+describe('a tool result whose step is in an older part of a long chat (V6)', () => {
+  const orphan = (blocks: TranscriptRow['blocks']): TranscriptRow => ({
+    id: 'tool:checkpoint:t1',
+    role: 'tool',
+    tool_call_id: 'call-older',
+    blocks,
+  });
+  const reply: TranscriptRow = {
+    id: 'assistant:checkpoint:a2',
+    role: 'assistant',
+    blocks: [{ type: 'text', text: 'Here is the summary.' }],
+  };
+
+  it('never shows its raw text as a message of its own', () => {
+    const items = buildTranscript([
+      orphan([{ type: 'text', text: '{"status": "ok", "rows": 42}' }]),
+      reply,
+    ]);
+    expect(items.map((item) => item.row.id)).toEqual([reply.id]);
+  });
+
+  it('still shows a chart it made', () => {
+    const items = buildTranscript([
+      orphan([
+        {
+          type: 'chart',
+          figure_json: '{"data":[],"layout":{}}',
+          text: 'Revenue',
+        },
+      ] as TranscriptRow['blocks']),
+      reply,
+    ]);
+    expect(items.map((item) => item.row.id)).toEqual([
+      'tool:checkpoint:t1',
+      reply.id,
+    ]);
   });
 });

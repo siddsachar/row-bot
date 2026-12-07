@@ -12,7 +12,7 @@ test('a delayed real observer exhausts history without delaying the producer or 
   page,
   browser,
 }, info) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   const conversation = await newConversation(page);
   const origin = new URL(page.url()).origin;
   const slowContext = await browser.newContext({
@@ -152,10 +152,11 @@ test('a delayed real observer exhausts history without delaying the producer or 
     call = (await fixtureState(page)).calls
       .filter((item) => item.conversation_id === conversation)
       .at(-1)!;
-    // All 5000 ticks were emitted; a slower machine takes longer to show them.
+    // All 5000 ticks were emitted; a slower machine takes longer to show them (the 30 Nov nightly
+    // showed 3,118 after 60 s, still streaming; the whole test takes about 40 s on a desktop).
     await expect(
       page.getByRole('log', { name: 'Conversation', exact: true }),
-    ).toContainText('Tick 4999.', { timeout: 60_000 });
+    ).toContainText('Tick 4999.', { timeout: 180_000 });
     await releaseProducer(page, call);
     await expect
       .poll(

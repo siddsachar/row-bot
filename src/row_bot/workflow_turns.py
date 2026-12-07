@@ -26,6 +26,8 @@ import threading
 from datetime import datetime
 from typing import Any, Mapping
 
+from row_bot import sandbox_outbox
+
 logger = logging.getLogger(__name__)
 
 KIND = "workflow"
@@ -191,8 +193,11 @@ def _send(task: Mapping[str, Any], thread_id: str, run_id: str, index: int, *, t
     return True
 
 
-def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str = "") -> None:
+def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str = "", answer: str = "") -> None:
     """A turn in a conversation ended: move its workflow run on, if one is going there.
+
+    *answer* is what the model wrote after its last tool call (its notes for the next run aside): the run's
+    notice quotes it and its channels get it, not the progress lines the turn opened with (G19, F4).
 
     Runs in the turn's own producer before the turn is finished, so the next message is
     scheduled in time to follow it; the run's end (delivery, notices) runs in the background.
@@ -219,7 +224,7 @@ def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str
                 kind=KIND, prompt=tasks.expand_template_vars(sent[done], task_id=str(task["id"])),
                 note=_note(task, done, len(sent), "")))
             return
-        _finish_later(run, task, "completed", reply)
+        _finish_later(run, task, "completed", reply, answer=answer)
         return
     if status == "stopped":
         _finish_later(run, task, "stopped", reply)
@@ -277,17 +282,18 @@ def _about(seconds: float) -> str:
 
 
 def _finish_later(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str, reply: str,
-                  *, reason: str = "") -> None:
+                  *, reason: str = "", answer: str = "") -> None:
     from row_bot import tasks
     from row_bot.application.client_platform import run_in_background
     tasks.forget_active_run(str(run["thread_id"]))
     with _LOCK:
         _ATTEMPTS.pop(str(run["id"]), None)
-    run_in_background(lambda: _finish(run, task, status, reply, reason),
+    run_in_background(lambda: _finish(run, task, status, reply, reason, answer),
                       name=f"workflow-run-end-{run['id']}")
 
 
-def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str, reply: str, reason: str) -> None:
+def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str, reply: str, reason: str,
+            answer: str = "") -> None:
     from row_bot import tasks
     run_id, thread_id = str(run["id"]), str(run["thread_id"])
     done = actions(thread_id, str(run.get("first_message_id") or ""))
@@ -302,7 +308,8 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
         if task is not None:
             _note_denial(task, denied, done)
     elif status == "completed":
-        notice = "; ".join(item["result"] for item in done) or _first_line(reply) or "Finished."
+        notice = ("; ".join(item["result"] for item in done) or _first_line(answer) or _first_line(reply)
+                  or "Finished.")
     elif status == "stopped":
         notice = "You stopped it."
     else:
@@ -313,16 +320,23 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
         if status == "failed" and tasks.switches_off_if_this_run_fails(task):
             text += "\n" + tasks.OFF_AFTER_FAILURES_LINE  # One added line, never a message of its own.
         if reply and status in {"completed", "unsure"}:
-            text += "\n\n" + reply
+            # The answer, not the turn's progress lines ("Let me take a look…") before it (F4).
+            text += "\n\n" + (answer or reply)
         try:
-            delivery_status, delivery_detail = tasks._deliver_to_channels(dict(task), text)
+            with sandbox_outbox.collecting() as written:
+                delivery_status, delivery_detail = tasks._deliver_to_channels(dict(task), text)
+            # In a sandbox, each made-up delivery is a line of what the run did, its file one tap away (X5).
+            done = [*done, *({"tool": "made_up_outbox", "title": "Made-up outbox",
+                              "result": sandbox_outbox.sent_line(name), "link": "",
+                              "file": sandbox_outbox.attach(thread_id, name)} for name in written)]
         except Exception as exc:
             logger.warning("Delivering workflow run %s failed", run_id, exc_info=True)
             delivery_status, delivery_detail = "delivery_failed", f"Delivery failed: {exc}"
     if status == "completed" and delivery_status == "delivery_failed":
         status = "completed_delivery_failed"
     tasks._finish_run(run_id, status, status_message=delivery_detail, notice=notice[:512],
-                      actions=[{key: item[key] for key in ("tool", "title", "result", "link")} for item in done])
+                      actions=[{key: item.get(key) or "" for key in ("tool", "title", "result", "link", "file")}
+                               for item in done])
     if status == "failed":
         _service().conversation_changed(thread_id, reread=True)  # Its chat says why under the run's line.
     if task is None:
@@ -351,12 +365,23 @@ def _delivers(task: Mapping[str, Any], status: str) -> bool:
     return rule == "needs_me" and status in {"unsure", "failed"}
 
 
+# A Markdown heading, or a line that is only bold words: a section's title, not what was said (A3).
+_HEADING = re.compile(r"#{1,6}\s|(\*\*|__)[^*_]+(\*\*|__):?$")
+
+
+# A list item's marker ("- ", "* ", "1. ") and inline emphasis ("**Meetings:**", "*now*"), kept out of a notice
+# line, which shows as plain text (5.4.1 real-user test R6).
+_LIST_MARKER = re.compile(r"^(?:[-*+]|\d{1,3}[.)])\s+")
+_EMPHASIS = re.compile(r"(\*\*|__|\*)(?=\S)(.+?)(?<=\S)\1")
+
+
 def _first_line(text: str) -> str:
-    for line in str(text or "").splitlines():
-        cleaned = line.strip().strip("#*_ ").strip()
-        if cleaned:
-            return cleaned[:240]
-    return ""
+    """The first line with words, after a heading when words follow it (a brief that opens "## Meetings"), as plain
+    text: without a list marker or emphasis marks."""
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip().strip("#*_ ").strip()]
+    said = next((line for line in lines if not _HEADING.match(line)), lines[0] if lines else "")
+    said = _EMPHASIS.sub(r"\2", _LIST_MARKER.sub("", said))
+    return said.strip("#*_ ").strip()[:240]
 
 
 def _outbound_names() -> set[str]:

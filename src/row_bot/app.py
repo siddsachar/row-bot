@@ -586,7 +586,8 @@ async def _run_startup_sequence_guarded():
     except Exception as exc:
         startup_state.status = f"Startup error: {exc}"
         _startup_warning(
-            "Row-Bot didn't finish starting. Some features may be unavailable; Monitor shows which.",
+            "Row-Bot didn't finish starting, so workflows, memory saving and updates may not run. "
+            "Quit and open Row-Bot again; if this stays, Monitor's logs show the cause.",
         )
         logger.info(
             "startup.phase name=startup_sequence_total duration_ms=%.1f success=false",
@@ -794,7 +795,11 @@ async def _run_startup_sequence():
     except Exception:
         logger.warning("Could not apply the Developer tool's new default", exc_info=True)
 
-    await _load_cached_model_catalog(_set)
+    # A step that fails here is logged and start-up carries on, as for the steps around it (G32).
+    try:
+        await _load_cached_model_catalog(_set)
+    except Exception:
+        logger.warning("The saved model couldn't be loaded at start-up; it loads on first use", exc_info=True)
 
     # The knowledge graph, the MCP runtime and the tools import once, here, before the workers below that use
     # them start (the approval monitor, the prewarms, the connection checks): first imports from several
@@ -981,6 +986,9 @@ async def _run_startup_sequence():
     # import lock (RM4).
     with _startup_phase("channel_module_import"):
         channel_warnings = await asyncio.to_thread(_load_channel_modules)
+    from row_bot import sandbox_outbox
+
+    sandbox_outbox.register_channels()  # A sandbox's made-up delivery targets (X5); elsewhere nothing.
     _schedule_background_task(_prewarm_apps_background(), name="row-bot-apps-prewarm")
     for channel_warning in channel_warnings:
         _startup_warning(channel_warning, source="channels")
@@ -1593,6 +1601,40 @@ async def _launcher_sign_in_handler(request: Request) -> JSONResponse:
 
 
 app.add_route("/api/launcher/sign-in", _launcher_sign_in_handler, methods=["POST"])
+
+
+async def _sandbox_sign_in_handler(request: Request) -> JSONResponse:
+    """A running sandbox borrows a ChatGPT or Grok sign-in the person lent it (SB4).
+
+    It gets a current access token, renewed here first when it's about to end, and never the refresh
+    or ID token, so only this Row-Bot renews. Its own lending token, given at start and forgotten when
+    it stops or is deleted, is the only way in, from this computer only.
+    """
+    import json
+
+    from row_bot import sandboxes
+    from row_bot.access.policy import context_from_scope
+
+    context = context_from_scope(request.scope)
+    header = request.headers.get("authorization", "")
+    token = header[7:].strip() if header[:7].lower() == "bearer " else ""
+    body = await request.body()
+    try:
+        provider_id = str(json.loads(body.decode("utf-8")).get("provider_id") or "") if len(body) <= 1024 else ""
+    except (ValueError, AttributeError):
+        provider_id = ""
+    if context is None or not context.direct_loopback or not token or not provider_id:
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+    try:
+        lent = await asyncio.to_thread(sandboxes.lend, token, provider_id)
+    except sandboxes.SandboxError:
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+    if lent is None:
+        return JSONResponse({"ok": False, "error": "sign_in_unavailable"}, status_code=409)
+    return JSONResponse({"ok": True, **lent}, headers={"Cache-Control": "no-store"})
+
+
+app.add_route("/api/launcher/sandbox-sign-in", _sandbox_sign_in_handler, methods=["POST"])
 from row_bot.api.v1.routes import install_client_platform
 from row_bot.application.client_platform import client_platform_service
 from row_bot.application.folder_selections import FolderSelections

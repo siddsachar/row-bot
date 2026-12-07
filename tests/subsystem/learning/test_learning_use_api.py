@@ -131,6 +131,45 @@ def test_the_snapshot_shows_the_versions_their_comparison_and_needs_you(on):
     assert "row-bot-personal-v1" not in str(shown["personal_model"]["comparison"])  # no file names (O54)
 
 
+def test_the_snapshot_says_when_the_offer_is_a_trade_off_against_the_main_model(on):
+    """L-10: v1 beat its starting model at document lookups (15 of 24, against 12), the main model on this
+    computer passed 24 and took 26 s a task against v1's 7.7 s. The offer carries both scores and the speed."""
+
+    client, headers, data = on
+    _ready_version(data)
+    _compared(data)
+    path = model_compare.comparison_path(1, data)
+    record = model_compare._read_json(path)  # noqa: SLF001
+    assert record is not None
+    record["arms"][1]["seconds_per_task"], record["arms"][2]["seconds_per_task"] = 7.7, 26.0
+    record["arms"][2].update({"label": "qwen3.8:27b", "model_ref": "model:ollama:qwen3.8:27b"})
+    record["arms"][1]["model_ref"] = PERSONAL
+    record["rows"][0]["passed"] = {"base": 12, "v1": 15, "main": 24}
+    model_compare._write_json(path, record)  # noqa: SLF001
+
+    comparison = _snapshot(client, headers)["personal_model"]["comparison"]
+
+    assert comparison["recommend"] == "document_lookups"
+    assert (comparison["rows"][0]["verdict"], comparison["rows"][0]["main_verdict"]) == ("better", "worse")
+    assert comparison["trade_off"] == {
+        "kind": "document_lookups", "total": 24, "new_passed": 15, "new_counted": 24, "main_passed": 24,
+        "main_counted": 24, "new_seconds_per_task": 7.7, "main_seconds_per_task": 26.0, "main_local": True,
+        "gains": ["faster"]}
+    assert comparison["line"] == ("Better at document lookups than the starting model: 15 of 24 passed, against 12. "
+                                  "Your main model did better at document lookups.")
+
+
+def test_an_offer_the_main_model_doesnt_beat_has_no_trade_off(on):
+    client, headers, data = on
+    _ready_version(data)
+    _compared(data)  # v1 21 of 24, the main model 22: no clear difference
+
+    comparison = _snapshot(client, headers)["personal_model"]["comparison"]
+
+    assert comparison["recommend"] == "document_lookups" and comparison["trade_off"] is None
+    assert comparison["rows"][0]["main_verdict"] == "same"
+
+
 def test_use_starts_a_trial_and_keep_and_undo_answer_at_once(on):
     client, headers, data = on
     _ready_version(data)
@@ -267,6 +306,34 @@ def test_retrain_without_plans_a_new_version_and_dismiss_hides_a_line(on):
     assert receipt["summary"] == "v2 is planned without that chat. It trains during quiet hours."
     assert planned == [True]
     assert _ok(_command(client, headers, "dismiss", item_id="retrain:v1"))["summary"] == "Dismissed."
+
+
+def test_retrain_without_names_what_it_waits_for_as_the_training_section_does(on):
+    # L-8: 448 examples were enough; 230 of them starting the same way was the block, not the count.
+    from row_bot.learning import versions
+    from row_bot.learning.training.dataset import DatasetSummary
+    from row_bot.learning.training.planner import PlanOutcome
+
+    client, headers, data = on
+    _ready_version(data)
+    count = {"summary": DatasetSummary(examples=448, needed=90, new_examples=0, left_out=0, at=0.0,
+                                       starts={"read_file": 230, "search_notes": 120, "": 98})}
+
+    class Planner:
+        def plan(self, *, force=False, retrain=False):
+            summary = count["summary"]
+            return PlanOutcome(reason="narrow_data" if summary.enough else "no_data", summary=summary)
+
+    runner_module.configure(planner=Planner())
+    receipt = _ok(_command(client, headers, "retrain_without", version=1))
+    assert receipt["summary"] == ("Needs more varied examples: 230 of 448 start the same way. Row-Bot retrains "
+                                  "without that chat once your examples cover more kinds of work.")
+    assert versions.retrain_waits(data)  # remembered: nothing more is asked of the person
+
+    count["summary"] = DatasetSummary(examples=46, needed=90, new_examples=0, left_out=0, at=0.0)
+    receipt = _ok(_command(client, headers, "retrain_without", version=1))
+    assert receipt["summary"] == ("Needs more examples: 46 of 90 so far. Row-Bot retrains without that chat once "
+                                  "there are enough.")
 
 
 def test_use_choices_are_part_of_the_revision(on):

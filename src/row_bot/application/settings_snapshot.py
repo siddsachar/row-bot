@@ -267,6 +267,17 @@ def _registered_tools() -> dict[str, dict[str, Any]]:
     return result
 
 
+def _browser_runtime_state() -> str:
+    """Row-Bot's own Chromium, from its files only (no launch, no network): "installed" once the install
+    finished, so Settings stops offering Install (G12)."""
+    try:
+        from row_bot.browser.runtime import check_managed_browser_runtime
+
+        return "installed" if check_managed_browser_runtime().ready else "not_installed"
+    except Exception:  # noqa: BLE001 - the browser extra may be missing; the state is then unknown
+        return "cached_unknown"
+
+
 def _enabled(
     tool_id: str,
     saved: Mapping[str, Any],
@@ -646,7 +657,7 @@ def _system(
         "browser": {
             "available": "browser" in registered or "browser" in tools,
             "enabled": _enabled("browser", tools, registered),
-            "runtime_state": "cached_unknown",
+            "runtime_state": _browser_runtime_state(),
         },
         "computer_use": {
             "available": "computer_use" in registered or "computer_use" in tools,
@@ -1718,9 +1729,8 @@ def _preferences(root: Path) -> dict[str, Any]:
     channel = _text(updates.get("channel") or "stable", 16)
     if channel not in {"stable", "beta"}:
         channel = "stable"
-    window_mode = _text(app.get("window_mode") or "ask", 16)
-    if window_mode not in {"ask", "native", "browser"}:
-        window_mode = "ask"
+    # "ask", the default before 5.4, is the app window: it opens first, else the browser.
+    window_mode = "browser" if app.get("window_mode") == "browser" else "native"
     try:
         start = max(0, min(23, int(dream.get("window_start", 1))))
         end = max(0, min(23, int(dream.get("window_end", 5))))
@@ -1864,7 +1874,7 @@ SETTING_DEFAULTS: dict[str, dict[str, Any]] = {
         "identity.name": "Row-Bot",
         "identity.personality": "",
         "identity.self_improvement_enabled": True,
-        "window_mode": "ask",
+        "window_mode": "native",
         "desktop_notifications": True,
         "dream_cycle.enabled": True,
         "dream_cycle.window_start": 1,
@@ -1898,6 +1908,9 @@ def _revision(value: Mapping[str, Any]) -> str:
     value.get("system", {}).pop("memory", None)
     # Voice's language notices follow saved settings, or languages heard lately (in memory): never stale-making.
     value.get("voice", {}).get("language", {}).pop("notices", None)
+    # Learning's data appears by itself: on a new profile start-up (or Learning's first record) makes its store
+    # after Settings may have been read, and the first Learning change then failed as stale (L-6).
+    value.get("learning", {}).pop("has_data", None)
     return hashlib.sha256(
         json.dumps(
             value, sort_keys=True, ensure_ascii=True, separators=(",", ":")

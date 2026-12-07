@@ -114,10 +114,10 @@ def test_updates_run_only_when_asked_and_unknown_or_local_sources_refuse(local, 
     monkeypatch.setattr(registry_snapshot, "_get", lambda *a: pytest.fail("contacted without an update"))
     search_catalog(query="one")
     assert catalogs.state("official")["state"] == "never"
-    for source in ("recommended", "native", "examples", "glama", "unknown"):
+    for source in ("recommended", "examples", "glama", "unknown"):
         with pytest.raises(ValueError, match="not_updatable"):
             catalogs.update(source)
-    assert set(catalogs.updatable()) == {"official", "hermes_mcp", "clawhub", "github", "hermes"}
+    assert set(catalogs.updatable()) == {"official", "hermes_mcp", "clawhub", "github", "hermes", "native"}
     assert all(sources.SOURCES[key].network == "explicit" for key in catalogs.updatable())
 
 

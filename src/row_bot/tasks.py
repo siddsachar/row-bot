@@ -2881,6 +2881,8 @@ def get_task_channels(task: dict) -> list:
     channel_names = get_effective_task_channel_names(task)
     if not channel_names:
         return []
+    from row_bot import sandbox_outbox
+    sandbox_outbox.register_channels(channel_names)  # A sandbox's made-up targets, made as its workflows need them.
     selected = set(channel_names)
     return [ch for ch in _ch_reg.running_channels() if ch.name in selected]
 
@@ -2915,6 +2917,10 @@ def _deliver_to_channel(task: dict, text: str, *, validate: Callable[[], None] |
     target = task.get("delivery_target")
     if not channel:
         return "", ""
+    from row_bot import sandbox_outbox
+    if sandbox_outbox.active():  # In a sandbox every delivery is made up: its outbox, never anyone (X5).
+        _check_workflow_effect(validate)
+        return "delivered", sandbox_outbox.sent_line(sandbox_outbox.write(str(channel), "you", task["name"], text))
     try:
         from row_bot.channels import registry as _ch_reg
         prefix = f"📋 {task['name']}\n\n"
@@ -2983,6 +2989,13 @@ def _deliver_to_channels(task: dict, text: str, *, validate: Callable[[], None] 
     prefix = f"📋 {task['name']}\n\n"
     delivered_to: list[str] = []
     failed: list[str] = []
+    from row_bot import sandbox_outbox
+    if sandbox_outbox.active():  # In a sandbox every delivery is made up: its outbox, never anyone (X5).
+        for ch in channels:
+            _check_workflow_effect(validate)
+            delivered_to.append(sandbox_outbox.sent_line(sandbox_outbox.write(ch.display_name, "you", task["name"],
+                                                                              text)))
+        return "delivered", "; ".join(delivered_to)
 
     for ch in channels:
         try:
@@ -5035,6 +5048,12 @@ def start_approval_monitor() -> None:
                 _check_approval_timeouts()
             except Exception as exc:
                 logger.error("Approval monitor error: %s", exc)
+            try:
+                from row_bot.application.client_platform import client_platform_service
+
+                client_platform_service.withdraw_stale_approvals()  # A day without an answer (G2).
+            except Exception:
+                logger.warning("Could not withdraw the approvals nobody answered", exc_info=True)
             try:
                 note_scheduler_alive()  # So a later start can tell which runs fell while closed (N9).
             except Exception:

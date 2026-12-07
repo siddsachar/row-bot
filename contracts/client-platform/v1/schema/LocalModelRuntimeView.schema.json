@@ -188,6 +188,11 @@
           "title": "Quantization",
           "type": "string"
         },
+        "sees_images": {
+          "default": false,
+          "title": "Sees Images",
+          "type": "boolean"
+        },
         "size_bytes": {
           "minimum": 0,
           "title": "Size Bytes",

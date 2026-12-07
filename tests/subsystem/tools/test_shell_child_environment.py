@@ -193,3 +193,56 @@ def test_x_sees_its_saved_client_credentials(api_keys, monkeypatch):
     api_keys.set_key("X_CLIENT_SECRET", "secret-synthetic")
 
     assert XTool().has_credentials() is True
+
+
+def _packaged(monkeypatch, tmp_path):
+    """Row-Bot running from an install: ``<root>/python`` beside ``<root>/app/src/row_bot``."""
+    import row_bot
+
+    root = tmp_path / "Row-Bot" / "versions" / "5.4.0"
+    monkeypatch.setattr(sys, "prefix", str(root / "python"))
+    monkeypatch.setattr(sys, "base_prefix", str(root / "python"))
+    monkeypatch.setattr(row_bot, "__file__", str(root / "app" / "src" / "row_bot" / "__init__.py"))
+    return root
+
+
+def test_commands_never_find_row_bots_own_python(environment, monkeypatch, tmp_path):
+    from row_bot.developer.runtime import command_environment
+
+    root = _packaged(monkeypatch, tmp_path)
+    theirs = str(tmp_path / "their-tools")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(root / "python"), str(root / "python" / "Scripts"), theirs]))
+
+    assert command_environment()["PATH"].split(os.pathsep) == [theirs]
+
+
+def test_a_developers_own_python_stays_on_the_path(environment, monkeypatch, tmp_path):
+    from row_bot.developer.runtime import command_environment
+
+    venv = str(tmp_path / "checkout" / ".venv" / "Scripts")
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "checkout" / ".venv"))
+    monkeypatch.setenv("PATH", venv)
+
+    assert command_environment()["PATH"].split(os.pathsep)[-1] == venv
+
+
+def test_on_a_mac_without_apples_tools_python3_says_theres_no_python(environment, monkeypatch, tmp_path):
+    import shutil
+
+    from row_bot.developer import runtime
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(shutil, "which", lambda name, path=None: "/usr/bin/python3")
+    monkeypatch.setattr(runtime, "_apple_tools_found", False)
+    monkeypatch.setenv("PATH", "/usr/bin")
+
+    first = runtime.command_environment()["PATH"].split(os.pathsep)[0]
+    shim = (tmp_path / "data" / "runtimes" / "no-python" / "python3")
+    assert first == str(shim.parent)
+    assert "There's no Python on this Mac" in shim.read_text(encoding="utf-8")
+    assert "exit 127" in shim.read_text(encoding="utf-8")
+    assert "Install Python" not in shim.read_text(encoding="utf-8"), "it states the situation, not an order"
+
+    monkeypatch.setattr(runtime, "_apple_tools_found", True)
+    assert runtime.command_environment()["PATH"] == "/usr/bin", "with the tools, Apple's python3 is real"

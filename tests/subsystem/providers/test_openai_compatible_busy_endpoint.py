@@ -68,3 +68,25 @@ def test_a_refusal_that_is_not_busy_is_not_asked_again():
             _model(server).invoke(PROMPT)
 
         assert len(server.seen) == 1
+
+
+def test_an_endpoint_the_network_cannot_reach_is_asked_again_after_the_waits(monkeypatch):
+    """T3 (Terminal-Bench, 5 Dec): "Network is unreachable" between a run and its endpoint ended the run at once."""
+    import httpx
+
+    class Unreachable:
+        calls = 0
+
+        def post(self, *_args, **_kwargs):
+            Unreachable.calls += 1
+            raise httpx.ConnectError("[Errno 101] Network is unreachable")
+
+    waited: list[float] = []
+    monkeypatch.setattr(openai_compatible, "BUSY_WAITS_S", (2.0, 5.0))
+    monkeypatch.setattr(openai_compatible, "_wait_unless_cancelled", lambda seconds, _scope: waited.append(seconds) or True)
+    base_url = "https://relay.example.test/v1"
+    model = ChatOpenAICompatible(model_name="m", base_url=base_url, endpoint={**REMOTE, "base_url": base_url},
+                                 http_client=Unreachable())
+    with pytest.raises(httpx.ConnectError):
+        model.invoke(PROMPT)
+    assert Unreachable.calls == 3 and waited == [2.0, 5.0]

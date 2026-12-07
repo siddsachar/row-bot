@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   CircleDollarSign,
+  FlaskConical,
   Folder,
   HatGlasses,
   Infinity as AlwaysIcon,
@@ -37,6 +38,7 @@ import {
 } from '../../ui/primitives';
 import { absoluteTime, humanizeToken, relativeTime } from '../../ui/format';
 import { PHONE_LAYOUT, useMedia } from '../../ui/use-media';
+import SandboxKeepCard from './SandboxKeepCard';
 import FolderSetupCard from './FolderSetupCard';
 import { BrowserThumbnail } from '../browser/BrowserThumbnail';
 import { ComputerThumbnail } from './ComputerStep';
@@ -734,6 +736,21 @@ export default function ApprovalCard({
         )}
       </aside>
     );
+  // Keeping one of a sandbox's workflows, skills or agents here (X2).
+  const keep = view?.sandbox_keep ?? null;
+  if (keep)
+    return (
+      <SandboxKeepCard
+        keep={keep}
+        settled={!view || busy || Boolean(resolution)}
+        phone={phone}
+        keyboard={keyboard}
+        shortcut={shortcut}
+        resolution={resolution}
+        error={error}
+        onDecide={(decision) => void resolve(decision)}
+      />
+    );
   // A setting Row-Bot would change, or a tool it would turn on: the change in
   // words with its row, one primary button, and icons for Settings and Not now.
   const change = view?.setting_change ?? hint?.setting_change ?? null;
@@ -838,11 +855,22 @@ export default function ApprovalCard({
       data-risk={risk}
     >
       <span className="approval-card-icon" aria-hidden>
-        {app ? <AppIcon icon={app.icon} size={24} /> : <ShieldAlert />}
+        {app ? (
+          <AppIcon icon={app.icon} size={24} />
+        ) : view?.sandbox ? (
+          <FlaskConical />
+        ) : (
+          <ShieldAlert />
+        )}
       </span>
       {view ? (
         <>
           <div className="approval-card-context">
+            {view.sandbox && (
+              <span className="question-card-chip approval-card-sandbox">
+                Sandbox
+              </span>
+            )}
             {app && <span className="approval-card-app">{app.name}</span>}
             <strong>{question}</strong>
             {conversationId && browserAction(view.action_label) && (
@@ -866,13 +894,20 @@ export default function ApprovalCard({
             ) : (
               <span
                 className="approval-card-reason"
-                data-fields={fieldsWritten(view) || undefined}
+                data-fields={
+                  fieldsWritten(view) ||
+                  reasonWords(view).includes('\n') ||
+                  undefined
+                }
               >
                 {reasonWords(view)}
               </span>
             )}
             {argument && (
               <code className="approval-card-argument">{argument}</code>
+            )}
+            {view.sandbox?.hint && (
+              <small className="approval-card-meta">{view.sandbox.hint}</small>
             )}
             <PriceNote price={view.price} />
             <ReviewerNote

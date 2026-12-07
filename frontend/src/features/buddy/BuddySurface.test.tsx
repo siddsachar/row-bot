@@ -232,6 +232,11 @@ it('offers native Undock through the placement bridge', async () => {
     x: expect.any(Number),
     y: expect.any(Number),
   });
+  // Beside the window, never on its middle over the chat box (G36).
+  const [, spot] = surface.buddyPlacement.mock.calls.find(
+    ([action]) => action === 'tear_off',
+  )!;
+  expect(spot.x).toBeGreaterThan(window.screenX + window.outerWidth);
 });
 
 describe('Buddy avatar lifecycle', () => {

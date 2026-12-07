@@ -611,3 +611,108 @@ def test_a_running_server_serves_a_new_window_after_restarting_when_idle(install
         assert local.state == "stopped"
     finally:
         local.stop()
+
+
+# ── Images (5.4.1 V1) ───────────────────────────────────────────────────────
+
+
+def test_a_model_with_its_vision_projector_is_started_with_it(installed, monkeypatch):
+    """Row-Bot's own Qwen3.8 27B couldn't see images: llama-server was started without its projector."""
+    from dataclasses import replace
+
+    model = replace(installed["model"], projector="mmproj-test.gguf", projector_size=6,
+                    projector_sha256="0" * 64)
+    (install.model_dir(model, installed["root"]) / model.projector).write_bytes(b"GGUF..")
+    install.publish_model(model, installed["root"])
+    monkeypatch.setattr(models, "CATALOG", (model,))
+    _card(monkeypatch, 24)
+    local = _server(installed)
+    try:
+        assert local.connection() is not None
+        text = (install.runtime_dir(installed["root"]) / server.RUN_FOLDER / server.PRESETS_FILE).read_text("utf-8")
+    finally:
+        local.stop()
+
+    settings = _settings(text, model.id)
+    assert settings["mmproj"] == str((install.model_dir(model, installed["root"]) / model.projector).resolve())
+    assert "no-mmproj-offload" not in settings, "a card with room reads images on the card"
+
+
+def test_the_projector_reads_images_on_the_card_only_where_the_model_keeps_its_room(tmp_path, monkeypatch):
+    from row_bot.local_runtime import hardware
+
+    def card(gb: int):
+        _card(monkeypatch, gb)
+        return hardware.peek()
+
+    big, small, q3 = models.get("qwen3.8-27b-q4"), models.get("qwen3.5-4b"), models.get("qwen3.8-27b-q3")
+    assert models.projector_on_card(big, card(32), 131_072)
+    # A 16 GB card holds the 3-bit 27B at 32K with little to spare: its projector runs on the processor.
+    assert not models.projector_on_card(q3, card(16), 32_768)
+    assert models.projector_on_card(small, card(16), 131_072)
+    text = server.presets_text([("qwen3.8-27b-q3", tmp_path / "a.gguf", 32_768), ("qwen3.5-4b", tmp_path / "b.gguf",
+                                                                                   131_072)],
+                               {"qwen3.8-27b-q3": (tmp_path / "p.gguf", False)})
+    assert _settings(text, "qwen3.8-27b-q3")["no-mmproj-offload"] == "true"
+    assert "mmproj" not in _settings(text, "qwen3.5-4b"), "a model without its projector reads text"
+
+
+def test_the_sheet_says_whether_a_built_in_model_sees_images(tmp_path, monkeypatch, settings_store):
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
+    _card(monkeypatch, 24)
+    seeing, reading = models.get("qwen3.8-27b-q4"), models.get("qwen3.5-4b")
+    monkeypatch.setattr(install, "installed_models", lambda root=None: [seeing, reading])
+    monkeypatch.setattr(install, "projector_installed", lambda model, root=None: model.id == seeing.id)
+    server.save_endpoint()
+
+    assert _sheet(seeing.id)["sees_images"] is True
+    assert _sheet(reading.id)["sees_images"] is False
+
+
+def test_a_downloaded_projector_lets_the_built_in_model_see_images_with_no_refresh(tmp_path, monkeypatch):
+    """5.4.1 R11: after Qwen3.8 27B's image reader was downloaded, llama-server ran with it, but a picture in a
+    chat got "The chat model can't see images" until the person pressed Refresh on the endpoint."""
+    import httpx
+
+    from row_bot import local_runtime
+    from row_bot.providers import custom
+    from row_bot.vision import vision_model_compatibility
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
+    _card(monkeypatch, 24)
+    seeing = models.get("qwen3.8-27b-q4")
+    downloaded = {"projector": False}
+    monkeypatch.setattr(install, "installed_models", lambda root=None: [seeing])
+    monkeypatch.setattr(install, "projector_installed", lambda model, root=None: downloaded["projector"])
+    ref = local_runtime.model_ref(seeing.id)
+
+    server.save_endpoint(port=9931)
+    assert vision_model_compatibility(ref)["usable"] is False, "a model without its projector reads text only"
+
+    downloaded["projector"] = True
+    server.save_endpoint(port=9931)  # what the end of the download, and each start of the server, run
+
+    assert custom.get_custom_endpoint(local_runtime.PROVIDER_ID)["models"][0]["vision"] is True
+    assert vision_model_compatibility(ref)["usable"] is True
+
+    # A later refresh, while llama.cpp's router reports nothing for the unloaded model, keeps it.
+    class Answer:
+        status_code = 200
+
+        def __init__(self, payload):
+            self.payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.payload
+
+    monkeypatch.setattr(server, "endpoint_connection", lambda start=True: ("http://127.0.0.1:9931/v1", "key"))
+    monkeypatch.setattr(httpx, "get", lambda url, *args, **kwargs: Answer(
+        {"data": [{"id": seeing.id, "status": {"value": "unloaded"}}]} if str(url).endswith("/v1/models") else {}))
+    custom.refresh_custom_endpoint_models(local_runtime.PROVIDER_ID)
+
+    assert vision_model_compatibility(ref)["usable"] is True

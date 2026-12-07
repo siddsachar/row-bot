@@ -20,6 +20,7 @@ import {
   Code2,
   Copy,
   ExternalLink,
+  FileX,
   HeartPulse,
   Hourglass,
   ImageOff,
@@ -562,6 +563,12 @@ function ScheduledMedia({
         <span className="overview-row-meta x-post-media-silent">
           <VolumeX size={14} aria-hidden />
           Its video has no sound
+        </span>
+      )}
+      {media.some((file) => file.missing) && (
+        <span className="overview-row-meta x-post-media-silent">
+          <FileX size={14} aria-hidden />
+          File no longer on this computer
         </span>
       )}
     </span>

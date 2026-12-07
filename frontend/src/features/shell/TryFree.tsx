@@ -61,7 +61,7 @@ export function OpenRouterSignIn({
   variant?: 'primary' | 'secondary';
   after?: ReactNode;
 }) {
-  const { controller } = useRuntime();
+  const { controller, platform } = useRuntime();
   const place = usePlace();
   const [flow, setFlow] = useState<SignInFlow | null>(null);
   const [error, setError] = useState('');
@@ -91,8 +91,9 @@ export function OpenRouterSignIn({
   async function signIn() {
     setError('');
     setStarting(true);
-    // From another device the page opens here: a tab opened by the click itself
-    // isn't blocked. On this computer Row-Bot opens the browser itself.
+    // The page opens from this window, in its own browser (V3): from another
+    // device in a tab the click itself opened (never blocked), on this
+    // computer through the platform once the address is back.
     tab.current =
       place.kind === 'this_computer' ? null : window.open('', '_blank');
     try {
@@ -100,7 +101,11 @@ export function OpenRouterSignIn({
       setFlow(next);
       if (next.route === 'device' && next.url && tab.current)
         tab.current.location.href = next.url;
-      else tab.current?.close();
+      else {
+        tab.current?.close();
+        if (next.phase === 'waiting' && next.url)
+          void platform.openExternal(next.url);
+      }
     } catch (cause) {
       tab.current?.close();
       setError(clientError(cause).message);

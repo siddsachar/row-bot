@@ -174,7 +174,7 @@ def test_render_launch_options_require_the_reviewed_matching_runtime(monkeypatch
     }
 
     monkeypatch.setattr(runtime, "check_managed_browser_runtime", lambda: missing)
-    with pytest.raises(RuntimeError, match="Browser Automation"):
+    with pytest.raises(RuntimeError, match="Browser and computer use"):
         runtime.playwright_chromium_launch_options()
 
 

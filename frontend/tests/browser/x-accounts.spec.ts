@@ -132,7 +132,7 @@ test('the post card names the account and shows the whole text and the picture; 
   await expect(card.getByText(/Row-Bot 5\.3 is out\./)).toBeVisible();
   await expect(card.getByText(/row-bot\.ai\/5\.3/)).toBeVisible();
   await expect(
-    card.getByRole('img', { name: 'Preview of launch-card.png' }),
+    card.getByRole('button', { name: 'Open launch-card.png' }),
   ).toBeVisible();
   await expect(card.getByText('launch-card.png')).toBeVisible();
   await expect(card.getByText(/^[0-9a-f]{12}$/)).toBeVisible();
@@ -278,6 +278,13 @@ test('Home › Review shows the waiting post in full with its time; approving sc
     scheduled.getByText(/^Today, .* · @rowbot_ai$|, .* · @rowbot_ai$/),
   ).toBeVisible();
   await expect(review).toHaveCount(0);
+  // Its picture is a file on this computer: it opens full size too, to
+  // check before it goes.
+  await scheduled.getByRole('button', { name: 'Open launch-card.png' }).click();
+  const viewer = page.getByRole('dialog', { name: 'launch-card.png' });
+  await expect(viewer.locator('img').first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
   await everywhere(page, info, 'review-scheduled', scheduled);
 
   // Edit before it goes out: the text and which files go; it keeps its time.
@@ -301,6 +308,86 @@ test('Home › Review shows the waiting post in full with its time; approving sc
 
   await scheduled.getByRole('button', { name: 'Cancel this post' }).click();
   await expect(scheduled).toHaveCount(0);
+});
+
+test('a picture the chat made, named by where it was saved, opens full size from Review on desktop and phone', async ({
+  page,
+}, info) => {
+  // The owner's scheduled posts (4 Dec): a workflow made the picture and its
+  // post named where it was saved; it is the chat's own file, so it opens.
+  await newConversation(page);
+  await send(page, 'n7 later made post fixture');
+  const inChat = page.getByRole('complementary', {
+    name: 'Approval required: Post to X as @rowbot_ai?',
+  });
+  await expect(
+    inChat.getByRole('button', { name: 'Open launch-card.png' }),
+  ).toBeVisible();
+  await page.goto('/app-v2/?tab=overview');
+  await dismissNotices(page);
+  const card = page
+    .getByRole('list', { name: 'Waiting to go out' })
+    .getByRole('complementary', {
+      name: 'Approval required: Post to X as @rowbot_ai?',
+    });
+  info.annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      signature:
+        'Failed to load resource: the server responded with a status of 409 (Conflict)',
+      count: 1,
+      upTo: true,
+      owner: 'x-accounts later-post fixture',
+      fixture:
+        'The chat that asked stays open behind Home with its own card: approving here moves its turn on, and a card it shows again reads the answered approval, which answers 409 and says it was answered',
+    }),
+  });
+  await card
+    .getByRole('button', { name: 'Approve for then', exact: true })
+    .click();
+  const scheduled = page.getByRole('list', { name: 'Scheduled posts' });
+  const open = scheduled.getByRole('button', { name: 'Open launch-card.png' });
+  await expect(open.locator('img')).toBeVisible();
+  for (const [size, name] of [
+    [DESKTOP, 'review-media-open'],
+    [PHONE, 'review-media-open-phone'],
+  ] as const) {
+    await page.setViewportSize(size);
+    await open.click();
+    const viewer = page.getByRole('dialog', { name: 'launch-card.png' });
+    await expect(viewer.locator('img').first()).toBeVisible();
+    await views(page, info, name, viewer);
+    await page.keyboard.press('Escape');
+    await expect(viewer).toHaveCount(0);
+  }
+  await page.setViewportSize(DESKTOP);
+  await scheduled.getByRole('button', { name: 'Cancel this post' }).click();
+  await expect(scheduled).toHaveCount(0);
+});
+
+test('a scheduled post’s file gone from the computer says so in Review, and is no button', async ({
+  page,
+}, info) => {
+  await seed(page, '/__n7_fixture/gone-file-post');
+  await page.goto('/app-v2/?tab=overview');
+  await dismissNotices(page);
+  // Buddy is drawn before any picture is taken.
+  await expect(
+    page.locator('.living-buddy[data-runtime="live"]').first(),
+  ).toBeVisible({ timeout: 15_000 });
+  const scheduled = page.getByRole('list', { name: 'Scheduled posts' });
+  await expect(
+    scheduled.getByRole('img', {
+      name: 'old-card.png: file no longer on this computer',
+    }),
+  ).toBeVisible();
+  await expect(
+    scheduled.getByText('File no longer on this computer'),
+  ).toBeVisible();
+  await expect(
+    scheduled.getByRole('button', { name: 'Open old-card.png' }),
+  ).toHaveCount(0);
+  await everywhere(page, info, 'review-file-gone', scheduled);
 });
 
 test('a reply card links the post it answers', async ({ page }, info) => {

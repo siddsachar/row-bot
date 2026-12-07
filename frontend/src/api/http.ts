@@ -749,7 +749,10 @@ export class HttpTransport implements ClientTransport {
   createRowBotSandbox(body: RowBotSandboxCreate) {
     return wire.createRowBotSandbox(this.base, this.session(), body);
   }
-  actOnRowBotSandbox(sandboxId: string, action: 'start' | 'stop' | 'reset') {
+  actOnRowBotSandbox(
+    sandboxId: string,
+    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
+  ) {
     return wire.actOnRowBotSandbox(
       this.base,
       this.session(),

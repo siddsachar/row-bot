@@ -68,7 +68,17 @@ _COMMAND_SECONDS = 20.0
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _PLAN_NAMES = {"pro": "Claude Pro", "max": "Claude Max", "team": "Claude Team", "enterprise": "Claude Enterprise"}
 
-State = Literal["not_installed", "signed_out", "too_old", "ready", "error"]
+State = Literal["not_installed", "signed_out", "too_old", "ready", "error", "not_offered"]
+
+# Set by the Row-Bot that starts a sandbox the person made without their Claude plan (SB4): Claude stays
+# unavailable there, and its sign-in, sign-out and install are refused, so that sandbox never runs ``claude``.
+NOT_OFFERED_ENV = "ROW_BOT_CLAUDE_PLAN_OFF"
+NOT_OFFERED_MESSAGE = "Your Claude plan isn't offered in this sandbox: it was left off when the sandbox was made."
+
+
+def claude_plan_offered(environ: Mapping[str, str] | None = None) -> bool:
+    """False in a sandbox made without the person's Claude plan."""
+    return str((os.environ if environ is None else environ).get(NOT_OFFERED_ENV) or "") != "1"
 
 
 @dataclass(frozen=True)
@@ -248,6 +258,8 @@ def _plan_name(value: Any) -> str:
 
 def check_claude_code() -> ClaudePlanStatus:
     """Ask the installed Claude Code for its version and sign-in; never reads its files."""
+    if not claude_plan_offered():
+        return ClaudePlanStatus("not_offered")
     program = find_claude_code()
     if not program:
         return ClaudePlanStatus("not_installed")
@@ -334,6 +346,8 @@ def sign_out_claude_code() -> bool:
     a terminal too. Row-Bot runs the command and reads only its exit code; it never opens Claude Code's files
     or keychain entries. True when Claude Code says it signed out.
     """
+    if not claude_plan_offered():
+        return False
     program = find_claude_code()
     if not program:
         return False
@@ -362,6 +376,8 @@ def too_old_message() -> str:
 
 def unavailable_message(status: ClaudePlanStatus) -> str:
     """What a call says when Claude Code can't take it, with the one thing to do (never a terminal)."""
+    if status.state == "not_offered":
+        return NOT_OFFERED_MESSAGE
     if status.state == "not_installed":
         return f"Your Claude plan isn't set up. Choose Use my Claude plan in {CLAUDE_PLAN_SETTINGS}."
     if status.state == "too_old":

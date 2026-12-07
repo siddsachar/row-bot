@@ -92,6 +92,20 @@ def test_delete_version_undoes_it_everywhere_takes_it_out_of_ollama_and_frees_it
     assert store.get("release", "rel_1").status == "retired"  # kept for the archive
 
 
+def test_delete_version_takes_it_off_row_bots_own_model_server_list(learning_on):
+    from row_bot.learning.training import llama_server, serving
+
+    server = llama_server.get(learning_on)
+    for number in (1, 2):
+        folder = _version(learning_on, number, runtime=serving.ROW_BOT)
+        server.register(serving.model_name(number), folder / f"row-bot-personal-v{number}-Q8_0.gguf", 32_768)
+
+    versions.delete_version(1, root=learning_on)
+
+    assert [entry.name for entry in server.models()] == [serving.model_name(2)]  # never a model with no file
+    assert [found.version for found in versions.all_versions(learning_on)] == [2]
+
+
 def test_every_ready_version_is_offered_in_the_picker_as_personal_model(data_dir):
     _version(data_dir, 1)
     _version(data_dir, 2, phase=releases.RUNTIME_FAILED)
@@ -177,6 +191,45 @@ def test_a_deleted_chat_a_version_was_trained_on_asks_to_retrain_without_it(lear
     assert versions.needs_you(learning_on) == []  # handled
 
 
+def test_a_retrain_that_waits_for_the_examples_leaves_needs_you_and_runs_once_they_allow(learning_on, monkeypatch):
+    # L-8: "Retrain without it" couldn't run (230 of 448 examples start the same way) and its line stayed, with a
+    # button that did nothing. Nothing more is asked of the person: the line goes, the Training section says what
+    # it waits for, and the retrain is planned once the examples allow, without waiting for 50 new ones.
+    from tests.fixtures.learning import FakeEngine, release
+    from row_bot.learning.training import dataset as dataset_module
+    from row_bot.learning.training import planner as planner_module
+    from row_bot.learning.training.jobs import TrainingJobs
+
+    store = LearningStore(learning_on)
+    store.create()
+    store.put(release("rel_1", version=1, source_thread_ids=("chat-trained-on",)))
+    _version(learning_on, release_id="rel_1")
+    store.purge_thread("chat-trained-on")
+    assert [item["id"] for item in versions.needs_you(learning_on)] == ["retrain:v1"]
+    jobs = TrainingJobs(learning_on)
+    planner = planner_module.Planner(learning_on, jobs=jobs, engine=FakeEngine(), trained_ids=lambda: {"ex_1"},
+                                     recipe_for=lambda: recipes.load("16gb"))
+    narrow = SimpleNamespace(enough=True, varied=False, new_examples=0, examples=448, same_start=230)
+    varied = SimpleNamespace(enough=True, varied=True, new_examples=12, examples=460, same_start=230)
+    count = {"now": narrow}
+    planner.summary = lambda compute=True: count["now"]  # type: ignore[method-assign]
+    monkeypatch.setattr(dataset_module, "compile_dataset", lambda *args, **kwargs: SimpleNamespace(examples=460,
+                                                                                                   id="ds_x"))
+    monkeypatch.setattr(dataset_module, "summarize", lambda *args, **kwargs: count["now"])
+    monkeypatch.setattr(planner_module, "lease", lambda job, compiled, root=None: 0)
+
+    outcome = versions.retrain_without(1, planner=planner, root=learning_on)
+
+    assert (outcome.job, outcome.reason) == (None, "narrow_data")
+    assert versions.needs_you(learning_on) == [] and versions.retrain_waits(learning_on)
+    count["now"] = varied  # more kinds of work, but only 12 new examples
+    assert planner.due()
+    planned = planner.plan()  # the runner's own pass
+    assert planned.job is not None
+    assert not versions.retrain_waits(learning_on)  # done: the next one waits for new examples again
+    assert planner.blocked(varied) == "up_to_date"
+
+
 def test_retrain_without_plans_even_without_new_examples(learning_on):
     from tests.fixtures.learning import FakeEngine
     from row_bot.learning.training.jobs import TrainingJobs
@@ -186,7 +239,7 @@ def test_retrain_without_plans_even_without_new_examples(learning_on):
     calls = []
     planner = Planner(learning_on, jobs=TrainingJobs(learning_on), engine=FakeEngine(),
                       trained_ids=lambda: {"ex_1"})
-    summary = SimpleNamespace(enough=True, new_examples=0, examples=200)
+    summary = SimpleNamespace(enough=True, varied=True, new_examples=0, examples=200)
     planner.summary = lambda compute=True: summary  # type: ignore[method-assign]
     import row_bot.learning.training.dataset as dataset_module
 

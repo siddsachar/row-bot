@@ -1,6 +1,6 @@
 """Planning training (L2c): a run is planned only when the engine is ready, nothing else is current,
-there are enough examples (else "Needs more examples" with the count) and, after a version, enough
-new ones; the rows are measured, written into the job's own lease folder before it starts, and the
+there are enough examples (else "Needs more examples" with the count), they cover several kinds of work
+(else "Needs more varied examples", FL13) and, after a version, enough new ones; the rows are measured, written into the job's own lease folder before it starts, and the
 job carries the recipe of this computer's tier."""
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import pytest
 from row_bot.learning.training import jobs as jobs_module
 from row_bot.learning.training import planner as planner_module
 from row_bot.learning.training import recipes
-from tests.fixtures.learning import CapturedWork, FakeClock, FakeEngine
+from tests.fixtures.learning import CapturedWork, FakeClock, FakeEngine, varied_turns
 
 pytestmark = [pytest.mark.subsystem]
 
@@ -41,8 +41,7 @@ def setup(learning_on, chats, clock):
 
 
 def _turns(work, count: int, start: int = 0) -> None:
-    for index in range(start, start + count):
-        work.turn(f"chat-{index}", f"Question {index}", f"Answer {index}.")
+    varied_turns(work, count, start)
 
 
 def test_enough_examples_plan_a_run_with_its_rows_already_leased(work, setup, monkeypatch):
@@ -65,6 +64,35 @@ def test_enough_examples_plan_a_run_with_its_rows_already_leased(work, setup, mo
     assert len(rows) == 4 and json.loads((run / "lease.json").read_text(encoding="utf-8"))["examples"] == 4
     assert measured == [4]  # every row measured with the engine before planning
     assert outcome.summary.examples == 4 and outcome.summary.enough
+
+
+def test_examples_that_all_begin_the_same_way_wait_for_more_kinds_of_work(work, setup, monkeypatch):
+    # FL13: a 9B trained on examples that nearly all began by reading a file reached for that tool on every
+    # task. Training waits until the examples cover several kinds of work, and says how many begin alike.
+    from row_bot.learning import evaluation
+
+    monkeypatch.setattr(evaluation, "refresh_audit", lambda **_kwargs: {"added": 0})
+    planner, jobs, *_ = setup
+    for index in range(5):
+        work.turn(f"chat-{index}", f"Question {index}", f"Answer {index}.")  # each begins with the calculator
+
+    waiting = planner.plan(force=True)
+
+    assert waiting.job is None and waiting.reason == "narrow_data"
+    assert (waiting.summary.examples, waiting.summary.same_start) == (4, 4) and not waiting.summary.varied
+    assert jobs.all() == []
+
+    work.turn("chat-5", "Find my note on ferns", "Ferns like shade.", tool_name="search_notes")
+    work.turn("chat-6", "Say hello", "Hello.", tool=False)
+    planner.forget()
+    assert planner.plan(force=True).reason == "narrow_data"  # the newest validates: 5 of the 6 that train
+
+    for index in range(7, 11):
+        work.turn(f"chat-{index}", f"Find note {index}", f"Note {index}.", tool_name="search_notes")
+    planner.forget()
+    planned = planner.plan(force=True)
+    assert planned.job is not None and planned.summary.varied
+    assert (planned.summary.examples, planned.summary.same_start) == (10, 5)
 
 
 def test_too_few_examples_say_how_many_there_are(work, setup):
@@ -134,6 +162,94 @@ def test_planning_waits_between_tries_and_the_count_is_cached(work, setup):
     assert planner.due()
 
 
+def test_a_plan_that_stopped_at_the_count_runs_as_soon_as_the_count_passes(work, setup, monkeypatch):
+    # L-5: planned once on a stale count (narrow), the next plan waited out the half-hour spacing while the
+    # view said "Getting 685 examples ready to train…" with nothing to press. It runs once the count passes.
+    from row_bot.learning import evaluation
+
+    monkeypatch.setattr(evaluation, "refresh_audit", lambda **_kwargs: {"added": 0})
+    planner, jobs, *_ = setup
+    clock: FakeClock = planner.clock
+    for index in range(5):
+        work.turn(f"chat-{index}", f"Question {index}", f"Answer {index}.")  # each begins with the calculator
+    assert planner.plan().reason == "narrow_data"
+    assert planner.plan().reason == "later"  # the count hasn't changed: automatic planning stays spaced
+
+    work.turn("chat-5", "Say hello", "Hello.", tool=False)
+    for index in range(6, 11):
+        work.turn(f"chat-{index}", f"Find note {index}", f"Note {index}.", tool_name="search_notes")
+    clock.advance(planner_module.SUMMARY_SECONDS)  # the count is read again (the view does this too)
+    assert planner.summary().varied
+
+    assert planner.due()  # ten minutes on, not half an hour
+    planned = planner.plan()
+    assert planned.job is not None and [job.version for job in jobs.all()] == [1]
+
+
+def test_a_plan_that_got_past_the_count_keeps_its_spacing(work, setup, monkeypatch):
+    # A failure past the count (here the compile) isn't something the count can clear: it waits.
+    from row_bot.learning import evaluation
+    from row_bot.learning.training import dataset as dataset_module
+
+    monkeypatch.setattr(evaluation, "refresh_audit", lambda **_kwargs: {"added": 0})
+    planner, jobs, *_ = setup
+    _turns(work, 4)
+    real = dataset_module.compile_dataset
+    calls = []
+
+    def failing(*args, **kwargs):
+        if kwargs.get("refresh_vault"):
+            calls.append(1)
+            raise dataset_module.DatasetError("measure_failed")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(dataset_module, "compile_dataset", failing)
+    assert planner.plan().reason == "failed"
+    assert not planner.due() and planner.plan().reason == "later" and calls == [1]
+
+
+def test_the_screens_count_is_made_on_its_own_thread_and_never_waited_for(work, setup, monkeypatch):
+    # L-4: the screens' read compiled every example when the cached count was old (over a minute on a large
+    # profile). It reads the count as last made; a missing or old one is made on a thread of its own, one at a
+    # time, and one that failed isn't tried again on every read.
+    import threading
+    import time
+
+    from row_bot.learning.training import dataset as dataset_module
+
+    planner, *_ = setup
+    clock: FakeClock = planner.clock
+    _turns(work, 4)
+    real = dataset_module.compile_dataset
+    release = threading.Event()
+    calls: list[str] = []
+
+    def slow(*args, **kwargs):
+        calls.append(threading.current_thread().name)
+        release.wait(10)
+        if len(calls) == 2:
+            raise RuntimeError("the store went away")
+        return real(*args, **kwargs)
+
+    def counted() -> None:
+        deadline = time.monotonic() + 10
+        while planner.counting() and time.monotonic() < deadline:
+            time.sleep(0.02)
+
+    monkeypatch.setattr(dataset_module, "compile_dataset", slow)
+    assert planner.summary(compute=False) is None and planner.counting()
+    assert planner.summary(compute=False) is None  # neither waits for the count nor starts another
+    release.set()
+    counted()
+    assert planner.summary(compute=False).examples == 4 and calls == ["learning-examples-count"]
+
+    clock.advance(planner_module.SUMMARY_SECONDS)
+    old = planner.summary(compute=False)  # old: shown as it was while it's counted again
+    counted()
+    assert old.examples == 4 and len(calls) == 2  # that count failed: the old one stays
+    assert planner.summary(compute=False) is old and not planner.counting() and len(calls) == 2
+
+
 def test_a_job_planned_without_rows_gets_them_when_it_starts(work, setup, tmp_path, monkeypatch):
     from row_bot.learning import evaluation
     from row_bot.learning.training.supervisor import TrainingError
@@ -177,10 +293,10 @@ def test_a_run_planned_under_an_older_recipe_starts_with_the_current_one_and_the
     assert jobs.get(job.id).steps_total == 3
 
 
-def test_a_version_that_couldnt_start_doesnt_hold_up_the_next_one(work, setup, monkeypatch):
-    # The preview's first pilot: v1 trained in another shape, then failed its ready check. Its run stays
-    # "evaluating" (Try again, Change where it runs, Delete), but the next version is planned, and what v1
-    # was trained on isn't counted as trained.
+def test_a_version_that_couldnt_start_holds_the_next_one_until_the_person_asks(work, setup, monkeypatch):
+    # L-7: v1 failed its ready check and its run stays "evaluating" (Try again, Change where it runs). Trained the
+    # same way, a new version usually fails the same check, and nothing would space the runs (what v1 was trained
+    # on isn't counted as trained), so automatic planning waits; the person's Train now plans v2.
     from row_bot.learning import evaluation
     from row_bot.learning.training import releases
 
@@ -199,7 +315,7 @@ def test_a_version_that_couldnt_start_doesnt_hold_up_the_next_one(work, setup, m
         (jobs_module.run_dir(first.id, planner.root) / "data" / "dataset.json").read_text(encoding="utf-8"),
         encoding="utf-8")
 
-    # A runtime that isn't there yet (waiting for the person) still holds the next version back.
+    # A runtime that isn't there yet (waiting for the person) holds the next version back, even when asked.
     releases.write_state(folder, releases.VersionState(version=1, phase=releases.WAITING, job_id=first.id,
                                                        failure="not_running"))
     real.forget()
@@ -208,7 +324,8 @@ def test_a_version_that_couldnt_start_doesnt_hold_up_the_next_one(work, setup, m
     releases.write_state(folder, releases.VersionState(version=1, phase=releases.RUNTIME_FAILED, job_id=first.id,
                                                        failure="tool_turn_failed", gguf="v1.gguf"))
     real.forget()
-    second = real.plan(force=True)
+    assert real.plan().reason == "current" and len(jobs.all()) == 1  # never by itself
+    second = real.plan(force=True)  # Train now
 
     assert second.job is not None and second.job.version == 2 and second.summary.new_examples == 4
     assert jobs.get(first.id).state == "evaluating"  # v1 stays as it is, with its ways out

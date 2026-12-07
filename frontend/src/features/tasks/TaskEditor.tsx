@@ -566,6 +566,12 @@ export default function TaskEditor({
                       {row.label}
                     </label>
                   ))}
+                  {/* Only a sandbox has made-up targets (X5): say what they do. */}
+                  {channelRows.some((row) => row.id.startsWith('made-up-')) && (
+                    <p className="field-hint">
+                      In this sandbox, sending writes a file to outbox/ instead.
+                    </p>
+                  )}
                   <p className="field-hint">
                     {!channelRows.length
                       ? 'Set up a channel in Settings › Apps to also send results there.'

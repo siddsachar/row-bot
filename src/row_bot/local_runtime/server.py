@@ -130,7 +130,8 @@ def reserved_port(port: int) -> bool:
     return port in (8080, 8099) or 8121 <= port <= 8139 or 8151 <= port <= 8159
 
 
-def presets_text(entries: Sequence[tuple[str, Path, int]]) -> str:
+def presets_text(entries: Sequence[tuple[str, Path, int]],
+                 projectors: Mapping[str, tuple[Path, bool]] | None = None) -> str:
     """The presets file (keys are llama-server's own arguments, b12359 ``tools/server/README.md``, "Model
     presets"): shared settings, then one section per model: its catalog id, file and window.
 
@@ -143,16 +144,29 @@ def presets_text(entries: Sequence[tuple[str, Path, int]]) -> str:
     many layers on the card as fit and the rest on the processor, which an explicit ``-ngl`` would stop
     (``common/fit.cpp:550``); prompt caching is on (``common/common.h:652``). ``--cache-reuse`` is not passed:
     it shifts the cache, which these models' multi-section positions (Qwen3.5's architecture) can't, so the
-    server turns it off for them (``tools/server/server-context.cpp:1420``, ``src/llama-kv-cache.cpp:1245``)."""
+    server turns it off for them (``tools/server/server-context.cpp:1420``, ``src/llama-kv-cache.cpp:1245``).
+
+    ``projectors``: a model's vision projector (``mmproj``, 5.4.1 V1) and whether it runs on the graphics card
+    (``models.projector_on_card``); on the processor it is ``no-mmproj-offload``, so the model keeps the card."""
 
     lines = ["version = 1", "", "[*]", "jinja = true", "parallel = 1", "flash-attn = on", "cache-type-k = q8_0",
              "cache-type-v = q8_0", f"cache-ram = {PROMPT_CACHE_MIB}", ""]
     for name, path, context in sorted(entries):
-        text = str(Path(path).resolve())
-        if any(ch in text for ch in "\r\n;#[]="):
-            raise ServerError("start_failed")
-        lines += [f"[{name}]", f"model = {text}", f"ctx-size = {int(context)}", ""]
+        lines += [f"[{name}]", f"model = {_preset_path(path)}", f"ctx-size = {int(context)}"]
+        projector = (projectors or {}).get(name)
+        if projector is not None:
+            lines.append(f"mmproj = {_preset_path(projector[0])}")
+            if not projector[1]:
+                lines.append("no-mmproj-offload = true")
+        lines.append("")
     return "\n".join(lines)
+
+
+def _preset_path(path: Path) -> str:
+    text = str(Path(path).resolve())
+    if any(ch in text for ch in "\r\n;#[]="):
+        raise ServerError("start_failed")
+    return text
 
 
 def _training_holds() -> bool:
@@ -312,6 +326,18 @@ class LocalServer:
                  models.context_for(model, found, local_runtime.chosen_context(model.id)))
                 for model in install.installed_models(self.root)]
 
+    def _projectors(self, entries: Sequence[tuple[str, Path, int]]) -> dict[str, tuple[Path, bool]]:
+        """Each installed model's vision projector, and whether it runs on the card at its window."""
+        found = hardware.peek()
+        installed = {model.id: model for model in install.installed_models(self.root)}
+        projectors: dict[str, tuple[Path, bool]] = {}
+        for name, _path, context in entries:
+            model = installed.get(name)
+            path = install.projector_path(model, self.root) if model is not None else None
+            if model is not None and path is not None:
+                projectors[name] = (path, models.projector_on_card(model, found, context))
+        return projectors
+
     # ── Running ─────────────────────────────────────────────────────────
 
     def connection(self, *, start: bool = True) -> Connection | None:
@@ -365,11 +391,12 @@ class LocalServer:
         entries = self._entries()
         if build is None or not entries:
             raise ServerError("not_installed")
+        projectors = self._projectors(entries)
         self.cleanup_orphans()
         self._stop_process()
         folder = self._folder()
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / PRESETS_FILE).write_text(presets_text(entries), encoding="utf-8", newline="\n")
+        (folder / PRESETS_FILE).write_text(presets_text(entries, projectors), encoding="utf-8", newline="\n")
         port = _saved_port(folder)
         if not port or not port_free(port):
             port = free_port()
@@ -617,10 +644,13 @@ def save_endpoint(root: Path | None = None, *, port: int | None = None) -> None:
         "profile": "llama_cpp", "execution_location": "local", "auth_required": False,
         "managed": local_runtime.OWNER, "manual_capabilities": {},
     }
-    listed = sorted((str(item.get("model_id") or item.get("id") or ""), int(item.get("context_window") or 0))
+    # A projector downloaded after its model (R11) changes what the model reads, so the models are listed again.
+    listed = sorted((str(item.get("model_id") or item.get("id") or ""), int(item.get("context_window") or 0),
+                     bool(item.get("vision")))
                     for item in (current or {}).get("models") or () if isinstance(item, dict))
     if current is not None and all(current.get(key) == value for key, value in wanted.items()) and \
-            listed == [(model_id, context) for model_id, _, context in served]:
+            listed == [(model_id, context, local_runtime.model_sees_images(model_id))
+                       for model_id, _, context in served]:
         return
     custom.save_custom_endpoint(wanted, manage_secret=False)
     custom.store_managed_endpoint_models(local_runtime.ENDPOINT_ID, served)

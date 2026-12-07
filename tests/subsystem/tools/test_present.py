@@ -177,6 +177,40 @@ def test_a_generated_video_presented_is_marked_final_and_never_shown_twice(chat,
     assert again["payload"]["media_ref"] == made["payload"]["media_ref"]  # The client folds it into the first.
 
 
+def test_the_tries_a_turn_set_aside_are_working_files_once_its_final_is_presented(chat, tmp_path):
+    """G14: three passes at an AI clip, the third presented: Outputs lists the final, the two tries are working."""
+    from row_bot import media_library
+    from row_bot.application.attachments import inspect_attachment
+    from row_bot.tools.present_tool import _present
+    from row_bot.tools.video_gen_tool import _set_pending_video
+
+    folder = tmp_path / "media" / CHAT
+    folder.mkdir(parents=True, exist_ok=True)
+    refs = []
+    for index in range(3):
+        original = folder / f"vid_pass_{index}.mp4"
+        original.write_bytes(MP4 + bytes([index]))
+        _content, [made] = chat.step("generate_video", {"prompt": "Night balcony"},
+                                     lambda original=original: _set_pending_video({"path": str(original)}) or "Made.")
+        refs.append(made["payload"]["media_ref"])
+    final = inspect_attachment(refs[2])["name"]
+    chat.step("present", {}, lambda: _present(files=[final]))
+
+    def listed(show: str) -> list[str]:
+        return [item["ref"] for item in media_library.outputs(conversation_id=CHAT, show=show)["items"]]
+
+    assert listed("made") == [refs[2]]
+    assert sorted(listed("working")) == sorted(refs[:2])
+    assert [_lineage(ref)["role"] for ref in refs] == ["working", "working", "final"]
+    # A clip made after that present, and presented too, never sets the first final aside.
+    later = folder / "vid_pass_later.mp4"
+    later.write_bytes(MP4 + b"later")
+    _content, [made] = chat.step("generate_video", {"prompt": "Morning balcony"},
+                                 lambda: _set_pending_video({"path": str(later)}) or "Made.")
+    chat.step("present", {}, lambda: _present(files=[inspect_attachment(made["payload"]["media_ref"])["name"]]))
+    assert sorted(listed("made")) == sorted([refs[2], made["payload"]["media_ref"]])
+
+
 def test_present_refuses_what_it_cant_show_and_shows_nothing(chat, tmp_path):
     from row_bot.tools.present_tool import MAX_FILES, _present
 
@@ -187,3 +221,28 @@ def test_present_refuses_what_it_cant_show_and_shows_nothing(chat, tmp_path):
         assert not result.startswith("Presented") and media == [], (files, result)
     assert _present(files=[f"f{index}.png" for index in range(MAX_FILES + 1)]).startswith("Present at most 8")
 
+
+
+def test_a_page_made_in_this_chat_already_shows_so_naming_it_is_no_error(chat):
+    """F18: right after page_create the agent named the page's id, and present answered that it couldn't find it."""
+    from row_bot import pages
+    from row_bot.tools.browser_tool import _keep_image
+    from row_bot.tools.present_tool import _present
+
+    page = pages.create(CHAT, "Weekend plan", "<h1>Weekend plan</h1>")
+
+    alone, media = chat.step("present", {}, lambda: _present(files=[page.page_id]))
+    assert alone == (f"{page.page_id} (“Weekend plan”) already shows in this chat as a page card, so there is "
+                     "nothing to present. Finish anything else the person asked for, then end with one line about "
+                     "the page.")
+    assert media == []
+
+    chat.step("browser_screenshot", {}, lambda: _keep_image(PNG, "map.png") and "Shot.")
+    both, [shown] = chat.step("present", {}, lambda: _present(files=["map.png", page.page_id]))
+    assert both.startswith('Output "map" v1 (final) · map.png\n'
+                           f"{page.page_id} (“Weekend plan”) already shows in this chat as a page card.\nPresented")
+    assert shown["payload"]["name"] == "map.png"
+    # Another chat's page is not this chat's: it stays unknown.
+    other = pages.create("conversation-b", "Their plan", "<h1>Theirs</h1>")
+    refused, _media = chat.step("present", {}, lambda: _present(files=[other.page_id]))
+    assert "Nothing was presented" in refused

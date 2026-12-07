@@ -1,0 +1,207 @@
+"""SB7/SB5: Row-Bot drives a sandbox's chats through the sandbox's own client API, as a signed-in window does.
+
+The sandbox here is the real client platform with a scripted model: a message makes or continues one of its
+chats, the reply comes back once its turn ends, and an approval it waits on is answered with the person's own
+choice, through its own approval route (nonce and revision checked there).
+"""
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from row_bot import sandbox_chat
+from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentStream
+from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
+
+pytestmark = pytest.mark.subsystem
+
+MODEL = "model:openai:gpt-5.5"
+
+
+def _answer(text: str, message_id: str) -> tuple:
+    from langchain_core.messages import AIMessage
+
+    return (("token", text), CheckpointCommit((AIMessage(id=message_id, content=text),), message_id), ("done", None))
+
+
+def _sandbox(client, fault=None) -> sandbox_chat.SandboxClient:
+    """The host's client of the sandbox, over the test client (its session cookie kept). *fault* sees each request
+    after the sandbox handled it, and may lose its answer (raise) or change it (return another)."""
+
+    def request(method, path, body, headers):
+        response = client.request(method, path, json=body, headers=headers)
+        try:
+            answer = response.status_code, response.json()
+        except ValueError:
+            answer = response.status_code, None
+        return (fault and fault(method, path, body)) or answer
+
+    made = sandbox_chat.SandboxClient(request, "http://localhost", sleep=lambda _seconds: time.sleep(0.05))
+    made.handshake()
+    return made
+
+
+@pytest.mark.slow
+def test_a_message_makes_a_chat_there_and_comes_back_with_its_reply_then_the_chat_goes_on(service):
+    fake = ScriptedAgentStream(_answer("Three orders came in; two need a reply.", "first"),
+                               _answer("Replied to both.", "second"))
+    service.stream_factory = fake.stream
+    with _client(service) as client:
+        sandbox = _sandbox(client)
+        first = sandbox.send("How many orders came in today?", MODEL)
+        assert first == sandbox_chat.Exchange(chat=first.chat, reply="Three orders came in; two need a reply.")
+        [made] = service.list_conversations()["items"]
+        assert made["id"] == first.chat and made["title"] == "How many orders came in today?"
+
+        second = sandbox.send("Reply to them.", MODEL, first.chat)
+        assert second.chat == first.chat and second.reply == "Replied to both.", "only what it said since"
+        assert len(fake.calls) == 2
+        assert len(service.list_conversations()["items"]) == 1
+
+
+def test_what_its_chat_waits_on_comes_back_and_the_persons_choice_goes_through_its_own_approval(service):
+    fake = ScriptedAgentStream(
+        (("interrupt", [{"__interrupt_id": "send-email", "tool": "send_email", "label": "Send an email",
+                         "args": {"to": "customer@example.test"}}]),),
+        _answer("Sent the reply to the customer.", "after"),
+    )
+    service.stream_factory, service.resume_factory = fake.stream, fake.resume
+    with _client(service) as client:
+        sandbox = _sandbox(client)
+        assert not sandbox.busy()
+        asked = sandbox.send("Run the Email replies workflow now.", MODEL)
+        [waiting] = asked.waiting
+        assert sandbox.busy(), "a chat waiting on the person: stopping it would withdraw that"
+        assert (waiting.kind, waiting.chat) == ("approval", asked.chat) and not asked.working
+        assert sandbox.waiting() == [waiting], "every chat's, for answer"
+        # A new message there would withdraw it, deciding for the person: refused, and it still waits.
+        with pytest.raises(sandbox_chat.SandboxChatError,
+                           match=f"It waits on the person \\({waiting.approval_id}\\): use answer first"):
+            sandbox.send("Yes, go ahead.", MODEL, asked.chat)
+        assert sandbox.waiting() == [waiting] and len(fake.calls) == 1
+
+        view = sandbox.approval(waiting.approval_id)
+        sandbox.resolve(waiting.approval_id, view, approve=True)
+        done = sandbox.follow(asked.chat)
+        assert done.reply == "Sent the reply to the customer." and done.waiting == []
+        assert not sandbox.busy()
+        assert fake.calls[1]["approved"] is True
+
+        with pytest.raises(sandbox_chat.SandboxChatError):  # Its nonce and revision were spent.
+            sandbox.resolve(waiting.approval_id, view, approve=False)
+
+
+def test_a_chat_still_answering_says_so_and_a_new_message_there_waits_its_turn(service):
+    from tests.helpers.client_platform_fakes import StreamBarrier
+
+    barrier = StreamBarrier()
+    fake = ScriptedAgentStream((("token", "Working"), barrier, *_answer("Done.", "late")))
+    service.stream_factory = fake.stream
+    clock = iter(range(0, 1000, 60))
+    with _client(service) as client:
+        sandbox = _sandbox(client)
+        sandbox._clock = lambda: float(next(clock))
+        busy = sandbox.send("Film a long demo.", MODEL, seconds=90)
+        assert busy.working and busy.waiting == []
+        assert sandbox.busy(), "a chat still answering"
+        with pytest.raises(sandbox_chat.SandboxChatError, match="still answering"):
+            sandbox.send("And another.", MODEL, busy.chat)
+        barrier.release.set()
+        sandbox._clock = lambda: 0.0
+        assert sandbox.follow(busy.chat).reply == "Done."
+
+
+def test_a_message_that_may_have_arrived_is_never_sent_twice(service, monkeypatch):
+    fake = ScriptedAgentStream(_answer("Ran the Email replies workflow.", "ran"), _answer("Ran it again.", "again"))
+    service.stream_factory = fake.stream
+
+    def lost_answer(method, path, body):
+        if body and body.get("type") == "conversation.submit":
+            raise sandbox_chat.SandboxUnreachable()  # It arrived; its answer didn't.
+
+    with _client(service) as client:
+        with pytest.raises(sandbox_chat.SandboxChatError, match="It may have got the message") as raised:
+            _sandbox(client, lost_answer).send("Run the Email replies workflow now.", MODEL)
+        [chat] = [item["id"] for item in service.list_conversations()["items"]]
+        assert f"send with chat {chat} and no message to check before sending again" in str(raised.value)
+        sandbox = _sandbox(client)
+        assert sandbox.follow(chat).reply == "Ran the Email replies workflow."
+
+        # Signed out while its reply is read: signing in again never sends the message once more.
+        signed_out = _sandbox(client, lambda method, path, body: (401, {"code": "unauthorized"})
+                              if path.endswith("/transcript") else None)
+        monkeypatch.setattr(sandbox_chat, "client", lambda _sandbox_id: signed_out)
+        with pytest.raises(sandbox_chat.SandboxChatError, match="It got the message") as raised:
+            sandbox_chat.signed_in("box-1", lambda made: made.send("Run it again.", MODEL, chat))
+        assert "don't send the message again" in str(raised.value)
+        assert len(fake.calls) == 2, "each message went once"
+
+
+def test_a_sandbox_with_no_model_is_never_sent_anything(service):
+    with _client(service) as client:
+        with pytest.raises(sandbox_chat.SandboxChatError, match="no model yet"):
+            _sandbox(client).send("Hello", "")
+    assert service.list_conversations()["items"] == []
+
+
+@pytest.mark.parametrize("content", [
+    "---\nname: guide\ntools:\n  - shell\n---\nNever execute.\n",  # a skill that lists tools
+    "---\nname: x\n---\nOne letter.\n",  # a name under 2 characters
+    "---\nname: shop-tone\n---\n",  # no instructions after the front matter
+    "Just notes, no front matter.\n",
+])
+def test_a_skill_the_sandbox_wont_import_is_refused_in_plain_words(service, content):
+    """5.4.1 real-user test R4: the chat's model saw only "The sandbox refused that (invalid_skill_import)"."""
+    with _client(service) as client:
+        sandbox = _sandbox(client)
+        revision = str(sandbox.get("/api/v1/settings/skills?limit=1")["revision"])
+        with pytest.raises(sandbox_chat.SandboxChatError) as refused:
+            sandbox.review("/api/v1/settings/skills/review",
+                           {"action": "skill.import", "payload": {"revision": revision, "content": content}})
+    assert str(refused.value) == sandbox_chat.SKILL_IMPORT_REFUSED
+
+
+def test_a_question_it_asks_is_answered_with_the_persons_choice(service):
+    from row_bot import questions
+
+    asked = questions.card(questions.normalize([{"header": "Tone", "question": "Which tone for the replies?",
+                                                 "options": [{"label": "Warm"}, {"label": "Brief"}]}]))
+    fake = ScriptedAgentStream((("interrupt", [{"__interrupt_id": "tone", **asked}]),),
+                               _answer("Warm replies drafted.", "tone-done"))
+    resumed: list = []
+    service.stream_factory = fake.stream
+    service.resume_factory = lambda *args, resume_values=None, **kwargs: (
+        resumed.append(resume_values) or fake.resume(*args, **kwargs))
+    with _client(service) as client:
+        sandbox = _sandbox(client)
+        sent = sandbox.send("Draft replies.", MODEL)
+        [waiting] = sent.waiting
+        assert waiting.kind == "question"
+        view = sandbox.approval(waiting.approval_id)
+        assert [option["label"] for option in view["questions"][0]["options"]] == ["Warm", "Brief"]
+        sandbox.resolve(waiting.approval_id, view, approve=True, answers=[{"choices": [0], "other": ""}])
+        assert sandbox.follow(sent.chat).reply == "Warm replies drafted."
+        assert resumed == [{"tone": {"row_bot_answer": "answered", "answers": [{"choices": [0], "other": ""}]}}], \
+            "the person's choice (Warm) is what it goes on with"
+
+
+def test_a_command_its_lane_turns_away_for_a_moment_is_sent_again_unchanged_and_never_more_than_a_few_times():
+    """A 429 means the sandbox did nothing yet: the same command (same idempotency key) goes again a little later."""
+    sent, waits = [], []
+
+    def request(method, path, body, headers):
+        sent.append((body, headers.get("Idempotency-Key")))
+        return (429, {"code": "rate_limited"}) if len(sent) < 3 else (202, {"ok": True})
+
+    client = sandbox_chat.SandboxClient(request, "http://localhost", sleep=waits.append)
+    assert client.command("/api/v1/tasks/commands", "task.create", {"fields": {}}) == {"ok": True}
+    assert len(sent) == 3 and all(item == sent[0] for item in sent), "the same command, the same key"
+    assert len(waits) == 2
+
+    sent.clear()
+    client = sandbox_chat.SandboxClient(lambda *args: (sent.append(args), (429, {"code": "rate_limited"}))[1],
+                                        "http://localhost", sleep=lambda _seconds: None)
+    with pytest.raises(sandbox_chat.SandboxBusy, match="Tell the person rather than retrying"):
+        client.command("/api/v1/tasks/commands", "task.create", {"fields": {}})
+    assert len(sent) == 1 + sandbox_chat.FULL_RETRIES

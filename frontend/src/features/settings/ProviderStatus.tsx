@@ -1,6 +1,7 @@
 import {
   ChevronRight,
   FlaskConical,
+  HardDrive,
   KeyRound,
   Link2Off,
   LogIn,
@@ -72,10 +73,6 @@ const sourceLabels: Record<string, string> = {
   no_auth: 'No API key required',
   not_running: 'Not running',
 };
-/** The app whose sign-in a subscription can borrow. */
-const cliApps: Record<string, string> = {
-  codex: 'Codex',
-};
 /** The account a subscription signs in with (no key involved). */
 const subscriptionAccounts: Record<string, string> = {
   codex: 'ChatGPT',
@@ -85,11 +82,9 @@ function notConnectedDetail(card: ProviderLiveCard) {
   const account = subscriptionAccounts[card.provider_id] ?? card.display_name;
   return `Sign in with your ${account} account`;
 }
+// Another app's sign-in on this computer (Codex's) is never offered: Row-Bot's
+// chats can't use it, so ChatGPT is signed in to here (V3).
 function sourceLabel(card: ProviderLiveCard, place: PlaceWords) {
-  const app = cliApps[card.provider_id] ?? 'its own app';
-  if (card.source === 'external_cli') return `Uses your ${app} sign-in`;
-  if (card.source === 'external_cli_detected')
-    return `${app} is signed in on ${place.name}; not used yet`;
   if (card.source === 'local_daemon') return `Running on ${place.name}`;
   return sourceLabels[card.source];
 }
@@ -261,6 +256,7 @@ export default function ProviderStatus({
   openProvider = '',
   onSheetClosed,
   onAddServer,
+  onDownload,
 }: {
   load: (signal?: AbortSignal) => Promise<ProviderLiveSnapshot>;
   refresh: (provider: string) => Promise<ProviderCatalogRefresh>;
@@ -271,6 +267,8 @@ export default function ProviderStatus({
     provider: string,
     action: 'connect' | 'manage' | 'disconnect',
     expired: boolean,
+    /** The card counts the sign-in as connected: an unreadable one isn't (R1). */
+    connected: boolean,
   ) => void;
   onSubscriptionOption?: (provider: string) => void;
   /** Custom endpoints listed by their own editor below. */
@@ -291,6 +289,8 @@ export default function ProviderStatus({
    * vLLM, llama.cpp): the custom endpoint dialog, set up for that server type.
    */
   onAddServer?: (profile?: string) => void;
+  /** Add a provider › Download with Row-Bot: Local's Add, with Row-Bot's download open. */
+  onDownload?: () => void;
 }) {
   const place = usePlace();
   const [snapshot, setSnapshot] = useState<ProviderLiveSnapshot | null>(null);
@@ -409,11 +409,16 @@ export default function ProviderStatus({
   const localServers = onAddServer && !hideLocal ? usualLocalServers() : [];
   const foundServers = (id: string) =>
     id === 'local' ? localServers.filter((server) => matches(server.name)) : [];
+  // Row-Bot's own download is a way to run models here too, as under Local's Add (G13).
+  const DOWNLOAD = 'Download with Row-Bot (llama.cpp)';
+  const offerDownload = (id: string) =>
+    id === 'local' && !hideLocal && !!onDownload && matches(DOWNLOAD);
   const tabs = galleryTabs.filter((item) =>
     item.id === 'server'
       ? !!onAddServer
       : waiting(item.id).length > 0 ||
-        (item.id === 'local' && localServers.length > 0),
+        (item.id === 'local' &&
+          (localServers.length > 0 || (!hideLocal && !!onDownload))),
   );
   // The other tabs a search matches on: the search reads the whole gallery (F6).
   const elsewhere = (id: string) =>
@@ -421,7 +426,9 @@ export default function ProviderStatus({
       ? tabs.filter(
           (item) =>
             item.id !== id &&
-            (found(item.id).length > 0 || foundServers(item.id).length > 0),
+            (found(item.id).length > 0 ||
+              foundServers(item.id).length > 0 ||
+              offerDownload(item.id)),
         )
       : [];
   const galleryTab = tabs.some((item) => item.id === tab)
@@ -441,23 +448,17 @@ export default function ProviderStatus({
         label: `${card.configured ? 'Reconnect' : 'Connect'} ${card.display_name}`,
         icon: <LogIn size={16} aria-hidden />,
         onSelect: handOff(() =>
-          onSubscription(card.provider_id, 'connect', needsReconnect(card)),
+          onSubscription(
+            card.provider_id,
+            'connect',
+            needsReconnect(card),
+            card.configured,
+          ),
         ),
       });
     if (card.provider_id === 'xai_oauth' && onSubscriptionOption)
       actions.push({
         label: 'Set up xAI sign-in',
-        icon: <KeyRound size={16} aria-hidden />,
-        onSelect: handOff(() => onSubscriptionOption(card.provider_id)),
-      });
-    if (
-      card.provider_id === 'codex' &&
-      card.external_reference_exists &&
-      !card.configured &&
-      onSubscriptionOption
-    )
-      actions.push({
-        label: `Use your ${cliApps[card.provider_id] ?? card.display_name} sign-in`,
         icon: <KeyRound size={16} aria-hidden />,
         onSelect: handOff(() => onSubscriptionOption(card.provider_id)),
       });
@@ -479,7 +480,12 @@ export default function ProviderStatus({
         icon: <Link2Off size={16} aria-hidden />,
         danger: true,
         onSelect: handOff(() =>
-          onSubscription(card.provider_id, 'disconnect', needsReconnect(card)),
+          onSubscription(
+            card.provider_id,
+            'disconnect',
+            needsReconnect(card),
+            card.configured,
+          ),
         ),
       });
     return actions;
@@ -727,7 +733,9 @@ export default function ProviderStatus({
                       </button>
                     </li>
                   </ul>
-                ) : !found(item.id).length && !foundServers(item.id).length ? (
+                ) : !found(item.id).length &&
+                  !foundServers(item.id).length &&
+                  !offerDownload(item.id) ? (
                   <div className="settings-provider-empty">
                     <p>No provider here matches “{find.trim()}”.</p>
                     {elsewhere(item.id).map((other) => (
@@ -743,6 +751,32 @@ export default function ProviderStatus({
                   </div>
                 ) : (
                   <ul className="settings-provider-options">
+                    {offerDownload(item.id) && (
+                      <li>
+                        <button
+                          type="button"
+                          className="settings-provider-option"
+                          onClick={() => {
+                            setAdding(false);
+                            setFind('');
+                            onDownload?.();
+                          }}
+                        >
+                          <span className="settings-provider-mark" aria-hidden>
+                            <HardDrive size={16} aria-hidden />
+                          </span>
+                          <span className="settings-provider-copy">
+                            <strong>{DOWNLOAD}</strong>
+                            <small>
+                              Row-Bot downloads a model that fits and runs it
+                              only while a chat needs it
+                            </small>
+                          </span>
+                          <BillingTag billing="local" />
+                          <ChevronRight size={16} aria-hidden />
+                        </button>
+                      </li>
+                    )}
                     {foundServers(item.id).map((server) => (
                       <li key={server.profile}>
                         <button

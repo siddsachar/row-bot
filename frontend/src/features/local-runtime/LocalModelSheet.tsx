@@ -435,6 +435,21 @@ export function LocalModelSheet({
                   </Button>
                 </div>
               )}
+            {view.sees_images != null && (
+              <SettingRow
+                label="Images"
+                description={
+                  view.sees_images
+                    ? 'It sees the pictures you add to a chat.'
+                    : 'It reads text only. To let it see pictures, download its image reader from its row in Settings › Models.'
+                }
+                control={
+                  <StatusLine tone={view.sees_images ? 'success' : undefined}>
+                    {view.sees_images ? 'Sees images' : 'Text only'}
+                  </StatusLine>
+                }
+              />
+            )}
             {view.thinking.available && (
               <SettingRow
                 label="Thinking"

@@ -1,5 +1,5 @@
 """Recording Row-Bot's browser (F2): starting asks by the approval level, stopping never does, and a
-recording stops at its time limit and before its video outgrows the chat.
+recording runs until it's stopped, carrying on in parts before a video outgrows the chat (V8).
 
 The approval tests use a fake capture (nothing records); the encoder tests write a real H.264
 MP4 from a few pictures through PyAV, with a clock that runs fast.
@@ -49,9 +49,9 @@ def browser(tmp_path, monkeypatch):
     session = manager.get_session("conversation-a")
     monkeypatch.setattr(session, "current_url", lambda _thread="default": "http://localhost:5173/signup")
 
-    def start_recording(path, *, max_seconds, size_limit, on_end, thread_id="default"):
+    def start_recording(path, *, size_limit, on_end, show_pointer=False, thread_id="default"):
         capture = _Capture(on_end)
-        state.captures.append((thread_id, max_seconds, size_limit, capture))
+        state.captures.append((thread_id, show_pointer, size_limit, capture))
         return capture
 
     monkeypatch.setattr(session, "start_recording", start_recording)
@@ -66,14 +66,26 @@ def _record(action: str, **kwargs) -> str:
 
 
 def test_ask_asks_before_recording_and_says_what_is_recorded(browser):
-    result = _record("start", max_minutes=3)
+    result = _record("start")
 
     [asked] = browser.asked
     assert asked["question"] == "Record Row-Bot's browser in this chat?"
-    assert "for up to 3 minutes" in asked["description"] and "Password and card fields are hidden" in asked["description"]
-    assert result.startswith("Recording rec-")
-    [(conversation, max_seconds, size_limit, _capture)] = browser.captures
-    assert (conversation, max_seconds, size_limit) == ("conversation-a", 180, recordings.SIZE_LIMIT)
+    assert "until it's stopped" in asked["description"] and "Password and card fields are hidden" in asked["description"]
+    assert result.startswith("Recording rec-") and (
+        "recording Row-Bot's browser in this chat until it's stopped. Stop it when the steps are done." in result)
+    assert "drawn pointer" not in result
+    [(conversation, show_pointer, size_limit, _capture)] = browser.captures
+    assert (conversation, show_pointer, size_limit) == ("conversation-a", False, recordings.SIZE_LIMIT), \
+        "no time limit, and no pointer drawn unless asked (V8)"
+    [record] = recordings.list_recordings("conversation-a")
+    assert recordings.view(record)["max_seconds"] == 0
+
+
+def test_a_pointer_is_drawn_only_when_asked(browser):
+    result = _record("start", pointer=True)
+
+    [(_conversation, show_pointer, _size, _capture)] = browser.captures
+    assert show_pointer is True and "with a drawn pointer" in result
 
 
 def test_a_denied_recording_never_starts(browser):
@@ -155,25 +167,37 @@ def _jpeg(colour: tuple[int, int, int], size=(320, 200)) -> bytes:
 
 
 class _Clock:
-    def __init__(self, step: float) -> None:
-        self.now, self.step = 0.0, step
+    """A clock that runs fast; with ``stop_at``, the recording is stopped once that many seconds have passed."""
+
+    def __init__(self, step: float, stop_at: float | None = None) -> None:
+        self.now, self.step, self.stop_at = 0.0, step, stop_at
+        self.recorder: PageRecorder | None = None
 
     def __call__(self) -> float:
         self.now += self.step
+        if self.stop_at is not None and self.recorder is not None and self.now >= self.stop_at:
+            self.recorder.request_stop("agent")
         return self.now
 
 
+def _recorder(path: Path, clock: _Clock, **kwargs) -> PageRecorder:
+    recorder = PageRecorder(path, clock=clock, tick=0.001, **{"size_limit": 10_000_000, **kwargs})
+    clock.recorder = recorder
+    return recorder
+
+
 @needs_encoder
-def test_a_recording_stops_at_its_time_limit_with_a_playable_video(tmp_path):
+def test_a_recording_runs_until_it_is_stopped_with_a_playable_video(tmp_path):
     ended: list[tuple[str, Path | None]] = []
-    recorder = PageRecorder(tmp_path / "rec.mp4", max_seconds=2, size_limit=10_000_000,
-                            on_end=lambda reason, video: ended.append((reason, video)), clock=_Clock(0.25), tick=0.001)
+    recorder = _recorder(tmp_path / "rec.mp4", _Clock(0.25, stop_at=2.0),
+                         on_end=lambda reason, video: ended.append((reason, video)))
     recorder.offer_frame(_jpeg((200, 30, 30)))
     recorder.start()
     assert recorder.join(10)
 
     [(reason, video)] = ended
-    assert reason == "limit" and video == tmp_path / "rec.mp4"
+    assert reason == "agent" and video == tmp_path / "rec.mp4" and recorder.parts == [video]
+    assert recorder.frames >= 30, "it ran until it was stopped"
     data = video.read_bytes()
     assert data[4:8] == b"ftyp"  # An MP4 a chat can show.
     import av
@@ -188,9 +212,9 @@ def test_a_recording_stops_at_its_time_limit_with_a_playable_video(tmp_path):
 def test_a_recording_keeps_its_size_whatever_size_its_pictures_come_at(tmp_path):
     """A narrow picture first (the page at a narrow pane's size for a moment) never sets the video's shape."""
     ended: list[tuple[str, Path | None]] = []
-    clock = _Clock(0.05)
-    recorder = PageRecorder(tmp_path / "rec.mp4", max_seconds=1, size_limit=10_000_000, size=(1920, 1080),
-                            on_end=lambda reason, video: ended.append((reason, video)), clock=clock, tick=0.001)
+    clock = _Clock(0.05, stop_at=1.0)
+    recorder = _recorder(tmp_path / "rec.mp4", clock, size=(1920, 1080),
+                         on_end=lambda reason, video: ended.append((reason, video)))
     recorder.offer_frame(_jpeg((200, 30, 30), size=(632, 1840)))
     recorder.start()
     while clock.now < 0.5:
@@ -210,8 +234,7 @@ def test_a_recording_keeps_its_size_whatever_size_its_pictures_come_at(tmp_path)
 
 def test_a_recording_keeps_where_its_pointer_went_for_another_shape(tmp_path):
     clock = _Clock(0.0)
-    recorder = PageRecorder(tmp_path / "rec.mp4", max_seconds=60, size_limit=10_000_000, on_end=lambda *_: None,
-                            clock=clock)
+    recorder = PageRecorder(tmp_path / "rec.mp4", size_limit=10_000_000, on_end=lambda *_: None, clock=clock)
     recorder.started_at = 1.0
     clock.now = 3.5
     recorder.pointer(0.25, 0.75, click=True)
@@ -224,8 +247,7 @@ def test_a_recording_keeps_where_its_pointer_went_for_another_shape(tmp_path):
 def test_a_recording_logs_what_was_done_and_where_for_the_videos_camera(tmp_path):
     """5.3.2: a video's camera follows what Row-Bot did, so each action is kept with the control's box."""
     clock = _Clock(0.0)
-    recorder = PageRecorder(tmp_path / "rec.mp4", max_seconds=60, size_limit=10_000_000, on_end=lambda *_: None,
-                            clock=clock)
+    recorder = PageRecorder(tmp_path / "rec.mp4", size_limit=10_000_000, on_end=lambda *_: None, clock=clock)
     recorder.started_at = 1.0
     clock.now = 3.0
     recorder.act("type", (0.8, 0.1, 0.5, 0.05), 'textbox "Email"')
@@ -241,15 +263,42 @@ def test_a_recording_logs_what_was_done_and_where_for_the_videos_camera(tmp_path
 
 
 @needs_encoder
-def test_a_recording_stops_before_its_video_outgrows_the_chat(tmp_path):
-    ended: list[str] = []
-    recorder = PageRecorder(tmp_path / "rec.mp4", max_seconds=600, size_limit=1,
-                            on_end=lambda reason, _video: ended.append(reason), clock=_Clock(1.0), tick=0.001)
+def test_a_long_recording_carries_on_in_parts_before_a_video_outgrows_the_chat(tmp_path):
+    """V8: past a part's size the recording goes on in a new file, each a whole video, none a frame short."""
+    import av
+
+    ended: list[tuple[str, Path | None]] = []
+    recorder = _recorder(tmp_path / "rec.mp4", _Clock(0.05, stop_at=2.0), size_limit=2_000,
+                         on_end=lambda reason, video: ended.append((reason, video)))
     recorder.offer_frame(_jpeg((30, 200, 30)))
     recorder.start()
-    assert recorder.join(10)
+    assert recorder.join(20)
 
-    assert ended == ["size"]
+    [(reason, video)] = ended
+    assert reason == "agent" and video == tmp_path / "rec.mp4"
+    assert len(recorder.parts) >= 2 and recorder.parts[1] == tmp_path / "rec-2.mp4"
+    decoded = 0
+    for part in recorder.parts:
+        with av.open(str(part)) as container:
+            frames = list(container.decode(video=0))
+        assert frames and frames[0].pts == 0, "each part plays from its own start"
+        decoded += len(frames)
+    assert decoded == recorder.frames, "every frame is in one part or the next"
+
+
+@needs_encoder
+def test_a_recording_stops_when_the_disk_has_no_room_for_another_part(tmp_path, monkeypatch):
+    from row_bot.browser import recording
+
+    monkeypatch.setattr(recording.shutil, "disk_usage", lambda _path: SimpleNamespace(free=3_000))
+    ended: list[tuple[str, Path | None]] = []
+    recorder = _recorder(tmp_path / "rec.mp4", _Clock(0.05), size_limit=2_000,
+                         on_end=lambda reason, video: ended.append((reason, video)))
+    recorder.offer_frame(_jpeg((30, 200, 30)))
+    recorder.start()
+    assert recorder.join(20)
+
+    assert ended == [("disk", tmp_path / "rec.mp4")] and recorder.parts == [tmp_path / "rec.mp4"]
 
 
 @needs_encoder
@@ -257,8 +306,8 @@ def test_a_hidden_page_is_recorded_as_a_blank_frame(tmp_path):
     import av
 
     ended: list[Path | None] = []
-    recorder = PageRecorder(tmp_path / "rec.mp4", max_seconds=1, size_limit=10_000_000,
-                            on_end=lambda _reason, video: ended.append(video), clock=_Clock(0.25), tick=0.001)
+    recorder = _recorder(tmp_path / "rec.mp4", _Clock(0.25, stop_at=1.0),
+                         on_end=lambda _reason, video: ended.append(video))
     recorder.offer_frame(_jpeg((250, 250, 250)))
     recorder.shielded = True  # A password field is on the page.
     recorder.start()
@@ -273,7 +322,7 @@ def test_a_hidden_page_is_recorded_as_a_blank_frame(tmp_path):
 @needs_encoder
 def test_stopping_before_any_picture_saves_nothing(tmp_path):
     ended: list[tuple[str, Path | None]] = []
-    recorder = PageRecorder(tmp_path / "rec.mp4", max_seconds=60, size_limit=10_000_000,
+    recorder = PageRecorder(tmp_path / "rec.mp4", size_limit=10_000_000,
                             on_end=lambda reason, video: ended.append((reason, video)))
     recorder.start()
     recorder.request_stop("you")
@@ -311,13 +360,13 @@ def test_the_drawn_pointer_eases_to_each_target_and_rings_where_it_clicks():
 
 
 @needs_encoder
-def test_a_recording_draws_the_pointer_and_keeps_its_beats(tmp_path):
+@pytest.mark.parametrize("show_pointer", [False, True])
+def test_a_recording_draws_the_pointer_only_when_asked_and_keeps_its_beats(tmp_path, show_pointer):
     import av
 
     ended: list[Path | None] = []
-    clock = _Clock(0.05)
-    recorder = PageRecorder(tmp_path / "rec.mp4", max_seconds=1.5, size_limit=10_000_000,
-                            on_end=lambda _reason, video: ended.append(video), clock=clock, tick=0.001)
+    recorder = _recorder(tmp_path / "rec.mp4", _Clock(0.05, stop_at=1.5), show_pointer=show_pointer,
+                         on_end=lambda _reason, video: ended.append(video))
     recorder.offer_frame(_jpeg((200, 30, 30), size=(400, 300)))
     recorder.start()
     recorder.pointer(0.5, 0.5)
@@ -328,7 +377,11 @@ def test_a_recording_draws_the_pointer_and_keeps_its_beats(tmp_path):
 
     with av.open(str(ended[0])) as container:
         last = list(container.decode(video=0))[-1].to_image()
-    assert min(last.getpixel((204, 156))) > 200, "the pointer is drawn into the video"
+    if show_pointer:
+        assert min(last.getpixel((204, 156))) > 200, "the pointer is drawn into the video"
+    else:
+        assert last.getpixel((204, 156))[0] > 150 and last.getpixel((204, 156))[1] < 90, "no pointer: the page"
+    assert recorder.trail, "where it pointed is kept either way, for a video's camera"
     [(at, kind, note, _line)] = recorder.beats
     assert kind == "work" and note == "Waiting for the build" and at >= 0
 
@@ -348,7 +401,7 @@ def test_beats_are_marked_while_recording_and_kept_with_the_saved_recording(brow
             return 12.0
 
     session = browser_tool._session_manager.get_session("conversation-a")
-    monkeypatch.setattr(session, "start_recording", lambda path, *, max_seconds, size_limit, on_end,
+    monkeypatch.setattr(session, "start_recording", lambda path, *, size_limit, on_end, show_pointer=False,
                         thread_id="default": browser.captures.append(_Pointed(on_end)) or browser.captures[-1])
     assert "isn't being recorded" in _record("beat", beat="work")
     _record("start")
@@ -370,6 +423,52 @@ def test_beats_are_marked_while_recording_and_kept_with_the_saved_recording(brow
     assert recordings._load(recordings._record_path(record)).actions == record.actions, "kept with the recording"
     assert "Beats: 0:12 work (Waiting for the build)" in recordings.summary(record)
     assert recordings._load(recordings._record_path(record)).beats == record.beats
+
+
+def test_a_recording_in_parts_saves_each_part_and_its_working_files_go(browser, monkeypatch):
+    """V8: each part is a file of the chat, in order; the capture's own files are removed, after a crash too."""
+    from row_bot.application import attachments
+
+    saved: list[tuple[str, str, bytes]] = []
+    monkeypatch.setattr(attachments, "register_attachment", lambda conversation, name, data, **lineage: saved.append(
+        (name, lineage["output_id"], data)) or {"attachment_ref": f"{conversation}:{len(saved)}",
+                                                "mime_type": "video/mp4"})
+    _record("start")
+    record = recordings.active_for("conversation-a", "browser")
+    first = Path(recordings.working_path(record))
+    parts = [first, first.with_name(f"{first.stem}-2.mp4"), first.with_name(f"{first.stem}-3.mp4")]
+    for number, part in enumerate(parts, start=1):
+        part.write_bytes(b"\x00\x00\x00\x18ftypisom" + b"\x00" * (100 * number))
+    record.capture.parts = parts
+
+    recordings.finished(record, "agent", first)
+
+    assert [(name, output) for name, output, _data in saved] == [
+        ("generated-recording.mp4", record.recording_id),
+        ("generated-recording-part-2.mp4", f"{record.recording_id}-2"),
+        ("generated-recording-part-3.mp4", f"{record.recording_id}-3")]
+    assert (record.status, record.media_ref, record.later_parts) == (
+        "saved", "conversation-a:1", ["conversation-a:2", "conversation-a:3"])
+    assert record.size_bytes == sum(len(data) for _name, _output, data in saved)
+    assert "in 3 parts" in recordings.summary(record)
+    record.stopped_by = "disk"
+    assert recordings.summary(record).startswith(
+        f"Recording {record.recording_id}: stopped early because the disk was full. Saved "), \
+        "the model can say what it has, never a whole recording"
+    assert recordings.view(record)["later_parts"] == ["conversation-a:2", "conversation-a:3"]
+    assert recordings._load(recordings._record_path(record)).later_parts == record.later_parts
+    assert not any(part.exists() for part in parts), "the capture's own files go"
+
+    # Row-Bot closed while a long recording ran: at the next start its parts go too.
+    left = recordings.Recording(recording_id="rec-0badc0de", conversation_id="conversation-a", kind="browser",
+                                started_at=1.0, max_seconds=0)
+    leftovers = [Path(recordings.working_path(left)), Path(recordings.working_path(left)).with_name("rec-0badc0de-2.mp4")]
+    for leftover in leftovers:
+        leftover.write_bytes(b"part")
+    recordings._save(left)
+    assert recordings.sweep_leftovers() == 1
+    assert not any(leftover.exists() for leftover in leftovers)
+    assert first.parent.exists(), "only that recording's files"
 
 
 def test_while_recording_clicks_and_typing_go_at_a_viewers_pace_with_the_pointer(browser, monkeypatch):
@@ -423,6 +522,55 @@ def test_while_recording_clicks_and_typing_go_at_a_viewers_pace_with_the_pointer
     assert acted == [("click", (0.25, 0.25, 0.1, 0.1), 'textbox "Email"'), ("done",),
                      ("type", (0.25, 0.25, 0.1, 0.1), 'textbox "Email"'), ("done",)], \
         "each action logged on the control's box, never the words typed"
+
+
+def test_a_click_that_opens_a_page_ends_its_ring_there(browser, monkeypatch):
+    """A4: after "Learn more" opened its page, the ring stayed at the old spot over the new page for ~0.5 s. The
+    click logs the page it opened, which the video's marks end at, as they do at a page Row-Bot opens."""
+    import asyncio
+
+    from row_bot.video_screen import marks
+
+    acted: list[list] = []
+    clock = iter([2.0, 2.4])  # the click, then the page it opened
+
+    class _Capture:
+        def pointer(self, x, y, *, click=False):
+            return None
+
+        def act(self, kind, box=None, note=""):
+            at = next(clock)
+            acted.append([at, at, kind, *(box or (0.0, 0.0, 1.0, 1.0)), note])
+
+        def act_done(self):
+            acted[-1][1] = 2.3
+
+    class _Mouse:
+        async def move(self, x, y, steps=1):
+            return None
+
+    page = SimpleNamespace(mouse=_Mouse(), evaluate=lambda _js: _async((400, 200)), url="https://example.com/")
+
+    class _Locator:
+        async def bounding_box(self, timeout=None):
+            return {"x": 100, "y": 50, "width": 40, "height": 20}
+
+        async def click(self, **_kw):
+            page.url = "https://example.com/more"
+
+    session = browser_tool._session_manager.get_session("conversation-a")
+    monkeypatch.setattr(session, "inspect", lambda _thread, _ref: {"name": "Learn more", "role": "link"})
+    monkeypatch.setattr(session, "locate", lambda _tab, _ref: _async(_Locator()))
+    monkeypatch.setattr(browser_tool, "_run",
+                        lambda _session, _thread, _label, step, **_kw: asyncio.run(step(SimpleNamespace(page=page))))
+    monkeypatch.setattr(browser_tool, "_recording", lambda _thread: _Capture())
+    monkeypatch.setattr("row_bot.browser.recording.MOVE_SECONDS", 0)
+
+    browser_tool.browser_click("e1")
+
+    assert [action[2] for action in acted] == ["click", "open"] and acted[1][-1] == "https://example.com/more"
+    shown = marks(acted, 0.0, 6.0, camera="spotlight")
+    assert shown and all(mark[1] <= 2.4 for mark in shown), "no ring once the new page is there"
 
 
 async def _async(value):

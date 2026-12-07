@@ -36,6 +36,7 @@ class TaskRunAction:
     title: str
     result: str
     link: str | None = None
+    file: str | None = None  # a file of the run's conversation it made (a sandbox's made-up outbox, X5)
 
 
 @dataclass(frozen=True)
@@ -138,7 +139,7 @@ def _summary(row: dict) -> TaskRunSummary:
         saved = []
     actions = tuple(
         TaskRunAction(str(item.get("title") or "")[:256] or "Action", str(item.get("result") or "")[:512],
-                      str(item.get("link") or "")[:2048] or None)
+                      str(item.get("link") or "")[:2048] or None, str(item.get("file") or "")[:256] or None)
         for item in (saved if isinstance(saved, list) else [])[:16] if isinstance(item, dict))
     waiting = (row["status"] or "") == "waiting"
     return TaskRunSummary(row["id"], row["task_id"], row["thread_id"], row["status"] or "unknown",

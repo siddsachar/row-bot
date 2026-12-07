@@ -209,7 +209,10 @@ def test_reopen_reclamps_a_remembered_position_from_a_missing_monitor() -> None:
 def test_show_hide_dock_move_and_main_close_follow_placement() -> None:
     harness = Harness()
     host = harness.host
-    assert host.show() is False  # docked: nothing to show
+    # Docked: Buddy is in the window's sidebar, so the tray's Show Buddy brings the window forward (G10);
+    # an automatic show shows nothing.
+    assert host.show(manual=False) is False and not harness.windows
+    assert host.show() is True and ("show",) in harness.main.calls and not harness.windows
     host.tear_off(300, 300)
     window = harness.windows[0]
     # An automatic show waits for the page; a manual one (tray) does not.

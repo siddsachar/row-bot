@@ -52,7 +52,10 @@ def test_the_state_recommends_a_model_with_its_size_and_asks_for_nothing(compute
     assert view["computer"] == "NVIDIA GeForce RTX 4070 (12 GB)"
     build = builds.select_build(builds.WINDOWS_X64, builds.CUDA_13)
     pick = next(row for row in view["models"] if row["id"] == "qwen3.8-27b-q2")
-    assert pick["download_bytes"] == build.size + models.get("qwen3.8-27b-q2").size
+    two_bit = models.get("qwen3.8-27b-q2")
+    # The build, the model and its vision projector (5.4.1 V1), so it sees images.
+    assert pick["download_bytes"] == build.size + two_bit.size + two_bit.projector_size
+    assert pick["sees_images"] is False
     assert pick["model_ref"] == "model:custom_openai_llamacpp:qwen3.8-27b-q2"
     assert (pick["quantization"], pick["older"]) == ("2-bit", False)
     nine = next(row for row in view["models"] if row["id"] == "qwen3.5-9b")
@@ -69,10 +72,11 @@ def test_download_starts_only_with_the_size_the_person_saw(computer):
 
     view = client_local_runtime.install_model(model.id, 123)
 
-    assert view["failure"] == {"reason": "size_changed", "download_bytes": build.size + model.size}
+    whole = build.size + model.size + model.projector_size
+    assert view["failure"] == {"reason": "size_changed", "download_bytes": whole}
     assert view["state"] == "failed" and computer["asked"] == []
 
-    client_local_runtime.install_model(model.id, build.size + model.size)
+    client_local_runtime.install_model(model.id, whole)
     client_local_runtime.installer().wait(30)
 
     # Only the pinned release asset was asked for (the fake network is offline).
@@ -185,3 +189,24 @@ def test_setup_can_choose_a_downloaded_model_and_never_one_that_isnt(computer, t
     assert saved["model"] == chosen
     with pytest.raises(ClientPlatformError, match="model_configuration_unavailable"):
         client_first_run.choose_model("model:custom_openai_llamacpp:qwen3.5-27b")  # not downloaded
+
+
+def test_a_downloaded_model_is_checked_after_row_bots_own_ollama_model_leaves_the_card(computer, monkeypatch):
+    from row_bot import models as row_bot_models
+    from row_bot.local_runtime import server
+    from row_bot.providers import custom
+
+    order: list[str] = []
+    monkeypatch.setattr(server, "save_endpoint", lambda *a, **k: None)
+    monkeypatch.setattr(server, "_chat_running", lambda: False)
+    monkeypatch.setattr(row_bot_models, "release_current_ollama_model", lambda: order.append("released") or True)
+    monkeypatch.setattr(server.get(), "connection", lambda start=True: order.append("started") or object())
+    monkeypatch.setattr(custom, "probe_custom_endpoint", lambda *a, **k: order.append("checked"))
+
+    client_local_runtime._ready(models.CATALOG[0])
+    assert order == ["released", "started", "checked"]
+
+    order.clear()
+    monkeypatch.setattr(server, "_chat_running", lambda: True)
+    client_local_runtime._ready(models.CATALOG[0])
+    assert order == ["started", "checked"], "a chat being answered keeps its model"

@@ -133,6 +133,8 @@ def capture_generated_media(conversation_id: str, caches: AttachmentExecutionCac
                       else _video(conversation_id, value, label))
             if names is not None:
                 names.append(result)
+            if result["role"] == "final":
+                caches.made.append(result["attachment_ref"])
             outcomes.append({"type": "media.available", "payload": {
                 "media_ref": result["attachment_ref"], "mime_type": result["mime_type"], "role": result["role"],
             }})

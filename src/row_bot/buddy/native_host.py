@@ -377,7 +377,9 @@ class BuddyWindowHost:
     def show(self, manual: bool = True) -> bool:
         state = self.placement()
         if state.placement is not BuddyPlacement.DESKTOP:
-            return False
+            # Docked, Buddy lives in the window's sidebar: the tray's Show Buddy brings that window forward
+            # instead of doing nothing (G10). An automatic show still shows nothing.
+            return self.show_main(None) if manual else False
         if manual:
             self._save(state.show())
         with self._lock:

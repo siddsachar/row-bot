@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { useRuntime } from '../../runtime';
@@ -246,6 +246,17 @@ export default function Library({ kind }: { kind: 'app' | 'skill' }) {
   const featured =
     query || category ? [] : shown.filter(isFeatured).slice(0, 8);
   const rest = shown.filter((entry) => !featured.includes(entry));
+  // A category with nothing on the pages read so far: the next pages (or the catalog still being
+  // prepared) may hold it, so it reads on with a loading sign, not "No apps here yet" (G24).
+  const filling =
+    Boolean(category) &&
+    Boolean(page) &&
+    !shown.length &&
+    Boolean(page?.next_cursor || preparing);
+  const readOn = useEffectEvent(() => void more());
+  useEffect(() => {
+    if (filling && page?.next_cursor && !busy) readOn();
+  }, [filling, page, busy]);
   // Apps from their vendors (or featured) first; everything else is the community's.
   const community =
     kind === 'app' ? rest.filter((entry) => !fromApp(entry)) : [];
@@ -376,14 +387,19 @@ export default function Library({ kind }: { kind: 'app' | 'skill' }) {
       {(!searching || !page || !shown.length) &&
         !onlyCommunity &&
         !onlyYours && (
-          <section aria-labelledby={`${headingId}-all`} aria-busy={!page}>
+          <section
+            aria-labelledby={`${headingId}-all`}
+            aria-busy={!page || filling}
+          >
             <h3 id={`${headingId}-all`}>
               {query
                 ? `Results for “${query}”${online ? ' · includes online catalogs' : ''}`
                 : `All ${many}`}
             </h3>
-            {!page && !error && <Skeleton label={`Loading ${many}`} />}
-            {page && !rest.length && !featured.length && (
+            {(!page || filling) && !error && (
+              <Skeleton label={`Loading ${many}`} />
+            )}
+            {page && !filling && !rest.length && !featured.length && (
               <EmptyState
                 title={
                   query ? `No ${many} match “${query}”` : `No ${many} here yet`

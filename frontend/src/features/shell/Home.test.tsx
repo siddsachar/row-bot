@@ -9,6 +9,7 @@ import {
 } from '@testing-library/react';
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import { learningSnapshot } from '../learning/test-data';
 import Home from './Home';
 
 const onboarding = (extra: Record<string, unknown> = {}) => ({
@@ -1083,6 +1084,56 @@ it.each([
     expect(mock.controller.insights).not.toHaveBeenCalled();
   },
 );
+
+it('shows the Learning tab at once on a reload while the Learning read is slow, when it was on (L-4)', async () => {
+  // Learning's read took over a minute on a large profile, and Home had no Learning tab until it answered.
+  const reads: ((snapshot: unknown) => void)[] = [];
+  const learning = vi.fn(() => new Promise((resolve) => reads.push(resolve)));
+  const controller = mock.controller as Record<string, unknown>;
+  Object.assign(controller, {
+    subscribe: () => () => {},
+    getSnapshot: () => mock.state,
+    learning,
+  });
+  onTestFinished(() => {
+    for (const key of ['subscribe', 'getSnapshot', 'learning'])
+      delete controller[key];
+    localStorage.clear();
+  });
+  const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
+
+  // A first visit doesn't know yet: the tab comes with the answer.
+  const first = show();
+  await waitFor(() => expect(reads).toHaveLength(1));
+  expect(tabs()).not.toContain('Learning');
+  act(() => reads[0](learningSnapshot({ state: 'on' })));
+  expect(await screen.findByRole('tab', { name: 'Learning' })).toBeVisible();
+  first.unmount();
+
+  // A reload on the Learning tab (a new session): the tab is there, open, while its read is under way.
+  mock.state.handshake = {
+    instance_id: 'server-a',
+    client_session_id: 'session-b',
+  };
+  const reloaded = show('/?tab=learning');
+  expect(screen.getByRole('tab', { name: 'Learning' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(screen.getByText('Loading Learning…')).toBeVisible();
+  await waitFor(() => expect(reads).toHaveLength(2));
+  // Turned off meanwhile (another device): the answer takes the tab away, and the next load waits for it.
+  act(() => reads[1](learningSnapshot({ state: 'off' })));
+  await waitFor(() => expect(tabs()).not.toContain('Learning'));
+  reloaded.unmount();
+  mock.state.handshake = {
+    instance_id: 'server-a',
+    client_session_id: 'session-c',
+  };
+  show();
+  await waitFor(() => expect(reads).toHaveLength(3));
+  expect(tabs()).not.toContain('Learning');
+});
 
 it('a phone opens ?tab=knowledge as the memory list, read as before', async () => {
   onPhone();

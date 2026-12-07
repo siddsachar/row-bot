@@ -143,7 +143,8 @@
   font: var(--weight-semibold) var(--text-15) / 22px var(--font-sans);
   outline: none;
 }
-.conversation-model-chip {
+.conversation-model-chip,
+.conversation-waiting-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -159,10 +160,27 @@
   color: var(--text-muted);
   font: var(--text-12) / 1 var(--font-sans);
 }
-.conversation-model-chip > svg {
+.conversation-model-chip > svg,
+.conversation-waiting-chip > svg {
   flex: none;
 }
-.conversation-model-chip > span {
+/* What the chat waits for (V18): a press opens Conversation details. */
+.conversation-waiting-chip {
+  max-width: 280px;
+  color: var(--text-secondary);
+}
+button.conversation-waiting-chip {
+  cursor: pointer;
+}
+button.conversation-waiting-chip:hover {
+  background: var(--surface-hover);
+}
+.conversation-working-on .conversation-waiting-chip {
+  align-self: center;
+  margin-inline-start: 0;
+}
+.conversation-model-chip > span,
+.conversation-waiting-chip > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -807,9 +825,22 @@
   height: 10px;
   fill: currentColor;
 }
-/* An outline glyph: filled, scissors read as blots. */
-.turn-chip[data-kind='cut-short'] svg {
+/* Outline glyphs: filled, scissors and keys read as blots. */
+.turn-chip[data-kind='cut-short'] svg,
+.turn-chip[data-kind='kept-out'] svg {
   fill: none;
+}
+/* Its words can wrap on a phone: the pill grows instead of overlapping. */
+.turn-chip[data-kind='kept-out'] {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 24px;
+  padding-block: 5px;
+  border-radius: 12px;
+  line-height: 1.3;
+}
+.turn-chip[data-kind='kept-out'] a {
+  color: var(--text-link);
 }
 
 /* ------------------------------------------------------- tool activity */
@@ -1220,7 +1251,8 @@
 .turn-notice-text span {
   color: var(--text-secondary);
 }
-/* An app tool's labelled fields keep their own line breaks (B332): the card shows the first lines, Details all. */
+/* An app tool's labelled fields (B332), and any reason written in lines (a proposed skill's instructions), keep
+   their own line breaks: the card shows the first lines, Details all. */
 .approval-card-reason[data-fields] {
   display: -webkit-box;
   overflow: hidden;
@@ -1337,6 +1369,21 @@
   border-radius: 8px;
   background: none;
   cursor: zoom-in;
+}
+/* Nothing to open: shown, with why, never a button. */
+.x-post-media-still {
+  display: grid;
+  flex: none;
+  border-radius: 8px;
+}
+/* A file gone from the computer reads as absent at a glance. */
+.x-post-media-still[data-missing] > * {
+  border-style: dashed;
+  opacity: 0.6;
+}
+.x-post-media-still:focus-visible > * {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 .x-post-media-open:hover > *,
 .x-post-media-open:focus-visible > * {
@@ -2943,7 +2990,12 @@
 }
 /* The media viewer: the picture or video as large as the window allows, its
    name in a slim header and its download below it. */
+/* Opened from a drawer too (a run's outbox file), the viewer sits above it. */
+.overlay-backdrop:has(+ .dialog.media-lightbox) {
+  z-index: 73;
+}
 .dialog.media-lightbox {
+  z-index: 74;
   width: min(calc(100vw - 32px), 1600px);
   height: min(calc(100dvh - 32px), 1200px);
   max-height: none;
@@ -3004,6 +3056,25 @@
 .media-lightbox .media-preview[data-fill] > video {
   width: 100%;
   background: #000;
+}
+/* A text file reads like a page: the full width, from the top, scrolling inside. */
+.media-lightbox .media-preview[data-fill][data-kind='text'] {
+  align-items: stretch;
+  justify-content: flex-start;
+}
+.media-lightbox .media-preview[data-fill][data-kind='text'] > .code-block {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+}
+.media-lightbox
+  .media-preview[data-fill][data-kind='text']
+  > .code-block
+  .code-sample {
+  flex: 1;
+  max-height: none;
 }
 /* The header's close is the only one: no second Close in a footer. */
 .media-lightbox > .dialog-footer {
@@ -3314,10 +3385,10 @@
   accent-color: var(--accent-solid);
   cursor: pointer;
 }
+/* Done reads as the tick and a quieter line, never struck through: a
+   results list's passed tests aren't cancelled ones (G9). */
 .answer-checklist li[data-done] span {
-  color: var(--text-muted);
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+  color: var(--text-secondary);
 }
 .answer-figures .stat-value {
   font-variant-numeric: tabular-nums;
@@ -3480,9 +3551,7 @@
   cursor: pointer;
 }
 .task-item[data-done] > label > span {
-  color: var(--text-muted);
-  text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+  color: var(--text-secondary);
 }
 @media (pointer: coarse) {
   .task-item label {
@@ -4825,17 +4894,19 @@ button.attachment-tile-face:hover {
   flex: none;
   color: var(--accent-solid);
 }
+/* A model whose provider isn't connected: its row connects it. */
+.model-picker-option[data-connect] {
+  color: var(--text-muted);
+  cursor: pointer;
+}
 .model-picker-connect {
   flex: none;
   padding: 2px 6px;
-  border: 0;
   border-radius: 5px;
-  background: none;
   color: var(--text-link);
   font: var(--weight-medium) var(--text-12) / 1 var(--font-sans);
-  cursor: pointer;
 }
-.model-picker-connect:hover {
+.model-picker-option[data-connect][aria-selected='true'] .model-picker-connect {
   background: var(--accent-subtle);
 }
 /* A row's star, beside its option: shown on the hovered or highlighted row,

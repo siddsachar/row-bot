@@ -1478,7 +1478,7 @@ class MigrationSettingsSnapshot(WireModel):
 class PreferenceSettingsSnapshot(WireModel):
     availability: Literal["available", "unavailable"]
     identity: IdentitySettingsSnapshot
-    window_mode: Literal["ask", "native", "browser"]
+    window_mode: Literal["native", "browser"]
     # Desktop notifications and their sounds on the computer running Row-Bot.
     desktop_notifications: bool = True
     dream_cycle: DreamCycleSettingsSnapshot
@@ -2780,6 +2780,8 @@ class LocalRuntimeSnapshot(WireModel):
     models: list[LocalRuntimeModel] = Field(max_length=256)
     # False on another device (a phone): a download link would land there.
     on_this_computer: bool
+    # The port Ollama answers on (OLLAMA_HOST's, else 11434): what setup names beside it (G20).
+    port: int = Field(default=11434, ge=1, le=65535)
 
 
 LocalModelFit = Literal["gpu", "partial", "cpu", "too_big"]
@@ -2803,7 +2805,10 @@ class LocalModelOption(WireModel):
     # A smaller model of the generation before the default, offered where the default doesn't fit.
     older: bool
     installed: bool
-    # What pressing Download would fetch now (the build too when it isn't installed); 0 when ready.
+    # Downloaded with its vision projector: it reads the pictures added to a chat (5.4.1 V1).
+    sees_images: bool = False
+    # What pressing Download would fetch now (the build too when it isn't installed, the vision projector when
+    # an installed model hasn't got it); 0 when ready.
     download_bytes: int = Field(ge=0)
 
 
@@ -5099,6 +5104,8 @@ class LearningSpending(WireModel):
     resets_on: str = Field(max_length=16)
     # The default chat model's name; Learning's own model calls use it. "" when none is chosen.
     model_name: str = Field(max_length=256)
+    # The default chat model runs on this computer: its calls count against no limit (D25).
+    model_local: bool = False
     # Tokens of the limit kept for comparing methods (the strategy trials' unused 20% share, O178); 0 with no limit.
     kept_for_comparing: int = Field(default=0, ge=0, le=1_000_000_000)
     # Learning's other work has used all it may: the limit, less what is kept for comparing methods.
@@ -5165,6 +5172,10 @@ class LearningExamples(WireModel):
     # Examples the newest version wasn't trained on.
     new_examples: int = Field(ge=0)
     left_out: int = Field(ge=0)
+    # Replies from past chats that count once one chat here has used a tool (O113): their rows are framed like it.
+    waiting_for_tools: int = Field(default=0, ge=0)
+    # Examples that begin the way most of them do: training waits until they cover several kinds of work (FL13).
+    same_start: int = Field(default=0, ge=0)
 
 
 class LearningVersion(WireModel):
@@ -5242,6 +5253,26 @@ class LearningComparisonRow(WireModel):
     cells: list[LearningComparisonCell] = Field(max_length=3)
     # The new version against its baseline: better, no clear difference, worse, or too few tasks to tell.
     verdict: Literal["better", "same", "worse", "too_few"]
+    # The same against the main model (L-10); null when the main model wasn't compared.
+    main_verdict: Literal["better", "same", "worse", "too_few"] | None = None
+
+
+class LearningTradeOff(WireModel):
+    """L-10: the offered kind of work where the main model did clearly better than the new version: both
+    scores, and what the new version gives in return, from what the comparison measured or knows."""
+
+    kind: LearningKindOfWork
+    total: int = Field(ge=0)
+    new_passed: int = Field(ge=0)
+    new_counted: int = Field(ge=0)
+    main_passed: int = Field(ge=0)
+    main_counted: int = Field(ge=0)
+    new_seconds_per_task: float | None = Field(default=None, ge=0)
+    main_seconds_per_task: float | None = Field(default=None, ge=0)
+    # Whether the main model runs on this computer (null: unknown).
+    main_local: bool | None = None
+    # faster: at least 1.5 times, per task; on_this_computer: the main model is a cloud model.
+    gains: list[Literal["faster", "on_this_computer"]] = Field(min_length=1, max_length=2)
 
 
 class LearningComparison(WireModel):
@@ -5258,10 +5289,12 @@ class LearningComparison(WireModel):
     verdict: Literal["better", "mixed", "worse", "no_difference", "unclear"] | None = None
     line: str = Field(max_length=400)
     recommend: LearningKindOfWork | None = None
+    # Set when the main model did clearly better at the recommended kind of work (L-10).
+    trade_off: LearningTradeOff | None = None
     note: str = Field(max_length=400)
     coding_left_out: bool
     baseline_unavailable: bool
-    main_unavailable: Literal["no_main_model", "sign_in_unsupported", "main_failed"] | None = None
+    main_unavailable: Literal["no_main_model", "sign_in_unsupported", "main_failed", "limit"] | None = None
     reviewed: bool
 
 
@@ -5692,6 +5725,8 @@ class LearningChangeWhy(WireModel):
 
     chats: int = Field(ge=0)
     corrections: int = Field(ge=0)
+    # How many of the corrections were kept back to test the change (never shown to the drafting, E10).
+    held_back: int = Field(default=0, ge=0)
     stops: int = Field(ge=0)
     retries: int = Field(ge=0)
     denials: int = Field(ge=0)
@@ -5718,6 +5753,8 @@ class LearningChangeTest(WireModel):
     # "Testing used 85K tokens · Small test, so expect some variation."
     note: str = Field(max_length=300)
     small: bool
+    # Too few chats of its own kind of work to tell any difference from chance: "Too small a test to tell".
+    too_small: bool = False
     tested_at: str | None = Field(default=None, max_length=64)
     # Experiment details: the mean paired difference on its kind of work, in points, and its 95% interval.
     difference: float | None = None
@@ -5754,6 +5791,11 @@ class LearningChangeView(WireModel):
     snoozed: bool = False
     # A lesson Row-Bot saved for itself during a chat, being tested.
     agent_saved: bool = False
+    # A skill edit: the skill it changes, by the name Skills shows.
+    skill: str = Field(default="", max_length=200)
+    # A skill edit whose skill changed after it was tested (edited: test it again on what the skill says now), or
+    # after it went in (in use: Undo would remove those changes too, so the skill is changed in Skills instead).
+    skill_changed: bool = False
 
 
 class LearningTestingNow(WireModel):
@@ -5795,7 +5837,11 @@ class LearningRunnerStatus(WireModel):
         "train_off", "hugging_face", "no_engine", "no_data", "quiet_hours", "after_dream", "now", "in_use", "chat",
         "workflow", "indexing", "dream", "you", "app_closed", "worker_stopped", "out_of_gpu_memory", "out_of_disk",
         "cannot_resume", "data_unreadable", "engine_error", "learning_off", "learning_paused", "extraction",
-        "planned", "planning", "up_to_date", "gpu_busy", "memory_busy", "comparing",
+        "planned", "planning", "up_to_date", "gpu_busy", "memory_busy", "comparing", "narrow_data",
+        # The newest version couldn't start: the next one waits for the person's Train now (L-7).
+        "couldnt_start",
+        # The examples are being counted (L-4): the count is never made on a screen's read.
+        "counting",
         "hf_signed_out", "hf_no_model", "hf_unknown", "hf_first_run", "hf_over_cap", "hf_no_credit", "hf_network",
         "hf_busy", "hf_not_confirmed",
     ] | None = None
@@ -6457,12 +6503,15 @@ class RecordingView(WireModel):
     ended_at: str | None = Field(max_length=80)
     # How long it has recorded (so far, or in all).
     seconds: float = Field(ge=0)
-    # It stops by itself after this long.
-    max_seconds: int = Field(ge=1)
-    stopped_by: Literal["", "you", "agent", "limit", "size", "conversation", "quit", "closed", "error"]
+    # It stops by itself after this long (0: it records until it's stopped, a browser recording).
+    max_seconds: int = Field(ge=0)
+    stopped_by: Literal["", "you", "agent", "limit", "size", "disk", "conversation", "quit", "closed", "error"]
     # The saved video, shown with a preview (None until it is saved).
     media_ref: str | None = Field(max_length=512)
+    # A long browser recording's later parts, in order, after its first (``media_ref``).
+    later_parts: list[str] = Field(max_length=1000)
     mime_type: Literal["video/mp4"] | None
+    # Every part together.
     size_bytes: int | None = Field(ge=0)
     # Why there is no video: not saved, too large for the chat, or nothing was recorded.
     problem: Literal["", "not_saved", "too_large", "nothing_recorded"]
@@ -6764,16 +6813,33 @@ class RowBotSandboxView(WireModel):
     problem: str = Field(max_length=300)
     # No chat model chosen in it yet: the person opens it and signs in to a provider once (decision 4).
     needs_model: bool = False
+    # The person's sign-ins it may use, by name (SB4): copied into its own keychain entry when it was made.
+    sign_ins: list[str] = Field(max_length=64)
+    # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to its pack.
+    saved_at: float | None = None
 
 
 class SandboxPackView(WireModel):
     pack: SandboxPack
     name: str = Field(max_length=80)
+    about: str = Field(default="", max_length=200)
+
+
+class RowBotSignInView(WireModel):
+    """One of the person's sign-ins a new sandbox may use (SB4), and how: an API key saved in this Row-Bot,
+    ``copied``; a ChatGPT or Grok sign-in, ``lent`` while the sandbox runs; or the Claude plan, used through the
+    person's own Claude app and its own sign-in (``own_app``), never copied."""
+    provider_id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=80)
+    how: Literal["copied", "lent", "own_app"] = "copied"
 
 
 class RowBotSandboxPage(WireModel):
-    items: list[RowBotSandboxView] = Field(max_length=5)
+    items: list[RowBotSandboxView] = Field(max_length=500)
     packs: list[SandboxPackView] = Field(max_length=8)
+    # The person's sign-ins a new one may use: keys copied, ChatGPT or Grok lent, the Claude plan through their own
+    # Claude app (no Claude credential is ever read or copied).
+    sign_ins: list[RowBotSignInView] = Field(max_length=64)
     # False inside a sandbox: a sandbox starts no sandboxes of its own.
     available: bool
 
@@ -7151,6 +7217,8 @@ class ProactiveBoundaryNoted(WireModel):
 class RowBotSandboxCreate(WireModel):
     name: str = Field(default="", max_length=60)
     pack: SandboxPack = "empty"
+    # The sign-ins the person ticked (provider ids from the page's ``sign_ins``).
+    sign_ins: list[str] = Field(default_factory=list, max_length=64)
 
 
 class RowBotSandboxLink(WireModel):
@@ -7702,7 +7770,8 @@ class ProviderStatusSnapshot(WireModel):
 class ClaudePlanStatus(WireModel):
     """Claude Code on the computer running Row-Bot: never a credential, a path or an account name."""
 
-    state: Literal["not_installed", "signed_out", "too_old", "ready", "error"]
+    # not_offered: a sandbox made without the person's Claude plan (SB4).
+    state: Literal["not_installed", "signed_out", "too_old", "ready", "error", "not_offered"]
     version: str = Field(max_length=40)
     minimum_version: str = Field(max_length=40)
     # The plan Claude Code is signed in with ("Claude Max"), when it says.
@@ -7985,6 +8054,9 @@ class LocalModelSettingsView(WireModel):
     thinking: LocalModelThinkingSettings
     reply_limit: LocalModelReplyLimitSettings
     sampling: LocalModelSamplingSettings
+    # Whether it reads the pictures added to a chat: Row-Bot's own models (their vision projector, 5.4.1 V1);
+    # None where Row-Bot doesn't know.
+    sees_images: bool | None = None
     # Row-Bot's own server after a window change: from its next start, restarted now, or once it is idle.
     applied: Literal["next_start", "restarted", "when_idle"] | None = None
     # LM Studio's answer to a reload, in words.
@@ -8389,6 +8461,8 @@ class TaskRunAction(WireModel):
     title: str = Field(min_length=1, max_length=256)
     result: str = Field(max_length=512)
     link: str | None = Field(default=None, max_length=2048)
+    # A file of the run's conversation it made (a sandbox's made-up outbox, X5), opened in the app.
+    file: str | None = Field(default=None, max_length=256)
 
 
 class TaskRunSummary(WireModel):
@@ -9841,6 +9915,31 @@ class GenerationActivity(WireModel):
     bytes: int = Field(default=0, ge=0)
 
 
+class SandboxAsking(WireModel):
+    name: str = Field(min_length=1, max_length=80)
+    hint: str = Field(default="", max_length=160)
+
+
+class SandboxKeepChange(WireModel):
+    """One row of a keep card, in full: a field, or one step or line of one."""
+
+    label: str = Field(min_length=1, max_length=60)
+    before: str = Field(default="", max_length=16000)
+    after: str = Field(default="", max_length=16000)
+
+
+class SandboxKeep(WireModel):
+    """Keeping one of a sandbox's workflows, skills or agents here (X2): what would change, field by field."""
+
+    name: str = Field(min_length=1, max_length=80)
+    kind: Literal["workflow", "skill", "agent"]
+    item: str = Field(min_length=1, max_length=160)
+    new: bool
+    changes: list[SandboxKeepChange] = Field(max_length=200)
+    # What isn't copied (its approval level there, what it can do there), and a change here since it was brought.
+    notes: list[str] = Field(default_factory=list, max_length=8)
+
+
 class ApprovalRequired(WireModel):
     status: Literal["waiting_approval"]
     approval_id: OpaqueId | None = None
@@ -9868,6 +9967,9 @@ class ApprovalRequired(WireModel):
     setting_change: SettingChange | None = None
     # A paid picture or video: what it costs, roughly (D4).
     price: ApprovalPrice | None = None
+    # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
+    sandbox: SandboxAsking | None = None
+    sandbox_keep: SandboxKeep | None = None
 
 
 class GenerationError(WireModel):
@@ -9981,6 +10083,8 @@ class MediaAvailable(WireModel):
         "audio/flac",
         "audio/aac",
         "application/pdf",
+        "text/markdown",
+        "text/plain",
         "application/octet-stream",
     ]
     # The prompt a media tool made it from, on one line (5.3.3): it names the output in the chat's Outputs.
@@ -10259,6 +10363,8 @@ class AttachmentView(WireModel):
         "audio/flac",
         "audio/aac",
         "application/pdf",
+        "text/markdown",
+        "text/plain",
         "application/octet-stream",
     ]
     size_bytes: int = Field(ge=1, le=MAX_ATTACHMENT_BYTES)
@@ -10635,6 +10741,10 @@ class TraceSpecialization(WireModel):
         "setting_change",
         # An interface pinned to Home that board_show named (generative UI): its card shows it, live.
         "pinned_surface",
+        # A sandbox a sandbox step made or changed: its card is its row in Settings › Data.
+        "row_bot_sandbox",
+        # What a sandbox said back to a send or answer: quoted on its own card, under the sandbox's name.
+        "sandbox_reply",
     ]
     skill_id: str = Field(default="", max_length=180)
     display_name: str = Field(default="", max_length=180)
@@ -10680,6 +10790,10 @@ class TraceSpecialization(WireModel):
     setting_change: SettingChange | None = None
     # pinned_surface: the Board's pin the card shows, re-read by id.
     pin_id: str = Field(default="", max_length=16, pattern=r"^(pin-[0-9a-f]{12})?$")
+    # row_bot_sandbox: the card re-reads the sandbox by this id and acts on it as Settings does.
+    sandbox_id: str = Field(default="", max_length=32, pattern=r"^(box-[0-9a-f]{8})?$")
+    # sandbox_reply: the sandbox's words, quoted under its name (display_name).
+    reply: str = Field(default="", max_length=6000)
 
 
 class TranscriptTraceItem(WireModel):
@@ -10749,6 +10863,13 @@ class ConversationLinkPage(WireModel):
     items: list[ConversationLinkView] = Field(max_length=50)
 
 
+class KeptOut(WireModel):
+    """A key or sign-in code Row-Bot removed from the person's message (V17): a key's provider and its name ("" for
+    a key of no one provider), or ``sign_in_code``."""
+    provider_id: str = Field(default="", max_length=80)
+    name: str = Field(default="", max_length=80)
+
+
 class TranscriptRow(WireModel):
     id: str = Field(min_length=1, max_length=1024)
     message_id: str | None = Field(default=None, max_length=256)
@@ -10775,6 +10896,8 @@ class TranscriptRow(WireModel):
     linked_from: LinkedFrom | None = None
     # A workflow run's line (note "continuation"): the messages other conversations left for that run.
     held: list[HeldMessage] = Field(default_factory=list, max_length=10)
+    # The person's message had a pasted key or sign-in code removed (V17): the chat says so under it.
+    kept_out: list[KeptOut] = Field(default_factory=list, max_length=8)
     # A workflow run's last line, when the run didn't finish: why, in plain words.
     run_failure: str | None = Field(default=None, max_length=512)
     # A delegated agent's approval announced in its parent conversation: the
@@ -11123,8 +11246,10 @@ class XPostMedia(WireModel):
     kind: Literal["image", "gif", "video"]
     thumbnail: str = Field(default="", max_length=32768, pattern=r"^(data:image/jpeg;base64,[A-Za-z0-9+/=]+)?$")
     silent: bool = False  # A video with nothing to hear.
-    # Its Library › Media reference, to open it before it goes; "" for a file on this computer.
+    # What opens it to check before it goes, by its post and its place in it (never its path), while the post
+    # waits; "" when it can't be opened.
     ref: str = Field(default="", max_length=256, pattern=r"^([A-Za-z0-9_-]+:[0-9a-f-]{36})?$")
+    missing: bool = False  # A scheduled post's file that is no longer on this computer.
     mime: str = Field(default="", max_length=100, pattern=r"^([a-z]+/[a-z0-9.+-]+)?$")
 
 
@@ -11227,6 +11352,9 @@ class ApprovalView(WireModel):
     setting_change: SettingChange | None = None
     # A paid picture or video: what it costs, roughly (D4).
     price: ApprovalPrice | None = None
+    # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
+    sandbox: SandboxAsking | None = None
+    sandbox_keep: SandboxKeep | None = None
     policy_revision: Revision
     nonce: str = Field(min_length=32, max_length=256)
 

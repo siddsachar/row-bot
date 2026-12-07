@@ -21,6 +21,7 @@ function box(patch: Partial<RowBotSandboxView> = {}): RowBotSandboxView {
     status: 'running',
     url: 'http://127.0.0.1:51234/app-v2/',
     problem: '',
+    sign_ins: [],
     ...patch,
   };
 }
@@ -50,6 +51,7 @@ it('lists sandboxes with their state, opens a running one signed in, and confirm
   const { controller, platform } = setup({
     items: [box()],
     packs: PACKS,
+    sign_ins: [],
     available: true,
   });
   const list = await screen.findByRole('list', { name: 'Sandboxes' });
@@ -74,8 +76,16 @@ it('lists sandboxes with their state, opens a running one signed in, and confirm
 });
 
 it('makes a new sandbox from a pack', async () => {
-  const { controller } = setup({ items: [], packs: PACKS, available: true });
+  const { controller } = setup({
+    items: [],
+    packs: PACKS,
+    sign_ins: [],
+    available: true,
+  });
   const form = await screen.findByRole('group', { name: 'New sandbox' });
+  expect(
+    within(form).queryByRole('group', { name: 'Sign-ins it may use' }),
+  ).not.toBeInTheDocument();
   await userEvent.type(within(form).getByLabelText('Name'), 'Shop demo');
   await userEvent.selectOptions(
     within(form).getByLabelText('Starts with'),
@@ -87,13 +97,179 @@ it('makes a new sandbox from a pack', async () => {
   expect(controller.createRowBotSandbox).toHaveBeenCalledWith({
     name: 'Shop demo',
     pack: 'shop',
+    sign_ins: [],
   });
 });
 
+it('lends a new sandbox only the sign-ins left switched on, and shows what each one uses', async () => {
+  const { controller } = setup({
+    items: [box({ sign_ins: ['OpenRouter'] })],
+    packs: PACKS,
+    sign_ins: [
+      { provider_id: 'openai', name: 'OpenAI API', how: 'copied' },
+      { provider_id: 'openrouter', name: 'OpenRouter', how: 'copied' },
+      { provider_id: 'codex', name: 'ChatGPT / Codex', how: 'lent' },
+      {
+        provider_id: 'claude_subscription',
+        name: 'Claude (your Claude plan)',
+        how: 'own_app',
+      },
+    ],
+    available: true,
+  });
+  const row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  expect(row).toHaveTextContent('Uses your sign-in: OpenRouter');
+  const form = screen.getByRole('group', { name: 'New sandbox' });
+  const lend = within(form).getByRole('group', {
+    name: 'Sign-ins it may use',
+  });
+  // Keys are copied; ChatGPT is lent while it runs, never copied (SB4).
+  expect(lend).toHaveTextContent(
+    'Copied keys are removed when the sandbox is deleted. Others sign in inside it.',
+  );
+  expect(
+    within(lend).getByText('ChatGPT / Codex').closest('label'),
+  ).toHaveTextContent('Lent while it runs, never copied');
+  expect(
+    within(lend).getByText('OpenAI API').closest('label'),
+  ).toHaveTextContent('Key copied in');
+  expect(
+    within(lend).getByText('Claude (your Claude plan)').closest('label'),
+  ).toHaveTextContent('Your Claude app’s own sign-in, never copied');
+  expect(
+    within(lend).getByRole('switch', { name: 'Lend OpenAI API' }),
+  ).toBeChecked();
+  await userEvent.click(
+    within(lend).getByRole('switch', { name: 'Lend OpenAI API' }),
+  );
+  await userEvent.click(
+    within(form).getByRole('button', { name: 'New sandbox' }),
+  );
+  expect(controller.createRowBotSandbox).toHaveBeenCalledWith({
+    name: '',
+    pack: 'shop',
+    sign_ins: ['openrouter', 'codex', 'claude_subscription'],
+  });
+});
+
+it('names an unnamed sandbox after its pack, once, and suggests that name', async () => {
+  setup({
+    items: [
+      box({
+        name: 'A small shop, with its own web app',
+        status: 'stopped',
+        url: '',
+      }),
+    ],
+    packs: PACKS,
+    sign_ins: [],
+    available: true,
+  });
+  const row = (await screen.findAllByRole('listitem'))[0];
+  expect(
+    within(row).getAllByText('A small shop, with its own web app'),
+  ).toHaveLength(1);
+  const form = screen.getByRole('group', { name: 'New sandbox' });
+  expect(within(form).getByLabelText('Name')).toHaveAttribute(
+    'placeholder',
+    'A small shop, with its own web app',
+  );
+  await userEvent.selectOptions(
+    within(form).getByLabelText('Starts with'),
+    'Empty',
+  );
+  expect(within(form).getByLabelText('Name')).toHaveAttribute(
+    'placeholder',
+    'Empty',
+  );
+});
+
 it('shows nothing inside a sandbox, which starts none of its own', async () => {
-  const { controller } = setup({ items: [], packs: PACKS, available: false });
+  const { controller } = setup({
+    items: [],
+    packs: PACKS,
+    sign_ins: [],
+    available: false,
+  });
   await vi.waitFor(() => expect(controller.rowBotSandboxes).toHaveBeenCalled());
   expect(
     screen.queryByRole('heading', { name: 'Sandboxes' }),
   ).not.toBeInTheDocument();
+});
+
+it('saves a starting point at once, asks before replacing it, and resets to it or back to the pack', async () => {
+  const { controller } = setup({
+    items: [box({ status: 'stopped', url: '' })],
+    packs: PACKS,
+    sign_ins: [],
+    available: true,
+  });
+  let row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  await userEvent.click(
+    within(row).getByRole('button', {
+      name: 'Save Demo shop as its starting point',
+    }),
+  );
+  expect(controller.actOnRowBotSandbox).toHaveBeenCalledWith(
+    'box-0a0b0c0d',
+    'save',
+  );
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'Reset Demo shop' }),
+  );
+  expect(within(row).getByRole('group', { name: 'Confirm' })).toHaveTextContent(
+    'Back to its pack? Its chats and changes go.',
+  );
+  expect(
+    within(row).queryByRole('button', { name: 'Start from the pack' }),
+  ).not.toBeInTheDocument();
+  await userEvent.click(within(row).getByRole('button', { name: 'Cancel' }));
+
+  // Saved: the row says when, and Reset goes back there unless the person picks the pack.
+  vi.mocked(controller.rowBotSandboxes).mockResolvedValue({
+    items: [box({ status: 'stopped', url: '', saved_at: 1_796_000_000 })],
+    packs: PACKS,
+    sign_ins: [],
+    available: true,
+  });
+  vi.mocked(controller.actOnRowBotSandbox).mockClear();
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'Start Demo shop' }),
+  );
+  row = within(screen.getByRole('list', { name: 'Sandboxes' })).getByRole(
+    'listitem',
+  );
+  expect(row).toHaveTextContent('Starting point saved');
+  await userEvent.click(
+    within(row).getByRole('button', {
+      name: 'Save Demo shop as its starting point',
+    }),
+  );
+  expect(within(row).getByRole('group', { name: 'Confirm' })).toHaveTextContent(
+    'Replace its starting point with how it is now?',
+  );
+  await userEvent.click(within(row).getByRole('button', { name: 'Save' }));
+  expect(controller.actOnRowBotSandbox).toHaveBeenLastCalledWith(
+    'box-0a0b0c0d',
+    'save',
+  );
+  await userEvent.click(
+    within(row).getByRole('button', {
+      name: 'Reset Demo shop to its starting point',
+    }),
+  );
+  expect(within(row).getByRole('group', { name: 'Confirm' })).toHaveTextContent(
+    'Reset Demo shop? Chats and changes since the starting point go.',
+  );
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'Start from the pack' }),
+  );
+  expect(controller.actOnRowBotSandbox).toHaveBeenLastCalledWith(
+    'box-0a0b0c0d',
+    'reset-to-pack',
+  );
 });

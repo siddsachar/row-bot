@@ -1458,12 +1458,12 @@ def _s3_stream(text: str, config: dict):
                      "I can record Row-Bot's own browser without it.")
         else:  # Recording Row-Bot's browser.
             def start():
-                record = recordings.start(thread, "browser", max_minutes=5,
+                record = recordings.start(thread, "browser", max_minutes=None,
                                           begin=lambda record, path: _S3Capture(record, path))
                 return ("Approval: asked; approved by you\n" + recordings.summary(record)
                         + " Do the steps to record, then call browser_record with action stop.", [])
 
-            steps = [("browser_record", {"action": "start", "max_minutes": 5}, start)]
+            steps = [("browser_record", {"action": "start"}, start)]
             final = "Recording Row-Bot's browser now. I'll stop it once the sign-up flow is done."
         yield from _s3_steps(thread, identity, steps)
         yield from _natural_final(call, thread, final, "s3")
@@ -1731,7 +1731,7 @@ def _finals_steps(thread: str):
         return "Generated a 3-second video."
 
     def record():
-        started = recordings.start(thread, "browser", max_minutes=5, begin=lambda rec, path: _S3Capture(rec, path))
+        started = recordings.start(thread, "browser", max_minutes=None, begin=lambda rec, path: _S3Capture(rec, path))
         recordings.stop(started.recording_id, by="agent")
         recordings.wait(started, 10)
         return recordings.summary(recordings.get(started.recording_id)), []
@@ -2509,6 +2509,26 @@ def n7_failed_post(x_fixture_token: str = Header(default="")) -> dict:
     return {"sent": x_posting.send_due()}
 
 
+@app.post("/__n7_fixture/gone-file-post")
+def n7_gone_file_post(x_fixture_token: str = Header(default="")) -> dict:
+    """A post scheduled with a picture from this computer that has gone from it since."""
+    predecessor._authorize(x_fixture_token)
+    import shutil
+    from datetime import datetime, timedelta
+
+    from row_bot import x_accounts
+    from row_bot.tools import x_posting
+
+    picture = _N7["folder"] / "old-card.png"
+    shutil.copyfile(_N7["folder"] / "launch-card.png", picture)
+    account = x_accounts.resolve("@rowbot_ai", required=True)
+    when = (datetime.now() + timedelta(hours=2)).replace(second=0, microsecond=0)
+    kept = x_posting.schedule(account, "post", "Row-Bot 5.3 is out: every post names its account.", "",
+                              x_posting.media_facts([str(picture)]), when)
+    picture.unlink()
+    return {"id": kept["id"]}
+
+
 @app.post("/__n7_fixture/reset")
 def n7_reset(x_fixture_token: str = Header(default="")) -> dict:
     """Remove the accounts, the fake X API and the X app's switch."""
@@ -2555,9 +2575,13 @@ def _n7_stream(text: str, config: dict):
             from datetime import datetime, timedelta
             args["post_at"] = (datetime.now() + timedelta(hours=3)).isoformat(timespec="minutes")
         _N7["lose_answer"] = "unsure" in text
+        if "made" in text:  # The chat made the picture; the post names where it was saved, as a workflow's does.
+            from row_bot.application.attachments import register_attachment
+
+            register_attachment(thread, "launch-card.png", (_N7["folder"] / "launch-card.png").read_bytes())
         account = x_accounts.resolve(args["account"], required=True)
         x_posting.text_limit(account)  # The card says how long a post the account may send (G1).
-        media = x_posting.media_facts(args.get("media_paths"))
+        media = x_posting.media_facts(args.get("media_paths"), thread)
         payload = x_posting.approval_payload(account, args["action"], args["text"], args.get("tweet_id", ""), media,
                                              post_at=x_posting.slot(args.get("post_at")))
         tool_id = fixture_id(identity + ":tool")
@@ -2602,7 +2626,7 @@ def _n7_resume(enabled_tools: list[str], config: dict, approved: bool, *, interr
         if args.get("post_at"):  # Approved for its time slot: kept for the scheduler, as the tool does (G3).
             when = x_posting.slot(args["post_at"])
             kept = x_posting.schedule(account, args["action"], args.get("text", ""), args.get("tweet_id", ""),
-                                      x_posting.media_facts(args.get("media_paths")), when)
+                                      x_posting.media_facts(args.get("media_paths"), thread), when)
             content = with_approval(APPROVAL_GIVEN, f"Approved for its time: it goes out as @rowbot_ai at {when:%H:%M} "
                                     f"on {when:%a %d %b} (scheduled post {kept['id']}).")
             append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=asked["id"], name="x_post",
@@ -2660,15 +2684,139 @@ _N4_PAGES = {"header": "Pages", "question": "Which pages go in the beta?", "mult
              "options": [{"label": "Plans", "description": "The plan list and its filters."},
                          {"label": "Ledger", "description": "Spending by month."},
                          {"label": "Docs", "description": "The help pages."}]}
+# No option recommended (F14): the browser pane offers each alike.
+_N4_EVEN = {"header": "Sign-ins", "question": "Which of your sign-ins may the new sandbox use?",
+            "options": [{"label": "My Claude (your Claude plan) sign-in",
+                         "description": "Through your Claude app's own sign-in, never copied."},
+                        {"label": "None", "description": "It signs in on its own, inside the sandbox."}]}
 _N4_APPROVALS: list[str] = []
 _N4_WORKFLOWS: list[str] = []  # The conversations of workflow runs waiting on a question.
+
+
+# Sandbox in chat (SB5): an approval a sandbox's chat waits on is asked in the person's chat on the approval card,
+# named for the sandbox; the answer goes back and the sandbox's reply returns on its own quoted card. The sandbox's
+# side is scripted.
+_SB5_ARGS = {"action": "answer", "sandbox": "box-0a1b2c3d", "approval": "appr-1"}
+
+
+def _sb5_card() -> dict:
+    from types import SimpleNamespace
+
+    from row_bot.tools.browser_tool import _sandbox_approval
+
+    view = {"action_label": "Send an email", "question": "", "questions": [],
+            "summary": "Reply to Ana Ortiz: \u201cYour order ships on Friday.\u201d"}
+    # As person_approval asks it: only the person answers, bound to this card.
+    return {**_sandbox_approval(SimpleNamespace(name="Caf\u00e9 demo"), view), "person_only": True,
+            "binding": "box-0a1b2c3d:appr-1:" + "n" * 32}
+
+
+# Keep (X2): a workflow changed in the sandbox comes back only on the person's card, showing each change.
+_X2_ARGS = {"action": "keep", "sandbox": "box-0a1b2c3d", "item": "workflow:Email replies"}
+
+
+def _x2_card() -> dict:
+    from types import SimpleNamespace
+
+    from row_bot.sandbox_items import Change, Keep
+    from row_bot.tools.browser_tool import _keep_card
+
+    keep = Keep("workflow", "Email replies", False, [
+        Change("Step 2", "Draft a reply to each.", "Draft a reply to each, signed by the shop."),
+        Change("Added step 3", "", "Flag any refund request."),
+        Change("Added step 4", "", "When a customer asks about a late order, " + "check the courier page, "
+               "say when it should arrive and apologise once, " * 4 + "and never offer a refund without asking "
+               "the owner."),
+        Change("Schedule", "daily:09:00", "daily:08:30")], {}, "a" * 64,
+        ["Not copied: its approval level in the sandbox (Hands-off)."])
+    return {**_keep_card(SimpleNamespace(name="Caf\u00e9 demo"), keep), "person_only": True,
+            "binding": keep.binding("box-0a1b2c3d")}
+
+
+def _x2_stream(config: dict):
+    from row_bot.threads import append_checkpoint_messages
+
+    call = predecessor._record("submit", config, "x2-keep")
+    thread = call["conversation_id"]
+    identity = f"x2:{call['generation_id']}"
+    tool_id = fixture_id(identity + ":tool")
+    try:
+        append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+            tool_calls=[{"id": tool_id, "name": "sandbox", "args": _X2_ARGS}])])
+        yield "tool_call", {"tool_call_id": tool_id, "name": "sandbox", "args": _X2_ARGS}
+        yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **_x2_card()}]
+    finally:
+        call["quiesced"] = True
+
+
+def _x2_resume(config: dict, thread: str, asked: dict, answer):
+    from row_bot.threads import append_checkpoint_messages
+
+    call = predecessor._record("resume", config, "x2-kept")
+    identity = f"x2-resume:{call['generation_id']}:{call['sequence']}"
+    try:
+        approved = answer is True or (isinstance(answer, dict) and answer.get("approved") is True)
+        content = ('Kept workflow "Email replies" in this Row-Bot.' if approved else
+                   "Not kept: it wasn't approved, so this Row-Bot's workflow \"Email replies\" is as it was.")
+        result_id = fixture_id(identity + ":result")
+        append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=asked["id"], name="sandbox",
+                                                        content=content)])
+        yield "tool_done", {"tool_call_id": asked["id"], "message_id": result_id, "name": "sandbox",
+                            "args": asked["args"], "content": content}
+        final = ("Your Email replies workflow now signs each reply and flags refund requests; it runs at 8:30."
+                 if approved else "Left your Email replies workflow as it was.")
+        yield from _natural_final(call, thread, final, "x2")
+    finally:
+        call["quiesced"] = True
+
+
+def _sb5_stream(config: dict):
+    from row_bot.threads import append_checkpoint_messages
+
+    call = predecessor._record("submit", config, "sb5-answer")
+    thread = call["conversation_id"]
+    identity = f"sb5:{call['generation_id']}"
+    tool_id = fixture_id(identity + ":tool")
+    try:
+        append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+            tool_calls=[{"id": tool_id, "name": "sandbox", "args": _SB5_ARGS}])])
+        yield "tool_call", {"tool_call_id": tool_id, "name": "sandbox", "args": _SB5_ARGS}
+        yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **_sb5_card()}]
+    finally:
+        call["quiesced"] = True
+
+
+def _sb5_resume(config: dict, thread: str, asked: dict, answer):
+    from row_bot.threads import append_checkpoint_messages
+
+    call = predecessor._record("resume", config, "sb5-answered")
+    identity = f"sb5-resume:{call['generation_id']}:{call['sequence']}"
+    try:
+        approved = answer is True or (isinstance(answer, dict) and answer.get("approved") is True)
+        content = ("Approval: the person approved it." if approved
+                   else "Approval: not approved, so the sandbox's Row-Bot was told no.") + (
+            "\nIn the \"Caf\u00e9 demo\" sandbox (box-0a1b2c3d), its chat sandbox-chat: the next send goes on there "
+            "unless chat is new.\n\"Caf\u00e9 demo\" sandbox replied: "
+            + ("\u00abSent the reply to Ana Ortiz. / It went to the made-up customer only. / "
+               "> Subject: `Re: order 1042`; ships **Friday**, by post.\u00bb" if approved
+               else "\u00abI won't send it.\u00bb"))
+        result_id = fixture_id(identity + ":result")
+        append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=asked["id"], name="sandbox",
+                                                        content=content)])
+        yield "tool_done", {"tool_call_id": asked["id"], "message_id": result_id, "name": "sandbox",
+                            "args": asked["args"], "content": content}
+        final = ("Done: the caf\u00e9 sandbox sent its reply, to its made-up customer only." if approved
+                 else "Denied: the caf\u00e9 sandbox didn't send it.")
+        yield from _natural_final(call, thread, final, "sb5")
+    finally:
+        call["quiesced"] = True
 
 
 def _n4_stream(text: str, config: dict):
     from row_bot.questions import card, normalize
     from row_bot.threads import append_checkpoint_messages
 
-    asked = [_N4_BETA, _N4_PAGES] if "steps" in text else [_N4_BETA]
+    asked = [_N4_BETA, _N4_PAGES] if "steps" in text else [_N4_EVEN] if "even" in text else [_N4_BETA]
     call = predecessor._record("submit", config, "n4-question")
     thread = call["conversation_id"]
     identity = f"n4:{call['generation_id']}"
@@ -2692,6 +2840,10 @@ def _n4_resume(enabled_tools: list[str], config: dict, approved: bool, *, interr
     last = next((message for message in reversed(get_latest_checkpoint_messages(thread))
                  if getattr(message, "tool_calls", None)), None)
     asked = last.tool_calls[0] if last is not None else {}
+    if asked.get("name") == "sandbox":
+        resume = _x2_resume if asked.get("args", {}).get("action") == "keep" else _sb5_resume
+        yield from resume(config, thread, asked, approved)
+        return
     if asked.get("name") != "ask_person" or not resume_values:
         yield from _s5_resume(enabled_tools, config, approved, interrupt_ids=interrupt_ids, stop_event=stop_event)
         return
@@ -3326,7 +3478,7 @@ def _w8_first(thread: str):
         return content, media
 
     def start():
-        record = recordings.start(thread, "browser", max_minutes=5, begin=_w8_capture)
+        record = recordings.start(thread, "browser", max_minutes=None, begin=_w8_capture)
         record.started_at -= 4.5  # Its steps take the scripted clock's 4.5 s, as the recorded clip does.
         made["recording"] = record
         return ("Approval: asked; approved by you\n" + recordings.summary(record)
@@ -3365,7 +3517,7 @@ def _w8_first(thread: str):
              (1.5, "work", "Filling in the form", "", (0.38, 0.47, 0.24, 0.05)),
              (3.0, "live", "Pick a plan", "Then pick the plan that fits.", (0.38, 0.73, 0.24, 0.06))]
     steps = [("generate_video", {"prompt": prompt}, generate),
-             ("browser_record", {"action": "start", "max_minutes": 5}, start),
+             ("browser_record", {"action": "start"}, start),
              *[("browser_record", {"action": "beat", "beat": kind, "note": note, "line": line},
                 beat(at, kind, note, line, click)) for at, kind, note, line, click in beats],
              ("browser_record", {"action": "stop"}, stop),
@@ -3737,6 +3889,15 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if text.strip() in _R6_ANSWERS:
+        # A run's notice is plain text (R6): the brief answers with a bold date line and a Markdown list.
+        call = predecessor._record("submit", config, "r6")
+        try:
+            yield "thinking", None
+            yield from _natural_final(call, call["conversation_id"], _R6_ANSWERS[text.strip()], "r6")
+        finally:
+            call["quiesced"] = True
+        return
     if text.strip() in _C1_PROMPTS:
         # Home on the phone (C1): a commit waiting for approval, or a turn that keeps working.
         yield from _c1_stream(text.strip(), config, stop_event)
@@ -3857,6 +4018,55 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                 assert outcome.startswith("Set 1 pages")
                 final = "Created the synthetic presentation in the bound design."
             yield from _natural_final(call, thread, final, "followup")
+        finally:
+            call["quiesced"] = True
+        return
+    if "sandbox keep fixture" in text:
+        yield from _x2_stream(config)
+        return
+    if "sandbox answer fixture" in text:
+        yield from _sb5_stream(config)
+        return
+    if "sandbox card fixture" in text:
+        # Sandbox in chat (§5): a sandbox step made a sandbox; its card is its Settings row. It is shown running
+        # without a second app: a process record that has already ended, so Stop and Delete end nothing.
+        from row_bot import sandboxes
+        from row_bot.threads import append_checkpoint_messages
+        from row_bot.tools.browser_tool import _files_line, _sandbox_line
+
+        class _Shown:
+            pid = 0
+
+            def poll(self) -> int:
+                return 0
+
+        call = predecessor._record("submit", config, "sandbox-card")
+        thread = call["conversation_id"]
+        identity = f"sandbox-card:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        result_id = fixture_id(identity + ":result")
+        args = {"action": "create", "name": "Café demo", "pack": "shop"}
+        try:
+            from row_bot.models import get_current_model
+
+            offered = {item["provider_id"] for item in sandboxes.offered_sign_ins()}
+            # Made as the sandbox step makes one: on this chat's model, with the sign-in the person picked.
+            item = sandboxes.create("Café demo", "shop", model=get_current_model(),
+                                    sign_ins=[name for name in ("openai",) if name in offered])
+            sandboxes._PROCESSES[item.sandbox_id] = _Shown()
+            sandboxes._set(item.sandbox_id, status="running", port=51234)
+            item = sandboxes.get(item.sandbox_id)
+            content = f"{_sandbox_line(item)}\n{_files_line(item)}"
+            append_checkpoint_messages(thread, [
+                AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                          tool_calls=[{"id": tool_id, "name": "sandbox", "args": args}]),
+                ToolMessage(id=result_id, tool_call_id=tool_id, name="sandbox", content=content)])
+            yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "sandbox", "args": args}
+            yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "sandbox", "args": args,
+                                "content": content}
+            final = ("Made **Café demo**: a made-up tea shop with its own web app, orders and an inbox. It's "
+                     "running; open it from its card when you want to watch.")
+            yield from _natural_final(call, thread, final, "sandbox-card")
         finally:
             call["quiesced"] = True
         return
@@ -4013,6 +4223,34 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if "apply proposal fixture" in text:
+        # F10: applying a skill proposal asks in words (the real card text), never with the proposal's data.
+        from row_bot.evolution import _preview_for_gate
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "apply-proposal")
+        thread = call["conversation_id"]
+        identity = f"apply-proposal:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        args = {"proposal_id": "proposal_20261204_132102_e2164392"}
+        description = _preview_for_gate({"proposal_type": "create_skill", "preview": {
+            "skill_name": "linen_shop_replies", "display_name": "Linen Shop Email Replies",
+            "description": "Turn a customer email into a short, polite reply in The Linen Shop's calm, plain voice.",
+            "instructions_preview": "## The voice\n- Calm, warm, plain. No exclamation marks.\n- 80 words or fewer.\n"
+                                    "- Sign off: “— The Linen Shop team”.\n\n## Process\n"
+                                    "1. Identify what happened and what the customer wants.\n2. Answer that, "
+                                    "and nothing else."}})
+        try:
+            append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                tool_calls=[{"id": tool_id, "name": "row_bot_apply_proposal", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "row_bot_apply_proposal", "args": args}
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
+                                 "tool": "row_bot_apply_proposal",
+                                 "label": "Apply proposal: Create skill: Linen Shop Email Replies",
+                                 "description": description,
+                                 "args": {**args, "proposal_type": "create_skill"}}]
+        finally:
+            call["quiesced"] = True
+        return
     if "<message from=" in text and "Script, record and cut" in text:
         # The conversation the linked-conversation fixture started answers its first message and ends.
         call = predecessor._record("submit", config, "linked-started")
@@ -4110,6 +4348,15 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             append_checkpoint_messages(thread, [HumanMessage(
                 content=text, id=call["submission_id"] or fixture_id(f"fork:{call['generation_id']}:user"))])
             yield from _natural_final(call, thread, f"Noted: {text.strip().removesuffix(' fork fixture')}.", "fork")
+        finally:
+            call["quiesced"] = True
+        return
+    if "kept out fixture" in text:
+        # V17: a key pasted into the message reaches the model already removed; the reply comes at once.
+        call = predecessor._record("submit", config, "v17")
+        try:
+            yield from _natural_final(call, call["conversation_id"], "Thanks: add it in Settings and I'll use it.",
+                                      "v17")
         finally:
             call["quiesced"] = True
         return
@@ -4797,6 +5044,31 @@ def phone_c2_reset(x_fixture_token: str = Header(default="")) -> dict:
     predecessor._authorize(x_fixture_token)
     _phone_c2_clear()
     return {"ok": True}
+
+
+# A run's notice is plain text (5.4.1 real-user test R6): a brief whose answer opens with a bold date line and a
+# Markdown list, run for real from Workflows.
+_R6_PREFIX = "browser-r6-"
+_R6_PROMPT = "Give me today's brief: meetings, mail and weather."
+_R6_ANSWERS = {
+    _R6_PROMPT: "**Sunday 6 December**\n\n- **Meetings:** Nothing on the calendar today.\n"
+                "- **Mail:** A reply from Sam about Friday.\n- **Weather:** Rain after 4.",
+}
+
+
+@app.post("/__r6_fixture/brief")
+def r6_brief(x_fixture_token: str = Header(default="")) -> dict:
+    """One workflow, R6 Morning Brief, never scheduled: its run answers with the brief above."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import tasks
+
+    for task in tasks.list_tasks():
+        if str(task["id"]).startswith(_R6_PREFIX):
+            tasks.delete_task(task["id"])
+    task_id = tasks.create_task(
+        "R6 Morning Brief", prompts=[_R6_PROMPT], icon="📰", schedule=None, enabled=True, safety_mode="approve",
+        apply_default_skills=False, task_id=f"{_R6_PREFIX}{os.urandom(4).hex()}")
+    return {"task_id": task_id}
 
 
 @app.post("/__p3_fixture/large-library")
@@ -5507,6 +5779,40 @@ def p4_mcp_runtime(x_fixture_token: str = Header(default="")) -> dict:
     return {'ready':True}
 
 
+@app.post("/__sb4_fixture/chatgpt-sign-in")
+def sb4_chatgpt_sign_in(on: int = 1, x_fixture_token: str = Header(default="")) -> dict:
+    """A synthetic ChatGPT sign-in next to the synthetic OpenAI key, in the in-memory keychain only, so a new
+    sandbox offers one sign-in to copy and one to lend (SB4); ``on=0`` signs it out again."""
+    p4_provider_credentials(x_fixture_token)
+    from row_bot.providers import codex
+    if on:
+        codex.save_codex_oauth_tokens(codex.CodexTokenSet(
+            access_token="synthetic-browser-access", refresh_token="synthetic-browser-refresh",
+            expires_at="2030-01-01T00:00:00+00:00", account_id="synthetic-browser-account"))
+    else:  # As before: no ChatGPT entry at all, so a later sign-in starts from scratch.
+        from row_bot.providers.config import update_provider_config
+        update_provider_config(lambda cfg: cfg.setdefault("providers", {}).pop("codex", None))
+    return {"ready": True}
+
+
+@app.post("/__r1_fixture/chatgpt-unreadable")
+def r1_chatgpt_unreadable(x_fixture_token: str = Header(default="")) -> dict:
+    """A saved ChatGPT sign-in whose secrets can't be read here, as in a copied profile folder (5.4.1 R1): the
+    config still records it, but its references name keychain entries this folder doesn't have."""
+    p4_subscriptions(x_fixture_token)
+    from row_bot.providers import codex
+    from row_bot.providers.config import update_provider_config
+    codex.save_codex_oauth_tokens(codex.CodexTokenSet(
+        access_token="synthetic-browser-access", refresh_token="synthetic-browser-refresh",
+        expires_at="2030-01-01T00:00:00+00:00", account_id="synthetic-browser-account"))
+
+    def elsewhere(cfg: dict) -> None:
+        for reference in cfg["providers"]["codex"]["oauth_bundle_ref"]["values"].values():
+            reference["generation"] = "0" * 32
+    update_provider_config(elsewhere)
+    return {"ready": True}
+
+
 @app.post("/__p4_fixture/subscriptions")
 def p4_subscriptions(x_fixture_token: str = Header(default="")) -> dict:
     """Real account publication with synthetic provider handshakes only."""
@@ -6036,6 +6342,8 @@ _E1_STUDIO = {"kind": "lmstudio", "label": "LM Studio", "port": 1234, "base_url"
 
 
 def _e1_view() -> dict:
+    from row_bot.local_runtime import models as catalog
+
     installed = set(_e1_state["installed"])
     build = bool(installed)
     if _u1_saved:  # U1's sheet: what an installed model reads, with the person's choice
@@ -6044,16 +6352,20 @@ def _e1_view() -> dict:
         windows = {model_id: local_runtime.model_context(model_id) for model_id in installed}
     else:
         windows = {}
+    # Each model comes with its image reader (5.4.1 V1); one downloaded before (U1's 9B) can add it.
+    seeing = set(_e1_state.get("seeing", installed))
+    reader = {model_id: catalog.get(model_id).projector_size for model_id, *_rest in _E1_MODELS}
     rows = [{"id": model_id, "name": name, "model_ref": f"model:custom_openai_llamacpp:{model_id}", "size_bytes": size,
              "fit": fit, "context_tokens": windows.get(model_id, window), "everyday": model_id == "qwen3.5-4b",
              "quantization": quant,
-             "older": older, "installed": model_id in installed,
-             "download_bytes": 0 if model_id in installed else size + (0 if build else _E1_BUILD)}
+             "older": older, "installed": model_id in installed, "sees_images": model_id in installed & seeing,
+             "download_bytes": (0 if model_id in seeing else reader[model_id]) if model_id in installed
+             else size + reader[model_id] + (0 if build else _E1_BUILD)}
             for model_id, name, quant, older, size, fit, window in _E1_MODELS]
     state = _e1_state["state"]
     download = None
     if state == "downloading":
-        total = _E1_BUILD + _E1_MODELS[2][4]
+        total = _E1_BUILD + _E1_MODELS[2][4] + reader[_E1_PICK]
         download = {"model_id": _E1_PICK, "acceleration": "cuda-13", "total_bytes": total,
                     "done_bytes": min(total, int(_e1_state["done"])), "phase": "downloading"}
     view = {
@@ -6196,7 +6508,8 @@ def u1_local_model_sheet(state: str, x_fixture_token: str = Header(default="")) 
         found = hardware.classify(builds.WINDOWS_X64, 32 * hardware.GIB, [card])
         hardware.peek = lambda: found
         install.installed_models = lambda root=None: [models.get("qwen3.5-9b")]
-        _e1_state.update(state="installed", installed=["qwen3.5-9b"], failure=None)
+        # Downloaded before 5.4.1: it reads text until its image reader is added.
+        _e1_state.update(state="installed", installed=["qwen3.5-9b"], failure=None, seeing=[])
         _e1_save_endpoint()
         server.save_endpoint()
         custom.save_custom_endpoint({"id": "lmstudio-1234", "name": "LM Studio", "base_url": _E1_STUDIO["base_url"],
@@ -6216,6 +6529,7 @@ def u1_local_model_sheet(state: str, x_fixture_token: str = Header(default="")) 
                                        if not (isinstance(item, dict) and item.get("id") == "lmstudio-1234")]
             custom.save_provider_config(cfg, expected_revision=revision)
         _e1_state.update(state="unavailable", done=0, installed=[], failure=None, found=[])
+        _e1_state.pop("seeing", None)
         if custom.get_custom_endpoint("llamacpp") is not None:
             custom.remove_managed_endpoint("llamacpp")
     else:
@@ -7904,6 +8218,80 @@ def _l3b_testing() -> None:
                                 "done": 9, "total": 24}), encoding="utf-8")
 
 
+def _l3b_too_small() -> None:
+    """L-a: a way of working drafted from corrections of a format, half of them kept back to test it, whose test
+    had too few chats of its own to tell, and two problems from those chats no check could decide."""
+
+    test = _l3b_test("Other it hadn’t seen", 5, 2, 2, verdict="no_difference", difference=0.0)
+    test["too_small"] = True
+    test["note"] = ("Testing used 1.6M tokens · Small test, so expect some variation. 2 tasks from the same chats "
+                    "weren’t run: Learning can’t check long written answers yet.")
+    _l3b_change("behaviour", "Use the status card format", "other",
+                "Write a status card as a STATUS line with the day, finished items with a plus sign, then the asks.",
+                state="not_better", status="rejected", slot="guidance", test=test,
+                why={"chats": 8, "corrections": 8, "held_back": 4, "stops": 0, "retries": 0, "denials": 0,
+                     "failures": 0, "imported": 0})
+
+
+# L-c: two of the person's skills, each with a skill edit Learning drafted against what it says.
+_LC_SKILLS = {
+    "rota_lookup": ("Rota lookup", "Find who is on shift.", "1. Open the rota file.\n2. Say who is on shift."),
+    "standup_notes": ("Stand-up notes", "Write the day's stand-up notes.",
+                      "1. List what was finished.\n2. List what is blocked."),
+}
+
+
+def _lc_forget_skills() -> None:
+    import shutil
+
+    from row_bot import skills
+
+    folders = [skills.USER_SKILLS_DIR / name for name in _LC_SKILLS]
+    if any(folder.exists() for folder in folders):
+        for folder in folders:
+            shutil.rmtree(folder, ignore_errors=True)
+        skills.load_skills()
+
+
+def _lc_skill_edit(name: str, title: str, work: str, updated: str) -> str:
+    from row_bot import evolution
+
+    learning = {"issue": f"{work}:l-c-{name}", "attempt_id": None, "kind_of_work": work, "state": "tested",
+                "never_automatic": False, "skill_base": evolution.skill_instructions_digest(name),
+                "why": {"chats": 3, "corrections": 3, "stops": 0, "retries": 0, "denials": 0, "failures": 0,
+                        "imported": 0},
+                "test": _l3b_test(f"{work.replace('_', ' ').capitalize()} it hadn’t seen", 8, 4, 7)}
+    return str(evolution.create_proposal(
+        insight_ids=[], proposal_type="patch_skill", title=title, rationale="Fixture.", status="ready", dedupe=False,
+        payload={"target_skill": name, "updated_instructions": updated, "learning": learning})["id"])
+
+
+def _lc_skill_edits() -> None:
+    """A Ready edit of "Rota lookup" and one of "Stand-up notes" that automatic mode put into use."""
+
+    from row_bot import skills
+    from row_bot.learning import changes
+
+    _lc_forget_skills()
+    for name, (shown, description, instructions) in _LC_SKILLS.items():
+        skills.create_skill(name=name, display_name=shown, icon="📋", description=description,
+                            instructions=instructions)
+    _lc_skill_edit("rota_lookup", "Read the newest rota", "document_lookups",
+                   "1. Open the newest approved rota file.\n2. Say who is on shift and which file you read.")
+    used = _lc_skill_edit("standup_notes", "Name who can unblock", "tool_workflows",
+                          "1. List what was finished.\n2. List what is blocked and who can unblock it.")
+    changes.use(used, by="automatic")
+
+
+def _lc_skills_edited() -> None:
+    """The person adds a step to each skill in Skills, after Learning's edits were tested and went in."""
+
+    from row_bot import skills
+
+    for name, step in (("rota_lookup", "3. Mention anyone on call."), ("standup_notes", "3. Keep it under ten lines.")):
+        skills.update_skill(name=name, instructions=f"{skills.get_skill(name).instructions}\n{step}")
+
+
 def _l3b_saved_lesson() -> None:
     from row_bot import knowledge_graph
 
@@ -7922,6 +8310,7 @@ def _l3b_restore() -> None:
             except Exception:  # noqa: BLE001
                 pass
     _l3a_forget_drafts()
+    _lc_forget_skills()
     for row in knowledge_graph.list_entity_summaries("self_knowledge", limit=200):
         knowledge_graph.delete_entity(str(row["id"]))
     for name in (learning.WAYS_OF_WORKING_FILE, learning.LESSONS_FILE):
@@ -7937,15 +8326,22 @@ def _l3b_restore() -> None:
 @app.post("/__l3b_fixture/learning/{action}")
 def l3b_learning(action: str, x_fixture_token: str = Header(default="")) -> dict:
     """Learning (preview) for the L3b spec: changes in each state (tested, ready, edited, in use by itself, not
-    used, waiting), last night's tests, a test running now, a lesson Row-Bot saved for itself, and a chat whose
-    reply used a lesson. Nothing reaches a model, a GPU or a download: tests are written as their results."""
+    used, waiting), last night's tests, a test running now, a lesson Row-Bot saved for itself, a chat whose
+    reply used a lesson, a change whose test was too small to tell (L-a), and skill edits whose skills the person
+    changes afterwards (L-c). Nothing reaches a model, a GPU or a download: tests are written as their results."""
     predecessor._authorize(x_fixture_token)
     if action == "changes":
         _l3b_changes()
+    elif action == "skill_edits":
+        _lc_skill_edits()
+    elif action == "skills_edited":
+        _lc_skills_edited()
     elif action == "testing":
         _l3b_testing()
     elif action == "saved_lesson":
         _l3b_saved_lesson()
+    elif action == "too_small":
+        _l3b_too_small()
     elif action == "restore":
         _l3b_restore()
     else:
@@ -8688,25 +9084,55 @@ _L2C_EXAMPLES, _L2C_STEPS, _L2C_SECONDS, _L2C_GGUF = 154, 39, 28.1, 2_012_012_12
 
 
 class _FixturePlanner:
-    """Stands in for ``training.planner.Planner``: the example count the spec sets."""
+    """Stands in for ``training.planner.Planner``: the example count the spec sets, and how many begin the same
+    way (``same``; by default they cover several kinds of work). Automatic planning never comes due; a plan the
+    person asks for (Train now, Retrain without it) plans v-next from the count, or says what it waits for."""
 
     def __init__(self) -> None:
         self.engine = None
-        self.counts = (37, 100, 37, 4)
+        self.counts: tuple[int, int, int, int] | None = (37, 100, 37, 4)
+        self.same: int | None = None
 
     def summary(self, *, compute: bool = True):
         from row_bot.learning.training.dataset import DatasetSummary
 
+        if self.counts is None:
+            return None  # still being counted (L-4)
         examples, needed, new, left = self.counts
-        return DatasetSummary(examples=examples, needed=needed, new_examples=new, left_out=left, at=0.0)
+        same = self.same if self.same is not None else examples * 2 // 5
+        rest = max(0, examples - same)
+        return DatasetSummary(examples=examples, needed=needed, new_examples=new, left_out=left, at=0.0,
+                              starts={"read_file": same, "search_notes": rest - rest // 2, "": rest // 2})
+
+    def blocked(self, summary, *, retrain: bool = False):
+        from row_bot.learning.training import releases
+
+        if summary is None or not summary.enough:
+            return "no_data"
+        if not summary.varied:
+            return "narrow_data"
+        if (summary.new_examples < self.recipe().min_new_examples and not retrain
+                and releases.latest_state(started=True) is not None):
+            return "up_to_date"
+        return None
+
+    def counting(self) -> bool:
+        return self.counts is None
 
     def due(self) -> bool:
         return False
 
     def plan(self, *, force: bool = False, retrain: bool = False):
+        from row_bot.learning import runner
         from row_bot.learning.training.planner import PlanOutcome
 
-        return PlanOutcome(reason="later", summary=self.summary())
+        summary = self.summary()
+        reason = "later" if not force else self.blocked(summary, retrain=retrain)
+        if reason is not None:
+            return PlanOutcome(reason=reason, summary=summary)
+        job = runner.get().supervisor.jobs.plan(steps_total=_L2C_STEPS, checkpoint_every=10,
+                                                dataset={"id": "ds_" + "e" * 32, "examples": summary.examples})
+        return PlanOutcome(job=job, summary=summary)
 
     def recipe(self):
         from row_bot.learning.training import recipes
@@ -8848,9 +9274,31 @@ def l2c_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
         return {"action": action}
     planner = _l2c["planner"]
     supervisor = runner.get().supervisor
-    if action == "examples":  # name: "37" (needs more) or "154" (enough)
-        count = int(name or 37)
-        planner.counts = (count, 100, count if count < 100 else 0, 4 if count < 100 else 11)
+    if action == "examples":  # name: "37" (needs more), "154" (enough) or "counting" (not counted yet, L-4)
+        if name == "counting":
+            # A running Row-Bot with Learning on by default has its store: start-up makes it (O195), and this
+            # fixture never runs start-up. The count needs it.
+            from row_bot import learning
+
+            learning.ensure_store()
+            planner.counts = None
+        else:
+            counted = planner.counts is None
+            count = int(name or 37)
+            planner.counts = (count, 100, count if count < 100 else 0, 4 if count < 100 else 11)
+            if counted:  # as the planner's own count does when it's made: the screens read Learning again
+                from row_bot import learning
+
+                learning.changed()
+    elif action == "narrow":  # L-8: 448 examples, 230 of them begin the same way
+        planner.counts, planner.same = (448, 100, 0, 11), 230
+    elif action == "card-held":
+        # L-2: a chat on a local model stopped Train now's run; once you're done, another app's model still holds
+        # the card (Row-Bot's own had nothing to give back).
+        supervisor.gpu_free = lambda: False
+        supervisor.release_idle = lambda: False
+        supervisor.stop_now("local_gpu")
+        supervisor.wait_idle(10)
     elif action == "train":  # v1 planned from 154 examples, started, at step 17 of 39
         job = supervisor.jobs.plan(steps_total=_L2C_STEPS, checkpoint_every=10,
                                    dataset={"id": "ds_" + "e" * 32, "examples": _L2C_EXAMPLES})
@@ -8872,6 +9320,7 @@ def l2c_learning(action: str, name: str = "", x_fixture_token: str = Header(defa
         # (O105): Train now waits.
         if action == "gpu-busy":
             supervisor.gpu_free = lambda: False
+            supervisor.release_idle = lambda: False  # another app's model: Row-Bot has none of its own to give back
         else:
             supervisor.memory_free = lambda: False
         planner.counts = (_L2C_EXAMPLES, 100, _L2C_EXAMPLES, 11)
@@ -8915,7 +9364,10 @@ class _FixtureComparisons:
 
     def start(self, version: int) -> bool:
         self.version = int(version)
-        self._progress(self.version, state="running", phase="visible", done=0, total=96)
+        self._progress(self.version, state="running", phase="visible", done=0, total=96, arms=[
+            {"key": "base", "label": "the starting model", "role": "baseline"},
+            {"key": "v1", "label": "v1 (new)", "role": "new"},
+            {"key": "main", "label": _l2c2_main(), "role": "main"}])
         return True
 
     def stop(self, timeout: float = 15.0) -> None:
@@ -8971,7 +9423,10 @@ def _l2c2_main() -> str:
 
 
 def _l2c2_comparison(verdict: str) -> dict:
-    """A finished comparison of v1 with the starting model and the main model."""
+    """A finished comparison of v1 with the starting model and the main model. ``better`` and
+    ``no_difference`` are saved as records from before L-10 were (read as version 2); ``trade_off`` is L-10's
+    real test, summed up by the product's own rule: the main model, on this computer too, passed every
+    document lookup and v1 is about 3 times faster."""
 
     import time
 
@@ -8986,36 +9441,53 @@ def _l2c2_comparison(verdict: str) -> dict:
     totals = {"document_lookups": 12, "structured_transforms": 10, "tool_workflows": 8, "own_work": 10}
     labels = {"document_lookups": "Document lookups", "structured_transforms": "Structured transforms",
               "tool_workflows": "Tool workflows", "own_work": "Your own work"}
+    arms = [
+        {"key": "base", "label": "the starting model", "role": "baseline", "ran": 40, "cached": 0,
+         "seconds_per_task": 6.2, "cloud_tokens_per_task": 0},
+        {"key": "v1", "label": "v1 (new)", "role": "new", "ran": 40, "cached": 0, "seconds_per_task": 4.8,
+         "cloud_tokens_per_task": 0},
+        {"key": "main", "label": main, "role": "main", "ran": 40, "cached": 40,
+         "seconds_per_task": 21.5, "cloud_tokens_per_task": 18_400},
+    ]
+    note = f"Testing used 590K tokens (and 1.1M on this computer); {main}\u2019s results were reused."
     if verdict == "no_difference":
         passed["document_lookups"]["v1"] = 7
-    rows = []
-    for kind, total in totals.items():
-        counted = {key: total for key in ("base", "v1", "main")}
-        if kind == "structured_transforms":
-            counted["v1"] = 9  # one task the personal model's runtime failed: left out of its count (O19)
-        better = verdict == "better" and kind == "document_lookups"
-        rows.append({"kind": kind, "label": labels[kind], "total": total, "passed": passed[kind],
-                     "counted": counted, "verdict": "better" if better else "same"})
-    overall = ({"verdict": "better", "recommend": "document_lookups",
-                "line": "Better at document lookups than the starting model: 10 of 12 passed, against 6."}
-               if verdict == "better" else
-               {"verdict": "no_difference", "recommend": None,
-                "line": "No clear difference from the starting model. Not used."})
+    if verdict == "trade_off":
+        passed = {"document_lookups": {"base": 12, "v1": 15, "main": 24},
+                  "structured_transforms": {"base": 8, "v1": 9, "main": 10},
+                  "tool_workflows": {"base": 12, "v1": 7, "main": 18},
+                  "own_work": {"base": 4, "v1": 5, "main": 8}}
+        totals = {"document_lookups": 24, "structured_transforms": 10, "tool_workflows": 24, "own_work": 10}
+        for arm, seconds in zip(arms, (7.0, 7.7, 26.0)):
+            arm.update({"seconds_per_task": seconds, "cloud_tokens_per_task": 0, "cached": 0, "local": True})
+        note = "Testing used 0 tokens (and 3.4M on this computer)."
+        tables = {key: {kind: [passed[kind][key], total] for kind, total in totals.items()}
+                  for key in ("base", "v1", "main")}
+        rows, overall = model_compare.summarize(arms, tables, new="v1", baseline="base",
+                                                baseline_label="the starting model")
+    else:
+        rows = []
+        for kind, total in totals.items():
+            counted = {key: total for key in ("base", "v1", "main")}
+            if kind == "structured_transforms":
+                counted["v1"] = 9  # one task the personal model's runtime failed: left out of its count (O19)
+            better = verdict == "better" and kind == "document_lookups"
+            rows.append({"kind": kind, "label": labels[kind], "total": total, "passed": passed[kind],
+                         "counted": counted, "verdict": "better" if better else "same"})
+        overall = ({"verdict": "better", "recommend": "document_lookups",
+                    "line": "Better at document lookups than the starting model: 10 of 12 passed, against 6."}
+                   if verdict == "better" else
+                   {"verdict": "no_difference", "recommend": None,
+                    "line": "No clear difference from the starting model. Not used."})
     table = {key: {labels[kind]: [passed[kind][key], totals[kind]] for kind in totals if kind != "own_work"}
              for key in ("base", "v1", "main")}
     return {
-        "format": model_compare.FORMAT, "schema_version": 1, "version": 1, "release_id": "rel_l2c2",
+        "format": model_compare.FORMAT, "version": 1, "release_id": "rel_l2c2",
+        "schema_version": model_compare.SCHEMA_VERSION if verdict == "trade_off" else 1,
         "compared_at": time.time() - 600, "seconds": 2950.0,
-        "arms": [
-            {"key": "base", "label": "the starting model", "role": "baseline", "ran": 40, "cached": 0,
-             "seconds_per_task": 6.2, "cloud_tokens_per_task": 0},
-            {"key": "v1", "label": "v1 (new)", "role": "new", "ran": 40, "cached": 0, "seconds_per_task": 4.8,
-             "cloud_tokens_per_task": 0},
-            {"key": "main", "label": main, "role": "main", "ran": 40, "cached": 40,
-             "seconds_per_task": 21.5, "cloud_tokens_per_task": 18_400},
-        ],
+        "arms": arms,
         "rows": rows, "overall": overall,
-        "note": f"Testing used 590K tokens (and 1.1M on this computer); {main}\u2019s results were reused.",
+        "note": note,
         "stopped": "", "left_out": [model_compare.CODING_NOTE], "baseline_unavailable": None,
         "main_unavailable": None,
         "details": {"visible": table, "hidden": {key: {"Your own work": [passed["own_work"][key], 10]}
@@ -9095,7 +9567,7 @@ def l2c2_learning(action: str, name: str = "", x_fixture_token: str = Header(def
         if not isinstance(comparisons, _FixtureComparisons) or comparisons.version is None:
             raise HTTPException(409, "Compare now first")
         comparisons._progress(comparisons.version, done=int(name or 0))  # noqa: SLF001
-    elif action == "compared":  # name: better | no_difference
+    elif action == "compared":  # name: better | no_difference | trade_off
         comparisons = runner.get().comparisons
         if isinstance(comparisons, _FixtureComparisons):
             comparisons.version = None
@@ -9297,6 +9769,80 @@ def n9_reset(x_fixture_token: str = Header(default="")) -> dict:
     try:
         conn.execute("DELETE FROM approval_requests WHERE id = 'n9-approval'")
         conn.execute("DELETE FROM task_runs WHERE id LIKE 'n9-%'")
+        conn.commit()
+    finally:
+        conn.close()
+    return {"ok": True}
+
+
+_X5_TASK = "Order replies"
+_X5_FILES = {
+    "Made-up Telegram": "outbox/2026-12-04 090212 made-up-telegram-order-replies.md",
+    "Made-up Slack": "outbox/2026-12-04 090212 made-up-slack-order-replies.md",
+}
+_X5_TARGETS = ("made-up-telegram", "made-up-email", "made-up-slack")
+
+
+@app.post("/__x5_fixture/outbox")
+def x5_outbox(x_fixture_token: str = Header(default="")) -> dict:
+    """As a sandbox shows it (X5): its made-up delivery targets, a brought workflow delivering to the made-up
+    Telegram and Slack, and a finished run whose delivery went to the made-up outbox, each file attached to the
+    run's chat. Nothing is scheduled or run."""
+    from datetime import datetime, timedelta
+
+    predecessor._authorize(x_fixture_token)
+    from row_bot import sandbox_outbox, tasks
+    from row_bot.application.attachments import register_attachment
+    from row_bot.channels import registry
+
+    for name in _X5_TARGETS:
+        if registry.get(name) is None:
+            registry.register(sandbox_outbox.MadeUpChannel(name))
+    for task in tasks.list_tasks():
+        if task["name"] == _X5_TASK:
+            tasks.delete_task(task["id"])
+    task_id = tasks.create_task(
+        _X5_TASK, description="Drafts a reply to each new order.", icon="\U0001f4e6",
+        prompts=["Draft a reply to each new order in orders/."], schedule="daily:09:00", enabled=False,
+        channels=["made-up-telegram", "made-up-slack"], apply_default_skills=False)
+    thread_id = tasks._prepare_task_thread(tasks.get_task(task_id))
+    started = datetime.now() - timedelta(minutes=20)
+    actions = []
+    for kind, name in _X5_FILES.items():
+        body = (f"# {_X5_TASK}\n\n{kind} · to you · 2026-12-04 090212\n\n"
+                "Order 1042: thanks, it ships Friday.\nOrder 1043: the blue one is back next week.\n")
+        file = register_attachment(thread_id, name.rsplit("/", 1)[-1], body.encode("utf-8"),
+                                   text_type="text/markdown")["attachment_ref"]
+        actions.append({"tool": "made_up_outbox", "title": "Made-up outbox",
+                        "result": sandbox_outbox.sent_line(name), "link": "", "file": file})
+    conn = tasks._get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO task_runs (id,task_id,thread_id,started_at,finished_at,status,status_message,steps_total,"
+            "steps_done,task_name,task_icon,notice,actions_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("x5-delivered", task_id, thread_id, started.isoformat(), (started + timedelta(minutes=2)).isoformat(),
+             "completed", sandbox_outbox.sent_line(_X5_FILES["Made-up Telegram"]), 1, 1, _X5_TASK, "\U0001f4e6", "Finished.",
+             json.dumps(actions)))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"task_id": task_id}
+
+
+@app.post("/__x5_fixture/reset")
+def x5_reset(x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot import tasks
+    from row_bot.channels import registry
+
+    for task in tasks.list_tasks():
+        if task["name"] == _X5_TASK:
+            tasks.delete_task(task["id"])
+    for name in _X5_TARGETS:
+        registry.unregister(name)
+    conn = tasks._get_conn()
+    try:
+        conn.execute("DELETE FROM task_runs WHERE id LIKE 'x5-%'")
         conn.commit()
     finally:
         conn.close()

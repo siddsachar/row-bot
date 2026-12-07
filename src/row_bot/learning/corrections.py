@@ -190,6 +190,8 @@ _VIDEO_PANEL_ACTIONS = frozenset({"comment", "swap", "new_take", "make"})
 # Like a tapped answer button, it is the person's own answer, never a correction of the reply that drew it.
 _SURFACE_NOTE = "surface"
 _SHOWN_KEY = "platform_public_content"
+# Retry sent the person's last message again as a new one (``threads.RETRIED_KEY``): a retry signal, never new words.
+_RETRIED_KEY = "retried"
 _VOICE_FRONT_KEY = "voice_front"  # V4: a line Live voice's speech model said itself, saved after its run
 _REPLIES = frozenset({"ai", "AIMessageChunk"})
 
@@ -290,7 +292,7 @@ def _persons(request: Mapping[str, Any] | None) -> list[tuple[int, str, bool, bo
                              data.get("content") if isinstance(data, Mapping) else None)
         if text:
             panel = kwargs.get(_VIDEO_PANEL_KEY)
-            tapped = pressed or isinstance(kwargs.get(_TAPPED_KEY), Mapping) or (
+            tapped = pressed or isinstance(kwargs.get(_TAPPED_KEY), Mapping) or bool(kwargs.get(_RETRIED_KEY)) or (
                 isinstance(panel, Mapping) and panel.get("action") in _VIDEO_PANEL_ACTIONS)
             found.append((index, text, bool(kwargs.get(_MID_TURN_KEY)), tapped))
     return found
@@ -560,25 +562,37 @@ def accepted_redo(store: LearningStore, decision: Decision, *, clock: Callable[[
     A redo follows a confirmed next-message correction of the decision's reply, or the app's
     Retry of its turn. A redo that was itself corrected leads on to its own redo."""
 
+    chain, accepted = redo_chain(store, decision, clock=clock, book=book)
+    return chain[-1] if accepted else None
+
+
+def redo_chain(store: LearningStore, decision: Decision, *, clock: Callable[[], float] | None = None,
+               book: Book | None = None) -> tuple[list[Episode], bool]:
+    """The turns that redid ``decision`` one after another (a redo the person corrected in turn leads on to its
+    own, at most :data:`MAX_REDO_HOPS`), and whether the person accepted the last: the turns between a correction
+    and its corrected action (:func:`accepted_redo`)."""
+
     book = book or Book(store)
     now = float(clock()) if clock is not None else store.now()
+    chain: list[Episode] = []
     current = decision
     for _ in range(MAX_REDO_HOPS):
         episode = book.episodes.get(current.episode_id)
         if episode is None:
-            return None
+            break
         reply = current if current.kind == "model_call" and current is _last_call(book, current) else _last_call(
             book, current)
         redo = (_corrected_by_next_message(book, reply) if reply is not None else None) or _retried(book, episode)
         if redo is None:
-            return None
+            break
+        chain.append(redo)
         if _accepted(book, redo, now):
-            return redo
+            return chain, True
         calls = book.calls.get(redo.id) or []
         if not calls:
-            return None
+            break
         current = calls[-1]
-    return None
+    return chain, False
 
 
 def first_call(book: Book, episode: Episode) -> Decision | None:
@@ -644,5 +658,6 @@ __all__ = [
     "person_text",
     "precision",
     "problem_call",
+    "redo_chain",
     "withdraws",
 ]

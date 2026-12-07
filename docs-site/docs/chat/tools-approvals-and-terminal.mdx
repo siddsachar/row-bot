@@ -15,6 +15,19 @@ With **Only the ones a request needs (recommended)** in Settings › Tools, the 
 
 Discovery does not widen permissions. The selected provider, Agent Profile, workspace policy, approval mode, and execution budget still apply. Live and reopened traces group results under the real integration name. See [Progressive Tools And Skills](/docs/guides/progressive-tools-and-skills) for the complete flow and the eager compatibility option.
 
+### Optional compact tool schemas
+
+For a process launched with `ROW_BOT_LOW_LATENCY=1`, fewer built-in tool schemas
+are sent on every model call. Files, shell, memory, conversation search and
+calculator tools stay eligible for direct use; other authorized tools remain
+available through the existing discovery flow. Small-context restrictions,
+explicit Agent Profile tool lists and approval rules still apply. The setting
+is off by default; unset it to restore the ordinary tool selection.
+
+This reduces schema size, but tasks that need deferred tools may need an extra
+discovery step. It does not change recall ranking or history retrieval, and is
+not a guarantee of faster answers for every task or model.
+
 ## How Tool Use Appears
 
 <Screenshot id="chat-tool-trace" alt="Row-Bot conversation with a folded tool step and its results." caption="Tool steps fold into one line per turn; open one to see each call, what came back, and whether approval was needed." />
@@ -175,9 +188,9 @@ Row-Bot can also show the page at **phone**, **tablet** or **desktop** size (and
 Ask Row-Bot to record what it does in its browser and it asks first, then records the conversation's page to a video saved to the conversation's files. Recording the whole screen works through [Computer Use](/docs/computer-use) and needs it set up.
 
 - **While it records**, the conversation shows **Recording · 0:42** with **Stop**, and Buddy shows **Recording the browser** (or **the screen**).
-- **It stops** when Row-Bot or you stop it, at its time limit (5 minutes unless asked otherwise; at most an hour), before the video gets too large for the chat (200 MB), when its conversation is deleted, and when Row-Bot quits. Stopping needs no approval.
-- **The video** (MP4) is saved to the conversation's files, with a player, among the reply's working files. When the recording is what you asked for, Row-Bot shows it as the final.
-- **Made to be watched**: browser recordings are 1920×1080 at 30 frames a second, sharp enough to zoom in on. While one records, the page keeps that 16:9 desktop size whatever size the Browser pane is (a phone or tablet size Row-Bot chose stays that shape), so the video fills its frame. While one records, Row-Bot's clicks, typing and scrolling go at a viewer's pace, and a drawn pointer glides to each control and rings where it clicks.
+- **It stops** when Row-Bot or you stop it, when its conversation is deleted, and when Row-Bot quits. Stopping needs no approval. A browser recording has no time limit: a long one carries on in parts, each small enough for the chat (under 200 MB), and stops only if the disk has no room for another part.
+- **The video** (MP4) is saved to the conversation's files, with a player, among the reply's working files; a long recording shows each part with its own player, and a video made from it joins them. When the recording is what you asked for, Row-Bot shows it as the final.
+- **Made to be watched**: browser recordings are 1920×1080 at 30 frames a second, sharp enough to zoom in on. While one records, the page keeps that 16:9 desktop size whatever size the Browser pane is (a phone or tablet size Row-Bot chose stays that shape), so the video fills its frame. While one records, Row-Bot's clicks, typing and scrolling go at a viewer's pace. No pointer is drawn into the recording unless you ask for one (then it glides to each control and rings where it clicks); a video made from the recording rings each click itself.
 - **Beats**: as it works, Row-Bot marks moments as **live** (worth watching as it happens), **work** (a wait or busy stretch) or **cut** (leave it out). Ask for a video of the recording and Row-Bot makes one from its beats: live stretches as they happened, work sped up 4× with its badge, cuts left out. Edit it in the Video panel like any other.
 - **Hidden in browser recordings**: pages with a password, one-time code or card field, and anything shown while you've taken over the browser, record as a blank frame.
 - Recording needs Row-Bot's video support, which comes with the full install; Row-Bot says so if it's missing.

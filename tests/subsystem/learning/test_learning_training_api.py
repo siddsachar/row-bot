@@ -16,7 +16,7 @@ from row_bot.api.v1.schemas import LearningReceipt, LearningSnapshot, LearningTr
 from row_bot.learning import runner as runner_module
 from row_bot.learning.store import LearningStore
 from row_bot.learning.training import jobs as training_jobs
-from row_bot.learning.training import protocol
+from row_bot.learning.training import protocol, releases
 from tests.fixtures.learning import FakeDataset, FakeEngine, FakeLease, save_learning_settings
 from tests.subsystem.client_protocol.test_settings_snapshot_api import api
 
@@ -90,6 +90,47 @@ def _supervisor():
     return runner_module.get().supervisor
 
 
+def test_the_snapshot_never_counts_the_examples_and_says_they_are_being_counted(on, engine, monkeypatch):
+    # L-4: a cold count compiled every example on the request (over a minute on a profile of about a thousand
+    # chats), so GET /api/v1/learning answered that late and Home showed no Learning tab meanwhile. The count is
+    # made on its own thread; the snapshot says it's under way, then shows it, with the same meaning.
+    import threading
+    import time
+
+    from row_bot.learning.training import dataset as dataset_module
+    from row_bot.learning.training.planner import Planner
+
+    client, headers, _ = on
+    real = dataset_module.compile_dataset
+    release = threading.Event()
+    counted_on: list[str] = []
+
+    def slow(*args, **kwargs):
+        counted_on.append(threading.current_thread().name)
+        release.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(dataset_module, "compile_dataset", slow)
+    planner = Planner(jobs=_supervisor().jobs, engine=engine, roots=lambda: ())
+    runner_module.configure(planner=planner)
+
+    started = time.monotonic()
+    counting = _snapshot(client, headers)
+    assert time.monotonic() - started < 5
+    assert counting["training"]["runner"] == {"state": "nothing_to_do", "reason": "counting"}
+    assert counting["personal_model"]["examples"] is None
+    assert _training(client, headers)["runner"]["reason"] == "counting"  # Monitor's poll waits for it no more
+
+    release.set()
+    deadline = time.monotonic() + 10
+    while planner.counting() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    counted = _snapshot(client, headers)
+    assert counted["training"]["runner"] == {"state": "nothing_to_do", "reason": "no_data"}
+    assert counted["personal_model"]["examples"]["examples"] == 0 and counted["personal_model"]["examples"]["needed"] > 0
+    assert counted_on == ["learning-examples-count"]  # one count, never on a request
+
+
 def test_with_no_training_engine_the_snapshot_says_nothing_can_train_yet(on):
     client, headers, _ = on
     training = _snapshot(client, headers)["training"]
@@ -144,6 +185,109 @@ def test_training_actions_refuse_a_run_that_changed_or_nothing_to_train(on, engi
     _ok(_command(client, headers, "pause"))
     _refused(_command(client, headers, "train_now", job_id=job.id), "learning_paused")
     assert engine.commands == []
+
+
+def test_train_now_frees_row_bots_own_idle_chat_model_or_says_the_card_is_what_it_waits_for(on, engine):
+    # L-2: one chat on a local model, and Train now waited for Ollama's 30-minute keep-alive.
+    client, headers, _ = on
+    held = {"own": True, "other": False}
+    released: list[bool] = []
+
+    def release() -> bool:
+        released.append(held["own"])
+        found, held["own"] = held["own"], False
+        return found
+
+    _supervisor().gpu_free = lambda: not held["own"] and not held["other"]
+    _supervisor().release_idle = release
+    job = _supervisor().jobs.plan(steps_total=10, checkpoint_every=5)
+
+    assert _ok(_command(client, headers, "train_now", job_id=job.id))["summary"] == "Training started."
+    assert released == [True]
+    _supervisor().wait_for(lambda job: job.state == "running")
+    _ok(_command(client, headers, "stop_training", job_id=job.id))
+
+    held.update(own=True, other=True)  # another app holds the card too
+    receipt = _ok(_command(client, headers, "continue_training", job_id=job.id))
+    assert receipt["summary"] == "Training starts when the graphics card is free."
+    training = receipt["snapshot"]["training"]
+    assert training["state"] == "waiting" and training["runner"] == {"state": "waiting", "reason": "gpu_busy"}
+
+
+class _Ready:
+    """The examples pass (685, several kinds of work); automatic planning's next pass is a while off."""
+
+    def __init__(self) -> None:
+        from row_bot.learning.training.dataset import DatasetSummary
+
+        self.count = DatasetSummary(examples=685, needed=90, new_examples=685, left_out=0, at=0.0,
+                                    starts={"search_notes": 300, "read_file": 200, "": 185})
+        self.asked: list[bool] = []
+
+    def summary(self, *, compute: bool = True):
+        return self.count
+
+    def blocked(self, summary, *, retrain: bool = False):
+        return None
+
+    def due(self) -> bool:
+        return False
+
+    def recipe(self):
+        from row_bot.learning.training import recipes
+
+        return recipes.load("16gb")
+
+    def forget(self) -> None:
+        return None
+
+    def plan(self, *, force: bool = False, retrain: bool = False):
+        from row_bot.learning.training.planner import PlanOutcome
+
+        self.asked.append(force)
+        if not force:
+            return PlanOutcome(reason="later", summary=self.count)
+        return PlanOutcome(job=_supervisor().jobs.plan(steps_total=10, checkpoint_every=5), summary=self.count)
+
+
+def test_while_examples_are_got_ready_train_now_plans_them_at_once_and_starts(on, engine):
+    # L-5: "Getting 685 examples ready to train…" had no Train now for up to half an hour.
+    client, headers, _ = on
+    planner = _Ready()
+    runner_module.configure(planner=planner)
+    training = _training(client, headers)
+    assert training["state"] == "none" and training["can_train_now"] is True
+    assert training["runner"] == {"state": "nothing_to_do", "reason": "planning"}
+
+    receipt = _ok(_command(client, headers, "train_now"))
+
+    assert receipt["summary"] == "Training started." and planner.asked == [True]
+    assert receipt["snapshot"]["training"]["state"] in ("preparing", "running")
+
+
+def test_a_version_that_couldnt_start_waits_for_the_person_and_train_now_trains_a_new_one(on, engine):
+    # L-7: v2 was planned for quiet hours while v1, which failed its ready check, still waited for the person.
+    client, headers, data = on
+    planner = _Ready()
+    runner_module.configure(planner=planner)
+    jobs = _supervisor().jobs
+    first = jobs.plan(steps_total=10, checkpoint_every=5)
+    releases.write_state(releases.version_dir(1, data), releases.VersionState(
+        version=1, phase=releases.RUNTIME_FAILED, job_id=first.id, failure="tool_turn_failed"))
+    for state in ("preparing", "running", "evaluating"):
+        jobs.move(first.id, state)
+    runner_module.get().check()
+
+    training = _training(client, headers)
+    assert (training["state"], training["version"], training["can_train_now"]) == ("evaluating", 1, True)
+    assert training["runner"] == {"state": "trained", "reason": "couldnt_start"}
+    assert len(jobs.all()) == 1 and planner.asked == []
+
+    receipt = _ok(_command(client, headers, "train_now", job_id=first.id))
+
+    assert receipt["summary"] == "Training started." and planner.asked == [True]
+    assert receipt["snapshot"]["training"]["version"] == 2
+    assert jobs.get(first.id).state == "evaluating"  # v1 keeps Try again and Change where it runs
 
 
 def test_out_of_gpu_memory_shows_its_reason_and_recommended_settings_plan_it_again(on, engine):

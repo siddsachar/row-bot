@@ -746,26 +746,43 @@ function PaneStatus({
 }) {
   if (status !== 'running') return null;
   if (asked) {
-    // The question's recommended option (else its first) answers it here;
-    // the others, and an answer in words, are on its card in the chat.
+    // A recommended option answers it here in one press. With none, each of
+    // a few options is offered alike, so none is picked for the person (F14);
+    // more, and an answer in words, are on its card in the chat.
     const options = asked.question.options;
-    const choice = Math.max(
-      0,
-      options.findIndex((option) => option.recommended),
-    );
+    const recommended = options.findIndex((option) => option.recommended);
+    const choices =
+      recommended >= 0
+        ? [recommended]
+        : options.length <= 3
+          ? options.map((_option, index) => index)
+          : [];
     return (
-      <div className="browser-status" data-tone="accent" role="status">
+      <div
+        className="browser-status"
+        data-tone="accent"
+        data-choices={choices.length > 0 || undefined}
+        role="status"
+      >
         <KeyRound size={16} aria-hidden className="browser-status-icon" />
         <span className="browser-status-text">
           <strong>Row-Bot is waiting for you.</strong> {asked.question.question}
+          {!choices.length && ' Answer it in the chat.'}
         </span>
-        <Button
-          variant="primary"
-          disabled={busy}
-          onClick={() => onAnswer(choice)}
-        >
-          {options[choice]?.label ?? 'Done'}
-        </Button>
+        {choices.length > 0 && (
+          <span className="browser-status-choices">
+            {choices.map((choice) => (
+              <Button
+                key={choice}
+                variant={recommended >= 0 ? 'primary' : 'secondary'}
+                disabled={busy}
+                onClick={() => onAnswer(choice)}
+              >
+                {options[choice]?.label ?? 'Done'}
+              </Button>
+            ))}
+          </span>
+        )}
       </div>
     );
   }

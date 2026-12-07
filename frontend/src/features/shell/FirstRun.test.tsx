@@ -29,6 +29,7 @@ const mock = vi.hoisted(() => ({
     openRouterSignIn: vi.fn(),
     cancelOpenRouterSignIn: vi.fn(),
   },
+  platform: { openExternal: vi.fn(async () => null) },
 }));
 
 /** The parts of /system/updates the first run reads. */
@@ -44,7 +45,10 @@ vi.mock('../../runtime', async () => {
   const { createContext } = await import('react');
   return {
     RuntimeContext: createContext(null),
-    useRuntime: () => ({ controller: mock.controller }),
+    useRuntime: () => ({
+      controller: mock.controller,
+      platform: mock.platform,
+    }),
   };
 });
 
@@ -565,6 +569,9 @@ it('Try it free signs in to OpenRouter only when asked, then offers its free mod
   expect(
     await within(panel).findByText(/Finish signing in on the OpenRouter page/),
   ).toBeVisible();
+  // The page opens from this window, in its own browser (V3).
+  expect(mock.platform.openExternal).toHaveBeenCalledWith(flow('waiting').url);
+  expect(within(panel).queryByRole('alert')).toBeNull();
   expect(
     within(panel).getByRole('link', { name: 'Open the page again' }),
   ).toHaveAttribute('href', flow('waiting').url);
@@ -747,6 +754,28 @@ it('On this computer shows what is running first, then every way to run models a
   await waitFor(() =>
     expect(mock.controller.localServers).toHaveBeenCalledTimes(2),
   );
+});
+
+it('names the port Ollama really answers on, not always its default (G20)', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(localModels());
+  mock.controller.localServers.mockResolvedValue({
+    schema_version: 1,
+    servers: [],
+  });
+  mock.controller.localRuntime.mockResolvedValue({
+    ...runtime('running', ['qwen3.5:9b']),
+    port: 11435,
+  });
+  show();
+  fireEvent.click(
+    await screen.findByRole('button', { name: /On this computer/ }),
+  );
+  const found = await screen.findByRole('region', {
+    name: 'Found on this computer',
+  });
+  await waitFor(() => expect(found).toHaveTextContent('Ollama'));
+  expect(found).toHaveTextContent('port 11435');
+  expect(found).not.toHaveTextContent('port 11434');
 });
 
 it('Use on a model of a found server connects it and makes the model the default', async () => {

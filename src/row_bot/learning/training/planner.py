@@ -1,10 +1,13 @@
 """Planning personal-model training from the dataset (L2c).
 
-The quiet-hours runner asks the planner, once a while, whether a run should be planned:
+The quiet-hours runner asks the planner whether a run should be planned: every half hour, and at once when the
+count the last plan stopped at passes (L-5). The person's Train now plans at once:
 
 - the computer can train (the engine and the starting model are installed);
 - the dataset (``dataset.py``) holds at least the recipe's minimum of examples, or the Personal
   model says "Needs more examples" (with the count so far);
+- they cover several kinds of work (``DatasetSummary.varied``, FL13), or the Personal model says
+  "Needs more varied examples";
 - since the newest version, enough new examples arrived (the recipe's ``min_new_examples``), or
   the version is up to date.
 
@@ -40,7 +43,8 @@ MEASURE_SECONDS = 900.0
 
 @dataclass(frozen=True)
 class PlanOutcome:
-    """What planning did: a job, or why not (``no_data``, ``up_to_date``, ``no_engine``, ``failed``)."""
+    """What planning did: a job, or why not (``no_data``, ``narrow_data``, ``up_to_date``, ``no_engine``,
+    ``failed``)."""
 
     job: Any = None
     reason: str | None = None
@@ -126,8 +130,16 @@ class Planner:
         # engine leaves out any that don't fit when it trains (its own rule, the same as here).
         self.backend = backend
         self._lock = threading.Lock()
+        self._planning = threading.Lock()  # one plan at a time (the runner, Train now, Retrain without it)
         self._summary: dataset_module.DatasetSummary | None = None
         self._planned_at = 0.0
+        # The last plan stopped at the count (too few examples, too narrow, nothing new): the next one runs as
+        # soon as the count passes, not when the spacing allows (L-5).
+        self._stopped = False
+        # The count made on its own thread for the screens (L-4), and when the last one started.
+        self._count_lock = threading.Lock()
+        self._counting: threading.Thread | None = None
+        self._count_started: float | None = None
 
     @property
     def root(self) -> Path:
@@ -181,13 +193,24 @@ class Planner:
     # ── The count the Personal model view shows ─────────────────────────
 
     def summary(self, *, compute: bool = True) -> dataset_module.DatasetSummary | None:
-        """How many examples there are (estimated lengths; nothing is written), cached for a while."""
+        """How many examples there are (estimated lengths; nothing is written), cached for a while.
 
+        Counting compiles every example (over a minute on a large profile). ``compute=False``, the screens' read
+        (L-4), never counts and never waits for a count: it returns the count as last made, and one that is
+        missing or old is made again on a thread of its own (:meth:`counting`), the screens told when it's done.
+        ``compute=True`` (the runner's own loop, planning) counts here when the cached count is old."""
+
+        cached = self._summary
+        if cached is not None and self.clock() - cached.at < SUMMARY_SECONDS:
+            return cached
+        if not compute:
+            self._count_later()
+            return cached
         with self._lock:
             cached = self._summary
-            if cached is not None and (not compute or self.clock() - cached.at < SUMMARY_SECONDS):
-                return cached
-            if not compute or not self.jobs.store.exists():
+            if cached is not None and self.clock() - cached.at < SUMMARY_SECONDS:
+                return cached  # counted meanwhile
+            if not self.jobs.store.exists():
                 return cached
             recipe = self.recipe()
             try:
@@ -202,41 +225,99 @@ class Planner:
                                                      at=float(self.clock()))
             return self._summary
 
+    def counting(self) -> bool:
+        """The screens' count is being made now, on its own thread ("Counting your examples…")."""
+
+        thread = self._counting
+        return thread is not None and thread.is_alive()
+
+    def _count_later(self) -> None:
+        """Make the count on a thread of its own: one at a time, and at most once every ``SUMMARY_SECONDS``
+        (one that found nothing to count, or failed, isn't tried again on every read)."""
+
+        with self._count_lock:
+            if self.counting() or not self.jobs.store.exists():
+                return
+            if self._count_started is not None and self.clock() - self._count_started < SUMMARY_SECONDS:
+                return
+            self._count_started = float(self.clock())
+            self._counting = threading.Thread(target=self._count, name="learning-examples-count", daemon=True)
+            self._counting.start()
+
+    def _count(self) -> None:
+        try:
+            self.summary(compute=True)
+        finally:
+            with self._count_lock:
+                self._counting = None
+            gate.changed()  # every screen reads Learning again: the count, or no longer counting (O127)
+
     def forget(self) -> None:
         with self._lock:
             self._summary = None
             self._planned_at = 0.0
+            self._stopped = False
+        with self._count_lock:
+            self._count_started = None
 
     # ── Planning ─────────────────────────────────────────────────────────
 
+    def blocked(self, summary: dataset_module.DatasetSummary | None, *, retrain: bool = False) -> str | None:
+        """Why this count doesn't plan a run: ``no_data`` (too few examples), ``narrow_data`` (mostly one kind
+        of work, FL13) or ``up_to_date`` (too few new since the newest version, unless a retrain was asked);
+        None when it would."""
+
+        if summary is None or not summary.enough:
+            return "no_data"
+        if not summary.varied:
+            return "narrow_data"
+        if summary.new_examples < self.recipe().min_new_examples and not retrain and self.trained_ids():
+            from row_bot.learning import versions
+
+            if not versions.retrain_waits(self._root, jobs=self.jobs):
+                return "up_to_date"
+        return None
+
     def due(self) -> bool:
-        return self.clock() - self._planned_at >= PLAN_SECONDS
+        """Whether automatic planning runs now: every ``PLAN_SECONDS`` (a plan compiles every example), and at
+        once when the last plan stopped at the count and the count now passes (L-5)."""
+
+        if self.clock() - self._planned_at >= PLAN_SECONDS:
+            return True
+        return self._stopped and self.blocked(self.summary(compute=False)) is None
 
     def plan(self, *, force: bool = False, retrain: bool = False) -> PlanOutcome:
         """Plan a run when there is enough (new) work to train on. Never while one is current.
 
+        ``force``: the person asked (Train now, Retrain without it): it plans now, whatever the spacing, and a
+        version that couldn't start doesn't hold it back (L-7).
         ``retrain``: "Retrain without it" (O6): a deleted chat's examples are already gone from the
         data, so the next version is planned now, without waiting for new examples."""
 
+        with self._planning:
+            return self._plan(force=force, retrain=retrain)
+
+    def _plan(self, *, force: bool, retrain: bool) -> PlanOutcome:
         if not force and not self.due():
             return PlanOutcome(reason="later", summary=self._summary)
         self._planned_at = float(self.clock())
+        self._stopped = False
         if not self.engine.ready():
             return PlanOutcome(reason="no_engine")
         if self.jobs.store.exists():
             from row_bot.learning.training import releases
 
-            if releases.holds_back(self.jobs.current(), self._root):
+            if releases.holds_back(self.jobs.current(), self._root, asked=force):
                 return PlanOutcome(reason="current")
         summary = self.summary(compute=True)
         if summary is None:
             return PlanOutcome(reason="no_data")
+        reason = self.blocked(summary, retrain=retrain)
+        if reason is not None:
+            self._stopped = True
+            return PlanOutcome(reason=reason, summary=summary)
         recipe = self.recipe()
-        if not summary.enough:
-            return PlanOutcome(reason="no_data", summary=summary)
         trained = self.trained_ids()
-        if trained and summary.new_examples < recipe.min_new_examples and not retrain:
-            return PlanOutcome(reason="up_to_date", summary=summary)
         try:
             compiled = dataset_module.compile_dataset(
                 self.jobs.store, recipe, lookup=self._lookup, measure=self._measurer(),
@@ -247,10 +328,10 @@ class Planner:
         with self._lock:
             self._summary = dataset_module.summarize(compiled, recipe, trained_ids=trained, at=float(self.clock()))
             summary = self._summary
-        if compiled.examples < recipe.min_examples:
-            return PlanOutcome(reason="no_data", summary=summary)
-        if trained and summary.new_examples < recipe.min_new_examples and not retrain:
-            return PlanOutcome(reason="up_to_date", summary=summary)
+        # Measured, the count can fall short where the estimate passed: that waits for the spacing.
+        reason = self.blocked(summary, retrain=retrain)
+        if reason is not None:
+            return PlanOutcome(reason=reason, summary=summary)
         steps = recipe.steps_for(compiled.examples)
         job = self.jobs.plan(steps_total=steps, checkpoint_every=recipe.checkpoint_interval(steps),
                              recipe=recipe.spec(None if self.backend == "hugging_face" else _card_mib()),

@@ -8,10 +8,18 @@ from __future__ import annotations
 
 PACKS: dict[str, str] = {
     "empty": "Empty",
-    "shop": "A small shop, with its own web app and inbox",
-    "charity": "A charity's documents",
+    "shop": "Small shop",
+    "charity": "Charity documents",
     "paperwork": "Household paperwork",
     "code": "Sample code",
+}
+# What each one holds, under its name in Settings.
+ABOUT: dict[str, str] = {
+    "empty": "Nothing in its workspace yet.",
+    "shop": "A made-up tea shop, with its own web app, orders and an inbox.",
+    "charity": "A made-up charity's annual report draft, donations and volunteer rota.",
+    "paperwork": "Made-up energy bill, insurance renewal and council tax letters.",
+    "code": "A small to-do app in Python, with its tests.",
 }
 
 FILES: dict[str, dict[str, str]] = {

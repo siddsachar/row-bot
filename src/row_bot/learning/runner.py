@@ -19,11 +19,14 @@ looks at what is due, after Dream, in this order:
 - a run started with **Train now** and paused because the person used Row-Bot
   continues as soon as the computer is free again, whatever the hour;
 - a run that stopped for the person (their Stop, Row-Bot closing, the engine stopping)
-  waits for Continue or Discard.
+  waits for Continue or Discard;
+- a version that couldn't start waits for the person too: the next one is planned when they
+  ask (Train now), never by itself (L-7).
 
 Until the training engine and starting model are downloaded (L2b) and L2c gives it a dataset
 it finds nothing to do, and its :meth:`LearningRunner.status` says why (``no_engine``,
-``no_data``). It never runs while
+``no_data``). The status, which the screens read, never counts the examples: only this loop
+does (``counting`` until a count is made, L-4). It never runs while
 Learning is off or paused; it starts no thread and imports nothing until Learning is on.
 """
 
@@ -509,15 +512,32 @@ class LearningRunner:
             outcome = self.planner.plan()
             if outcome.job is not None:
                 return RunnerStatus("scheduled", "planned"), outcome.job
-        summary = self.planner.summary(compute=True)
-        if summary is None or not summary.enough:
-            return RunnerStatus("nothing_to_do", "no_data"), None
+        # Only this loop counts in place; a screen's read never does (L-4): it says so while the count is made.
+        summary = self.planner.summary(compute=act)
+        if summary is None and not act and self.planner.counting():
+            return RunnerStatus("nothing_to_do", "counting"), None
+        reason = self.planner.blocked(summary)
+        if reason == "up_to_date":
+            return RunnerStatus("trained", "up_to_date"), None
+        # "planning": the count passes and the next pass plans it (at once after a wait for the count, L-5).
+        return RunnerStatus("nothing_to_do", reason or "planning"), None
+
+    def _trained(self, job: Any) -> RunnerStatus:
         from row_bot.learning.training import releases
 
-        if (releases.latest_state(self._root, started=True) is not None
-                and summary.new_examples < self.planner.recipe().min_new_examples):
-            return RunnerStatus("trained", "up_to_date"), None
-        return RunnerStatus("nothing_to_do", "planning"), None
+        # L-7: a version that couldn't start holds the next one back until the person chooses.
+        return RunnerStatus("trained", "couldnt_start" if releases.start_failed(job, self._root) else None)
+
+    def plan_now(self) -> Any:
+        """Train now with no run to train (L-5, L-7): while the examples pass and wait for the next pass, or
+        after a version that couldn't start, the next version is planned at once. Returns the plan's outcome, or
+        None otherwise (a run is current and Train now trains it; Learning is off; the examples don't pass)."""
+
+        if self.status().reason not in ("planning", "couldnt_start"):
+            return None
+        hugging_face = gate.read_settings(self._root).train_where == "hugging_face"
+        planner = self.remote_planner if hugging_face else self.planner
+        return planner.plan(force=True) if planner is not None else None
 
     def _decide(self, act: bool) -> RunnerStatus:
         settings = gate.read_settings(self._root)
@@ -527,11 +547,6 @@ class LearningRunner:
             return RunnerStatus("paused")
         supervisor = self.supervisor
         job = supervisor.jobs.current() if supervisor.jobs.store.exists() else None
-        if job is not None and job.state == "evaluating":
-            from row_bot.learning.training import releases
-
-            if not releases.holds_back(job, self._root):
-                job = None  # its version couldn't start: the next one is planned (it stays listed)
         if settings.train_where == "hugging_face" and self.remote is not None:
             return self._decide_remote(settings, job, act)
         if supervisor.training() and (job is None or job.state in jobs_module.LIVE):
@@ -546,7 +561,7 @@ class LearningRunner:
         if job.state == "failed":
             return RunnerStatus("failed", job.error_code)
         if job.state in ("evaluating", "ready", "trial", "in_use"):
-            return RunnerStatus("trained")
+            return self._trained(job)
         if job.state == "paused" and job.pause_reason in HELD:
             return RunnerStatus("held", job.pause_reason)
         if job.state in jobs_module.LIVE:
@@ -603,14 +618,18 @@ class LearningRunner:
                     return RunnerStatus("nothing_to_do", outcome.reason or "no_data")
                 job = outcome.job
             else:
-                summary = planner.summary(compute=True)
+                summary = planner.summary(compute=act)
+                if summary is None and not act and planner.counting():
+                    return RunnerStatus("nothing_to_do", "counting")
                 if summary is None or not summary.enough:
                     return RunnerStatus("nothing_to_do", "no_data")
+                if not summary.varied:
+                    return RunnerStatus("nothing_to_do", "narrow_data")
                 return RunnerStatus("nothing_to_do", "planning")
         if job.state == "failed":
             return RunnerStatus("failed", job.error_code)
         if job.state in ("evaluating", "ready", "trial", "in_use"):
-            return RunnerStatus("trained")
+            return self._trained(job)
         if job.state == "unknown_remote":
             return RunnerStatus("training", "hf_unknown")
         if job.state in ("preparing", "running"):
