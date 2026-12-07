@@ -288,7 +288,11 @@ export default function VideoPanel({
         captions: edited.captions,
         brand: edited.brand,
         voice: edited.voice,
-        ...(edited.music !== view.music ? { music: edited.music } : {}),
+        ...(edited.musicFrom
+          ? { music_from: edited.musicFrom }
+          : edited.music !== view.music
+            ? { music: edited.music }
+            : {}),
         ...(cast.length ? { cast } : {}),
         ...lookChanges(view, edited.look),
         note: 'Edited in the panel',
@@ -719,8 +723,9 @@ export default function VideoPanel({
       <VideoMusic
         conversationId={conversationId}
         value={edited.music}
+        from={edited.musicFrom}
         disabled={!latest}
-        onChange={(music) => edit({ ...edited, music })}
+        onChange={(music, from) => edit({ ...edited, music, musicFrom: from })}
         onError={setError}
       />
       {speakers.length > 0 && (

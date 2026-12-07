@@ -196,6 +196,8 @@ export type VideoDraft = {
   voice: string;
   /** Its music: a sound file by name, `FIT`, or '' none. */
   music: string;
+  /** The person's track from another chat, by reference: copied into this one when saved. */
+  musicFrom?: string;
   /** Each character's voice: name -> voice. */
   cast: Record<string, string>;
   look: VideoLook;

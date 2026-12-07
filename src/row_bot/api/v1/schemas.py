@@ -6764,6 +6764,8 @@ class VideoProjectChange(WireModel):
     title: str = Field(default="", max_length=80)
     # Its music (V12): a sound file of the chat by name, "fit" (made to fit the cut) or "" none; left out, unchanged.
     music: str | None = Field(default=None, max_length=200)
+    # One of the person's own tracks from any chat (an upload's reference), copied into this one as its music (V15).
+    music_from: str | None = Field(default=None, max_length=200)
     music_volume: float | None = Field(default=None, ge=0, le=1)
     captions: bool | None = None
     brand: bool | None = None

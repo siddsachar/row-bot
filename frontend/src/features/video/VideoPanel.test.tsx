@@ -149,7 +149,27 @@ function setup(
     })),
     intent: vi.fn(async () => ({ status: 'accepted' })),
     showLatest: vi.fn(),
-    outputs: vi.fn(async () => ({ items: [{ name: 'our song.mp3' }] })),
+    outputs: vi.fn(async (filter: { conversation_id?: string }) => ({
+      items: filter.conversation_id
+        ? [{ name: 'our song.mp3' }]
+        : [
+            {
+              name: 'our song.mp3',
+              conversation_id: 'conversation-a',
+              ref: 'conversation-a:1',
+            },
+            {
+              name: 'road trip.mp3',
+              conversation_id: 'conversation-b',
+              ref: 'conversation-b:2',
+            },
+            {
+              name: 'road trip.mp3',
+              conversation_id: 'conversation-c',
+              ref: 'conversation-c:3',
+            },
+          ],
+    })),
     upload: vi.fn(async (_conversation: string, file: File) => ({
       name: file.name,
     })),
@@ -944,4 +964,25 @@ it('puts the person’s own music under the video: a track of the chat, or one a
       screen.getByRole('combobox', { name: 'Music for this video' }),
     ).toHaveValue('theme.mp3'),
   );
+});
+
+it('offers the person’s tracks from their other chats once each, and sends the one picked to be copied in (V15)', async () => {
+  const { controller } = setup();
+  const music = await screen.findByRole('combobox', {
+    name: 'Music for this video',
+  });
+  const library = await within(music).findByRole('group', {
+    name: 'Your other tracks',
+  });
+  expect(
+    within(library)
+      .getAllByRole('option')
+      .map((option) => option.textContent),
+  ).toEqual(['road trip.mp3']);
+  await userEvent.selectOptions(music, 'conversation-b:2');
+  expect(music).toHaveValue('conversation-b:2');
+  await userEvent.click(screen.getByRole('button', { name: 'Save and make' }));
+  const sent = vi.mocked(controller.changeVideoProject).mock.lastCall?.[1];
+  expect(sent).toMatchObject({ music_from: 'conversation-b:2' });
+  expect(sent).not.toHaveProperty('music');
 });

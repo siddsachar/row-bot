@@ -372,3 +372,42 @@ def test_the_panel_puts_the_persons_own_music_under_a_video(service, studio, mon
     assert (again["number"], again["music"]) == (2, "our song.mp3")
     [music] = [step for step in made[-1].steps if step.op == "sound" and step.role == "music"]
     assert music.source == "our song.mp3"
+
+
+def test_a_track_from_another_chat_is_copied_in_as_the_videos_music_and_only_a_sound_file(
+        service, studio, monkeypatch):  # noqa: F811
+    """V15's track library: the panel offers the person's tracks from their other chats; the one chosen is copied
+    into the video's chat, and the video is made with it there. A file that isn't sound is refused."""
+    from row_bot import threads, video_projects
+    from row_bot.application.attachments import list_conversation_files, register_attachment
+
+    made, run = [], video_edits._run
+    monkeypatch.setattr(video_edits, "_run", lambda edit, request: (made.append(request), run(edit, request))[1])
+
+    chat = threads.create_thread("Trip", seed_default_skills=False)
+    register_attachment(chat, "beach.mp4", _MP4)
+    other = threads.create_thread("Playlist", seed_default_skills=False)
+    song = register_attachment(other, "road trip.mp3", b"ID3\x04" + bytes(70), "audio/mpeg")
+    notes = register_attachment(other, "notes.txt", b"not a song")
+    project = video_projects.create(chat, "Trip", [{"source": "beach.mp4", "end": 3}])
+    video_projects.make(project, 1)
+    path = f"/api/v1/video-projects/{project.project_id}"
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        view = _made(client, headers, project.project_id)
+        scenes = [{key: scene[key] for key in ("scene_id", "source", "start", "end", "speed", "zoom", "card", "line")}
+                  for scene in view["scenes"]]
+        refused = client.put(path, headers=headers,
+                             json={"base": 1, "scenes": scenes, "music_from": notes["attachment_ref"]})
+        changed = client.put(path, headers=headers,
+                             json={"base": 1, "scenes": scenes, "music_from": song["attachment_ref"]})
+        assert changed.status_code == 200, changed.text
+        again = _made(client, headers, project.project_id)
+
+    assert refused.status_code == 422
+    assert (again["number"], again["music"]) == (2, "road trip.mp3")
+    assert "road trip.mp3" in [item["name"] for item in list_conversation_files(chat)], "copied into this chat"
+    assert "road trip.mp3" in [item["name"] for item in list_conversation_files(other)], "and kept in its own"
+    [music] = [step for step in made[-1].steps if step.op == "sound" and step.role == "music"]
+    assert music.source == "road trip.mp3"
