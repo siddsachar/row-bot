@@ -184,6 +184,8 @@ export type VideoDraft = {
   captions: boolean;
   brand: boolean;
   voice: string;
+  /** Its music: a sound file by name, `FIT`, or '' none. */
+  music: string;
   /** Each character's voice: name -> voice. */
   cast: Record<string, string>;
   look: VideoLook;
@@ -220,6 +222,7 @@ export function draftOf(view: VideoProjectView): VideoDraft {
     brand: view.brand,
     look: lookOf(view),
     voice: view.voice ?? '',
+    music: view.music,
     cast: Object.fromEntries(
       (view.cast ?? []).map((member) => [member.name, member.voice]),
     ),

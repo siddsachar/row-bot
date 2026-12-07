@@ -6757,6 +6757,8 @@ class VideoProjectChange(WireModel):
     base: int = Field(ge=1)
     scenes: list[VideoSceneWrite] = Field(min_length=1, max_length=200)
     title: str = Field(default="", max_length=80)
+    # Its music (V12): a sound file of the chat by name, "fit" (made to fit the cut) or "" none; left out, unchanged.
+    music: str | None = Field(default=None, max_length=200)
     music_volume: float | None = Field(default=None, ge=0, le=1)
     captions: bool | None = None
     brand: bool | None = None

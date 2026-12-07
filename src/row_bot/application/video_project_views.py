@@ -53,7 +53,8 @@ def change_video_project(project_id: str, body: dict[str, Any]) -> dict[str, Any
         _need_ffmpeg()
     try:
         version = video_projects.change(project, by="you", base=int(body["base"]), scenes=list(body["scenes"]),
-                                        title=body.get("title") or None, music_volume=body.get("music_volume"),
+                                        title=body.get("title") or None, music=body.get("music"),
+                                        music_volume=body.get("music_volume"),
                                         captions=body.get("captions"), brand=body.get("brand"),
                                         voice=body.get("voice"), note=body.get("note") or "Edited in the panel",
                                         cast=None if body.get("cast") is None

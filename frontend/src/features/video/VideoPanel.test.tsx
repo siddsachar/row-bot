@@ -149,6 +149,10 @@ function setup(
     })),
     intent: vi.fn(async () => ({ status: 'accepted' })),
     showLatest: vi.fn(),
+    outputs: vi.fn(async () => ({ items: [{ name: 'our song.mp3' }] })),
+    upload: vi.fn(async (_conversation: string, file: File) => ({
+      name: file.name,
+    })),
     settingsSnapshot: vi.fn(async () => ({
       voice: {
         tts_voice_options: [
@@ -889,4 +893,38 @@ it('after a make that reused unchanged scenes, the panel says which were drawn a
   expect(
     screen.queryByRole('button', { name: 'Approve scene 1' }),
   ).not.toBeInTheDocument();
+});
+
+it('puts the person’s own music under the video: a track of the chat, or one added here (V12)', async () => {
+  const { controller } = setup();
+  const music = await screen.findByRole('combobox', {
+    name: 'Music for this video',
+  });
+  await waitFor(() =>
+    expect(
+      within(music).getByRole('option', { name: 'our song.mp3' }),
+    ).toBeInTheDocument(),
+  );
+  expect(controller.outputs).toHaveBeenCalledWith(
+    { conversation_id: 'conversation-a', show: 'uploads', kind: 'audio' },
+    expect.anything(),
+  );
+  await userEvent.selectOptions(music, 'our song.mp3');
+  await userEvent.click(screen.getByRole('button', { name: 'Save and make' }));
+  expect(controller.changeVideoProject).toHaveBeenLastCalledWith(
+    'vid-1a2b3c4d',
+    expect.objectContaining({ music: 'our song.mp3' }),
+  );
+
+  const track = new File(['ID3'], 'theme.mp3', { type: 'audio/mpeg' });
+  const picker = screen
+    .getByRole('group', { name: 'Music' })
+    .querySelector('input[type="file"]') as HTMLInputElement;
+  await userEvent.upload(picker, track);
+  expect(controller.upload).toHaveBeenCalledWith('conversation-a', track);
+  await waitFor(() =>
+    expect(
+      screen.getByRole('combobox', { name: 'Music for this video' }),
+    ).toHaveValue('theme.mp3'),
+  );
 });

@@ -343,3 +343,32 @@ def test_the_panel_exports_a_portrait_post_and_reads_a_videos_publish_kit(servic
         assert [(item["shape"], item["name"]) for item in kit["thumbnails"]] == [("16:9", "Desk thumbnail 16x9.jpg")]
         assert [(item["format"], item["name"]) for item in kit["subtitles"]] == [("srt", "Desk.srt"),
                                                                                  ("vtt", "Desk.vtt")]
+
+
+def test_the_panel_puts_the_persons_own_music_under_a_video(service, studio, monkeypatch):  # noqa: F811
+    """V12: a music file the person added to the chat is chosen in the panel; the video is made with it."""
+    from row_bot import threads, video_projects
+    from row_bot.application.attachments import register_attachment
+
+    made, run = [], video_edits._run
+    monkeypatch.setattr(video_edits, "_run", lambda edit, request: (made.append(request), run(edit, request))[1])
+
+    chat = threads.create_thread("Trip", seed_default_skills=False)
+    register_attachment(chat, "beach.mp4", _MP4)
+    register_attachment(chat, "our song.mp3", b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\x00" * 64)
+    project = video_projects.create(chat, "Trip", [{"source": "beach.mp4", "end": 3}])
+    video_projects.make(project, 1)
+    path = f"/api/v1/video-projects/{project.project_id}"
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        view = _made(client, headers, project.project_id)
+        scenes = [{key: scene[key] for key in ("scene_id", "source", "start", "end", "speed", "zoom", "card", "line")}
+                  for scene in view["scenes"]]
+        changed = client.put(path, headers=headers, json={"base": 1, "scenes": scenes, "music": "our song.mp3"})
+        assert changed.status_code == 200, changed.text
+        again = _made(client, headers, project.project_id)
+
+    assert (again["number"], again["music"]) == (2, "our song.mp3")
+    [music] = [step for step in made[-1].steps if step.op == "sound" and step.role == "music"]
+    assert music.source == "our song.mp3"

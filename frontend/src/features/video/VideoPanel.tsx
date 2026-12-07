@@ -47,6 +47,7 @@ import { acquire, release } from './media-urls';
 import { PublishKit } from './PublishKit';
 import { StoryboardCard } from './StoryboardCard';
 import { useVoiceChoices, VideoBrandEditor } from './VideoBrandEditor';
+import { VideoMusic } from './VideoMusic';
 import { VideoTimeline } from './VideoTimeline';
 import {
   CAPTION_STYLES,
@@ -287,6 +288,7 @@ export default function VideoPanel({
         captions: edited.captions,
         brand: edited.brand,
         voice: edited.voice,
+        ...(edited.music !== view.music ? { music: edited.music } : {}),
         ...(cast.length ? { cast } : {}),
         ...lookChanges(view, edited.look),
         note: 'Edited in the panel',
@@ -714,6 +716,13 @@ export default function VideoPanel({
           <Blend size={16} aria-hidden />
         </IconButton>
       </div>
+      <VideoMusic
+        conversationId={conversationId}
+        value={edited.music}
+        disabled={!latest}
+        onChange={(music) => edit({ ...edited, music })}
+        onError={setError}
+      />
       {speakers.length > 0 && (
         <div className="video-cast" role="group" aria-label="Voices">
           <span className="video-cast-name">Voices</span>

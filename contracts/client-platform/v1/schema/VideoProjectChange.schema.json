@@ -298,6 +298,19 @@
       "default": null,
       "title": "Letterbox"
     },
+    "music": {
+      "anyOf": [
+        {
+          "maxLength": 200,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Music"
+    },
     "music_volume": {
       "anyOf": [
         {
