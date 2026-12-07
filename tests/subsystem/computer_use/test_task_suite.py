@@ -307,7 +307,8 @@ def test_the_persons_input_pauses_row_bot_and_it_goes_on_by_itself_without_askin
     # No "Carry on?": once the person stopped, Row-Bot looked again; the click aimed at the old picture wasn't made.
     assert turn.asked == []
     assert went_on.startswith("Paused 2 s while the person used the computer. Nothing was done for this call; this "
-                              "is the window now: go on from it.\nMicrosoft Edge")
+                              "is the window now: take your next step from it, not from your last "
+                              "picture.\nMicrosoft Edge")
     assert len(desktop.inputs) == clicks
     assert bar.shown[-1] == "Row-Bot is using Microsoft Edge"
     assert computer.status_snapshot()["state"] == "working"

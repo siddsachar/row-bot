@@ -161,8 +161,8 @@ def computer(
                     "on once they stop.")
         if fresh is not None:
             said = lead or "The person used the computer since your last picture. "
-            return _result(said + "Nothing was done for this call; this is the window now: go on from it.", fresh,
-                           thread_id)
+            return _result(said + "Nothing was done for this call; this is the window now: take your next step from it, "
+                           "not from your last picture.", fresh, thread_id)
         if action == "list_apps":
             result = lead + service.list_apps()
         elif action == "open_app":
