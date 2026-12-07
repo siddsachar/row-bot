@@ -104,8 +104,6 @@ BROWSER_SMOKE_SPECS = (
     "watches",
     "pages",
     "answer-components",
-    # Generative UI (G1): a reply's interface drawn from Row-Bot's controls, edited, pressed, kept on reload.
-    "generative-ui",
     "library-media",
     "video-panel",
     "sandboxes",
@@ -191,6 +189,9 @@ BROWSER_SMOKE_SPECS = (
     # made in a chat (generate, record with beats, make, review, change, present) and its Outputs pane, one tile
     # per output with versions and working files; desktop and phone, light and dark. Appended likewise.
     "media-finals",
+    # Generative UI (G1): a reply's interface drawn from Row-Bot's controls, edited, pressed, kept on reload.
+    # Appended likewise.
+    "generative-ui",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (
