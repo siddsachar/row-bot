@@ -172,6 +172,38 @@ def _parse_skill_text(text: str, filepath: pathlib.Path, source: str = "user") -
     )
 
 
+# Where a folder keeps its own skills, in the open Agent Skills layout (``<folder>/<name>/SKILL.md``) (F4).
+WORKSPACE_SKILL_FOLDERS = ("skills", ".agents/skills", ".claude/skills")
+_WORKSPACE_SKILLS_SHOWN = 20
+_WORKSPACE_SKILL_BYTES = 256 * 1024
+
+
+def workspace_skills(root: pathlib.Path) -> list[tuple[str, str, str]]:
+    """The skills *root* keeps in ``WORKSPACE_SKILL_FOLDERS``: each one's name, description and SKILL.md path
+    relative to *root*, at most ``_WORKSPACE_SKILLS_SHOWN``. A linked, oversized or unreadable file, or one
+    without a name in its frontmatter, is left out."""
+    found: list[tuple[str, str, str]] = []
+    for folder in WORKSPACE_SKILL_FOLDERS:
+        base = root / folder
+        if not base.is_dir() or base.is_symlink():
+            continue
+        for path in sorted(base.glob("*/SKILL.md")):
+            try:
+                if path.is_symlink() or not path.is_file() or path.stat().st_size > _WORKSPACE_SKILL_BYTES:
+                    continue
+                match = _FRONTMATTER_RE.match(path.read_text(encoding="utf-8-sig"))
+                meta = yaml.safe_load(match.group(1)) if match else None
+            except (OSError, UnicodeDecodeError, yaml.YAMLError):
+                continue
+            if not isinstance(meta, dict) or not meta.get("name"):
+                continue
+            description = " ".join(str(meta.get("description") or "").split())
+            found.append((str(meta["name"]), description, path.relative_to(root).as_posix()))
+            if len(found) >= _WORKSPACE_SKILLS_SHOWN:
+                return found
+    return found
+
+
 def _string_list(value, *, limit: int) -> list[str]:
     if isinstance(value, str):
         items = [value]
