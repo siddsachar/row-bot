@@ -258,3 +258,67 @@ def test_the_review_is_one_background_call_on_the_conversations_model_tagged_for
     assert purpose == "approval_review"
     assert kwargs["thread_model"] == "anthropic:claude-test" and kwargs["thread_id"] == "chat-1"
     assert kwargs["answer"].schema["properties"]["decision"]["enum"] == ["approve", "ask"]
+
+
+# ── The whole script (J4) ────────────────────────────────────────────────────
+
+_TIDY = "import shutil\n\nfor name in ('a.jpg', 'b.jpg'):\n    shutil.move(name, 'photos/' + name)\n"
+
+
+def _command(command: str, *files) -> dict:
+    return {"tool": "run_command", "label": "Run shell command", "description": f"Run shell command: {command}",
+            "args": {"command": command},
+            "review_files": [{"name": path.name, "path": str(path)} for path in files]}
+
+
+def test_it_reads_the_whole_script_a_command_runs_before_deciding(tmp_path):
+    script = tmp_path / "tidy.py"
+    script.write_text(_TIDY + "API_KEY=sk-live-123\n", encoding="utf-8")
+    seen, call = _answer('{"decision": "approve", "reason": "It moves the photos you asked to tidy."}')
+
+    verdict = review(_command("python tidy.py", script), request=_REQUEST, runtime={}, call=call)
+
+    assert verdict.approved
+    action = json.loads(seen[0][1]["content"])["action"]
+    assert action["details"] == "Run shell command: python tidy.py"
+    [shown] = action["scripts_it_runs"]
+    assert shown["file"] == "tidy.py"
+    assert shown["text"].startswith(_TIDY)  # Whole, not a cut-off line...
+    assert "sk-live-123" not in shown["text"]  # ...with a secret value in it redacted.
+    assert "scripts_it_runs" in seen[0][0]["content"]
+
+
+def test_a_long_command_is_shown_whole_not_cut_off(tmp_path):
+    command = "python -c \"" + "; ".join(f"print({number})" for number in range(400)) + "\""
+    assert len(command) > 1500
+    seen, call = _answer('{"decision": "ask", "reason": "check"}')
+
+    review(_command(command), request=_REQUEST, runtime={}, call=call)
+
+    assert json.loads(seen[0][1]["content"])["action"]["details"] == f"Run shell command: {command}"
+
+
+@pytest.mark.parametrize(("content", "reason"), [
+    ("print('x')\n" * 2000, approval_review.TOO_LONG_REASON),
+    (b"\x00\x01binary", approval_review.UNREADABLE_SCRIPT_REASON),
+])
+def test_a_script_it_cant_show_whole_is_asked_of_the_person_without_a_review(tmp_path, content, reason):
+    script = tmp_path / "big.py"
+    if isinstance(content, bytes):
+        script.write_bytes(content)
+    else:
+        script.write_text(content, encoding="utf-8")
+    seen, call = _answer('{"decision": "approve", "reason": "fine"}')
+
+    verdict = review(_command("python big.py", script), request=_REQUEST, runtime={}, call=call)
+
+    assert seen == []  # The reviewer never judged a part of it.
+    assert verdict == ReviewVerdict("ask", reason, reviewed=False)
+
+
+def test_details_too_long_to_show_whole_are_asked_of_the_person(tmp_path):
+    seen, call = _answer('{"decision": "approve", "reason": "fine"}')
+
+    verdict = review(_command("echo " + "x" * 13_000), request=_REQUEST, runtime={}, call=call)
+
+    assert seen == [] and verdict == ReviewVerdict("ask", approval_review.TOO_LONG_REASON, reviewed=False)

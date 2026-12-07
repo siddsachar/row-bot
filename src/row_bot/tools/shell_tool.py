@@ -678,6 +678,35 @@ def _installs_system_software(command: str) -> bool:
 
     return installs_system_software(command)
 
+
+# Script files a command may run, by their extension: the Auto reviewer reads them whole (J4).
+_SCRIPT_SUFFIXES = frozenset({".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".sh", ".bash", ".zsh", ".ps1",
+                              ".bat", ".cmd", ".rb", ".pl", ".php", ".r"})
+_WORD = re.compile(r"""[^\s"'&|;<>()]+|"[^"]*"|'[^']*'""")
+
+
+def scripts_run_by(command: str, cwd: str) -> list[dict[str, str]]:
+    """The script files a command names that exist (``python tidy.py``, ``.\\build.ps1``), each once: the name
+    as the command gives it, and its full path (relative names count from *cwd*)."""
+    found: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for word in _WORD.findall(command):
+        name = word.strip("\"'")
+        if Path(name).suffix.casefold() not in _SCRIPT_SUFFIXES:
+            continue
+        path = Path(name).expanduser()
+        path = path if path.is_absolute() else Path(cwd) / path
+        try:
+            resolved = str(path.resolve())
+            if resolved in seen or not path.is_file():
+                continue
+        except OSError:
+            continue
+        seen.add(resolved)
+        found.append({"name": name, "path": resolved})
+    return found
+
+
 class ShellSession:
     """A logical shell session that tracks cwd across commands.
 
@@ -1144,6 +1173,8 @@ class ShellTool(BaseTool):
                 "folder": Path(session.cwd).name or session.cwd,
                 # And the folder itself, for a standing rule's scope (never shown, never to the reviewer).
                 "folder_path": str(session.cwd),
+                # The scripts it runs, which the Auto reviewer reads whole (J4; never shown on the card).
+                "review_files": scripts_run_by(command, session.cwd),
             },
             risks=risks,
             private_description=(

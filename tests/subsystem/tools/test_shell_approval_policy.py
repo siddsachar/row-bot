@@ -83,6 +83,32 @@ def _reviewer(monkeypatch, decision: str):
     return seen
 
 
+def test_on_auto_the_reviewer_gets_the_scripts_a_command_runs_and_the_card_never_shows_them(
+        tmp_path, monkeypatch, reload_for_data_dir):
+    """J4: the reviewer judged ``python tidy.py`` from the command line alone."""
+    import json
+
+    from row_bot.application.approval_projection import project_approval_context
+
+    approval_gate, shell_tool = _fresh_shell_modules(tmp_path, reload_for_data_dir)
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "auto")
+    folder = tmp_path / "secret-parent" / "photos"
+    (folder / "tools").mkdir(parents=True)
+    (folder / "tools" / "tidy.py").write_text("print('tidy')\n", encoding="utf-8")
+    (folder / "notes.txt").write_text("not a script\n", encoding="utf-8")
+    monkeypatch.setattr(shell_tool._session_manager, "get_session",
+                        lambda _key, _working_dir: type("S", (), {"cwd": str(folder)})())
+    reviewed = _reviewer(monkeypatch, "ask")
+    captured: dict = {}
+    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: captured.update(payload) or False)
+
+    shell_tool.ShellTool().execute('python "tools/tidy.py" notes.txt && python missing.py && python tools/tidy.py')
+
+    [payload] = reviewed
+    assert payload["review_files"] == [{"name": "tools/tidy.py", "path": str((folder / "tools" / "tidy.py").resolve())}]
+    assert "secret-parent" not in json.dumps(project_approval_context(captured))
+
+
 @pytest.mark.parametrize("mode", ["full", "auto"])
 def test_shell_full_autonomy_and_an_approving_reviewer_run_without_asking(tmp_path, monkeypatch, mode,
                                                                           reload_for_data_dir):
