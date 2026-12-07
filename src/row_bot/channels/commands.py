@@ -366,7 +366,9 @@ def cmd_agent(
             spawn_agent_from_request,
         )
 
-        request = parse_agent_spawn_text(text)
+        from row_bot.channels.runtime import inbound
+
+        request = parse_agent_spawn_text(inbound(text))
         if request is None:
             return format_agent_spawn_usage()
         run = spawn_agent_from_request(
