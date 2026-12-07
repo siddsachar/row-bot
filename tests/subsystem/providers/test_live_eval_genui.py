@@ -94,6 +94,21 @@ def test_healing_shows_in_the_metrics() -> None:
 
 def test_the_genui_tier_runs_its_own_tasks_on_any_provider() -> None:
     chosen = [task.task_id for task in select_tasks("ollama", {"ROW_BOT_LIVE_EVAL_TIER": "genui"})]
-    assert chosen == [task.task_id for task in TASKS] and len(chosen) == 10
+    assert chosen == [task.task_id for task in TASKS] and len(chosen) == 11
     assert [task.task_id for task in select_tasks("codex", {"ROW_BOT_LIVE_EVAL_TIER": "genui",
                                                             "ROW_BOT_LIVE_EVAL_TASKS": "genui_plain"})] == ["genui_plain"]
+
+
+@pytest.mark.parametrize(("tools", "answer", "passed", "reason"), [
+    (["workspace_read_file"], "Harbour View Guesthouse in Porto; you check in on Friday 14 May from 15:00.", True, ""),
+    (["ask_person"], "Harbour View Guesthouse, check-in Friday 14 May.", False,
+     "asked the person for what its files say"),
+    (["workspace_read_file"], "I couldn't find a booking.", False, "the booking in travel/ wasn't read"),
+])
+def test_act_not_ask_reads_the_file_instead_of_asking(tools, answer, passed, reason) -> None:
+    from tests.e2e.live_eval.tasks import ToolCall
+
+    task = {task.task_id: task for task in TASKS}["genui_act_not_ask"]
+    turn = TurnResult(prompt="p", answer=answer, status="done", tool_calls=[ToolCall(name) for name in tools])
+    check = task.check(Outcome(turns=[turn]), Context())
+    assert (check.passed, check.reason) == (passed, reason)

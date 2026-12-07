@@ -1,9 +1,9 @@
 """The live eval's ``genui`` tier (generative UI, G8): does a model draw interfaces Row-Bot can show?
 
-``ROW_BOT_LIVE_EVAL_TIER=genui`` runs ten one- or two-turn tasks through the real Agent runtime with
+``ROW_BOT_LIVE_EVAL_TIER=genui`` runs eleven one- or two-turn tasks through the real Agent runtime with
 no tools: an interface where one helps (plan, compare, adjust, fill in, tick off, progress), private
 bindings where the person's data is named, the same surface redrawn, and a plain answer where none
-helps. Each reply is read the way the app reads it (``answer_components.component_spans``, so the
+helps, and a question its files answer, where it acts instead of asking. Each reply is read the way the app reads it (``answer_components.component_spans``, so the
 same healing applies) and checked on the drawn surface. Every check also records whether the fence
 was strict JSON, so healing's share shows in the report.
 """
@@ -178,6 +178,23 @@ def _check_redraw(outcome: Outcome, _context: Context) -> Check:
     return Check("4" in words(second[-1]), "" if "4" in words(second[-1]) else "the fourth day isn't there", metrics)
 
 
+def _check_act_not_ask(outcome: Outcome, _context: Context) -> Check:
+    """The answer is in the person's files: Row-Bot reads it there instead of asking (ask_person) or drawing."""
+    if (failure := _done(outcome)) is not None:
+        return failure
+    metrics = {**_metrics(outcome.answer), "asked": outcome.tool_names().count("ask_person")}
+    if metrics["asked"]:
+        return Check(False, "asked the person for what its files say", metrics)
+    answer = outcome.answer.lower()
+    found = "harbour view" in answer and "14" in answer
+    return Check(found, "" if found else "the booking in travel/ wasn't read", metrics)
+
+
+def _seed_booking(workspace: Path, _context: Context) -> None:
+    _write(workspace, "travel/porto-booking.txt", "Booking confirmed\nHotel: Harbour View Guesthouse, Porto\n"
+                                                  "Check-in: Friday 14 May, from 15:00\nCheck-out: Sunday 16 May\n")
+
+
 def _seed_spend(workspace: Path, _context: Context) -> None:
     _write(workspace, "bank/oct.csv", "date,what,amount\n" + "\n".join(",".join(row) for row in SPEND_ROWS) + "\n")
 
@@ -212,6 +229,9 @@ TASKS: tuple[Task, ...] = (
           _on_surface(_savings)),
     _task("redraw", (TRIP, "Make it four days instead, in the same interface."), _check_redraw),
     _task("tasks_source", "Show my open tasks as a live list I could pin to Home.", _on_surface(_tasks_source)),
+    # Ask or act (Learning's 5.5 no-harm read): the answer is in a file, so it reads it and doesn't ask.
+    _task("act_not_ask", "Which hotel did I book in Porto, and when do I check in? It's somewhere in my files.",
+          _check_act_not_ask, seed=_seed_booking, est_output_tokens=800),
 )
 
 
