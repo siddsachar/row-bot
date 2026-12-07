@@ -54,6 +54,8 @@ from row_bot.tools import approval_gate
 from row_bot.tools.approval_gate import (
     APPROVAL_DENIED,
     APPROVAL_NOT_NEEDED_SAFE,
+    APPROVAL_REVIEWED_SCRIPT_CHANGED,
+    REVIEWER_APPROVAL,
     approval_check,
     resolve_approval_line,
     with_approval,
@@ -678,6 +680,62 @@ def _installs_system_software(command: str) -> bool:
 
     return installs_system_software(command)
 
+
+# Script files a command may run, by their extension: the Auto reviewer reads them whole (J4).
+_SCRIPT_SUFFIXES = frozenset({".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".sh", ".bash", ".zsh", ".ps1",
+                              ".bat", ".cmd", ".rb", ".pl", ".php", ".r"})
+_WORD = re.compile(r"""[^\s"'&|;<>()]+|"[^"]*"|'[^']*'""")
+# Words that move a command to another folder first (``cd sub && python tidy.py``, ``git -C``, ``npm --prefix``):
+# a relative script name then means a file the reviewer can't be sure of.
+_CHANGES_FOLDER = frozenset({"cd", "chdir", "pushd", "set-location", "sl", "push-location", "-c", "--prefix",
+                             "--cwd", "--cd", "--dir", "--directory", "-workingdirectory"})
+
+
+def scripts_run_by(command: str, cwd: str) -> list[dict[str, str]]:
+    """The script files a command names that exist (``python tidy.py``, ``.\\build.ps1``), each once: the name
+    as the command gives it, its full path (relative names count from *cwd*) and its digest.
+
+    A relative name in a command that changes folder first comes with no path, so the reviewer asks.
+    """
+    from row_bot.approval_review import script_digest
+
+    words = [word.strip("\"'") for word in _WORD.findall(command)]
+    moves = any(word.casefold() in _CHANGES_FOLDER and (word != "-c") for word in words)
+    found: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for name in words:
+        if Path(name).suffix.casefold() not in _SCRIPT_SUFFIXES:
+            continue
+        path = Path(name).expanduser()
+        if moves and not path.is_absolute():
+            found.append({"name": name, "path": ""})
+            continue
+        path = path if path.is_absolute() else Path(cwd) / path
+        try:
+            resolved = str(path.resolve())
+            if resolved in seen or not path.is_file():
+                continue
+            digest = script_digest(path.read_bytes())
+        except OSError:
+            continue
+        seen.add(resolved)
+        found.append({"name": name, "path": resolved, "sha256": digest})
+    return found
+
+
+def _scripts_changed(files: list[dict[str, str]]) -> bool:
+    """Whether a script the reviewer read has changed (or gone) since."""
+    from row_bot.approval_review import script_digest
+
+    for item in files:
+        try:
+            if script_digest(Path(item["path"]).read_bytes()) != item["sha256"]:
+                return True
+        except (OSError, KeyError):
+            return True
+    return False
+
+
 class ShellSession:
     """A logical shell session that tracks cwd across commands.
 
@@ -1131,6 +1189,7 @@ class ShellTool(BaseTool):
         if _installs_system_software(command):
             # The Auto reviewer passed `winget install` as "a necessary step" of a video (D3): never its call.
             risks += (approval_gate.SYSTEM_INSTALL_RISK,)
+        review_files = scripts_run_by(command, session.cwd)
         refusal, approval = self._gate(
             command=command,
             classification=classification,
@@ -1144,6 +1203,8 @@ class ShellTool(BaseTool):
                 "folder": Path(session.cwd).name or session.cwd,
                 # And the folder itself, for a standing rule's scope (never shown, never to the reviewer).
                 "folder_path": str(session.cwd),
+                # The scripts it runs, which the Auto reviewer reads whole (J4; never shown on the card).
+                "review_files": review_files,
             },
             risks=risks,
             private_description=(
@@ -1157,6 +1218,10 @@ class ShellTool(BaseTool):
         )
         if refusal:
             return refusal
+        if approval.startswith(REVIEWER_APPROVAL) and _scripts_changed(review_files):
+            # Workspace writes don't wait for a review: the script may have changed while it was read (J4).
+            return with_approval(APPROVAL_REVIEWED_SCRIPT_CHANGED,
+                                 "Run the command again to have the script reviewed as it is now.")
         # A command using ffmpeg on a computer without one gets Row-Bot's own, asked once (5.3.1 A1): once
         # downloaded it's on every command's PATH.
         if _FFMPEG_COMMAND.search(command):
