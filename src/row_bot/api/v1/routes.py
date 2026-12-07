@@ -778,6 +778,7 @@ _STATUS.update(
     dict.fromkeys(
         (
             "endpoint_unreachable",
+            "endpoint_slow",
             "endpoint_key_rejected",
             "endpoint_key_missing",
             "endpoint_private_address",

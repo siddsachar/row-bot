@@ -53,9 +53,9 @@ def _native_opencode_registry() -> dict:
             "name": "OpenCode Zen",
             "npm": "@ai-sdk/openai-compatible",
             "models": {
-                "x-preview-f-free": {
-                    "id": "x-preview-f-free",
-                    "name": "Ox Alpha Free",
+                "x-preview-f": {
+                    "id": "x-preview-f",
+                    "name": "Ox Alpha",
                     "provider": {"npm": "@ai-sdk/openai-compatible"},
                     "tool_call": True,
                     "reasoning": True,
@@ -70,6 +70,12 @@ def _native_opencode_registry() -> dict:
                     "reasoning": True,
                     "limit": {"context": 1_048_576, "output": 65_536},
                     "modalities": {"input": ["text", "image"], "output": ["text"]},
+                },
+                "big-pickle": {
+                    "id": "big-pickle",
+                    "name": "Big Pickle",
+                    "provider": {"npm": "@ai-sdk/openai-compatible"},
+                    "cost": {"input": 0, "output": 0},
                 },
                 "registry-only": {
                     "id": "registry-only",
@@ -147,14 +153,14 @@ def test_phase1_opencode_provider_definitions_exist():
     zen = PROVIDER_DEFINITIONS["opencode_zen"]
     go = PROVIDER_DEFINITIONS["opencode_go"]
 
-    assert zen.display_name == "OpenCode Zen"
+    assert zen.display_name == "OpenCode Console"
     assert zen.auth_methods == (AuthMethod.API_KEY,)
     assert zen.default_transport == TransportMode.OPENAI_CHAT
-    assert zen.base_url == "https://opencode.ai/zen/v1"
+    assert zen.base_url == "https://opencode.ai/inference/openai/v1"
     assert go.display_name == "OpenCode Go"
     assert go.auth_methods == (AuthMethod.API_KEY,)
     assert go.default_transport == TransportMode.OPENAI_CHAT
-    assert go.base_url == "https://opencode.ai/zen/go/v1"
+    assert go.base_url == "https://opencode.ai/inference/go/openai/v1"
 
 
 @pytest.mark.parametrize(
@@ -266,8 +272,7 @@ def test_phase2_starred_models_keep_same_opencode_model_id_unambiguous(tmp_path,
 
 
 def test_phase3_opencode_static_routes_map_transports():
-    assert opencode_model_transport("opencode_zen", "nemotron-3-super-free") == TransportMode.OPENAI_CHAT
-    assert opencode_model_transport("opencode_zen", "deepseek-v4-flash-free") == TransportMode.OPENAI_CHAT
+    assert opencode_model_transport("opencode_zen", "kimi-k2.6") == TransportMode.OPENAI_CHAT
     assert opencode_model_transport("opencode_zen", "gpt-5.5") == TransportMode.OPENAI_RESPONSES
     assert opencode_model_transport("opencode_zen", "gpt-5.6") == TransportMode.OPENAI_RESPONSES
     assert opencode_model_transport("opencode_zen", "claude-sonnet-4-5") == TransportMode.ANTHROPIC_MESSAGES
@@ -301,7 +306,7 @@ def test_native_opencode_registry_builds_ox_and_gemini_routes():
 
     ox = opencode_provider.opencode_native_model_route(
         "opencode_zen",
-        {"id": "x-preview-f-free"},
+        {"id": "x-preview-f"},
         registry,
     )
     gemini = opencode_provider.opencode_native_model_route(
@@ -311,7 +316,7 @@ def test_native_opencode_registry_builds_ox_and_gemini_routes():
     )
 
     assert ox is not None
-    assert ox.display_name == "Ox Alpha Free"
+    assert ox.display_name == "Ox Alpha"
     assert ox.transport == TransportMode.OPENAI_CHAT
     assert ox.context_window == 200_000
     assert ox.tool_calling is True
@@ -330,14 +335,14 @@ def test_native_opencode_go_rollout_skew_uses_supported_provider_default():
 
     route = opencode_provider.opencode_native_model_route(
         "opencode_go",
-        {"id": "x-preview-f-free", "name": "Ox Alpha Free", "context_length": 200_000},
+        {"id": "x-preview-f", "name": "Ox Alpha", "context_length": 200_000},
         registry,
     )
 
     assert route is not None
-    assert route.model_id == "x-preview-f-free"
+    assert route.model_id == "x-preview-f"
     assert route.transport == TransportMode.OPENAI_CHAT
-    assert route.display_name == "Ox Alpha Free"
+    assert route.display_name == "Ox Alpha"
 
 
 def test_native_opencode_unknown_model_protocol_is_not_guessed():
@@ -377,7 +382,7 @@ def test_phase3_opencode_gemini_routes_are_deferred():
 def test_phase3_opencode_model_infos_use_canonical_refs_and_task_metadata():
     infos = {info.selection_ref: info for info in list_opencode_model_infos("opencode_zen")}
 
-    assert infos["model:opencode_zen:nemotron-3-super-free"].transport == TransportMode.OPENAI_CHAT
+    assert infos["model:opencode_zen:kimi-k2.6"].transport == TransportMode.OPENAI_CHAT
     assert infos["model:opencode_zen:gpt-5.5"].transport == TransportMode.OPENAI_RESPONSES
     assert infos["model:opencode_zen:gpt-5.5"].tasks == frozenset({"responses"})
     assert infos["model:opencode_zen:claude-sonnet-4-5"].transport == TransportMode.ANTHROPIC_MESSAGES
@@ -395,7 +400,6 @@ def test_followup_opencode_zen_marks_models_dev_image_input_routes_as_vision():
     assert "image" in infos["model:opencode_zen:kimi-k2.5"].input_modalities
     assert "vision" in infos["model:opencode_zen:kimi-k2.5"].capabilities
     assert "image" in infos["model:opencode_zen:grok-build-0.1"].input_modalities
-    assert "image" in infos["model:opencode_zen:mimo-v2.5-free"].input_modalities
     assert "image" not in infos["model:opencode_zen:minimax-m2.7"].input_modalities
     assert "model:opencode_zen:gemini-3.5-flash" not in infos
 
@@ -574,7 +578,7 @@ def test_native_opencode_discovery_intersects_live_availability_with_registry(mo
             return None
 
         def json(self):
-            return {"data": [{"id": "x-preview-f-free"}]}
+            return {"data": [{"id": "x-preview-f"}]}
 
     monkeypatch.setattr("row_bot.providers.auth_store.get_provider_secret", lambda provider_id: "zen-key")
     monkeypatch.setattr("httpx.get", lambda *args, **kwargs: _Resp())
@@ -585,9 +589,9 @@ def test_native_opencode_discovery_intersects_live_availability_with_registry(mo
         )
 
         assert count == 1
-        assert set(models._cloud_model_cache) == {"model:opencode_zen:x-preview-f-free"}
-        cached = models._cloud_model_cache["model:opencode_zen:x-preview-f-free"]
-        assert cached["label"] == "Ox Alpha Free"
+        assert set(models._cloud_model_cache) == {"model:opencode_zen:x-preview-f"}
+        cached = models._cloud_model_cache["model:opencode_zen:x-preview-f"]
+        assert cached["label"] == "Ox Alpha"
         assert cached["ctx"] == 200_000
         assert cached["transport"] == "openai_chat"
         assert cached["capabilities_snapshot"]["reasoning"] is None
@@ -617,7 +621,7 @@ def test_native_opencode_discovery_isolated_by_gateway(monkeypatch):
     def _fake_get(url, **kwargs):
         if "/go/" in url:
             return _Resp("gemini-3-flash")
-        return _Resp("x-preview-f-free")
+        return _Resp("x-preview-f")
 
     monkeypatch.setattr("row_bot.providers.auth_store.get_provider_secret", lambda provider_id: f"{provider_id}-key")
     monkeypatch.setattr("httpx.get", _fake_get)
@@ -625,8 +629,8 @@ def test_native_opencode_discovery_isolated_by_gateway(monkeypatch):
         models._fetch_opencode_models("opencode_zen", registry_payload=_native_opencode_registry())
         models._fetch_opencode_models("opencode_go", registry_payload=_native_opencode_registry())
 
-        assert "model:opencode_zen:x-preview-f-free" in models._cloud_model_cache
-        assert "model:opencode_go:x-preview-f-free" not in models._cloud_model_cache
+        assert "model:opencode_zen:x-preview-f" in models._cloud_model_cache
+        assert "model:opencode_go:x-preview-f" not in models._cloud_model_cache
         assert "model:opencode_go:gemini-3-flash" in models._cloud_model_cache
         assert "model:opencode_zen:gemini-3-flash" not in models._cloud_model_cache
     finally:
@@ -637,10 +641,10 @@ def test_native_opencode_discovery_isolated_by_gateway(monkeypatch):
 def test_native_opencode_gateway_failure_preserves_last_known_good(monkeypatch):
     original = dict(models._cloud_model_cache)
     models._cloud_model_cache.clear()
-    cached_ref = "model:opencode_zen:x-preview-f-free"
+    cached_ref = "model:opencode_zen:x-preview-f"
     cached = {
         "provider": "opencode_zen",
-        "label": "Ox Alpha Free",
+        "label": "Ox Alpha",
         "ctx": 200_000,
         "transport": "openai_chat",
         "source": "opencode_live_catalog",
@@ -662,10 +666,10 @@ def test_native_opencode_gateway_failure_preserves_last_known_good(monkeypatch):
 def test_native_opencode_registry_failure_preserves_last_known_good(monkeypatch):
     original = dict(models._cloud_model_cache)
     models._cloud_model_cache.clear()
-    cached_ref = "model:opencode_go:x-preview-f-free"
+    cached_ref = "model:opencode_go:x-preview-f"
     cached = {
         "provider": "opencode_go",
-        "label": "Ox Alpha Free",
+        "label": "Ox Alpha",
         "ctx": 200_000,
         "transport": "openai_chat",
         "source": "opencode_live_catalog",
@@ -677,7 +681,7 @@ def test_native_opencode_registry_failure_preserves_last_known_good(monkeypatch)
             return None
 
         def json(self):
-            return {"data": [{"id": "x-preview-f-free"}]}
+            return {"data": [{"id": "x-preview-f"}]}
 
     monkeypatch.setattr("row_bot.providers.auth_store.get_provider_secret", lambda provider_id: "go-key")
     monkeypatch.setattr("httpx.get", lambda *args, **kwargs: _Resp())
@@ -709,9 +713,9 @@ def test_native_opencode_cold_gateway_failure_uses_static_fallback(monkeypatch):
 def test_native_opencode_valid_empty_gateway_catalog_clears_stale_rows(monkeypatch):
     original = dict(models._cloud_model_cache)
     models._cloud_model_cache.clear()
-    models._cloud_model_cache["model:opencode_zen:x-preview-f-free"] = {
+    models._cloud_model_cache["model:opencode_zen:x-preview-f"] = {
         "provider": "opencode_zen",
-        "label": "Ox Alpha Free",
+        "label": "Ox Alpha",
         "ctx": 200_000,
         "transport": "openai_chat",
         "source": "opencode_live_catalog",
@@ -758,7 +762,7 @@ def test_native_opencode_full_refresh_coalesces_models_dev_fetch(monkeypatch):
             return _Resp(_native_opencode_registry())
         if "/go/" in url:
             return _Resp({"data": [{"id": "gemini-3-flash"}]})
-        return _Resp({"data": [{"id": "x-preview-f-free"}]})
+        return _Resp({"data": [{"id": "x-preview-f"}]})
 
     monkeypatch.setattr(models, "REFRESHABLE_CLOUD_PROVIDER_IDS", ("opencode_zen", "opencode_go"))
     monkeypatch.setattr(models, "fetch_context_catalog", lambda: None)
@@ -814,9 +818,9 @@ def test_native_opencode_cache_route_survives_persistence_without_name_classific
     models._cloud_model_cache.clear()
     monkeypatch.setattr(models, "_CLOUD_CACHE_PATH", tmp_path / "cloud_models_cache.json")
     monkeypatch.setattr(models, "_DATA_DIR", tmp_path)
-    models._cloud_model_cache["model:opencode_zen:x-preview-f-free"] = {
+    models._cloud_model_cache["model:opencode_zen:x-preview-f"] = {
         "provider": "opencode_zen",
-        "label": "Ox Alpha Free",
+        "label": "Ox Alpha",
         "ctx": 200_000,
         "transport": "openai_chat",
         "source": "opencode_live_catalog",
@@ -836,11 +840,11 @@ def test_native_opencode_cache_route_survives_persistence_without_name_classific
         models._cloud_model_cache.clear()
         models._cloud_model_cache.update(models._load_cloud_cache())
 
-        route = opencode_model_route("opencode_zen", "x-preview-f-free")
-        resolved = resolve_provider_config("model:opencode_zen:x-preview-f-free")
+        route = opencode_model_route("opencode_zen", "x-preview-f")
+        resolved = resolve_provider_config("model:opencode_zen:x-preview-f")
 
         assert route.transport == TransportMode.OPENAI_CHAT
-        assert route.display_name == "Ox Alpha Free"
+        assert route.display_name == "Ox Alpha"
         assert route.input_modalities == frozenset({"text", "image"})
         assert resolved.transport == TransportMode.OPENAI_CHAT
     finally:
@@ -866,16 +870,16 @@ def test_old_opencode_cache_row_without_route_uses_legacy_static_fallback(monkey
 def test_malformed_cached_opencode_route_fails_closed(monkeypatch):
     original = dict(models._cloud_model_cache)
     models._cloud_model_cache.clear()
-    models._cloud_model_cache["model:opencode_zen:x-preview-f-free"] = {
+    models._cloud_model_cache["model:opencode_zen:x-preview-f"] = {
         "provider": "opencode_zen",
-        "label": "Ox Alpha Free",
+        "label": "Ox Alpha",
         "ctx": 200_000,
         "transport": "invented_transport",
         "source": "opencode_live_catalog",
     }
     try:
         with pytest.raises(OpenCodeUnsupportedRouteError, match="unsupported cached transport"):
-            opencode_model_route("opencode_zen", "x-preview-f-free")
+            opencode_model_route("opencode_zen", "x-preview-f")
     finally:
         models._cloud_model_cache.clear()
         models._cloud_model_cache.update(original)
@@ -890,7 +894,7 @@ def test_native_opencode_refresh_to_catalog_resolution_and_runtime_end_to_end(mo
             return None
 
         def json(self):
-            return {"data": [{"id": "x-preview-f-free"}, {"id": "gemini-3-flash"}]}
+            return {"data": [{"id": "x-preview-f"}, {"id": "gemini-3-flash"}]}
 
     fake_google_module = ModuleType("langchain_google_genai")
 
@@ -910,7 +914,7 @@ def test_native_opencode_refresh_to_catalog_resolution_and_runtime_end_to_end(mo
             registry_payload=_native_opencode_registry(),
         ) == 2
 
-        ox_ref = "model:opencode_zen:x-preview-f-free"
+        ox_ref = "model:opencode_zen:x-preview-f"
         gemini_ref = "model:opencode_zen:gemini-3-flash"
 
         assert resolve_provider_config(ox_ref).transport == TransportMode.OPENAI_CHAT
@@ -919,17 +923,17 @@ def test_native_opencode_refresh_to_catalog_resolution_and_runtime_end_to_end(mo
         ox_model = runtime.create_chat_model(ox_ref)
         gemini_model = runtime.create_chat_model(gemini_ref)
 
-        assert ox_model.model_name == "x-preview-f-free"
+        assert ox_model.model_name == "x-preview-f"
         assert ox_model.api_key == "zen-key"
-        assert ox_model.base_url == "https://opencode.ai/zen/v1"
+        assert ox_model.base_url == "https://opencode.ai/inference/openai/v1"
         assert gemini_model.kwargs["model"] == "gemini-3-flash"
         assert gemini_model.kwargs["google_api_key"] == "zen-key"
-        assert gemini_model.kwargs["base_url"] == "https://opencode.ai/zen"
-        assert gemini_model.kwargs["api_version"] == "v1"
+        assert gemini_model.kwargs["base_url"] == "https://opencode.ai/inference/google"
+        assert gemini_model.kwargs["api_version"] == "v1beta"
         assert (
             f"{gemini_model.kwargs['base_url']}/{gemini_model.kwargs['api_version']}"
             f"/models/{gemini_model.kwargs['model']}:generateContent"
-        ) == "https://opencode.ai/zen/v1/models/gemini-3-flash:generateContent"
+        ) == "https://opencode.ai/inference/google/v1beta/models/gemini-3-flash:generateContent"
         assert evaluate_agent_readiness(gemini_ref, context_window_override=1_048_576).ready is True
     finally:
         models._cloud_model_cache.clear()
@@ -945,14 +949,17 @@ def test_native_opencode_provider_default_handles_live_registry_rollout_skew(mon
             return None
 
         def json(self):
-            return {"data": [{"id": "deepseek-v4-flash-free"}, {"id": "gpt-5.6"}, {"id": "deepseek-v3.2"}]}
+            return {"data": [{"id": "deepseek-v4-flash-free"}, {"id": "big-pickle"}, {"id": "gpt-5.6"},
+                             {"id": "deepseek-v3.2"}]}
 
     monkeypatch.setattr("row_bot.providers.auth_store.get_provider_secret", lambda provider_id: "opencode-key")
     monkeypatch.setattr("httpx.get", lambda *args, **kwargs: _Resp())
     try:
         models._fetch_opencode_models("opencode_zen", registry_payload=_native_opencode_registry())
 
-        assert "model:opencode_zen:deepseek-v4-flash-free" in models._cloud_model_cache
+        # Free models are OpenCode's own app's: a -free id, or one models.dev prices at nothing (O5).
+        assert "model:opencode_zen:deepseek-v4-flash-free" not in models._cloud_model_cache
+        assert "model:opencode_zen:big-pickle" not in models._cloud_model_cache
         assert models._cloud_model_cache["model:opencode_zen:gpt-5.6"]["transport"] == "openai_responses"
         assert models._cloud_model_cache["model:opencode_zen:deepseek-v3.2"]["transport"] == "openai_chat"
     finally:
@@ -961,25 +968,51 @@ def test_native_opencode_provider_default_handles_live_registry_rollout_skew(mon
 
 
 def test_phase4_resolution_uses_opencode_model_level_transport():
-    assert resolve_provider_config("model:opencode_zen:nemotron-3-super-free").transport == TransportMode.OPENAI_CHAT
+    assert resolve_provider_config("model:opencode_zen:kimi-k2.6").transport == TransportMode.OPENAI_CHAT
     assert resolve_provider_config("model:opencode_zen:gpt-5.5").transport == TransportMode.OPENAI_RESPONSES
     assert resolve_provider_config("model:opencode_zen:claude-sonnet-4-5").transport == TransportMode.ANTHROPIC_MESSAGES
     assert resolve_provider_config("model:opencode_go:minimax-m2.7").transport == TransportMode.ANTHROPIC_MESSAGES
     assert resolve_provider_config("model:opencode_go:qwen3.6-plus").transport == TransportMode.ANTHROPIC_MESSAGES
 
 
-def test_phase4_opencode_chat_runtime_keeps_v1_base_url(monkeypatch):
+def test_every_stale_model_hint_names_a_model_the_provider_lists():
+    """A hint once sent people to deepseek-v4-flash-free, which Row-Bot no longer lists (O5): each hint names
+    models the provider lists, with a route Row-Bot can use."""
+    import fnmatch
+
+    from row_bot.providers import opencode
+
+    def usable(provider_id: str, model_id: str) -> bool:
+        route = opencode.classify_opencode_model_route(provider_id, model_id)
+        return model_id in opencode.opencode_static_fallback_model_ids(provider_id) and \
+            route is not None and not route.unsupported_reason
+
+    for (provider_id, gone), hint in opencode._STALE_MODELS.items():
+        if hint.endswith("is available through OpenCode Go."):
+            assert usable("opencode_go", gone), hint
+            continue
+        named = hint.split("; use ", 1)[1].rstrip(".")
+        if named.startswith("a current "):
+            pattern = named.removeprefix("a current ").removesuffix(" model")
+            assert any(fnmatch.fnmatch(model, pattern) and usable(provider_id, model)
+                       for model in opencode.opencode_static_fallback_model_ids(provider_id)), hint
+            continue
+        for model in named.split(" or "):
+            assert usable(provider_id, model), hint
+
+
+def test_phase4_opencode_chat_runtime_uses_the_openai_route(monkeypatch):
     monkeypatch.setattr(runtime, "get_provider_secret", lambda provider_id, credential_name="api_key": "opencode-key")
 
     model = runtime.create_chat_model("model:opencode_go:glm-5.1")
 
     assert model.model_name == "glm-5.1"
     assert model.api_key == "opencode-key"
-    assert model.base_url == "https://opencode.ai/zen/go/v1"
+    assert model.base_url == "https://opencode.ai/inference/go/openai/v1"
     assert model.endpoint["provider_id"] == "opencode_go"
 
 
-def test_phase4_opencode_responses_runtime_keeps_v1_base_url(monkeypatch):
+def test_phase4_opencode_responses_runtime_uses_the_openai_route(monkeypatch):
     fake_module = ModuleType("langchain_openai")
 
     class _FakeChatOpenAI:
@@ -994,13 +1027,13 @@ def test_phase4_opencode_responses_runtime_keeps_v1_base_url(monkeypatch):
 
     assert model.kwargs["model"] == "gpt-5.5"
     assert model.kwargs["api_key"] == "zen-key"
-    assert model.kwargs["base_url"] == "https://opencode.ai/zen/v1"
+    assert model.kwargs["base_url"] == "https://opencode.ai/inference/openai/v1"
     assert model.kwargs["use_responses_api"] is True
     assert model.kwargs["output_version"] == "responses/v1"
     assert isinstance(model.kwargs["http_client"], httpx.Client)
 
 
-def test_phase4_opencode_anthropic_runtime_strips_v1(monkeypatch):
+def test_phase4_opencode_anthropic_runtime_uses_the_anthropic_route(monkeypatch):
     monkeypatch.setattr(runtime, "get_provider_secret", lambda provider_id, credential_name="api_key": "go-key")
 
     model = runtime.create_chat_model("model:opencode_go:minimax-m2.7")
@@ -1008,7 +1041,7 @@ def test_phase4_opencode_anthropic_runtime_strips_v1(monkeypatch):
     assert isinstance(model, CancellableChatAnthropic)
     assert model.model == "minimax-m2.7"
     assert model.anthropic_api_key.get_secret_value() == "go-key"
-    assert model.anthropic_api_url == "https://opencode.ai/zen/go"
+    assert model.anthropic_api_url == "https://opencode.ai/inference/go/anthropic"
     assert "http_client" not in model.model_kwargs
     assert_stop_ends_requests_of(model._client._client)
 
@@ -1072,9 +1105,9 @@ def _assert_opencode_routing_headers(sent: list[httpx.Request], path: str) -> No
 
 
 _OPENCODE_ROUTES = (
-    ("model:opencode_go:glm-5.1", "/zen/go/v1/chat/completions"),
-    ("model:opencode_go:minimax-m2.7", "/zen/go/v1/messages"),
-    ("model:opencode_zen:gpt-5.5", "/zen/v1/responses"),
+    ("model:opencode_go:glm-5.1", "/inference/go/openai/v1/chat/completions"),
+    ("model:opencode_go:minimax-m2.7", "/inference/go/anthropic/v1/messages"),
+    ("model:opencode_zen:gpt-5.5", "/inference/openai/v1/responses"),
 )
 _CONVERSATIONS = ("tg_12345_a", "tg_12345_a", "sms_15550001111_b")
 
@@ -1103,8 +1136,8 @@ def test_opencode_document_processing_requests_carry_session_and_client_identity
 def test_phase4_missing_opencode_key_uses_opencode_specific_error(monkeypatch):
     monkeypatch.setattr(runtime, "get_provider_secret", lambda provider_id, credential_name="api_key": "")
 
-    with pytest.raises(ValueError, match="OpenCode Zen API key not configured"):
-        runtime.create_chat_model("model:opencode_zen:nemotron-3-super-free")
+    with pytest.raises(ValueError, match="OpenCode Console API key not configured"):
+        runtime.create_chat_model("model:opencode_zen:kimi-k2.6")
 
 
 def test_phase5_supported_opencode_chat_model_is_selectable_and_agent_ready(monkeypatch):
@@ -1148,7 +1181,7 @@ def test_phase5_opencode_gemini_route_is_blocked_with_deferred_reason(monkeypatc
 
 
 def test_phase6_default_values_use_opencode_canonical_refs():
-    assert model_choice_value("nemotron-3-super-free", provider_id="opencode_zen") == "model:opencode_zen:nemotron-3-super-free"
+    assert model_choice_value("kimi-k2.6", provider_id="opencode_zen") == "model:opencode_zen:kimi-k2.6"
 
 
 def test_phase6_workflow_model_overrides_store_opencode_refs(tmp_path, monkeypatch, reload_for_data_dir):
@@ -1164,10 +1197,10 @@ def test_phase6_workflow_model_overrides_store_opencode_refs(tmp_path, monkeypat
         prompts=["say hi"],
         model_override="model:opencode_go:glm-5.1",
     )
-    tasks.update_task(task_id, model_override="model:opencode_zen:nemotron-3-super-free")
+    tasks.update_task(task_id, model_override="model:opencode_zen:kimi-k2.6")
 
     task = tasks.get_task(task_id)
-    assert task["model_override"] == "model:opencode_zen:nemotron-3-super-free"
+    assert task["model_override"] == "model:opencode_zen:kimi-k2.6"
 
 
 def test_phase6_channel_model_override_preserves_opencode_ref(tmp_path, monkeypatch, reload_for_data_dir):
@@ -1187,21 +1220,20 @@ def test_phase7_opencode_route_diagnostics_include_provider_model_and_transport(
     assert diagnostics["provider_id"] == "opencode_go"
     assert diagnostics["model_id"] == "glm-5.1"
     assert diagnostics["selection_ref"] == "model:opencode_go:glm-5.1"
-    assert diagnostics["base_url"] == "https://opencode.ai/zen/go/v1"
-    assert diagnostics["anthropic_base_url"] == "https://opencode.ai/zen/go"
+    assert diagnostics["base_url"] == "https://opencode.ai/inference/go/openai/v1"
     assert diagnostics["transport"] == "openai_chat"
 
 
 def test_phase7_opencode_failure_diagnostics_are_scoped_to_opencode():
     diagnostics = opencode_failure_diagnostics(
         "opencode_zen",
-        "nemotron-3-super-free",
+        "kimi-k2.6",
         RuntimeError("401 unauthorized"),
     )
 
     assert diagnostics["provider_id"] == "opencode_zen"
-    assert diagnostics["model_id"] == "nemotron-3-super-free"
-    assert "OpenCode Zen authentication failed" in diagnostics["hint"]
+    assert diagnostics["model_id"] == "kimi-k2.6"
+    assert "OpenCode Console authentication failed" in diagnostics["hint"]
     assert "401 unauthorized" in diagnostics["error"]
 
 

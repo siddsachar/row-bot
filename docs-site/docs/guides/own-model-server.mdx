@@ -27,7 +27,7 @@ If Ollama runs on the same computer as Row-Bot, you don't need this page: choose
    | **Endpoint id** | A short name in lowercase letters, numbers, `-` or `_`, such as `home-gpu`. |
    | **Display name** | The name the model picker shows, such as "Home GPU". |
    | **Base URL** | The server's address, ending in `/v1`. Each server's address is below. |
-   | **Server type** | **Ollama**, **llama.cpp**, **vLLM** or **LM Studio** for those servers; **OpenAI-compatible** for anything else. |
+   | **Server type** | **Ollama**, **llama.cpp**, **vLLM**, **LM Studio** or **LiteLLM** for those servers; **OpenAI-compatible** for anything else. |
    | **Execution location** | **Local/private** when the model server is on your own network next to Row-Bot; **Remote/proxy** when Row-Bot reaches it over the internet. |
    | **API key required** | On whenever the server checks a key, and always for a server the internet can reach. |
 
@@ -75,6 +75,12 @@ vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --max-model-len 32768 --ap
 - For other computers on your network, turn on **Serve on Local Network** in the server settings.
 - To require a key, turn on **Require Authentication**, create a token with **Manage Tokens**, and paste the token into Row-Bot as the API key.
 - Row-Bot reads each model's context size from LM Studio, as it loaded the model. To load it at another size, open the model's settings in Row-Bot (the sliders icon) and choose **Reload in LM Studio at _size_** (LM Studio 0.4 or later), or change **Context Length** in LM Studio.
+
+### LiteLLM
+
+- Start the LiteLLM proxy with your models in its config file (`litellm --config config.yaml`). It listens on port 4000. **Base URL:** `http://127.0.0.1:4000/v1`. **Server type:** **LiteLLM**.
+- Turn on **API key required** and paste the proxy's key: its master key, or a virtual key you made for Row-Bot. It is not the key of a provider behind the proxy; those stay in LiteLLM's config.
+- The model picker lists the model names from LiteLLM's config.
 
 ## Reach It From Anywhere
 

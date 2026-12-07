@@ -19,6 +19,10 @@ import {
 } from './provider-keys';
 
 type ProviderSettingsView = ProviderSettingsSnapshot;
+/** A provider that uses another's key while it has none of its own (O6). */
+const SHARED_KEY_FROM: Record<string, string> = {
+  opencode_go: 'OpenCode Console',
+};
 type Operation = 'save' | 'clear' | 'restore';
 export type ProviderSettingsEditorProps = {
   compact?: boolean;
@@ -94,6 +98,7 @@ export default function ProviderSettingsEditor(
     null,
   );
   const [reload, setReload] = useProviderSettingsValue(session, 'reload', 0);
+  const shared = snapshot?.source === 'shared';
   const epoch = useRef(0);
   const effectPending = useRef(false);
   const readAbort = useRef<AbortController | null>(null);
@@ -344,7 +349,9 @@ export default function ProviderSettingsEditor(
               {snapshot.configured
                 ? snapshot.source === 'keyring'
                   ? 'Saved in keyring'
-                  : `Key saved · ${credentialSourceLabel(snapshot.source, server) || `on ${place.name}`}`
+                  : snapshot.source === 'shared'
+                    ? `Uses your ${SHARED_KEY_FROM[providerId] ?? 'other'} key`
+                    : `Key saved · ${credentialSourceLabel(snapshot.source, server) || `on ${place.name}`}`
                 : 'No saved key'}
             </p>
             {snapshot.externally_managed ? (
@@ -373,9 +380,11 @@ export default function ProviderSettingsEditor(
                     maxLength={16384}
                     disabled={locked}
                     placeholder={
-                      snapshot.configured
-                        ? 'Paste a new key to replace the saved one'
-                        : undefined
+                      shared
+                        ? 'Or paste a key of its own'
+                        : snapshot.configured
+                          ? 'Paste a new key to replace the saved one'
+                          : undefined
                     }
                     aria-describedby={keyInfo ? hintId : undefined}
                     onChange={(event) => {
@@ -412,18 +421,18 @@ export default function ProviderSettingsEditor(
                     disabled={locked || !secret.trim()}
                     onClick={() => void performDirect('save')}
                   >
-                    {snapshot.configured ? (
+                    {snapshot.configured && !shared ? (
                       <RefreshCw size={15} aria-hidden />
                     ) : (
                       <KeyRound size={15} aria-hidden />
                     )}
                     {busy === 'check'
                       ? 'Checking…'
-                      : snapshot.configured
+                      : snapshot.configured && !shared
                         ? 'Replace key'
                         : 'Save key'}
                   </Button>
-                  {snapshot.configured && (
+                  {snapshot.configured && !shared && (
                     <Button
                       disabled={locked}
                       onClick={() => void performDirect('clear')}

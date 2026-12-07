@@ -507,3 +507,81 @@ def test_the_local_runtime_models_show_by_name_under_a_provider_that_says_who_ru
     # Another llama.cpp server keeps the names its own list gives.
     other = {**endpoint, "managed": None}
     assert custom.model_infos_from_openai_compatible_catalog(other, listed)[0].display_name == "qwen3.5-4b"
+
+
+# ── API keys ───────────────────────────────────────────────────────────────
+
+
+class _MemorySecrets(dict):
+    def get_password(self, service, account):
+        return self.get((service, account))
+
+    def set_password(self, service, account, value):
+        self[service, account] = value
+
+    def delete_password(self, service, account):
+        self.pop((service, account), None)
+
+
+@pytest.fixture
+def key_files(tmp_path, monkeypatch):
+    """No saved key anywhere: an in-memory keychain, scratch files, no key in the environment."""
+    import json
+
+    from row_bot import api_keys, secret_store
+    from row_bot.providers import auth_store, config
+
+    monkeypatch.setattr(secret_store, "_backend_override", _MemorySecrets())
+    monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "providers.json")
+    monkeypatch.setattr(api_keys, "KEYS_PATH", tmp_path / "api_keys.json")
+    monkeypatch.setattr(api_keys, "_session_keys", {})
+    monkeypatch.setattr(auth_store, "_session_provider_secrets", {})
+    for name in auth_store.PROVIDER_API_KEY_ENV.values():
+        monkeypatch.delenv(name, raising=False)
+
+    def legacy(keys: dict[str, str]) -> None:
+        (tmp_path / "api_keys.json").write_text(json.dumps(keys), encoding="utf-8")
+
+    return legacy
+
+
+def _api_key_providers() -> list[str]:
+    from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV
+
+    return sorted(PROVIDER_API_KEY_ENV)
+
+
+@pytest.mark.parametrize("provider_id", _api_key_providers())
+def test_a_key_only_in_the_old_api_keys_file_is_saved_says_where_and_never_shows(key_files, provider_id) -> None:
+    """O2: every API-key provider's card counts a key from the old plain-text file as saved, says it is
+    there, and never carries the key."""
+    import json
+
+    from row_bot.providers import auth_store, credential_controls
+
+    key = "sk-contract-" + "7a" * 16
+    key_files({auth_store.PROVIDER_API_KEY_ENV[provider_id]: key})
+
+    card = credential_controls.credential_snapshot(provider_id)
+
+    assert (card["configured"], card["source"]) == (True, "api_keys")
+    assert auth_store.get_provider_secret(provider_id) == key
+    assert key not in json.dumps(card) and key[-8:] not in json.dumps(card)
+
+
+def test_opencode_go_uses_the_console_key_until_it_has_its_own_and_nothing_else_borrows_one(key_files) -> None:
+    """O6: one OpenCode key serves the Console and Go. No other provider uses another's key."""
+    from row_bot.providers import auth_store, credential_controls
+
+    console, go = "oc_sk_console" + "1a" * 12, "oc_sk_go" + "2b" * 12
+    key_files({"OPENCODE_ZEN_API_KEY": console})
+
+    assert auth_store.get_provider_secret("opencode_go") == console
+    assert credential_controls.credential_snapshot("opencode_go")["source"] == "shared"
+    assert [provider for provider in _api_key_providers()
+            if provider not in {"opencode_zen", "opencode_go"} and auth_store.get_provider_secret(provider)] == []
+
+    key_files({"OPENCODE_ZEN_API_KEY": console, "OPENCODE_GO_API_KEY": go})
+    assert auth_store.get_provider_secret("opencode_go") == go
+    assert credential_controls.credential_snapshot("opencode_go")["source"] == "api_keys"
+    assert auth_store.get_provider_secret("opencode_zen") == console

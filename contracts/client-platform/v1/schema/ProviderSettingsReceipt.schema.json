@@ -53,6 +53,7 @@
             "keyring",
             "encrypted_file",
             "api_keys",
+            "shared",
             "unknown"
           ],
           "title": "Source",

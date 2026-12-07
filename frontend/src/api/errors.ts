@@ -645,6 +645,11 @@ const CATALOG: Record<string, Entry> = {
     "Row-Bot couldn't reach that endpoint. Check its address and that its server is running, then refresh it.",
     'review',
   ],
+  endpoint_slow: [
+    "The model server took too long to answer Row-Bot's check. Try again when it's less busy.",
+    'retry',
+    RETRY,
+  ],
   endpoint_key_rejected: [
     'The model server refused the API key. Check the key and try again.',
     'review',

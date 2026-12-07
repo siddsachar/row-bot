@@ -255,6 +255,7 @@ const CREDENTIAL_SOURCES: Record<string, string> = {
   secret_file: 'server secret file',
   session: 'this session only',
   legacy_plaintext: 'plain file (legacy)',
+  api_keys: 'in api_keys.json (plain text)',
 };
 
 /**
