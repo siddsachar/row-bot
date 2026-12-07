@@ -67,6 +67,10 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 _HISTORY_PATH = DATA_DIR / "shell_history.json"
 # What the model is told about a background process's life (an app quit stops it; a row-bot run leaves it running).
 _WHEN_IT_STOPS = "In the app it stops when Row-Bot quits; in a row-bot run task it keeps running after the run ends."
+# How long run_command waits for a command before it carries on in the background. A build or a test run may ask for
+# up to ten minutes, so it ends in one call instead of starting, then checking again and again (T4, Terminal-Bench).
+DEFAULT_WAIT_MINUTES = 2
+MAX_WAIT_MINUTES = 10
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1096,9 +1100,11 @@ class ShellTool(BaseTool):
         runtime_config: RunnableConfig | None = None,
         approval_reason: str = "",
         background: bool = False,
+        wait_minutes: int = DEFAULT_WAIT_MINUTES,
     ) -> str:
         """Run a shell command.  Self-gates with ``interrupt()`` for
-        non-safe commands."""
+        non-safe commands. The turn waits *wait_minutes* (at most ``MAX_WAIT_MINUTES``) for it to end
+        before it carries on in the background."""
         command = command.strip()
         if not command:
             return "No command provided."
@@ -1163,7 +1169,9 @@ class ShellTool(BaseTool):
 
         # ── Execute ──────────────────────────────────────────────────────
         try:
-            result = session.run_command(command, conversation_id=thread_id, background=background)
+            minutes = _wait_minutes(wait_minutes)
+            result = session.run_command(command, timeout=minutes * 60, conversation_id=thread_id,
+                                         background=background)
         except Exception as exc:
             from row_bot.background_processes import ProcessStartError
 
@@ -1182,7 +1190,7 @@ class ShellTool(BaseTool):
         cwd = result["cwd"]
 
         if result.get("process_id"):
-            return with_approval(approval, _carried_on_text(result, started=background))
+            return with_approval(approval, _carried_on_text(result, started=background, waited_minutes=minutes))
 
         parts = [f"$ {command}"]
         if output:
@@ -1330,6 +1338,7 @@ class ShellTool(BaseTool):
             command: str,
             approval_reason: str = "",
             background: bool = False,
+            wait_minutes: int = DEFAULT_WAIT_MINUTES,
             config: RunnableConfig = None,
         ) -> str:
             """Execute a shell command on the user's computer.
@@ -1347,14 +1356,17 @@ class ShellTool(BaseTool):
                         why this command is needed if approval is required.
                 background: Start it as a background process and return at
                         once, for a command that takes long (a build, a
-                        download). A command still running after 2 minutes
+                        download). A command still running after its wait
                         carries on in the background anyway.
+                wait_minutes: How long to wait for it here: 2 by default, up
+                        to 10 for a build or a test run.
             """
             return guarded(lambda: tool_instance.execute(
                 command,
                 runtime_config=config,
                 approval_reason=approval_reason,
                 background=bool(background),
+                wait_minutes=wait_minutes,
             ))
 
         def start_process(
@@ -1404,11 +1416,10 @@ class ShellTool(BaseTool):
                 func=run_command,
                 name="run_command",
                 description=(
-                    "Run a shell command on this computer, in a persistent session (cd persists). Safe "
-                    "commands run at once; others ask the person, so give approval_reason, one short "
-                    "sentence. Returns the output and exit code. One still running after 2 minutes (or "
-                    "background=true) carries on in the background, with a process_id. For a server or "
-                    "watcher, use start_process."
+                    "Run a shell command on this computer (cd persists). Safe ones run at once; others ask "
+                    "the person: give approval_reason, one short sentence. It waits 2 minutes, or wait_minutes "
+                    "up to 10 for a build or a test run; one still running then (or "
+                    "background=true) carries on in the background. For a server or watcher, use start_process."
                 ),
             ),
             StructuredTool.from_function(
@@ -1566,13 +1577,21 @@ def process_text(record, *, lines: int, conversation_id: str, spill_full: bool =
     return "\n".join(parts)
 
 
-def _carried_on_text(result: dict, *, started: bool) -> str:
-    """run_command's result for a command that carries on in the background (F6)."""
-    from row_bot import background_processes as processes
+def _wait_minutes(value: object) -> int:
+    """run_command's wait in minutes: the model's number, within 1 and ``MAX_WAIT_MINUTES``."""
+    try:
+        minutes = int(value)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return DEFAULT_WAIT_MINUTES
+    return max(1, min(MAX_WAIT_MINUTES, minutes))
 
+
+def _carried_on_text(result: dict, *, started: bool, waited_minutes: int) -> str:
+    """run_command's result for a command that carries on in the background (F6)."""
     process_id = str(result["process_id"])
+    unit = "minute" if waited_minutes == 1 else "minutes"
     lead = ("started in the background" if started else
-            f"still running after {processes.INLINE_SECONDS // 60} minutes, so it carries on in the background")
+            f"still running after {waited_minutes} {unit}, so it carries on in the background")
     parts = [f"Background process {process_id}: {lead}.", f"$ {result['command']}"]
     output = str(result.get("output") or "").rstrip()
     if output:

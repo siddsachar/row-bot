@@ -238,6 +238,43 @@ test('ChatGPT sign-in runs from its sheet and connects by itself, with nothing t
   await expect(dialog.getByText('Connected')).toBeVisible({ timeout: 15_000 });
 });
 
+test('A ChatGPT sign-in that can’t be read here says Not connected in Manage, as Home does (R1)', async ({
+  page,
+}, info) => {
+  // 5.4.1 real-user test: a copied profile folder showed “Connected · Expires …” in Manage.
+  const token = process.env.ROW_BOT_BROWSER_CONTROL_TOKEN!;
+  const base = process.env.ROW_BOT_BROWSER_BASE_URL!;
+  const headers = { 'X-Fixture-Token': token, Origin: new URL(base).origin };
+  expect(
+    (
+      await page.request.post('/__r1_fixture/chatgpt-unreadable', { headers })
+    ).ok(),
+  ).toBe(true);
+  for (const [size, viewport] of [
+    ['desktop', { width: 1280, height: 900 }],
+    ['phone', { width: 390, height: 844 }],
+  ] as const) {
+    await page.setViewportSize(viewport);
+    await page.goto('/app-v2/settings/models');
+    const sheet = await openProvider(page, 'ChatGPT / Codex');
+    await sheet
+      .getByRole('button', { name: /^(Re)?[Cc]onnect ChatGPT \/ Codex$/ })
+      .click();
+    const dialog = page.getByRole('dialog', {
+      name: 'Manage subscription account',
+    });
+    await expect(dialog.getByText('Not connected')).toBeVisible();
+    await expect(dialog.getByText(/^Connected/)).toHaveCount(0);
+    await expect(dialog.getByText(/Expires/)).toHaveCount(0);
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await assertNoOverflow(page);
+      await screenshot(page, info, `r1-manage-${size}-${appearance}`);
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+  }
+});
+
 test('xAI OAuth client options save and reset from the provider sheet', async ({
   page,
 }) => {

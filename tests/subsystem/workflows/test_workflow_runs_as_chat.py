@@ -192,6 +192,22 @@ def test_a_runs_notice_skips_an_answer_that_opens_with_a_heading(workflows, plat
     assert (done["status"], done["notice"]) == ("completed", said)
 
 
+@pytest.mark.parametrize(("answer", "notice"), [
+    ("**Saturday 6 December**\n\n- **Meetings:** Nothing on the calendar today.\n- **Weather:** Sunny.",
+     "Meetings: Nothing on the calendar today."),
+    ("1. *Call* the bank about the __card__.\n2. Pay rent.", "Call the bank about the card."),
+    ("* Renew the passport_photo order.", "Renew the passport_photo order."),
+])
+def test_a_runs_notice_is_plain_text_without_a_list_marker_or_emphasis(workflows, platform, answer, notice):  # noqa: F811
+    """5.4.1 real-user test R6: the brief's notice read "- **Meetings:** Nothing…", marks and all, in the digest."""
+    fake = Recording(reply(answer, ("token", answer)))
+    task = create(workflows, "Brief me on my day.", name="Morning brief")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", notice)
+
+
 def test_a_post_asks_on_its_full_card_and_the_run_ends_with_the_posts_link(workflows, platform):  # noqa: F811
     fake = Recording((("interrupt", X_POST),), posted())
     task = create(workflows)

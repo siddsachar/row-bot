@@ -2,7 +2,8 @@ import { FlaskConical } from 'lucide-react';
 import { useClientSelector } from '../../runtime';
 import { Hint } from '../../ui/primitives';
 
-const DETAIL =
+export const SANDBOX_TITLE = 'Sandbox · made-up data';
+export const SANDBOX_DETAIL =
   'This is a sandbox: a second Row-Bot on made-up data, with its own chats, settings and sign-ins. It can’t see your own Row-Bot or its files.';
 
 /**
@@ -20,16 +21,16 @@ export default function SandboxNotice({
   );
   if (!sandbox) return null;
   return (
-    <Hint label={DETAIL}>
+    <Hint label={SANDBOX_DETAIL}>
       <p
         className={`nav-attention${compact ? ' is-compact button ghost icon-button icon-action icon-action-md' : ''}`}
         data-tone="warning"
         role="status"
         tabIndex={0}
-        aria-label={`Sandbox. ${DETAIL}`}
+        aria-label={`Sandbox. ${SANDBOX_DETAIL}`}
       >
         <FlaskConical size={compact ? 18 : 15} aria-hidden />
-        {!compact && <span>Sandbox · made-up data</span>}
+        {!compact && <span>{SANDBOX_TITLE}</span>}
       </p>
     </Hint>
   );

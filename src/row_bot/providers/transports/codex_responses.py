@@ -33,8 +33,9 @@ CODEX_USER_AGENT = "codex_cli_rs/0.0.0 (row-bot)"
 CODEX_INCLUDE = [ENCRYPTED_REASONING_INCLUDE]
 CODEX_TRANSPORT = "codex"
 #: ChatGPT that says it's overloaded, or fails on its side (5xx), before any of the reply reached the person is
-#: asked again after these waits, as the other providers do (OpenAI-compatible endpoints, OpenRouter). A usage limit
-#: (429) is not: it lasts far longer than a wait.
+#: asked again after these waits, as the other providers do (OpenAI-compatible endpoints, OpenRouter), and so is a
+#: network failure (a dropped or refused connection, a timeout). A usage limit (429) is not: it lasts far longer than a
+#: wait.
 CODEX_BUSY_WAITS_S = (2.0, 5.0)
 _RESTART = "row_bot.restart"  # The events so far are void: the request is asked again from its start.
 _SERVER_SIDE = re.compile(r"overloaded|server[_ ]error|try again later|temporarily unavailable", re.IGNORECASE)
@@ -230,6 +231,8 @@ class ChatCodexResponses(BaseChatModel):
     def _events_when_free(self, body: dict[str, Any], *, delivered: Callable[[], bool]) -> Iterator[dict[str, Any]]:
         """The response's events; while ChatGPT is busy and none of the reply has been *delivered*, asked again
         after a wait, with a restart event first so the caller drops what the failed attempt sent."""
+        import httpx
+
         from row_bot.providers.transports.openai_compatible import _wait_unless_cancelled
 
         scope = current_cancellation_scope()
@@ -237,7 +240,7 @@ class ChatCodexResponses(BaseChatModel):
             try:
                 yield from self._events_with_reasoning_recovery(body)
                 return
-            except CodexBusyError as exc:
+            except (CodexBusyError, httpx.TransportError) as exc:
                 if wait is None or delivered():
                     raise
                 logger.warning("codex_sse: ChatGPT is busy (%s); asking again in %.0fs model=%s", exc, wait,

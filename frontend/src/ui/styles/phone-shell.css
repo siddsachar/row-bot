@@ -20,6 +20,52 @@
   align-items: center;
 }
 
+/* A sandbox or a view-only tab (R7): status icons the size of Search, the
+   sidebar's amber and blue on a faint tint, so they read as a state and not
+   as a switched-on button. A tap shows what each means. */
+.phone-header-notices {
+  display: flex;
+  align-items: center;
+}
+.phone-header .phone-header-notices {
+  margin-inline-start: auto;
+}
+.button.phone-notice.icon-action {
+  color: var(--status-warning-text);
+  background: color-mix(in srgb, var(--status-warning-text) 8%, transparent);
+}
+.button.phone-notice.icon-action[data-tone='info'] {
+  color: var(--status-info-text);
+  background: color-mix(in srgb, var(--status-info-text) 8%, transparent);
+}
+.phone-notice-popover {
+  display: grid;
+  gap: 10px;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 12px 14px;
+  font-size: var(--text-14);
+  line-height: var(--leading-14);
+}
+.phone-notice-line {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-secondary);
+}
+.phone-notice-line strong {
+  display: block;
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.phone-notice-line > svg {
+  margin-block-start: 2px;
+  color: var(--status-warning-text);
+}
+.phone-notice-line[data-tone='info'] > svg {
+  color: var(--status-info-text);
+}
+
 /* Search (D15): a page of its own, the back arrow where the magnifier was,
    rows for a finger. */
 .dialog.palette.phone-search-dialog {
