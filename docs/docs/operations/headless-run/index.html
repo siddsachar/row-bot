@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.1">
 <title data-rh="true">Headless Runs (row-bot run) | Row-Bot</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://row-bot.ai/img/brand/row_bot_preview.png"><meta data-rh="true" name="twitter:image" content="https://row-bot.ai/img/brand/row_bot_preview.png"><meta data-rh="true" property="og:url" content="https://row-bot.ai/docs/operations/headless-run/"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Headless Runs (row-bot run) | Row-Bot"><meta data-rh="true" name="description" content="Run one task with Row-Bot from the command line, with no window or server, for scripts, CI and benchmark harnesses."><meta data-rh="true" property="og:description" content="Run one task with Row-Bot from the command line, with no window or server, for scripts, CI and benchmark harnesses."><link data-rh="true" rel="icon" href="/favicon.ico"><link data-rh="true" rel="canonical" href="https://row-bot.ai/docs/operations/headless-run/"><link data-rh="true" rel="alternate" href="https://row-bot.ai/docs/operations/headless-run/" hreflang="en"><link data-rh="true" rel="alternate" href="https://row-bot.ai/docs/operations/headless-run/" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Headless Runs (row-bot run)","item":"https://row-bot.ai/docs/operations/headless-run"}]}</script><link rel="stylesheet" href="/assets/css/styles.e50d20ac.css">
-<script src="/assets/js/runtime~main.24232650.js" defer="defer"></script>
+<script src="/assets/js/runtime~main.4c44abed.js" defer="defer"></script>
 <script src="/assets/js/main.c75ed901.js" defer="defer"></script>
 </head>
 <body>
@@ -35,6 +35,7 @@
 </ul>
 <p>For <code>chat</code> and <code>responses</code>, give the address that ends in <code>/v1</code>. For <code>anthropic</code>, give the address before <code>/v1</code>.</p>
 <p>Row-Bot doesn&#x27;t test the endpoint first. It takes the endpoint at its word that the model can chat and call tools, and the first call shows whether it can.</p>
+<p>Pass the model&#x27;s real window with <code>--context-window</code>. Without it, your own endpoint runs in a 32k window with a smaller tool set: only the core tools are loaded (files, shell, web, memory and tasks), and others, such as waiting for a long job, are only reachable through tool search.</p>
 <p><strong>A provider Row-Bot knows.</strong> <code>--model</code> is <code>provider:model</code>, for example:</p>
 <ul>
 <li class=""><code>ollama:qwen3:8b</code> (Ollama at <code>OLLAMA_HOST</code>);</li>
