@@ -501,6 +501,29 @@ def set_role(reference: str, role: str, *, output_id: str = "", version: int = 0
         return lineage
 
 
+def remove_attachment(reference: str) -> bool:
+    """Delete one file of a chat and its record (Row-Bot's clean-up of drafts it made); whether it went.
+
+    The bytes go first, so a file is never left without its record. A file open elsewhere (on Windows,
+    one being played) stays, record and all, for the next clean-up.
+    """
+    from row_bot import threads
+    conversation_id, attachment_id = _reference_parts(reference)
+    with _LOCK:
+        _conversation(conversation_id)
+        root = threads._MEDIA_DIR
+        folder = root / conversation_id
+        _metadata(root, folder, attachment_id, reference)
+        for suffix in ("bin", "json"):
+            path = folder / f"attachment_{attachment_id}.{suffix}"
+            _safe_path(root, path)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                return False
+        return True
+
+
 def read_attachment(reference: str) -> tuple[dict, bytes]:
     """Authorize existence and validate the file at open, without exposing paths."""
     from row_bot import threads

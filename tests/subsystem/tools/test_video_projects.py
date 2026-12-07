@@ -1513,3 +1513,71 @@ def test_a_recordings_scenes_carry_what_was_done_and_each_video_chooses_how_it_s
 
     assert "camera still" in video_project_tool._video(action="brand", camera="still")
     assert video_brand.load().camera == "still"
+
+def _saved(studio, project_id: str, number: int) -> str:
+    """Make a version and save its video as the edit would: a draft file of the project; its reference."""
+    from row_bot import video_edits, video_projects
+    from row_bot.application.attachments import register_attachment
+
+    video_projects.make(video_projects.get(project_id), number)
+    made = video_edits.get(_wait(project_id, number).edit_id)
+    request = studio["started"][-1]
+    saved = register_attachment("conversation-a", request.output_name, MP4 + bytes([len(studio["started"])]),
+                                role="draft", output_id=project_id, version=number)
+    video_edits._set(made, status="saved", media_ref=saved["attachment_ref"], mime_type="video/mp4")
+    return str(saved["attachment_ref"])
+
+
+def _files(project_id: str) -> set[str]:
+    from row_bot.application.attachments import output_versions
+
+    return {item["attachment_ref"] for item in output_versions("conversation-a", project_id)}
+
+
+def test_a_project_keeps_the_videos_of_its_three_newest_made_versions(studio):
+    """S4: older versions' videos are deleted when a new one is made; their scenes stay, to make again."""
+    from row_bot import video_projects
+    from row_bot.application.attachments import AttachmentError, read_attachment, set_role
+
+    project = video_projects.create("conversation-a", "Launch demo", SCENES)
+    refs = [_saved(studio, project.project_id, 1)]
+    set_role(refs[0], "final")  # The one the person was given stays theirs.
+    for number in (2, 3, 4):
+        video_projects.change(video_projects.get(project.project_id), by="you", base=number - 1,
+                              scenes=SCENES[: 1 + number % 2], note=f"Take {number}")
+        refs.append(_saved(studio, project.project_id, number))
+    video_projects.change(video_projects.get(project.project_id), by="you", base=4, scenes=[SCENES[0]], note="Take 5")
+    refs.append(_saved(studio, project.project_id, 5))
+
+    assert _files(project.project_id) == {refs[0], *refs[2:]}, "v2 went; v3, v4, v5 and the final stay"
+    with pytest.raises(AttachmentError):
+        read_attachment(refs[1])
+    project = video_projects.get(project.project_id)
+    old = video_projects.view(project, 2)
+    assert old["status"] == "draft" and old["problem"] == video_projects.NOT_KEPT and old["edit"] is None
+    assert [scene["line"] for scene in old["scenes"]], "its scenes stay, to make again"
+    assert video_projects.view(project, 3)["status"] == "made"
+
+
+def test_a_version_made_again_leaves_its_last_cut_behind(studio):
+    from row_bot import video_projects
+
+    project = video_projects.create("conversation-a", "Launch demo", SCENES)
+    first = _saved(studio, project.project_id, 1)
+    again = _saved(studio, project.project_id, 1)
+
+    assert _files(project.project_id) == {again} and first != again
+
+
+def test_nothing_is_deleted_while_another_version_is_still_being_made(studio):
+    from row_bot import video_projects
+
+    project = video_projects.create("conversation-a", "Launch demo", SCENES)
+    first = _saved(studio, project.project_id, 1)
+    video_projects.change(video_projects.get(project.project_id), by="you", base=1, scenes=[SCENES[0]], note="Two")
+    video_projects.make(video_projects.get(project.project_id), 2)
+    _wait(project.project_id, 2)  # Its edit is still running.
+
+    video_projects.make(video_projects.get(project.project_id), 1)
+
+    assert first in _files(project.project_id), "the tidy waits for the next make"

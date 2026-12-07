@@ -61,6 +61,9 @@ MAX_SCENES = 200
 # Different videos and pictures one video uses (each is read in place, one at a time, into one clip).
 MAX_SOURCES = 100
 MAX_VERSIONS = 50
+# A project keeps the videos of its newest made versions (S4); an older version's video can be made again.
+KEPT_VIDEOS = 3
+NOT_KEPT = "Its video isn't kept: a video keeps its 3 newest made versions. Make it again to watch it."
 MAX_TITLE = 80
 MAX_CARD = 120
 MAX_LINE = 300
@@ -1071,10 +1074,65 @@ def make(project: Project, number: int | None = None, *, download: bool = False)
         raise ProjectError(planned_words(missing))
     _update(project, version.number, status="voicing" if needs_voice(version) else "rendering", edit_id="",
             problem="")
+    _free_old_videos(project, version.number)
     thread = threading.Thread(target=_make, args=(project.project_id, project.conversation_id, version.number,
                                                   download), daemon=True, name=f"row-bot-{project.project_id}")
     thread.start()
     return project.version(version.number) or version
+
+
+def _video(edit_id: str) -> str:
+    """The file of a made video or export (its edit's), "" while it isn't made."""
+    from row_bot import video_edits
+
+    edit = video_edits.get(edit_id) if edit_id else None
+    return edit.media_ref if edit is not None and edit.status == "saved" else ""
+
+
+def _videos_of(version: Version) -> set[str]:
+    """The files of a version's made video and its exports."""
+    return {ref for ref in map(_video, (version.edit_id, *version.exports.values())) if ref}
+
+
+def _free_old_videos(project: Project, making: int) -> None:
+    """S4: a project keeps its newest ``KEPT_VIDEOS`` made videos, the one being made included.
+
+    Its other draft videos are deleted (a version made again leaves its last cut behind). A version whose
+    video went keeps its scenes and can be made again. Finals are the person's and are never deleted.
+    """
+    from row_bot import video_edits
+    from row_bot.application import attachments
+
+    project = get(project.project_id, project.conversation_id) or project
+    others = [item for item in project.versions if item.number != making]
+    edits = (video_edits.get(edit_id) for item in project.versions for edit_id in (item.edit_id, *item.exports.values())
+             if edit_id)
+    if (any(item.status == "voicing" or (item.status == "rendering" and not item.edit_id) for item in others)
+            or any(edit is not None and edit.status not in {"saved", "failed", "stopped"} for edit in edits)):
+        return  # Something else is being made: its file may not be counted yet. The next make tidies up.
+    being_made = project.version(making)
+    kept = _videos_of(being_made) if being_made is not None else set()
+    for item in [item for item in reversed(others) if _videos_of(item)][:KEPT_VIDEOS - 1]:
+        kept |= _videos_of(item)
+    try:
+        files = attachments.output_versions(project.conversation_id, project.project_id)
+    except attachments.AttachmentError:  # No files in the chat yet.
+        return
+    removed = set()
+    for item in files:
+        ref = str(item["attachment_ref"])
+        if item["role"] == "draft" and ref not in kept:
+            try:
+                if attachments.remove_attachment(ref):
+                    removed.add(ref)
+            except attachments.AttachmentError:
+                logger.debug("An old video draft was already gone", exc_info=True)
+    for item in others:
+        if _video(item.edit_id) in removed:
+            _update(project, item.number, status="", edit_id="", exports={}, export_problems={}, problem=NOT_KEPT)
+        elif any(_video(edit_id) in removed for edit_id in item.exports.values()):
+            _update(project, item.number, exports={shape: edit_id for shape, edit_id in item.exports.items()
+                                                   if _video(edit_id) not in removed})
 
 
 def _file_name(title: str, suffix: str, tail: str = "") -> str:
