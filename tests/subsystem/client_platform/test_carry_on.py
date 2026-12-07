@@ -295,10 +295,16 @@ def test_a_reply_that_stops_mid_work_in_other_words_carries_on_when_the_model_ag
     assert stop_check.lock_free == [True]
 
 
-def test_no_carry_on_when_the_chats_model_reads_the_reply_as_done(chat, stop_check):
+@pytest.mark.parametrize("reply", [
+    "Saved both cuts. I'll keep the raw takes in the chat's files.",
+    # Ordinary endings with "Let me ..." (F2, 5 Dec): a finished answer gets no extra turn.
+    "The budget sheet is done and the totals match the receipts. Let me walk you through the two changes: rent "
+    "moved to the first of the month, and the gym fee is now yearly.",
+    "All 42 tests pass on both platforms. Let me be clear that the old export still works as before.",
+])
+def test_no_carry_on_when_the_chats_model_reads_the_reply_as_done(chat, stop_check, reply):
     stop_check.answer = "NO"
-    fake = Recording(replied("Saved both cuts. I'll keep the raw takes in the chat's files.", "only"),
-                     replied("unused", "extra"))
+    fake = Recording(replied(reply, "only"), replied("unused", "extra"))
     send(chat, fake, "Make the launch film", "film")
     for _ in range(100):
         if stop_check.asked:
@@ -316,6 +322,8 @@ def test_no_carry_on_when_the_chats_model_reads_the_reply_as_done(chat, stop_che
     # The broader rule's newer phrasings (19 Nov) never carry on by themselves: only the model's check can.
     ("Your reservation has travel insurance. I'm checking the flight statuses before determining the next steps.",
      False),
+    # So does "Let me ..." (F2): a finished answer that ends on one never gets an extra turn by the words alone.
+    ("The budget sheet is done and the totals match. Let me walk you through the two changes below.", False),
 ])
 def test_when_the_check_cannot_be_asked_only_the_narrower_rules_words_carry_on(chat, monkeypatch, reply, carries_on):
     """With no model to ask (a provider error, an endpoint that is down), the broader rule alone fired on
