@@ -1718,15 +1718,16 @@ def summary(project: Project, number: int | None = None) -> str:
     words = {"draft": "nothing made yet", "voicing": "voicing the lines", "rendering": "making the video",
              "made": "made", "failed": "not made", "stopped": "stopped"}[data["status"]]
     made = data["edit"] if data["status"] == "made" and data["edit"] else None
+    freed = data["problem"] == NOT_KEPT  # Made before; its video was let go (S4), so not a storyboard to make.
     from row_bot.media_sources import identity, identity_of
 
     # A made version leads with its output (W4): history masking keeps a result's first line.
     named = (identity_of(str(made.get("media_ref") or ""))
              or identity({"name": made["output_name"], "role": "draft", "version": data["number"]})) if made else ""
-    role = "storyboard" if data["status"] == "draft" else "draft"
+    role = "storyboard" if data["status"] == "draft" and not freed else "draft"
     named = named or f'Output "{project.title}" v{data["number"]} ({role})'
     lines = [f"Video project {project.project_id}: {named}; version {data['number']} of {data['latest']}, "
-             f"{len(data['scenes'])} scenes, {words}."]
+             f"{len(data['scenes'])} scenes, {'made before' if freed else words}."]
     if data["logline"]:
         lines.append(f"Logline: {data['logline']}")
     if data["problem"]:
@@ -1761,7 +1762,7 @@ def summary(project: Project, number: int | None = None) -> str:
         extra = ", ".join(item for item in extras if item)
         line = f" — \"{scene['line']}\"" if scene["line"] else ""
         lines.append(f"{index}. [{scene['scene_id']}] {what} {span}{', ' + extra if extra else ''}{line}")
-    if data["status"] == "draft" and shown is not None:
+    if data["status"] == "draft" and shown is not None and not freed:
         lines.append("Storyboard, nothing made yet: show it to the person (the Video panel shows each scene as a "
                      "card to approve, change or comment on). Make it with action make once they approve, or now when "
                      "they said to make the video.")

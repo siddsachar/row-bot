@@ -1556,6 +1556,8 @@ def test_a_project_keeps_the_videos_of_its_three_newest_made_versions(studio):
     old = video_projects.view(project, 2)
     assert old["status"] == "draft" and old["problem"] == video_projects.NOT_KEPT and old["edit"] is None
     assert [scene["line"] for scene in old["scenes"]], "its scenes stay, to make again"
+    told = video_projects.summary(project, 2)
+    assert "made before" in told and video_projects.NOT_KEPT in told and "Storyboard" not in told,         "Row-Bot reads it as made before, not as a storyboard waiting to be made"
     assert video_projects.view(project, 3)["status"] == "made"
 
 
