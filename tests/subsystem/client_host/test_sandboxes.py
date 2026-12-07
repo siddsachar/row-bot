@@ -198,6 +198,36 @@ def test_a_sandbox_starts_from_its_pack_runs_stops_resets_and_goes(fake_process,
         sandboxes.start(sandbox.sandbox_id)
 
 
+def test_an_unused_sandbox_gets_a_weeks_notice_then_goes_and_using_it_keeps_it(fake_process, home):
+    """S4: unused for 23 days, a sandbox is given notice; it's deleted once a week has passed since and it's still
+    unused (so a person away for two months still gets the week). Starting it keeps it; a running one is never
+    touched."""
+    import time
+
+    day = 86400.0
+    now = time.time()
+    gone, kept, busy = (sandboxes.create(name) for name in ("Gone", "Kept", "Busy"))
+    for sandbox, idle_days in ((gone, 60), (kept, 24), (busy, 40)):
+        sandboxes._set(sandbox.sandbox_id, created_at=now - idle_days * day)
+    sandboxes.start(busy.sandbox_id)
+    assert sandboxes.wait_running(busy.sandbox_id, 10).status == "running"
+
+    deleted, noticed = sandboxes.sweep_idle(now=now)
+
+    assert deleted == [] and sorted(name for name, _when in noticed) == ["Gone", "Kept"]
+    assert all(when == pytest.approx(now + 7 * day, abs=5) for _name, when in noticed)
+    assert sandboxes.view(sandboxes.get(gone.sandbox_id))["deletes_at"] == pytest.approx(now + 7 * day, abs=5)
+
+    sandboxes.start(kept.sandbox_id)
+    sandboxes.stop(kept.sandbox_id)
+    assert sandboxes.view(sandboxes.get(kept.sandbox_id))["deletes_at"] is None
+    assert sandboxes.sweep_idle(now=now + 6 * day) == ([], [])
+
+    assert sandboxes.sweep_idle(now=now + 7 * day + 60) == (["Gone"], [])
+    assert sandboxes.get(gone.sandbox_id) is None
+    assert {item.name for item in sandboxes.list_sandboxes()} == {"Kept", "Busy"}
+
+
 def test_only_known_packs_and_no_cap_on_how_many(home):
     with pytest.raises(sandboxes.SandboxError, match="one of"):
         sandboxes.create("x", "bank-accounts")

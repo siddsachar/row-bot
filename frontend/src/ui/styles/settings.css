@@ -5471,6 +5471,9 @@ button.settings-mcp-server-name:hover {
   grid-column: 1 / -1;
   color: var(--status-danger-text);
 }
+.sandbox-name .sandbox-row-notice {
+  color: var(--status-warning-text);
+}
 .sandbox-hint {
   grid-column: 1 / -1;
   color: var(--text-secondary);

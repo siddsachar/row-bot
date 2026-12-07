@@ -33,6 +33,13 @@ function savedWhen(seconds: number): string {
   });
 }
 
+function deleteWhen(seconds: number): string {
+  return `on ${new Date(seconds * 1000).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+  })}`;
+}
+
 const CONFIRM = {
   reset: 'Back to its pack? Its chats and changes go.',
   save: 'Replace its starting point with how it is now?',
@@ -110,6 +117,12 @@ export function SandboxRow({
           </small>
         )}
         {saved > 0 && <small>Starting point saved {savedWhen(saved)}</small>}
+        {sandbox.deletes_at ? (
+          <small className="sandbox-row-notice">
+            Unused for weeks: deleted {deleteWhen(sandbox.deletes_at)} unless
+            you start it
+          </small>
+        ) : null}
       </span>
       <StatusDot
         tone={status.tone}

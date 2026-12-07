@@ -6844,6 +6844,8 @@ class RowBotSandboxView(WireModel):
     sign_ins: list[str] = Field(max_length=64)
     # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to its pack.
     saved_at: float | None = None
+    # When the idle pass will delete it, unused for 30 days (S4); set a week before, and none once it's started.
+    deletes_at: float | None = None
 
 
 class SandboxPackView(WireModel):

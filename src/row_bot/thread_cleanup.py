@@ -1347,6 +1347,13 @@ def run_idle_maintenance() -> dict[str, Any]:
             activity_pruned = prune()
         except Exception:
             logger.debug("Activity log pruning skipped", exc_info=True)
+        leftovers: dict[str, int] = {}
+        try:
+            from row_bot.storage_cleanup import clean_up
+
+            leftovers = clean_up()  # Row-Bot's own leftovers and idle sandboxes, by one rule (S4)
+        except Exception:
+            logger.warning("Cleaning up Row-Bot's leftovers skipped", exc_info=True)
         moved_leftovers = 0
         try:
             from row_bot.downloads_location import remove_leftovers
@@ -1370,6 +1377,7 @@ def run_idle_maintenance() -> dict[str, Any]:
             "usage_pruned": usage_pruned,
             "activity_pruned": activity_pruned,
             "moved_leftovers": moved_leftovers,
+            "leftovers": leftovers,
         }
     finally:
         _maintenance_lock.release()
