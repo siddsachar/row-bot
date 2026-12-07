@@ -10716,7 +10716,7 @@ def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict
     downloads_location._MOVE = downloads_location.Move()
     if state == "chosen":
         (folder / "local_models").mkdir(parents=True)
-        (folder / "local_models" / "l31-demo.gguf").write_bytes(b" " * 6_000_000)
+        (folder / "local_models" / "l31-demo.gguf").write_bytes(b"m" * 6_000_000)
         (folder / downloads_location.MARKER).write_text("", encoding="utf-8")
         record.write_text(json.dumps({"path": str(folder)}), encoding="utf-8")
     elif state != "restore":
