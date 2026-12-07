@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 
@@ -27,3 +28,14 @@ def join_turn_workers(before: set[threading.Thread], timeout: float) -> list[thr
             if thread.name == name and thread not in before:
                 thread.join(max(0.0, deadline - _real_monotonic()))
     return [thread for thread in running_turn_workers() if thread not in before]
+
+
+def settle_activity_log(timeout: float = 5) -> bool:
+    """Write what the test's turns noted in the activity log while its databases are still bound.
+
+    The writer reads the conversation's workflow and incognito state as it writes each row.
+    """
+    module = sys.modules.get("row_bot.activity_log")
+    if module is None or not (module._queue or module._writer):  # Nothing noted, or all of it written.
+        return True
+    return module.flush(timeout)

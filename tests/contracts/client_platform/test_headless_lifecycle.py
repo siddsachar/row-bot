@@ -24,7 +24,7 @@ def platform(tmp_path, monkeypatch, reload_for_data_dir):
     from row_bot.projection import conversation as projection_owner
     from row_bot.runtime import executions as runtime_owner
     from row_bot.tools import registry as tool_registry
-    from tests.helpers.turn_workers import join_turn_workers, running_turn_workers
+    from tests.helpers.turn_workers import join_turn_workers, running_turn_workers, settle_activity_log
 
     before = running_turn_workers()
     fresh_tasks_module(tmp_path, reload_for_data_dir)
@@ -57,6 +57,7 @@ def platform(tmp_path, monkeypatch, reload_for_data_dir):
         # A turn's thread goes on after its handle is done (queue, follow-ups, goals): it ends
         # while this test's databases are still the ones bound.
         assert not join_turn_workers(before, 10), "Fixture left a turn thread running"
+        assert settle_activity_log(), "Fixture left activity log rows unwritten"
         # Leaving the block closes the checkpointer a page refresh may still read.
         assert client_platform.settle_background(10), "Fixture left background work running"
 

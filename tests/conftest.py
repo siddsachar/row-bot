@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from tests.helpers.turn_workers import join_turn_workers, running_turn_workers
+from tests.helpers.turn_workers import join_turn_workers, running_turn_workers, settle_activity_log
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -448,6 +448,7 @@ def _turn_workers_end_with_their_test(request: pytest.FixtureRequest):
     before = running_turn_workers()
     yield
     left = join_turn_workers(before, _TURN_WORKER_JOIN_S)
+    settle_activity_log()
     if left:
         pytest.fail(f"{request.node.nodeid} left {len(left)} turn thread(s) running "
                     f"{_TURN_WORKER_JOIN_S:.0f} s after it ended: {', '.join(repr(t) for t in left)}", pytrace=False)
