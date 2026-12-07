@@ -1581,3 +1581,33 @@ def test_nothing_is_deleted_while_another_version_is_still_being_made(studio):
     video_projects.make(video_projects.get(project.project_id), 1)
 
     assert first in _files(project.project_id), "the tidy waits for the next make"
+
+
+def test_a_scenes_shot_is_kept_until_changed_and_reaches_the_studio(studio, monkeypatch):
+    """V15: the video tool gives a scene its shot; the panel, which leaves it out, keeps it; the tool clears it."""
+    from row_bot import ffmpeg_runtime, video_projects
+    from row_bot.tools import video_project_tool
+
+    monkeypatch.setattr(video_project_tool, "_conversation", lambda: "conversation-a")
+    monkeypatch.setattr(video_project_tool, "MAKE_SECONDS", 0.0)
+    monkeypatch.setattr(ffmpeg_runtime, "find", lambda: object())
+
+    project = video_projects.create("conversation-a", "Launch demo", [dict(SCENES[0], shot="close"), SCENES[1]])
+    assert [scene.shot for scene in project.latest.scenes] == ["close", ""]
+    assert "close shot" in video_projects.summary(project)
+    kept = video_projects.change(project, by="you", base=1, scenes=[
+        {key: value for key, value in vars(scene).items() if key != "shot"} for scene in project.latest.scenes])
+    assert [scene.shot for scene in kept.scenes] == ["close", ""], "the panel's change keeps it"
+    with pytest.raises(video_projects.ProjectError, match="its shot is one of"):
+        video_projects.change(video_projects.get(project.project_id), by="row-bot", base=2,
+                              scenes=[dict(SCENES[0], shot="dolly")])
+
+    video_projects.make(video_projects.get(project.project_id), 2)
+    _wait(project.project_id, 2)
+    assert [cut.shot for cut in studio["started"][-1].steps[0].scenes] == ["close", ""]
+
+    words = video_project_tool._video(action="change", project=project.project_id, scenes=[
+        {"scene_id": scene.scene_id, "source": scene.source} for scene in kept.scenes])
+    assert words.startswith("Video project"), words
+    assert [scene.shot for scene in video_projects.get(project.project_id).latest.scenes] == ["", ""], \
+        "left out by the video tool: none"

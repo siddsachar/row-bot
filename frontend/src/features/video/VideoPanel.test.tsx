@@ -228,6 +228,23 @@ it('saves edits as a new version made on the one shown, and offers nothing until
   expect(await screen.findByText('Voicing')).toBeVisible();
 });
 
+it('a scene’s shot is picked on its card and sent, the others kept (V15)', async () => {
+  const { controller } = setup();
+  const shot = await screen.findByLabelText('Scene 1 shot');
+  expect(shot).toHaveValue('');
+  await userEvent.selectOptions(shot, 'Close');
+  await userEvent.click(screen.getByRole('button', { name: 'Save and make' }));
+  expect(controller.changeVideoProject).toHaveBeenCalledWith(
+    'vid-1a2b3c4d',
+    expect.objectContaining({
+      scenes: [
+        expect.objectContaining({ scene_id: 's0a0a0a', shot: 'close' }),
+        expect.objectContaining({ scene_id: 's0b0b0b', shot: '' }),
+      ],
+    }),
+  );
+});
+
 it('goes back a version in one tap, and Post to X asks Row-Bot in the chat', async () => {
   const { controller } = setup();
   await userEvent.click(

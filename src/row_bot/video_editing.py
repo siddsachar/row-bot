@@ -232,6 +232,8 @@ class SceneCut:
     voice_seconds: float = 0.0
     # Stretches of its recording (seconds on the input) where nothing was clicked, typed or scrolled.
     waits: tuple[tuple[float, float], ...] = ()
+    # Its shot (``video_studio.SHOTS``: wide, medium, close, pan or push), or "" for the camera below.
+    shot: str = ""
     # Its camera, from what was done while it was recorded (``video_studio.camera``): keys of (seconds from the
     # scene's start, middle x, middle y, zoom).
     camera: tuple[tuple[float, float, float, float], ...] = ()

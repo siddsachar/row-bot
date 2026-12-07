@@ -47,6 +47,7 @@ import {
   EFFECTS,
   FOOTAGE,
   MAX_EFFECTS,
+  SHOTS,
   SPEEDS,
   type Footage,
   effectWords,
@@ -495,6 +496,24 @@ export function StoryboardCard({
               />
               s
             </label>
+          )}
+          {scene.source && (
+            <Select
+              aria-label={`Scene ${number} shot`}
+              value={scene.shot ?? ''}
+              disabled={!editable}
+              onChange={(event) =>
+                onChange({
+                  shot: event.target.value as keyof typeof SHOTS,
+                })
+              }
+            >
+              {Object.entries(SHOTS).map(([shot, words]) => (
+                <option key={shot} value={shot}>
+                  {words}
+                </option>
+              ))}
+            </Select>
           )}
           <input
             className="input video-scene-card"

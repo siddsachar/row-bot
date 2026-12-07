@@ -66,6 +66,11 @@ SHADOW_BLUR, SHADOW_DROP, SHADOW_ALPHA = 0.022, 0.012, 120
 # pushed in this far over it (Ken Burns), gently.
 STILL_SECONDS = 3.5
 PUSH_IN = 1.12
+# A scene's shot, as a director names it (V15); none lets the camera follow what was done. Wide holds the whole
+# picture; medium and close hold nearer on where the action is; pan moves across at medium, ending there; push is
+# one slow push in on it over the scene.
+SHOTS = ("wide", "medium", "close", "pan", "push")
+MEDIUM, CLOSE, PUSH_TO = 1.5, 2.2, 1.3
 # Threads to decode a scene's video and to encode the clip: past 8, a 4K clip's decoding and the encoder's frames held
 # for them doubled the memory (1.5 GB, from 0.7) and drew no faster.
 THREADS = 8
@@ -254,6 +259,19 @@ def push_in(seconds: float, box: tuple[float, float, float, float] | None = None
         x, y, width, height = box
         target = (x + width / 2, y + height / 2, max(PUSH_IN, min(1 / max(width, 1e-3), 1 / max(height, 1e-3))))
     return ((0.0, 0.5, 0.5, 1.0), (round(max(seconds, 0.1), 3), *(round(value, 4) for value in target)))
+
+
+def shot_keys(shot: str, seconds: float, focus: tuple[float, float] = (0.5, 0.5)) -> tuple[Key, ...]:
+    """A scene's camera for its shot (``SHOTS``) over ``seconds`` of its footage, around ``focus`` (0–1 across)."""
+    seconds = round(max(seconds, 0.1), 3)
+    zoom = {"medium": MEDIUM, "close": CLOSE, "pan": MEDIUM}.get(shot, 1.0)
+    edge = 1 / (2 * zoom)  # The view's middle stays this far in, so the view never runs off the picture.
+    x, y = (round(min(max(value, edge), 1 - edge), 4) for value in focus)
+    if shot == "pan":  # From the far side to where the action is.
+        return ((0.0, 1 - edge if x < 0.5 else edge, y, zoom), (seconds, x, y, zoom))
+    if shot == "push":
+        return ((0.0, x, y, 1.0), (seconds, x, y, PUSH_TO))
+    return ((0.0, x, y, zoom),)
 
 
 def still_seconds(scene: Any) -> float:
@@ -751,6 +769,10 @@ def prepare(inputs: list[Any], step: Any, folder: Path, *, stopped: Callable[[],
 
     def keys_of(scene: Any) -> tuple[Key, ...]:
         info = inputs[scene.input].info
+        if scene.shot:
+            box = scene.zoom
+            focus = (scene.focus or ((box[0] + box[2] / 2, box[1] + box[3] / 2) if box else (0.5, 0.5)))
+            return shot_keys(scene.shot, (info.duration if scene.end is None else scene.end) - scene.start, focus)
         if info.still:
             return push_in(scene.end - scene.start, scene.zoom)
         if scene.zoom:
@@ -762,8 +784,9 @@ def prepare(inputs: list[Any], step: Any, folder: Path, *, stopped: Callable[[],
         return ()
 
     def marks_of(scene: Any, start: float, end: float, keys: tuple[Key, ...]) -> tuple[Any, ...]:
-        """What was done in a recorded scene, ringed or spotlit (C9): none for a picture or a scene's own zoom."""
-        if not scene.actions or scene.zoom or inputs[scene.input].info.still:
+        """What was done in a recorded scene, ringed or spotlit (C9): none for a picture, or a scene's own zoom or
+        shot."""
+        if not scene.actions or scene.zoom or scene.shot or inputs[scene.input].info.still:
             return ()
         return video_screen.marks(scene.actions, start, end, scene.speed, look.camera,
                                   keys if look.camera == "follow" and scene.camera else ())

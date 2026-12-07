@@ -118,6 +118,8 @@ class Scene:
     end: float | None = None
     speed: float = 1.0
     zoom: list[float] | None = None
+    # Its shot (V15, ``video_studio.SHOTS``), or "" for the camera that follows what was done.
+    shot: str = ""
     card: str = ""
     line: str = ""
     # The voice file said over it (a file in the chat's files) and the words that file says.
@@ -243,7 +245,8 @@ def _scene_from(data: dict[str, Any]) -> Scene:
     return Scene(
         scene_id=str(data["scene_id"]), source=str(data["source"]), start=float(data.get("start") or 0),
         end=None if data.get("end") is None else float(data["end"]), speed=float(data.get("speed") or 1),
-        zoom=[float(value) for value in zoom][:4] if zoom else None, card=str(data.get("card") or ""),
+        zoom=[float(value) for value in zoom][:4] if zoom else None, shot=_shot(data.get("shot")),
+        card=str(data.get("card") or ""),
         line=str(data.get("line") or ""), voice=str(data.get("voice") or ""), voiced=str(data.get("voiced") or ""),
         voiced_as=str(data.get("voiced_as") or ""), fit=None if data.get("fit") is None else bool(data["fit"]),
         footage=str(data.get("footage") or "") if data.get("footage") in FOOTAGE else "",
@@ -252,6 +255,12 @@ def _scene_from(data: dict[str, Any]) -> Scene:
         effects=[str(item) for item in data.get("effects") or []][:MAX_EFFECTS],
         cover=[dict(item) for item in data.get("cover") or [] if isinstance(item, dict)][:MAX_COVERS],
     )
+
+
+def _shot(value: Any) -> str:
+    from row_bot.video_studio import SHOTS
+
+    return str(value) if value in SHOTS else ""
 
 
 def _load(path: Path) -> Project | None:
@@ -426,6 +435,11 @@ def _clean_scenes(raw: list[Any], conversation_id: str, before: list[Scene], all
 
         shows, cue, frame = kept("shows", MAX_SHOWS), kept("cue", MAX_CUE), kept("frame", 512)
         speaker = kept("speaker", MAX_SPEAKER)
+        shot = kept("shot", 16)  # "" none: the camera follows what was done.
+        if shot and _shot(shot) != shot:
+            from row_bot.video_studio import SHOTS
+
+            raise ProjectError(f"Scene {number}: its shot is one of {', '.join(SHOTS)}, or none.")
         # Effects left out keep the scene's own; a new scene's are those its music cue names ("rain, then thunder").
         effects = (_effects(data["effects"], number) if data.get("effects") is not None
                    else list(old.effects) if old else effect_words(cue))
@@ -478,7 +492,8 @@ def _clean_scenes(raw: list[Any], conversation_id: str, before: list[Scene], all
         fit = (None if data["fit"] is None else bool(data["fit"])) if "fit" in data else old.fit if old else None
         scene = Scene(scene_id=scene_id, source=source, start=start, end=end,
                       speed=round(speed, 3) if source else 1.0,
-                      zoom=(zoom or None) if source else None, card=card, line=line, voice=voice,
+                      zoom=(zoom or None) if source else None, shot=shot if source else "", card=card, line=line,
+                      voice=voice,
                       voiced=voiced, voiced_as=voiced_as, fit=fit if source else None, footage=footage,
                       shows=shows, frame=frame, cue=cue, speaker=speaker, effects=effects, cover=cover)
         scene.approved = old is not None and old.approved and _same(scene, old)
@@ -526,7 +541,7 @@ def _effects(given: Any, number: int) -> list[str]:
 
 
 # What a scene is: a change to any of these is a change to the scene (its approval goes, and the panel marks it).
-CONTENT = ("source", "start", "end", "speed", "zoom", "card", "line", "fit", "footage", "shows", "frame", "cue",
+CONTENT = ("source", "start", "end", "speed", "zoom", "shot", "card", "line", "fit", "footage", "shows", "frame", "cue",
            "speaker", "effects", "cover")
 
 
@@ -1327,7 +1342,8 @@ def _make(project_id: str, conversation_id: str, number: int, download: bool, sh
         keeps = _tidied(project, version, found) if tidy else {}
         cuts = [SceneCut(input=sources.index(scene.source) if scene.source else None, start=scene.start,
                          end=scene.end, speed=scene.speed,
-                         zoom=tuple(scene.zoom) if scene.zoom else None, card=scene.card, line=scene.line,
+                         zoom=tuple(scene.zoom) if scene.zoom else None, shot=scene.shot, card=scene.card,
+                         line=scene.line,
                          voice=scene.voice if _says_lines(version) else "",
                          voice_seconds=lasts.get(scene.voice, 0.0) if _says_lines(version) else 0.0,
                          focus=None if scene.zoom or not scene.source
@@ -1574,7 +1590,8 @@ def view(project: Project, number: int | None = None) -> dict[str, Any]:
         "number": version.number,
         "logline": version.logline,
         "scenes": [{"scene_id": scene.scene_id, "source": scene.source, "start": scene.start, "end": scene.end,
-                    "speed": scene.speed, "zoom": scene.zoom, "card": scene.card, "line": scene.line,
+                    "speed": scene.speed, "zoom": scene.zoom, "shot": scene.shot, "card": scene.card,
+                    "line": scene.line,
                     "voiced": bool(scene.voice) and scene.voiced == scene.line,
                     "at": marks[index] if marks else None,
                     "length": round(marks[index + 1] - marks[index], 3) if marks else None,
@@ -1731,6 +1748,7 @@ def summary(project: Project, number: int | None = None) -> str:
             span = f"{scene['end']:g} s" if scene["end"] is not None else "as long as its line"
         extras = ["AI shot" if scene["source"] and scene["footage"] == "ai" else "",
                   f"{scene['speed']:g}×" if scene["speed"] != 1 else "", "zoom" if scene["zoom"] else "",
+                  f"{scene['shot']} shot" if scene["shot"] else "",
                   {True: "fit", False: "fill"}.get(fit, ""),
                   f"card \"{scene['card']}\"" if scene["card"] else "",
                   f"shows \"{scene['shows']}\"" if scene["shows"] else "",

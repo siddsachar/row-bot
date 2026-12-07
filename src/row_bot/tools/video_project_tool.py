@@ -54,6 +54,10 @@ class _Scene(BaseModel):
     zoom: list[float] | None = Field(default=None, description="Leave empty: on a recording the camera follows "
                                                              "what was done. [x, y, width, height], 0-1: hold there "
                                                              "(on a picture: push in to there).")
+    shot: Literal["wide", "medium", "close", "pan", "push"] | None = Field(
+        default=None, description="Its shot, around where the action is (else its zoom, else the middle): wide holds "
+                                  "the whole picture, medium and close hold nearer, pan moves across to it, push is "
+                                  "one slow push in. Empty: the camera follows what was done.")
     card: str = Field(default="", description="A title laid over its first 3 seconds.")
     line: str = Field(default="", description="The words said over it, voiced when the video is made and shown in "
                                               "the captions. Use normal spelling: to change how a word sounds, teach "
@@ -382,6 +386,8 @@ def _video(action: str = "status", project: str = "", title: str = "", scenes: l
     # A storyboard field left out keeps the scene's own.
     raw = [{key: value for key, value in (item.model_dump() if hasattr(item, "model_dump") else dict(item)).items()
             if value is not None or key in ("end", "zoom", "fit")} for item in scenes or []]
+    for item in raw:  # Like its zoom, a shot the video tool leaves out is none.
+        item["shot"] = item.get("shot") or ""
     try:
         if action == "create":
             if recording and not raw:

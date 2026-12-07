@@ -71,6 +71,16 @@ export function clockWords(seconds: number): string {
 /** The speeds a scene offers; 2× and up show a badge on the video. */
 export const SPEEDS = [0.5, 1, 1.5, 2, 3, 4] as const;
 
+/** How the camera frames a scene's picture (V15); none follows what was done. */
+export const SHOTS = {
+  '': 'Camera follows',
+  wide: 'Wide',
+  medium: 'Medium',
+  close: 'Close',
+  pan: 'Pan',
+  push: 'Push in',
+} as const;
+
 /** The sound effects and ambience a scene can carry (C6), all made by Row-Bot. */
 export const EFFECTS = {
   whoosh: 'Whoosh',
@@ -233,6 +243,7 @@ export function draftOf(view: VideoProjectView): VideoDraft {
       end: scene.end,
       speed: scene.speed,
       zoom: scene.zoom,
+      shot: scene.shot ?? '',
       card: scene.card,
       line: scene.line,
       speaker: scene.speaker ?? '',
