@@ -12,7 +12,7 @@ The Row-Bot user guide: install, first steps, everyday use, settings, connection
 
 Row-Bot is a personal AI assistant that runs on your own computer. It chats, remembers what matters to you, works with your documents and apps, browses the web and uses the apps on your computer while you watch, runs workflows on a schedule, and makes designs and code. Your data stays on your machine, and you choose which models it uses, from a free local model to the ChatGPT, Claude or Grok plan you already have. Use it on your desktop, from your phone, or as a private server.
 
-These pages describe Row-Bot 5.4.0.
+These pages describe Row-Bot 5.4.1.
 
 ## Start Here
 
@@ -1807,6 +1807,19 @@ With **Only the ones a request needs (recommended)** in Settings › Tools, the 
 
 Discovery does not widen permissions. The selected provider, Agent Profile, workspace policy, approval mode, and execution budget still apply. Live and reopened traces group results under the real integration name. See [Progressive Tools And Skills](/docs/guides/progressive-tools-and-skills) for the complete flow and the eager compatibility option.
 
+### Optional compact tool schemas
+
+For a process launched with `ROW_BOT_LOW_LATENCY=1`, fewer built-in tool schemas
+are sent on every model call. Files, shell, memory, conversation search and
+calculator tools stay eligible for direct use; other authorized tools remain
+available through the existing discovery flow. Small-context restrictions,
+explicit Agent Profile tool lists and approval rules still apply. The setting
+is off by default; unset it to restore the ordinary tool selection.
+
+This reduces schema size, but tasks that need deferred tools may need an extra
+discovery step. It does not change recall ranking or history retrieval, and is
+not a guarantee of faster answers for every task or model.
+
 ## How Tool Use Appears
 
 When Row-Bot uses tools, the turn shows a tool step: what Row-Bot tried, what came back, and whether more action is needed. A step that used an app starts with that app's logo and name. Open it for each call's details. Each result also records whether approval was needed, given or denied, so Row-Bot reports it truthfully. A denied action shows as skipped, never as done, and Row-Bot is told that it did not run.
@@ -1963,9 +1976,9 @@ Row-Bot can also show the page at **phone**, **tablet** or **desktop** size (and
 Ask Row-Bot to record what it does in its browser and it asks first, then records the conversation's page to a video saved to the conversation's files. Recording the whole screen works through [Computer Use](/docs/computer-use) and needs it set up.
 
 - **While it records**, the conversation shows **Recording · 0:42** with **Stop**, and Buddy shows **Recording the browser** (or **the screen**).
-- **It stops** when Row-Bot or you stop it, at its time limit (5 minutes unless asked otherwise; at most an hour), before the video gets too large for the chat (200 MB), when its conversation is deleted, and when Row-Bot quits. Stopping needs no approval.
-- **The video** (MP4) is saved to the conversation's files, with a player, among the reply's working files. When the recording is what you asked for, Row-Bot shows it as the final.
-- **Made to be watched**: browser recordings are 1920×1080 at 30 frames a second, sharp enough to zoom in on. While one records, the page keeps that 16:9 desktop size whatever size the Browser pane is (a phone or tablet size Row-Bot chose stays that shape), so the video fills its frame. While one records, Row-Bot's clicks, typing and scrolling go at a viewer's pace, and a drawn pointer glides to each control and rings where it clicks.
+- **It stops** when Row-Bot or you stop it, when its conversation is deleted, and when Row-Bot quits. Stopping needs no approval. A browser recording has no time limit: a long one carries on in parts, each small enough for the chat (under 200 MB), and stops only if the disk has no room for another part.
+- **The video** (MP4) is saved to the conversation's files, with a player, among the reply's working files; a long recording shows each part with its own player, and a video made from it joins them. When the recording is what you asked for, Row-Bot shows it as the final.
+- **Made to be watched**: browser recordings are 1920×1080 at 30 frames a second, sharp enough to zoom in on. While one records, the page keeps that 16:9 desktop size whatever size the Browser pane is (a phone or tablet size Row-Bot chose stays that shape), so the video fills its frame. While one records, Row-Bot's clicks, typing and scrolling go at a viewer's pace. No pointer is drawn into the recording unless you ask for one (then it glides to each control and rings where it clicks); a video made from the recording rings each click itself.
 - **Beats**: as it works, Row-Bot marks moments as **live** (worth watching as it happens), **work** (a wait or busy stretch) or **cut** (leave it out). Ask for a video of the recording and Row-Bot makes one from its beats: live stretches as they happened, work sped up 4× with its badge, cuts left out. Edit it in the Video panel like any other.
 - **Hidden in browser recordings**: pages with a password, one-time code or card field, and anything shown while you've taken over the browser, record as a blank frame.
 - Recording needs Row-Bot's video support, which comes with the full install; Row-Bot says so if it's missing.
@@ -2798,7 +2811,7 @@ Learning also keeps pictures from browser and computer use, up to 10 GB; the old
 
 ### Leave A Chat Out
 
-Choose **Don't learn from this chat** in the chat's **⋯** menu (in the sidebar, or in the chat's header on a phone). A confirm says that Row-Bot won't record anything more from this chat, and that this also deletes what Learning recorded from it. The item is ticked while the chat is switched off; choose it again to switch the chat back on. Incognito chats don't show it: Learning never records them.
+Choose **Don't learn from this chat** in the chat's **⋯** menu (in the sidebar, in the chat's details panel, or in the chat's header on a phone). A confirm says that Row-Bot won't record anything more from this chat, and that this also deletes what Learning recorded from it. The item is ticked while the chat is switched off; choose it again to switch the chat back on. Incognito chats don't show it: Learning never records them.
 
 ## When It Works
 
@@ -2868,7 +2881,7 @@ Choose **Home**, then the **Learning** tab. The tab is there while Learning is o
 ## The Header
 
 - **Learning** with its status: **On** or **Paused**. While a Pause or Resume is under way, it says **Pausing…** or **Resuming…**.
-- A line with the next look and this month's spending, such as "Next look tonight at 1:00 AM · 240K of 2M tokens this month". With **No limit** it reads "3M tokens this month (no limit)". When the next look is already due, it says "Looks for things to improve once Row-Bot is free".
+- A line with the next look and this month's spending, such as "Next look tonight at 1:00 AM · 240K of 2M tokens this month". Quiet hours set in the day read "today at" or "tomorrow at" instead of "tonight at", and so does tomorrow evening's look once tonight's has run. With **No limit** it reads "3M tokens this month (no limit)". When the next look is already due, it says "Looks for things to improve once Row-Bot is free".
 - The **⋯** menu (**More for Learning**): **Pause** or **Resume**, **Learning settings**, and **Delete learning data…**.
 
 ## Banners
@@ -2977,6 +2990,7 @@ Each row shows the change's title, its kind, its kind of work and when it was dr
 | **Waiting to be tested** | Drafted. Row-Bot tests it in quiet hours, or now with **Test now**. |
 | **Testing** | Being tested now. |
 | **Edited: test again** | You edited it, so it needs a new test before it can be used. |
+| **Skill changed: test again** | A skill edit whose skill changed after it was tested, so it needs a new test on what the skill says now. |
 | **In use** | You chose to use it. |
 | **In use · by itself** | It passed its test and went into use under **Use changes that pass their tests**. |
 | **Not better** | Its test found no clear gain, or it did worse. |
@@ -2987,7 +3001,7 @@ Each row shows the change's title, its kind, its kind of work and when it was dr
 
 **Review** opens the change in a side sheet (full screen on a phone):
 
-- **Why**: what Learning saw, in counts only, never anyone's words: "In 4 chats about document lookups, you corrected Row-Bot twice and a step failed once." It adds how many came from past chats Learning read. A lesson Row-Bot saved for itself during a chat says so.
+- **Why**: what Learning saw, in counts only, never anyone's words: "In 4 chats about document lookups, you corrected Row-Bot 4 times (2 kept back to test the change) and a step failed once." Every correction counts, whether you made it in your next message or with **Teach**. Some are kept back: Learning drafts the change without them and tests it on them. It adds how many came from past chats Learning read. A lesson Row-Bot saved for itself during a chat says so.
 - **What changes**: the lesson's or way of working's words, or a skill's before-and-after. **Edit** changes the words.
 - **Test result**: a table of tasks passed **Without** and **With** the change, out of the number in brackets. For example, "Document lookups it hadn't seen (24)": 15 without, 21 with; "Other tasks (80)": 80 and 80. A line under it says how many tokens testing used ("Testing used 85K tokens"), and "Small test, so expect some variation." when it was small.
 
@@ -3004,17 +3018,22 @@ The **⋯** menu holds **Don't suggest this again** and **Experiment details**.
 
 A skill change can't be edited here; edit the skill itself in Settings › Skills.
 
+A skill edit replaces the skill's whole text, so it never goes in over later changes to that skill, whether you, an agent or a sandbox made them:
+
+- If the skill changed after the edit was tested, **Use this change** is refused: "The skill “Rota lookup” changed after this was tested. Test again to try the change on what it says now." The edit moves to **Testing**, and its before-and-after shows what it would do to the skill as it is now.
+- If the skill changed after the edit went in, **Undo** would remove those later changes too, so it isn't offered: "The skill “Rota lookup” changed after this change went in, so Undo would remove those later changes too. Change the skill in Skills instead."
+
 ### Experiment Details
 
 Read-only, for those who want the numbers:
 
 - **Kind of change**, and when it was **Drafted**.
 - **Test**: the verdict, the difference on its own kind of work in points with its 95% interval, and that the test ran the same tasks with and without the change at the same budget, each problem 3 times.
-- **Automatic use**: "Never by itself: it rests only on what tools or web pages said." for a change drawn only from tool results or web pages.
+- **Automatic use**: "Never by itself: it draws on what a tool or web page returned." for a change drawn only from tool results or web pages, a Teach on a step included.
 
 ## How A Change Is Tested
 
-Row-Bot runs the same tasks with and without the change, at the same budget, on work it hasn't seen: your own work of that kind held back from drafting, corrections you made, and Row-Bot's own test tasks. It runs a few other kinds of work too, to check the change doesn't make them worse.
+Row-Bot runs the same tasks with and without the change, at the same budget, on work it hasn't seen: first your own work from the chats the change came from, held back from drafting, then more of that kind of work, corrections you made, and Row-Bot's own test tasks. It runs a few other kinds of work too, to check the change doesn't make them worse. A task with a long written answer, like an email or a report, can't be checked yet, so it isn't run; the line under the table says how many.
 
 A change counts as **better** only when it does better on its own kind of work and isn't clearly worse on the rest. The test result says which:
 
@@ -3022,6 +3041,9 @@ A change counts as **better** only when it does better on its own kind of work a
 - "No clear difference. Not used."
 - "Worse on its own kind of work. Not used."
 - "Better on its own kind of work but worse on other tasks. Not used."
+- "Too small a test to tell: only 5 tasks like it that it hadn't seen. Not used." when its tasks came from 5 chats or fewer, too few to tell any difference from chance. Learning looks again when you correct more work like it.
+
+The table counts whole tasks, but each task runs 3 times and the verdict reads every try. When the counts are the same with and without the change, the line says the difference was in the tries, for example "Worse on its own kind of work: as many tasks passed, but they passed less often over repeated tries. Not used."
 
 Tests use your default model, and their tokens count against the **Monthly limit**. A test stops at the limit and says so.
 
@@ -3030,7 +3052,7 @@ Tests use your default model, and their tokens count against the **Monthly limit
 **Using changes** in Settings › Learning decides what happens once a change passes:
 
 - **Ask me first** (the default): it waits in **Ready** for you.
-- **Use changes that pass their tests**: a lesson, way of working or skill edit that passes goes into use by itself. Overview's **Overnight** lists each one with **Undo**, and the morning notification mentions it. A change that rests only on what tools or web pages said never goes into use by itself.
+- **Use changes that pass their tests**: a lesson, way of working or skill edit that passes goes into use by itself. Overview's **Overnight** lists each one with **Undo**, and the morning notification mentions it. A change drawn only from what tools or web pages returned never goes into use by itself, and neither does a skill edit whose skill changed after it was drafted: it waits for you to test it again.
 
 In both modes, a new personal-model version always asks.
 
@@ -3046,7 +3068,8 @@ Changes in use live where Row-Bot keeps that kind of thing: lessons as memories,
 
 - **Nothing is ready**: "Row-Bot proposes a change only after testing it on work it hasn't seen." Most nights find nothing new, and that's normal.
 - **A change keeps saying Testing**: tests stop while you use Row-Bot and carry on when you're away, or with **Test now**.
-- **Use is refused**: the change was edited and needs testing again, or its words would add something a change may not.
+- **Use is refused**: the change was edited and needs testing again, its skill changed after it was tested, or its words would add something a change may not.
+- **No Undo on a skill edit in use**: the skill changed after the edit went in. Change the skill in Settings › Skills instead.
 
 ## Learning: Lessons
 
@@ -3161,16 +3184,22 @@ The **Download** section shows "Downloading the training engine and Qwen3.5 9B" 
 
 ## Training
 
-Your personal model trains in quiet hours once Row-Bot has enough examples of your work. Examples come from your main model's good work: turns that finished with nothing failed, stopped, retried, turned down or corrected. It never trains on work Learning holds back for testing or on switched-off and deleted chats, and never trains it to repeat what tools or web pages said.
+Your personal model trains in quiet hours once Row-Bot has enough examples of your work. Examples come from your main model's good work: turns that finished with nothing failed, stopped, retried, turned down or corrected. It never trains on work Learning holds back for testing or on switched-off and deleted chats, and never trains it to repeat what tools or web pages said. A few examples are held back to check each training run: your past chats first, so your chats in Row-Bot always train.
 
 The **Training** section says where it stands:
 
+- "Counting your examples…" while Row-Bot counts them in the background. On a large profile this takes a minute or two, and the count shows by itself when it's done.
 - "Needs more examples · 46 of 100 so far": keep using Row-Bot. **Teach** on a reply that went wrong helps too.
+- "Needs more varied examples · 93 of 97 start the same way": most of your examples are one kind of work, such as reading files. A personal model trained on them learns to do everything that way, so training waits until your examples cover more kinds of work. Keep using Row-Bot for different things.
+- "Getting 412 examples ready to train…" once there are enough, with **Train now**. Row-Bot plans the run by itself soon; **Train now** plans it at once and starts it.
 - "Training v1 runs tonight in quiet hours (1:00 AM–5:00 AM) · uses 412 examples", with **Train now**.
 - "Training v1 · step 340 of 1,000 · about 40 min left · pauses when you use Row-Bot", with **Stop**. The same row shows in Home › Monitor.
 - "Pausing after this step…" until it really has paused. If a chat needs the graphics card, training stops at once and continues from its last saved step.
-- "Training v1 starts when the graphics card is free." while another app uses the card's memory, such as a local model that's still loaded, or "…when this computer has the memory free." while other apps use the computer's memory.
+- "Training v1 paused at step 340 of 1,000 while you use Row-Bot." A run you started with **Train now** continues a few minutes after you stop using Row-Bot. Typing or sending in a chat, a chat being answered and a running workflow count as using it; opening Row-Bot, reloading it, opening a conversation or looking at Home and Learning don't.
+- "Training v1 starts when the graphics card is free." while another app uses the card's memory, or "…when this computer has the memory free." while other apps use the computer's memory. A paused run says "Training v1 paused at step 340 of 1,000. It continues when the graphics card is free."
 - "v1 has learned from everything so far.": the next version trains once there are enough new examples.
+
+When you choose **Train now** or **Continue**, and a local chat model Row-Bot itself loaded (in Ollama or Row-Bot's own server) is what keeps training off the graphics card, Row-Bot unloads that model and starts. It never unloads a model another app loaded, and never while a chat is being answered. The model loads again on your next chat on it. A run you started with **Train now** does the same when it continues after your chat. Training in quiet hours unloads Row-Bot's own model only after half an hour with nobody using Row-Bot.
 
 **Stop** pauses a run. "You stopped training v1. It can continue from step 600." offers **Continue** and **Discard**. Discard asks first, then deletes what that run trained so far; your learning data and earlier versions are kept. If Row-Bot closes during training, it says "Training stopped when Row-Bot closed." and offers the same choice.
 
@@ -3188,10 +3217,12 @@ If training has waited two or more nights because the card had no room (your dis
 Each training run makes a new **version**: v1, v2 and so on. Before a version can be used, Row-Bot gets it ready on this computer:
 
 1. "Preparing v1 to run on this computer…", in three steps: combining what it learned with its starting model, building a ready-to-run file, and making the file smaller to run. This takes a few minutes.
-2. "Starting v1…" (or "Making v1 ready in Ollama…"): Row-Bot loads it where it runs and checks that it can answer and finish a task that uses a tool. For LM Studio, llama.cpp server or vLLM, it first says "Load v1 in …" with the one command to run, and **Check again**.
+2. "Starting v1…" (or "Making v1 ready in Ollama…"): Row-Bot loads it where it runs and checks that it can answer and finish a short task with a tool: the tool has to work and the answer has to use what it returned, so a version whose tool calls all fail doesn't pass, even when it gets the answer right by itself. For LM Studio, llama.cpp server or vLLM, it first says "Load v1 in …" with the one command to run, and **Check again**.
 3. "v1 is ready to compare": Row-Bot compares it with your main model before asking you to use it. Until then your main model answers everything.
 
 If a step fails, the card says why and what is kept, with **Try again**, **Try Ollama** or **Change where it runs**.
+
+If a version couldn't start, the **Training** section says "The next version waits for you: v1 couldn't start." Row-Bot doesn't train another version by itself then: one trained on the same examples, the same way, would likely stop at the same check, night after night. Get v1 going with the card's choices, or choose **Train a new version** to train one now.
 
 ### Where It Runs
 
@@ -3213,9 +3244,24 @@ It compares three models at the same budget, on tasks none of them had seen and 
 - the version in use, or for a first version, the starting model it was trained from;
 - your main model.
 
-The **Versions** table shows, for each kind of work, the tasks each model passed out of the number in brackets, and a verdict for the new version: **Better**, **No clear difference**, **Worse** or **Too few tasks to tell**. It also shows **Time per task** and **Cloud tokens per task**. Coding tasks need Docker or Podman; without them they're left out, and the table says so.
+The **Versions** table shows, for each kind of work, the tasks each model passed out of the number in brackets, and a verdict for the new version against its starting model (or the version in use): **Better**, **No clear difference**, **Worse** or **Too few tasks to tell**. It also shows **Time per task** and **Cloud tokens per task**. Coding tasks need Docker or Podman; without them they're left out, and the table says so.
 
-When the comparison is done, Overview's Needs you shows "Personal model v1 is ready to compare" with **Review**. The review explains what was compared and sums it up ("Better at document lookups than its starting model: 21 of 24 passed, against 15."). Where a kind of work improved, it offers **Use v1 for document lookups** for the one that gained most, and **Not now**. Its **⋯** menu has **Use for another kind of work…**, **Export…** and **Experiment details**: the data it was trained on, the method and its settings, the versions, every test run, the budget and the files.
+When the comparison is done, Overview's Needs you shows "Personal model v1 is ready to compare" with **Review**. The review explains what was compared and sums it up, saying what the new version did better than: "Better at document lookups than the starting model: 21 of 24 passed, against 15. No clear difference from your main model at document lookups." Where a kind of work improved on the starting model, it offers **Use v1 for document lookups**, and **Not now**. It offers the kind of work that gained most, choosing one your main model didn't clearly do better at when there is one. Its **⋯** menu has **Use for another kind of work…**, **Export…** and **Experiment details**: the data it was trained on, the method and its settings, the versions, every test run, the budget and the files.
+
+### When Your Main Model Did Better
+
+Training can make a version better than its starting model and still leave it behind your main model. Row-Bot judges each kind of work against your main model by the same rule, and when your main model did clearly better at the kind of work it offers, the offer says so, in one line above **Use v1 for document lookups**:
+
+> Your main model passed 24 of 24 document lookups; v1 passed 15. v1 is about 3× faster.
+
+The line gives both scores and what the version gives in return, only from what the comparison measured or knows:
+
+- **faster**: your main model took at least 1.5 times as long per task in the comparison;
+- **runs on this computer**: your main model is a cloud model.
+
+If the version gives nothing in return (your main model also runs on this computer and the version isn't clearly faster), it isn't offered: "Your main model did better at document lookups, and v1 isn't clearly faster. Not used." You can still choose it with **Use for another kind of work…**. "Keep v1 for document lookups?" in Needs you shows the same line.
+
+A comparison made by an earlier version of Row-Bot is judged again by these rules from the numbers it saved, without running again.
 
 ## Use It, Keep It Or Undo
 
@@ -3275,6 +3321,8 @@ Nothing is used until you choose it.
 
 Deleting a chat deletes what Learning recorded from it, but a version already trained on it keeps what it learned. Overview's Needs you says "A deleted chat was used to train v1." with **Retrain without it** and **Not now**.
 
+**Retrain without it** plans the next version at once, without waiting for new examples. If your examples can't train yet, it says why in the Training section's words, such as "Needs more varied examples: 230 of 448 start the same way. Row-Bot retrains without that chat once your examples cover more kinds of work." The line then leaves Needs you, since there is nothing more to choose: the Training section shows what it waits for, and Row-Bot retrains as soon as it can.
+
 ## What Is Saved
 
 The training engine, the starting models and your versions are on this computer, in Row-Bot's data folder. Settings › Learning shows their sizes, with **Remove** for the engine and **Delete** for a starting model. Versions in use stay in use while Learning is paused or off, and after you delete learning data.
@@ -3282,8 +3330,8 @@ The training engine, the starting models and your versions are on this computer,
 ## Troubleshooting
 
 - **The view says the card can't train**: see [What It Needs](#what-it-needs). Training on Hugging Face may still be offered.
-- **Training never starts**: it needs enough examples, quiet hours with Row-Bot running, and a free graphics card. Close apps that use the card, or a local model that's still loaded, before quiet hours.
-- **A version couldn't start**: choose **Try again**, **Try Ollama** or **Change where it runs**. Your main model stays in use.
+- **Training never starts**: it needs enough examples of more than one kind of work, quiet hours with Row-Bot running, and a free graphics card. Close apps that use the card, or a local model another app still has loaded, before quiet hours. **Train now** unloads a local chat model Row-Bot itself loaded.
+- **A version couldn't start**: choose **Try again**, **Try Ollama** or **Change where it runs**. Your main model stays in use. The next version waits until you choose **Train a new version**.
 - **Training on answers from OpenAI, Anthropic or Google models** may be limited by their terms. Check your provider's terms.
 
 ## Learning: Training On Hugging Face
@@ -3998,7 +4046,7 @@ Open **Settings**, then choose **Preferences** in the **General** group, or sear
 
 ## Opening Row-Bot
 
-**Open in** chooses whether Row-Bot opens in its own app window, in your browser, or asks each time.
+**Open in** chooses whether Row-Bot opens in its own app window or in your browser. If the app window can't open, Row-Bot opens in your browser instead.
 
 ## Overnight Tidy-Up
 
@@ -4212,7 +4260,7 @@ New personal-model versions always ask. See [Using Changes](/docs/learning/chang
 
 ### Monthly Limit
 
-Learning uses your default model to find and test improvements. **Monthly limit** caps the tokens it uses each calendar month. The row shows how many it used this month, and the hint says what the limit buys, such as "About 20 tests of a change. Local models don't count."
+Learning uses your default model to find and test improvements. **Monthly limit** caps the tokens it uses each calendar month. The row shows how many it used this month, and the hint says what the limit buys, such as "About 2 tests of a change. Local models don't count." A test fits itself to what is left of the month: when the full test (three runs of each hidden problem) doesn't fit, it runs once each, then on fewer problems, and when not even that fits, the change waits for next month.
 
 | Choice | What it does |
 | --- | --- |
@@ -4294,9 +4342,9 @@ Providers are on **Settings › Models**, under **Connected**. Search for a prov
 - Each connected provider has a tile; its sheet holds its connection, its models and **Refresh**. **Add a provider** lists the ones not connected yet, by how you pay.
 - Local providers show runtimes such as Ollama. Refresh checks what the local service currently exposes.
 - Subscription accounts show providers that use a plan you already pay for: ChatGPT / Codex, Claude (your Claude plan) and xAI Grok. Its sheet sets it up, reconnects it, tests it or refreshes its models.
-- ChatGPT signs in with a code: open OpenAI's page, enter the code Row-Bot shows, and Row-Bot notices when you approve, on this computer or another device. Grok signs in on xAI's page, which then returns to the computer Row-Bot runs on. From another device, such as a phone or a hosted Row-Bot, that last page doesn't load: copy its address from the address bar and paste it into Row-Bot. Starting a sign-in again replaces one left waiting.
+- ChatGPT signs in with a code: OpenAI's page opens, you enter the code Row-Bot shows, and Row-Bot notices when you approve, on this computer or another device. Grok signs in on xAI's page, which then returns to the computer Row-Bot runs on. From another device, such as a phone or a hosted Row-Bot, that last page doesn't load: copy its address from the address bar and paste it into Row-Bot. The sign-in page opens in the browser you pressed **Connect** in (in the desktop app, your usual browser). Pressing **Connect** again in the same window brings back the sign-in already waiting, with the same page and code; one from another window, or after Row-Bot restarted, starts afresh. Row-Bot doesn't use the Codex app's own sign-in on this computer: sign in to ChatGPT here instead.
 - API providers show services that need an API key or compatible endpoint. Their sheet has the key field for that provider, and a link to the provider's page for making one.
-- OpenRouter's sheet also offers **Sign in with OpenRouter** instead of pasting a key: OpenRouter's page opens (it makes you a free account if you need one), and when you approve, Row-Bot saves a key of your own, as if you'd pasted it. Its free models then work, about 50 messages a day; see [Try It Free](/docs/getting-started/first-launch#how-should-row-bot-think).
+- OpenRouter's sheet also offers **Sign in with OpenRouter** instead of pasting a key: OpenRouter's page opens in the browser you pressed it in (it makes you a free account if you need one), and when you approve, Row-Bot saves a key of your own, as if you'd pasted it. Its free models then work, about 50 messages a day; see [Try It Free](/docs/getting-started/first-launch#how-should-row-bot-think).
 - Besides OpenAI, Anthropic, Google, xAI, OpenRouter and the others, **Add a provider › API key** offers DeepSeek, Mistral, Groq, Kimi (Moonshot), Z.AI (GLM), Qwen (Alibaba Cloud), Together AI, Fireworks AI, Cerebras, Hugging Face, NVIDIA NIM and Vercel AI Gateway. **Find a provider** narrows the list. Each lists its chat models once its key is saved; where its model list says which models take tools or images, Row-Bot uses that, and a model whose list says it takes no tools is offered for Chat Only. Hugging Face and Vercel AI Gateway are routers: they pass your prompts on to the company serving the model you choose.
 - xAI API catalog refresh also discovers live image-generation models and their supported output formats, aspect ratios, resolutions, and quality choices. Row-Bot keeps that capability metadata separate from ordinary chat models.
 - Custom endpoint providers let advanced users point Row-Bot at OpenAI-compatible servers such as LM Studio, vLLM, llama.cpp, LocalAI, LiteLLM, or SGLang. [Use Your Own Model Server](/docs/guides/own-model-server) walks through each, and how to reach one at home safely from a Row-Bot elsewhere.
@@ -4420,6 +4468,7 @@ After refreshing the MiniMax catalog, select **MiniMax H3 Image** or **MiniMax H
 - The wrench icon (**Repair**) checks this computer's graphics card and memory again, for example after a driver update.
 - The trash icon removes Row-Bot's download (llama.cpp and every model it downloaded), after asking, and says how much space it freed. Each model has its own trash icon too. Other local runtimes and your chats are kept.
 - When a Row-Bot release brings a newer llama.cpp build, **Update** shows its size; the older one keeps working until you press it.
+- Each model comes with its image reader, so it sees the pictures you add to a chat; its line says **sees images**. A model downloaded before Row-Bot 5.4.1 reads text only until you press the picture icon on its row (**Let it see images**), which downloads its image reader (under 1 GB). Its settings sheet says whether it sees images.
 
 ### A Local Model's Settings
 
@@ -6185,13 +6234,19 @@ The same page's danger zone holds irreversible clean-up, such as removing tracke
 
 ## Sandboxes
 
-**Settings › Data › Sandboxes** makes a second Row-Bot on made-up data, for trying a workflow or skill before it touches real accounts, filming a demo, or showing Row-Bot to someone without your data. Name it, choose what it starts with (a small shop with its own web app and a customer inbox, a charity's documents, household paperwork, sample code, or nothing), and choose **New sandbox**. Ask Row-Bot in a chat and it can make, start and open one too; starting one asks first, by the approval level. It reuses a signed-in sandbox with the same data rather than making another, unless you ask for a new one.
+**Settings › Data › Sandboxes** makes a second Row-Bot on made-up data, for trying a workflow or skill before it touches real accounts, filming a demo, or showing Row-Bot to someone without your data. Name it, choose what it starts with (a small shop with its own web app and a customer inbox, a charity's documents, household paperwork, sample code, or nothing), and choose **New sandbox**. Ask Row-Bot in a chat and it can make, start and open one too, without an approval: it's made-up data on this computer. The chat shows it as a card, the same as its row here, with **Open**, **Stop** or **Start**, **Save as starting point**, **Reset** and **Delete**. Row-Bot opens it in its own browser only when you want to watch or film it.
 
-- **Start** runs it on this computer only, with its own chats, settings, memory, workspace and sign-ins. A hosted model needs its own sign-in there, once; local models work at once, and a sandbox Row-Bot makes from a chat on a model on this computer starts with that model chosen. Chats in a sandbox Row-Bot made start at the approval level of the chat that made it (Hands-off becomes Auto), so a demo isn't left waiting on an approval in a window you can't see; change it there like any chat's.
+- **Sign-ins it may use**: a new one may use the API keys you saved in Row-Bot, your ChatGPT or Grok sign-in and your Claude plan, all switched on at first; switch off any it shouldn't have. When Row-Bot makes one from a chat, it asks you once which. Each key is copied into the sandbox's own entry in this computer's keychain (never into a file), kept by **Reset**, and removed by **Delete**. Its row says which it uses. A ChatGPT or Grok sign-in is lent instead, never copied: while the sandbox runs it asks your Row-Bot for a current access token, and only your Row-Bot renews it. Stopping or deleting the sandbox, or quitting Row-Bot, ends the lending, and the sandbox then says the sign-in is unavailable. Your Claude plan runs your own Claude app with its own sign-in on this computer, as your Row-Bot does; Row-Bot never reads or copies a Claude credential. Left off, Claude stays unavailable in that sandbox.
+- **Start** runs it on this computer only, with its own chats, settings, memory and workspace. A sandbox Row-Bot makes from a chat starts with that chat's model when it can use it (a model on this computer, or one of the sign-ins it may use), otherwise with the first of those sign-ins' own default model. With no sign-in and no model on this computer, its card says **No model yet**: sign in inside it. Chats in a sandbox Row-Bot made start at the approval level of the chat that made it (Hands-off becomes Auto), so a demo isn't left waiting on an approval in a window you can't see; change it there like any chat's.
 - **Open** signs your browser in to it with a one-time link. Row-Bot's own browser can open it the same way, to film a demo. There, Row-Bot sends without asking (to the sandbox's chat, or a made-up customer), as it reaches no one; paying, deleting, account changes and uploads in a sandbox still ask.
 - **Its mark**: every window of a sandbox says **Sandbox · made-up data** in the sidebar.
-- **What it can't do**: see your own Row-Bot, its data folder or your keys and tokens; update Row-Bot; count installs; or start sandboxes of its own.
-- **Reset** takes it back to what it started with, keeping its model sign-in, **Stop** ends it, and **Delete** removes it. Every sandbox stops when Row-Bot quits. At most five.
+- **Its files**: Row-Bot reads and copies a sandbox's made-up files (its workspace and media) without asking, as it does your workspace, so it can check what a workflow wrote there or copy a result out. The rest of the sandbox's folder (its settings, chats and sign-ins) stays private, and changing its files asks by the chat's approval level.
+- **Talking to it**: Row-Bot can send a message to one of a sandbox's chats and read the reply without opening it, for example to run a workflow there now. The reply comes back quoted, with the sandbox's name. When a sandbox's chat waits on an approval or a question, Row-Bot asks you in your own chat, on a card named for the sandbox, and passes your answer on; it never answers one itself.
+- **Bringing things in and back**: ask Row-Bot to bring your workflows, skills, agents or workspace files into a sandbox, when it's made or later. A workflow arrives paused, so its schedule never runs there by itself, and none of your keys, chats, memory or delivery targets go with it. To use a workflow, skill or agent you made or changed in a sandbox, ask Row-Bot to keep it: a card shows what would change in your Row-Bot, field by field, and nothing changes until you press **Use it**.
+- **What it can't do**: see your own Row-Bot, its data folder, or any key or token you didn't lend it; update Row-Bot; count installs; or start sandboxes of its own.
+- **Save as starting point** keeps a sandbox as it is now: its chats, settings and files, ready for the next demo take or another try. **Reset** goes back there, or, without one, to what it started with; its reset question also offers **Start from the pack**, which forgets the starting point. Both keep its sign-ins. Saving again replaces the starting point. Row-Bot can save and reset one from a chat too.
+
+- **Stop** ends it, and **Delete** removes it. Every sandbox stops when Row-Bot quits.
 
 ## Update, Repair, And Uninstall
 
@@ -7143,7 +7198,7 @@ Run one task with Row-Bot from the command line, with no window or server, for s
 
 `row-bot run` gives Row-Bot one task, runs it to the end and exits. There's no window, server or tray. It's for scripts, CI jobs and benchmark harnesses such as Harbor (Terminal-Bench, DeepSWE), which install an agent into a task container, hand it a task and read back what it did.
 
-The task runs as one conversation, with Row-Bot's normal prompts and tools. When the turn ends, Row-Bot can send one follow-up of its own, as the app does. It does this when the reply stopped on its next step, or when the reply names files it says it saved that aren't there.
+The task runs as one conversation, with Row-Bot's normal prompts and tools. When the turn ends, Row-Bot can send a follow-up of its own, as the app does. It does this when the reply stopped on its next step, or when the reply names files it says it saved that aren't there. Because nobody is there to say "carry on", a run goes further than the app: after a carry-on turn that used tools and stopped on its next step again, it carries on again when its stop check answers a clear yes, up to 10 carry-ons in all. A carry-on turn that runs no tool ends the run, and the file check comes once. When a run stops with work still announced, `summary.json` says so in its `reason`. Without `--timeout`, the worst case is 11 turns, each up to its round ceiling.
 
 ```bash
 row-bot run --task-file task.txt --workspace /app \
@@ -7174,6 +7229,8 @@ row-bot run --task-file task.txt --workspace /app \
 For `chat` and `responses`, give the address that ends in `/v1`. For `anthropic`, give the address before `/v1`.
 
 Row-Bot doesn't test the endpoint first. It takes the endpoint at its word that the model can chat and call tools, and the first call shows whether it can.
+
+Pass the model's real window with `--context-window`. Without it, your own endpoint runs in a 32k window with a smaller tool set: only the core tools are loaded (files, shell, web, memory and tasks), and others, such as waiting for a long job, are only reachable through tool search.
 
 **A provider Row-Bot knows.** `--model` is `provider:model`, for example:
 
@@ -8366,7 +8423,7 @@ Security: Filesystem, shell, browser, and Computer Use controls can widen local 
 | Workspace folder |  | `/app-v2/settings/system#workspace-folder` | `frontend/src/features/settings/model.ts#workspace-folder` |
 | Run commands | shell access terminal | `/app-v2/settings/system#shell.enabled` | `frontend/src/features/settings/model.ts#shell.enabled` |
 | Work with files | file operations read write delete | `/app-v2/settings/system#file-operations` | `frontend/src/features/settings/model.ts#file-operations` |
-| Browser and computer use | websites apps cua | `/app-v2/settings/system#browser-computer-use` | `frontend/src/features/settings/model.ts#browser-computer-use` |
+| Browser and computer use | websites apps cua automation runtime chromium | `/app-v2/settings/system#browser-computer-use` | `frontend/src/features/settings/model.ts#browser-computer-use` |
 | Log detail | log level logging logs diagnostics debug | `/app-v2/settings/system#logging.level` | `frontend/src/features/settings/model.ts#logging.level` |
 | Install stats | share install stats privacy telemetry statistics analytics install count delete what was sent | `/app-v2/settings/system#install-stats` | `frontend/src/features/settings/model.ts#install-stats` |
 | What else Row-Bot contacts | privacy network internet connections phone home updates catalogs | `/app-v2/settings/system#contacts` | `frontend/src/features/settings/model.ts#contacts` |
@@ -8659,7 +8716,7 @@ Generated reference for important environment variables.
 | ROW_BOT_AUTO_START_OLLAMA | Allow or suppress launcher attempts to start Ollama automatically. | `src/row_bot/access/cli.py, src/row_bot/brand.py, src/row_bot/learning/eval_worker.py, src/row_bot/sandboxes.py` |
 | ROW_BOT_STARTUP_TIMEOUT | Set the launcher startup timeout in seconds. | `src/row_bot/brand.py` |
 | ROW_BOT_WEBVIEW_STORAGE_PATH | Override native webview storage for advanced troubleshooting. | `src/row_bot/brand.py, src/row_bot/launcher.py` |
-| ROW_BOT_INSTALL_ROOT | The install root (state.json and its versions), set by the native launchers. | `src/row_bot/install_layout.py` |
+| ROW_BOT_INSTALL_ROOT | The install root (state.json and its versions), set by the native launchers. | `src/row_bot/headless/cli.py, src/row_bot/install_layout.py` |
 | ROW_BOT_UPDATES | Set to external when the host applies updates (Docker, cloud): no checks, downloads or update tool. | `src/row_bot/api/v1/schemas.py, src/row_bot/application/client_updates.py, src/row_bot/sandboxes.py, src/row_bot/tools/updater_tool.py, src/row_bot/updater.py, src/row_bot/updates/__init__.py, src/row_bot/updates/external.py` |
 | ROW_BOT_UPDATES_DIR | The folder shared with the host that applies updates (its status.json, Row-Bot's request.json). | `src/row_bot/sandboxes.py, src/row_bot/updates/external.py` |
 | ROW_BOT_UPDATE_FEED | A loopback release feed for rehearsing a background update before it is published. | `src/row_bot/api/v1/schemas.py, src/row_bot/application/client_updates.py, src/row_bot/updater.py, src/row_bot/updates/downloader.py` |
