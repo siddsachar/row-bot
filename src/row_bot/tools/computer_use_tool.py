@@ -122,33 +122,12 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
     return head + (f"\nControls: {controls}" if controls else "\nControls: none listed; aim by the picture.")
 
 
-def _carry_on(service: Any, thread_id: str, generation_id: str) -> str:
-    """The person used the computer since the last action: ask "Carry on?" before anything else."""
+# Actions aimed at the latest picture: after the person used the computer, they wait for a fresh one.
+_AIMED = frozenset({"click", "double_click", "right_click", "type", "key", "scroll", "drag"})
 
-    from langgraph.types import interrupt
 
-    from row_bot import questions
-
-    app = service.asking()
-    card = questions.card(questions.normalize([{
-        "header": "Computer",
-        "question": f"You used the computer while Row-Bot was working in {app}. Carry on?",
-        "options": [
-            {"label": "Carry on (Recommended)", "description": "Row-Bot looks at the screen again and goes on."},
-            {"label": "Stop", "description": "Row-Bot stops using the computer."},
-        ],
-    }]))
-    answer = interrupt(card)
-    given = (answer.get("answers") or [{}])[0] if questions.outcome(answer) == "answered" else {}
-    if 1 in (given.get("choices") or []):
-        service.stopped_by_person(thread_id, generation_id)
-        return ("The person stopped computer use. Don't use the computer again in this turn; say briefly where "
-                "the task got to.")
-    said = str(given.get("other") or "").strip()
-    shot = service.carry_on()
-    done = (f"The person used the computer, then said: “{said}”." if said
-            else "The person used the computer, then said to carry on.")
-    return _result(done + " Nothing was done for this call; this is the window now.", shot, thread_id)
+def _paused_words(seconds: float) -> str:
+    return f"Paused {max(1, round(seconds))} s while the person used the computer. " if seconds > 0 else ""
 
 
 def computer(
@@ -174,18 +153,26 @@ def computer(
         thread_id, generation_id = _context()
         _setup()
         service.begin(thread_id, generation_id)
-        if service.must_ask():
-            return _carry_on(service, thread_id, generation_id)
+        # The person's own mouse and keyboard pause Row-Bot; once they stop, it goes on by itself.
+        paused, fresh, still = service.settle(refresh=action in _AIMED)
+        lead = _paused_words(paused)
+        if still:
+            return (f"{lead}They are still using it, so nothing was done for this call. Call computer again to go "
+                    "on once they stop.")
+        if fresh is not None:
+            said = lead or "The person used the computer since your last picture. "
+            return _result(said + "Nothing was done for this call; this is the window now: go on from it.", fresh,
+                           thread_id)
         if action == "list_apps":
-            result = service.list_apps()
+            result = lead + service.list_apps()
         elif action == "open_app":
             opened = service.open_app(str(app or ""))
             if (capture := _screen_capture(thread_id)) is not None:
                 capture.act("open")  # A new window: a video's camera eases out before it.
-            result = _result(f"Opened {app}." if app else "Opened.", opened, thread_id)
+            result = _result(lead + (f"Opened {app}." if app else "Opened."), opened, thread_id)
         elif action == "screenshot":
             shot = service.screenshot(str(app or ""))
-            result = _result("Took a screenshot.", shot, thread_id)
+            result = _result(lead + "Took a screenshot.", shot, thread_id)
         else:
             if app:
                 service.use(str(app))
@@ -197,7 +184,7 @@ def computer(
             finally:
                 if capture is not None:
                     capture.act_done()
-            result = _result(done, shot, thread_id)
+            result = _result(lead + done, shot, thread_id)
         service.note_problem(thread_id, None)
         return result
     except ComputerError as error:
