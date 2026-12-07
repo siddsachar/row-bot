@@ -3497,6 +3497,8 @@ def _w8_first(thread: str):
 
     def stop():
         made["recording"].capture.clock = 4.5
+        # Its length is the scripted 4.5 s however long the turn took on a loaded machine (0:04, never 0:05).
+        made["recording"].started_at = time.time() - 4.5
         return _s4_in_thread(thread, lambda: browser_record("stop")), []
 
     def create():
