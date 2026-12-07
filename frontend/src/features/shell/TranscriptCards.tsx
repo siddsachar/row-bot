@@ -259,18 +259,18 @@ export function cardKey(card: TranscriptCard) {
                     : card.kind === 'pinned_surface'
                       ? `pinned_surface:${card.pinId}`
                       : card.kind === 'video_project'
-                      ? `video_project:${card.projectId}`
-                      : card.kind === 'linked'
-                        ? `linked:${card.linkId}`
-                        : card.kind === 'sandbox_job'
-                          ? `sandbox_job:${card.jobId}`
-                          : card.kind === 'sandbox_offer'
-                            ? 'sandbox_offer'
-                            : card.kind === 'row_bot_sandbox'
-                              ? `row_bot_sandbox:${card.sandboxId}`
-                              : card.kind === 'sandbox_reply'
-                                ? `sandbox_reply:${card.callId}`
-                                : `connect:${card.target}`;
+                        ? `video_project:${card.projectId}`
+                        : card.kind === 'linked'
+                          ? `linked:${card.linkId}`
+                          : card.kind === 'sandbox_job'
+                            ? `sandbox_job:${card.jobId}`
+                            : card.kind === 'sandbox_offer'
+                              ? 'sandbox_offer'
+                              : card.kind === 'row_bot_sandbox'
+                                ? `row_bot_sandbox:${card.sandboxId}`
+                                : card.kind === 'sandbox_reply'
+                                  ? `sandbox_reply:${card.callId}`
+                                  : `connect:${card.target}`;
 }
 
 export function tracedCards(groups: TranscriptTraceGroup[]): TranscriptCard[] {

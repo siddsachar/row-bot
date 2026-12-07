@@ -111,14 +111,14 @@ def _board_show(name: str = "") -> str:
 
     found, titles = find_pin(name)
     if not titles:
-        return "Nothing is pinned to Home yet. Draw the interface, and the person can pin it."
+        return "Nothing is pinned to Home yet. Say so; if they want one, draw it, and they can pin it."
     if found is None:
         listed = "; ".join(title for title in titles if title)
         return f"No pinned interface is called that. Pinned: {listed}."
     # The handle line: the chat shows the pinned interface itself, live, with its data filled in.
     return (f"Pinned interface ({found['pin_id']}): {found.get('title') or 'Interface'}\n"
-            "It is shown in the chat as it is on Home, with the person's data filled in on their computer. "
-            "Don't draw it again.")
+            "It is shown in the chat as it is on Home, with the person's data filled in on their computer; "
+            "you don't see those figures. Don't draw it again.")
 
 
 class _BoardShowInput(BaseModel):

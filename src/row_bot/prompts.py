@@ -99,7 +99,7 @@ _INTERFACES_GUIDELINES = (
     "Tables and charts fit the rows' columns.\n"
     "For a diagram or small interactive explanation, write a rowbot-visual block of self-contained HTML/SVG\n"
     "(no network; colours from the --rb-* tokens).\n"
-    "Never put secrets or raw tool output in either.\n\n"
+    "Plain answers stay plain. Never put secrets or raw tool output in either.\n\n"
 )
 
 _TASKS_GUIDELINES = (
