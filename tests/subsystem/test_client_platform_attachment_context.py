@@ -12,7 +12,7 @@ from row_bot.application import attachment_context as context
 pytestmark = pytest.mark.subsystem
 
 
-def test_preparation_uses_existing_materializer_vision_and_data_owner(monkeypatch):
+def test_preparation_uses_vision_and_data_owner_and_names_the_chat_file(monkeypatch):
     from row_bot import vision_runtime
     from row_bot.tools import chart_tool, image_gen_tool, video_gen_tool
 
@@ -20,22 +20,15 @@ def test_preparation_uses_existing_materializer_vision_and_data_owner(monkeypatc
     files = [{"name": "plot.png", "data": b"image"}, {"name": "plot.csv", "data": b"x,y\n1,2"}]
     vision = SimpleNamespace(enabled=True, analyze=lambda data, prompt, chat_model=None: calls.append((data, prompt, chat_model)) or "A blue graph")
     monkeypatch.setattr(vision_runtime, "get_vision_service", lambda: vision)
-    def materialize(items):
-        calls.append("materialize")
-        for item in items:
-            item["workspace_path"] = "Received Files/" + item["name"]
-        return [{"name": item["name"]} for item in items]
-    monkeypatch.setattr(context, "materialize_chat_attachments", materialize)
     monkeypatch.setattr("row_bot.file_context.file_budget", lambda model: 10000)
     monkeypatch.setattr("row_bot.data_reader.read_data_file", lambda *args, **kwargs: "1 row, columns x, y")
     monkeypatch.setattr(image_gen_tool, "_image_cache", {"plot.png": b"other-view"})
     monkeypatch.setattr(chart_tool, "_attachment_cache", {"plot.csv": b"x,y\n9,9"})
     with context.prepared_attachments("first", files, model_ref="fixture:model") as text:
-        assert calls[0] == "materialize"
-        assert calls[1][0] == b"image"
-        assert calls[1][2] == "fixture:model"
+        assert calls[0][0] == b"image"
+        assert calls[0][2] == "fixture:model"
         assert "A blue graph" in text and "ALREADY ANALYZED" in text
-        assert "Received Files/plot.csv" in text and "1 row" in text
+        assert 'workspace_read_file with file_path "plot.csv"' in text and "1 row" in text
         assert text.startswith("<row_bot_attachment_context>")
         assert image_gen_tool._resolve_image_source("plot.png") == b"image"
         assert video_gen_tool._resolve_image_source("plot.png") == b"image"
@@ -71,10 +64,13 @@ def test_empty_execution_isolates_legacy_and_nested_execution_media(monkeypatch)
 
 
 def test_preparation_failure_restores_execution_context(monkeypatch):
-    monkeypatch.setattr(context, "materialize_chat_attachments", lambda files: [{"error": "private path"}])
-    with pytest.raises(ValueError, match="^attachment_materialization_failed$"):
+    def unreadable(*_args, **_kwargs):
+        raise ValueError("attachment_unreadable")
+
+    monkeypatch.setattr(context, "process_attached_files", unreadable)
+    with pytest.raises(ValueError, match="^attachment_unreadable$"):
         with context.prepared_attachments("fixture", [{"name": "file.txt", "data": b"data"}]):
-            pytest.fail("Failed materialization must not dispatch")
+            pytest.fail("A failed preparation must not dispatch")
     assert context.current_caches() is None
 
 

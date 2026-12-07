@@ -384,9 +384,9 @@ def process_plugin_channel_attachment(
                 kind="image",
             )
 
-        saved_path = media.save_inbound_file(data, filename)
+        workspace_path, saved_path = media.keep_received_file(data, filename)
+        workspace_path = workspace_path or ""
         extracted = media.extract_document_text(data, filename, max_chars=max_chars)
-        workspace_path = media.copy_to_workspace(saved_path, filename) or ""
         prompt_parts = [f"File attachment '{filename}' was received."]
         if workspace_path:
             prompt_parts.append(f"Workspace path: {workspace_path}")
@@ -394,7 +394,7 @@ def process_plugin_channel_attachment(
             prompt_parts.append(f"Extracted content:\n{extracted}")
         return ChannelAttachmentResult(
             prompt_text="\n".join(prompt_parts),
-            saved_path=str(saved_path),
+            saved_path="" if workspace_path else str(saved_path),
             workspace_path=workspace_path,
             content_type=content_type,
             kind="file",

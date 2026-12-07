@@ -52,50 +52,12 @@ def wrap_attachment_context(context: str) -> str:
         return ""
     return f"{ATTACHMENT_CONTEXT_START}\n{context}\n{ATTACHMENT_CONTEXT_END}"
 
-def materialize_chat_attachments(files: list[dict]) -> list[dict]:
-    """Persist chat attachments and copy them into the workspace.
-
-    Each file dict is updated with ``workspace_path`` when copying succeeds.
-    """
-    if not files:
-        return []
-
-    from row_bot.channels.media import copy_to_workspace, save_inbound_file
-
-    manifest: list[dict] = []
-    for f in files:
-        name = str(f.get("name") or "attachment")
-        data = f.get("data", b"")
-        if not isinstance(data, (bytes, bytearray)):
-            manifest.append({"name": name, "workspace_path": None, "error": "missing bytes"})
-            continue
-        try:
-            saved = save_inbound_file(bytes(data), name)
-            ws_rel = copy_to_workspace(saved, workspace_filename=name)
-            if ws_rel:
-                f["workspace_path"] = ws_rel
-            f["saved_path"] = str(saved)
-            manifest.append({
-                "name": name,
-                "saved_path": str(saved),
-                "workspace_path": ws_rel,
-                "size": len(data),
-                "suffix": pathlib.Path(name).suffix.lower(),
-            })
-        except Exception as exc:
-            logger.warning("Failed to materialize chat attachment %s: %s", name, exc)
-            manifest.append({"name": name, "workspace_path": None, "error": str(exc)})
-    return manifest
-
 def _workspace_hint(f: dict) -> str:
-    ws_path = str(f.get("workspace_path") or "").replace("\\", "/").strip()
-    if not ws_path:
+    """Where the model reads an attached file in full: the chat keeps its one copy (S2), found by its name."""
+    name = str(f.get("name") or "").strip()
+    if not name:
         return ""
-    return (
-        f"Workspace path: {ws_path}\n"
-        "For full file access, call workspace_read_file with this exact "
-        "workspace-relative path."
-    )
+    return f'In this chat as {name}. For full file access, call workspace_read_file with file_path "{name}".'
 
 def _with_workspace_hint(header: str, body: str, f: dict) -> str:
     hint = _workspace_hint(f)

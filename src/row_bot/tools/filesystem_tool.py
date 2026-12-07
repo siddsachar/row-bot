@@ -447,6 +447,8 @@ def _make_pdf_aware_read_tool(root_dir: str):
     within the sandbox.  Text is read a page of lines at a time, with fixed
     budgets (not scaled to the model's context), so every part of a long file
     can be reached with ``offset``."""
+    import tempfile
+    from contextlib import ExitStack
     from pathlib import Path
     from langchain_core.tools import StructuredTool
     from pydantic import BaseModel as _BM, Field as _F
@@ -467,12 +469,39 @@ def _make_pdf_aware_read_tool(root_dir: str):
         )
         return f"{page}\n{footer}" if footer else page
 
+    def _chat_copy(name: str, stack: ExitStack) -> Path | None:
+        """This chat's own file of that name, the newest (S2: an attachment is kept in its chat only), copied to a
+        scratch folder for this read so it reads like any file. None when the chat has none."""
+        from row_bot.application.attachments import AttachmentError, read_attachment
+        from row_bot.media_sources import SourceError, find
+        from row_bot.tool_outputs import current_thread_id
+
+        conversation = str(current_thread_id() or "")
+        if not conversation:
+            return None
+        try:
+            found = [media for media in find(name, conversation, kinds=None, outside=False) if media.ref]
+            data = read_attachment(found[0].ref)[1] if found else None
+        except (SourceError, AttachmentError):
+            return None
+        if data is None:
+            return None
+        folder = Path(stack.enter_context(
+            tempfile.TemporaryDirectory(prefix="row-bot-chat-file-", ignore_cleanup_errors=True)))
+        copy = folder / Path(found[0].label).name
+        copy.write_bytes(data)
+        return copy
+
     def read_file(file_path: str, offset: int = 0, limit: int = PAGE_LINES) -> str:
         """Read the contents of a file. For PDF files, extracts all text
         from every page. For CSV/Excel/JSON files, returns schema, stats,
         and a preview. The file_path is relative to the workspace root.
         For Excel files, append '::SheetName' to read a specific sheet
         (e.g. 'data.xlsx::Sheet2')."""
+        with ExitStack() as stack:
+            return _read(file_path, offset, limit, stack)
+
+    def _read(file_path: str, offset: int, limit: int, stack: ExitStack) -> str:
         # Parse optional sheet specifier for Excel files
         sheet_name = ""
         if "::" in file_path:
@@ -497,8 +526,12 @@ def _make_pdf_aware_read_tool(root_dir: str):
                 return PRIVATE_DATA_PATH_REFUSAL
 
         if not resolved.exists() and "/" not in file_path.replace("\\", "/"):
+            # A file attached to this chat, by its name; an older chat's copy in "Received Files".
             received = Path(root_dir) / "Received Files" / file_path
-            if received.resolve().exists():
+            chat_copy = _chat_copy(file_path, stack)
+            if chat_copy is not None:
+                resolved = chat_copy
+            elif received.resolve().exists():
                 resolved = received.resolve()
                 file_path = f"Received Files/{file_path}"
 

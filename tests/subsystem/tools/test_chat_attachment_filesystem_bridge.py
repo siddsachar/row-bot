@@ -27,28 +27,33 @@ def _set_workspace(tmp_path, monkeypatch):
     return workspace
 
 
-def test_chat_attachment_materialization_copies_to_received_files(tmp_path, monkeypatch):
-    from row_bot.file_context import materialize_chat_attachments
-
+def test_a_chat_attachment_is_kept_once_and_read_by_its_name(tmp_path, monkeypatch, reload_for_data_dir):
+    """S2: a file attached in the app stays in its chat only (no inbox or "Received Files" copies); the model is
+    told its name, and workspace_read_file reads it from the chat."""
     workspace = _set_workspace(tmp_path, monkeypatch)
-    files = [
-        {"name": "note.txt", "data": b"hello"},
-        {"name": "../unsafe.bin", "data": b"raw"},
-    ]
+    (threads,) = reload_for_data_dir(tmp_path / ".row-bot", "row_bot.threads")
+    from row_bot.application.attachment_context import prepared_attachments
+    from row_bot.application.attachments import read_attachment, register_attachment
+    from row_bot.tools.filesystem_tool import _make_pdf_aware_read_tool
 
-    manifest = materialize_chat_attachments(files)
+    chat = threads.create_thread("Notes", seed_default_skills=False)
+    kept = register_attachment(chat, "note.txt", b"hello from the chat")
+    monkeypatch.setattr("row_bot.tool_outputs.current_thread_id", lambda: chat)
+    files = [{"name": kept["name"], "data": read_attachment(kept["attachment_ref"])[1]}]
 
-    assert files[0]["workspace_path"] == "Received Files/note.txt"
-    assert (workspace / "Received Files" / "note.txt").read_bytes() == b"hello"
-    assert files[1]["workspace_path"] == "Received Files/unsafe.bin"
-    assert (workspace / "Received Files" / "unsafe.bin").read_bytes() == b"raw"
-    assert [item["workspace_path"] for item in manifest] == [
-        "Received Files/note.txt",
-        "Received Files/unsafe.bin",
-    ]
+    with prepared_attachments(chat, files) as context:
+        assert ('In this chat as note.txt. For full file access, call workspace_read_file with file_path '
+                '"note.txt".') in context
+
+    assert not (workspace / "Received Files").exists() and not (tmp_path / "inbox").exists()
+    read_tool = _make_pdf_aware_read_tool(str(workspace))
+    assert read_tool.invoke({"file_path": "note.txt"}) == "hello from the chat"
+    workspace.mkdir(parents=True, exist_ok=True)
+    (workspace / "note.txt").write_text("the workspace's own", encoding="utf-8")
+    assert read_tool.invoke({"file_path": "note.txt"}) == "the workspace's own", "a workspace file comes first"
 
 
-def test_process_attached_files_includes_original_names_workspace_paths_and_cache(monkeypatch):
+def test_process_attached_files_includes_original_names_chat_hints_and_cache(monkeypatch):
     from row_bot.file_context import process_attached_files
     import row_bot.data_reader as data_reader
 
@@ -68,13 +73,13 @@ def test_process_attached_files_includes_original_names_workspace_paths_and_cach
     )
 
     files = [
-        {"name": "note.txt", "data": b"hello", "workspace_path": "Received Files/note.txt"},
-        {"name": "rows.csv", "data": b"a,b\n1,2\n", "workspace_path": "Received Files/rows.csv"},
-        {"name": "doc.json", "data": b'{"a": 1}', "workspace_path": "Received Files/doc.json"},
-        {"name": "book.xlsx", "data": b"xlsx", "workspace_path": "Received Files/book.xlsx"},
-        {"name": "legacy.xls", "data": b"xls", "workspace_path": "Received Files/legacy.xls"},
-        {"name": "paper.pdf", "data": b"%PDF", "workspace_path": "Received Files/paper.pdf"},
-        {"name": "photo.png", "data": PNG_1X1, "workspace_path": "Received Files/photo.png"},
+        {"name": "note.txt", "data": b"hello"},
+        {"name": "rows.csv", "data": b"a,b\n1,2\n"},
+        {"name": "doc.json", "data": b'{"a": 1}'},
+        {"name": "book.xlsx", "data": b"xlsx"},
+        {"name": "legacy.xls", "data": b"xls"},
+        {"name": "paper.pdf", "data": b"%PDF"},
+        {"name": "photo.png", "data": PNG_1X1},
     ]
     cache = {}
 
@@ -82,9 +87,8 @@ def test_process_attached_files_includes_original_names_workspace_paths_and_cach
 
     assert warnings == []
     for f in files:
-        assert f["name"] in context
-        assert f"Workspace path: {f['workspace_path']}" in context
-    assert "workspace_read_file with this exact workspace-relative path" in context
+        assert (f'In this chat as {f["name"]}. For full file access, call workspace_read_file with file_path '
+                f'"{f["name"]}".') in context
     assert "pdf body" in context
     assert "summary for book.xlsx" in context
     assert images
