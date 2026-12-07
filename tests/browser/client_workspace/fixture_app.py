@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import base64
+import functools
 import hashlib
 import logging
 import os
@@ -684,11 +685,30 @@ def _n12b_run(call: dict, thread: str, state: dict):
     yield from _natural_final(call, thread, state["final"], "n12b")
 
 
-def _n12b_person_moves_the_mouse(_thread: str) -> None:
-    _FakeBar.instances[-1].person_moves_the_mouse()
+_N12B_PERSON: dict[str, threading.Event] = {}
 
 
-_n12b_person_moves_the_mouse.side_effect = True
+def _n12b_person_uses_the_computer(thread: str) -> None:
+    """The person uses the mouse (their input every 0.2 s) until ``_n12b_person_stops``."""
+    bar = _FakeBar.instances[-1]
+    stop = _N12B_PERSON[thread] = threading.Event()
+
+    def keep_moving() -> None:
+        while not stop.wait(0.2):
+            bar.person_moves_the_mouse()
+
+    bar.person_moves_the_mouse()
+    threading.Thread(target=keep_moving, daemon=True).start()
+
+
+_n12b_person_uses_the_computer.side_effect = True
+
+
+def _n12b_person_stops(thread: str) -> None:
+    _N12B_PERSON.pop(thread).set()
+
+
+_n12b_person_stops.side_effect = True
 
 
 def _n12b_allowed(thread: str) -> None:
@@ -705,8 +725,9 @@ def _n12b_stream(text: str, config: dict):
     call = predecessor._record("submit", config, "n12b-computer")
     thread = call["conversation_id"]
     shot = {"action": "screenshot", "app": "Microsoft Edge"}
-    if "carry on" in text:
-        steps = [_n12b_allowed, shot, _n12b_person_moves_the_mouse, _n12b_at("Make a claim"),
+    if "keeps going" in text:
+        steps = [_n12b_allowed, shot, _n12b_person_uses_the_computer, "hold", _n12b_person_stops,
+                 _n12b_at("Make a claim"),
                  _n12b_at("Make a claim")]
         final = "Your claim form is open: I picked Leak and I'm at the engineer slots."
     elif "not set up" in text:
@@ -3497,6 +3518,8 @@ def _w8_first(thread: str):
 
     def stop():
         made["recording"].capture.clock = 4.5
+        # Its length is the scripted 4.5 s however long the turn took on a loaded machine (0:04, never 0:05).
+        made["recording"].started_at = time.time() - 4.5
         return _s4_in_thread(thread, lambda: browser_record("stop")), []
 
     def create():
@@ -7367,6 +7390,10 @@ def main() -> None:
         return problem(error, *args, **kwargs)
 
     routes.problem = record_private_failure
+    # Playwright's request context reuses kept-alive sockets; uvicorn closes an idle one after
+    # 5 s, and a fixture call sent on it at that moment fails with ECONNRESET.
+    import uvicorn
+    uvicorn.run = functools.partial(uvicorn.run, timeout_keep_alive=3600)
     runpy.run_module("row_bot.app", run_name="__main__")
 
 
