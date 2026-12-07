@@ -67,6 +67,7 @@ import {
   VolumeX,
   X,
   ExternalLink,
+  FilePlus2,
   Maximize2,
   Pin,
   PinOff,
@@ -114,8 +115,10 @@ import {
 } from './sources';
 import {
   carriedEdits,
+  KEEP_AS_PAGE,
   setSurfaceModel,
   useLatestSurfaceBlock,
+  useOffersKeepAsPage,
   usePreviousSurface,
   useSurfaceModel,
 } from './surface-store';
@@ -941,6 +944,7 @@ export function SurfaceView({
   const saved = answers.surfaces?.[stateKey] as DataModel | undefined;
   const live = useSurfaceModel(stateKey);
   const latestBlock = useLatestSurfaceBlock(spec?.surfaceId ?? '');
+  const offersPage = useOffersKeepAsPage(blockId) && place === 'chat';
   // A redraw (same surface id, a later reply) starts from what was entered on the drawing it replaces.
   const previous = usePreviousSurface(spec?.surfaceId ?? '', blockId);
   const previousLive = useSurfaceModel(previous?.state_key ?? '');
@@ -1105,6 +1109,23 @@ export function SurfaceView({
                 })
               }
             />
+          )}
+          {offersPage && target.conversationId && (
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label="Keep this as a page"
+              disabled={!ready}
+              onClick={() => {
+                if (!sendPrompt(target.conversationId!, KEEP_AS_PAGE))
+                  notify(
+                    'Row-Bot can’t take that right now. Try again when it’s ready.',
+                    'warning',
+                  );
+              }}
+            >
+              <FilePlus2 size={14} aria-hidden />
+            </IconButton>
           )}
           {open && (
             <IconButton

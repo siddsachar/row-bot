@@ -3714,6 +3714,8 @@ _GENUI_REPLY = ("Here's a plan you can adjust.\n\n```rowbot-ui\n"
 _GENUI_PRESSED = "Booked a hotel in Baixa for three nights, within £1,800."
 _F3_REPLIES = {
     "genui trip fixture": _GENUI_REPLY,
+    # "Keep this as a page" (J1): the person asks, and only then is a page made.
+    "Make this a page I can keep.": "I'll keep the Lisbon plan as a page.",
     "f3 components fixture": _F3_COMPONENTS,
     "f3 visuals fixture": _F3_VISUALS,
     "List my subscriptions": "You pay for three: music, cloud storage and a news site.",

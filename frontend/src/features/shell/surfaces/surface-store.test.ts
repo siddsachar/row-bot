@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { TranscriptRow } from '../../../api/types';
-import { carriedEdits, previousSurface } from './surface-store';
+import {
+  carriedEdits,
+  KEEP_AS_PAGE,
+  offersKeepAsPage,
+  previousSurface,
+} from './surface-store';
 
 function drawing(id: string, surfaceId = 'water') {
   return {
@@ -43,5 +48,23 @@ describe('a redrawn interface', () => {
     const next = { budget: 3000 };
     expect(carriedEdits(next, before, { budget: 2500 })).toBe(next);
     expect(carriedEdits(next, before, null)).toBe(next);
+  });
+});
+
+describe('Keep this as a page', () => {
+  const asked = {
+    message_id: 'u3',
+    role: 'user',
+    blocks: [{ type: 'text', text: KEEP_AS_PAGE }],
+  } as unknown as TranscriptRow;
+
+  it('is offered on the chat’s newest interface only', () => {
+    expect(offersKeepAsPage(rows, 'b')).toBe(true);
+    expect(offersKeepAsPage(rows, 'other')).toBe(false);
+    expect(offersKeepAsPage(rows, 'a')).toBe(false);
+  });
+
+  it('is offered once a chat: not after the person asked for it', () => {
+    expect(offersKeepAsPage([...rows, asked], 'b')).toBe(false);
   });
 });
