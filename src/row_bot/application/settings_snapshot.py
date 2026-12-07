@@ -542,7 +542,10 @@ def _voice(root: Path) -> dict[str, Any]:
         speed = max(0.5, min(2.0, float(tts.get("speed", 1.0))))
     except (TypeError, ValueError):
         speed = 1.0
+    from row_bot.data_paths import downloads_dir
     from row_bot.voice import languages
+
+    kokoro = downloads_dir() / "kokoro"
 
     speech_language = languages.setting(runtime.get("speech_language"))
     picked = _mapping(tts.get("language_voices"))
@@ -586,8 +589,8 @@ def _voice(root: Path) -> dict[str, Any]:
             "runtime_state": "cached_unknown",
         },
         "tts": {
-            "installed": (root / "kokoro" / "kokoro-v1.0.fp16.onnx").is_file()
-            and (root / "kokoro" / "voices-v1.0.bin").is_file(),
+            "installed": (kokoro / "kokoro-v1.0.fp16.onnx").is_file()
+            and (kokoro / "voices-v1.0.bin").is_file(),
             "voice": tts_voice,
             "speed": speed,
             "language_voices": language_voices,

@@ -10687,5 +10687,42 @@ def d1_rules(state: str, x_fixture_token: str = Header(default="")) -> dict:
     return {"ready": True, "folder": _d1_folder().name}
 
 
+# ── L3-1: the models-and-runtimes location (Settings › Storage) ─────────────
+
+
+def _l31_folder() -> Path:
+    return predecessor.DATA.parent / "l31-models"
+
+
+@app.post("/__l31_fixture/downloads/{state}")
+def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """``chosen``: the models and runtimes were moved to a folder of their own outside the data folder, with a
+    synthetic 6 MB model in it. ``restore``: back in the data folder, as every other spec expects."""
+    predecessor._authorize(x_fixture_token)
+    import shutil
+
+    from row_bot import downloads_location
+    from row_bot.data_paths import DOWNLOADS_LOCATION_FILE, get_row_bot_data_dir
+
+    downloads_location.wait(30)
+    record = get_row_bot_data_dir() / DOWNLOADS_LOCATION_FILE
+    folder = _l31_folder()
+    for leftover in (folder, get_row_bot_data_dir() / "local_models" / "l31-demo.gguf"):
+        if leftover.is_dir():
+            shutil.rmtree(leftover)
+        else:
+            leftover.unlink(missing_ok=True)
+    record.unlink(missing_ok=True)
+    downloads_location._MOVE = downloads_location.Move()
+    if state == "chosen":
+        (folder / "local_models").mkdir(parents=True)
+        (folder / "local_models" / "l31-demo.gguf").write_bytes(b" " * 6_000_000)
+        (folder / downloads_location.MARKER).write_text("", encoding="utf-8")
+        record.write_text(json.dumps({"path": str(folder)}), encoding="utf-8")
+    elif state != "restore":
+        raise HTTPException(status_code=404, detail="Unknown state")
+    return {"state": state}
+
+
 if __name__ == "__main__":
     main()

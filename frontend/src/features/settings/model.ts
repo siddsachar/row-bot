@@ -31,7 +31,7 @@ export const settingsGroups = [
   {
     id: 'system',
     label: 'System',
-    leaves: ['system', 'activity', 'access', 'updates', 'data'],
+    leaves: ['system', 'activity', 'access', 'updates', 'storage', 'data'],
   },
 ] as const;
 
@@ -56,6 +56,7 @@ const leafLabels: Record<SettingsLeafId, string> = {
   activity: 'Activity',
   access: 'Devices & remote access',
   updates: 'Updates',
+  storage: 'Storage',
   data: 'Data',
 };
 
@@ -85,6 +86,8 @@ export const settingsKeywords: Record<SettingsLeafId, string> = {
   access:
     'access remote tunnel invitations sessions tailscale mobile phone qr pair wifi public',
   updates: 'version upgrade release channel beta',
+  storage:
+    'disk space free up size drive folder models runtimes downloads move location',
   data: 'migration import hermes openclaw danger delete',
 };
 
@@ -772,6 +775,12 @@ export const settingsRows: SettingsRow[] = [
     anchor: 'migration',
     label: 'Import from another assistant',
     keywords: 'hermes openclaw migration',
+  },
+  {
+    leaf: 'storage',
+    anchor: 'downloads-location',
+    label: 'Models and runtimes location',
+    keywords: 'move models downloads another drive folder disk space',
   },
   {
     leaf: 'data',

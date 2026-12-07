@@ -1,0 +1,291 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Folder, HardDrive, Undo2 } from 'lucide-react';
+import { clientError } from '../../api/errors';
+import type { DownloadsLocationView, DownloadsMovePlan } from '../../api/types';
+import { useRuntime } from '../../runtime';
+import { Button, IconButton, Skeleton } from '../../ui/primitives';
+import { sizeWords } from '../local-runtime/words';
+import type { SettingsFolderPicker } from './SettingsSnapshotPanels';
+
+const POLL_MS = 1000;
+
+/** Why a move can't start, in words the person can act on. */
+function problemWords(plan: DownloadsMovePlan): string {
+  switch (plan.problem) {
+    case 'same_place':
+      return 'They’re already there.';
+    case 'inside':
+      return 'Choose a folder outside Row-Bot’s data folder and outside where they are now.';
+    case 'not_writable':
+      return 'Row-Bot can’t write to that folder. Choose another one.';
+    case 'not_enough_space':
+      return `Not enough space there: ${sizeWords(plan.size_bytes)} needed, ${sizeWords(plan.free_bytes)} free on ${plan.drive}.`;
+    case 'busy':
+      return 'A move is already running.';
+    case 'downloading':
+      return 'A download is running. Move them once it finishes.';
+    case 'sandbox':
+      return 'A sandbox uses your Row-Bot’s models and runtimes.';
+    default:
+      return '';
+  }
+}
+
+/** The last move's outcome, once it ended. */
+function outcomeWords(view: DownloadsLocationView): string {
+  const move = view.move;
+  if (move.state === 'done')
+    return move.leftovers.length
+      ? `Moved to ${view.path}. A few old files were in use; Row-Bot removes them later.`
+      : `Moved to ${view.path}.`;
+  if (move.state === 'cancelled') return 'Move cancelled. Nothing changed.';
+  if (move.state === 'failed')
+    return move.problem === 'not_enough_space'
+      ? 'The move stopped: the disk filled up. Nothing changed.'
+      : 'The move stopped: a file couldn’t be copied. Nothing changed.';
+  return '';
+}
+
+/**
+ * Settings › Storage › Models and runtimes (SB1, S8): where Row-Bot keeps the
+ * models and runtimes it downloads, and moving them to another folder or
+ * drive. The move shows its size and the free space there first, and can be
+ * cancelled until it switches.
+ */
+export function DownloadsLocation({
+  pickFolder,
+}: {
+  pickFolder?: SettingsFolderPicker;
+}) {
+  const { controller } = useRuntime();
+  const [view, setView] = useState<DownloadsLocationView | null>(null);
+  const [plan, setPlan] = useState<{
+    grant: string | null;
+    plan: DownloadsMovePlan;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const alive = useRef(true);
+
+  const refresh = useCallback(async () => {
+    try {
+      const next = await controller.downloadsLocation();
+      if (next && alive.current) setView(next);
+    } catch (cause) {
+      if (alive.current) setError(clientError(cause).message);
+    }
+  }, [controller]);
+
+  useEffect(() => {
+    alive.current = true;
+    void refresh();
+    return () => {
+      alive.current = false;
+    };
+  }, [refresh]);
+
+  const moving =
+    view?.move.state === 'copying' || view?.move.state === 'cleaning';
+  useEffect(() => {
+    if (!moving) return;
+    const timer = window.setInterval(() => void refresh(), POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [moving, refresh]);
+
+  async function work(task: () => Promise<void>) {
+    setBusy(true);
+    setError('');
+    try {
+      await task();
+    } catch (cause) {
+      setError(clientError(cause).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const check = (grant: string | null) =>
+    work(async () => {
+      const next = await controller.planDownloadsMove(grant);
+      if (next) setPlan({ grant, plan: next });
+    });
+
+  const choose = () =>
+    work(async () => {
+      if (!pickFolder) return;
+      const picked = await pickFolder();
+      if (picked.status === 'unavailable') {
+        setError('The folder picker is unavailable.');
+        return;
+      }
+      if (picked.status !== 'selected' || !picked.grant_id) return;
+      const next = await controller.planDownloadsMove(picked.grant_id);
+      if (next) setPlan({ grant: picked.grant_id, plan: next });
+    });
+
+  const start = () =>
+    work(async () => {
+      if (!plan) return;
+      const next = await controller.startDownloadsMove(plan.grant);
+      if (next && !next.started) setPlan({ grant: plan.grant, plan: next });
+      else setPlan(null);
+      await refresh();
+    });
+
+  const cancel = () =>
+    work(async () => {
+      const next = await controller.cancelDownloadsMove();
+      if (next) setView(next);
+    });
+
+  if (!view)
+    return error ? (
+      <p role="alert" className="settings-error">
+        {error}
+      </p>
+    ) : (
+      <Skeleton label="Checking the models and runtimes" />
+    );
+
+  const move = view.move;
+  const done = Math.min(move.done_bytes, move.total_bytes);
+  const percent = move.total_bytes
+    ? Math.round((done / move.total_bytes) * 100)
+    : 0;
+  const outcome = outcomeWords(view);
+  return (
+    <section
+      className="settings-snapshot-section stack downloads-location"
+      aria-labelledby="settings-storage-downloads"
+      data-setting-anchor="downloads-location"
+    >
+      <header className="settings-snapshot-heading">
+        <HardDrive size={18} aria-hidden />
+        <div>
+          <h3 id="settings-storage-downloads">Models and runtimes</h3>
+          <p>
+            Local models, voices, ffmpeg, browsers and the other tools Row-Bot
+            downloads. Your sandboxes use them too, so nothing is downloaded
+            twice.
+          </p>
+        </div>
+      </header>
+      <div className="downloads-location-row">
+        <span className="settings-folder-chip" title={view.path}>
+          <Folder size={14} aria-hidden />
+          <span>{view.path}</span>
+        </span>
+        <span className="downloads-location-facts">
+          {sizeWords(view.size_bytes)} · {sizeWords(view.free_bytes)} free
+          {view.drive ? ` on ${view.drive}` : ''}
+        </span>
+        {!view.shared_from_host && !moving && (
+          <span className="downloads-location-actions">
+            {view.chosen && (
+              <IconButton
+                label="Move back to the data folder"
+                disabled={busy}
+                onClick={() => void check(null)}
+              >
+                <Undo2 size={16} aria-hidden />
+              </IconButton>
+            )}
+            {view.move_available && pickFolder && (
+              <Button disabled={busy} onClick={() => void choose()}>
+                Move…
+              </Button>
+            )}
+          </span>
+        )}
+      </div>
+      {view.shared_from_host && (
+        <p className="settings-row-status-line">
+          This sandbox uses your Row-Bot’s models and runtimes.
+        </p>
+      )}
+      {!view.shared_from_host && !view.move_available && !moving && (
+        <p className="settings-row-status-line">
+          Choose a new place in the Row-Bot app on the computer it runs on.
+        </p>
+      )}
+      {plan && !moving && (
+        <div
+          className="downloads-location-plan"
+          role="group"
+          aria-label="Move the models and runtimes"
+        >
+          {plan.plan.problem ? (
+            <p role="alert">{problemWords(plan.plan)}</p>
+          ) : (
+            <p>
+              Move {sizeWords(plan.plan.size_bytes)} to{' '}
+              <strong>{plan.plan.target}</strong>?{' '}
+              {sizeWords(plan.plan.free_bytes)} free on {plan.plan.drive}.
+              Row-Bot copies them first and deletes the old copies once they’re
+              in place. You can cancel until then.
+            </p>
+          )}
+          <div className="downloads-location-plan-actions">
+            <Button variant="ghost" onClick={() => setPlan(null)}>
+              {plan.plan.problem ? 'Close' : 'Cancel'}
+            </Button>
+            {!plan.plan.problem && (
+              <Button
+                variant="primary"
+                disabled={busy}
+                onClick={() => void start()}
+              >
+                Move
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+      {moving && (
+        <div className="downloads-location-progress" role="status">
+          <span>
+            {move.state === 'cleaning'
+              ? 'Removing the old copies…'
+              : `Copying ${sizeWords(done)} of ${sizeWords(move.total_bytes)}…`}
+          </span>
+          <progress
+            aria-label="Moving the models and runtimes"
+            max={100}
+            value={move.state === 'cleaning' ? 100 : percent}
+          />
+          {move.state === 'copying' && (
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void cancel()}
+            >
+              Cancel
+            </Button>
+          )}
+        </div>
+      )}
+      {!moving && !plan && outcome && (
+        <p
+          className="settings-row-status-line"
+          role={move.state === 'failed' ? 'alert' : 'status'}
+        >
+          {outcome}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="settings-error">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Settings › Storage: what Row-Bot keeps where (S1 fills in the other areas). */
+export function StorageSettings({
+  pickFolder,
+}: {
+  pickFolder?: SettingsFolderPicker;
+}) {
+  return <DownloadsLocation pickFolder={pickFolder} />;
+}

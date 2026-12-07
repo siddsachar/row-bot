@@ -117,6 +117,21 @@ def test_a_sandbox_gets_none_of_this_row_bots_keys_settings_or_folders(home):
     assert env[sandboxes.SANDBOX_ENV] == "1" and env[sandboxes.SANDBOX_OF_ENV] == str(home / "data")
 
 
+def test_a_sandbox_uses_this_row_bots_models_and_runtimes_so_nothing_downloads_twice(home, monkeypatch):
+    from row_bot import data_paths
+
+    chosen = home / "models-elsewhere"
+    (home / "data").mkdir(parents=True, exist_ok=True)
+    (home / "data" / data_paths.DOWNLOADS_LOCATION_FILE).write_text(json.dumps({"path": str(chosen)}), "utf-8")
+    sandbox = sandboxes.create("Demo shop", "shop")
+    env = sandboxes.environment(sandbox, 51234, "x" * 43, base={})
+
+    assert env[data_paths.DOWNLOADS_DIR_ENV] == str(chosen.absolute())
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", env["ROW_BOT_DATA_DIR"])
+    monkeypatch.setenv(data_paths.DOWNLOADS_DIR_ENV, env[data_paths.DOWNLOADS_DIR_ENV])
+    assert data_paths.downloads_dir() == chosen, "the sandbox reads the host's copy, not its own data folder"
+
+
 def test_a_sandbox_finds_row_bots_code_from_its_own_workspace(home):
     import row_bot
 
@@ -454,7 +469,7 @@ def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_proce
     usage = namedtuple("usage", "total used free")
     with monkeypatch.context() as full:
         full.setattr(shutil, "disk_usage", lambda _path: usage(10, 10, 0))
-        with pytest.raises(sandboxes.SandboxError, match="There isn't room to save it: about 0.1 GB is needed."):
+        with pytest.raises(sandboxes.SandboxError, match=r"There isn't room to save it\. Needs 1\.1 GB, 0 MB free on "):
             sandboxes.save_starting_point(box)
     assert (point / "threads.db").read_bytes() == b"chats", "the saved one stays"
 

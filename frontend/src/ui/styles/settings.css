@@ -4293,6 +4293,62 @@
   color: var(--text-muted);
 }
 
+/* Settings › Storage › Models and runtimes: the folder, its size and the free
+   space there, then the move's confirm or progress. */
+.downloads-location-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.downloads-location-row > .settings-folder-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.downloads-location-facts {
+  color: var(--text-muted);
+  font-size: var(--text-13);
+  font-variant-numeric: tabular-nums;
+}
+.downloads-location-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.downloads-location-plan {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+.downloads-location-plan > p {
+  margin: 0;
+  font-size: var(--text-13);
+  overflow-wrap: anywhere;
+}
+.downloads-location-plan-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.downloads-location-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: var(--text-13);
+  font-variant-numeric: tabular-nums;
+}
+.downloads-location-progress > progress {
+  flex: 1 1 160px;
+  min-width: 120px;
+  accent-color: var(--accent-solid);
+}
+
 /* A disclosure that is one row of a surface ("Advanced context", "Show 21
    more"); rows inside it keep the same hairlines. */
 .settings-page-content .settings-group-disclosure > .disclosure-summary {

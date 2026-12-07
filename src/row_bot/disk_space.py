@@ -21,7 +21,7 @@ def size_words(size: int) -> str:
     """A size in decimal units, as a file manager says it: "9.4 GB", "38 MB"."""
     if size >= 1_000_000_000:
         return f"{size / 1_000_000_000:.1f} GB"
-    return f"{max(1, round(size / 1_000_000))} MB"
+    return f"{max(1 if size else 0, round(size / 1_000_000))} MB"
 
 
 def _existing(path: Path) -> Path:

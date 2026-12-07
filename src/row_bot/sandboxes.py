@@ -395,8 +395,8 @@ def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] |
                 lend: str = "") -> dict[str, str]:
     """The sandbox process's environment: this one's minus anything secret and Row-Bot's own settings, plus its
     own data folder, port, workspace and launch secret, updates and install counting off, its mark and the
-    level its new chats start at, and this Row-Bot's models-and-runtimes location. Given a lending token, where it borrows its lent sign-ins. Without the Claude
-    plan, the flag that keeps its Claude unavailable."""
+    level its new chats start at, and this Row-Bot's models-and-runtimes location (SB1). Given a lending token,
+    where it borrows its lent sign-ins. Without the Claude plan, the flag that keeps its Claude unavailable."""
     from row_bot.app_port import get_app_port
     from row_bot.approval_policy import SANDBOX_LEVEL_ENV
     from row_bot.data_paths import DOWNLOADS_DIR_ENV, downloads_dir, get_row_bot_data_dir
