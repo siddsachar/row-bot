@@ -219,9 +219,10 @@ def _classify(tool_name: str, description: str, tool: Any) -> str:
 
 
 # The words of a tool that moves money, as its name says them (create_payment, refund_charge, transfer_funds).
-# A transfer of an issue, a repository or a domain moves no money.
+# A transfer of an issue, a repository or a domain moves no money, nor does setting a sort order.
 _MONEY_RE = re.compile(
-    r"(^|_)(payments?|pay|payouts?|subscriptions?|orders?|charge|withdraw|trade|buy|sell|refund|purchase|checkout|"
+    r"(^|_)(payments?|pay|payouts?|subscriptions?|(?<!sort_)(?<!set_)orders?|money|funds|charge|withdraw|trade|buy|sell|refund|"
+    r"purchase|checkout|"
     r"transfer(?!_(issues?|repo|repos|repository|repositories|ownership|files?|domains?|projects?)(_|$)))(_|$)",
     re.IGNORECASE)
 
