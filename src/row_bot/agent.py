@@ -4907,10 +4907,34 @@ def _continues_after_progress_line(state: Mapping[str, Any]) -> AIMessage | None
     return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), PROGRESS_LINE_KEY: True}})
 
 
+# A reply with no words and no tool call right after a tool result ends the turn on that result: the person sees
+# nothing and the work stops (PawBench runs, 5 Dec: a header written, its source never; several just before a
+# long file). The turn goes on once per tool result. The empty reply stays out of requests (preparation drops
+# it), and the note is request-only like PROGRESS_NOTE.
+EMPTY_REPLY_KEY = "row_bot_empty_reply"
+EMPTY_REPLY_NOTE = ("Row-Bot note, not from the person: your reply after that tool result was empty, so the person "
+                    "saw nothing. Carry on with the work now. If it's done, say so in a line.")
+EMPTY_REPLY_CUT_NOTE = ("Row-Bot note, not from the person: your reply after that tool result was cut off at your "
+                        "output limit, so nothing ran. Carry on in smaller steps, writing a long file in parts.")
+
+
+def _continues_after_empty_reply(state: Mapping[str, Any]) -> AIMessage | None:
+    """The model's empty reply, marked, when it came right after a tool result, else None."""
+    messages = list(state.get("messages") or [])
+    if len(messages) < 2 or not isinstance(messages[-2], ToolMessage):
+        return None
+    last = messages[-1]
+    if (not isinstance(last, AIMessage) or getattr(last, "tool_calls", None) or _has_visible_message_content(last)
+            or EMPTY_REPLY_KEY in (last.additional_kwargs or {})):
+        return None
+    return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), EMPTY_REPLY_KEY: True}})
+
+
 def _post_model_hook(state: dict, config: dict | None = None) -> Any:
-    """After each model call: charge the turn's budget, then go on after a progress line that ended the reply."""
+    """After each model call: charge the turn's budget, then go on after a progress line that ended the reply,
+    or after an empty reply to a tool result."""
     update = post_model_budget_hook(state, config)
-    line = _continues_after_progress_line(state)
+    line = _continues_after_progress_line(state) or _continues_after_empty_reply(state)
     if line is None:
         return update
     from langgraph.types import Command
@@ -4920,11 +4944,15 @@ def _post_model_hook(state: dict, config: dict | None = None) -> Any:
 
 def _with_progress_note(messages: list, conversation: list) -> list:
     """*messages* (the request) with the progress note at its end when *conversation*'s silent rounds call for
-    one, or with the carry-on note after a progress line the turn went on from."""
-    if conversation and isinstance(conversation[-1], AIMessage) and PROGRESS_LINE_KEY in (
-            conversation[-1].additional_kwargs or {}):
+    one, or with the carry-on note after a progress line or an empty reply the turn went on from."""
+    marks = (conversation[-1].additional_kwargs or {}) if conversation and isinstance(conversation[-1], AIMessage) else {}
+    if PROGRESS_LINE_KEY in marks:
         return [*messages, HumanMessage(content=PROGRESS_CONTINUE_NOTE,
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "progress_continue"})]
+    if EMPTY_REPLY_KEY in marks:
+        cut = stopped_at_output_limit(provider_stop_reason(getattr(conversation[-1], "response_metadata", None)))
+        return [*messages, HumanMessage(content=EMPTY_REPLY_CUT_NOTE if cut else EMPTY_REPLY_NOTE,
+                                        additional_kwargs={"ephemeral": True, "row_bot_note": "empty_reply"})]
     rounds = _silent_rounds(conversation)
     if rounds < SILENT_ROUNDS or (rounds - SILENT_ROUNDS) % _SILENT_AGAIN:
         return messages
