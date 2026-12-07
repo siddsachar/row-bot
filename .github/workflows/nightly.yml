@@ -56,7 +56,7 @@ jobs:
       - name: Build local client assets
         uses: ./.github/actions/build-client
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         id: python
         with:
           python-version: ${{ matrix.python }}
@@ -99,7 +99,7 @@ jobs:
       - name: Build local client assets
         uses: ./.github/actions/build-client
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         id: python
         with:
           python-version: "3.12"
@@ -178,7 +178,7 @@ jobs:
       - name: Build local client assets
         uses: ./.github/actions/build-client
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         id: python
         with:
           python-version: "3.12"

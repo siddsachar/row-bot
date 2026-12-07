@@ -297,7 +297,7 @@ def test_a_saved_file_is_shown_in_its_folder_by_a_token_never_by_its_path(native
 def test_pywebview_driver_uses_exact_supplied_window_and_backend_save_guard(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import sys
-    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(OPEN_DIALOG="file", FOLDER_DIALOG="folder", SAVE_DIALOG="save"))
+    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN="file", FOLDER="folder", SAVE="save")))
     calls = []
     chosen = str(tmp_path / "file")
     window = SimpleNamespace(create_file_dialog=lambda kind, **kwargs: calls.append((kind, kwargs)) or [chosen])
@@ -319,7 +319,7 @@ def test_a_save_dialog_answering_one_path_saves_exactly_there(monkeypatch: pytes
     tuple: the export was written to a file named after the drive letter in
     the app's working folder, and the app said it was saved (B238)."""
     import sys
-    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(OPEN_DIALOG=10, FOLDER_DIALOG=20, SAVE_DIALOG=30))
+    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN=10, FOLDER=20, SAVE=30)))
     monkeypatch.setattr(Path, "home", classmethod(lambda _cls: tmp_path))
     (tmp_path / "Downloads").mkdir()
     chosen = str(tmp_path / "Downloads" / "conversation-export.pdf")
@@ -350,7 +350,7 @@ def test_a_save_dialog_answering_one_path_saves_exactly_there(monkeypatch: pytes
 
 def test_a_picker_answering_one_path_or_a_relative_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import sys
-    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(OPEN_DIALOG=10, FOLDER_DIALOG=20, SAVE_DIALOG=30))
+    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN=10, FOLDER=20, SAVE=30)))
     answer: dict[str, object] = {"value": str(tmp_path)}
     window = SimpleNamespace(create_file_dialog=lambda _kind, **_kwargs: answer["value"])
     driver = PyWebViewDriver(window)
@@ -457,7 +457,7 @@ def test_workspace_picker_is_explicit_and_headless_default_stays_unavailable(mon
     from row_bot.native_client import select_existing_workspace_folder
     calls = []
     window = SimpleNamespace(create_file_dialog=lambda kind, **kwargs: calls.append((kind, kwargs)) or [str(tmp_path)])
-    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(windows=[window], FOLDER_DIALOG=17))
+    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(windows=[window], FileDialog=SimpleNamespace(FOLDER=17)))
     with pytest.raises(ClientPlatformError, match="capability_unavailable"):
         select_existing_folder()
     assert not calls
