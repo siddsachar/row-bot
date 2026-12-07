@@ -517,3 +517,29 @@ def test_a_pan_ends_on_the_action_and_a_push_in_moves_in_once_never_off_the_pict
     assert view(pan, 4.0)[0] == pytest.approx(1 - 1 / (2 * video_studio.MEDIUM), abs=1e-3), "kept inside the picture"
     push = video_studio.shot_keys("push", 4.0, (0.5, 0.5))
     assert [view(push, t)[2] for t in (0.0, 4.0, 9.0)] == [1.0, video_studio.PUSH_TO, video_studio.PUSH_TO]
+
+
+def _row_busy(picture, y):
+    grey = picture.convert("L")
+    row = [grey.getpixel((x, y)) for x in range(grey.width)]
+    return sum(abs(a - b) for a, b in zip(row, row[1:])) / (len(row) - 1)
+
+
+@pytest.mark.parametrize("focus", [0.6042, 0.62])
+def test_a_close_view_of_a_screenshot_never_slices_a_line_of_text_at_its_top_or_bottom(tmp_path, focus):
+    """V15 crop safety: lines of text (busy rows) with gaps between them, held close on a place whose view would
+    cut through a line at both edges; the view moves a little to cut between lines instead."""
+    page = Image.new("RGB", (938, 528), (240, 240, 240))
+    for top in range(0, 528, 24):  # A line 14 rows tall every 24 rows: blocks of ink, as text is.
+        for left in range(0, 938, 16):
+            page.paste((20, 20, 20), (left, top, left + 8, top + 14))
+    page.save(tmp_path / "page.png")
+    keys = video_studio.shot_keys("close", 2.0, (0.5, focus))
+
+    studio = video_studio.Studio(tmp_path / "scenes.mkv", (320, 180), fps=30)
+    studio.still(tmp_path / "page.png", 2.0, keys, Frame((320, 180)))
+    studio.close()
+
+    held = _frames(tmp_path / "scenes.mkv")[1][-1].to_image()
+    assert _row_busy(held, 1) < 8 and _row_busy(held, 178) < 8, "both edges between lines"
+    assert any(_row_busy(held, y) > 20 for y in range(180)), "lines of text in view"
