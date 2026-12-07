@@ -1606,6 +1606,50 @@ it('Review shows each post or email waiting to go out in full, sets one aside, a
   expect(screen.queryByRole('button', { name: 'Open demo.mp4' })).toBeNull();
 });
 
+it('shows a post approved for later once the chat that keeps it has finished (G3)', async () => {
+  // Approving clears the approval at once; the chat's turn carries on and keeps
+  // the post for its time slot a moment later (CI 4 Dec: the list stayed empty).
+  const kept = {
+    id: 'xs-0123456789ab',
+    account_id: '111',
+    username: 'rowbot_ai',
+    action: 'post' as const,
+    text: 'Row-Bot 5.3 is out.',
+    post_at: '2026-09-26T21:00',
+    media: [],
+    status: 'scheduled' as const,
+  };
+  const loadScheduledPosts = vi
+    .fn()
+    .mockResolvedValueOnce({ schema_version: 1, items: [] })
+    .mockResolvedValue({ schema_version: 1, items: [kept] });
+  const working = conversation('chat-later', 'Post it later', {
+    activity_state: 'active',
+  });
+  const { rerender } = show({ conversations: [working], loadScheduledPosts });
+  await waitFor(() => expect(loadScheduledPosts).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole('list', { name: 'Scheduled posts' })).toBeNull();
+
+  rerender(
+    <MemoryRouter>
+      <OverlayProvider>
+        <OverviewHome
+          conversations={[{ ...working, activity_state: undefined }]}
+          setup={null}
+          monitor={null}
+          now={now}
+          {...handlers}
+          loadScheduledPosts={loadScheduledPosts}
+        />
+      </OverlayProvider>
+    </MemoryRouter>,
+  );
+  const scheduled = await screen.findByRole('list', {
+    name: 'Scheduled posts',
+  });
+  expect(within(scheduled).getByText('Row-Bot 5.3 is out.')).toBeVisible();
+});
+
 it('edits a scheduled post in place: its text and which pictures go, at the same time', async () => {
   const edit = vi.fn().mockResolvedValue({ edited: true });
   const waiting = {

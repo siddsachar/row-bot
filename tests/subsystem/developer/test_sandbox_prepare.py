@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -396,13 +397,28 @@ def test_a_record_naming_another_container_is_never_acted_on(sandbox):
     env.module.wait(job, 5)
 
 
+def _saved_when(env, job, ready, timeout: float = 5) -> dict:
+    """The job's record on disk once *ready* holds for it (it is written while the job runs)."""
+    path = env.module.jobs_root() / f"{job.job_id}.json"
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+        if ready(saved) or time.monotonic() > deadline:
+            return saved
+        time.sleep(0.02)
+
+
 def test_a_job_a_crash_cut_short_is_marked_and_its_container_removed(sandbox):
     env = sandbox
     env.docker.hold.clear()
     job = env.module.start(env.workspace, env.thread_id)
     assert env.docker.started.wait(5)
-    # Row-Bot "crashes": the record on disk still says installing, network on.
-    saved = json.loads((env.module.jobs_root() / f"{job.job_id}.json").read_text(encoding="utf-8"))
+    # Row-Bot "crashes" once the install is under way: its last write (the process it follows) is on disk, and
+    # the record still says installing, network on. (Crashing during that write raced the sweep's read of it.)
+    saved = _saved_when(env, job, lambda record: record.get("process_id"))
     assert saved["status"] == "installing" and not saved["network_off_confirmed"]
     env.module._RECORDS.clear()
     assert env.module.sweep_leftovers(wait=True) >= 1

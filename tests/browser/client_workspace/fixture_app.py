@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import base64
+import functools
 import hashlib
 import logging
 import os
@@ -3517,6 +3518,8 @@ def _w8_first(thread: str):
 
     def stop():
         made["recording"].capture.clock = 4.5
+        # Its length is the scripted 4.5 s however long the turn took on a loaded machine (0:04, never 0:05).
+        made["recording"].started_at = time.time() - 4.5
         return _s4_in_thread(thread, lambda: browser_record("stop")), []
 
     def create():
@@ -7387,6 +7390,10 @@ def main() -> None:
         return problem(error, *args, **kwargs)
 
     routes.problem = record_private_failure
+    # Playwright's request context reuses kept-alive sockets; uvicorn closes an idle one after
+    # 5 s, and a fixture call sent on it at that moment fails with ECONNRESET.
+    import uvicorn
+    uvicorn.run = functools.partial(uvicorn.run, timeout_keep_alive=3600)
     runpy.run_module("row_bot.app", run_name="__main__")
 
 
