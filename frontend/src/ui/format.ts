@@ -249,12 +249,29 @@ export function maskedTail(fingerprint: string | null | undefined): string {
   return tail ? `····${tail}` : '····';
 }
 
+/** A provider that uses another's key while it has none of its own (O6). */
+export const SHARED_KEY_FROM: Record<string, string> = {
+  opencode_go: 'OpenCode Console',
+};
+
+/** What a provider card says about its saved key: whose it is when shared, else the key's last characters. */
+export function savedKeyWords(card: {
+  provider_id: string;
+  source?: string | null;
+  fingerprint?: string | null;
+}): string {
+  if (card.source === 'shared')
+    return `Using ${SHARED_KEY_FROM[card.provider_id] ?? 'another provider’s'} key`;
+  return card.fingerprint ? `key ${maskedTail(card.fingerprint)}` : '';
+}
+
 const CREDENTIAL_SOURCES: Record<string, string> = {
   keyring: 'in keychain',
   environment: 'from environment',
   secret_file: 'server secret file',
   session: 'this session only',
   legacy_plaintext: 'plain file (legacy)',
+  api_keys: 'in api_keys.json (plain text)',
 };
 
 /**

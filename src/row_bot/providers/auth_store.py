@@ -36,6 +36,8 @@ PROVIDER_API_KEY_ENV: dict[str, str] = {
     "minimax": "MINIMAX_API_KEY",
     **{preset.id: preset.key_env for preset in PRESETS.values()},
 }
+# One OpenCode key serves the Console and Go (O6): Go uses the Console's while it has none of its own.
+SHARED_API_KEYS = {"opencode_go": "opencode_zen"}
 PROVIDER_SECRET_CHUNK_SIZE = 512
 OAUTH_PROVIDER_IDS = frozenset({"codex", "xai_oauth"})
 OAUTH_SECRET_NAMES = ("access_token", "refresh_token", "id_token", "user_id", "account")
@@ -589,6 +591,13 @@ def set_provider_secret(
 
 def get_provider_secret(provider_id: str, credential_name: str = "api_key") -> str:
     provider_id = str(provider_id).strip()
+    value = _own_provider_secret(provider_id, credential_name)
+    if not value and _credential_name(credential_name) == "api_key" and provider_id in SHARED_API_KEYS:
+        return _own_provider_secret(SHARED_API_KEYS[provider_id], credential_name)
+    return value
+
+
+def _own_provider_secret(provider_id: str, credential_name: str = "api_key") -> str:
     name = _credential_name(credential_name)
     if provider_id in OAUTH_PROVIDER_IDS and name in OAUTH_SECRET_NAMES:
         cfg = load_provider_config(strict=True)
@@ -688,6 +697,16 @@ def delete_provider_secret(provider_id: str, credential_name: str = "api_key") -
 
 def provider_secret_status(provider_id: str, credential_name: str = "api_key") -> dict[str, Any]:
     provider_id = str(provider_id).strip()
+    status = _own_secret_status(provider_id, credential_name)
+    if not status.get("configured") and _credential_name(credential_name) == "api_key" \
+            and provider_id in SHARED_API_KEYS:
+        shared = _own_secret_status(SHARED_API_KEYS[provider_id], credential_name)
+        if shared.get("configured"):
+            return {"configured": True, "source": "shared", "fingerprint": shared.get("fingerprint", "")}
+    return status
+
+
+def _own_secret_status(provider_id: str, credential_name: str = "api_key") -> dict[str, Any]:
     name = _credential_name(credential_name)
     if provider_id in OAUTH_PROVIDER_IDS and name in OAUTH_SECRET_NAMES:
         cfg = load_provider_config(strict=True)

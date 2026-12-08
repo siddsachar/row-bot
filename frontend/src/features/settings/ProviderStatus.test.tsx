@@ -134,6 +134,33 @@ it('a key the provider refused says Check key, on its tile and in its sheet', as
   );
 });
 
+it('a provider using another’s key says whose key it uses, not its last characters (O6)', async () => {
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [
+          {
+            ...card,
+            provider_id: 'opencode_go',
+            display_name: 'OpenCode Go',
+            source: 'shared',
+            fingerprint: '****tial',
+            model_count: 17,
+            key_refused: true,
+          },
+        ],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+    />,
+  );
+  const sheet = await openSheet('OpenCode Go');
+  expect(sheet).toHaveAccessibleDescription(
+    'Check key · OpenCode Go refused this key. Check it, or save a new one · Using OpenCode Console key',
+  );
+});
+
 it('a link with ?provider= opens that provider’s sheet at once', async () => {
   render(
     <ProviderStatus
