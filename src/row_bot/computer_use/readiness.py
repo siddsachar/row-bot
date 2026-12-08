@@ -162,9 +162,9 @@ def selected_asset() -> dict[str, Any] | None:
 
 
 def _runtime_manifest() -> dict[str, Any]:
-    from row_bot.mcp_client.requirements import RUNTIMES_DIR
+    from row_bot.mcp_client.requirements import runtimes_dir
 
-    return _read_json(RUNTIMES_DIR / RUNTIME_ID / "manifest.json")
+    return _read_json(runtimes_dir() / RUNTIME_ID / "manifest.json")
 
 
 def resolve_cua_executable() -> str:
@@ -454,10 +454,10 @@ def install_cua_runtime(
 def uninstall_cua_runtime() -> bool:
     """Remove only Row-Bot's managed Cua runtime after local UI confirmation."""
 
-    from row_bot.mcp_client.requirements import RUNTIMES_DIR
+    from row_bot.mcp_client.requirements import runtimes_dir
 
-    root = (RUNTIMES_DIR / RUNTIME_ID).resolve()
-    runtimes = RUNTIMES_DIR.resolve()
+    root = (runtimes_dir() / RUNTIME_ID).resolve()
+    runtimes = runtimes_dir().resolve()
     if root.parent != runtimes:
         raise RuntimeError(
             "Refusing to remove a runtime outside Row-Bot's managed runtime directory"

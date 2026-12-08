@@ -48,6 +48,7 @@ describe('settings navigation metadata', () => {
       'Activity',
       'Devices & remote access',
       'Updates',
+      'Storage',
       'Data',
     ]);
     // Every leaf id that existed before the regroup still resolves, except
@@ -155,6 +156,7 @@ describe('settings navigation metadata', () => {
     // A page name narrows a row search but never lists a whole page.
     expect(searchSettingsRows('runtimes').map(settingsRowHref)).toEqual([
       '/settings/apps?view=advanced#runtimes',
+      '/settings/storage#downloads-location',
     ]);
     // The skills library lands on its installed list.
     expect(searchSettingsRows('find skills').map(settingsRowHref)).toEqual([

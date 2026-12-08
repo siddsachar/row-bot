@@ -56,11 +56,9 @@ def _opens_a_session(*args, **kwargs):
 def test_kokoro_switches_telemetry_off_before_its_session(ort, monkeypatch, tmp_path):
     from row_bot import tts
 
-    model, voices = tmp_path / "kokoro.onnx", tmp_path / "voices.bin"
-    model.write_bytes(b"m")
-    voices.write_bytes(b"v")
-    monkeypatch.setattr(tts, "_MODEL_PATH", model)
-    monkeypatch.setattr(tts, "_VOICES_PATH", voices)
+    monkeypatch.setattr(tts, "kokoro_dir", lambda: tmp_path)
+    tts.model_path().write_bytes(b"m")
+    tts.voices_path().write_bytes(b"v")
     monkeypatch.setattr(tts, "_SHARED_KOKORO", [])
     _fake(monkeypatch, "kokoro_onnx", Kokoro=type("Kokoro", (), {"__init__": _opens_a_session}))
 
@@ -71,7 +69,7 @@ def test_kokoro_switches_telemetry_off_before_its_session(ort, monkeypatch, tmp_
 def test_whisper_switches_telemetry_off_before_its_voice_filter(ort, monkeypatch, tmp_path):
     import row_bot.voice as voice
 
-    monkeypatch.setattr(voice, "_WHISPER_CACHE_DIR", tmp_path / "whisper")
+    monkeypatch.setattr(voice, "whisper_cache_dir", lambda: tmp_path / "whisper")
     _fake(monkeypatch, "faster_whisper", WhisperModel=type("WhisperModel", (), {"__init__": _opens_a_session}))
 
     voice.VoiceService()._ensure_whisper(allow_download=False)

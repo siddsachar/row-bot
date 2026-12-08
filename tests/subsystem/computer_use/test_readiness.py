@@ -151,11 +151,11 @@ def test_successful_managed_diagnostics_do_not_require_calculator_test(tmp_path,
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(readiness_module.platform, "system", lambda: "Windows")
     monkeypatch.setattr(readiness_module.platform, "machine", lambda: "AMD64")
-    monkeypatch.setattr(requirements, "RUNTIMES_DIR", tmp_path / "runtimes")
+    monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path / "runtimes")
     acknowledge_disclosure()
     asset = readiness_module.selected_asset()
     assert asset is not None
-    version_root = requirements.RUNTIMES_DIR / "cua-driver" / "0.20.0"
+    version_root = requirements.runtimes_dir() / "cua-driver" / "0.20.0"
     executable = version_root / "cua-driver.exe"
     executable.parent.mkdir(parents=True)
     executable.write_bytes(b"reviewed")
@@ -207,11 +207,11 @@ def test_failed_managed_doctor_rolls_back_to_retained_known_good(tmp_path, monke
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(readiness_module.platform, "system", lambda: "Windows")
     monkeypatch.setattr(readiness_module.platform, "machine", lambda: "AMD64")
-    monkeypatch.setattr(requirements, "RUNTIMES_DIR", tmp_path / "runtimes")
+    monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path / "runtimes")
     acknowledge_disclosure()
     asset = readiness_module.selected_asset()
     assert asset is not None
-    runtime_root = requirements.RUNTIMES_DIR / "cua-driver"
+    runtime_root = requirements.runtimes_dir() / "cua-driver"
     old_root = runtime_root / "0.7.1"
     new_root = runtime_root / "0.20.0"
     old_root.mkdir(parents=True)
@@ -263,11 +263,11 @@ def test_macos_legacy_flattened_bundle_requires_repair_before_diagnostics(tmp_pa
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(readiness_module.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(readiness_module.platform, "machine", lambda: "arm64")
-    monkeypatch.setattr(requirements, "RUNTIMES_DIR", tmp_path / "runtimes")
+    monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path / "runtimes")
     acknowledge_disclosure()
     asset = readiness_module.selected_asset()
     assert asset is not None
-    version_root = requirements.RUNTIMES_DIR / "cua-driver" / "0.20.0"
+    version_root = requirements.runtimes_dir() / "cua-driver" / "0.20.0"
     executable = version_root / "Contents" / "MacOS" / "cua-driver"
     executable.parent.mkdir(parents=True)
     executable.write_bytes(b"reviewed")
@@ -319,11 +319,11 @@ def test_macos_permission_diagnostics_do_not_expose_upstream_internal_hints(
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(readiness_module.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(readiness_module.platform, "machine", lambda: "arm64")
-    monkeypatch.setattr(requirements, "RUNTIMES_DIR", tmp_path / "runtimes")
+    monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path / "runtimes")
     acknowledge_disclosure()
     asset = readiness_module.selected_asset()
     assert asset is not None
-    version_root = requirements.RUNTIMES_DIR / "cua-driver" / "0.20.0"
+    version_root = requirements.runtimes_dir() / "cua-driver" / "0.20.0"
     executable = version_root / "CuaDriver.app" / "Contents" / "MacOS" / "cua-driver"
     executable.parent.mkdir(parents=True)
     executable.write_bytes(b"reviewed")

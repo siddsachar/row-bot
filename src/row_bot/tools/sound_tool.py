@@ -12,6 +12,8 @@ from typing import Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from row_bot import disk_space
+from row_bot.data_paths import models_folder_words
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
 
@@ -82,11 +84,11 @@ def voice_consent(tool: str, purpose: str) -> tuple[str, str]:
          "question": f"{purpose} needs Row-Bot's voice (Kokoro, {size}) from GitHub. Download it now?",
          "description": (f"Row-Bot will download the Kokoro voice model and its voices ({size}) from "
                          f"{tts.VOICE_DOWNLOAD_HOST}, check both against the fingerprints saved in Row-Bot, and "
-                         "keep them in Row-Bot's data folder. Kokoro is free (Apache-2.0) and runs on this "
+                         f"keep them in {models_folder_words()}. Kokoro is free (Apache-2.0) and runs on this "
                          "computer. This happens once."),
          "risk_class": "medium",
          "args": {"download": f"Kokoro voice ({size})", "from": tts.VOICE_DOWNLOAD_HOST}},
-        risks=(f"downloads a voice model ({size}) from GitHub and keeps it in Row-Bot's data folder",),
+        risks=(f"downloads a voice model ({size}) from GitHub and keeps it in Row-Bot's models folder",),
         blocked_message=("BLOCKED: this needs Row-Bot's voice, and downloading it needs approval, but this chat is "
                          "on Block. Install it in Settings › Voice, or change the approval level."),
         cancelled_message="The person didn't allow downloading Row-Bot's voice; nothing was downloaded.",
@@ -95,6 +97,8 @@ def voice_consent(tool: str, purpose: str) -> tuple[str, str]:
         return refusal, ""
     try:
         service.download_model()
+    except disk_space.NotEnoughSpace as error:
+        return f"Row-Bot's voice couldn't be downloaded: {error} {disk_space.TELL_THE_PERSON}", ""
     except Exception as error:  # A network or fingerprint problem: said in words, nothing kept.
         return f"Row-Bot's voice couldn't be downloaded: {error}", ""
     return "", line
@@ -118,11 +122,11 @@ def speech_model_consent(tool: str) -> tuple[str, str]:
         {"tool": tool, "label": "Download the speech model",
          "question": f"Transcribing needs the speech model ({model}, {size}) from Hugging Face. Download it now?",
          "description": (f"Row-Bot will download the {model} speech model ({size}) from Hugging Face and keep it "
-                         "in Row-Bot's data folder. It runs on this computer, so the sound never leaves it. "
+                         f"in {models_folder_words()}. It runs on this computer, so the sound never leaves it. "
                          "This happens once."),
          "risk_class": "medium",
          "args": {"download": f"{model} ({size})", "from": "huggingface.co"}},
-        risks=(f"downloads a speech model ({size}) from Hugging Face and keeps it in Row-Bot's data folder",),
+        risks=(f"downloads a speech model ({size}) from Hugging Face and keeps it in Row-Bot's models folder",),
         blocked_message=("BLOCKED: transcribing needs the speech model, and downloading it needs approval, but this "
                          "chat is on Block. Install it in Settings › Voice, or change the approval level."),
         cancelled_message="The person didn't allow downloading the speech model; nothing was downloaded.",
@@ -131,6 +135,8 @@ def speech_model_consent(tool: str) -> tuple[str, str]:
         return refusal, ""
     try:
         voice.install_whisper_model()
+    except disk_space.NotEnoughSpace as error:
+        return f"The speech model couldn't be downloaded: {error} {disk_space.TELL_THE_PERSON}", ""
     except Exception as error:  # A network problem: said in words, nothing half-kept is used.
         return f"The speech model couldn't be downloaded: {error}", ""
     return "", line

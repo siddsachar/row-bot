@@ -680,7 +680,8 @@ def read_attachment_webm(reference: str) -> bytes:
     Made once, by PyAV, and kept next to the file under its content's hash, so a changed file gets a
     new copy; deleting the file deletes it. A WebM attachment is itself; anything but an MP4 or
     QuickTime video, or one that doesn't decode, is not_found; one over 64 megapixels a frame is
-    never decoded. Without PyAV (the media extra), not_found.
+    never decoded. Without PyAV (the media extra), not_found; without room on the disk for the copy,
+    attachment_storage_full, before anything is encoded.
     """
     from row_bot import threads
     metadata, data = read_attachment(reference)
@@ -700,10 +701,14 @@ def read_attachment_webm(reference: str) -> bytes:
                 return kept.read(MAX_ATTACHMENT_BYTES + 1)
         except (OSError, ValueError):
             pass
+        from row_bot import disk_space
         try:
+            disk_space.require(folder, len(data))  # A copy is about the size of the file.
             encoded = _webm(data)
         except ImportError:
             raise AttachmentError("not_found") from None
+        except disk_space.NotEnoughSpace:
+            raise AttachmentError("attachment_storage_full") from None
         for stale in folder.glob(f"attachment_{attachment_id}.*.webm"):
             try:
                 _safe_path(root, stale).unlink(missing_ok=True)

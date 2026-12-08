@@ -1,4 +1,5 @@
 import { SandboxSettings } from './SandboxSettings';
+import { StorageSettings } from './StorageSettings';
 import BuddySurface, { BuddyStatusCard } from '../buddy/BuddySurface';
 import { Lightbulb } from 'lucide-react';
 import { usePhone } from '../../ui/on-your-computer';
@@ -580,6 +581,12 @@ export default function SettingRoute() {
           </>
         ) : leaf.id === 'appearance' ? (
           <AppearanceSettings />
+        ) : leaf.id === 'storage' ? (
+          <StorageSettings
+            pickFolder={(signal) =>
+              pickSettingsFolder(platform, controller, signal)
+            }
+          />
         ) : leaf.id === 'preferences' ||
           leaf.id === 'updates' ||
           leaf.id === 'data' ? (

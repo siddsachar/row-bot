@@ -7,7 +7,6 @@ import random
 import threading
 import zipfile
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -355,7 +354,7 @@ def test_a_restore_upload_is_bounded_and_belongs_to_the_window_that_sent_it(plac
         assert huge.status_code == 413 and huge.json()["code"] == "backup_too_large"
         assert _begin(client, headers, size=10, name="../escape.zip").status_code == 422
         with monkeypatch.context() as patch:
-            patch.setattr(data.shutil, "disk_usage", lambda folder: SimpleNamespace(free=9))
+            patch.setattr(data.disk_space, "free_bytes", lambda folder: 9)
             full = _begin(client, headers, size=10)
             assert full.status_code == 507 and full.json()["code"] == "backup_storage_full"
         assert list(staging.iterdir()) == []

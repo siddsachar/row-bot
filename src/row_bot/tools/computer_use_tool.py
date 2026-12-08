@@ -325,6 +325,11 @@ def computer_record(action: str, minutes: int = 0, beat: str = "live", note: str
     if download:
         try:
             ffmpeg = ffmpeg_runtime.install(check=ffmpeg_runtime.turn_check())
+        except ffmpeg_runtime.FfmpegNoRoom as exc:
+            from row_bot import disk_space
+
+            return (f"There isn't room for ffmpeg. {exc.shortfall.words()} The screen wasn't recorded. "
+                    f"{disk_space.TELL_THE_PERSON}")
         except ffmpeg_runtime.FfmpegError as exc:
             return f"{exc} The screen wasn't recorded."
     ffmpeg_folder = ffmpeg.folder if ffmpeg is not None and ffmpeg.source == "row_bot" else ""

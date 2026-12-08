@@ -1347,6 +1347,13 @@ def run_idle_maintenance() -> dict[str, Any]:
             activity_pruned = prune()
         except Exception:
             logger.debug("Activity log pruning skipped", exc_info=True)
+        moved_leftovers = 0
+        try:
+            from row_bot.downloads_location import remove_leftovers
+
+            moved_leftovers = remove_leftovers()  # old copies a models-and-runtimes move found in use
+        except Exception:
+            logger.debug("Removing a move's old copies skipped", exc_info=True)
         logger.info(
             "Idle conversation maintenance checkpoints=%s orphans=%s compaction=%s usage_pruned=%s "
             "activity_pruned=%s",
@@ -1362,6 +1369,7 @@ def run_idle_maintenance() -> dict[str, Any]:
             "compaction": compaction,
             "usage_pruned": usage_pruned,
             "activity_pruned": activity_pruned,
+            "moved_leftovers": moved_leftovers,
         }
     finally:
         _maintenance_lock.release()

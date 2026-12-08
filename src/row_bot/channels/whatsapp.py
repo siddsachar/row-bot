@@ -177,7 +177,14 @@ _response_data: dict[int, dict] = {}
 BRIDGE_DIR = Path(__file__).parent / "whatsapp_bridge"
 DATA_DIR = get_row_bot_data_dir()
 SESSION_DIR = DATA_DIR / "whatsapp_session"
-NODE_DIR = DATA_DIR / "node"            # Auto-downloaded portable Node.js
+
+
+def node_dir() -> Path:
+    """The auto-downloaded portable Node.js: in the models-and-runtimes location (SB1)."""
+    from row_bot.data_paths import downloads_dir
+
+    return downloads_dir() / "node"
+
 NODE_VERSION = "v22.15.0"               # Pinned LTS version
 
 
@@ -221,6 +228,10 @@ def _node_download_url() -> str:
         )
 
 
+# A portable Node.js archive and what it unpacks to, rounded up: checked before the download.
+NODE_UNPACKED_BYTES = 250_000_000
+
+
 def _download_node(dest_dir: Path) -> Path:
     """Download and extract portable Node.js to *dest_dir*.
 
@@ -230,6 +241,9 @@ def _download_node(dest_dir: Path) -> Path:
     Raises ``RuntimeError`` on failure.
     """
     url = _node_download_url()
+    from row_bot import disk_space
+
+    disk_space.require(dest_dir, NODE_UNPACKED_BYTES)
     dest_dir.mkdir(parents=True, exist_ok=True)
     archive_name = url.rsplit("/", 1)[-1]
     archive_path = dest_dir / archive_name
@@ -351,18 +365,18 @@ def _ensure_node() -> tuple[str, Path]:
             pass  # Broken install, fall through
 
     # 3. Cached portable in ~/.row-bot/node/
-    if NODE_DIR.is_dir():
-        found = _find_node_in_dir(NODE_DIR)
+    if node_dir().is_dir():
+        found = _find_node_in_dir(node_dir())
         if found:
             log.debug("Using cached portable Node.js: %s", found)
             return str(found), _get_node_dir_from_binary(found)
 
     # 4. Auto-download
     log.info("Node.js not found — downloading portable runtime…")
-    inner_dir = _download_node(NODE_DIR)
+    inner_dir = _download_node(node_dir())
     found = _find_node_in_dir(inner_dir)
     if not found:
-        found = _find_node_in_dir(NODE_DIR)
+        found = _find_node_in_dir(node_dir())
     if not found:
         raise RuntimeError(
             "Downloaded Node.js but could not find the binary. "

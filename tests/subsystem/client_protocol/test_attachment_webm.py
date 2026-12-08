@@ -97,3 +97,39 @@ def test_deleting_a_video_deletes_its_webm_copy(service):
         assert remove_attachment(reference)
 
         assert not list(folder.glob("*.webm"))
+
+
+def test_webm_has_the_attachment_download_access_check(service):
+    """The same check as the file and its thumbnail: signed in, and only the folder's own name for the file."""
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        conversation = _conversation(client, headers)
+        other = _conversation(client, headers)
+        reference = _upload(client, headers, conversation, "made.mp4", b"\x00\x00\x00\x18ftypmp42" + b"x" * 200)
+        path = f"/api/v1/attachments/{reference}/webm"
+        assert client.get(path).status_code == 401
+        assert client.get(path, headers={**headers, "X-CSRF-Token": "forged"}).status_code in {401, 403}
+        attachment_id = reference.rsplit(":", 1)[1]
+        for elsewhere in (f"{other}:{attachment_id}", f"{conversation}:{uuid4()}", f"..:{attachment_id}"):
+            refused = client.get(f"/api/v1/attachments/{elsewhere}/webm", headers=headers)
+            assert refused.status_code == 404, refused.text
+
+
+def test_no_webm_is_made_without_room_for_it(service, monkeypatch):
+    pytest.importorskip("av")
+    from row_bot import disk_space, threads
+    from row_bot.application import attachments
+
+    def never(_data: bytes) -> bytes:
+        raise AssertionError("nothing is encoded without room for the copy")
+
+    monkeypatch.setattr(attachments, "_webm", never)
+    monkeypatch.setattr(disk_space, "free_bytes", lambda _path: 1024)
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        conversation = _conversation(client, headers)
+        reference = _upload(client, headers, conversation, "made.mp4", b"\x00\x00\x00\x18ftypmp42" + b"x" * 200)
+        full = client.get(f"/api/v1/attachments/{reference}/webm", headers=headers)
+        assert full.status_code == 507, full.text
+        assert full.json()["code"] == "attachment_storage_full"
+        assert not list((threads._MEDIA_DIR / conversation).glob("*.webm"))

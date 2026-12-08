@@ -82,6 +82,11 @@ def main() -> int:
         profile.mkdir(exist_ok=True)
         env["USERPROFILE"] = str(profile)
         env["HOME"] = str(profile)
+        # Its AppData too: Edge 158 refuses to start (remote debugging "requires a non-default data directory")
+        # when the profile folder and AppData disagree.
+        for name, folder in (("APPDATA", "Roaming"), ("LOCALAPPDATA", "Local")):
+            env[name] = str(profile / "AppData" / folder)
+            Path(env[name]).mkdir(parents=True, exist_ok=True)
         config = short / "synthetic-gitconfig"
         config.write_text("", encoding="utf-8")
         env.update({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(config)})

@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from row_bot import disk_space
 from row_bot.local_runtime.fetch import Fetcher, FetchError, Pinned, Stopped, disk_full, on_disk, rename
 
 logger = logging.getLogger(__name__)
@@ -194,9 +195,9 @@ def recommend(hardware: Any, *, gpu_runtime: bool) -> tuple[SpeechModel, Reason]
 def models_root(root: Path | None = None) -> Path:
     if root is not None:
         return Path(root) / Path(*FOLDER)
-    from row_bot.data_paths import get_row_bot_data_dir
+    from row_bot.data_paths import downloads_dir
 
-    return get_row_bot_data_dir(create=False) / Path(*FOLDER)
+    return downloads_dir() / Path(*FOLDER)
 
 
 def model_dir(model: SpeechModel, root: Path | None = None) -> Path:
@@ -337,7 +338,7 @@ class Installer:
                  on_ready: Callable[[SpeechModel], None] | None = None) -> None:
         self.root = root
         self.fetcher = fetcher
-        self._free_bytes = free_bytes or (lambda path: shutil.disk_usage(path).free)
+        self._free_bytes = free_bytes or disk_space.free_bytes
         self.on_ready = on_ready
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
@@ -360,12 +361,8 @@ class Installer:
             total = remaining_bytes(model, self.root)
             if int(expected_bytes) != total:
                 raise InstallError("size_changed", download_bytes=total)
-            base = models_root(self.root)
-            probe = base
-            while not probe.exists() and probe.parent != probe:
-                probe = probe.parent
             need = total + model.installed_bytes + DISK_MARGIN_BYTES
-            free = int(self._free_bytes(probe))
+            free = int(self._free_bytes(models_root(self.root)))
             if free < need:
                 raise InstallError("out_of_disk", needed_bytes=need, free_bytes=free)
             self._stop.clear()

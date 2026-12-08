@@ -22,6 +22,45 @@ def get_row_bot_data_dir(*, create: bool = True) -> Path:
     return get_row_bot_target_data_dir(create=create)
 
 
+# Where Row-Bot keeps what it downloads (SB1): a sandbox is given its host's, so nothing is downloaded twice.
+DOWNLOADS_DIR_ENV = "ROW_BOT_DOWNLOADS_DIR"
+# The folder the person chose for it (Settings › Storage), recorded in the data folder.
+DOWNLOADS_LOCATION_FILE = "downloads_location.json"
+# What lives there, by the same relative paths as in the data folder: every runtime except Learning's (which keeps
+# its place in the data folder), local models, ffmpeg, the WhatsApp bridge's Node.js and the voice and speech
+# models. Moving the location moves exactly these.
+DOWNLOAD_FOLDERS = ("runtimes", "local_models", "ffmpeg", "node", "kokoro", "cache/whisper", "cache/sensevoice",
+                    "models/speech")
+STAYS_IN_DATA_FOLDER = ("runtimes/learning",)
+
+
+def chosen_downloads_dir() -> Path | None:
+    """The folder the person chose for models and runtimes, or None (the data folder)."""
+    import json
+
+    record = get_row_bot_data_dir(create=False) / DOWNLOADS_LOCATION_FILE
+    try:
+        chosen = json.loads(record.read_text(encoding="utf-8")).get("path")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return Path(chosen) if isinstance(chosen, str) and chosen else None
+
+
+def downloads_dir() -> Path:
+    """Where Row-Bot keeps the models and runtimes it downloads: a sandbox's host's (``ROW_BOT_DOWNLOADS_DIR``),
+    else the folder the person chose in Settings › Storage, else the data folder. Inside it they keep the paths
+    they have in the data folder (``DOWNLOAD_FOLDERS``)."""
+    configured = str(os.environ.get(DOWNLOADS_DIR_ENV) or "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    return chosen_downloads_dir() or get_row_bot_data_dir(create=False)
+
+
+def models_folder_words() -> str:
+    """Where a download card says a model or runtime is kept: "Row-Bot's models folder (~/…)"."""
+    return f"Row-Bot's models folder ({display_path(downloads_dir())})"
+
+
 def default_workspace_root() -> Path:
     """The workspace folder until the person chooses one: ``ROW_BOT_WORKSPACE`` (a sandbox's own), else
     Documents/Row-Bot in their home."""
