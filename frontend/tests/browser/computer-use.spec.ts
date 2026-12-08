@@ -138,19 +138,13 @@ test('a turn using Edge asks once, works live in the chat, then asks before payi
   ).toBeVisible();
 });
 
-test('using the computer yourself pauses Row-Bot, which asks to carry on', async ({
+test('using the computer yourself pauses Row-Bot, which goes on by itself once you stop', async ({
   page,
 }, info) => {
   await page.setViewportSize(DESKTOP);
-  await newConversation(page);
-  await send(page, 'n12b carry on fixture');
+  const conversation = await newConversation(page);
+  await send(page, 'n12b keeps going fixture');
 
-  const card = page.getByRole('complementary', {
-    name: 'Row-Bot has a question',
-  });
-  await expect(card).toContainText(
-    'You used the computer while Row-Bot was working in Microsoft Edge. Carry on?',
-  );
   const step = transcript(page).getByRole('region', {
     name: 'Using Microsoft Edge',
   });
@@ -158,11 +152,17 @@ test('using the computer yourself pauses Row-Bot, which asks to carry on', async
     'Paused while you use it',
   );
   await expect(activity(page)).toHaveText('Paused while you use the computer');
-  await everywhere(page, info, 'computer-carry-on', () =>
-    card.scrollIntoViewIfNeeded(),
+  // No "Carry on?": nothing in the chat waits on the person.
+  await expect(
+    page.getByRole('complementary', { name: 'Row-Bot has a question' }),
+  ).toHaveCount(0);
+  await everywhere(page, info, 'computer-paused', () =>
+    step.scrollIntoViewIfNeeded(),
   );
-  await card.getByRole('radio', { name: /Carry on/ }).check();
-  await card.getByRole('button', { name: 'Answer' }).click();
+
+  await post(page, '/__n12b_fixture/release', {
+    conversation_id: conversation,
+  });
   await expect(
     transcript(page).getByText(/Your claim form is open/),
   ).toBeVisible();

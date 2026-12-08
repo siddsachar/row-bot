@@ -1105,6 +1105,19 @@ export interface ClientTransport {
     change: Wire.AnswerStateChange,
     signal?: AbortSignal,
   ): Promise<Wire.AnswerStateView>;
+  /** The values of a surface's sources, read on this computer for this client only (generative UI). */
+  surfaceData?(
+    conversationId: string,
+    body: Wire.SurfaceDataRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.SurfaceData>;
+  /** The Home Board (generative UI): pinned surfaces; pin one; unpin one. */
+  board?(signal?: AbortSignal): Promise<Wire.BoardView>;
+  pinToBoard?(
+    body: Wire.BoardPinRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.BoardView>;
+  unpinFromBoard?(pinId: string, signal?: AbortSignal): Promise<Wire.BoardView>;
   /** "Save as a skill" (C1): a chat's offers and drafts. */
   skillOffers?(
     conversationId: string,

@@ -3189,6 +3189,7 @@
             "linked_conversation",
             "video_project",
             "setting_change",
+            "pinned_surface",
             "row_bot_sandbox",
             "sandbox_reply"
           ],
@@ -3244,6 +3245,13 @@
           "maxLength": 64,
           "pattern": "^(page-[0-9a-f]{8})?$",
           "title": "Page Id",
+          "type": "string"
+        },
+        "pin_id": {
+          "default": "",
+          "maxLength": 16,
+          "pattern": "^(pin-[0-9a-f]{12})?$",
+          "title": "Pin Id",
           "type": "string"
         },
         "process_id": {

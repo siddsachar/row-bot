@@ -242,10 +242,21 @@ def _server_after_row_bot_exits(tmp_path, mode: str) -> tuple[int, Path]:
 
 
 def _beat(beats: Path) -> int:
+    # The writer truncates the file before each beat, so an empty read is no beat yet, not beat 0.
     try:
-        return int(beats.read_text(encoding="utf-8") or 0)
+        return int(beats.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return -1
+
+
+def _beat_after(beats: Path, floor: int, timeout: float = 30) -> int:
+    """The first beat past ``floor`` (or the last one read, at the deadline)."""
+    deadline = time.monotonic() + timeout
+    beat = _beat(beats)
+    while beat <= floor and time.monotonic() < deadline:
+        time.sleep(0.05)
+        beat = max(beat, _beat(beats))
+    return beat
 
 
 def test_a_server_a_headless_run_started_keeps_running_and_writing_after_the_run_exits(tmp_path):
@@ -253,11 +264,11 @@ def test_a_server_a_headless_run_started_keeps_running_and_writing_after_the_run
     process, and its output, with nobody reading it any more, never blocks or ends it."""
     server, beats = _server_after_row_bot_exits(tmp_path, "release")
     try:
-        time.sleep(2)  # Far more output than a pipe holds.
-        before = _beat(beats)
-        time.sleep(1)
+        # 200 lines of 1 KB: far more output than a pipe holds.
+        before = _beat_after(beats, 200)
+        assert before > 200, "the server never got past a pipe's worth of output"
         assert psutil.pid_exists(server) and not _gone(server, timeout=0.1)
-        assert _beat(beats) > before >= 0, "still writing, so nothing blocks it"
+        assert _beat_after(beats, before) > before, "still writing, so nothing blocks it"
     finally:
         _kill(server)
 

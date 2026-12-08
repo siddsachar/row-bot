@@ -833,6 +833,8 @@ def _new_agent_graph_input(user_input: str, config: dict, *, agent=None) -> tupl
     else:
         # A delegated agent's task (or its parent's messages to it) carries its
         # handoff prompt for the model; the thread shows a short note (B167).
+        # A press on an interface's button in a chat app (generative UI) shows
+        # the button's words the same way.
         task_note = configurable.get("platform_task_note")
         human = (
             HumanMessage(
@@ -843,7 +845,7 @@ def _new_agent_graph_input(user_input: str, config: dict, *, agent=None) -> tupl
                 },
             )
             if isinstance(task_note, dict)
-            and task_note.get("kind") in {"agent_task", "agent_guidance"}
+            and task_note.get("kind") in {"agent_task", "agent_guidance", "surface"}
             else None
         )
     return normalized, {
@@ -6399,7 +6401,7 @@ RARELY_USED_TOOL_GROUPS = frozenset({
     "sound", "media", "weather", "wikipedia", "linked_conversations", "chart",
 })
 RARELY_USED_TOOLS = frozenset({
-    "agent_profiles", "agent_profile_save", "agent_promote", "agent_retry",
+    "agent_profiles", "agent_profile_save", "agent_promote", "agent_retry", "board_show",
     "row_bot_create_skill", "row_bot_patch_skill", "row_bot_send_feedback", "row_bot_apply_proposal",
     "row_bot_reject_proposal", "row_bot_verify_proposal", "row_bot_review_skill_library", "row_bot_fix",
     "browser_record", "browser_viewport", "browser_upload", "browser_download", "browser_select",

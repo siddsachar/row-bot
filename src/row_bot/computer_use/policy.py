@@ -164,10 +164,11 @@ _CARD = re.compile(r"(?<!\w)(?:card ?number|credit card|debit card|cvv2?|cvc2?|c
 
 SECRET_REFUSAL = {
     "password": ("That's a password field. Row-Bot never types passwords: ask the person (ask_person) to type it "
-                 "on the computer, then carry on."),
-    "code": "That's a one-time code field. The person types it: ask them (ask_person), then carry on.",
+                 "on the computer; when they answer, go on from a fresh screenshot."),
+    "code": ("That's a one-time code field. The person types it: ask them (ask_person); when they answer, go on "
+             "from a fresh screenshot."),
     "card": ("That's a card field. Row-Bot never types card numbers: ask the person (ask_person) to enter their "
-             "card details, then carry on."),
+             "card details; when they answer, go on from a fresh screenshot."),
 }
 
 
