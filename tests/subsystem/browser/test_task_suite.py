@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import re
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -82,7 +83,9 @@ def person_types(world, selector: str, text: str, *, frame: str = "", enter: boo
     async def where():
         tab = engine._chat(world.chat).active
         target = next(f for f in tab.page.frames if frame in f.url) if frame else tab.page
-        return await target.locator(selector).bounding_box()
+        field = target.locator(selector)
+        await field.wait_for(state="visible")  # A slow page's field, however long a loaded machine takes.
+        return await field.bounding_box()
 
     box = engine._run(where)
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
@@ -92,8 +95,10 @@ def person_types(world, selector: str, text: str, *, frame: str = "", enter: boo
         events += [{"type": "key", "action": "down", "key": character}, {"type": "key", "action": "up", "key": character}]
     if enter:
         events += [{"type": "key", "action": "down", "key": "Enter"}, {"type": "key", "action": "up", "key": "Enter"}]
+    started = time.monotonic()
     assert engine.person_input(world.chat, events)["status"] == "ok"
-    assert engine.person_still_for(world.chat) < 1  # Row-Bot's next step waits until they're still.
+    # Their input is what Row-Bot's next step waits on: it was noted after they started, however slow the machine.
+    assert engine.person_still_for(world.chat) <= time.monotonic() - started
 
 
 def sign_in(world) -> str:
@@ -185,7 +190,8 @@ def _to_payment(world) -> str:
     page = sign_in(world)
     page = world.agent("browser_navigate", url=world.sites.service + "/claim/4")
     page = world.agent("browser_wait_for", text="Available slots")
-    page = world.agent("browser_click", ref=ref(page, r'button "Tomorrow 8am'))
+    world.agent("browser_click", ref=ref(page, r'button "Tomorrow 8am'))
+    page = world.agent("browser_wait_for", text="Excess to pay")  # The payment page, once it has loaded.
     person_types(world, "#card", "4242424242424242", enter=False)
     return page
 
@@ -205,8 +211,8 @@ def test_a_payment_the_person_refuses_never_happens(world):
     page = _to_payment(world)
     world.answer = False
     result = world.agent("browser_click", ref=ref(page, r'button "Confirm and pay'))
-    assert "Row-Bot didn't pay. Don't look for another way to pay unless they ask." in result
     assert world.sites.state.paid == []
+    assert "Row-Bot didn't pay. Don't look for another way to pay unless they ask." in result, result
 
 
 def test_a_page_can_reach_only_the_local_addresses_its_chat_allowed(world):
