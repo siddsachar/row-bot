@@ -4551,6 +4551,20 @@ def _person_payload_of(approval: Mapping[str, Any] | None) -> dict | None:
     return payload if isinstance(payload, dict) and payload.get("person_only") and payload.get("binding") else None
 
 
+def waits_for_app(resume_token: str) -> bool:
+    """Whether a pending approval request is a payment's card, which only Row-Bot's own app answers (D3)."""
+
+    from row_bot.tools.approval_gate import app_only_card
+
+    conn = _get_conn()
+    try:
+        row = conn.execute("SELECT approval_payload_json FROM approval_requests WHERE resume_token = ? "
+                           "AND status = 'pending'", (resume_token,)).fetchone()
+    finally:
+        conn.close()
+    return row is not None and app_only_card(row[0])
+
+
 @_publishes_live("approvals", "conversations")
 @_schema_retry
 def create_approval_request(

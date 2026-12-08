@@ -980,7 +980,10 @@ async def _handle_discord_task_approval_button(channel, message, *, approved: bo
             ),
         )
         if not result:
-            await channel.send("Could not process approval - it may have expired.")
+            from row_bot.channels import approval as approval_helpers
+
+            await channel.send(approval_helpers.not_taken_text(
+                info["resume_token"], "Could not process approval - it may have expired."))
     except Exception as exc:
         log.error("Task approval error (button): %s", exc)
         await channel.send(f"Error processing approval: {exc}")
@@ -1439,8 +1442,10 @@ async def _process_message(client, message, is_mention: bool = False) -> None:
                     await message.channel.send(
                         f"{action} — {task_approval['task_name']}")
                 else:
-                    await message.channel.send(
-                        "⚠️ Could not process approval — it may have expired.")
+                    from row_bot.channels import approval as approval_helpers
+
+                    await message.channel.send(approval_helpers.not_taken_text(
+                        task_approval["resume_token"], "⚠️ Could not process approval — it may have expired."))
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
                 await message.channel.send(

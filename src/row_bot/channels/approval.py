@@ -298,6 +298,19 @@ _RESOLUTION_WORDS = {
 }
 
 
+# A chat app's answer to a payment's card isn't taken: the card waits in Row-Bot's own app (D3).
+PAYMENT_IN_APP = "Payments are approved only in the Row-Bot app. Open Row-Bot to approve or decline this one."
+
+
+def not_taken_text(resume_token: str, fallback: str) -> str:
+    """What a chat app says when its answer to an approval wasn't taken: for a payment's card, that it waits in
+    the app; otherwise the channel's own words (*fallback*)."""
+
+    from row_bot.tasks import waits_for_app
+
+    return PAYMENT_IN_APP if waits_for_app(resume_token) else fallback
+
+
 def resolution_words(status: str) -> str:
     """How a resolved request reads in a chat: "✅ Approved", "✅ Answered", "⏭️ Skipped"…"""
     return _RESOLUTION_WORDS.get(str(status or ""), "❌ Denied")

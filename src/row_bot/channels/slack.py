@@ -1323,8 +1323,11 @@ async def _handle_dm(
                         await say(f"{action} — {task_approval['task_name']}",
                                   **reply_kwargs)
                 else:
-                    await say("⚠️ Could not process approval — it may have expired.",
-                              **reply_kwargs)
+                    from row_bot.channels import approval as approval_helpers
+
+                    await say(approval_helpers.not_taken_text(
+                        task_approval["resume_token"], "⚠️ Could not process approval — it may have expired."),
+                        **reply_kwargs)
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
                 await say(f"⚠️ Error processing approval: {exc}",
@@ -1736,10 +1739,13 @@ async def _handle_approval_button(body: dict, client, *, approved: bool) -> None
             ),
         )
         if not result:
+            from row_bot.channels import approval as approval_helpers
+
             try:
                 await client.chat_postMessage(
                     channel=channel_id,
-                    text="⚠️ Could not process approval — it may have expired.",
+                    text=approval_helpers.not_taken_text(
+                        info["resume_token"], "⚠️ Could not process approval — it may have expired."),
                     **({"thread_ts": info["thread_ts"]} if info.get("thread_ts") else {}),
                 )
             except Exception:

@@ -549,8 +549,10 @@ async def _handle_inbound_sms(request) -> Any:
                     _send_reply(from_number,
                                 f"{action} — {task_approval['task_name']}")
                 else:
-                    _send_reply(from_number,
-                                "Could not process approval — it may have expired.")
+                    from row_bot.channels import approval as approval_helpers
+
+                    _send_reply(from_number, approval_helpers.not_taken_text(
+                        task_approval["resume_token"], "Could not process approval — it may have expired."))
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
                 _send_reply(from_number,

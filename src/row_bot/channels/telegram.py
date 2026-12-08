@@ -2015,9 +2015,10 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 ),
             )
             if not result:
-                await update.effective_chat.send_message(
-                    "⚠️ Could not process approval — request may have expired."
-                )
+                from row_bot.channels import approval as approval_helpers
+
+                await update.effective_chat.send_message(approval_helpers.not_taken_text(
+                    info["resume_token"], "⚠️ Could not process approval — request may have expired."))
         except Exception as exc:
             log.error("Task approval error: %s", exc)
             await update.effective_chat.send_message(f"⚠️ Error: {exc}")
