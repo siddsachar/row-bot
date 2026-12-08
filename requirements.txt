@@ -153,7 +153,7 @@ narwhals==2.22.1
 networkx==3.6.1
 num2words==0.5.14
 numba==0.68.1 ; platform_machine != 'x86_64' or sys_platform != 'darwin'
-numpy==2.5.5
+numpy==2.3.5
 oauthlib==4.0.1
 ollama==0.6.2
 omegaconf==2.3.1 ; platform_machine != 'x86_64' or sys_platform != 'darwin'
