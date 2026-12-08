@@ -15,7 +15,6 @@ import SubscriptionOptions, {
 const snapshot: SubscriptionOptionsSnapshot = {
   schema_version: 1,
   revision: 'a'.repeat(64),
-  references: [{ provider_id: 'codex', metadata_saved: false }],
   xai_client_id_source: 'default',
   xai_saved_client_id: null,
   xai_default_available: true,
@@ -30,9 +29,6 @@ function props(
       ...intent,
       action_digest: 'b'.repeat(64),
       nonce: 'original-nonce',
-      ...(intent.operation === 'reference'
-        ? { reference_digest: 'c'.repeat(64) }
-        : {}),
     })),
     apply: vi.fn().mockResolvedValue(snapshot),
     receipt: vi.fn<SubscriptionOptionsProps['receipt']>(async (id) => ({
@@ -45,10 +41,9 @@ function props(
     ...overrides,
   };
 }
-async function saveReference(p: SubscriptionOptionsProps) {
-  fireEvent.click(
-    await screen.findByRole('button', { name: 'Reference Codex CLI login' }),
-  );
+async function resetClient(p: SubscriptionOptionsProps) {
+  await screen.findByText(/xAI OAuth client source:/);
+  fireEvent.click(screen.getByRole('button', { name: 'Reset to default' }));
   await waitFor(() => expect(p.apply).toHaveBeenCalledOnce());
 }
 it('keeps account metadata options collapsed at rest while loading passively', async () => {
@@ -62,21 +57,22 @@ it('keeps account metadata options collapsed at rest while loading passively', a
   expect(p.review).not.toHaveBeenCalled();
 });
 
-it('loads metadata passively and saves one exact reference on click', async () => {
+it('loads options passively and applies one exact reviewed reset on click', async () => {
   const p = props();
   render(<SubscriptionOptions {...p} />);
   await screen.findByText(/xAI OAuth client source: default/);
   expect(p.review).not.toHaveBeenCalled();
   expect(p.apply).not.toHaveBeenCalled();
-  await saveReference(p);
+  // Another app's sign-in is never offered (V3).
+  expect(screen.queryByRole('button', { name: /CLI login/ })).toBeNull();
+  await resetClient(p);
   await screen.findByText(
-    'CLI reference saved as metadata only. No credentials were imported.',
+    'OAuth client settings saved. Existing sign-in flows may need to be restarted.',
   );
   expect(p.apply).toHaveBeenCalledTimes(1);
   expect(vi.mocked(p.apply).mock.calls[0][0]).toMatchObject({
     nonce: 'original-nonce',
-    reference_digest: 'c'.repeat(64),
-    operation: 'reference',
+    operation: 'client_id_reset',
   });
 });
 it('retains an unsent client option across remount and allows editing', async () => {
@@ -107,7 +103,7 @@ it('keeps an uncertain original intent locked after remount and never replays it
     apply: vi.fn().mockRejectedValue({ code: 'operation_uncertain' }),
   });
   const view = render(<SubscriptionOptions {...p} />);
-  await saveReference(p);
+  await resetClient(p);
   await screen.findByText(/couldn't confirm that/);
   const id = vi.mocked(p.apply).mock.calls[0][1];
   view.unmount();
@@ -134,17 +130,18 @@ it('settles an in-flight command in the retained session after panel unmount', a
     ),
   });
   const view = render(<SubscriptionOptions {...p} />);
-  await saveReference(p);
+  await resetClient(p);
   view.unmount();
   await act(async () =>
     resolve({
       ...snapshot,
-      references: [{ provider_id: 'codex', metadata_saved: true }],
+      xai_client_id_source: 'override',
+      xai_saved_client_id: 'saved-client',
     }),
   );
   render(<SubscriptionOptions {...p} />);
   expect(
-    screen.getByText('Codex CLI: metadata reference saved'),
+    screen.getByText(/xAI OAuth client source: override/),
   ).toBeInTheDocument();
   expect(p.onSaved).not.toHaveBeenCalled();
   expect(session.hasRetained()).toBe(false);
@@ -162,7 +159,7 @@ it('purges retained fields and fences late completion after authentication dispo
     ),
   });
   render(<SubscriptionOptions {...p} />);
-  await saveReference(p);
+  await resetClient(p);
   act(() => session.dispose());
   await act(async () => resolve(snapshot));
   expect(p.onSaved).not.toHaveBeenCalled();

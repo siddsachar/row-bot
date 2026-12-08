@@ -4529,7 +4529,6 @@ export class ClientController {
     const handshake = this.state.handshake;
     if (!handshake) throw clientError({ code: 'session_expired' });
     const kinds = {
-      reference: 'provider.subscription.reference',
       client_id_save: 'provider.subscription.client_id.save',
       client_id_reset: 'provider.subscription.client_id.reset',
     } as const;

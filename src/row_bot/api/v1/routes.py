@@ -1029,8 +1029,6 @@ _STATUS.update(
         (
             "subscription_options_review_invalid",
             "subscription_options_unconfirmed",
-            "subscription_reference_unavailable",
-            "subscription_reference_changed",
         ),
         409,
     )
@@ -4229,7 +4227,6 @@ def create_router(
             )
             return await respond(request, dto.CommandReceipt, result)
         if body.type in {
-            "provider.subscription.reference",
             "provider.subscription.client_id.save",
             "provider.subscription.client_id.reset",
         }:

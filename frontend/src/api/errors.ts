@@ -1067,16 +1067,6 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
-  subscription_reference_changed: [
-    'The subscription account changed. Refresh them in Settings › Models, then try again.',
-    'retry',
-    PROVIDERS,
-  ],
-  subscription_reference_unavailable: [
-    'That subscription account is no longer connected.',
-    'review',
-    PROVIDERS,
-  ],
   subscription_response_invalid: [
     "The provider's answer wasn't understood. Try again later.",
     'retry',
