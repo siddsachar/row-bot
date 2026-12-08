@@ -361,6 +361,16 @@ def person_approval(
     return outcome == "allow", line
 
 
+def note_payment_chat() -> None:
+    """Mark the running chat (and the one a delegated Agent's thread was started from) as one where a payment
+    was asked about, before any card shows: Learning records nothing of it from then on."""
+
+    from row_bot import threads
+    from row_bot.agent import get_current_thread_id
+
+    threads.mark_payment_asked(get_current_thread_id())
+
+
 def payment_approval(
     payload: dict[str, Any],
     *,
@@ -376,6 +386,7 @@ def payment_approval(
     The card says so in its own words (a person-only card shows no reviewer's reason).
     """
 
+    note_payment_chat()
     mode = current_approval_mode()
     if decision_for_action(normalize_approval_mode(mode)) == "block":
         resolve_approval_line(payload, approval_mode=mode)  # Noted as Block's decision.

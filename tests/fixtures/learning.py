@@ -156,6 +156,10 @@ class FakeThreads:
         info = self.threads.get(thread_id)
         return bool(info is not None and info.incognito)
 
+    def payment(self, thread_id: str) -> bool:
+        info = self.threads.get(thread_id)
+        return bool(info is not None and info.payment)
+
 
 def all_blob_text(root: Path) -> str:
     """Every blob in a data folder's Learning store, as text (to look for what must not be there)."""
