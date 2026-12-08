@@ -143,6 +143,36 @@ it('offers agents by name and searches history after a pause', async () => {
   expect(screen.getByText(/No results for/)).toBeVisible();
 });
 
+it('lists an older chat found by its title with the chats, beyond the loaded page', async () => {
+  const { controller, transport, onOpenSearchHit } = await setup();
+  const older = {
+    conversation_id: 'conversation-older',
+    title: 'Quarterly tax notes',
+    message_id: null,
+    excerpt: 'Quarterly tax notes',
+    checkpoint_revision: 'r1',
+  };
+  // The server matches every chat's title, not only the loaded page's.
+  Object.assign(transport, {
+    search: vi.fn(async () => ({
+      items: [older],
+      has_more: false,
+      scanned_messages: 0,
+      revision: 'r1',
+    })),
+  });
+  vi.useFakeTimers();
+  fireEvent.change(field(), { target: { value: 'quarterly tax' } });
+  await act(async () => vi.advanceTimersByTimeAsync(250));
+  expect(controller.getSnapshot().search?.items).toHaveLength(1);
+  const chats = screen.getByRole('group', { name: 'Conversations' });
+  const option = within(chats).getByRole('option', {
+    name: /Quarterly tax notes/,
+  });
+  fireEvent.click(option);
+  expect(onOpenSearchHit).toHaveBeenCalledWith(older);
+});
+
 it('shows message snippets as one line of plain text', () => {
   expect(
     plainSnippet(
