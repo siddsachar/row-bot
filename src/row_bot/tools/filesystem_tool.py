@@ -328,13 +328,14 @@ def _copy_chat_file(source: str, destination: str, root_dir: str, *, exact: bool
     if target.exists():
         return (f"Error: {destination} is already in the workspace; save it under another name, or ask the person "
                 f"before replacing it.")
+    # Said only when the workspace had a file of that name before this copy, never about the copy itself.
+    shadowed = f' The workspace\'s own {source} is "./{source}".' if (Path(root_dir) / source).is_file() else ""
     try:
         data = read_attachment(found[0].ref)[1]
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     except (AttachmentError, OSError) as exc:
         return f"Error: {source} couldn't be saved to the workspace: {exc}"
-    shadowed = f' The workspace\'s own {source} is "./{source}".' if (Path(root_dir) / source).is_file() else ""
     return f"Copied {source} from this chat to {display_path(target)} in the workspace.{shadowed}"
 
 

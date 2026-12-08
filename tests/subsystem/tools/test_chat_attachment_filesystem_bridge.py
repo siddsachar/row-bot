@@ -116,6 +116,23 @@ def test_code_gets_an_attachment_by_copying_it_into_the_workspace_by_its_name(
     assert (workspace / "work" / "old.csv").read_text(encoding="utf-8") == "old,data\n"
 
 
+def test_an_attachment_copied_under_its_own_name_is_not_called_the_workspaces_own_file(
+        tmp_path, monkeypatch, reload_for_data_dir):
+    """S2: copying an attachment into a workspace without that name says only that it was copied."""
+    from row_bot.tools.filesystem_tool import FileSystemTool
+
+    workspace, _names = _chat_with_files(tmp_path, monkeypatch, reload_for_data_dir, ("sales.csv", b"a,b\n1,2\n"))
+    filesystem = FileSystemTool()
+    monkeypatch.setattr(filesystem, "_get_workspace_root", lambda: str(workspace))
+    monkeypatch.setattr(filesystem, "_get_selected_operations", lambda: ["copy_file"])
+    copy = {tool.name: tool for tool in filesystem.as_langchain_tools()}["workspace_copy_file"]
+
+    result = copy.invoke({"source_path": "sales.csv", "destination_path": "sales.csv"})
+
+    assert (workspace / "sales.csv").read_bytes() == b"a,b\n1,2\n"
+    assert result.startswith("Copied sales.csv from this chat to ") and result.endswith(" in the workspace.")
+
+
 def test_process_attached_files_includes_original_names_chat_hints_and_cache(monkeypatch):
     from row_bot.file_context import process_attached_files
     import row_bot.data_reader as data_reader
