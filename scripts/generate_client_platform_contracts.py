@@ -528,6 +528,7 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/lifecycle", None, "ArtifactLifecycleState"),
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/design-controls", None, "DesignControlsState"),
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/assets/{asset_id}/thumbnail", None, "bytes"),
+    ("get", "/conversations/{conversation_id}/products/{product_id}/images/{number}", None, "bytes"),
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/design-review", None, "DesignReviewState"),
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/presentation", None, "DesignPresentationState"),
     ("post", "/conversations/{conversation_id}/artifacts/{binding_id}/preset-review", "ArtifactPresetReviewRequest", "ArtifactPresetReview"),
@@ -597,6 +598,7 @@ OPERATIONS = (
     ("delete", "/uploads/{upload_id}", None, "UploadCancelled"),
     ("get", "/attachments/{reference}/metadata", None, "AttachmentView"),
     ("get", "/attachments/{reference}/thumbnail", None, "bytes"),
+    ("get", "/attachments/{reference}/webm", None, "bytes"),
     ("get", "/attachments/{reference}", None, "bytes"),
     ("post", "/attachments/{reference}/save", None, "ExportSaved"),
     ("post", "/saves", "SaveOfferRequest", "SaveOffer"),
@@ -2055,6 +2057,16 @@ export async function readAttachmentThumbnail(base: string, proof: SessionProof,
   if (data.size > 262144) throw new Error('protocol_incompatible');
   return data;
 }
+/** A video attachment as WebM, for a player that can't play its H.264 (G1). */
+export async function readAttachmentWebm(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await fetch(`${base}/api/v1/attachments/${id(reference)}/webm`, {
+    credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
+  });
+  if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
+  const data = await response.blob();
+  if (data.size > 209715200) throw new Error('protocol_incompatible');
+  return data;
+}
 export const getAttachmentMetadata = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<AttachmentView> =>
   jsonRequest(base, `/attachments/${id(reference)}/metadata`, 'AttachmentView', proof, 'GET', undefined, undefined, signal);
 export const saveAttachmentExport = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<ExportSaved> =>
@@ -2401,7 +2413,7 @@ def outputs() -> dict[Path, str]:
             parameters.append({"name": "Idempotency-Key", "in": "header", "required": True,
                                "schema": {"type": "string", "format": "uuid"}})
         response_schema = ({"type": "string", "format": "binary", "maxLength":
-                            209715200 if suffix.endswith("/attachments/{reference}") else
+                            209715200 if suffix.endswith(("/attachments/{reference}", "/attachments/{reference}/webm")) else
                             65536 if suffix.endswith("/webhook-configuration") else
                             8388608 if suffix.endswith(SPEECH_OUTPUTS) else
                             1048576 if suffix.endswith("/voice/realtime/{lease_id}/exchange") else 26214400} if response == "bytes"

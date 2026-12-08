@@ -96,6 +96,26 @@
       "title": "Scene Id",
       "type": "string"
     },
+    "shot": {
+      "anyOf": [
+        {
+          "enum": [
+            "",
+            "wide",
+            "medium",
+            "close",
+            "pan",
+            "push"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Shot"
+    },
     "shows": {
       "anyOf": [
         {

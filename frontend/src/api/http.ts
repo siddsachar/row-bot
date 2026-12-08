@@ -3979,6 +3979,14 @@ export class HttpTransport implements ClientTransport {
   download(reference: string, signal?: AbortSignal) {
     return wire.readAttachment(this.base, this.session(), reference, signal);
   }
+  attachmentWebm(reference: string, signal?: AbortSignal) {
+    return wire.readAttachmentWebm(
+      this.base,
+      this.session(),
+      reference,
+      signal,
+    );
+  }
   attachmentThumbnail(reference: string, signal?: AbortSignal) {
     return wire.readAttachmentThumbnail(
       this.base,

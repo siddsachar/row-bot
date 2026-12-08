@@ -47,6 +47,7 @@ import {
   EFFECTS,
   FOOTAGE,
   MAX_EFFECTS,
+  SHOTS,
   SPEEDS,
   type Footage,
   effectWords,
@@ -496,17 +497,42 @@ export function StoryboardCard({
               s
             </label>
           )}
-          <input
-            className="input video-scene-card"
-            aria-label={`Scene ${number} card`}
-            placeholder={
-              footage === 'card' ? 'Title card' : 'Text on screen (optional)'
-            }
-            maxLength={120}
-            value={scene.card ?? ''}
-            disabled={!editable}
-            onChange={(event) => onChange({ card: event.target.value })}
-          />
+          {scene.source && (
+            <Select
+              aria-label={`Scene ${number} shot`}
+              value={scene.shot ?? ''}
+              disabled={!editable}
+              onChange={(event) =>
+                onChange({
+                  shot: event.target.value as keyof typeof SHOTS,
+                })
+              }
+            >
+              {Object.entries(SHOTS).map(([shot, words]) => (
+                <option key={shot} value={shot}>
+                  {words}
+                </option>
+              ))}
+            </Select>
+          )}
+          {/* Filled in, the field shows only its words: the icon says they're on screen. */}
+          <label
+            className="video-scene-card"
+            title={footage === 'card' ? 'Title card' : 'Text on screen'}
+          >
+            <Type size={14} aria-hidden />
+            <input
+              className="input"
+              aria-label={`Scene ${number} card`}
+              placeholder={
+                footage === 'card' ? 'Title card' : 'Text on screen (optional)'
+              }
+              maxLength={120}
+              value={scene.card ?? ''}
+              disabled={!editable}
+              onChange={(event) => onChange({ card: event.target.value })}
+            />
+          </label>
         </div>
         {shown?.cue && (
           <p className="video-scene-cue">

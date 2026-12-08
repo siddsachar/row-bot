@@ -61,6 +61,10 @@ MAX_SCENES = 200
 # Different videos and pictures one video uses (each is read in place, one at a time, into one clip).
 MAX_SOURCES = 100
 MAX_VERSIONS = 50
+# A project keeps the videos of its newest made versions (S4); an older version's video can be made again.
+KEPT_VIDEOS = 3
+NOT_KEPT = ("Its video isn't kept (a project keeps the videos of its 3 newest made versions); it can be made again "
+            "if the person wants to watch it.")
 MAX_TITLE = 80
 MAX_CARD = 120
 MAX_LINE = 300
@@ -115,6 +119,8 @@ class Scene:
     end: float | None = None
     speed: float = 1.0
     zoom: list[float] | None = None
+    # Its shot (V15, ``video_studio.SHOTS``), or "" for the camera that follows what was done.
+    shot: str = ""
     card: str = ""
     line: str = ""
     # The voice file said over it (a file in the chat's files) and the words that file says.
@@ -240,7 +246,8 @@ def _scene_from(data: dict[str, Any]) -> Scene:
     return Scene(
         scene_id=str(data["scene_id"]), source=str(data["source"]), start=float(data.get("start") or 0),
         end=None if data.get("end") is None else float(data["end"]), speed=float(data.get("speed") or 1),
-        zoom=[float(value) for value in zoom][:4] if zoom else None, card=str(data.get("card") or ""),
+        zoom=[float(value) for value in zoom][:4] if zoom else None, shot=_shot(data.get("shot")),
+        card=str(data.get("card") or ""),
         line=str(data.get("line") or ""), voice=str(data.get("voice") or ""), voiced=str(data.get("voiced") or ""),
         voiced_as=str(data.get("voiced_as") or ""), fit=None if data.get("fit") is None else bool(data["fit"]),
         footage=str(data.get("footage") or "") if data.get("footage") in FOOTAGE else "",
@@ -249,6 +256,12 @@ def _scene_from(data: dict[str, Any]) -> Scene:
         effects=[str(item) for item in data.get("effects") or []][:MAX_EFFECTS],
         cover=[dict(item) for item in data.get("cover") or [] if isinstance(item, dict)][:MAX_COVERS],
     )
+
+
+def _shot(value: Any) -> str:
+    from row_bot.video_studio import SHOTS
+
+    return str(value) if value in SHOTS else ""
 
 
 def _load(path: Path) -> Project | None:
@@ -423,6 +436,11 @@ def _clean_scenes(raw: list[Any], conversation_id: str, before: list[Scene], all
 
         shows, cue, frame = kept("shows", MAX_SHOWS), kept("cue", MAX_CUE), kept("frame", 512)
         speaker = kept("speaker", MAX_SPEAKER)
+        shot = kept("shot", 16)  # "" none: the camera follows what was done.
+        if shot and _shot(shot) != shot:
+            from row_bot.video_studio import SHOTS
+
+            raise ProjectError(f"Scene {number}: its shot is one of {', '.join(SHOTS)}, or none.")
         # Effects left out keep the scene's own; a new scene's are those its music cue names ("rain, then thunder").
         effects = (_effects(data["effects"], number) if data.get("effects") is not None
                    else list(old.effects) if old else effect_words(cue))
@@ -475,7 +493,8 @@ def _clean_scenes(raw: list[Any], conversation_id: str, before: list[Scene], all
         fit = (None if data["fit"] is None else bool(data["fit"])) if "fit" in data else old.fit if old else None
         scene = Scene(scene_id=scene_id, source=source, start=start, end=end,
                       speed=round(speed, 3) if source else 1.0,
-                      zoom=(zoom or None) if source else None, card=card, line=line, voice=voice,
+                      zoom=(zoom or None) if source else None, shot=shot if source else "", card=card, line=line,
+                      voice=voice,
                       voiced=voiced, voiced_as=voiced_as, fit=fit if source else None, footage=footage,
                       shows=shows, frame=frame, cue=cue, speaker=speaker, effects=effects, cover=cover)
         scene.approved = old is not None and old.approved and _same(scene, old)
@@ -523,7 +542,7 @@ def _effects(given: Any, number: int) -> list[str]:
 
 
 # What a scene is: a change to any of these is a change to the scene (its approval goes, and the panel marks it).
-CONTENT = ("source", "start", "end", "speed", "zoom", "card", "line", "fit", "footage", "shows", "frame", "cue",
+CONTENT = ("source", "start", "end", "speed", "zoom", "shot", "card", "line", "fit", "footage", "shows", "frame", "cue",
            "speaker", "effects", "cover")
 
 
@@ -1071,10 +1090,65 @@ def make(project: Project, number: int | None = None, *, download: bool = False)
         raise ProjectError(planned_words(missing))
     _update(project, version.number, status="voicing" if needs_voice(version) else "rendering", edit_id="",
             problem="")
+    _free_old_videos(project, version.number)
     thread = threading.Thread(target=_make, args=(project.project_id, project.conversation_id, version.number,
                                                   download), daemon=True, name=f"row-bot-{project.project_id}")
     thread.start()
     return project.version(version.number) or version
+
+
+def _video(edit_id: str) -> str:
+    """The file of a made video or export (its edit's), "" while it isn't made."""
+    from row_bot import video_edits
+
+    edit = video_edits.get(edit_id) if edit_id else None
+    return edit.media_ref if edit is not None and edit.status == "saved" else ""
+
+
+def _videos_of(version: Version) -> set[str]:
+    """The files of a version's made video and its exports."""
+    return {ref for ref in map(_video, (version.edit_id, *version.exports.values())) if ref}
+
+
+def _free_old_videos(project: Project, making: int) -> None:
+    """S4: a project keeps its newest ``KEPT_VIDEOS`` made videos, the one being made included.
+
+    Its other draft videos are deleted (a version made again leaves its last cut behind). A version whose
+    video went keeps its scenes and can be made again. Finals are the person's and are never deleted.
+    """
+    from row_bot import video_edits
+    from row_bot.application import attachments
+
+    project = get(project.project_id, project.conversation_id) or project
+    others = [item for item in project.versions if item.number != making]
+    edits = (video_edits.get(edit_id) for item in project.versions for edit_id in (item.edit_id, *item.exports.values())
+             if edit_id)
+    if (any(item.status == "voicing" or (item.status == "rendering" and not item.edit_id) for item in others)
+            or any(edit is not None and edit.status not in {"saved", "failed", "stopped"} for edit in edits)):
+        return  # Something else is being made: its file may not be counted yet. The next make tidies up.
+    being_made = project.version(making)
+    kept = _videos_of(being_made) if being_made is not None else set()
+    for item in [item for item in reversed(others) if _videos_of(item)][:KEPT_VIDEOS - 1]:
+        kept |= _videos_of(item)
+    try:
+        files = attachments.output_versions(project.conversation_id, project.project_id)
+    except attachments.AttachmentError:  # No files in the chat yet.
+        return
+    removed = set()
+    for item in files:
+        ref = str(item["attachment_ref"])
+        if item["role"] == "draft" and ref not in kept:
+            try:
+                if attachments.remove_attachment(ref):
+                    removed.add(ref)
+            except attachments.AttachmentError:
+                logger.debug("An old video draft was already gone", exc_info=True)
+    for item in others:
+        if _video(item.edit_id) in removed:
+            _update(project, item.number, status="", edit_id="", exports={}, export_problems={}, problem=NOT_KEPT)
+        elif any(_video(edit_id) in removed for edit_id in item.exports.values()):
+            _update(project, item.number, exports={shape: edit_id for shape, edit_id in item.exports.items()
+                                                   if _video(edit_id) not in removed})
 
 
 def _file_name(title: str, suffix: str, tail: str = "") -> str:
@@ -1269,7 +1343,8 @@ def _make(project_id: str, conversation_id: str, number: int, download: bool, sh
         keeps = _tidied(project, version, found) if tidy else {}
         cuts = [SceneCut(input=sources.index(scene.source) if scene.source else None, start=scene.start,
                          end=scene.end, speed=scene.speed,
-                         zoom=tuple(scene.zoom) if scene.zoom else None, card=scene.card, line=scene.line,
+                         zoom=tuple(scene.zoom) if scene.zoom else None, shot=scene.shot, card=scene.card,
+                         line=scene.line,
                          voice=scene.voice if _says_lines(version) else "",
                          voice_seconds=lasts.get(scene.voice, 0.0) if _says_lines(version) else 0.0,
                          focus=None if scene.zoom or not scene.source
@@ -1516,7 +1591,8 @@ def view(project: Project, number: int | None = None) -> dict[str, Any]:
         "number": version.number,
         "logline": version.logline,
         "scenes": [{"scene_id": scene.scene_id, "source": scene.source, "start": scene.start, "end": scene.end,
-                    "speed": scene.speed, "zoom": scene.zoom, "card": scene.card, "line": scene.line,
+                    "speed": scene.speed, "zoom": scene.zoom, "shot": scene.shot, "card": scene.card,
+                    "line": scene.line,
                     "voiced": bool(scene.voice) and scene.voiced == scene.line,
                     "at": marks[index] if marks else None,
                     "length": round(marks[index + 1] - marks[index], 3) if marks else None,
@@ -1642,15 +1718,16 @@ def summary(project: Project, number: int | None = None) -> str:
     words = {"draft": "nothing made yet", "voicing": "voicing the lines", "rendering": "making the video",
              "made": "made", "failed": "not made", "stopped": "stopped"}[data["status"]]
     made = data["edit"] if data["status"] == "made" and data["edit"] else None
+    freed = data["problem"] == NOT_KEPT  # Made before; its video was let go (S4), so not a storyboard to make.
     from row_bot.media_sources import identity, identity_of
 
     # A made version leads with its output (W4): history masking keeps a result's first line.
     named = (identity_of(str(made.get("media_ref") or ""))
              or identity({"name": made["output_name"], "role": "draft", "version": data["number"]})) if made else ""
-    role = "storyboard" if data["status"] == "draft" else "draft"
+    role = "storyboard" if data["status"] == "draft" and not freed else "draft"
     named = named or f'Output "{project.title}" v{data["number"]} ({role})'
     lines = [f"Video project {project.project_id}: {named}; version {data['number']} of {data['latest']}, "
-             f"{len(data['scenes'])} scenes, {words}."]
+             f"{len(data['scenes'])} scenes, {'made before' if freed else words}."]
     if data["logline"]:
         lines.append(f"Logline: {data['logline']}")
     if data["problem"]:
@@ -1673,6 +1750,7 @@ def summary(project: Project, number: int | None = None) -> str:
             span = f"{scene['end']:g} s" if scene["end"] is not None else "as long as its line"
         extras = ["AI shot" if scene["source"] and scene["footage"] == "ai" else "",
                   f"{scene['speed']:g}×" if scene["speed"] != 1 else "", "zoom" if scene["zoom"] else "",
+                  f"{scene['shot']} shot" if scene["shot"] else "",
                   {True: "fit", False: "fill"}.get(fit, ""),
                   f"card \"{scene['card']}\"" if scene["card"] else "",
                   f"shows \"{scene['shows']}\"" if scene["shows"] else "",
@@ -1684,7 +1762,7 @@ def summary(project: Project, number: int | None = None) -> str:
         extra = ", ".join(item for item in extras if item)
         line = f" — \"{scene['line']}\"" if scene["line"] else ""
         lines.append(f"{index}. [{scene['scene_id']}] {what} {span}{', ' + extra if extra else ''}{line}")
-    if data["status"] == "draft" and shown is not None:
+    if data["status"] == "draft" and shown is not None and not freed:
         lines.append("Storyboard, nothing made yet: show it to the person (the Video panel shows each scene as a "
                      "card to approve, change or comment on). Make it with action make once they approve, or now when "
                      "they said to make the video.")

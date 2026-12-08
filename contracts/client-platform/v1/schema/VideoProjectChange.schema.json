@@ -121,6 +121,26 @@
           "title": "Scene Id",
           "type": "string"
         },
+        "shot": {
+          "anyOf": [
+            {
+              "enum": [
+                "",
+                "wide",
+                "medium",
+                "close",
+                "pan",
+                "push"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shot"
+        },
         "shows": {
           "anyOf": [
             {
@@ -297,6 +317,32 @@
       ],
       "default": null,
       "title": "Letterbox"
+    },
+    "music": {
+      "anyOf": [
+        {
+          "maxLength": 200,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Music"
+    },
+    "music_from": {
+      "anyOf": [
+        {
+          "maxLength": 200,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Music From"
     },
     "music_volume": {
       "anyOf": [
