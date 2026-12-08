@@ -29,6 +29,7 @@ const settingsRoutes = [
   ['activity', 'Activity'],
   ['access', 'Devices & remote access'],
   ['updates', 'Updates'],
+  ['storage', 'Storage'],
   ['data', 'Data'],
 ] as const;
 
