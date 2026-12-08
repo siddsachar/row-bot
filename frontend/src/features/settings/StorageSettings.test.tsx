@@ -91,7 +91,7 @@ it('frees up an area only after showing what goes and what stays', async () => {
   const row = (await screen.findByText('Backups')).closest('li')!;
 
   await user.click(
-    within(row).getByRole('button', { name: 'Free up backups' }),
+    within(row).getByRole('button', { name: 'Free up backups…' }),
   );
   const check = await within(row).findByRole('group', {
     name: 'Free up backups',
@@ -106,6 +106,35 @@ it('frees up an area only after showing what goes and what stays', async () => {
   expect(controller.freeUpStorage).toHaveBeenCalledWith('backups');
   expect(await within(check).findByText('Freed')).toBeInTheDocument();
   expect(check).toHaveTextContent('Deleted 2 backups (80 MB).');
+});
+
+it('shows the area’s new size and the free space once a Free up finishes', async () => {
+  const user = userEvent.setup();
+  const before = storage(true);
+  const after: StorageView = {
+    ...before,
+    free_bytes: 50_080_000_000,
+    areas: before.areas.map((item) =>
+      item.area_id === 'backups' ? { ...item, size_bytes: 40_000_000 } : item,
+    ),
+  };
+  setup([before, after]);
+  const row = (await screen.findByText('Backups')).closest('li')!;
+  expect(within(row).getByText('120 MB')).toBeInTheDocument();
+
+  await user.click(
+    within(row).getByRole('button', { name: 'Free up backups…' }),
+  );
+  const check = await within(row).findByRole('group', {
+    name: 'Free up backups',
+  });
+  await user.click(
+    await within(check).findByRole('button', { name: 'Free up' }),
+  );
+
+  expect(await within(row).findByText('40 MB')).toBeInTheDocument();
+  expect(within(row).queryByText('120 MB')).not.toBeInTheDocument();
+  expect(screen.getByText(/50\.1 GB free on C:/)).toBeInTheDocument();
 });
 
 it('opens a folder only where the file manager is on this computer, and links to the pages that manage an area', async () => {
@@ -155,7 +184,7 @@ it('offers to free up duplicate received files only while there are some, keepin
   )!;
   await user.click(
     within(row).getByRole('button', {
-      name: 'Free up duplicate received files',
+      name: 'Free up duplicate received files…',
     }),
   );
   const check = await within(row).findByRole('group', {

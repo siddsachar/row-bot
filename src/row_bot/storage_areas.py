@@ -243,10 +243,15 @@ def free_up_plan(area_id: str) -> dict:
 
 
 def free_up(area_id: str) -> dict:
-    """Free up the area by the rule now; what went, with its size."""
+    """Free up the area by the rule now; what went, with its size. The area's size drops by that at once; all are
+    summed again in the background."""
     from row_bot import storage_cleanup
 
     gone = storage_cleanup.free_up(area_id)
+    freed = sum(item.size for item in gone)
+    with _LOCK:
+        if area_id in _sizes:
+            _sizes[area_id] = max(0, _sizes[area_id] - freed)
     forget_sizes()
     return {"area_id": area_id, "goes": [{"words": words, "size_bytes": size}
                                          for words, size in storage_cleanup.counted(gone)],

@@ -107,6 +107,26 @@ def test_free_up_shows_what_goes_then_deletes_only_that(folders):
     assert [path.exists() for path in backups] == [True, True, True, False, False] and mine.exists()
 
 
+def test_an_area_shows_its_smaller_size_at_once_after_a_free_up(folders, monkeypatch):
+    """The page asks again as soon as Free up finishes: the area's size has dropped by what went, without waiting
+    for the background sum."""
+    data, _workspace = folders
+    for index, age in enumerate((40, 45, 50, 55, 60)):
+        _file(data / "crashes" / f"crash-{index}.txt", 1000, days_old=age)
+    client, _service, _active = client_app()
+    with client:
+        _proof, headers = _native_proof(client)
+        client.get(STORAGE, headers=headers)  # The first sum, at once (the fixture).
+        before = {area["area_id"]: area["size_bytes"] for area in client.get(STORAGE, headers=headers).json()["areas"]}
+        monkeypatch.setattr(storage_areas, "_start_sum", lambda: None)  # The next sum hasn't finished.
+        done = client.post(f"{STORAGE}/areas/logs/free-up", headers={**headers, "Idempotency-Key": str(uuid4())})
+        assert done.json()["size_bytes"] == 2000
+        after = client.get(STORAGE, headers=headers).json()
+    assert after["summing"] is True
+    sizes = {area["area_id"]: area["size_bytes"] for area in after["areas"]}
+    assert sizes["logs"] == before["logs"] - 2000
+
+
 def test_duplicate_received_files_go_only_when_asked_and_only_the_inbox_copy(folders):
     """S2's one-time tidy: an inbox copy byte for byte the same as a file in Received Files goes when the person frees
     it up, never in the daily pass; the workspace's copy, and an inbox file that differs, stay."""

@@ -8,6 +8,7 @@ import {
 import {
   Archive,
   ArrowUpRight,
+  BrushCleaning,
   CheckCircle2,
   Files,
   FlaskConical,
@@ -17,7 +18,6 @@ import {
   HardDrive,
   MessagesSquare,
   ScrollText,
-  Sparkles,
   Undo2,
   Video,
 } from 'lucide-react';
@@ -560,13 +560,13 @@ export function StorageAreas() {
       case 'free_up':
         return (
           <IconButton
-            label={`Free up ${area.label.toLowerCase()}`}
+            label={`Free up ${area.label.toLowerCase()}…`}
             pressed={freeing === area.area_id}
             onClick={() =>
               setFreeing(freeing === area.area_id ? '' : area.area_id)
             }
           >
-            <Sparkles size={16} aria-hidden />
+            <BrushCleaning size={16} aria-hidden />
           </IconButton>
         );
       case 'open':

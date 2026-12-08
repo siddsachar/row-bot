@@ -104,7 +104,7 @@ test('each area shows its size, and Free up shows what goes before it deletes', 
   const logs = list
     .getByRole('listitem')
     .filter({ hasText: 'Logs and caches' });
-  await logs.getByRole('button', { name: 'Free up logs and caches' }).click();
+  await logs.getByRole('button', { name: 'Free up logs and caches…' }).click();
   const check = logs.getByRole('group', { name: 'Free up logs and caches' });
   await expect(check).toContainText(
     /Row-Bot deletes \d+ crash reports \(\d+ MB\)/,
@@ -123,7 +123,7 @@ test('each area shows its size, and Free up shows what goes before it deletes', 
     .getByRole('listitem')
     .filter({ hasText: 'Duplicate received files' });
   await duplicates
-    .getByRole('button', { name: 'Free up duplicate received files' })
+    .getByRole('button', { name: 'Free up duplicate received files…' })
     .click();
   const tidy = duplicates.getByRole('group', {
     name: 'Free up duplicate received files',
