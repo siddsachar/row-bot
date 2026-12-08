@@ -1,7 +1,8 @@
 """Sandboxes (5.3.1 B4): a second Row-Bot on its own data folder, port and workspace, on made-up data.
 
-Nothing of the real profile reaches one but the sign-ins the person lends it when it's made (SB4):
-its environment carries no keys, tokens or Row-Bot settings of this one, its data folder and
+Nothing of the real profile reaches one but the sign-ins the person lends it when it's made (SB4)
+and their preferences (SB2, never a secret): its environment carries no keys, tokens or Row-Bot
+settings of this one, its data folder and
 workspace are its own, and the real data folder is private to it. The deterministic tests run a
 fake process and an in-memory keychain; one slow test starts a real sandbox.
 """
@@ -1296,3 +1297,49 @@ def test_settings_save_asks_before_restarting_a_sandbox_whose_chat_is_working(se
         sandboxes.wait_running(box, 5)
         idle = client.post(f"/api/v1/row-bot-sandboxes/{box}/save", headers=headers)
         assert idle.status_code == 200, "an idle one is saved at once"
+
+
+def test_settings_brings_items_in_and_uses_one_only_as_its_card_showed(service, keeping, monkeypatch):  # noqa: F811
+    """X2 in Settings: Bring in copies the picked items into the running sandbox; Use in my Row-Bot shows the card
+    first and writes only that change, and nothing when it changed since."""
+    from row_bot import sandbox_items
+    from row_bot.sandbox_items import Offered
+
+    box, keep, written = keeping
+    monkeypatch.setattr(sandbox_items, "offered_here", lambda: [Offered("skill:order_notes", "skill", "Order notes")])
+    monkeypatch.setattr(sandbox_items, "offered_there",
+                        lambda _client: [Offered("workflow:Email replies", "workflow", "Email replies")])
+    brought: list = []
+    monkeypatch.setattr(sandbox_items, "bring", lambda _box, refs, _signed_in: brought.append(refs) or [
+        f"Brought {ref}." for ref in refs])
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        items = client.get(f"/api/v1/row-bot-sandboxes/{box}/items", headers=headers)
+        assert items.status_code == 200, items.text
+        assert items.json() == {"here": [{"ref": "skill:order_notes", "kind": "skill", "name": "Order notes"}],
+                                "there": [{"ref": "workflow:Email replies", "kind": "workflow",
+                                           "name": "Email replies"}]}
+
+        sent = client.post(f"/api/v1/row-bot-sandboxes/{box}/bring", headers=headers,
+                           json={"refs": ["skill:order_notes"]})
+        assert sent.json() == {"lines": ["Brought skill:order_notes."]} and brought == [["skill:order_notes"]]
+
+        card = client.post(f"/api/v1/row-bot-sandboxes/{box}/keep", headers=headers,
+                           json={"ref": "workflow:Email replies"}).json()
+        assert card["keep"]["changes"] == [{"label": "Added step 2", "before": "", "after": "Sign each reply."}]
+        assert card["keep"]["notes"] == ["Not copied: its approval level in the sandbox (Hands-off)."]
+        assert written == [], "the card alone writes nothing"
+
+        stale = client.post(f"/api/v1/row-bot-sandboxes/{box}/keep", headers=headers,
+                            json={"ref": "workflow:Email replies", "binding": "0" * 64}).json()
+        assert stale["said"].startswith("It changed since you looked") and written == []
+
+        kept = client.post(f"/api/v1/row-bot-sandboxes/{box}/keep", headers=headers,
+                           json={"ref": "workflow:Email replies", "binding": card["binding"]}).json()
+        assert kept["said"] == 'Kept workflow "Email replies" in your Row-Bot.' and written == [keep]
+
+        sandboxes.stop(box)
+        stopped = client.post(f"/api/v1/row-bot-sandboxes/{box}/bring", headers=headers,
+                              json={"refs": ["skill:order_notes"]})
+        assert (stopped.status_code, stopped.json()["code"]) == (409, "row_bot_sandbox_refused")
+        assert client.get(f"/api/v1/row-bot-sandboxes/{box}/items", headers=headers).json()["there"] == []

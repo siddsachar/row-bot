@@ -1310,6 +1310,19 @@ export interface ClientTransport {
   ): Promise<Wire.RowBotSandboxView>;
   rowBotSandboxLink?(sandboxId: string): Promise<Wire.RowBotSandboxLink>;
   deleteRowBotSandbox?(sandboxId: string): Promise<Wire.RowBotSandboxPage>;
+  rowBotSandboxItems?(
+    sandboxId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.RowBotSandboxItems>;
+  bringIntoRowBotSandbox?(
+    sandboxId: string,
+    refs: string[],
+  ): Promise<Wire.RowBotSandboxBrought>;
+  keepFromRowBotSandbox?(
+    sandboxId: string,
+    ref: string,
+    binding?: string,
+  ): Promise<Wire.RowBotSandboxKeepView>;
   saveVideoBrand?(brand: Wire.VideoBrand): Promise<Wire.VideoBrand>;
   saveAppearance?(
     choice: Wire.AppearancePreference,

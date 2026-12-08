@@ -9992,6 +9992,42 @@ class SandboxKeep(WireModel):
     notes: list[str] = Field(default_factory=list, max_length=8)
 
 
+class RowBotSandboxItem(WireModel):
+    """One workflow, skill, agent or MCP server a sandbox's pickers offer (X2): its ref and its name."""
+    ref: str = Field(min_length=3, max_length=300)
+    kind: Literal["workflow", "skill", "agent", "mcp"]
+    name: str = Field(min_length=1, max_length=200)
+
+
+class RowBotSandboxItems(WireModel):
+    """What Bring in offers (this Row-Bot's own items) and what "Use in my Row-Bot" offers (the running sandbox's)."""
+    here: list[RowBotSandboxItem] = Field(max_length=800)
+    there: list[RowBotSandboxItem] = Field(max_length=800)
+
+
+class RowBotSandboxBring(WireModel):
+    refs: list[str] = Field(min_length=1, max_length=20)
+
+
+class RowBotSandboxBrought(WireModel):
+    """One line for each item: brought, or why not."""
+    lines: list[str] = Field(max_length=20)
+
+
+class RowBotSandboxKeepRequest(WireModel):
+    ref: str = Field(min_length=3, max_length=300)
+    # The card the person saw: "Use it" writes only that change.
+    binding: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+
+
+class RowBotSandboxKeepView(WireModel):
+    """What keeping it here would change (its card), with the binding Use it sends back; or, in words, why it can't
+    be kept, or that it was kept."""
+    keep: SandboxKeep | None = None
+    binding: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+    said: str = Field(default="", max_length=600)
+
+
 class ApprovalRequired(WireModel):
     status: Literal["waiting_approval"]
     approval_id: OpaqueId | None = None

@@ -779,6 +779,25 @@ export class HttpTransport implements ClientTransport {
   deleteRowBotSandbox(sandboxId: string) {
     return wire.deleteRowBotSandbox(this.base, this.session(), sandboxId);
   }
+  rowBotSandboxItems(sandboxId: string, signal?: AbortSignal) {
+    return wire.rowBotSandboxItems(
+      this.base,
+      this.session(),
+      sandboxId,
+      signal,
+    );
+  }
+  bringIntoRowBotSandbox(sandboxId: string, refs: string[]) {
+    return wire.bringIntoRowBotSandbox(this.base, this.session(), sandboxId, {
+      refs,
+    });
+  }
+  keepFromRowBotSandbox(sandboxId: string, ref: string, binding = '') {
+    return wire.keepFromRowBotSandbox(this.base, this.session(), sandboxId, {
+      ref,
+      binding,
+    });
+  }
   videoBrand(signal?: AbortSignal) {
     return wire.getVideoBrand(this.base, this.session(), signal);
   }

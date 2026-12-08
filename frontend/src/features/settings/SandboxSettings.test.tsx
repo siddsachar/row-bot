@@ -2,7 +2,12 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
-import type { RowBotSandboxPage, RowBotSandboxView } from '../../api/types';
+import type {
+  RowBotSandboxItems,
+  RowBotSandboxKeepView,
+  RowBotSandboxPage,
+  RowBotSandboxView,
+} from '../../api/types';
 import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
 import { SandboxSettings } from './SandboxSettings';
@@ -306,4 +311,116 @@ it('asks before a Save restarts a sandbox whose chat is still working', async ()
   expect(
     within(row).queryByRole('group', { name: 'Confirm' }),
   ).not.toBeInTheDocument();
+});
+
+const ITEMS: RowBotSandboxItems = {
+  here: [
+    { ref: 'workflow:Morning brief', kind: 'workflow', name: 'Morning brief' },
+    { ref: 'skill:order-notes', kind: 'skill', name: 'Order notes' },
+  ],
+  there: [{ ref: 'workflow:Replies', kind: 'workflow', name: 'Replies' }],
+};
+
+it('brings the ticked items into a running sandbox and says what came', async () => {
+  const { controller } = setup({
+    items: [box()],
+    packs: PACKS,
+    sign_ins: [],
+    available: true,
+  });
+  controller.rowBotSandboxItems = vi.fn(async () => ITEMS);
+  controller.bringIntoRowBotSandbox = vi.fn(async () => ({
+    lines: ['Brought workflow "Morning brief".'],
+  }));
+  const row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'Bring items into Demo shop' }),
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Bring items into Demo shop',
+  });
+  expect(
+    within(dialog).getByRole('group', { name: 'Skills' }),
+  ).toHaveTextContent('Order notes');
+  expect(within(dialog).queryByText('Replies')).not.toBeInTheDocument();
+  const bring = within(dialog).getByRole('button', { name: 'Bring in' });
+  expect(bring).toBeDisabled();
+  await userEvent.click(within(dialog).getByLabelText('Morning brief'));
+  await userEvent.click(bring);
+  expect(controller.bringIntoRowBotSandbox).toHaveBeenCalledWith(
+    'box-0a0b0c0d',
+    ['workflow:Morning brief'],
+  );
+  expect(await within(dialog).findByRole('status')).toHaveTextContent(
+    'Brought workflow "Morning brief".',
+  );
+});
+
+it('keeps a sandbox item only after its card, sending back the binding it showed', async () => {
+  const { controller } = setup({
+    items: [box()],
+    packs: PACKS,
+    sign_ins: [],
+    available: true,
+  });
+  const binding = 'a'.repeat(64);
+  controller.rowBotSandboxItems = vi.fn(async () => ITEMS);
+  controller.keepFromRowBotSandbox = vi.fn(
+    async (
+      _id: string,
+      _ref: string,
+      sent = '',
+    ): Promise<RowBotSandboxKeepView> =>
+      sent
+        ? { binding: '', said: 'Kept workflow "Replies" in your Row-Bot.' }
+        : {
+            binding,
+            said: '',
+            keep: {
+              name: 'Demo shop',
+              kind: 'workflow',
+              item: 'Replies',
+              new: true,
+              changes: [
+                {
+                  label: 'Added step 1',
+                  before: '',
+                  after: 'Sign each reply.',
+                },
+              ],
+              notes: [],
+            },
+          },
+  );
+  const row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  await userEvent.click(
+    within(row).getByRole('button', {
+      name: 'Use an item from Demo shop in your Row-Bot',
+    }),
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Use an item from Demo shop',
+  });
+  expect(within(dialog).queryByText('Morning brief')).not.toBeInTheDocument();
+  await userEvent.click(
+    within(dialog).getByRole('button', { name: 'Replies' }),
+  );
+  const card = await within(dialog).findByRole('complementary', {
+    name: 'Use workflow “Replies” in your Row-Bot',
+  });
+  expect(card).toHaveTextContent('Sign each reply.');
+  expect(controller.keepFromRowBotSandbox).toHaveBeenCalledTimes(1);
+  await userEvent.click(within(card).getByRole('button', { name: 'Use it' }));
+  expect(controller.keepFromRowBotSandbox).toHaveBeenLastCalledWith(
+    'box-0a0b0c0d',
+    'workflow:Replies',
+    binding,
+  );
+  expect(await within(dialog).findByRole('status')).toHaveTextContent(
+    'Kept workflow "Replies" in your Row-Bot.',
+  );
 });

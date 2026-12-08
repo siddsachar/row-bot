@@ -2,6 +2,8 @@ import { useState, type ReactNode } from 'react';
 import {
   ExternalLink,
   Flag,
+  Import,
+  PackagePlus,
   Play,
   RotateCcw,
   Square,
@@ -12,6 +14,7 @@ import { clientError } from '../../api/errors';
 import type { RowBotSandboxView } from '../../api/types';
 import { useRuntime } from '../../runtime';
 import { Button, Hint, IconButton, StatusDot } from '../../ui/primitives';
+import { SandboxItems } from './SandboxItems';
 
 const STATUS: Record<
   RowBotSandboxView['status'],
@@ -73,6 +76,7 @@ export function SandboxRow({
     '' | 'reset' | 'save' | 'delete' | 'restart'
   >('');
   const [error, setError] = useState('');
+  const [items, setItems] = useState<'' | 'bring' | 'use'>('');
   const status = STATUS[sandbox.status];
   const id = sandbox.sandbox_id;
   const saved = sandbox.saved_at ?? 0;
@@ -205,6 +209,22 @@ export function SandboxRow({
               >
                 <Square size={16} aria-hidden />
               </IconButton>
+              <IconButton
+                size="sm"
+                label={`Bring items into ${sandbox.name}`}
+                disabled={busy}
+                onClick={() => setItems('bring')}
+              >
+                <PackagePlus size={16} aria-hidden />
+              </IconButton>
+              <IconButton
+                size="sm"
+                label={`Use an item from ${sandbox.name} in your Row-Bot`}
+                disabled={busy}
+                onClick={() => setItems('use')}
+              >
+                <Import size={16} aria-hidden />
+              </IconButton>
             </>
           ) : (
             <IconButton
@@ -269,6 +289,11 @@ export function SandboxRow({
             can answer.
           </small>
         )}
+      <SandboxItems
+        sandbox={sandbox}
+        mode={sandbox.status === 'running' ? items : ''}
+        onClose={() => setItems('')}
+      />
     </Tag>
   );
 }

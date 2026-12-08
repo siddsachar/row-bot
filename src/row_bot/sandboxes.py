@@ -7,9 +7,11 @@ data pack (``sandbox_packs``) in its workspace.
 It runs as its own process on this computer only (127.0.0.1), started by this Row-Bot as its
 launcher:
 
-- Nothing of the real profile reaches it. It has its own data folder (so its own settings,
-  memory, chats and, through the keyring's per-folder service, its own saved keys). Its
-  environment carries no keys, tokens or passwords. The real data folder is private to it,
+- Nothing of the real profile reaches it but the person's preferences (SB2: appearance, voice,
+  vision, model choices and the media tools' settings, copied when it is made or reset to its
+  pack, never a key). It has its own data folder (so its own memory, chats and, through the
+  keyring's per-folder service, its own saved keys). Its environment carries no keys, tokens
+  or passwords. The real data folder is private to it,
   the way Row-Bot's own data folder is to itself.
 - It never updates the install or counts installs, and starts no Ollama of its own: local
   models are the computer's. It uses this Row-Bot's models and runtimes (SB1: llama.cpp and its

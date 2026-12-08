@@ -3178,6 +3178,16 @@ export class ClientController {
     this.query(() => this.transport.rowBotSandboxLink?.(sandboxId));
   deleteRowBotSandbox = (sandboxId: string) =>
     this.query(() => this.transport.deleteRowBotSandbox?.(sandboxId));
+  /** What Bring in and "Use in my Row-Bot" offer (X2). */
+  rowBotSandboxItems = (sandboxId: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.rowBotSandboxItems?.(sandboxId, signal));
+  bringIntoRowBotSandbox = (sandboxId: string, refs: string[]) =>
+    this.query(() => this.transport.bringIntoRowBotSandbox?.(sandboxId, refs));
+  /** Without a binding, the card; with the shown card's binding, keep it. */
+  keepFromRowBotSandbox = (sandboxId: string, ref: string, binding = '') =>
+    this.query(() =>
+      this.transport.keepFromRowBotSandbox?.(sandboxId, ref, binding),
+    );
   /** The brand kit (5.3.1 B3). */
   videoBrand = (signal?: AbortSignal) =>
     this.query(() => this.transport.videoBrand?.(signal));

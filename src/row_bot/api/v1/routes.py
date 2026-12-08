@@ -6615,6 +6615,82 @@ def create_router(
         url = await _sandbox_call(sandboxes.sign_in_url, _row_bot_sandbox_id(sandbox_id))
         return await respond(request, dto.RowBotSandboxLink, {"url": url})
 
+    @router.get("/row-bot-sandboxes/{sandbox_id}/items")
+    async def row_bot_sandbox_items(request: Request, sandbox_id: str) -> JSONResponse:
+        """What Bring in and "Use in my Row-Bot" offer (X2); the sandbox's own only while it runs."""
+        await session(request)
+        from row_bot import sandbox_chat, sandbox_items, sandboxes
+
+        def offered(sandbox_id: str) -> dict[str, Any]:
+            item = sandboxes.get(sandbox_id)
+            if item is None:
+                raise sandboxes.SandboxError("That sandbox is no longer here.")
+            there: list[Any] = []
+            if item.status == "running":
+                try:
+                    there = sandbox_chat.signed_in(sandbox_id, sandbox_items.offered_there)
+                except sandbox_chat.SandboxChatError:
+                    logger.warning("A sandbox's items couldn't be read", exc_info=True)
+            return {"here": [asdict(found) for found in sandbox_items.offered_here()],
+                    "there": [asdict(found) for found in there]}
+
+        found = await _sandbox_call(offered, _row_bot_sandbox_id(sandbox_id))
+        return await respond(request, dto.RowBotSandboxItems, found)
+
+    @router.post("/row-bot-sandboxes/{sandbox_id}/bring")
+    async def bring_into_row_bot_sandbox(request: Request, sandbox_id: str) -> JSONResponse:
+        """This Row-Bot's items copied into the running sandbox (X2): never keys, chats or memory."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.RowBotSandboxBring, 16 * 1024)
+        from row_bot import sandbox_chat, sandbox_items, sandboxes
+
+        def brought(sandbox_id: str) -> dict[str, Any]:
+            item = sandboxes.get(sandbox_id)
+            if item is None:
+                raise sandboxes.SandboxError("That sandbox is no longer here.")
+            if item.status != "running":
+                raise sandboxes.SandboxError("Start the sandbox first.")
+            return {"lines": sandbox_items.bring(sandbox_id, body.refs, sandbox_chat.signed_in)}
+
+        return await respond(request, dto.RowBotSandboxBrought,
+                             await _sandbox_call(brought, _row_bot_sandbox_id(sandbox_id)))
+
+    @router.post("/row-bot-sandboxes/{sandbox_id}/keep")
+    async def keep_from_row_bot_sandbox(request: Request, sandbox_id: str) -> JSONResponse:
+        """One of the sandbox's workflows, skills or agents in this Row-Bot (X2). Without a binding, the card: what
+        would change here. With the binding of the card the person saw, Use it: written exactly so, or refused when
+        it changed since."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.RowBotSandboxKeepRequest, 4 * 1024)
+        from row_bot import sandbox_chat, sandbox_items, sandboxes
+
+        def kept(sandbox_id: str) -> dict[str, Any]:
+            item = sandboxes.get(sandbox_id)
+            if item is None:
+                raise sandboxes.SandboxError("That sandbox is no longer here.")
+            if item.status != "running":
+                raise sandboxes.SandboxError("Start the sandbox first.")
+            try:
+                keep = sandbox_items.keep_preview(sandbox_id, body.ref, sandbox_chat.signed_in)
+                what = f'{keep.kind} "{keep.name}"'
+                if not keep.changes:
+                    return {"said": f"Your Row-Bot's {what} is the same already."}
+                binding = keep.binding(sandbox_id)
+                if not body.binding:
+                    changes = [asdict(change) for change in keep.changes]
+                    return {"binding": binding, "keep": {
+                        "name": item.name, "kind": keep.kind, "item": keep.name, "new": keep.new,
+                        "changes": changes, "notes": list(keep.notes)}}
+                if not secrets.compare_digest(binding, body.binding):
+                    return {"said": "It changed since you looked, so nothing was kept. Look again."}
+                sandbox_items.write(keep)
+            except sandbox_chat.SandboxChatError as error:
+                return {"said": str(error)[:600]}
+            return {"said": f"Kept {what} in your Row-Bot."}
+
+        return await respond(request, dto.RowBotSandboxKeepView,
+                             await _sandbox_call(kept, _row_bot_sandbox_id(sandbox_id)))
+
     @router.post("/row-bot-sandboxes/{sandbox_id}/{action}")
     async def act_on_row_bot_sandbox(request: Request, sandbox_id: str, action: str) -> JSONResponse:
         await session(request, lane="mutation")

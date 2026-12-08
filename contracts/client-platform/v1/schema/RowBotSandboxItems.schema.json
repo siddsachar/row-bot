@@ -1,0 +1,65 @@
+{
+  "$defs": {
+    "RowBotSandboxItem": {
+      "additionalProperties": false,
+      "description": "One workflow, skill, agent or MCP server a sandbox's pickers offer (X2): its ref and its name.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "workflow",
+            "skill",
+            "agent",
+            "mcp"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "ref": {
+          "maxLength": 300,
+          "minLength": 3,
+          "title": "Ref",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref",
+        "kind",
+        "name"
+      ],
+      "title": "RowBotSandboxItem",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "What Bring in offers (this Row-Bot's own items) and what \"Use in my Row-Bot\" offers (the running sandbox's).",
+  "properties": {
+    "here": {
+      "items": {
+        "$ref": "#/$defs/RowBotSandboxItem"
+      },
+      "maxItems": 800,
+      "title": "Here",
+      "type": "array"
+    },
+    "there": {
+      "items": {
+        "$ref": "#/$defs/RowBotSandboxItem"
+      },
+      "maxItems": 800,
+      "title": "There",
+      "type": "array"
+    }
+  },
+  "required": [
+    "here",
+    "there"
+  ],
+  "title": "RowBotSandboxItems",
+  "type": "object"
+}
