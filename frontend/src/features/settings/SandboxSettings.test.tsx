@@ -339,7 +339,10 @@ it('brings the ticked items into a running sandbox and says what came', async ()
     await screen.findByRole('list', { name: 'Sandboxes' }),
   ).getByRole('listitem');
   await userEvent.click(
-    within(row).getByRole('button', { name: 'Bring items into Demo shop' }),
+    within(row).getByRole('button', { name: 'More actions for Demo shop' }),
+  );
+  await userEvent.click(
+    await screen.findByRole('menuitem', { name: /Bring items in/ }),
   );
   const dialog = await screen.findByRole('dialog', {
     name: 'Bring items into Demo shop',
@@ -401,8 +404,11 @@ it('keeps a sandbox item only after its card, sending back the binding it showed
     await screen.findByRole('list', { name: 'Sandboxes' }),
   ).getByRole('listitem');
   await userEvent.click(
-    within(row).getByRole('button', {
-      name: 'Use an item from Demo shop in your Row-Bot',
+    within(row).getByRole('button', { name: 'More actions for Demo shop' }),
+  );
+  await userEvent.click(
+    await screen.findByRole('menuitem', {
+      name: /Use an item in your Row-Bot/,
     }),
   );
   const dialog = await screen.findByRole('dialog', {
@@ -445,7 +451,13 @@ it('copies a sandbox’s diagnostics and says what was copied', async () => {
     await screen.findByRole('list', { name: 'Sandboxes' }),
   ).getByRole('listitem');
   await userEvent.click(
-    within(row).getByRole('button', { name: 'Copy diagnostics for Demo shop' }),
+    within(row).getByRole('button', { name: 'More actions for Demo shop' }),
+  );
+  expect(
+    screen.queryByRole('menuitem', { name: /Bring items in/ }),
+  ).not.toBeInTheDocument();
+  await userEvent.click(
+    await screen.findByRole('menuitem', { name: /Copy diagnostics/ }),
   );
   expect(writeText).toHaveBeenCalledWith('Sandbox Demo shop (shop): failed');
   expect(

@@ -219,7 +219,6 @@ export function SandboxItems({
             {full && (
               <small className="sandbox-items-most">{MOST} at a time</small>
             )}
-            <Button onClick={onClose}>Close</Button>
             <Button
               variant="primary"
               disabled={busy || ticked.size === 0}

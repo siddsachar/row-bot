@@ -4,6 +4,7 @@ import {
   ExternalLink,
   Flag,
   Import,
+  MoreHorizontal,
   PackagePlus,
   Play,
   RotateCcw,
@@ -16,7 +17,7 @@ import type { RowBotSandboxView } from '../../api/types';
 import { copyText } from '../../platform/clipboard';
 import { useRuntime } from '../../runtime';
 import { useNotify } from '../../ui/overlays';
-import { Button, Hint, IconButton, StatusDot } from '../../ui/primitives';
+import { Button, Hint, IconButton, Menu, StatusDot } from '../../ui/primitives';
 import { SandboxItems } from './SandboxItems';
 
 const STATUS: Record<
@@ -53,8 +54,9 @@ const CONFIRM = {
  * one-time link; Save keeps it as it is as its starting point (X3), Reset goes back
  * there (else to its pack, or to the pack when the person picks that), and Reset, Delete
  * and replacing a starting point ask first. Saving a running sandbox restarts it, so
- * while one of its chats works the person is asked first. Copy diagnostics
- * copies its logs and settings without a key, and the toast says what. After each
+ * while one of its chats works the person is asked first. Its More menu brings
+ * items in, uses one of its own here (X2), and copies its logs and settings
+ * without a key (X8), the notice saying what. After each
  * action ``onChanged`` reads the sandboxes again.
  */
 export function SandboxRow({
@@ -88,6 +90,19 @@ export function SandboxRow({
   const act =
     (action: 'reset' | 'reset-to-pack' | 'save' | 'save-restart') => () =>
       controller.actOnRowBotSandbox(id, action);
+
+  async function copyDiagnostics() {
+    const found = await controller.rowBotSandboxDiagnostics(id);
+    if (!found) return;
+    if (!(await copyText(found.text)))
+      notify("Couldn't copy: the clipboard isn't available.", 'warning');
+    else
+      notify(
+        found.copied.length
+          ? `Copied diagnostics for ${sandbox.name}: ${found.copied.join(', ')}. No keys.`
+          : `Copied diagnostics for ${sandbox.name}: its state only, as it has no logs or settings yet.`,
+      );
+  }
 
   async function run(work: () => Promise<unknown>) {
     setBusy(true);
@@ -214,22 +229,6 @@ export function SandboxRow({
               >
                 <Square size={16} aria-hidden />
               </IconButton>
-              <IconButton
-                size="sm"
-                label={`Bring items into ${sandbox.name}`}
-                disabled={busy}
-                onClick={() => setItems('bring')}
-              >
-                <PackagePlus size={16} aria-hidden />
-              </IconButton>
-              <IconButton
-                size="sm"
-                label={`Use an item from ${sandbox.name} in your Row-Bot`}
-                disabled={busy}
-                onClick={() => setItems('use')}
-              >
-                <Import size={16} aria-hidden />
-              </IconButton>
             </>
           ) : (
             <IconButton
@@ -269,30 +268,39 @@ export function SandboxRow({
           >
             <RotateCcw size={16} aria-hidden />
           </IconButton>
-          <IconButton
-            size="sm"
-            label={`Copy diagnostics for ${sandbox.name}`}
+          <Menu
+            label={`More actions for ${sandbox.name}`}
+            iconOnly
+            variant="ghost"
+            className="icon-action icon-action-sm"
             disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                const found = await controller.rowBotSandboxDiagnostics(id);
-                if (!found) return;
-                if (!(await copyText(found.text)))
-                  notify(
-                    "Couldn't copy: the clipboard isn't available.",
-                    'warning',
-                  );
-                else
-                  notify(
-                    found.copied.length
-                      ? `Copied diagnostics for ${sandbox.name}: ${found.copied.join(', ')}. No keys.`
-                      : `Copied diagnostics for ${sandbox.name}: its state only, as it has no logs or settings yet.`,
-                  );
-              })
-            }
+            actions={[
+              ...(sandbox.status === 'running'
+                ? [
+                    {
+                      label: 'Bring items in…',
+                      description: 'Your workflows, skills, agents and apps',
+                      icon: <PackagePlus size={16} />,
+                      onSelect: () => setItems('bring'),
+                    },
+                    {
+                      label: 'Use an item in your Row-Bot…',
+                      description: 'See what changes before it’s kept',
+                      icon: <Import size={16} />,
+                      onSelect: () => setItems('use'),
+                    },
+                  ]
+                : []),
+              {
+                label: 'Copy diagnostics',
+                description: 'Its logs and settings, without keys',
+                icon: <ClipboardList size={16} />,
+                onSelect: () => void run(copyDiagnostics),
+              },
+            ]}
           >
-            <ClipboardList size={16} aria-hidden />
-          </IconButton>
+            <MoreHorizontal size={16} aria-hidden />
+          </Menu>
           <IconButton
             size="sm"
             label={`Delete ${sandbox.name}`}

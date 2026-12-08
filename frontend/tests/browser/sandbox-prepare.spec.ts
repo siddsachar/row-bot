@@ -106,7 +106,7 @@ test('a test run that lacked pytest offers Prepare sandbox, which installs with 
     "Tests couldn't run: pytest isn't installed in the container",
   );
   await expect(offer).toContainText(
-    "The sandbox's network is off; it's on only while they install, then off again.",
+    "The container's network is off; it's on only while they install, then off again.",
   );
   // A phone shows the chat, not the code folder's panel over it. The panel can
   // cover the chat a moment after the resize, so wait for its way back first.
@@ -196,7 +196,7 @@ test('Docker mode offers to download the image, and Safety boundaries explains t
       .click();
     const popover = page.getByRole('dialog', { name: 'Safety boundaries' });
     await expect(popover).toContainText(
-      'The sandbox’s network is off, as it is by default: commands there can’t reach the internet.',
+      'The container’s network is off, as it is by default: commands there can’t reach the internet.',
     );
     await expect(popover).toContainText(
       'Prepare container turns it on only while it installs the project’s test tools',
