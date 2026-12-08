@@ -135,3 +135,40 @@ test('each area shows its size, and Free up shows what goes before it deletes', 
   await tidy.scrollIntoViewIfNeeded();
   await shoot(page, info, 'storage-duplicates-check');
 });
+
+// Settings › Voice › Advanced › Voice models (L3-3: S10): each downloaded
+// voice model has a remove icon, which asks first. Placeholder Kokoro files;
+// nothing loads or downloads them.
+test('a downloaded voice model is removed from Voice settings after a confirm', async ({
+  page,
+}, info) => {
+  await fixture(page, '/__v8_fixture/kokoro/installed');
+  try {
+    await page.goto('/app-v2/settings/voice');
+    await page.getByText('Advanced', { exact: true }).click();
+    const kokoro = page
+      .locator('.settings-row')
+      .filter({ hasText: 'Speech output ·' });
+    const remove = page.getByRole('button', {
+      name: 'Remove the Kokoro voices',
+    });
+    await remove.scrollIntoViewIfNeeded();
+    await shoot(page, info, 'voice-models-remove');
+
+    await remove.click();
+    await expect(
+      page.getByText("This deletes Row-Bot's copy of the Kokoro voices."),
+    ).toBeVisible();
+    await shoot(page, info, 'voice-models-remove-confirm');
+    await page
+      .getByRole('button', { name: 'Remove the Kokoro voices' })
+      .last()
+      .click();
+    await expect(
+      page.getByRole('button', { name: 'Remove the Kokoro voices' }),
+    ).toHaveCount(0);
+    await expect(kokoro).toContainText('Not installed');
+  } finally {
+    await fixture(page, '/__v8_fixture/kokoro/fresh');
+  }
+});

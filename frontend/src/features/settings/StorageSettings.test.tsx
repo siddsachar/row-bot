@@ -144,13 +144,19 @@ it('offers to free up duplicate received files only while there are some, keepin
   });
   setup([withDuplicates(0)]);
   await screen.findByText('2.4 GB');
-  expect(screen.queryByText('Duplicate received files')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('Duplicate received files'),
+  ).not.toBeInTheDocument();
 
   cleanup();
   setup([withDuplicates(80_000_000)]);
-  const row = (await screen.findByText('Duplicate received files')).closest('li')!;
+  const row = (await screen.findByText('Duplicate received files')).closest(
+    'li',
+  )!;
   await user.click(
-    within(row).getByRole('button', { name: 'Free up duplicate received files' }),
+    within(row).getByRole('button', {
+      name: 'Free up duplicate received files',
+    }),
   );
   const check = await within(row).findByRole('group', {
     name: 'Free up duplicate received files',
