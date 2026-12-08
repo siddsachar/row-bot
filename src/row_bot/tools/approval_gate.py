@@ -38,8 +38,9 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import json
 import logging
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, Callable, Literal
 
 from row_bot.approval_policy import decision_for_action, normalize_approval_mode
@@ -371,6 +372,33 @@ def note_payment_chat() -> None:
     threads.mark_payment_asked(get_current_thread_id())
 
 
+def in_chat_app() -> bool:
+    """Whether the running conversation is one in a chat app (Telegram, WhatsApp, Slack …), not Row-Bot's own."""
+
+    from row_bot.agent import get_current_runtime_surface
+
+    return str(get_current_runtime_surface() or "") in {"channel", "approval"}
+
+
+def app_only_card(payload: Any) -> bool:
+    """Whether a card (or a stored approval request holding one) is a payment's, answered only in the app (D3)."""
+
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload or "{}")
+        except ValueError:
+            return False
+    if not isinstance(payload, Mapping):
+        return False
+    if payload.get("app_only"):
+        return True
+    items: list[Any] = []
+    for key in ("interrupt", "interrupts"):
+        value = payload.get(key)
+        items += value if isinstance(value, list) else [value]
+    return any(isinstance(item, Mapping) and item.get("app_only") for item in items)
+
+
 def payment_approval(
     payload: dict[str, Any],
     *,
@@ -391,9 +419,13 @@ def payment_approval(
     if decision_for_action(normalize_approval_mode(mode)) == "block":
         resolve_approval_line(payload, approval_mode=mode)  # Noted as Block's decision.
         return blocked_message, ""
+    if in_chat_app():
+        return (f"Not paid: {APP_ONLY_PAYMENTS} Tell the person to open Row-Bot to pay; don't look for another way "
+                "to pay."), ""
     description = f"{str(payload.get('description') or '').rstrip()}\n{PAYMENT_REASON}".strip()
-    approved, line = person_approval({**payload, "description": description, "risk_class": "high"}, binding=binding,
-                                     reason=PAYMENT_REASON, approval_callback=approval_callback, learn=True)
+    card = {**payload, "description": description, "risk_class": "high", "app_only": True}
+    approved, line = person_approval(card, binding=binding, reason=PAYMENT_REASON,
+                                     approval_callback=approval_callback, learn=True)
     return (None, line) if approved else (with_approval(line, cancelled_message), line)
 
 
@@ -667,6 +699,11 @@ CALENDAR_GUESTS_RISK = ("invites other people to an event, or tells its guests o
                         "which only the person approves")
 PAYMENT_RISK = "pays, buys, books or moves money, which only the person approves"
 PAYMENT_REASON = "Only you can approve payments."
+# Payments are approved in Row-Bot's own app only (D3): a chat app's "yes" could come from whoever holds the phone
+# or the account, so no payment card is asked there and none is answered from there.
+APP_ONLY_PAYMENTS = "Row-Bot asks for payments only in its own app, never in a chat app like this one."
+# Who answers an approval request in Row-Bot's own app (``tasks.respond_to_approval``); a chat app names itself.
+APP_SOURCE = "web"
 # What the model is told when the person says no to a payment card.
 SAID_NO_TO_PAYING = "The person said no; Row-Bot didn't pay. Don't look for another way to pay unless they ask."
 # Risks the Auto reviewer never accepts for the person: they go straight to the person's card.

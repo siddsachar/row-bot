@@ -4741,9 +4741,13 @@ def cancel_agent_run_approvals(agent_run_id: str) -> int:
 @_schema_retry
 def respond_to_approval(resume_token: str, approved: bool,
                          note: str = "",
-                         source: str = "web",
+                         source: str = "",
                          answer: dict | None = None) -> bool:
     """Approve or deny a pending request. Returns True if found and processed.
+
+    *source* says who answered: ``approval_gate.APP_SOURCE`` for Row-Bot's own app, a chat app its own name. A
+    payment's card is answered only by the app (D3), so an answer that doesn't say it came from the app leaves it
+    waiting.
 
     Row-Bot's question (N4) takes ``answer`` instead (``questions.answer`` or ``questions.skipped``); a denial
     skips it. An approval never answers a question and an answer never approves an action: either is refused.
@@ -4759,7 +4763,13 @@ def respond_to_approval(resume_token: str, approved: bool,
 
     r = dict(row)
     from row_bot import questions
+    from row_bot.tools.approval_gate import APP_SOURCE, app_only_card
 
+    if source != APP_SOURCE and app_only_card(r.get("approval_payload_json")):
+        # A payment's card is answered only in Row-Bot's own app (D3): a chat app's yes or no leaves it waiting.
+        conn.close()
+        logger.info("Approval %s is a payment's: answered only in the app, not from %s", r["id"], source)
+        return False
     asked = questions.stored_question(r.get("approval_payload_json"))
     if asked is None and answer is not None:
         conn.close()
