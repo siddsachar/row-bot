@@ -169,7 +169,7 @@ class LinkCli:
 
         total = payment.total
         if total.currency not in CURRENCIES:
-            raise LinkError(f"Link pays in US or Canadian dollars only. {REGIONS}")
+            raise LinkError("Link pays in US or Canadian dollars only.")
         host = payment.payee.host
         context = (f"Row-Bot, the person's own assistant, is paying {host} {total.words()} for their order on "
                    f"{host}'s checkout page, at their request. They approve it here.")

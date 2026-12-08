@@ -144,15 +144,19 @@ def test_the_person_approves_in_link_and_row_bot_fills_the_card_and_presses_plac
 
 
 @pytest.mark.parametrize(("statuses", "said"), [
-    (["pending_approval", "denied"], "Not paid: The person didn't approve it in Link."),
-    (["pending_approval", "expired"], "Not paid: The person didn't approve it in Link in time."),
+    # The person's own no reads like the payment card's: it leaves room for them to ask for another way.
+    (["pending_approval", "denied"],
+     "Not paid: The person didn't approve it in Link. Don't look for another way to pay unless they ask."),
+    (["pending_approval", "expired"],
+     "Not paid: The person didn't approve it in Link in time. Tell the person why; don't look for another way to "
+     "pay."),
 ])
 def test_a_payment_not_approved_in_link_fills_nothing_presses_nothing_and_is_cancelled(link, statuses, said):
     link.fake.set(statuses=statuses)
 
     result = _click()
 
-    assert result.startswith(said) and "don't look for another way to pay" in result
+    assert result == said
     assert link.filled == [] and link.shop.presses == 0
     assert "spend-request cancel" in _commands(link.fake)[-1]
     assert [payment.status for payment in _payments()] == ["cancelled"]
@@ -286,11 +290,28 @@ def test_nothing_cmd_exe_would_read_as_a_command_is_ever_passed_to_link_cli(link
     assert len(link.fake.calls) == before
 
 
-def test_link_pays_only_in_us_or_canadian_dollars(link):
+@pytest.mark.parametrize(("symbol", "currency"), [("£", "GBP"), ("€", "EUR")])
+def test_a_checkout_in_another_currency_is_paid_with_the_persons_own_card_as_without_link(link, symbol, currency):
+    """Link pays in US and Canadian dollars only: for a person in the UK or the EU with Link on, a shop that asks
+    for a card is still paid the PAY3 way, never refused because Link is on."""
+    payments.save_settings(payments.Settings(enabled=True, monthly_limit=Decimal("200"), currency=currency,
+                                             link=True))
+    link.shop.text = CHECKOUT.replace("£", symbol)
+
+    result = _click()
+
+    [card] = link.asked
+    assert card["question"] == f"Pay {symbol}35.99 to shop.example?" and link.fake.calls == []
+    assert result.startswith(f"Paid {symbol}35.99 to shop.example") and "Link" not in result
+    assert link.filled == [] and link.shop.presses == 1
+
+
+def test_link_is_never_asked_for_a_card_in_another_currency(link):
     payment = Payment(payee=Payee("shop.example"), total=Money.parse("35.99", "GBP"), way="link", origin="person")
 
     with pytest.raises(LinkError, match="US or Canadian dollars"):
         LinkCli().request(payment)
+    assert link.fake.calls == []
 
 
 # ── The card lives in memory only ─────────────────────────────────────────────
