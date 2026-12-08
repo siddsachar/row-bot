@@ -36,3 +36,19 @@ def test_a_command_waits_two_minutes_unless_the_model_asks_for_up_to_ten(waits):
     _run(wait_minutes=60)
     _run(wait_minutes=0)
     assert waits == [120, 600, 600, 60], "the model's number, kept within 1 and 10 minutes"
+
+
+def test_in_a_run_with_a_timeout_a_wait_ends_a_minute_before_the_run(waits, monkeypatch):
+    """T4 follow-up (7 Dec): ten-minute waits outlasted Terminal-Bench's time budget (timeouts 2 to 4)."""
+    clock = [1_000.0]
+    monkeypatch.setattr(shell_tool.time, "monotonic", lambda: clock[0])
+
+    with shell_tool.waits_end_by(300):  # five minutes left
+        text = _run(wait_minutes=10)
+        assert "still running after 4 minutes, when this run's time was nearly up" in text
+        _run()  # two minutes fit
+        clock[0] += 290  # ten seconds left: the shortest wait still runs the command
+        _run(wait_minutes=10)
+    _run(wait_minutes=10)  # after the run, as before
+
+    assert waits == [240, 120, 10, 600]

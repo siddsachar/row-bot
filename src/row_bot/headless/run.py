@@ -278,6 +278,7 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
     from row_bot.application.conversation_followups import MAX_CARRY_ONS, followup_after, stopped_on_next_step
     from row_bot.tools import registry
     from row_bot.tools.approval_gate import nobody_to_ask
+    from row_bot.tools.shell_tool import waits_end_by
 
     tools = [tool.name for tool in registry.get_enabled_tools() if tool.name not in NOT_IN_A_RUN]
     stop = threading.Event()
@@ -290,7 +291,7 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
     prompt: str | None = options.task
     carry_ons = 0
     try:
-        with nobody_to_ask():
+        with nobody_to_ask(), waits_end_by(options.timeout):
             while prompt is not None and result.status == "running":
                 result.turns += 1
                 result.last_reply = ""

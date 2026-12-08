@@ -435,3 +435,25 @@ def test_a_run_does_not_offer_present_as_it_has_no_chat_to_show_finals_in(monkey
 
     assert result.answer == "Done." and offered
     assert "presentation" not in offered[0] and "filesystem" in offered[0]
+
+
+def test_a_run_with_a_timeout_ends_a_commands_wait_before_the_run_does(monkeypatch, tmp_path):
+    """T4 follow-up (7 Dec): run_command's ten-minute waits outlasted the benchmark's time budget."""
+    from row_bot.tools import shell_tool
+
+    given: list[float] = []
+
+    @tool
+    def build() -> str:
+        """Run the build (run_command, asking for its longest wait)."""
+        given.append(shell_tool._wait_seconds(shell_tool.MAX_WAIT_MINUTES))
+        return "Background process proc-1: still running."
+
+    model = ScriptedModel(responses=[asks(call("build", "c1")), says("The build carries on.")], seen=[])
+    turns = AgentTurns(monkeypatch, model, [build], approval_mode=APPROVALS["ask"])
+    options = RunOptions(task="Build it", workspace=tmp_path, model="test-model", approval="ask", timeout=300)
+
+    drive(turns.thread_id, turns.model_ref, options)
+
+    assert len(given) == 1 and 230 < given[0] <= 240, "it waits until a minute before the run's five are up"
+    assert shell_tool._wait_seconds(shell_tool.MAX_WAIT_MINUTES) == 600, "after the run, as before"

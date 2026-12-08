@@ -28,7 +28,8 @@ import posixpath
 import re
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -73,6 +74,23 @@ _WHEN_IT_STOPS = "In the app it stops when Row-Bot quits; in a row-bot run task 
 # up to ten minutes, so it ends in one call instead of starting, then checking again and again (T4, Terminal-Bench).
 DEFAULT_WAIT_MINUTES = 2
 MAX_WAIT_MINUTES = 10
+# In a row-bot run with a --timeout, a wait ends a minute before the run does, so the model still has time to act on
+# what it finds (T4 follow-up, 7 Dec: ten-minute waits outlasted Terminal-Bench's time budget, timeouts 2 to 4).
+_RUN_ENDS_AT: float | None = None  # time.monotonic()
+_RUN_END_MARGIN_SECONDS = 60
+_SHORTEST_WAIT_SECONDS = 10
+
+
+@contextmanager
+def waits_end_by(timeout_seconds: float | None) -> Iterator[None]:
+    """While a headless run with *timeout_seconds* runs, run_command's waits end before it does."""
+    global _RUN_ENDS_AT
+    before = _RUN_ENDS_AT
+    _RUN_ENDS_AT = time.monotonic() + timeout_seconds if timeout_seconds else None
+    try:
+        yield
+    finally:
+        _RUN_ENDS_AT = before
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1383,7 +1401,8 @@ class ShellTool(BaseTool):
         # ── Execute ──────────────────────────────────────────────────────
         try:
             minutes = _wait_minutes(wait_minutes)
-            result = session.run_command(command, timeout=minutes * 60, conversation_id=thread_id,
+            seconds = _wait_seconds(minutes)
+            result = session.run_command(command, timeout=seconds, conversation_id=thread_id,
                                          background=background)
         except Exception as exc:
             from row_bot.background_processes import ProcessStartError
@@ -1403,7 +1422,8 @@ class ShellTool(BaseTool):
         cwd = result["cwd"]
 
         if result.get("process_id"):
-            return with_approval(approval, _carried_on_text(result, started=background, waited_minutes=minutes))
+            return with_approval(approval, _carried_on_text(result, started=background, waited_seconds=seconds,
+                                                                  run_nearly_over=seconds < minutes * 60))
 
         parts = [f"$ {command}"]
         if output:
@@ -1799,12 +1819,27 @@ def _wait_minutes(value: object) -> int:
     return max(1, min(MAX_WAIT_MINUTES, minutes))
 
 
-def _carried_on_text(result: dict, *, started: bool, waited_minutes: int) -> str:
+def _wait_seconds(minutes: int) -> float:
+    """run_command's wait: *minutes*, ended early in a headless run whose --timeout comes first."""
+    seconds = float(minutes * 60)
+    if _RUN_ENDS_AT is not None:
+        left = _RUN_ENDS_AT - time.monotonic() - _RUN_END_MARGIN_SECONDS
+        seconds = max(float(_SHORTEST_WAIT_SECONDS), min(seconds, left))
+    return seconds
+
+
+def _carried_on_text(result: dict, *, started: bool, waited_seconds: float, run_nearly_over: bool = False) -> str:
     """run_command's result for a command that carries on in the background (F6)."""
     process_id = str(result["process_id"])
-    unit = "minute" if waited_minutes == 1 else "minutes"
-    lead = ("started in the background" if started else
-            f"still running after {waited_minutes} {unit}, so it carries on in the background")
+    seconds = int(waited_seconds)
+    waited = (f"{seconds // 60} {'minute' if seconds == 60 else 'minutes'}" if seconds % 60 == 0 else
+              f"{seconds} seconds")
+    if started:
+        lead = "started in the background"
+    elif run_nearly_over:  # A headless run's --timeout comes first.
+        lead = f"still running after {waited}, when this run's time was nearly up, so it carries on in the background"
+    else:
+        lead = f"still running after {waited}, so it carries on in the background"
     parts = [f"Background process {process_id}: {lead}.", f"$ {result['command']}"]
     output = str(result.get("output") or "").rstrip()
     if output:
