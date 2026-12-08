@@ -1,0 +1,99 @@
+"""G1: a generated video plays in a browser that can't play H.264, from a WebM copy made once."""
+from __future__ import annotations
+
+from io import BytesIO
+from uuid import uuid4
+
+import pytest
+from PIL import Image
+
+from tests.subsystem.client_protocol.test_attachment_thumbnails import _conversation, _upload
+from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
+from tests.subsystem.client_protocol.test_protocol_security import bootstrap
+
+pytestmark = pytest.mark.subsystem
+
+
+def _mp4_with_sound(size: tuple[int, int] = (322, 180), seconds: float = 1.0, fps: int = 10) -> bytes:
+    """H.264-free but MP4 all the same: red frames and a second of tone, as a made video has."""
+    av = pytest.importorskip("av")
+    import numpy
+
+    output = BytesIO()
+    with av.open(output, mode="w", format="mp4") as container:
+        picture = container.add_stream("mpeg4", rate=fps)
+        picture.width, picture.height, picture.pix_fmt = size[0], size[1], "yuv420p"
+        sound = container.add_stream("aac", rate=44100)
+        sound.layout = "mono"
+        for index in range(int(seconds * fps)):
+            frame = av.VideoFrame.from_image(Image.new("RGB", size, "red"))
+            container.mux(picture.encode(frame))
+        samples = 1024
+        for index in range(int(seconds * 44100 / samples)):
+            tone = numpy.sin(numpy.arange(index * samples, (index + 1) * samples) * 0.06).astype("float32")
+            frame = av.AudioFrame.from_ndarray(tone.reshape(1, -1), format="fltp", layout="mono")
+            frame.sample_rate = 44100
+            frame.pts = index * samples
+            container.mux(sound.encode(frame))
+        container.mux(picture.encode())
+        container.mux(sound.encode())
+    return output.getvalue()
+
+
+@pytest.mark.slow  # Encodes a second of VP9 and Opus.
+def test_a_video_comes_as_vp9_and_opus_webm_made_once(service, monkeypatch):
+    av = pytest.importorskip("av")
+    from row_bot.application import attachments
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        conversation = _conversation(client, headers)
+        reference = _upload(client, headers, conversation, "made.mp4", _mp4_with_sound())
+
+        response = client.get(f"/api/v1/attachments/{reference}/webm", headers=headers)
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"] == "video/webm"
+        with av.open(BytesIO(response.content)) as copy:
+            assert copy.format.name.startswith("matroska")
+            video, sound = copy.streams.video[0], copy.streams.audio[0]
+            assert video.codec_context.name == "vp9" and sound.codec_context.name == "opus"
+            assert (video.codec_context.width, video.codec_context.height) == (322, 180)
+            assert sum(1 for _ in copy.decode(video)) == 10, "every frame of the video"
+
+        def encode_again(_data: bytes) -> bytes:
+            raise AssertionError("the kept copy is served, not made again")
+
+        monkeypatch.setattr(attachments, "_webm", encode_again)
+        again = client.get(f"/api/v1/attachments/{reference}/webm", headers=headers)
+        assert again.status_code == 200 and again.content == response.content
+
+
+def test_files_that_are_not_videos_have_no_webm(service):
+    pytest.importorskip("av")
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        conversation = _conversation(client, headers)
+        text = _upload(client, headers, conversation, "notes.txt", b"plain words")
+        broken = _upload(client, headers, conversation, "broken.mp4", b"\x00\x00\x00\x18ftypmp42" + b"x" * 200)
+        for reference in (text, broken, f"{conversation}:{uuid4()}"):
+            missing = client.get(f"/api/v1/attachments/{reference}/webm", headers=headers)
+            assert missing.status_code == 404, missing.text
+            assert missing.json()["code"] == "not_found"
+
+
+def test_deleting_a_video_deletes_its_webm_copy(service):
+    pytest.importorskip("av")
+    from row_bot import threads
+    from row_bot.application.attachments import remove_attachment
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        conversation = _conversation(client, headers)
+        reference = _upload(client, headers, conversation, "made.mp4", _mp4_with_sound(seconds=0.5))
+        assert client.get(f"/api/v1/attachments/{reference}/webm", headers=headers).status_code == 200
+        folder = threads._MEDIA_DIR / conversation
+        assert list(folder.glob("*.webm")), "the copy is kept next to the video"
+
+        assert remove_attachment(reference)
+
+        assert not list(folder.glob("*.webm"))

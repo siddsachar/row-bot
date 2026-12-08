@@ -2669,6 +2669,16 @@ export async function readAttachmentThumbnail(base: string, proof: SessionProof,
   if (data.size > 262144) throw new Error('protocol_incompatible');
   return data;
 }
+/** A video attachment as WebM, for a player that can't play its H.264 (G1). */
+export async function readAttachmentWebm(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await fetch(`${base}/api/v1/attachments/${id(reference)}/webm`, {
+    credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
+  });
+  if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
+  const data = await response.blob();
+  if (data.size > 209715200) throw new Error('protocol_incompatible');
+  return data;
+}
 export const getAttachmentMetadata = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<AttachmentView> =>
   jsonRequest(base, `/attachments/${id(reference)}/metadata`, 'AttachmentView', proof, 'GET', undefined, undefined, signal);
 export const saveAttachmentExport = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<ExportSaved> =>

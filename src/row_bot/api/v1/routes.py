@@ -12811,6 +12811,24 @@ def create_router(
             },
         )
 
+    @router.get("/attachments/{reference}/webm")
+    async def attachment_webm(reference: str, request: Request) -> Response:
+        """A video attachment as WebM, for a player that can't play its H.264 (G1); made once, then kept."""
+        current = await session(request, lane="view")
+        from row_bot.application.attachments import read_attachment_webm
+
+        data = await call(read_attachment_webm, reference)
+        security.session(await _context(request), current.id, current.csrf)
+        return Response(
+            data,
+            media_type="video/webm",
+            headers={
+                **HEADERS,
+                "Content-Disposition": "inline",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+            },
+        )
+
     @router.post("/saves")
     async def save_offer(request: Request) -> JSONResponse:
         """One file to save, the one way every Download and Export button saves (5.3.3): its reference

@@ -2203,6 +2203,7 @@ export interface ClientTransport {
   ): Promise<Wire.AttachmentView>;
   /** A PNG of at most 160 px of an image attachment (B232). */
   attachmentThumbnail?(reference: string, signal?: AbortSignal): Promise<Blob>;
+  attachmentWebm?(reference: string, signal?: AbortSignal): Promise<Blob>;
   terminalRead(
     terminal: string,
     cursor: number,
