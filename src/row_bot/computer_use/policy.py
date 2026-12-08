@@ -288,6 +288,11 @@ class Consequence:
     def risk(self) -> str:
         return RISKS[self.kind]
 
+    @property
+    def moves_money(self) -> bool:
+        """Paying, buying or a booking that shows a charge: only the person approves it (PAY0)."""
+        return self.kind in {"pay", "book"}
+
 
 @dataclass(frozen=True)
 class WindowFacts:

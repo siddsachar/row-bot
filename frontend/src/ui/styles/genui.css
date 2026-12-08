@@ -1,0 +1,754 @@
+/*
+ * Surfaces (generative UI): interfaces a reply draws with A2UI, laid out
+ * from Row-Bot's own controls. One card in the reply, quiet chrome, the
+ * app's tokens throughout, so a drawn interface reads as part of Row-Bot.
+ */
+.genui {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  max-width: 100%;
+  margin: 12px 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--text-primary);
+  font-size: var(--type-size-body);
+  line-height: var(--type-line-body);
+  animation: genui-in var(--motion-draw) var(--ease-out) both;
+}
+@keyframes genui-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .genui {
+    animation: none;
+  }
+}
+
+.genui-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.genui-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+.genui-row > * {
+  min-width: 0;
+}
+
+.genui-list {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.genui-list[data-direction='horizontal'] {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  padding-bottom: var(--space-1);
+}
+.genui-list[data-direction='horizontal'] > .genui-list-item {
+  flex: 0 0 min(240px, 80%);
+  scroll-snap-align: start;
+}
+.genui-list-item {
+  min-width: 0;
+}
+
+.genui-card {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+}
+/* A card in a card stays flat: one level of chrome is enough. */
+.genui-card .genui-card {
+  background: transparent;
+}
+
+.genui-divider {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+}
+.genui-divider[data-axis='vertical'] {
+  width: auto;
+  align-self: stretch;
+  border-top: 0;
+  border-left: 1px solid var(--border-hairline);
+}
+
+.genui-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.genui-text p {
+  margin: 0;
+}
+.genui-text p + p,
+.genui-text ul {
+  margin-top: var(--space-1);
+}
+.genui-text ul {
+  margin-bottom: 0;
+  padding-inline-start: 20px;
+}
+.genui-text code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-sunken);
+  font: 0.92em var(--font-mono);
+}
+.genui-text[data-variant='caption'] {
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+  line-height: var(--type-line-metadata);
+}
+.genui-heading {
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.genui-heading[data-level='1'] {
+  font-size: var(--text-17);
+  line-height: var(--leading-17);
+}
+.genui-heading[data-level='2'] {
+  font-size: var(--text-15);
+  line-height: var(--leading-15);
+}
+.genui-heading[data-level='3'] {
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+  line-height: var(--leading-13);
+}
+
+.genui-icon {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.genui-image {
+  display: block;
+  max-width: 100%;
+  border-radius: var(--radius-card);
+  background: var(--surface-sunken);
+}
+.genui-image[data-variant='icon'] {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+}
+.genui-image[data-variant='avatar'] {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+}
+.genui-image[data-variant='smallFeature'] {
+  width: 96px;
+  height: 96px;
+}
+.genui-image[data-variant='mediumFeature'] {
+  width: 100%;
+  max-height: 240px;
+}
+.genui-image[data-variant='largeFeature'],
+.genui-image[data-variant='header'] {
+  width: 100%;
+  max-height: 360px;
+}
+.genui-video,
+.genui-audio {
+  width: 100%;
+  border-radius: var(--radius-card);
+}
+.genui-media-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px dashed var(--border-hairline);
+  border-radius: var(--radius-card);
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+.genui-media-link > span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.genui-media-link small {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
+}
+
+.genui-button {
+  display: inline-grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.genui-button > .button {
+  max-width: 100%;
+  justify-content: center;
+}
+.genui-button > .button .genui-text {
+  overflow-wrap: normal;
+}
+.genui-button > .button[data-pressed] {
+  border-color: color-mix(in srgb, var(--accent-solid) 55%, transparent);
+}
+
+.genui-field {
+  display: grid;
+  gap: 6px;
+  min-width: min(100%, 180px);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.genui-field > label,
+.genui-slider-head > label,
+.genui-field > legend {
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: var(--type-size-label);
+  font-weight: var(--weight-medium);
+  line-height: var(--type-line-label);
+}
+.genui-textarea {
+  min-height: 72px;
+  resize: vertical;
+  font: inherit;
+}
+.genui-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.genui-slider output {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-semibold);
+}
+.genui-slider input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent-solid);
+}
+
+.genui-checkbox,
+.genui-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.genui-checkbox {
+  flex-wrap: wrap;
+}
+/* A long label wraps beside its box; only a check's message takes its own line. */
+.genui-checkbox > span {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.genui-checkbox > .genui-check-message {
+  flex-basis: 100%;
+}
+.genui-checkbox input,
+.genui-choice input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--accent-solid);
+  cursor: pointer;
+}
+.genui-choice-options {
+  display: grid;
+  gap: var(--space-2);
+}
+.genui-choices[data-style='chips'] .genui-choice-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.genui-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-13);
+  cursor: pointer;
+}
+.genui-chip:hover {
+  background: var(--surface-hover);
+}
+.genui-chip[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--accent-solid) 55%, transparent);
+  background: var(--accent-subtle);
+}
+.genui-chip:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+}
+
+.genui-check-message {
+  color: var(--status-danger-text);
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+}
+
+.genui-tabs .tabs {
+  margin-bottom: var(--space-3);
+}
+
+.genui-modal-trigger {
+  display: contents;
+}
+.genui-modal-body {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* An interface still being written: the card it will fill. */
+.genui-pending {
+  display: grid;
+  gap: var(--space-2);
+  margin: 12px 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+.genui-pending > i {
+  display: block;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--surface-sunken) 25%,
+    var(--surface-hover) 50%,
+    var(--surface-sunken) 75%
+  );
+  background-size: 200% 100%;
+  animation: genui-shimmer 1.4s linear infinite;
+}
+.genui-pending > i:nth-of-type(1) {
+  width: 60%;
+}
+.genui-pending > i:nth-of-type(2) {
+  width: 85%;
+}
+.genui-pending > i:nth-of-type(3) {
+  width: 40%;
+}
+@keyframes genui-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .genui-pending > i {
+    animation: none;
+  }
+}
+
+.genui-unreadable {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+
+@media (max-width: 640px) {
+  .genui {
+    padding: var(--space-3);
+  }
+  /* A phone stacks a row's parts when they don't fit side by side. */
+  .genui-row > .genui-field,
+  .genui-row > .genui-card {
+    flex: 1 1 100%;
+  }
+}
+@media (pointer: coarse) {
+  .genui-chip,
+  .genui-button > .button {
+    min-height: 44px;
+  }
+  .genui-checkbox,
+  .genui-choice {
+    min-height: 44px;
+    align-items: center;
+  }
+  .genui-checkbox input,
+  .genui-choice input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+  }
+}
+
+/* Row-Bot's own components (G2). */
+.genui-block-title {
+  margin: 0 0 var(--space-2);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.genui-chart,
+.genui-table,
+.genui-code {
+  min-width: 0;
+}
+.genui-chart .rich-chart,
+.genui-table .markdown-table,
+.genui-code .code-block {
+  margin: 0;
+}
+
+.genui-metric {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 140px;
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+}
+.genui-metric-label {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+}
+.genui-metric-value {
+  color: var(--text-primary);
+  font-size: var(--text-20);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-20);
+  overflow-wrap: anywhere;
+}
+.genui-metric-delta {
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+}
+.genui-metric[data-tone='good'] .genui-metric-delta {
+  color: var(--status-success-text);
+}
+.genui-metric[data-tone='bad'] .genui-metric-delta {
+  color: var(--status-danger-text);
+}
+
+.genui-progress {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.genui-progress-line {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-13);
+}
+.genui-progress-value {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.genui-progress-bar {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-sunken);
+}
+.genui-progress-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-solid);
+  transition: width var(--motion-panel) var(--ease-out);
+}
+.genui-progress-bar[data-over] > span {
+  background: var(--status-success-text);
+}
+
+.genui-breakdown {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.genui-breakdown-bar {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-sunken);
+}
+.genui-breakdown-bar > span {
+  min-width: 2px;
+  transition: flex-grow var(--motion-panel) var(--ease-out);
+}
+.genui-breakdown ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.genui-breakdown li {
+  display: grid;
+  grid-template-columns: 10px minmax(72px, 1fr) minmax(96px, 2fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+.genui-breakdown-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.genui-breakdown label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-13);
+}
+.genui-breakdown input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent-solid);
+}
+.genui-breakdown output {
+  min-width: 64px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.genui-breakdown-total {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-hairline);
+}
+.genui-breakdown-total strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.genui-timeline {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0 0 0 var(--space-4);
+  border-left: 2px solid var(--border-hairline);
+  list-style: none;
+}
+.genui-timeline li {
+  position: relative;
+  display: grid;
+  gap: 2px;
+}
+.genui-timeline li::before {
+  position: absolute;
+  top: 6px;
+  left: calc(-1 * var(--space-4) - 6px);
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface);
+  border-radius: 999px;
+  background: var(--accent-solid);
+  content: '';
+}
+.genui-timeline-time {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
+.genui-timeline-title {
+  font-weight: var(--weight-medium);
+}
+.genui-timeline-detail {
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+@media (max-width: 640px) {
+  .genui-breakdown li {
+    grid-template-columns: 10px 1fr auto;
+  }
+  /* The amount stays on its label's line; the slider takes the line below. */
+  .genui-breakdown output {
+    grid-row: 1;
+    grid-column: 3;
+  }
+  .genui-breakdown input[type='range'] {
+    grid-column: 1 / -1;
+  }
+  /* The surface's name keeps the header's room: the private mark shows as its lock. */
+  .genui-private-words {
+    display: none;
+  }
+  .genui-private {
+    padding: 3px;
+  }
+}
+
+/* The surface's own line: its name, and Open bigger (G3). */
+.genui-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: calc(-1 * var(--space-1)) 0 0;
+}
+.genui-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.genui-superseded {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.genui[data-superseded] {
+  box-shadow: none;
+}
+.genui[data-superseded] > :not(.genui-header) {
+  opacity: 0.72;
+}
+
+/* Opened bigger: the panel is the frame, so the surface sheds its own. */
+.genui-panel {
+  height: 100%;
+  overflow: auto;
+  padding: var(--panel-padding);
+}
+.genui-panel > .genui {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+}
+
+/* Private bindings (G4): parts Row-Bot filled in on this computer. */
+.genui-private {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent-solid) 35%, transparent);
+  border-radius: 999px;
+  background: var(--accent-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+  cursor: default;
+}
+.genui-private:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+}
+.genui-private[data-loading] {
+  opacity: 0.8;
+}
+.genui-problems {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  color: var(--status-danger-text);
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+}
+
+/* The Home Board (G5): pinned interfaces, kept current on this computer. */
+.genui-board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.genui-board-card {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.genui-board-card > .genui {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+}
+.genui-board-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.genui-board-names {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.genui-board-names strong,
+.genui-board-names small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.genui-board-names strong {
+  font-size: var(--text-14);
+  font-weight: var(--weight-semibold);
+}
+.genui-board-names small {
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.genui-board-gone {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
