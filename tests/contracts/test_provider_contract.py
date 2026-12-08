@@ -9,7 +9,8 @@ import pytest
 from tests.fixtures.providers import FakeChatModel, fake_model_info
 
 
-pytestmark = pytest.mark.contract
+# The key contract reads secret storage, which differs by OS.
+pytestmark = [pytest.mark.contract, pytest.mark.platform]
 
 
 def test_fake_chat_model_contract_is_deterministic() -> None:
