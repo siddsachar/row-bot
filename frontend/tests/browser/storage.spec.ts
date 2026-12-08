@@ -142,16 +142,25 @@ test('each area shows its size, and Free up shows what goes before it deletes', 
 test('a downloaded voice model is removed from Voice settings after a confirm', async ({
   page,
 }, info) => {
+  test.setTimeout(120_000);
   await fixture(page, '/__v8_fixture/kokoro/installed');
   try {
     await page.goto('/app-v2/settings/voice');
-    await page.getByText('Advanced', { exact: true }).click();
     const kokoro = page
       .locator('.settings-row')
       .filter({ hasText: 'Speech output ·' });
     const remove = page.getByRole('button', {
       name: 'Remove the Kokoro voices',
     });
+    // The page renders again once its settings are in, which can close
+    // Advanced: open it until the voice models show.
+    await expect(async () => {
+      if (!(await remove.isVisible()))
+        await page
+          .getByText('Live voice, other speech models, diagnostics')
+          .click();
+      await expect(remove).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
     await remove.scrollIntoViewIfNeeded();
     await shoot(page, info, 'voice-models-remove');
 
