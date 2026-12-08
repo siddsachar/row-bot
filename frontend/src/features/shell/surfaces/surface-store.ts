@@ -92,8 +92,10 @@ export function offersKeepAsPage(
       (row) =>
         row.role === 'user' &&
         row.blocks.some(
+          // Saved as markdown; text only while it is still arriving.
           (block) =>
-            block.type === 'text' && block.text.trim() === KEEP_AS_PAGE,
+            (block.type === 'markdown' || block.type === 'text') &&
+            block.text.trim() === KEEP_AS_PAGE,
         ),
     )
   );

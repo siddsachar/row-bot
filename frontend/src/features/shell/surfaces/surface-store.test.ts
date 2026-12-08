@@ -55,7 +55,7 @@ describe('Keep this as a page', () => {
   const asked = {
     message_id: 'u3',
     role: 'user',
-    blocks: [{ type: 'text', text: KEEP_AS_PAGE }],
+    blocks: [{ type: 'markdown', id: 'block:u3', text: KEEP_AS_PAGE }], // as saved
   } as unknown as TranscriptRow;
 
   it('is offered on the chat’s newest interface only', () => {
