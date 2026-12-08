@@ -42,7 +42,7 @@ function props(
   };
 }
 async function resetClient(p: SubscriptionOptionsProps) {
-  await screen.findByText(/xAI OAuth client source:/);
+  await screen.findByText(/^(Using |No client ID)/);
   fireEvent.click(screen.getByRole('button', { name: 'Reset to default' }));
   await waitFor(() => expect(p.apply).toHaveBeenCalledOnce());
 }
@@ -60,7 +60,7 @@ it('keeps account metadata options collapsed at rest while loading passively', a
 it('loads options passively and applies one exact reviewed reset on click', async () => {
   const p = props();
   render(<SubscriptionOptions {...p} />);
-  await screen.findByText(/xAI OAuth client source: default/);
+  await screen.findByText('Using the built-in client ID.');
   expect(p.review).not.toHaveBeenCalled();
   expect(p.apply).not.toHaveBeenCalled();
   // Another app's sign-in is never offered (V3).
@@ -79,7 +79,7 @@ it('retains an unsent client option across remount and allows editing', async ()
   const session = new SubscriptionOptionsSession();
   const p = props({ session });
   const view = render(<SubscriptionOptions {...p} />);
-  await screen.findByText(/xAI OAuth client source:/);
+  await screen.findByText(/^(Using |No client ID)/);
   fireEvent.change(screen.getByLabelText('xAI OAuth client ID override'), {
     target: { value: 'synthetic-client' },
   });
@@ -140,9 +140,7 @@ it('settles an in-flight command in the retained session after panel unmount', a
     }),
   );
   render(<SubscriptionOptions {...p} />);
-  expect(
-    screen.getByText(/xAI OAuth client source: override/),
-  ).toBeInTheDocument();
+  expect(screen.getByText('Using your override.')).toBeInTheDocument();
   expect(p.onSaved).not.toHaveBeenCalled();
   expect(session.hasRetained()).toBe(false);
 });
@@ -164,9 +162,7 @@ it('purges retained fields and fences late completion after authentication dispo
   await act(async () => resolve(snapshot));
   expect(p.onSaved).not.toHaveBeenCalled();
   expect(session.hasRetained()).toBe(false);
-  expect(
-    screen.queryByText(/xAI OAuth client source:/),
-  ).not.toBeInTheDocument();
+  expect(screen.queryByText(/^(Using |No client ID)/)).not.toBeInTheDocument();
 });
 it('rejects a mismatched review and renders client IDs as plain text', async () => {
   const p = props({
@@ -178,7 +174,7 @@ it('rejects a mismatched review and renders client IDs as plain text', async () 
     })),
   });
   render(<SubscriptionOptions {...p} />);
-  await screen.findByText(/xAI OAuth client source:/);
+  await screen.findByText(/^(Using |No client ID)/);
   fireEvent.change(screen.getByLabelText('xAI OAuth client ID override'), {
     target: { value: '<script>synthetic</script>' },
   });
@@ -191,7 +187,7 @@ it('rejects a mismatched review and renders client IDs as plain text', async () 
 it('saves the client ID override when the field is left, once (decision 19)', async () => {
   const p = props();
   render(<SubscriptionOptions {...p} />);
-  await screen.findByText(/xAI OAuth client source:/);
+  await screen.findByText(/^(Using |No client ID)/);
   const field = screen.getByLabelText('xAI OAuth client ID override');
   fireEvent.blur(field);
   expect(p.review).not.toHaveBeenCalled();

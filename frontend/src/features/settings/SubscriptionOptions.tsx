@@ -15,6 +15,14 @@ export type {
   SubscriptionOptionsReview,
 } from '../../api/types';
 type Pending = { commandId: string; review: SubscriptionOptionsReview };
+
+/** Which client ID sign-ins use, in words rather than its raw state. */
+const SOURCE_WORDS: Record<string, string> = {
+  default: 'Using the built-in client ID.',
+  override: 'Using your override.',
+  environment: 'Using the client ID set in this computer’s environment.',
+  missing: 'No client ID is set.',
+};
 export class SubscriptionOptionsSession extends ProviderSettingsSession {
   constructor() {
     super('subscription_options');
@@ -299,7 +307,7 @@ export default function SubscriptionOptions(props: SubscriptionOptionsProps) {
           Most users can use the built-in client ID. Enter an override only for
           your own xAI OAuth app.
         </p>
-        {snapshot && <p>Current source: {snapshot.xai_client_id_source}</p>}
+        {snapshot && <p>{SOURCE_WORDS[snapshot.xai_client_id_source]}</p>}
         <Field
           label="OAuth client ID override"
           hint="Saves when you leave the field or press Enter."
@@ -363,12 +371,7 @@ export default function SubscriptionOptions(props: SubscriptionOptionsProps) {
         )}
         {error && <p role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
-        {snapshot && (
-          <p>
-            xAI OAuth client source: {snapshot.xai_client_id_source}. Runtime
-            readiness: unknown.
-          </p>
-        )}
+        {snapshot && <p>{SOURCE_WORDS[snapshot.xai_client_id_source]}</p>}
         <Field
           label="xAI OAuth client ID override"
           hint="Saves when you leave the field or press Enter."
