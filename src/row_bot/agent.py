@@ -5052,7 +5052,8 @@ def _observe_request_size(config: dict | None, response: Any) -> None:
         from row_bot import context_calibration
 
         provider, model = _calibration_key(inputs.policy, provider_id=inputs.provider_id, model_ref=inputs.model_ref)
-        context_calibration.observe(provider, model, estimated=estimate, reported=usage.input_tokens)
+        context_calibration.observe(provider, model, estimated=estimate, reported=usage.input_tokens,
+                                    limit=getattr(inputs.policy, "effective_limit_tokens", None))
     except Exception:
         logger.debug("Request size calibration skipped", exc_info=True)
 
@@ -8733,6 +8734,7 @@ def _stream_chat_only_events(
             model,
             estimated=getattr(prepared, "raw_estimated_input_tokens", 0),
             reported=normalize_model_usage(dict(latest_response_metadata)).input_tokens,
+            limit=getattr(preparation_inputs.policy, "effective_limit_tokens", None),
         )
     except Exception:
         logger.debug("Chat Only request size calibration skipped", exc_info=True)

@@ -14,8 +14,10 @@ before they are compared with the compaction point or the usable input. The fact
   plausible, and bounded to ``FACTOR_BOUNDS``;
 * is raised by a provider's context-overflow error, which shows the request was at least as large
   as the window (``observe_overflow``);
-* is never learned on local Ollama, whose ``prompt_eval_count`` counts only the tokens it had not
-  cached, so it says nothing about the request's size.
+* is only ever raised on local Ollama, whose ``prompt_eval_count`` counts only the tokens it had not
+  cached: a lower bound on the request's size, taken at most at the window, as Ollama reads no more (F3,
+  6 Dec: qwen prompts reached 63-65K of a 65,536 window while Row-Bot's estimate stayed under 49K, so
+  no room was left for the reply).
 
 Factors live in ``usage.db`` next to the usage ledger: a provider id, a model reference, a number
 and a count. Nothing about a conversation. Reads never create the file and writes never raise.
@@ -39,8 +41,8 @@ FACTOR_BOUNDS = (0.5, 3.0)
 PLAUSIBLE_RATIO = (0.25, 8.0)
 MIN_ESTIMATE_TOKENS = 1_000
 EMA_ALPHA = 0.2
-# Providers whose reported input is not the request's size (Ollama counts only uncached tokens).
-_UNCALIBRATED_PROVIDERS = ("ollama", "local")
+# Providers whose reported input is only a lower bound on the request's size (Ollama counts only uncached tokens).
+_LOWER_BOUND_PROVIDERS = ("ollama", "local")
 # After an overflow the factor puts the request this far past the window it overflowed.
 _OVERFLOW_MARGIN = 1.02
 
@@ -76,7 +78,7 @@ def _key(provider_id: str | None, model_ref: str | None) -> tuple[str, str]:
 
 
 def _calibrated_provider(provider: str) -> bool:
-    return bool(provider) and not provider.startswith(_UNCALIBRATED_PROVIDERS)
+    return bool(provider)
 
 
 def _bounded(value: float) -> float:
@@ -164,18 +166,24 @@ def observe(
     *,
     estimated: int | None,
     reported: int | None,
+    limit: int | None = None,
 ) -> float | None:
     """Learn from one request: Row-Bot's estimate against the input the provider reported.
 
-    Returns the new factor, or None when the sample says nothing (too small, implausible, local).
+    On local Ollama the reported input is a lower bound, at most the window *limit*: it only raises the factor.
+    Returns the new factor, or None when the sample says nothing (too small, implausible, or below Ollama's).
     """
     provider, model = _key(provider_id, model_ref)
     if not _calibrated_provider(provider) or not model:
         return None
     try:
         estimate, actual = int(estimated or 0), int(reported or 0)
+        window = int(limit or 0)
     except (TypeError, ValueError):
         return None
+    lower_bound = provider.startswith(_LOWER_BOUND_PROVIDERS)
+    if lower_bound and window > 0:
+        actual = min(actual, window)
     if estimate < MIN_ESTIMATE_TOKENS or actual <= 0:
         return None
     ratio = actual / estimate
@@ -183,6 +191,8 @@ def observe(
         logger.debug("Context calibration: ignored ratio %.2f for %s %s", ratio, provider, model)
         return None
     previous = _stored(provider, model)
+    if lower_bound and ratio <= (previous[0] if previous else 1.0):
+        return None
     if previous is None:
         updated, samples = _bounded(ratio), 1
     else:
