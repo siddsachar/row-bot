@@ -992,6 +992,8 @@ export default function Conversation({
           record.event.payload.group_kind === 'browser' &&
           record.event.payload.pass_id === generation?.pass_id,
       ));
+  // What the browser waits on ("Waiting for your bank"), for the live step line.
+  const [browserWait, setBrowserWait] = useState('');
   // Row-Bot starting to use the browser in the chat on screen opens the Browser
   // pane beside it, once a turn: the person sees what it does (and where to
   // sign in) without looking for it. Closed again, it stays closed that turn.
@@ -4017,6 +4019,7 @@ export default function Conversation({
                         conversation={id}
                         groups={liveTraceGroups}
                         computer={computerLine}
+                        browser={browserLive ? browserWait : ''}
                         live={{
                           running: isRunning,
                           thinking: thinkingActive,
@@ -4035,6 +4038,7 @@ export default function Conversation({
                           <BrowserStep
                             conversationId={id}
                             onOpen={manageBrowser}
+                            onWaiting={setBrowserWait}
                           />
                         )}
                         {computer.visible && (

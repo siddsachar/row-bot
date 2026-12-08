@@ -12,10 +12,12 @@ import {
   ShieldCheck,
   ShieldQuestion,
   SquareArrowOutUpRight,
+  TriangleAlert,
   X,
 } from 'lucide-react';
 import type {
   ApprovalAnswer,
+  ApprovalPayment,
   ApprovalPrice,
   ApprovalQuestion,
   ApprovalSetup,
@@ -121,6 +123,43 @@ function PriceNote({ price }: { price?: ApprovalPrice | null }) {
       <span className="approval-card-price-words">{priceWords(price)}</span>
       <span className="approval-card-price-basis">({priceBasis(price)})</span>
     </small>
+  );
+}
+
+/**
+ * The payment card (PAY0): the total stands out as its main fact, then how
+ * Row-Bot pays; a warning shows only when one applies.
+ */
+function PaymentParts({ payment }: { payment: ApprovalPayment }) {
+  return (
+    <div className="approval-card-payment">
+      {payment.items?.length ? (
+        <ul className="approval-card-payment-items">
+          {payment.items.map((item, index) => (
+            <li key={index}>
+              <span>{item.name}</span>
+              <span>{item.price}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="approval-card-payment-total">
+        <span>Total</span>
+        <strong>{payment.total}</strong>
+      </p>
+      {payment.how && (
+        <span className="approval-card-reason">{payment.how}</span>
+      )}
+      {payment.warning && (
+        <p className="approval-card-payment-warning" role="note">
+          <TriangleAlert size={15} aria-hidden />
+          <span>{payment.warning}</span>
+        </p>
+      )}
+      <small className="approval-card-meta">
+        Only you can approve payments.
+      </small>
+    </div>
   );
 }
 
@@ -549,7 +588,16 @@ export default function ApprovalCard({
       ? ''
       : keyArgument(view?.safe_argument_summary);
   const settled = busy || Boolean(resolution);
-  const approveLabel = post?.post_at ? 'Approve for then' : 'Approve';
+  // A payment's button says what it does: "Pay £60.00". When an earlier
+  // payment may have gone through, the person says they checked.
+  const payment = view?.payment ?? null;
+  const approveLabel = payment
+    ? payment.warning
+      ? 'I’ve checked, pay again'
+      : `Pay ${payment.total}`
+    : post?.post_at
+      ? 'Approve for then'
+      : 'Approve';
   const canEditPost = Boolean(post && post.action !== 'delete' && !notice);
   const deny = (
     <Button disabled={settled} onClick={() => void resolve('reject')}>
@@ -891,6 +939,8 @@ export default function ApprovalCard({
               />
             ) : post ? (
               <XPostDetails post={post} />
+            ) : payment ? (
+              <PaymentParts payment={payment} />
             ) : (
               <span
                 className="approval-card-reason"
@@ -913,7 +963,7 @@ export default function ApprovalCard({
             <ReviewerNote
               reason={view.reviewer_reason || hint?.reviewer_reason}
             />
-            {RISK[risk] && (
+            {RISK[risk] && !payment && (
               <small className="approval-card-meta">{RISK[risk]}</small>
             )}
             {view.requested_at && (
