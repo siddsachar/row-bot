@@ -83,7 +83,10 @@ class SileroActivity:
         self.window_samples = int(self._analyzer.num_frames_required())
 
     def confidence(self, pcm16: bytes) -> float:
-        return float(self._analyzer.voice_confidence(pcm16))
+        import numpy
+
+        # Silero answers an array of one; NumPy 2.5 no longer turns one with dimensions into a float itself.
+        return float(numpy.ravel(self._analyzer.voice_confidence(pcm16))[0])
 
 
 class SmartTurn:
