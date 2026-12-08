@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Folder, HardDrive, Undo2 } from 'lucide-react';
+import { CheckCircle2, Folder, HardDrive, Undo2 } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type { DownloadsLocationView, DownloadsMovePlan } from '../../api/types';
 import { useRuntime } from '../../runtime';
 import { Button, IconButton, Skeleton } from '../../ui/primitives';
 import { sizeWords } from '../local-runtime/words';
+import { SettingsItem } from './anatomy';
 import type { SettingsFolderPicker } from './SettingsSnapshotPanels';
 
 const POLL_MS = 1000;
@@ -38,13 +39,33 @@ function problemWords(plan: DownloadsMovePlan): string {
   }
 }
 
-/** The last move's outcome, once it ended. */
+const PATH_WORDS = 40;
+
+/**
+ * A long folder path, shortened in the middle so its drive and its last
+ * folders show ("D:\…\Row-Bot\models"); the whole path is its tooltip.
+ */
+function shortPath(path: string): string {
+  if (path.length <= PATH_WORDS) return path;
+  const slash = path.includes('\\') ? '\\' : '/';
+  const parts = path.split(slash);
+  const tail = parts.slice(-2).join(slash);
+  const short = `${parts[0] || slash}${parts[0] ? slash : ''}…${slash}${tail}`;
+  if (short.length < path.length && tail.length <= PATH_WORDS) return short;
+  return `${path.slice(0, 12)}…${path.slice(-(PATH_WORDS - 13))}`;
+}
+
+function PathWords({ path }: { path: string }) {
+  return (
+    <strong className="downloads-location-path" title={path}>
+      {shortPath(path)}
+    </strong>
+  );
+}
+
+/** The last move's outcome, once it ended (a finished move shows as done). */
 function outcomeWords(view: DownloadsLocationView): string {
   const move = view.move;
-  if (move.state === 'done')
-    return move.leftovers.length
-      ? `Moved to ${view.path}. A few old files were in use; Row-Bot removes them later.`
-      : `Moved to ${view.path}.`;
   if (move.state === 'cancelled') return 'Move cancelled. Nothing changed.';
   if (move.state === 'failed')
     return move.problem === 'not_enough_space'
@@ -226,7 +247,7 @@ export function DownloadsLocation({
           ) : (
             <p>
               Move {diskWords(plan.plan.size_bytes)} to{' '}
-              <strong>{plan.plan.target}</strong>?{' '}
+              <PathWords path={plan.plan.target} />?{' '}
               {diskWords(plan.plan.free_bytes)} free on {plan.plan.drive}.
               Row-Bot copies them first and deletes the old copies once they’re
               in place. You can cancel until then.
@@ -269,6 +290,25 @@ export function DownloadsLocation({
               Cancel
             </Button>
           )}
+        </div>
+      )}
+      {!moving && !plan && move.state === 'done' && (
+        <div role="status" className="downloads-location-moved">
+          <SettingsItem
+            label="Moved"
+            icon={<CheckCircle2 size={16} aria-hidden />}
+            tone="accent"
+            bind={false}
+            help={
+              <>
+                Row-Bot now keeps models and runtimes in{' '}
+                <PathWords path={view.path} />.
+                {move.leftovers.length
+                  ? ' A few old files were in use; Row-Bot removes them later.'
+                  : ''}
+              </>
+            }
+          />
         </div>
       )}
       {!moving && !plan && outcome && (

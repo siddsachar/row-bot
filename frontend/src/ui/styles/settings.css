@@ -4305,6 +4305,9 @@
   flex: 1 1 auto;
   min-width: 0;
 }
+.downloads-location-path {
+  overflow-wrap: anywhere;
+}
 .downloads-location-facts {
   margin: 0;
   color: var(--text-muted);
