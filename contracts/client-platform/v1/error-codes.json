@@ -34,6 +34,7 @@
     "asset_too_large": 413,
     "asset_type_unavailable": 415,
     "asset_unavailable": 404,
+    "attachment_storage_full": 507,
     "audio_decode_timeout": 408,
     "audio_duration_invalid": 422,
     "audio_receive_timeout": 408,

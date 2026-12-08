@@ -399,6 +399,7 @@ _STATUS.update(
         "backup_unavailable": 404,
         "backup_storage_unavailable": 503,
         "backup_storage_full": 507,
+        "attachment_storage_full": 507,
         "data_job_running": 409,
         "custom_tool_draft_unavailable": 404,
         "custom_tool_unavailable": 404,
@@ -12889,6 +12890,24 @@ def create_router(
         return Response(
             data,
             media_type="image/png",
+            headers={
+                **HEADERS,
+                "Content-Disposition": "inline",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+            },
+        )
+
+    @router.get("/attachments/{reference}/webm")
+    async def attachment_webm(reference: str, request: Request) -> Response:
+        """A video attachment as WebM, for a player that can't play its H.264 (G1); made once, then kept."""
+        current = await session(request, lane="view")
+        from row_bot.application.attachments import read_attachment_webm
+
+        data = await call(read_attachment_webm, reference)
+        security.session(await _context(request), current.id, current.csrf)
+        return Response(
+            data,
+            media_type="video/webm",
             headers={
                 **HEADERS,
                 "Content-Disposition": "inline",

@@ -226,3 +226,15 @@ def test_only_a_turn_carrying_a_live_still_is_marked_and_the_mark_is_kept_on_its
     kept = threads.admitted_human_metadata(owner.conversation_id, saved['What is this?'].id)
     assert kept['voice_still'] == 'camera'
     assert 'voice_still' not in threads.admitted_human_metadata(owner.conversation_id, saved['Thanks'].id)
+
+
+def test_a_key_said_to_live_voice_is_kept_out_of_the_saved_chat(service):
+    """V17b: the front's own turns are saved as typed ones are, a key in them (said, or read back) kept out."""
+    from row_bot import threads
+
+    key = 'sk-or-v1-' + '0123456789abcdef' * 4
+    adapter, owner, _lease = setup(service)
+    adapter.save_front(owner, [(f'My key is {key}', f'Got it: {key}')], lambda: None)
+    saved = [str(message.content) for message in threads.get_latest_checkpoint_messages(owner.conversation_id)]
+    assert saved and not any(key in text for text in saved)
+    assert saved[-2].startswith('My key is [OpenRouter key removed') and saved[-1].startswith('Got it: [OpenRouter')

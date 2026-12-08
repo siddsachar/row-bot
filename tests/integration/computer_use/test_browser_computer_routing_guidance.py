@@ -27,9 +27,10 @@ def test_computer_static_guidance_is_tool_bound_deduplicated_and_within_budget()
     # Raised on purpose to the measured count, only with a rule that shipped on its measured effect:
     # 2,183 + T2's least-destructive rule = 2,218. Generative UI's INTERFACES and abilities line add 97
     # (kept rather than trimmed under the owner's 7 Dec rule that a cut must never regress; Learning agreed).
+    # T1's check-against-the-request rule adds 42 (Learning's wording, measured 2,260 on its own).
     # J-A's pages-when-asked, pick-with-buttons, audience, shopping and named-link lines add 61 (Learning
-    # agreed 2,376 on 8 Dec). J-B's Product and Compare line adds 41 (Learning agreed 2,417 on 8 Dec).
-    assert len(_AGENT_GUIDELINES.split()) <= 2_417
+    # agreed 2,376 on 8 Dec). J-B's Product and Compare line adds 42 (Learning agreed 2,460 on 8 Dec).
+    assert len(_AGENT_GUIDELINES.split()) <= 2_460
     assert len((routing_line + " " + description + " " + guide.instructions).split()) <= 550
     assert description not in guide.instructions
     assert routing_line not in guide.instructions

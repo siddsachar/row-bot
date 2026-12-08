@@ -114,6 +114,31 @@ def test_plugin_channel_message_dispatches_to_agent(monkeypatch: pytest.MonkeyPa
     assert configurable["runtime_channel"] == "teams"
 
 
+def test_a_key_pasted_into_a_plugin_channel_never_reaches_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_common_runtime(monkeypatch)
+    import row_bot.agent as agent
+    from row_bot.plugins.channel_runtime import handle_plugin_channel_message
+
+    key = "sk-or-v1-" + "0123456789abcdef" * 4
+    heard: list[str] = []
+
+    def fake_stream_agent(user_input: str, _enabled: list[str], _config: dict):
+        heard.append(user_input)
+        yield ("done", "Added.")
+
+    monkeypatch.setattr(agent, "stream_agent", fake_stream_agent)
+    monkeypatch.setattr(agent, "RECURSION_LIMIT_CHAT", 25)
+
+    asyncio.run(handle_plugin_channel_message(
+        plugin_id="teams-plugin", message=_message(f"Use {key} for the deploy"),
+        callbacks=ChannelOutboundCallbacks(send_text=lambda _text: None), channel=None,
+        enabled_tool_names=[], stream=False))
+
+    [text] = heard
+    assert key not in text and text.startswith("Use ") and text.endswith(" for the deploy")
+    assert "[OpenRouter key removed: Row-Bot kept it out of this chat." in text
+
+
 def test_plugin_channel_delivers_unified_parent_progress_without_adapter_synthesis(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

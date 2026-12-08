@@ -139,6 +139,9 @@ function setup(
     }),
     restoreVideoProject: vi.fn(async () => view({ number: 3, latest: 3 })),
     download: vi.fn(async () => new Blob(['mp4'], { type: 'video/mp4' })),
+    attachmentWebm: vi.fn(
+      async () => new Blob(['vp9'], { type: 'video/webm' }),
+    ),
     videoSceneFrame: vi.fn(async () => new Blob(['jpeg'])),
     controlsSettled: vi.fn(async () => undefined),
     workspaceFor: vi.fn(async () => ({
@@ -149,6 +152,30 @@ function setup(
     })),
     intent: vi.fn(async () => ({ status: 'accepted' })),
     showLatest: vi.fn(),
+    outputs: vi.fn(async (filter: { conversation_id?: string }) => ({
+      items: filter.conversation_id
+        ? [{ name: 'our song.mp3' }]
+        : [
+            {
+              name: 'our song.mp3',
+              conversation_id: 'conversation-a',
+              ref: 'conversation-a:1',
+            },
+            {
+              name: 'road trip.mp3',
+              conversation_id: 'conversation-b',
+              ref: 'conversation-b:2',
+            },
+            {
+              name: 'road trip.mp3',
+              conversation_id: 'conversation-c',
+              ref: 'conversation-c:3',
+            },
+          ],
+    })),
+    upload: vi.fn(async (_conversation: string, file: File) => ({
+      name: file.name,
+    })),
     settingsSnapshot: vi.fn(async () => ({
       voice: {
         tts_voice_options: [
@@ -222,6 +249,23 @@ it('saves edits as a new version made on the one shown, and offers nothing until
     ],
   });
   expect(await screen.findByText('Voicing')).toBeVisible();
+});
+
+it('a scene’s shot is picked on its card and sent, the others kept (V15)', async () => {
+  const { controller } = setup();
+  const shot = await screen.findByLabelText('Scene 1 shot');
+  expect(shot).toHaveValue('');
+  await userEvent.selectOptions(shot, 'Close');
+  await userEvent.click(screen.getByRole('button', { name: 'Save and make' }));
+  expect(controller.changeVideoProject).toHaveBeenCalledWith(
+    'vid-1a2b3c4d',
+    expect.objectContaining({
+      scenes: [
+        expect.objectContaining({ scene_id: 's0a0a0a', shot: 'close' }),
+        expect.objectContaining({ scene_id: 's0b0b0b', shot: '' }),
+      ],
+    }),
+  );
 });
 
 it('goes back a version in one tap, and Post to X asks Row-Bot in the chat', async () => {
@@ -889,4 +933,86 @@ it('after a make that reused unchanged scenes, the panel says which were drawn a
   expect(
     screen.queryByRole('button', { name: 'Approve scene 1' }),
   ).not.toBeInTheDocument();
+});
+
+it('puts the person’s own music under the video: a track of the chat, or one added here (V12)', async () => {
+  const { controller } = setup();
+  const music = await screen.findByRole('combobox', {
+    name: 'Music for this video',
+  });
+  await waitFor(() =>
+    expect(
+      within(music).getByRole('option', { name: 'our song.mp3' }),
+    ).toBeInTheDocument(),
+  );
+  expect(controller.outputs).toHaveBeenCalledWith(
+    { conversation_id: 'conversation-a', show: 'uploads', kind: 'audio' },
+    expect.anything(),
+  );
+  await userEvent.selectOptions(music, 'our song.mp3');
+  await userEvent.click(screen.getByRole('button', { name: 'Save and make' }));
+  expect(controller.changeVideoProject).toHaveBeenLastCalledWith(
+    'vid-1a2b3c4d',
+    expect.objectContaining({ music: 'our song.mp3' }),
+  );
+
+  const track = new File(['ID3'], 'theme.mp3', { type: 'audio/mpeg' });
+  const picker = screen
+    .getByRole('group', { name: 'Music' })
+    .querySelector('input[type="file"]') as HTMLInputElement;
+  await userEvent.upload(picker, track);
+  expect(controller.upload).toHaveBeenCalledWith('conversation-a', track);
+  await waitFor(() =>
+    expect(
+      screen.getByRole('combobox', { name: 'Music for this video' }),
+    ).toHaveValue('theme.mp3'),
+  );
+});
+
+it('offers the person’s tracks from their other chats once each, and sends the one picked to be copied in (V15)', async () => {
+  const { controller } = setup();
+  const music = await screen.findByRole('combobox', {
+    name: 'Music for this video',
+  });
+  const library = await within(music).findByRole('group', {
+    name: 'Your other tracks',
+  });
+  expect(
+    within(library)
+      .getAllByRole('option')
+      .map((option) => option.textContent),
+  ).toEqual(['road trip.mp3']);
+  await userEvent.selectOptions(music, 'conversation-b:2');
+  expect(music).toHaveValue('conversation-b:2');
+  await userEvent.click(screen.getByRole('button', { name: 'Save and make' }));
+  const sent = vi.mocked(controller.changeVideoProject).mock.lastCall?.[1];
+  expect(sent).toMatchObject({ music_from: 'conversation-b:2' });
+  expect(sent).not.toHaveProperty('music');
+});
+
+it('plays the made video from its WebM copy in a browser without H.264 (G1)', async () => {
+  vi.stubGlobal('URL', {
+    ...URL,
+    createObjectURL: (blob: Blob) =>
+      blob.type === 'video/webm' ? 'blob:webm' : 'blob:mp4',
+    revokeObjectURL: () => undefined,
+  });
+  const { controller } = setup(
+    view({ edit: { ...view().edit!, media_ref: 'conversation-a:g1' } }),
+  );
+  const player = await screen.findByLabelText('Launch demo, version 2');
+  await waitFor(() => expect(player).toHaveAttribute('src', 'blob:mp4'));
+
+  fireEvent.error(player);
+
+  await waitFor(() =>
+    expect(screen.getByLabelText('Launch demo, version 2')).toHaveAttribute(
+      'src',
+      'blob:webm',
+    ),
+  );
+  expect(controller.attachmentWebm).toHaveBeenCalledExactlyOnceWith(
+    'conversation-a:g1',
+    expect.any(AbortSignal),
+  );
 });

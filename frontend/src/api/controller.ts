@@ -6368,6 +6368,10 @@ export class ClientController {
       signal,
     );
   }
+  /** A video attachment as WebM, for a player that can't play its H.264 (G1). */
+  attachmentWebm(reference: string, signal?: AbortSignal) {
+    return this.query(() => this.transport.attachmentWebm?.(reference, signal));
+  }
   /** The composer's tile picture of an image attachment (B232). */
   attachmentThumbnail(reference: string, signal?: AbortSignal) {
     return this.query(() =>

@@ -13,7 +13,11 @@ import {
   MediaPreview,
 } from './MediaPreview';
 
-const mock = vi.hoisted(() => ({ download: vi.fn(), notify: vi.fn() }));
+const mock = vi.hoisted(() => ({
+  download: vi.fn(),
+  attachmentWebm: vi.fn(),
+  notify: vi.fn(),
+}));
 const platform = vi.hoisted(() => ({ save: vi.fn(), discover: vi.fn() }));
 vi.mock('../../runtime', () => ({
   useRuntime: () => ({ controller: mock, platform }),
@@ -40,6 +44,7 @@ function pending<T>() {
 beforeEach(() => {
   forgetMediaPreviews(mock);
   mock.download.mockReset();
+  mock.attachmentWebm.mockReset();
   let sequence = 0;
   vi.spyOn(URL, 'createObjectURL').mockImplementation(
     () => `blob:fixture-${++sequence}`,
@@ -442,4 +447,37 @@ it('in the media viewer shows the picture itself with its download, never anothe
   expect(
     screen.getByRole('link', { name: 'Download chart.png' }),
   ).toHaveAttribute('download', 'chart.png');
+});
+
+it('plays a video its browser cannot decode from the WebM copy, once (G1)', async () => {
+  mock.download.mockResolvedValue(new Blob(['h264'], { type: 'video/mp4' }));
+  const copy = pending<Blob>();
+  mock.attachmentWebm.mockReturnValue(copy.promise);
+  render(<MediaPreview reference="made" mime="video/mp4" />);
+  fireEvent.error(await screen.findByLabelText('Generated video result'));
+
+  expect(mock.attachmentWebm).toHaveBeenCalledExactlyOnceWith(
+    'made',
+    expect.any(AbortSignal),
+  );
+  expect(screen.getByRole('status')).toHaveTextContent('Loading');
+  expect(screen.queryByRole('alert')).toBeNull();
+  copy.resolve(new Blob(['vp9'], { type: 'video/webm' }));
+  const player = await screen.findByLabelText('Generated video result');
+  expect(player).toHaveAttribute('src', 'blob:fixture-2');
+
+  // The copy failing too is a failure like any other: download or retry.
+  fireEvent.error(player);
+  expect(screen.getByRole('alert')).toHaveTextContent('could not be previewed');
+  expect(mock.attachmentWebm).toHaveBeenCalledTimes(1);
+});
+
+it('says a video cannot be previewed when its WebM copy is not to be had', async () => {
+  mock.download.mockResolvedValue(new Blob(['h264'], { type: 'video/mp4' }));
+  mock.attachmentWebm.mockRejectedValue(new Error('not_found'));
+  render(<MediaPreview reference="made" mime="video/mp4" />);
+  fireEvent.error(await screen.findByLabelText('Generated video result'));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'could not be previewed',
+  );
 });

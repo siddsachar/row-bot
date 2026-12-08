@@ -168,6 +168,13 @@ it('a planned AI shot says what it shows, its cue and that Row-Bot makes it, wit
   );
 });
 
+it('filled in, the card field still says its words are on screen', () => {
+  card({ ...CLIP, card: 'Sign up' });
+  const field = screen.getByLabelText('Scene 2 card');
+  expect(field).toHaveValue('Sign up');
+  expect(field.closest('label')).toHaveAttribute('title', 'Text on screen');
+});
+
 it('a frame loads only once its card comes near the screen', async () => {
   const { controller } = card(CLIP);
   expect(controller.videoSceneFrame).not.toHaveBeenCalled();
