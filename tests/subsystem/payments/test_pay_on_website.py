@@ -230,7 +230,6 @@ def test_after_an_unclear_answer_the_next_payment_there_tells_the_person_and_no_
 
 @pytest.mark.parametrize(("surface", "asks"), [
     ("normal_chat", False), ("live_voice", False), ("proactive", True), ("goal", True), ("agent_child", True),
-    ("channel", True),
 ])
 def test_an_allowance_pays_at_its_shop_without_the_card_only_for_the_persons_own_chat(browser, surface, asks):
     store.add_allowance(Allowance(payee_host="shop.example", per_payment=Money.parse("50", "GBP"),
@@ -239,6 +238,24 @@ def test_an_allowance_pays_at_its_shop_without_the_card_only_for_the_persons_own
 
     assert _click().startswith("Paid £35.99 to shop.example")
     assert bool(browser.asked) is asks and browser.shop.presses == 1
+
+
+@pytest.mark.parametrize("surface", ["channel", "approval"])
+@pytest.mark.parametrize("allowance", [False, True])
+def test_in_a_chat_app_nothing_is_paid_or_asked_even_with_an_allowance(browser, surface, allowance):
+    """D3: payments are approved in Row-Bot's own app only. A chat app's "yes" could be anyone holding the phone
+    or the account, so no card is asked there, and no allowance pays for a chat app's request."""
+
+    if allowance:
+        store.add_allowance(Allowance(payee_host="shop.example", per_payment=Money.parse("50", "GBP"),
+                                      per_month=Money.parse("150", "GBP"), ends_at=4_102_444_800.0))
+    browser.surface = surface
+
+    result = _click()
+
+    assert result.startswith("Not paid: Row-Bot asks for payments only in its own app, never in a chat app like this "
+                             "one.") and "don't look for another way to pay" in result
+    assert browser.asked == [] and browser.shop.presses == 0
 
 
 # ── Off: the person-only click of PAY0, nothing recorded ─────────────────────
