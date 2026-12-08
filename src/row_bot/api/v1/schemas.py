@@ -579,7 +579,8 @@ class ComputerUseSnapshot(WireModel):
     revision: BrowserRevision
     # A session belongs to this conversation.
     active: bool
-    # Paused: the person used the computer, and Row-Bot asks "Carry on?" in the chat.
+    # Paused: the person is using the computer (on their own, or doing a step Row-Bot asked for); Row-Bot goes
+    # on by itself once they stop.
     state: Literal["working", "paused", "waiting_approval", "stopped"]
     app: str = Field(max_length=120)
     window: str = Field(max_length=200)

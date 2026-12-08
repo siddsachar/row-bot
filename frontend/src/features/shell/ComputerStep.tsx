@@ -16,7 +16,7 @@ import { IconButton, StatusDot } from '../../ui/primitives';
  * Row-Bot is doing, a live picture of the window and Stop, as the browser's
  * step shows its page. Only this computer's own desktop app sees it. The
  * picture lives only in memory: fetched when it changes, never stored, and
- * hidden while the person has the computer ("Carry on?" is asked below).
+ * hidden while the person has the computer (Row-Bot is paused meanwhile).
  */
 export type ComputerUseAction = ComputerUseCommand['type'];
 

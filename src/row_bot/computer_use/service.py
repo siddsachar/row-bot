@@ -7,8 +7,11 @@ is using the computer and ends with that turn. The session:
   (Cua Driver's foreground delivery), one action at a time;
 - shows the Stop bar ("Row-Bot is using Microsoft Edge · Stop (Esc)"); Esc or
   Stop end the turn at once, as the chat's own Stop does from any device;
-- notices the person's own mouse and keyboard between actions, and the next
-  action asks "Carry on?" in the chat instead of going on;
+- pauses while the person uses their own mouse and keyboard ("Paused while
+  you use the computer"); once they stop for a moment it goes on by itself,
+  from a fresh picture of the window. Only Esc or Stop end it;
+- expects the person's input while it waits for a step it asked them to do
+  (a sign-in, a code, a permission), and goes on when they answer;
 - takes a picture of the window after every action: the model checks it
   itself. There are no verdicts: an action says what it did.
 
@@ -102,12 +105,16 @@ class _Session:
     window: Window | None = None
     shot: Shot | None = None
     live: tuple[bytes, float] | None = None
-    state: str = "working"  # working | waiting_approval | paused
+    state: str = "working"  # working | waiting_approval | waiting_person | paused
     doing: str = ""
     mark: tuple[float, float] | None = None
     armed_after: float = math.inf
-    person_acted: bool = False
-    asking: bool = False
+    # The person's own input: when it last came, when the pause it caused began, the seconds paused since
+    # Row-Bot last said so, and whether the window may have changed since Row-Bot's last picture.
+    person_last: float = -math.inf
+    paused_since: float | None = None
+    paused_seconds: float = 0.0
+    moved: bool = False
     answered: float = -math.inf
     last_control: policy.Control | None = None
 
@@ -118,8 +125,12 @@ class ComputerUseService:
     SETTLE_SECONDS = 0.5
     LAUNCH_WAIT_SECONDS = 10.0
     LIVE_PICTURE_SECONDS = 1.5
-    # After the person answered Row-Bot (an OK, "Carry on"), their hand on the mouse doesn't count yet.
+    # After the person answered Row-Bot (an OK, a question), their hand on the mouse doesn't count yet.
     PERSON_GRACE_SECONDS = 1.0
+    # The person's input pauses Row-Bot; this long without it, Row-Bot goes on by itself.
+    IDLE_SECONDS = 1.75
+    # An action waits this long at most for the person to stop, then says nothing was done.
+    LONGEST_PAUSE_SECONDS = 60.0
 
     def __init__(
         self,
@@ -130,6 +141,8 @@ class ComputerUseService:
         clock: Callable[[], float] = time.monotonic,
         window_display: Callable[[int], display.WindowDisplay | None] = display.window_display,
         cursor_position: Callable[[], tuple[int, int] | None] = display.cursor_position,
+        wait: Callable[[float], bool] | None = None,
+        spawn: Callable[[Callable[[], None]], None] | None = None,
     ) -> None:
         from row_bot.computer_use.client import default_client
 
@@ -143,25 +156,21 @@ class ComputerUseService:
         self._acting = threading.Lock()
         self._driver = threading.RLock()
         self._cancel = threading.Event()
+        # Waits (True: computer use stopped meanwhile), and runs the watch that ends a pause by itself.
+        self._wait = wait or self._cancel.wait
+        self._spawn = spawn or _spawn
         self._session: _Session | None = None
         self._revision = 0
         self._names: dict[int, str] = {}
-        # Per chat: the apps it may use ({app key: "person" | "reviewer"}), what went wrong last,
-        # and the turns the person stopped from the "Carry on?" card.
+        # Per chat: the apps it may use ({app key: "person" | "reviewer"}) and what went wrong last.
         self._allowed: dict[str, dict[str, str]] = {}
         self._problems: dict[str, tuple[ComputerError, str]] = {}
-        self._stopped_turns: set[tuple[str, str]] = set()
 
     # ── The session ──────────────────────────────────────────────────────────
 
     def begin(self, thread_id: str, generation_id: str) -> None:
         """This chat's turn uses the computer (the session starts, or carries on)."""
 
-        with self._lock:
-            stopped = (thread_id, generation_id) in self._stopped_turns
-        if stopped:
-            raise ComputerError("The person stopped computer use in this turn.",
-                                fix="Don't use the computer again unless they ask.", code="stopped")
         with self._lock:
             session = self._session
             if session is not None and session.thread_id != thread_id:
@@ -213,7 +222,6 @@ class ComputerUseService:
         with self._lock:
             self._allowed.pop(thread_id, None)
             self._problems.pop(thread_id, None)
-            self._stopped_turns = {turn for turn in self._stopped_turns if turn[0] != thread_id}
 
     def allow(self, thread_id: str, app: str) -> None:
         """The person allowed *app* in this chat themselves (Settings' Test)."""
@@ -221,18 +229,13 @@ class ComputerUseService:
         with self._lock:
             self._allowed.setdefault(thread_id, {})[_key(app)] = "person"
 
-    def stopped_by_person(self, thread_id: str, generation_id: str) -> None:
-        with self._lock:
-            self._stopped_turns.add((thread_id, generation_id))
-        self.stop()
-
     def _check_cancelled(self) -> None:
         scope = current_cancellation_scope()
         if self._cancel.is_set() or (scope is not None and scope.is_cancelled()):
             raise concurrent.futures.CancelledError("Computer use stopped")
 
     def _pause(self, seconds: float) -> None:
-        if seconds > 0 and self._cancel.wait(seconds):
+        if seconds > 0 and self._wait(seconds):
             raise concurrent.futures.CancelledError("Computer use stopped")
         self._check_cancelled()
 
@@ -258,63 +261,120 @@ class ComputerUseService:
         self.stop()
 
     def _person_input(self, thread_id: str, _kind: str) -> None:
+        """The person's own mouse or keyboard: Row-Bot pauses until they stop for a moment."""
+
         with self._lock:
             session = self._session
-            if (session is None or session.thread_id != thread_id or session.state != "working"
+            if (session is None or session.thread_id != thread_id or session.state not in {"working", "paused"}
                     or self._clock() < session.armed_after):
                 return
-            if not session.person_acted:
-                session.person_acted = True
-                self._revision += 1
+            session.person_last = self._clock()
+            session.moved = True
+            starts = session.state == "working"
+            if starts:
+                session.state, session.paused_since = "paused", session.person_last
+            self._revision += 1
+        if starts:
+            self._show(session, "Paused while you use the computer")
+            self._spawn(lambda: self._watch_pause(session))
+
+    def _watch_pause(self, session: _Session) -> None:
+        """Ends a pause once the person stops (the bar says Row-Bot is working again), even between actions."""
+
+        while self._session is session and not self._resume_if_idle(session):
+            if self._wait(0.1):
+                return
+
+    def _resume_if_idle(self, session: _Session) -> bool:
+        """End the pause when the person has stopped for ``IDLE_SECONDS``; whether Row-Bot may act now."""
+
+        with self._lock:
+            if session.state != "paused":
+                return session.state == "working"
+            now = self._clock()
+            if now - session.person_last < self.IDLE_SECONDS:
+                return False
+            session.paused_seconds += now - (session.paused_since if session.paused_since is not None else now)
+            session.state, session.paused_since = "working", None
+            self._revision += 1
+        self._show(session)
+        return True
+
+    def settle(self, *, refresh: bool) -> tuple[float, Shot | None, bool]:
+        """Before an action: wait while the person uses the computer, then go on by itself.
+
+        Returns the seconds Row-Bot was paused since it last said so, a fresh picture of its window when the
+        person used the computer since Row-Bot's last picture and *refresh* asks for one (an action aimed at the
+        old picture mustn't land on whatever is there now), and whether the person is still using it after
+        ``LONGEST_PAUSE_SECONDS``.
+        """
+
+        session = self._current()
+        deadline = self._clock() + self.LONGEST_PAUSE_SECONDS
+        while not self._resume_if_idle(session):
+            if session.state != "paused":
+                break  # Waiting for an OK or for the person's step: that turn is waiting, not this action.
+            if self._clock() >= deadline:
+                with self._lock:
+                    now = self._clock()
+                    paused = session.paused_seconds + now - (session.paused_since or now)
+                    session.paused_seconds, session.paused_since = 0.0, now
+                return paused, None, True
+            if self._wait(0.1):
+                raise concurrent.futures.CancelledError("Computer use stopped")
+            self._check_cancelled()
+        with self._lock:
+            paused, session.paused_seconds = session.paused_seconds, 0.0
+            moved = session.moved
+        if not (refresh and moved and session.window is not None):
+            return paused, None, False
+        window = self._require_window(session)
+        with self._acting:
+            self._front(session, window, strict=False)
+            shot = self._capture(session)
+        self._arm(session)
+        return paused, shot, False
 
     def _arm(self, session: _Session) -> None:
         """Count the person's input from now (not just after they answered Row-Bot in the chat)."""
 
         with self._lock:
             session.armed_after = max(self._clock(), session.answered + self.PERSON_GRACE_SECONDS)
-            session.person_acted = False
+
+    def _show(self, session: _Session, words: str = "") -> None:
+        if session.window is not None and session.bar is not None:
+            session.bar.show(words or f"Row-Bot is using {session.window.app}", session.window.bounds)
 
     def _set_state(self, session: _Session, state: str, words: str = "") -> None:
         with self._lock:
             session.state = state
+            session.paused_since = None
             if state != "working":
                 session.armed_after = math.inf  # The person answers in the chat: that isn't using the computer.
             self._revision += 1
-        if session.window is not None and session.bar is not None:
-            session.bar.show(words or f"Row-Bot is using {session.window.app}", session.window.bounds)
+        self._show(session, words)
 
-    def must_ask(self) -> bool:
-        """The person used the computer since Row-Bot's last action (or the question is waiting)."""
+    def waiting_for_person(self, thread_id: str, step: str) -> None:
+        """Row-Bot asked the person to do a step (a sign-in, a code, a permission): their input is expected."""
 
         with self._lock:
             session = self._session
-            return bool(session and (session.asking or session.person_acted))
+            if session is None or session.thread_id != thread_id or session.state == "waiting_person":
+                return
+        self._set_state(session, "waiting_person", f"Waiting for you: {' '.join(step.split())[:80]}")
 
-    def asking(self) -> str:
-        """The "Carry on?" question is up: the app Row-Bot was using."""
+    def person_answered(self, thread_id: str) -> None:
+        """The person answered Row-Bot's question: Row-Bot goes on from a fresh picture of its window."""
 
-        session = self._current()
         with self._lock:
-            session.asking = True
-        app = session.window.app if session.window else "the app"
-        self._set_state(session, "paused", "Row-Bot paused · Carry on in the chat")
-        return app
-
-    def carry_on(self) -> Shot:
-        """The person said to carry on: a fresh picture, nothing replayed."""
-
-        session = self._current()
-        with self._lock:
-            session.asking = False
-            session.person_acted = False
+            session = self._session
+            if session is None or session.thread_id != thread_id or session.state != "waiting_person":
+                return
             session.answered = self._clock()
         self._set_state(session, "working")
-        window = self._require_window(session)
-        with self._acting:
-            self._front(session, window, strict=False)
-            shot = self._capture(session)
-        self._arm(session)
-        return shot
+        with self._lock:
+            session.armed_after = session.answered + self.PERSON_GRACE_SECONDS
+            session.moved = True  # They did the step: the window has changed since Row-Bot's last picture.
 
     # ── The driver ───────────────────────────────────────────────────────────
 
@@ -669,6 +729,7 @@ class ComputerUseService:
     # ── Pictures ─────────────────────────────────────────────────────────────
 
     def _capture(self, session: _Session, *, controls: bool = True) -> Shot:
+        started = self._clock()
         window = self._require_window(session)
         current = next((item for item in self.windows(session) if item.window_id == window.window_id), None)
         if current is None:
@@ -688,6 +749,8 @@ class ComputerUseService:
         with self._lock:
             if controls:
                 session.window, session.shot = current, shot
+                if session.person_last < started:
+                    session.moved = False  # Row-Bot's picture shows what the person did.
             session.live = (shot.thumbnail(), self._clock())
             self._revision += 1
         return shot
@@ -883,7 +946,6 @@ class ComputerUseService:
                 "app": window.app if window else "",
                 "window": _title_of(window) if window else "",
                 "doing": session.doing if session else "",
-                "person_acted": bool(session and session.person_acted),
                 "has_thumbnail": bool(session and session.live),
                 "revision": self._revision,
             }
@@ -891,13 +953,13 @@ class ComputerUseService:
     def ephemeral_picture(self) -> tuple[bytes, str, int] | None:
         """The latest small picture of the window (memory only): a ring marks where an action waits for an OK.
 
-        Hidden while the person has the computer ("Carry on?"). While nothing
-        else is going on, the picture is taken again every ``LIVE_PICTURE_SECONDS``.
+        Hidden while the person has the computer (a pause, or a step Row-Bot asked them to do). While
+        nothing else is going on, the picture is taken again every ``LIVE_PICTURE_SECONDS``.
         """
 
         with self._lock:
             session = self._session
-            if session is None or session.state == "paused" or session.live is None:
+            if session is None or session.state in {"paused", "waiting_person"} or session.live is None:
                 return None
             if session.state == "waiting_approval" and session.mark is not None and session.shot is not None:
                 return session.shot.thumbnail(session.mark), "image/jpeg", self._revision
@@ -928,6 +990,10 @@ class ComputerUseService:
 
         with self._lock:
             return self._problems.get(thread_id)
+
+
+def _spawn(work: Callable[[], None]) -> None:
+    threading.Thread(target=work, daemon=True, name="row-bot-computer-pause").start()
 
 
 def _title_of(window: Window) -> str:
@@ -974,6 +1040,19 @@ def get_computer_use_service() -> ComputerUseService:
         if _SERVICE is None:
             _SERVICE = ComputerUseService()
         return _SERVICE
+
+
+def person_step(thread_id: str, step: str | None) -> None:
+    """Row-Bot asked the person something in this chat (*step*, its chip), or they answered (None): a computer
+    use session there waits for them meanwhile, then goes on from a fresh picture."""
+
+    service = _SERVICE
+    if service is None:
+        return
+    if step is None:
+        service.person_answered(thread_id)
+    else:
+        service.waiting_for_person(thread_id, step)
 
 
 def shutdown_computer_use() -> None:

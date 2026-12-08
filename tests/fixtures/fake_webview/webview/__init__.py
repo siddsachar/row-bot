@@ -8,6 +8,7 @@ against the window script (``__main__``) and writes a JSON report to
 
 from __future__ import annotations
 
+import enum
 import importlib.util
 import itertools
 import json
@@ -15,9 +16,12 @@ import os
 import sys
 from typing import Any, Callable
 
-OPEN_DIALOG = 10
-FOLDER_DIALOG = 20
-SAVE_DIALOG = 30
+
+class FileDialog(enum.IntEnum):
+    OPEN = 10
+    FOLDER = 20
+    SAVE = 30
+
 
 screens: list[Any] = []
 windows: list["Window"] = []
@@ -105,7 +109,7 @@ class Window:
 
     run_js = evaluate_js
 
-    def create_file_dialog(self, dialog_type: int = OPEN_DIALOG, **kwargs: Any) -> Any:
+    def create_file_dialog(self, dialog_type: int = FileDialog.OPEN, **kwargs: Any) -> Any:
         self.dialogs.append([dialog_type, kwargs])
         return self.dialog_answers.pop(0) if self.dialog_answers else None
 

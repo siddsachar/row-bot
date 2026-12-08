@@ -2,8 +2,8 @@
 
 While a computer use session runs, a slim always-on-top bar says "Row-Bot is
 using Microsoft Edge" with Stop (Esc). Esc or Stop ends the run at once. When
-the person moves the mouse, clicks, scrolls or types, Row-Bot pauses before
-its next action and asks "Carry on?" in the chat.
+the person moves the mouse, clicks, scrolls or types, Row-Bot pauses ("Paused
+while you use the computer") and goes on by itself once they stop.
 
 The bar runs in a small helper process (``python -m
 row_bot.computer_use.control_bar``) so its window and the input watch never
@@ -18,8 +18,8 @@ server talks to it over stdin and stdout, one JSON object per line:
 Windows: low-level mouse and keyboard hooks see every event with the flag
 Windows sets on injected input, so Row-Bot's own input (Cua Driver's) is told
 apart from the person's exactly. macOS: the HID system's idle time and key
-state are polled, and input while Row-Bot's own action is under way is not
-counted (unverified on a Mac: see the PR).
+state are polled (``HidPoll``), and input while Row-Bot's own action is under
+way is not counted.
 """
 
 from __future__ import annotations
@@ -89,6 +89,40 @@ class InputWatch:
             self._emit({"event": "stop", "by": "esc"})
             return
         self.activity("key")
+
+
+class HidPoll:
+    """macOS: the person's input from the HID system's idle time and Esc's key state, polled (pure).
+
+    The person is active while the last HID event is newer than ``ACTIVE_SECONDS`` (or the idle time
+    dropped since the last poll), so steady use keeps reporting, not just its first movement. Input while
+    Row-Bot's own action is under way, and for ``QUIET_SECONDS`` after, is Row-Bot's.
+    """
+
+    ACTIVE_SECONDS = 0.1
+    QUIET_SECONDS = 0.4
+
+    def __init__(self, watch: InputWatch) -> None:
+        self._watch = watch
+        self._previous: float | None = None
+        self._quiet_until = 0.0
+        self._escape_down = False
+
+    def step(self, now: float, since: float, escape: bool) -> None:
+        """One poll: *since* is the HID idle time in seconds, *escape* whether Esc is held."""
+
+        if self._watch.busy:
+            self._quiet_until = now + self.QUIET_SECONDS
+        fresh = since < self.ACTIVE_SECONDS or (self._previous is not None and since + 0.02 < self._previous)
+        self._previous = since
+        if now < self._quiet_until:
+            self._escape_down = escape
+            return
+        if escape and not self._escape_down:
+            self._watch.key(WM_KEYDOWN, ESC_VK, False)
+        elif fresh and not escape:
+            self._watch.activity("mouse")
+        self._escape_down = escape
 
 
 # ── The server side ──────────────────────────────────────────────────────────
@@ -270,25 +304,10 @@ def _watch_macos(watch: InputWatch, stop: threading.Event) -> None:  # pragma: n
     graphics.CGEventSourceKeyState.argtypes = [ctypes.c_int32, ctypes.c_uint16]
     graphics.CGEventSourceKeyState.restype = ctypes.c_bool
     hid, any_input, escape = 1, 0xFFFFFFFF, 53
-    quiet_until = 0.0
-    escape_down = False
-    previous = graphics.CGEventSourceSecondsSinceLastEventType(hid, any_input)
+    poll = HidPoll(watch)
     while not stop.wait(0.05):
-        now = time.monotonic()
-        if watch.busy:
-            quiet_until = now + 0.4
-        since = graphics.CGEventSourceSecondsSinceLastEventType(hid, any_input)
-        fresh = since + 0.02 < previous
-        previous = since
-        pressed = bool(graphics.CGEventSourceKeyState(hid, escape))
-        if now < quiet_until:
-            escape_down = pressed
-            continue
-        if pressed and not escape_down:
-            watch.key(WM_KEYDOWN, ESC_VK, False)
-        elif fresh and not pressed:
-            watch.activity("mouse")
-        escape_down = pressed
+        poll.step(time.monotonic(), graphics.CGEventSourceSecondsSinceLastEventType(hid, any_input),
+                  bool(graphics.CGEventSourceKeyState(hid, escape)))
 
 
 def _monitor_area(near: list[float] | None) -> tuple[int, int, int, int, float] | None:

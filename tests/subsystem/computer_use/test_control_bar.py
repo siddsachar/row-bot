@@ -17,6 +17,7 @@ from row_bot.computer_use.control_bar import (
     WM_KEYDOWN,
     WM_MOUSEMOVE,
     ControlBar,
+    HidPoll,
     InputWatch,
 )
 
@@ -42,6 +43,43 @@ def test_row_bots_own_input_never_counts_as_the_persons(watch):
     made.key(WM_KEYDOWN, ESC_VK, injected=True)  # Row-Bot pressing Esc in an app is not a Stop.
 
     assert events == []
+
+
+def _mac_poll(readings: list[tuple[float, bool]], *, busy_at: set[int] = frozenset()):
+    """macOS' poll every 50 ms over HID idle times (seconds since the last event) and Esc's state."""
+
+    events: list[dict] = []
+    now = [0.0]
+    watch = InputWatch(events.append, clock=lambda: now[0])
+    poll = HidPoll(watch)
+    for index, (since, escape) in enumerate(readings):
+        now[0] = index * 0.05
+        watch.busy = index in busy_at
+        poll.step(now[0], since, escape)
+    return events
+
+
+def test_on_a_mac_steady_use_keeps_counting_as_the_persons_not_just_its_first_movement():
+    # Three seconds of the person moving the mouse: the last HID event is always a few milliseconds old.
+    events = _mac_poll([(0.008, False)] * 60)
+
+    assert len(events) == 12  # Reported every quarter second for as long as they go on.
+    assert {event["kind"] for event in events} == {"mouse"}
+
+
+def test_on_a_mac_an_idle_computer_reports_nothing_and_row_bots_own_input_doesnt_count():
+    idle = [(5.0 + index * 0.05, False) for index in range(40)]
+    assert _mac_poll(idle) == []
+
+    # Row-Bot's own click: HID activity while its action is under way and just after.
+    own = [(5.0, False)] * 4 + [(0.01, False)] * 4 + [(0.06 + index * 0.05, False) for index in range(20)]
+    assert _mac_poll(own, busy_at={4, 5, 6, 7}) == []
+
+
+def test_on_a_mac_esc_stops_once_and_isnt_also_input():
+    events = _mac_poll([(5.0, False), (0.0, True), (0.05, True), (0.1, False), (0.15, False)])
+
+    assert events == [{"event": "stop", "by": "esc"}]
 
 
 def test_the_persons_mouse_and_keys_count_but_a_nudged_desk_doesnt(watch):

@@ -638,6 +638,12 @@ export default function OverviewHome({
     .filter((item) => item.goes_out)
     .map((item) => item.id)
     .join('|');
+  // A post approved for later is kept by its chat's turn, which carries on after
+  // the approval has gone: read again as chats wait, work and finish too.
+  const busyKey = conversations
+    .filter((row) => waitingOnYou(row) || working(row))
+    .map((row) => `${row.id}:${row.activity_state ?? ''}`)
+    .join('|');
   useEffect(() => {
     if (!loadScheduledPosts) return;
     const abort = new AbortController();
@@ -648,7 +654,7 @@ export default function OverviewHome({
       () => undefined,
     );
     return () => abort.abort();
-  }, [loadScheduledPosts, reviewKey, refreshKey]);
+  }, [loadScheduledPosts, reviewKey, busyKey, refreshKey]);
   async function cancelScheduled(post: ScheduledPost) {
     if (!onCancelScheduledPost) return;
     setScheduleError('');

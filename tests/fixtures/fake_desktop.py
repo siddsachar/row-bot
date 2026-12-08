@@ -338,6 +338,29 @@ class FakeDesktop:
         return self._result({"effect": "unverifiable"})
 
 
+class FakeClock:
+    """Computer use's clock and waits: a wait moves time on at once (``meanwhile`` hears each one), and the
+    watch that ends a pause by itself is kept to run when a test says so."""
+
+    def __init__(self, now: float = 1000.0) -> None:
+        self.now = now
+        self.meanwhile: Callable[[float], None] | None = None
+        self.cancelled = False
+        self.watches: list[Callable[[], None]] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    def wait(self, seconds: float) -> bool:
+        self.now += seconds
+        if self.meanwhile is not None:
+            self.meanwhile(self.now)
+        return self.cancelled
+
+    def spawn(self, work: Callable[[], None]) -> None:
+        self.watches.append(work)
+
+
 class FakeBar:
     """The Stop bar without a window: what it was told, and the person's hand on the mouse."""
 

@@ -276,7 +276,7 @@ class PyWebViewDriver:
     def select(self, kind: str, start: str | None = None) -> str | None:
         import webview
         return _dialog_path(self._window.create_file_dialog(
-            webview.FOLDER_DIALOG if kind == "folder" else webview.OPEN_DIALOG, allow_multiple=False,
+            webview.FileDialog.FOLDER if kind == "folder" else webview.FileDialog.OPEN, allow_multiple=False,
             **({"directory": start} if start else {})))
 
     def clipboard_read(self) -> str | None:
@@ -322,7 +322,7 @@ class PyWebViewDriver:
         import webview
         try:
             selected = _dialog_path(self._window.create_file_dialog(
-                webview.SAVE_DIALOG, save_filename=suggested_name, directory=_save_folder()))
+                webview.FileDialog.SAVE, save_filename=suggested_name, directory=_save_folder()))
         except ValueError:
             return False
         if selected is None:

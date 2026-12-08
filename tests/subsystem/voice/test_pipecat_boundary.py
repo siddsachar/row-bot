@@ -73,3 +73,14 @@ print("ok")
     assert result.returncode == 0, result.stderr[-2000:]
     assert result.stdout.strip().endswith("ok")
     assert not (tmp_path / "smart_turn_audio_log").exists()
+
+
+def test_a_speech_confidence_of_one_window_is_a_plain_number():
+    import numpy
+
+    activity = pipecat_boundary.SileroActivity.__new__(pipecat_boundary.SileroActivity)
+    activity._analyzer = type("Silero", (), {"voice_confidence": lambda _self, _pcm: numpy.array([0.7], "float32")})()
+
+    confidence = activity.confidence(bytes(1024))
+
+    assert type(confidence) is float and confidence == pytest.approx(0.7)

@@ -12,6 +12,7 @@ import pytest
 
 from row_bot import sandbox_chat
 from tests.helpers.client_platform_fakes import CheckpointCommit, ScriptedAgentStream
+from tests.helpers.turn_workers import join_turn_workers, running_turn_workers
 from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
 
 pytestmark = pytest.mark.subsystem
@@ -113,6 +114,7 @@ def test_a_chat_still_answering_says_so_and_a_new_message_there_waits_its_turn(s
 
 
 def test_a_message_that_may_have_arrived_is_never_sent_twice(service, monkeypatch):
+    turns = running_turn_workers()
     fake = ScriptedAgentStream(_answer("Ran the Email replies workflow.", "ran"), _answer("Ran it again.", "again"))
     service.stream_factory = fake.stream
 
@@ -135,6 +137,8 @@ def test_a_message_that_may_have_arrived_is_never_sent_twice(service, monkeypatc
         with pytest.raises(sandbox_chat.SandboxChatError, match="It got the message") as raised:
             sandbox_chat.signed_in("box-1", lambda made: made.send("Run it again.", MODEL, chat))
         assert "don't send the message again" in str(raised.value)
+        # The second turn runs on its own thread: counted once it has ended, not while it may still be starting.
+        assert not join_turn_workers(turns, 10)
         assert len(fake.calls) == 2, "each message went once"
 
 

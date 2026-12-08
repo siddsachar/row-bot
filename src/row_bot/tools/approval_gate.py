@@ -58,6 +58,8 @@ APPROVAL_DENIED = "Approval: asked; denied by you — did not run"
 APPROVAL_FULL_AUTONOMY = "Approval: allowed by Hands-off"
 APPROVAL_CHANGED = "Approval: asked; what you approved has changed since — did not run"
 APPROVAL_ALLOWED_IN_CHAT = "Approval: allowed by you for this chat"
+REVIEWER_APPROVAL = "Approval: approved by the reviewer"
+APPROVAL_REVIEWED_SCRIPT_CHANGED = "Approval: approved by the reviewer; the script changed after the review — did not run"
 _APPROVAL_PREFIX = "Approval: "
 # Why a person-only card asks: the person's own rule, set on purpose.
 PERSON_RULE_REASON = "You asked to approve this yourself."
@@ -97,7 +99,7 @@ def refused_for_nobody(notes: Iterable[dict[str, Any]]) -> bool:
 def approved_by_reviewer(reason: str) -> str:
     """The approval line of an action the reviewer approved under Auto."""
 
-    return f"Approval: approved by the reviewer: {_reason(reason)}"
+    return f"{REVIEWER_APPROVAL}: {_reason(reason)}"
 
 
 def allowed_by_rule(words: str) -> str:
@@ -269,7 +271,8 @@ _RECORD_KEY = "row_bot_approval_question"
 def question_id(payload: dict[str, Any]) -> str:
     """A stable id for one approval question: the tool, and what its card says.
 
-    A question bound to its arguments (``binding``) is another question when they change.
+    A question bound to its arguments (``binding``) is another question when they change, and so is a
+    command whose scripts changed since it was decided (J4: a resumed run never reuses a verdict on the old one).
     """
 
     import hashlib
@@ -279,6 +282,10 @@ def question_id(payload: dict[str, Any]) -> str:
              str(payload.get("description") or "")]
     if payload.get("binding"):
         parts.append(str(payload["binding"]))
+    scripts = [f"{item.get('path')}:{item.get('sha256')}" for item in payload.get("review_files") or ()
+               if isinstance(item, dict)]
+    if scripts:
+        parts.append(json.dumps(scripts))
     raw = json.dumps(parts, ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:32]
 

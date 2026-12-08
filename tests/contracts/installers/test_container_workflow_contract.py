@@ -38,7 +38,7 @@ def test_verification_build_loads_and_smokes_without_registry_write() -> None:
     assert workflow["permissions"] == {"contents": "read"}
     assert "permissions" not in job
     assert job["if"] == "${{ github.event_name != 'release' }}"
-    assert build["uses"] == "docker/build-push-action@v6"
+    assert build["uses"] == "docker/build-push-action@v7"
     assert build["with"]["load"] == "true"
     assert build["with"]["push"] == "false"
     assert build["with"]["provenance"] == "false"

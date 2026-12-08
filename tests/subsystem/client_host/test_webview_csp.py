@@ -48,7 +48,9 @@ def test_a_bridge_result_returns_to_the_page_without_eval(monkeypatch) -> None:
                              run_js=run_js, evaluate_js=evaluate_js)
     util.js_bridge_call(window, "double", [21], "call-1")
     assert answered.wait(5)
-    assert '_returnValues["double"]["call-1"]' in sent[0] and "42" in sent[0]
+    # The page's own callback for this call gets the value (pywebview names that
+    # table differently across versions; the call's keys are what matter).
+    assert '["double"]["call-1"]' in sent[0] and "42" in sent[0]
 
 
 def test_windows_keeps_pywebviews_own_bridge(monkeypatch) -> None:

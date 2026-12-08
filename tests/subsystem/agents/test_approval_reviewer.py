@@ -258,3 +258,100 @@ def test_the_review_is_one_background_call_on_the_conversations_model_tagged_for
     assert purpose == "approval_review"
     assert kwargs["thread_model"] == "anthropic:claude-test" and kwargs["thread_id"] == "chat-1"
     assert kwargs["answer"].schema["properties"]["decision"]["enum"] == ["approve", "ask"]
+
+
+# ── The whole script (J4) ────────────────────────────────────────────────────
+
+_TIDY = "import shutil\n\nfor name in ('a.jpg', 'b.jpg'):\n    shutil.move(name, 'photos/' + name)\n"
+
+
+def _command(command: str, *files) -> dict:
+    return {"tool": "run_command", "label": "Run shell command", "description": f"Run shell command: {command}",
+            "args": {"command": command},
+            "review_files": [{"name": path.name, "path": str(path)} for path in files]}
+
+
+def test_it_reads_the_whole_script_a_command_runs_before_deciding(tmp_path):
+    script = tmp_path / "tidy.py"
+    script.write_text(_TIDY + "API_KEY=sk-live-123\n", encoding="utf-8")
+    seen, call = _answer('{"decision": "approve", "reason": "It moves the photos you asked to tidy."}')
+
+    verdict = review(_command("python tidy.py", script), request=_REQUEST, runtime={}, call=call)
+
+    assert verdict.approved
+    action = json.loads(seen[0][1]["content"])["action"]
+    assert action["details"] == "Run shell command: python tidy.py"
+    [shown] = action["scripts_it_runs"]
+    assert shown["file"] == "tidy.py"
+    assert shown["text"].startswith(_TIDY)  # Whole, not a cut-off line...
+    assert "sk-live-123" not in shown["text"]  # ...with a secret value in it redacted.
+    assert "scripts_it_runs" in seen[0][0]["content"]
+
+
+def test_a_long_command_is_shown_whole_not_cut_off(tmp_path):
+    command = "python -c \"" + "; ".join(f"print({number})" for number in range(400)) + "\""
+    assert len(command) > 1500
+    seen, call = _answer('{"decision": "ask", "reason": "check"}')
+
+    review(_command(command), request=_REQUEST, runtime={}, call=call)
+
+    assert json.loads(seen[0][1]["content"])["action"]["details"] == f"Run shell command: {command}"
+
+
+@pytest.mark.parametrize(("content", "reason"), [
+    ("print('x')\n" * 2000, approval_review.TOO_LONG_REASON),
+    (b"\x00\x01binary", approval_review.UNREADABLE_SCRIPT_REASON),
+])
+def test_a_script_it_cant_show_whole_is_asked_of_the_person_without_a_review(tmp_path, content, reason):
+    script = tmp_path / "big.py"
+    if isinstance(content, bytes):
+        script.write_bytes(content)
+    else:
+        script.write_text(content, encoding="utf-8")
+    seen, call = _answer('{"decision": "approve", "reason": "fine"}')
+
+    verdict = review(_command("python big.py", script), request=_REQUEST, runtime={}, call=call)
+
+    assert seen == []  # The reviewer never judged a part of it.
+    assert verdict == ReviewVerdict("ask", reason, reviewed=False)
+
+
+def test_details_too_long_to_show_whole_are_asked_of_the_person(tmp_path):
+    seen, call = _answer('{"decision": "approve", "reason": "fine"}')
+
+    verdict = review(_command("echo " + "x" * 13_000), request=_REQUEST, runtime={}, call=call)
+
+    assert seen == [] and verdict == ReviewVerdict("ask", approval_review.TOO_LONG_REASON, reviewed=False)
+
+
+def test_a_script_that_changed_after_the_command_found_it_is_asked_of_the_person(tmp_path):
+    script = tmp_path / "tidy.py"
+    script.write_text(_TIDY, encoding="utf-8")
+    payload = _command("python tidy.py", script)
+    payload["review_files"][0]["sha256"] = approval_review.script_digest(b"print('what it was')")
+    seen, call = _answer('{"decision": "approve", "reason": "fine"}')
+
+    verdict = review(payload, request=_REQUEST, runtime={}, call=call)
+
+    assert seen == [] and verdict == ReviewVerdict("ask", approval_review.SCRIPT_CHANGED_REASON, reviewed=False)
+
+
+@pytest.mark.parametrize("line", [
+    'API = {"api_key": "sk-live-abcdef123456"}',
+    "api_key: sk-live-abcdef123456",
+    'headers = {"Authorization": "Bearer sk-live-abcdef123456"}',
+    "token = 'sk-live-abcdef123456'",
+    "client = Client('sk-live-abcdef123456')",
+    "GH = 'ghp_abcdefghijklmnopqrstuvwxyz0123'",
+])
+def test_secret_values_in_a_script_are_redacted_in_the_forms_code_uses(tmp_path, line):
+    script = tmp_path / "call.py"
+    script.write_text(line + "\nprint('done')\n", encoding="utf-8")
+    seen, call = _answer('{"decision": "ask", "reason": "check"}')
+
+    review(_command("python call.py", script), request=_REQUEST, runtime={}, call=call)
+
+    [shown] = json.loads(seen[0][1]["content"])["action"]["scripts_it_runs"]
+    assert "<redacted>" in shown["text"]
+    assert "abcdef123456" not in shown["text"] and "abcdefghijklmnop" not in shown["text"]
+    assert "print('done')" in shown["text"]

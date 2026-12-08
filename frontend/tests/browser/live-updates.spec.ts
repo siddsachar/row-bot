@@ -140,8 +140,12 @@ test('Monitor counts a background run and the sidebar says its approval waits (B
     name: 'Workflow runs: 1 in the last 24 hours',
   });
   const inMonitor = await startRun(page, lane, streams);
+  // The run's own row says so. The sidebar's total counts what other specs on
+  // the shared fixture app left waiting too ("2 things need you", CI 6 Dec).
   await expect(
-    sidebar(page).getByText('1 approval is waiting', { exact: true }),
+    sidebar(page)
+      .getByRole('button', { name: RUN })
+      .getByRole('img', { name: 'Waiting for approval' }),
   ).toBeVisible({ timeout: RAISED_MS });
   expect(streams(), 'the live stream stayed open').toBe(1);
   await writeEvidence(info, 'background-run-monitor-timing', inMonitor);

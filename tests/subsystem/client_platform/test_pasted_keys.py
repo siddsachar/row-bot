@@ -46,10 +46,16 @@ def _answered(label: str, *before):
 
 
 def _stored() -> bytes:
-    """Every byte this profile keeps on disk: history, drafts, queue, memory and their logs."""
+    """Every byte this profile keeps on disk: history, drafts, queue, memory and their logs.
+
+    A SQLite ``-shm`` file is only the write-ahead log's index (the rows are in the
+    database and its ``-wal``), and Windows refuses to read it while a connection
+    holds its locks, so it is left out.
+    """
     from row_bot.data_paths import get_row_bot_data_dir
 
-    return b"".join(path.read_bytes() for path in Path(get_row_bot_data_dir()).rglob("*") if path.is_file())
+    return b"".join(path.read_bytes() for path in Path(get_row_bot_data_dir()).rglob("*")
+                    if path.is_file() and not path.name.endswith("-shm"))
 
 
 def _user_rows(service) -> list[dict]:
