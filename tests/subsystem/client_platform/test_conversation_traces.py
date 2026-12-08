@@ -263,6 +263,7 @@ def test_skill_specialization_exposes_only_reviewed_bounded_metadata():
         "link_id": "",
         "project_id": "",
         "setting_change": None,
+        "pin_id": "",
         "sandbox_id": "",
         "reply": "",
     }
