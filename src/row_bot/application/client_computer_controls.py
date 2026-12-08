@@ -50,7 +50,9 @@ def _service(computer: Any | None) -> Any | None:
     if computer is not None:
         return computer
     module = sys.modules.get("row_bot.computer_use.service")
-    return module.get_computer_use_service() if module is not None else None
+    # Still being imported by another thread, it has no getter yet and no session either (B218).
+    getter = getattr(module, "get_computer_use_service", None)
+    return getter() if getter is not None else None
 
 
 def _status(computer: Any | None) -> dict[str, Any]:
