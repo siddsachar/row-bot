@@ -1609,7 +1609,20 @@ def _surface_button_messages(thread_id: str) -> list[dict[str, Any]]:
 
 async def _send_slack_surface_buttons(client, channel_id: str, thread_id: str, *,
                                       thread_ts: str | None = None) -> None:
-    """After a reply that drew an interface, its buttons; nothing when it has none."""
+    """After a reply that drew an interface, the photos of the products it showed (one upload, numbered as the
+    words number them), then its buttons; nothing when it has neither."""
+    from row_bot.channels import surface_buttons
+
+    for album in await asyncio.to_thread(surface_buttons.albums, thread_id):
+        try:
+            await client.files_upload_v2(
+                channel=channel_id,
+                file_uploads=[{"content": photo.data, "filename": photo.filename, "title": photo.caption}
+                              for photo in album],
+                **({"thread_ts": thread_ts} if thread_ts else {}),
+            )
+        except Exception:
+            log.warning("A reply's product photos could not be sent to Slack", exc_info=True)
     for message in _surface_button_messages(thread_id):
         try:
             await client.chat_postMessage(channel=channel_id, **message,

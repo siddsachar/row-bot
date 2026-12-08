@@ -776,9 +776,23 @@ def _make_discord_surface_view(buttons: list[tuple[str, str]]):
 
 
 async def _send_discord_surface_buttons(channel, thread_id: str) -> None:
-    """After a reply that drew an interface, its buttons; nothing when it has none."""
+    """After a reply that drew an interface, the photos of the products it showed (one message, numbered as the
+    words number them), then its buttons; nothing when it has neither."""
+    import io
+
     from row_bot.channels import surface_buttons
 
+    try:
+        import discord
+    except Exception:
+        discord = None
+    for album in await asyncio.to_thread(surface_buttons.albums, thread_id) if discord is not None else []:
+        try:
+            await channel.send(" · ".join(photo.caption for photo in album), files=[
+                discord.File(io.BytesIO(photo.data), filename=photo.filename, description=photo.caption)
+                for photo in album])
+        except Exception:
+            log.warning("A reply's product photos could not be sent to Discord", exc_info=True)
     for offer in surface_buttons.offers("discord", thread_id):
         view = _make_discord_surface_view(offer.buttons)
         if view is None:

@@ -36,5 +36,7 @@ def test_products_in_an_interface_read_as_numbered_named_links_in_a_chat_app():
     lines = [line for line in words.splitlines() if line[:2] in {"1.", "2.", "3."}]
     assert lines[0].startswith("1. [Stoneware Teapot](https://shop.example/teapot): 34.50 GBP, in stock, "
                                "at Pottery Lane, checked ")
-    assert lines[2].startswith("3. [Glass Kettle](https://kettles.example/glass): 29.00 GBP, at kettles.example")
+    # The teapot in the comparison keeps its number: each product is numbered once.
+    assert len(lines) == 2
+    assert lines[1].startswith("2. [Glass Kettle](https://kettles.example/glass): 29.00 GBP, at kettles.example")
     assert "prod-" not in words and "rowbot-ui" not in words

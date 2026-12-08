@@ -1015,6 +1015,16 @@ def chart_points(component: dict[str, Any], data: Any, scope: Any) -> tuple[list
 def surface_text(surface: dict[str, Any]) -> str:
     """The surface in plain words, for copying, search and places that show only text (chat apps)."""
 
+    return _words(surface)[0]
+
+
+def shown_products(surface: dict[str, Any]) -> list[str]:
+    """The products the surface shows, each once, in the order its words number them (a chat app's album)."""
+
+    return _words(surface)[1]
+
+
+def _words(surface: dict[str, Any]) -> tuple[str, list[str]]:
     by_id = {component["id"]: component for component in surface["components"]}
     data = surface.get("dataModel") or {}
     lines: list[str] = []
@@ -1091,6 +1101,8 @@ def surface_text(surface: dict[str, Any]) -> str:
             from row_bot.product_reader import line
 
             for product_id in [component["product"]] if kind == "Product" else component["products"]:
+                if product_id in shown:  # a card's product in a comparison keeps its number
+                    continue
                 shown.append(product_id)
                 lines.append(f"{len(shown)}. {line(product_id) or 'A product Row-Bot read earlier'}")
         elif kind == "Tabs":
@@ -1122,7 +1134,7 @@ def surface_text(surface: dict[str, Any]) -> str:
 
     walk("root", None, 0)
     text = "\n".join(line for line in lines if line)
-    return text[:MAX_TEXT_CHARS]
+    return text[:MAX_TEXT_CHARS], shown
 
 
 def _label(button: dict[str, Any], by_id: dict[str, dict[str, Any]], data: Any, scope: Any) -> str:
