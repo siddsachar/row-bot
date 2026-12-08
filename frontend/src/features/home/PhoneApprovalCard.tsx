@@ -31,7 +31,8 @@ function answersInline(view: ApprovalView): boolean {
     view.setup?.kind !== 'folder' &&
     view.setup?.kind !== 'clone' &&
     !view.x_post &&
-    !view.price
+    !view.price &&
+    !view.payment
   );
 }
 

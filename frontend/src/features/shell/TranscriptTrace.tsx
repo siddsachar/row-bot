@@ -527,6 +527,7 @@ export default function TranscriptTrace({
   groups,
   live,
   computer = '',
+  browser = '',
   offerBrowser = false,
   children,
 }: {
@@ -540,6 +541,8 @@ export default function TranscriptTrace({
    * OK"): a computer step in progress says it, as the browser's step names its action.
    */
   computer?: string;
+  /** What Row-Bot's browser waits on now ("Waiting for your bank"): the live step line says it. */
+  browser?: string;
   /** Always-visible content anchored below the row, such as an approval. */
   children?: ReactNode;
 }) {
@@ -630,23 +633,25 @@ export default function TranscriptTrace({
         ? 'Paused while you use the computer'
         : live?.waiting
           ? waitingWords
-          : current
-            ? [
-                current.app?.tool
-                  ? `${current.app.name} · ${current.app.tool}`
-                  : stepVerb(current.canonical_name, 'pending'),
-                computing ? '' : keyArgument(current.safe_input),
-              ]
-                .filter(Boolean)
-                // "Saving a memory · person": the detail apart from the verb.
-                .join(' · ')
-            : running && live?.writing
-              ? `${live.writing}…`
-              : running && (live?.thinking || !steps.length)
-                ? 'Thinking…'
-                : running
-                  ? `Working · ${summary.total} ${summary.total === 1 ? 'tool' : 'tools'} so far`
-                  : activityLabel(summary);
+          : browser && running
+            ? browser
+            : current
+              ? [
+                  current.app?.tool
+                    ? `${current.app.name} · ${current.app.tool}`
+                    : stepVerb(current.canonical_name, 'pending'),
+                  computing ? '' : keyArgument(current.safe_input),
+                ]
+                  .filter(Boolean)
+                  // "Saving a memory · person": the detail apart from the verb.
+                  .join(' · ')
+              : running && live?.writing
+                ? `${live.writing}…`
+                : running && (live?.thinking || !steps.length)
+                  ? 'Thinking…'
+                  : running
+                    ? `Working · ${summary.total} ${summary.total === 1 ? 'tool' : 'tools'} so far`
+                    : activityLabel(summary);
   // Screen readers hear the state change, never the ticking seconds.
   const announcement = !live
     ? ''
@@ -658,17 +663,19 @@ export default function TranscriptTrace({
           ? 'Paused while you use the computer'
           : live.waiting
             ? waitingWords
-            : current
-              ? current.app?.tool
-                ? `${current.app.name} · ${current.app.tool}`
-                : stepVerb(current.canonical_name, 'pending')
-              : answering
-                ? 'Answering'
-                : running
-                  ? live.thinking || !steps.length
-                    ? 'Thinking'
-                    : 'Working'
-                  : '';
+            : browser && running
+              ? browser
+              : current
+                ? current.app?.tool
+                  ? `${current.app.name} · ${current.app.tool}`
+                  : stepVerb(current.canonical_name, 'pending')
+                : answering
+                  ? 'Answering'
+                  : running
+                    ? live.thinking || !steps.length
+                      ? 'Thinking'
+                      : 'Working'
+                    : '';
   // A finished turn that used Row-Bot's browser offers its pane, as the live step did (U16).
   const usedBrowser =
     offerBrowser &&

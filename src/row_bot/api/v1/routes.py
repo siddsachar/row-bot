@@ -12514,6 +12514,7 @@ def create_router(
                 "x_post",
                 "setting_change",
                 "price",
+                "payment",
                 "sandbox",
                 "sandbox_keep",
                 "policy_revision",

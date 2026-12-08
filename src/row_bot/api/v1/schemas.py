@@ -9915,6 +9915,23 @@ class ApprovalPrice(WireModel):
     basis: str = Field(default="", max_length=160)
 
 
+class ApprovalPaymentItem(WireModel):
+    """One thing a payment pays for, with its price in words."""
+
+    name: str = Field(min_length=1, max_length=120)
+    price: str = Field(min_length=1, max_length=64)
+
+
+class ApprovalPayment(WireModel):
+    """The payment card (PAY0): the total in words ("£60.00"), how Row-Bot pays once the person says yes, and a
+    warning only when one applies (an earlier payment to the same payee may have gone through)."""
+
+    total: str = Field(min_length=1, max_length=64)
+    how: str = Field(default="", max_length=320)
+    warning: str = Field(default="", max_length=320)
+    items: list[ApprovalPaymentItem] = Field(default_factory=list, max_length=20)
+
+
 class ApprovalQuestionOption(WireModel):
     """One option of a question card; the recommended one carries its own tag."""
 
@@ -10061,6 +10078,8 @@ class ApprovalRequired(WireModel):
     setting_change: SettingChange | None = None
     # A paid picture or video: what it costs, roughly (D4).
     price: ApprovalPrice | None = None
+    # A payment (PAY0): its card shows the total first.
+    payment: ApprovalPayment | None = None
     # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
     sandbox: SandboxAsking | None = None
     sandbox_keep: SandboxKeep | None = None
@@ -11457,6 +11476,8 @@ class ApprovalView(WireModel):
     setting_change: SettingChange | None = None
     # A paid picture or video: what it costs, roughly (D4).
     price: ApprovalPrice | None = None
+    # A payment (PAY0): its card shows the total first.
+    payment: ApprovalPayment | None = None
     # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
     sandbox: SandboxAsking | None = None
     sandbox_keep: SandboxKeep | None = None

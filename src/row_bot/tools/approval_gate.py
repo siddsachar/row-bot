@@ -667,6 +667,8 @@ CALENDAR_GUESTS_RISK = ("invites other people to an event, or tells its guests o
                         "which only the person approves")
 PAYMENT_RISK = "pays, buys, books or moves money, which only the person approves"
 PAYMENT_REASON = "Only you can approve payments."
+# What the model is told when the person says no to a payment card.
+SAID_NO_TO_PAYING = "The person said no; Row-Bot didn't pay. Don't look for another way to pay unless they ask."
 # Risks the Auto reviewer never accepts for the person: they go straight to the person's card.
 _PERSON_ONLY_RISKS = {GIT_IDENTITY_RISK: "Only you can choose the name and email your commits are from.",
                       X_POST_RISK: "Only you can approve what goes out on X in your name.",

@@ -213,6 +213,53 @@ it('reads a question card as a question, never an approval (R7)', () => {
   expect(row()).not.toHaveTextContent(/approval/);
 });
 
+it('says what Row-Bot’s browser waits on while its step runs (PAY3)', () => {
+  const clicking: TranscriptTraceGroup[] = [
+    {
+      ...groups[0],
+      status: 'pending',
+      items: [
+        {
+          ...groups[0].items[0],
+          canonical_name: 'browser_click',
+          safe_input: '{"ref": "e12"}',
+          status: 'pending',
+          content_ref: '',
+        },
+      ],
+    },
+  ];
+  const line = () => row().querySelector('.activity-summary-text');
+  const { rerender } = render(
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={clicking}
+      browser="Waiting for your bank"
+      live={{ running: true }}
+    />,
+  );
+  expect(line()).toHaveTextContent(/^Waiting for your bank$/);
+  expect(screen.getByRole('status')).toHaveTextContent('Waiting for your bank');
+  // The payment card's wait is the turn's own: it says approval, as any card does.
+  rerender(
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={clicking}
+      browser="Waiting for your OK in the chat"
+      live={{ running: true, waiting: true }}
+    />,
+  );
+  expect(line()).toHaveTextContent(/^Waiting for your approval$/);
+  rerender(
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={clicking}
+      live={{ running: true }}
+    />,
+  );
+  expect(line()).not.toHaveTextContent(/Waiting/);
+});
+
 it('says in plain words what a computer step in progress is doing', () => {
   const computing: TranscriptTraceGroup[] = [
     {
