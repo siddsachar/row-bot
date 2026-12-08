@@ -62,13 +62,14 @@ def _entries(kind: _Kind) -> list[Path]:
         return []
 
 
-def _part_files(roots: list[Path]) -> list[Path]:
-    """Every ``.part`` file under these folders, leaving out Learning's, the sandboxes' and any link."""
+def _part_files(roots: list[Path], skip: set[Path]) -> list[Path]:
+    """Every ``.part`` file under these folders, leaving out Learning's, the sandboxes', those in *skip* and any
+    link."""
     found: list[Path] = []
     for root in roots:
         for folder, names, files in os.walk(root):
             names[:] = [name for name in names if not name.startswith("learning") and name != "sandboxes"
-                        and not _linked(Path(folder) / name)]
+                        and not _linked(Path(folder) / name) and Path(folder) / name not in skip]
             found.extend(Path(folder) / name for name in files if name.endswith(".part"))
     return found
 
@@ -128,12 +129,14 @@ def clean_up(*, now: float | None = None) -> dict[str, int]:
     """Apply the rule to each kind, and the idle-sandbox rule; what went, as counts by kind and bytes freed."""
     from row_bot import disk_space, sandboxes
     from row_bot.data_paths import downloads_dir, get_row_bot_data_dir
+    from row_bot.video_projects import projects_root
 
     moment = time.time() if now is None else now
     data = get_row_bot_data_dir(create=False)
     groups = [(kind.words, _entries(kind)) for kind in _kinds(data, _workspace())]
     roots = [data] + [folder for folder in [downloads_dir()] if folder.resolve() != data.resolve()]
-    groups.append((("unfinished temporary file", "unfinished temporary files"), _part_files([root for root in roots if root.is_dir()])))
+    parts = _part_files([root for root in roots if root.is_dir()], skip={projects_root()})  # Video drafts: lane 4's.
+    groups.append((("unfinished temporary file", "unfinished temporary files"), parts))
     counts: dict[tuple[str, str], int] = {}
     freed = 0
     for words, paths in groups:

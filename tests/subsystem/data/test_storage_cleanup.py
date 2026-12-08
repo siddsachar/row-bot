@@ -68,6 +68,40 @@ def test_of_each_kind_the_newest_three_stay_and_older_ones_past_30_days_go(folde
                                      "1 unfinished temporary file (1 MB). The newest 3 of each are kept."}]
 
 
+def _link(link: Path, target: Path) -> None:
+    """A folder link: a symlink, or on Windows without the right to make one, a junction."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+
+
+def test_never_a_link_nor_what_it_points_to_nor_a_video_draft(folders, tmp_path):
+    """A link named like a leftover, a link to a folder of old .part files, and video drafts' temporary files stay,
+    however old, even where the rule would take the oldest of a kind."""
+    from row_bot.storage_cleanup import clean_up
+
+    data, _workspace, notes = folders
+    elsewhere = tmp_path / "elsewhere"
+    old_files = [_made(elsewhere / f"photo-{index}.part", 400) for index in range(4)]
+    asides = [_made(data / f"before-restore-2026010{index}", 1, folder=True) for index in range(3)]
+    _link(data / "before-restore-20250101", elsewhere)
+    _link(data / "media" / "linked", elsewhere)
+    drafts = [_made(data / "video-projects" / "chat" / f"project.json.{index}.part", 400) for index in range(4)]
+
+    clean_up()
+
+    assert (data / "before-restore-20250101").exists() and all(path.exists() for path in asides)
+    assert all(path.exists() for path in old_files), "nothing behind a link is touched"
+    assert all(path.exists() for path in drafts), "video drafts are the video projects' own"
+    assert notes == []
+
+
 def test_nothing_old_enough_deletes_nothing_and_notes_nothing(folders):
     from row_bot.storage_cleanup import clean_up
 
