@@ -17,6 +17,11 @@ class Outcome:
     reference: str = ""
 
 
+class NotPrepared(Exception):
+    """``prepare`` found the payment isn't what the person approved (the page's total or address changed): its
+    words say what changed, and nothing is sent."""
+
+
 class Provider(Protocol):
     """One way to pay. Every call is keyed by ``payment.id``, so a repeat never pays twice."""
 
