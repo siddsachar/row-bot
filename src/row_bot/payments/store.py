@@ -126,6 +126,16 @@ def with_status(statuses: Iterable[str]) -> list[Payment]:
     return [_payment(row) for row in rows]
 
 
+def unsettled(payee_host: str, *, leaving_out: str = "") -> list[Payment]:
+    """Payments to *payee_host* that were sent, or may have been, with no clear answer yet; oldest first."""
+
+    with _db() as db:
+        rows = db.execute(f"SELECT {_COLUMNS} FROM payments WHERE payee_host = ? AND id != ? "
+                          "AND status IN ('submitting', 'unsure') ORDER BY created_at",
+                          (payee_host, leaving_out)).fetchall()
+    return [_payment(row) for row in rows]
+
+
 def events(payment_id: str) -> list[tuple[str, str]]:
     """What happened to a payment, oldest first: (status, detail)."""
 

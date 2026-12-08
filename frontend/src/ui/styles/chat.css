@@ -1445,6 +1445,56 @@ button.conversation-waiting-chip:hover {
   align-self: center;
 }
 /* A paid picture or video (D4): its price, then where it comes from, quieter. */
+/* The payment card (PAY0): the total is the card's main fact; a warning is its own note. */
+.approval-card-payment {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.approval-card-payment-items {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+.approval-card-payment-items li,
+.approval-card-payment-total {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.approval-card-payment-total {
+  margin: 0;
+  align-items: baseline;
+}
+.approval-card-payment-total span {
+  color: var(--text-secondary);
+}
+.approval-card-payment-total strong {
+  color: var(--text-primary);
+  font-size: var(--text-17);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.approval-card-payment-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--status-warning-border);
+  border-radius: var(--radius-control);
+  background: var(--status-warning-background);
+  color: var(--status-warning-text);
+  font-size: var(--text-13);
+}
+.approval-card-payment-warning svg {
+  flex: none;
+  margin-top: 2px;
+}
 .approval-card-price {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1512,12 +1562,16 @@ button.conversation-waiting-chip:hover {
 }
 .approval-card-decide {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
 }
+/* A longer answer ("I’ve checked, pay again") wraps inside its half, never past it. */
 .approval-card-decide .button {
   justify-content: center;
   min-height: 44px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
 }
 .approval-detail .approval-card-decide {
   margin-top: 8px;

@@ -1556,6 +1556,28 @@ class BrowserEngine:
             return f"Closed {selected.id}."
         return "Use list, switch, new or close."
 
+    def page_text(self, chat_id: str) -> tuple[str, str]:
+        """The conversation's page address and its text with its frames' (a checkout's total, its bank check)."""
+
+        if not self.running:
+            self.ensure_started()
+
+        async def run() -> tuple[str, str]:
+            chat = self._chat(chat_id)
+            assert chat.lock is not None
+            async with chat.lock:
+                tab = await self._agent_tab(chat)
+                parts: list[str] = []
+                for frame in list(tab.page.frames):
+                    try:
+                        parts.append(str(await frame.evaluate(
+                            "() => document.body ? document.body.innerText : ''") or ""))
+                    except Exception:
+                        continue
+                return str(tab.page.url or ""), "\n\n".join(part.strip() for part in parts if part.strip())
+
+        return self._run(run, timeout=60.0)
+
     def extract(self, chat_id: str, ref: str | None = None) -> str:
         """The text of the conversation's page (or one element), bounded."""
 
