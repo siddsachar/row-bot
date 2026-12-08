@@ -5651,3 +5651,21 @@ button.attachment-tile-face:hover {
     outline-offset: 2px;
   }
 }
+/* A key kept out of the person's message (V17): a quiet chip where it was. */
+.kept-out-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px 1px 6px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 10%, transparent);
+  color: var(--text-secondary);
+  font-size: 0.875em;
+  line-height: 1.4;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+.kept-out-inline svg {
+  flex: none;
+}
