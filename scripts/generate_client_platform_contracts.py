@@ -528,6 +528,7 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/lifecycle", None, "ArtifactLifecycleState"),
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/design-controls", None, "DesignControlsState"),
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/assets/{asset_id}/thumbnail", None, "bytes"),
+    ("get", "/conversations/{conversation_id}/products/{product_id}/images/{number}", None, "bytes"),
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/design-review", None, "DesignReviewState"),
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/presentation", None, "DesignPresentationState"),
     ("post", "/conversations/{conversation_id}/artifacts/{binding_id}/preset-review", "ArtifactPresetReviewRequest", "ArtifactPresetReview"),
