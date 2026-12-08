@@ -411,8 +411,7 @@ def test_read_aloud_health_is_never_an_alarm_on_a_new_profile(tmp_path, monkeypa
     """Kokoro not yet downloaded is a note in Health, not a Home alarm; once installed it names the voice."""
     from row_bot import status_checks, tts
 
-    monkeypatch.setattr(tts, "_MODEL_PATH", tmp_path / "kokoro.onnx")
-    monkeypatch.setattr(tts, "_VOICES_PATH", tmp_path / "voices.bin")
+    monkeypatch.setattr(tts, "kokoro_dir", lambda: tmp_path)
     monkeypatch.setattr(tts, "_SETTINGS_PATH", tmp_path / "tts_settings.json")
     # Never set up a voice: a note in Monitor, not a warning Home shows (G7).
     missing = status_checks.check_tts()
@@ -421,8 +420,8 @@ def test_read_aloud_health_is_never_an_alarm_on_a_new_profile(tmp_path, monkeypa
     (tmp_path / "tts_settings.json").write_text('{"voice": "af_heart"}', encoding="utf-8")
     assert status_checks.check_tts().status == "warn"
 
-    (tmp_path / "kokoro.onnx").write_bytes(b"model")
-    (tmp_path / "voices.bin").write_bytes(b"voices")
+    tts.model_path().write_bytes(b"model")
+    tts.voices_path().write_bytes(b"voices")
     installed = status_checks.check_tts()
     assert installed.status == "ok"
     assert installed.detail == f"Kokoro · {tts.TTSService().voice}"

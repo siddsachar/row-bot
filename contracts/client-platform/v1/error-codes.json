@@ -605,6 +605,7 @@
     "rule_not_eligible": 409,
     "rules_full": 409,
     "rules_unavailable": 503,
+    "runtime_disk_full": 507,
     "runtime_installation_command_unavailable": 404,
     "runtime_installation_owner_unavailable": 409,
     "runtime_installation_pending": 409,

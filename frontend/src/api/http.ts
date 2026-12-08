@@ -743,6 +743,18 @@ export class HttpTransport implements ClientTransport {
   noteProactiveBoundary(boundary: wire.ProactiveBoundary) {
     return wire.noteProactiveBoundary(this.base, this.session(), boundary);
   }
+  downloadsLocation(signal?: AbortSignal) {
+    return wire.getDownloadsLocation(this.base, this.session(), signal);
+  }
+  planDownloadsMove(body: wire.DownloadsMoveRequest, signal?: AbortSignal) {
+    return wire.planDownloadsMove(this.base, this.session(), body, signal);
+  }
+  startDownloadsMove(body: wire.DownloadsMoveRequest) {
+    return wire.startDownloadsMove(this.base, this.session(), body);
+  }
+  cancelDownloadsMove() {
+    return wire.cancelDownloadsMove(this.base, this.session());
+  }
   rowBotSandboxes(signal?: AbortSignal) {
     return wire.getRowBotSandboxes(this.base, this.session(), signal);
   }

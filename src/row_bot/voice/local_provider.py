@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.voice.provider_base import Heard, VoiceProviderStatus
 
 
@@ -41,8 +40,14 @@ class SenseVoiceRuntimeStatus:
     missing_packages: tuple[str, ...] = ()
 
 
+# About what the SenseVoice snapshot takes on disk (its model and tokenizer files, 0.9 GB measured).
+SENSEVOICE_DOWNLOAD_BYTES = 1_000_000_000
+
+
 def sensevoice_cache_dir() -> Path:
-    return get_row_bot_data_dir() / "cache" / "sensevoice"
+    from row_bot.data_paths import downloads_dir
+
+    return downloads_dir() / "cache" / "sensevoice"
 
 
 def sensevoice_platform_support() -> tuple[bool, str]:
@@ -158,6 +163,9 @@ def install_sensevoice_model(
         snapshot_downloader = snapshot_download
 
     destination = Path(cache_dir or sensevoice_cache_dir())
+    from row_bot import disk_space
+
+    disk_space.require(destination, SENSEVOICE_DOWNLOAD_BYTES)
     destination.mkdir(parents=True, exist_ok=True)
     downloaded_path = snapshot_downloader(
         DEFAULT_FUNASR_MODEL,

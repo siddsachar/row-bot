@@ -23,14 +23,19 @@ SAMPLE_RATE = 16_000        # 16 kHz — required by Whisper
 # Whisper
 _DEFAULT_WHISPER_SIZE = "small"
 _WHISPER_SIZES = frozenset({"tiny", "base", "small", "medium"})
+# What each faster-whisper model (int8 CTranslate2) takes on disk, rounded up: checked before a download.
+_WHISPER_BYTES = {"tiny": 80_000_000, "base": 150_000_000, "small": 500_000_000, "medium": 1_550_000_000}
 
 # Data directory
 _DATA_DIR = get_row_bot_data_dir()
 _VOICE_SETTINGS_FILE = _DATA_DIR / "voice_settings.json"
-_WHISPER_CACHE_DIR = Path(
-    os.environ.get("ROW_BOT_WHISPER_CACHE_DIR")
-    or (_DATA_DIR / "cache" / "whisper")
-)
+
+
+def whisper_cache_dir() -> Path:
+    """Where the Whisper models are kept: ``ROW_BOT_WHISPER_CACHE_DIR``, else the models-and-runtimes location."""
+    from row_bot.data_paths import downloads_dir
+
+    return Path(os.environ.get("ROW_BOT_WHISPER_CACHE_DIR") or (downloads_dir() / "cache" / "whisper"))
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -96,12 +101,13 @@ class VoiceService:
         onnxruntime_telemetry.switch_off()
         from faster_whisper import WhisperModel
 
-        _WHISPER_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        cache = whisper_cache_dir()
+        cache.mkdir(parents=True, exist_ok=True)
         self._whisper_model = WhisperModel(
             self._whisper_size,
             device="cpu",
             compute_type="int8",
-            download_root=str(_WHISPER_CACHE_DIR),
+            download_root=str(cache),
             local_files_only=not allow_download,
         )
         logger.info("Loaded Whisper model: %s (cpu/int8)", self._whisper_size)
@@ -112,11 +118,15 @@ class VoiceService:
         if self._whisper_model is not None:
             return True
         model_name = f"models--Systran--faster-whisper-{self._whisper_size}"
-        model_dir = _WHISPER_CACHE_DIR / model_name
+        model_dir = whisper_cache_dir() / model_name
         return model_dir.is_dir() and any(model_dir.iterdir())
 
     def install_whisper_model(self) -> None:
-        """Explicitly download and load the selected Whisper model."""
+        """Explicitly download and load the selected Whisper model (refused first when the disk is short)."""
+        if not self.whisper_model_available():
+            from row_bot import disk_space
+
+            disk_space.require(whisper_cache_dir(), _WHISPER_BYTES.get(self._whisper_size, _WHISPER_BYTES["medium"]))
         self._ensure_whisper(allow_download=True)
 
     def sensevoice_status(self):

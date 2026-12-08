@@ -27,7 +27,7 @@ def _isolated_voice_data(
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(data_dir))
     monkeypatch.setattr(voice, "_DATA_DIR", data_dir)
     monkeypatch.setattr(voice, "_VOICE_SETTINGS_FILE", data_dir / "voice_settings.json")
-    monkeypatch.setattr(voice, "_WHISPER_CACHE_DIR", data_dir / "cache" / "whisper")
+    monkeypatch.setattr(voice, "whisper_cache_dir", lambda: data_dir / "cache" / "whisper")
 
 
 def _snapshot(path: Path) -> Path:
@@ -304,7 +304,7 @@ def test_browser_voice_uses_the_whisper_size_saved_after_start() -> None:
     data_dir.mkdir(parents=True)
     service = VoiceService()
     browser = _browser(service)
-    cached = voice._WHISPER_CACHE_DIR / "models--Systran--faster-whisper-base"
+    cached = voice.whisper_cache_dir() / "models--Systran--faster-whisper-base"
     cached.mkdir(parents=True)
     (cached / "model.bin").write_bytes(b"synthetic weights")
 

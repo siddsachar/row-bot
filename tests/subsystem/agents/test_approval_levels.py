@@ -94,6 +94,37 @@ def test_full_autonomy_allows_without_asking_anyone_and_records_it(reviewer):
     assert asked == [] and reviewer["seen"] == []
 
 
+def test_learning_reads_a_payments_decision_but_no_other_person_only_question(monkeypatch, reviewer):
+    from row_bot import agent, learning
+
+    seen: list[tuple] = []
+    monkeypatch.setattr(learning, "is_enabled", lambda: True)
+    monkeypatch.setattr(agent, "note_learning_approval",
+                        lambda payload, mode, response, line, *, blocked=False: seen.append((payload, line)))
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: "full")
+    answer = lambda payload: approval_gate.bound_answer(False, payload["binding"])  # noqa: E731
+
+    approval_gate.person_approval(dict(_PAYLOAD), binding="send", approval_callback=answer)
+    assert seen == []
+    approval_gate.payment_approval(dict(_PAYLOAD), binding="pay", blocked_message="", cancelled_message="No.",
+                                   approval_callback=answer)
+    [(payload, line)] = seen
+    assert payload["person_only"] is True and line == approval_gate.APPROVAL_DENIED
+
+
+@pytest.mark.parametrize("mode", ["approve", "auto", "full"])
+def test_an_action_that_moves_money_is_the_persons_own_under_every_level(reviewer, mode):
+    """PAY0: whoever asks with the payment risk, neither the reviewer nor Hands-off answers it for the person."""
+    asked, callback = _person(True)
+    outcome, line = approval_gate.resolve_approval_line(dict(_PAYLOAD), approval_mode=mode,
+                                                        risks=(approval_gate.PAYMENT_RISK,),
+                                                        approval_callback=callback)
+    assert reviewer["seen"] == []
+    [card] = asked
+    assert card["review"]["reason"] == "Only you can approve payments." and "always_allow" not in card
+    assert outcome == "allow" and line.startswith("Approval: asked")
+
+
 @pytest.mark.parametrize("mode", ["approve", "auto", "full"])
 def test_read_only_actions_never_reach_the_reviewer_or_the_person(reviewer, mode):
     asked, callback = _person(False)

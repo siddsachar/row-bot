@@ -339,12 +339,14 @@ def person_approval(
     binding: str,
     reason: str = PERSON_RULE_REASON,
     approval_callback: Callable[[dict[str, Any]], Any] | None = None,
+    learn: bool = False,
 ) -> tuple[bool, str]:
     """Ask the person themselves, whatever the level: (approved, its approval line).
 
     The reviewer never decides it and Hands-off never skips it. It is approved only by
     the person's answer for exactly *binding*; an answer for other details never
-    runs it, and changed arguments are a new question, asked again.
+    runs it, and changed arguments are a new question, asked again. *learn* lets
+    Learning (preview) read the decision (payments only, for now).
     """
 
     payload = {**payload, "person_only": True, "binding": str(binding)}
@@ -354,7 +356,34 @@ def person_approval(
     line = {"allow": APPROVAL_GIVEN, "changed": APPROVAL_CHANGED}.get(outcome, APPROVAL_DENIED)
     _record(line)
     _note_for_activity(payload, current_approval_mode(), outcome)
+    if learn:
+        _note_for_learning(payload, current_approval_mode(), response, line)
     return outcome == "allow", line
+
+
+def payment_approval(
+    payload: dict[str, Any],
+    *,
+    binding: str,
+    blocked_message: str,
+    cancelled_message: str,
+    approval_callback: Callable[[dict[str, Any]], Any] | None = None,
+) -> tuple[str | None, str]:
+    """Money always asks the person (PAY0): (refusal or None to go ahead, its approval line).
+
+    For everyone and under every level: neither the reviewer nor Hands-off answers it, no standing rule or
+    "allow in this chat" covers it, and the answer holds only for exactly *binding*. Block still refuses.
+    The card says so in its own words (a person-only card shows no reviewer's reason).
+    """
+
+    mode = current_approval_mode()
+    if decision_for_action(normalize_approval_mode(mode)) == "block":
+        resolve_approval_line(payload, approval_mode=mode)  # Noted as Block's decision.
+        return blocked_message, ""
+    description = f"{str(payload.get('description') or '').rstrip()}\n{PAYMENT_REASON}".strip()
+    approved, line = person_approval({**payload, "description": description, "risk_class": "high"}, binding=binding,
+                                     reason=PAYMENT_REASON, approval_callback=approval_callback, learn=True)
+    return (None, line) if approved else (with_approval(line, cancelled_message), line)
 
 
 def asked_alone(interrupt: Any) -> dict[str, Any] | None:
@@ -540,13 +569,15 @@ def _decide(
     mode = normalize_approval_mode(approval_mode)
     _decided_by("")
     _scope_var.set(None)
+    risks = tuple(risks)
+    if not person_only and PAYMENT_RISK in risks:
+        person_only = PAYMENT_REASON  # Money is the person's own under every level, Hands-off too (PAY0).
     if not person_only and _approved_call_var.get():
         _decided_by("person")
         return True, APPROVAL_GIVEN  # Inside a call the person approved with its exact details.
     if mode == "full" and not person_only:
         _decided_by("hands_off")
         return True, APPROVAL_FULL_AUTONOMY
-    risks = tuple(risks)
     if mode in {"approve", "auto"}:
         _scope_var.set(_rule_scope(payload, risks, person_only))
     ask = approval_callback or _interrupt
@@ -623,12 +654,15 @@ SECURITY_CAPABILITY_RISK = ("turns on a tool that acts on this computer (command
                             "MCP apps), which only the person decides")
 CALENDAR_GUESTS_RISK = ("invites other people to an event, or tells its guests of a change or cancellation, "
                         "which only the person approves")
+PAYMENT_RISK = "pays, buys, books or moves money, which only the person approves"
+PAYMENT_REASON = "Only you can approve payments."
 # Risks the Auto reviewer never accepts for the person: they go straight to the person's card.
 _PERSON_ONLY_RISKS = {GIT_IDENTITY_RISK: "Only you can choose the name and email your commits are from.",
                       X_POST_RISK: "Only you can approve what goes out on X in your name.",
                       SYSTEM_INSTALL_RISK: "Only you can decide what software is installed on this computer.",
                       SECURITY_CAPABILITY_RISK: "Only you can turn on a tool that acts on this computer.",
-                      CALENDAR_GUESTS_RISK: "Only you can approve what your calendar sends to other people."}
+                      CALENDAR_GUESTS_RISK: "Only you can approve what your calendar sends to other people.",
+                      PAYMENT_RISK: PAYMENT_REASON}
 
 
 def _decide_afresh(payload: dict[str, Any], *, mode: str, risks: Iterable[str], ask: Callable[[dict[str, Any]], Any],

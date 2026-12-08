@@ -317,6 +317,29 @@ def test_approvals_record_the_level_who_decided_and_the_outcome(writer, chats, l
     assert (denied.kind, denied.decision_id) == ("approval_denied", decisions[0].id)
 
 
+def test_a_payment_is_recorded_as_the_persons_own_decision_under_hands_off(writer, chats, learning_on):
+    # PAY0: only the person answers a payment, whatever the level, and their answer is bound to its details.
+    from row_bot.tools.approval_gate import APPROVAL_CHANGED, APPROVAL_DENIED, APPROVAL_GIVEN, bound_answer
+
+    turn = _turn(writer, chats)
+    card = {"tool": "browser_click", "label": "Pay", "description": "Pay 60", "person_only": True, "binding": "b"}
+    writer.approval(turn, payload=card, mode="full", response=bound_answer(True, "b"), line=APPROVAL_GIVEN)
+    writer.approval(turn, payload={**card, "label": "No"}, mode="full", response=bound_answer(False, "b"),
+                    line=APPROVAL_DENIED)
+    writer.approval(turn, payload={**card, "label": "Other"}, mode="full", response=bound_answer(True, "a"),
+                    line=APPROVAL_CHANGED)
+    writer.drain()
+
+    decisions = _decisions(learning_on, subkind="approval")
+    assert [(d.approval_level, d.decided_by, d.approval_outcome, d.status) for d in decisions] == [
+        ("hands_off", "person", "approved", "ok"),
+        ("hands_off", "person", "denied", "denied"),
+        ("hands_off", "person", "cancelled", "cancelled"),
+    ]
+    [denied] = _store(learning_on).find("signal")
+    assert (denied.kind, denied.decision_id) == ("approval_denied", decisions[1].id)
+
+
 def test_an_approval_withdrawn_after_a_day_unanswered_expired_and_is_no_correction(writer, chats, learning_on):
     # G2: the approval monitor withdraws a chat's approval nobody answered for a day. Nobody said no, so it isn't
     # recorded as the person's denial and makes no approval_denied signal (which counts like a correction).

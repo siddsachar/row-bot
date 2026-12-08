@@ -119,6 +119,10 @@ pages:
     description: See your version, download updates in the background, restart
       into them, go back with Repair, and choose the update channel.
     docs_route: /docs/operations/updates
+  storage:
+    description: See where Row-Bot keeps the models and runtimes it downloads, with
+      their size and the free space there, and move them to another folder or drive.
+    docs_route: /docs/operations/
   data:
     description: Back up and restore Row-Bot data, import from another assistant, and
       run irreversible clean-up.

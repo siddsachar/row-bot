@@ -94,6 +94,26 @@ def test_a_release_is_downloaded_staged_and_ready_without_touching_the_running_v
     assert not (layout.root / ".updates" / "5.2.1").exists()
 
 
+def test_an_update_without_room_is_refused_before_anything_downloads(tmp_path, monkeypatch):
+    from row_bot import disk_space
+
+    layout = make_install(tmp_path)
+    before = tree_fingerprint(layout.version_root)
+    release = make_release()
+    transport = FakeTransport(serve(release))
+    monkeypatch.setattr(disk_space, "free_bytes", lambda _path: 200_000_000)
+    engine = _engine(layout, transport)
+
+    engine.start(release.files)
+
+    status = engine.status()
+    assert (status.phase, status.error, status.retryable) == ("failed", "disk", True)
+    assert status.message.startswith("There isn't enough free disk space to prepare the update. Needs ")
+    assert status.message.endswith("200 MB free on " + disk_space.drive_name(layout.root) + ".")
+    assert transport.count("files.pythonhosted.org") == 0, "no package was fetched"
+    assert not (layout.versions_dir / "5.2.1").exists() and tree_fingerprint(layout.version_root) == before
+
+
 def test_unchanged_assets_and_lock_reuse_the_running_versions_files(tmp_path):
     layout = make_install(tmp_path)
     app = layout.version_root / "app"

@@ -9,7 +9,6 @@ this computer's hardware only; it never touches the network.
 from __future__ import annotations
 
 import logging
-import shutil
 import threading
 from pathlib import Path
 from typing import Any
@@ -75,11 +74,11 @@ def _server_state() -> str | None:
 
 
 def _free_bytes() -> int:
+    """Free space where the models are kept (the models-and-runtimes location)."""
+    from row_bot import disk_space
+
     try:
-        root = _root()
-        while not root.exists() and root.parent != root:
-            root = root.parent
-        return int(shutil.disk_usage(root).free)
+        return disk_space.free_bytes(install.models_dir())
     except OSError:
         return 0
 

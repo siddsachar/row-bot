@@ -308,10 +308,9 @@ def test_saved_voice_and_speed_apply_to_the_next_spoken_reply(tmp_path, monkeypa
             created.append((voice, speed))
             return np.zeros(160, dtype=np.float32), 24_000
 
-    for name in ("_MODEL_PATH", "_VOICES_PATH"):
-        path = tmp_path / name
+    monkeypatch.setattr(tts, "kokoro_dir", lambda: tmp_path)
+    for path in (tts.model_path(), tts.voices_path()):
         path.write_bytes(b"synthetic model")
-        monkeypatch.setattr(tts, name, path)
     settings = tmp_path / "tts_settings.json"
     monkeypatch.setattr(tts, "_SETTINGS_PATH", settings)
     monkeypatch.setitem(sys.modules, "kokoro_onnx", SimpleNamespace(Kokoro=Kokoro))
@@ -341,10 +340,9 @@ def test_a_long_answer_is_spoken_whole_in_pieces_joined_into_one_recording(tmp_p
             said.append(text)
             return np.zeros(len(text), dtype=np.float32), 24_000
 
-    for name in ("_MODEL_PATH", "_VOICES_PATH"):
-        path = tmp_path / name
+    monkeypatch.setattr(tts, "kokoro_dir", lambda: tmp_path)
+    for path in (tts.model_path(), tts.voices_path()):
         path.write_bytes(b"synthetic model")
-        monkeypatch.setattr(tts, name, path)
     monkeypatch.setattr(tts, "_SETTINGS_PATH", tmp_path / "tts_settings.json")
     monkeypatch.setattr(tts, "_SHARED_KOKORO", [])
     monkeypatch.setitem(sys.modules, "kokoro_onnx", SimpleNamespace(Kokoro=Kokoro))
