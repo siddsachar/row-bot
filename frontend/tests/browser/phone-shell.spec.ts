@@ -127,11 +127,16 @@ for (const phone of PHONES)
         0,
       );
       await expect(dialog.locator('kbd')).toHaveCount(0);
-      const title = 'Phase 1 conversation A';
+      // A chat Recent shows, whatever ran before: Chats lists the loaded
+      // newest page, and other specs on this server add chats of their own.
+      const title = (
+        await recent.getByRole('option').first().innerText()
+      ).trim();
       await field.fill(title);
       const chat = dialog
         .getByRole('group', { name: 'Chats' })
-        .getByRole('option', { name: title, exact: true });
+        .getByRole('option', { name: title, exact: true })
+        .first();
       await expect(chat).toBeVisible();
       await screenshot(page, info, `phone-shell-search-${width}`);
       await page.keyboard.press('Escape');
