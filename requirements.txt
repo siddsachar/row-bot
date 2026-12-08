@@ -69,7 +69,7 @@ google-auth-httplib2==0.4.0
 google-auth-oauthlib==1.4.0
 google-cloud-core==2.6.0
 google-cloud-modelarmor==0.7.0
-google-genai==1.75.0
+google-genai==3.7.0
 googleapis-common-protos==1.75.0
 greenlet==3.5.2
 grpcio==1.81.1
