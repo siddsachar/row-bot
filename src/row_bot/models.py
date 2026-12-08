@@ -639,13 +639,30 @@ _observed_local_context: dict[str, int] = {}
 # history is summarized only near the limit, leaving room for the reply and for the summary. The
 # reply allowance is the request's headroom (usable input = window - reply allowance); compaction
 # starts that much plus the summary allowance below the window. Both are a share of the window,
-# capped: a 1M window compacts at 967K (33K free, as Claude Code), 200K at 167K, and a local 32K or
+# capped: a 200K window compacts at 167K (33K free, as Claude Code; a larger one at 400K, below), and a local 32K or
 # 64K window keeps a quarter of it free, as before (24K and 48K), so a reply always fits.
 REPLY_ALLOWANCE_MAX_TOKENS = 20_000
 SUMMARY_ALLOWANCE_MAX_TOKENS = 13_000
+# A long chat on a very large window compacts at 400K, not near 967K (V16, owner 3 Dec): about 770K was sent
+# on every turn of one, each timed wake-up included. Windows up to about 433K keep the point above.
+COMPACT_AT_MAX_TOKENS = 400_000
 _REPLY_PERCENT_COMBINED = 15  # input and output share the window (OpenAI, Ollama, most endpoints)
 _REPLY_PERCENT_INPUT_ONLY = 5  # the provider limits input on its own (Anthropic, Google)
 _SUMMARY_PERCENT = 10
+
+
+_CONTEXT_FALLBACK_LOGGED: set[str] = set()
+
+
+def _log_context_fallback_once(model_ref: str, fallback: int) -> None:
+    """Say once per model that an endpoint which states no window runs in the assumed one (R8a, 6 Dec: a
+    headless run at 32K had wait_for behind tool search, and nothing in its log said why)."""
+    if model_ref in _CONTEXT_FALLBACK_LOGGED:
+        return
+    _CONTEXT_FALLBACK_LOGGED.add(model_ref)
+    logger.warning("%s states no context window, so Row-Bot assumes %s tokens and a smaller tool set; "
+                   "set the real window (row-bot run --context-window, or the endpoint's context setting) "
+                   "for more.", model_ref, f"{fallback:,}")
 
 
 def context_reserves(effective_limit: int | None, limit_kind: str) -> tuple[int, int]:
@@ -1143,6 +1160,7 @@ def get_context_policy(model_name: str | None = None, *, allow_probe: bool = Tru
     if unknown_fallback and effective_limit == unknown_fallback and requested_limit != unknown_fallback:
         # Row-Bot's assumption, not the server's: readiness says so, and a request over it isn't refused.
         capacity_source = "profile_default"
+        _log_context_fallback_once(model_ref_value, unknown_fallback)
     elif requested_limit is not None and (
         explicit_endpoint_override > 0 or cloud_limit is not None
     ):
@@ -1161,7 +1179,7 @@ def get_context_policy(model_name: str | None = None, *, allow_probe: bool = Tru
         # Near the limit, with room for the reply and the summary (see context_reserves).
         reply_allowance, summary_allowance = context_reserves(effective_limit, limit_kind)
         usable_input = effective_limit - reply_allowance
-        compact_at = usable_input - summary_allowance
+        compact_at = min(usable_input - summary_allowance, COMPACT_AT_MAX_TOKENS)
     capacity_state = "ready" if usable_input and compact_at else "unavailable"
     warning = ""
     if observed_limit and requested_limit and observed_limit < requested_limit:

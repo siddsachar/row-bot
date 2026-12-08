@@ -65,17 +65,25 @@ def test_compaction_starts_near_the_limit_with_room_for_the_reply_and_the_summar
     assert (window - compact_at) / window >= 0.033
 
 
-def test_the_policy_of_a_1m_window_compacts_at_967k(monkeypatch) -> None:
-    monkeypatch.setattr(models, "_cloud_context_override", 1_000_000)
+@pytest.mark.parametrize(("window", "compact_at"), [
+    # V16 (owner, 3 Dec): a 1M window compacts at 400K, not 967K; a long chat sent about 770K every turn.
+    (1_000_000, 400_000),
+    (500_000, 400_000),
+    # A window up to about 433K keeps the point near its end.
+    (400_000, 367_000),
+    (262_144, 229_144),
+])
+def test_a_very_large_window_compacts_at_400k(monkeypatch, window, compact_at) -> None:
+    monkeypatch.setattr(models, "_cloud_context_override", window)
     monkeypatch.setattr(models, "get_model_max_context", lambda model_name=None, **_kwargs: None)
     monkeypatch.setattr(models, "_cloud_model_cache", {})
     monkeypatch.setattr(models, "_context_catalog", {})
 
     policy = models.get_context_policy("model:openai:not-a-maintained-model")
 
-    assert policy.effective_limit_tokens == 1_000_000
-    assert policy.usable_input_tokens == 980_000
-    assert policy.compact_at_tokens == 967_000
+    assert policy.effective_limit_tokens == window
+    assert policy.usable_input_tokens == window - 20_000
+    assert policy.compact_at_tokens == compact_at
 
 
 def _summarizer(monkeypatch) -> list:
