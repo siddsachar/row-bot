@@ -298,15 +298,23 @@ _RESOLUTION_WORDS = {
 }
 
 
-# A chat app's answer to a payment's card isn't taken: the card waits in Row-Bot's own app (D3).
+# A chat app's answer to a payment's card isn't taken: the card waits in Row-Bot's own app (D3). The chat app
+# says so, and its copy of the card reads PAYMENT_CARD_WAITS, never "Approved" or "Denied".
 PAYMENT_IN_APP = "Payments are approved only in the Row-Bot app. Open Row-Bot to approve or decline this one."
+PAYMENT_CARD_WAITS = "Approve in the Row-Bot app"
+
+
+def waits_for_app(resume_token: str) -> bool:
+    """Whether a pending approval is a payment's card, which only Row-Bot's own app answers (D3)."""
+
+    from row_bot.tasks import waits_for_app as pending_payment_card
+
+    return pending_payment_card(resume_token)
 
 
 def not_taken_text(resume_token: str, fallback: str) -> str:
     """What a chat app says when its answer to an approval wasn't taken: for a payment's card, that it waits in
     the app; otherwise the channel's own words (*fallback*)."""
-
-    from row_bot.tasks import waits_for_app
 
     return PAYMENT_IN_APP if waits_for_app(resume_token) else fallback
 
