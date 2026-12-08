@@ -448,7 +448,7 @@ describe('Developer inspector', () => {
     const strip = await screen.findByRole('group', {
       name: 'Repository status',
     });
-    expect(strip).toHaveTextContent('Docker sandbox · network off for now');
+    expect(strip).toHaveTextContent('Container · network off for now');
     expect(
       screen.getByText(note, { selector: '.dev-network-note span' }),
     ).toBeInTheDocument();
@@ -460,7 +460,7 @@ describe('Developer inspector', () => {
     render(<WorkspaceInspector {...running} />);
     expect(
       await screen.findByRole('group', { name: 'Repository status' }),
-    ).toHaveTextContent('Docker sandbox · network on');
+    ).toHaveTextContent('Container · network on');
     expect(screen.queryByText(/network is off for now/)).toBeNull();
   });
 

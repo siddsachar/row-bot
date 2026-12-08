@@ -336,9 +336,9 @@ Revoked, expired, or device-revoked credentials stay invalid.
 
 There are three distinct Developer execution cases:
 
-1. **Row-Bot installed on a host:** Docker Sandbox can use the host's supported Docker runtime when it is available. Local mode remains an explicit workspace choice.
-2. **The official Row-Bot application container:** Developer Docker Sandbox is unavailable and fails closed. The image contains no Docker daemon or CLI, and you must not mount the host Docker socket. Local mode can use only a workspace path you explicitly mount into the application container.
-3. **An approved Custom Tool inside the application container:** risky approved execution deliberately uses Local mode inside that same container against the selected visible path. It is not a nested Docker sandbox and is not a silent fallback from a requested Docker workspace.
+1. **Row-Bot installed on a host:** Developer Studio's container mode can use the host's supported Docker runtime when it is available. Local mode remains an explicit workspace choice.
+2. **The official Row-Bot application container:** Developer Studio's container mode is unavailable and fails closed. The image contains no Docker daemon or CLI, and you must not mount the host Docker socket. Local mode can use only a workspace path you explicitly mount into the application container.
+3. **An approved Custom Tool inside the application container:** risky approved execution deliberately uses Local mode inside that same container against the selected visible path. It is not a nested container and is not a silent fallback from a requested Docker workspace.
 
 The container has no native tray/window, native desktop Computer Use, physical host microphone or speaker, camera, display server, or GPU by default. Browser-local voice and bundled headless browser automation remain available. Selected local models and runtimes are explicit downloads into `/data`; cache growth depends on what the owner installs and uses.
 

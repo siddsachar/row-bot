@@ -68,14 +68,14 @@ export function SandboxJobCard({
         data-kind="sandbox_job"
         data-state={job.error ? 'unavailable' : 'loading'}
         role="group"
-        aria-label="Prepare sandbox"
+        aria-label="Prepare container"
       >
         <PackageOpen className="transcript-card-icon" aria-hidden />
         <div className="transcript-card-text">
           {job.error ? (
             <span>Couldn&apos;t check the sandbox.</span>
           ) : (
-            <Skeleton label="Checking the sandbox" />
+            <Skeleton label="Checking the container" />
           )}
         </div>
         {job.error && (

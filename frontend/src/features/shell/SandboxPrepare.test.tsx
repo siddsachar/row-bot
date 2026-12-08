@@ -82,20 +82,20 @@ it('after a test run that lacked pytest, Prepare sandbox asks first, then shows 
   });
   const offer = screen.getByRole('group', { name: "Tests couldn't run" });
   expect(offer).toHaveTextContent(
-    "Tests couldn't run: pytest isn't installed in the sandbox",
+    "Tests couldn't run: pytest isn't installed in the container",
   );
-  await click('Prepare sandbox');
+  await click('Prepare container');
   // Asked first: what happens to the network, and what it installs.
   expect(
-    screen.getByRole('group', { name: 'Confirm Prepare sandbox' }),
+    screen.getByRole('group', { name: 'Confirm Prepare container' }),
   ).toHaveTextContent(
-    'Prepare the sandbox? Row-Bot turns the sandbox network on for the install only, installs pytest and the project with its test extra (from pyproject.toml), then turns the network off again.',
+    'Prepare the container? Row-Bot turns the container network on for the install only, installs pytest and the project with its test extra (from pyproject.toml), then turns the network off again.',
   );
   expect(controller.prepareSandbox).not.toHaveBeenCalled();
-  await click('Prepare sandbox');
+  await click('Prepare container');
   expect(controller.prepareSandbox).toHaveBeenCalledWith('conversation-a');
   const card = await screen.findByRole('group', {
-    name: 'Preparing the sandbox: Installing',
+    name: 'Preparing the container: Installing',
   });
   expect(card).toHaveTextContent('Network on for this install');
   expect(card).toHaveTextContent('Collecting pytest');
@@ -130,12 +130,12 @@ it('says why when approvals block it', async () => {
   expect(
     screen.getByRole('group', { name: "Tests couldn't run" }),
   ).toHaveTextContent(
-    "Tests couldn't run: the project's packages aren't installed in the sandbox",
+    "Tests couldn't run: the project's packages aren't installed in the container",
   );
-  await click('Prepare sandbox');
-  await click('Prepare sandbox');
+  await click('Prepare container');
+  await click('Prepare container');
   expect(screen.getByRole('alert')).toHaveTextContent(
-    "Approvals are set to Block in this chat, so the sandbox can't be prepared. Change Approvals to prepare it.",
+    "Approvals are set to Block in this chat, so the container can't be prepared. Change Approvals to prepare it.",
   );
 });
 
@@ -158,13 +158,15 @@ it('once the sandbox was prepared, the offer shows that instead', async () => {
     );
   });
   const card = screen.getByRole('group', {
-    name: 'Sandbox ready for tests: Ready',
+    name: 'Container ready for tests: Ready',
   });
   expect(card).toHaveTextContent(
     'Installed pytest and the project with its test extra. The tests can run now.',
   );
   expect(card).toHaveTextContent('Network off again');
-  expect(screen.queryByRole('button', { name: 'Prepare sandbox' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Prepare container' }),
+  ).toBeNull();
 });
 
 it('in Docker mode without the image, the sandbox offers to download it, with its size', async () => {
@@ -195,16 +197,16 @@ it('in Docker mode without the image, the sandbox offers to download it, with it
   await act(async () => {
     render(<SandboxReadiness conversationId="conversation-a" />);
   });
-  const offer = screen.getByRole('group', { name: 'Sandbox image' });
-  expect(offer).toHaveTextContent('Download the sandbox image?');
+  const offer = screen.getByRole('group', { name: 'Container image' });
+  expect(offer).toHaveTextContent('Download the container image?');
   expect(offer).toHaveTextContent('about 570 MB from Docker Hub');
   await click('Download image');
   expect(controller.pullSandboxImage).toHaveBeenCalledWith('conversation-a');
   const card = await screen.findByRole('group', {
-    name: 'Downloading the sandbox image: Downloading',
+    name: 'Downloading the container image: Downloading',
   });
   expect(card).toHaveTextContent(
-    'Docker downloads it; the sandbox network stays off',
+    'Docker downloads it; the container network stays off',
   );
 });
 
@@ -212,15 +214,15 @@ it('with the image here, the sandbox offers Prepare only, and nothing for a code
   await act(async () => {
     render(<SandboxReadiness conversationId="conversation-a" />);
   });
-  expect(screen.queryByRole('group', { name: 'Sandbox image' })).toBeNull();
+  expect(screen.queryByRole('group', { name: 'Container image' })).toBeNull();
   expect(
     screen.getByRole('group', { name: 'Sandbox readiness' }),
   ).toHaveTextContent(
     'Prepare for tests. Installs pytest and the project with its test extra with the network on only for the install, then off again.',
   );
-  await click('Prepare sandbox');
+  await click('Prepare container');
   expect(
-    screen.getByRole('group', { name: 'Confirm Prepare sandbox' }),
+    screen.getByRole('group', { name: 'Confirm Prepare container' }),
   ).toBeVisible();
 });
 

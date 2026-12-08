@@ -643,20 +643,18 @@ test('Developer repository, worktree, and sandbox changes use the bound workspac
     .getByRole('combobox', { name: 'Execution mode', exact: true })
     .selectOption('docker');
   await repository
-    .getByRole('combobox', { name: 'Sandbox network', exact: true })
+    .getByRole('combobox', { name: 'Container network', exact: true })
     .selectOption('off');
   await repository
-    .getByLabel('Sandbox image', { exact: true })
+    .getByLabel('Container image', { exact: true })
     .fill('row-bot-fixture:local');
-  await repository
-    .getByRole('button', { name: 'Save sandbox settings', exact: true })
-    .click();
+  await repository.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(
     repository.getByRole('combobox', { name: 'Execution mode' }),
   ).toHaveValue('docker', gitStep);
   await expect(
     repository.getByRole('button', {
-      name: 'Rebuild sandbox',
+      name: 'Rebuild container',
       exact: true,
     }),
   ).toBeEnabled(gitStep);
