@@ -45,6 +45,8 @@ _WAS = ("strikethroughprice", "listprice", "msrp")
 # Products by (chat, product id), a day; photos by (chat, product id, number), an hour.
 _PRODUCTS = safe.TtlCache(24 * 3600, 256)
 _IMAGES = safe.TtlCache(3600, 32)
+# The same products by id alone, for a reply's words in a chat app; the id is a hash of its chat and page.
+_BY_ID = safe.TtlCache(24 * 3600, 256)
 _KEEPING = threading.Lock()
 
 
@@ -98,6 +100,7 @@ def read(soup: Any, html: bytes, source: str, chat: str) -> Product | None:
     product.checked = f"{now.day} {now:%b %H:%M}"  # The date too: a chat carried on tomorrow isn't today's price.
     product.images = product.images[:MAX_IMAGES]
     _PRODUCTS.put((chat, product.id), product)
+    _BY_ID.put(product.id, product)
     _keep(chat, product)
     return product
 
@@ -116,6 +119,17 @@ def product(chat: str, product_id: str) -> Product | None:
             found = Product(**{key: value for key, value in kept.items() if key in names})
             _PRODUCTS.put((chat, product_id), found)
     return found
+
+
+def line(product_id: str) -> str:
+    """A product a reply showed, in words for a chat app: a named link and its facts ('' when not kept)."""
+    found = _BY_ID.get(product_id)
+    if found is None:
+        return ""
+    price = " ".join(part for part in (found.price, found.currency) if part)
+    facts = [f"{price}" + (f" (was {found.was_price})" if price and found.was_price else ""), found.availability,
+             f"at {found.retailer}, checked {found.checked}"]
+    return f"[{found.name}]({found.url}): " + ", ".join(fact for fact in facts if fact)
 
 
 def view(chat: str, product_id: str) -> dict[str, Any] | None:

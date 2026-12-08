@@ -1,0 +1,467 @@
+import {
+  ChevronLeft,
+  ChevronRight,
+  Columns3,
+  ExternalLink,
+  ImageOff,
+  ShoppingCart,
+  Sparkles,
+  Star,
+  ThumbsUp,
+} from 'lucide-react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
+import type { ProductView } from '../../../api/types';
+import { useOptionalRuntime } from '../../../runtime';
+import { useOverlay } from '../../../ui/overlays';
+import { IconButton } from '../../../ui/primitives';
+import type { SurfaceComponent } from './a2ui';
+import { weighted, type Context } from './context';
+
+/**
+ * Products Row-Bot read in this chat (J2/J8/J9): a card and a comparison drawn
+ * from the page's own facts by the product's id, so the price shown is the one
+ * read, never one the reply wrote. The photos come one by one through Row-Bot.
+ * The card's buttons answer the chat as the person's own words.
+ */
+
+type Props = { component: SurfaceComponent; context: Context };
+type Loaded = ProductView | null | undefined; // undefined while loading, null when it isn't kept
+
+const read = new Map<string, Promise<ProductView | null>>();
+
+function useProduct(conversationId: string, productId: string): Loaded {
+  const controller = useOptionalRuntime()?.controller;
+  const [product, setProduct] = useState<Loaded>(undefined);
+  useEffect(() => {
+    if (!controller || !conversationId) {
+      setProduct(null);
+      return;
+    }
+    const key = `${conversationId}/${productId}`;
+    let request = read.get(key);
+    if (!request) {
+      request = controller
+        .product(conversationId, productId)
+        .then((found) => found ?? null)
+        .catch(() => {
+          read.delete(key);
+          return null;
+        });
+      read.set(key, request);
+    }
+    let live = true;
+    void request.then((found) => live && setProduct(found));
+    return () => {
+      live = false;
+    };
+  }, [controller, conversationId, productId]);
+  return product;
+}
+
+/** Photo n of a product as an object URL; '' while loading, null when it can't be shown. */
+function useProductImage(
+  conversationId: string,
+  productId: string,
+  number: number,
+): string | null {
+  const controller = useOptionalRuntime()?.controller;
+  const [url, setUrl] = useState<string | null>('');
+  useEffect(() => {
+    if (!controller || !conversationId || number < 1) {
+      setUrl(null);
+      return;
+    }
+    const abort = new AbortController();
+    let made = '';
+    setUrl('');
+    controller
+      .productImage(conversationId, productId, number, abort.signal)
+      .then((blob) => {
+        if (abort.signal.aborted) return;
+        if (!blob) return setUrl(null);
+        made = URL.createObjectURL(blob);
+        setUrl(made);
+      })
+      .catch(() => !abort.signal.aborted && setUrl(null));
+    return () => {
+      abort.abort();
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [controller, conversationId, productId, number]);
+  return url;
+}
+
+export function money(amount: string, currency: string): string {
+  const value = Number(amount);
+  if (!amount || !Number.isFinite(value)) return '';
+  try {
+    return currency
+      ? new Intl.NumberFormat(undefined, {
+          style: 'currency',
+          currency,
+        }).format(value)
+      : value.toFixed(2);
+  } catch {
+    return `${value.toFixed(2)} ${currency}`;
+  }
+}
+
+function Photo({
+  conversationId,
+  product,
+  number,
+  name,
+  onOpen,
+}: {
+  conversationId: string;
+  product: string;
+  number: number;
+  name: string;
+  onOpen?: () => void;
+}) {
+  const url = useProductImage(conversationId, product, number);
+  if (!url)
+    return (
+      <span
+        className="genui-product-photo"
+        data-state={url === '' ? 'loading' : 'missing'}
+        aria-hidden
+      >
+        {url === null && <ImageOff size={20} />}
+      </span>
+    );
+  const image = <img src={url} alt={name} loading="lazy" decoding="async" />;
+  return onOpen ? (
+    <button
+      type="button"
+      className="genui-product-photo"
+      aria-label={`Show the photos of ${name}`}
+      onClick={onOpen}
+    >
+      {image}
+    </button>
+  ) : (
+    <span className="genui-product-photo">{image}</span>
+  );
+}
+
+function Gallery({
+  conversationId,
+  product,
+}: {
+  conversationId: string;
+  product: ProductView;
+}) {
+  const [shown, setShown] = useState(1);
+  const step = (by: number) =>
+    setShown((at) => ((at - 1 + by + product.images) % product.images) + 1);
+  const keys = (event: KeyboardEvent) => {
+    if (event.key === 'ArrowLeft') step(-1);
+    if (event.key === 'ArrowRight') step(1);
+  };
+  return (
+    // Arrow keys move between photos; the overlay closes on Esc.
+    <div className="genui-gallery" onKeyDown={keys}>
+      <Photo
+        conversationId={conversationId}
+        product={product.id}
+        number={shown}
+        name={`${product.name}, photo ${shown} of ${product.images}`}
+      />
+      {product.images > 1 && (
+        <div className="genui-gallery-nav">
+          <IconButton label="Previous photo" onClick={() => step(-1)}>
+            <ChevronLeft size={16} aria-hidden />
+          </IconButton>
+          <span aria-live="polite">
+            {shown} of {product.images}
+          </span>
+          <IconButton label="Next photo" onClick={() => step(1)}>
+            <ChevronRight size={16} aria-hidden />
+          </IconButton>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Checked({ product }: { product: ProductView }) {
+  return (
+    <span className="genui-product-checked">
+      Checked {product.checked} at {product.retailer}
+    </span>
+  );
+}
+
+export function ProductCard({ component, context }: Props) {
+  const id = String(component.product ?? '');
+  const product = useProduct(context.conversationId, id);
+  const overlay = useOverlay();
+  const facts = Array.isArray(component.facts)
+    ? component.facts.map(String).slice(0, 2)
+    : [];
+  const sizes = Array.isArray(component.sizes)
+    ? component.sizes.map(String).slice(0, 12)
+    : [];
+  const [size, setSize] = useState('');
+  if (product === undefined)
+    return (
+      <div
+        className="genui-product"
+        data-state="loading"
+        style={weighted(component)}
+        aria-busy
+      />
+    );
+  if (product === null)
+    return (
+      <div
+        className="genui-product"
+        data-state="missing"
+        style={weighted(component)}
+      >
+        <p>This product’s details aren’t here any more. Ask again to see it.</p>
+      </div>
+    );
+  const say = context.ready ? context.say : undefined;
+  const openGallery = () =>
+    overlay.open({
+      title: product.name,
+      description: '',
+      className: 'media-lightbox',
+      content: (
+        <Gallery conversationId={context.conversationId} product={product} />
+      ),
+    });
+  return (
+    <article
+      className="genui-product"
+      style={weighted(component)}
+      aria-label={product.name}
+    >
+      <Photo
+        conversationId={context.conversationId}
+        product={product.id}
+        number={product.images ? 1 : 0}
+        name={product.name}
+        onOpen={product.images ? openGallery : undefined}
+      />
+      <div className="genui-product-body">
+        <strong className="genui-product-name">{product.name}</strong>
+        <span className="genui-product-price">
+          {money(product.price, product.currency) && (
+            <strong>{money(product.price, product.currency)}</strong>
+          )}
+          {product.was_price && (
+            <s aria-label={`was ${money(product.was_price, product.currency)}`}>
+              {money(product.was_price, product.currency)}
+            </s>
+          )}
+          {product.availability && (
+            <span
+              className="genui-product-stock"
+              data-tone={
+                /out|sold|discontinued/.test(product.availability)
+                  ? 'bad'
+                  : 'good'
+              }
+            >
+              {product.availability}
+            </span>
+          )}
+        </span>
+        {product.rating && (
+          <span className="genui-product-rating">
+            <Star size={12} aria-hidden /> {product.rating}
+            {product.rating_count > 0 &&
+              ` (${product.rating_count.toLocaleString()})`}
+          </span>
+        )}
+        {facts.length > 0 && (
+          <ul className="genui-product-facts">
+            {facts.map((fact) => (
+              <li key={fact}>{fact}</li>
+            ))}
+          </ul>
+        )}
+        <Checked product={product} />
+        {sizes.length > 0 && say && (
+          <div className="genui-product-sizes" role="group" aria-label="Size">
+            {sizes.map((choice) => (
+              <button
+                key={choice}
+                type="button"
+                className="genui-chip"
+                aria-pressed={size === choice}
+                onClick={() => setSize(size === choice ? '' : choice)}
+              >
+                {choice}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="genui-product-actions">
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label={`Open at ${product.retailer}`}
+            onClick={() =>
+              window.open(product.url, '_blank', 'noopener,noreferrer')
+            }
+          >
+            <ExternalLink size={14} aria-hidden />
+          </IconButton>
+          {say && (
+            <>
+              <IconButton
+                size="sm"
+                variant="ghost"
+                label="Choose this one"
+                onClick={() => say(`I'll go with the ${product.name}.`)}
+              >
+                <ThumbsUp size={14} aria-hidden />
+              </IconButton>
+              <IconButton
+                size="sm"
+                variant="ghost"
+                label="More like this"
+                onClick={() => say(`Show me more like the ${product.name}.`)}
+              >
+                <Sparkles size={14} aria-hidden />
+              </IconButton>
+              <IconButton
+                size="sm"
+                variant="ghost"
+                label="Compare"
+                onClick={() =>
+                  say(`Compare the ${product.name} with the others.`)
+                }
+              >
+                <Columns3 size={14} aria-hidden />
+              </IconButton>
+              <IconButton
+                size="sm"
+                variant="ghost"
+                label={
+                  sizes.length && !size ? 'Buy (choose a size first)' : 'Buy'
+                }
+                disabled={sizes.length > 0 && !size}
+                onClick={() =>
+                  say(`Buy the ${product.name}${size ? `, size ${size}` : ''}.`)
+                }
+              >
+                <ShoppingCart size={14} aria-hidden />
+              </IconButton>
+            </>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}
+
+const ROWS: [string, (product: ProductView) => string][] = [
+  ['Price', (product) => money(product.price, product.currency)],
+  ['Was', (product) => money(product.was_price, product.currency)],
+  ['Availability', (product) => product.availability],
+  [
+    'Rating',
+    (product) =>
+      product.rating
+        ? `${product.rating}${product.rating_count ? ` (${product.rating_count.toLocaleString()})` : ''}`
+        : '',
+  ],
+  ['Retailer', (product) => product.retailer],
+  ['Checked', (product) => product.checked],
+];
+
+function CompareColumn({
+  context,
+  id,
+  onLoad,
+}: {
+  context: Context;
+  id: string;
+  onLoad: (id: string, product: Loaded) => void;
+}) {
+  const product = useProduct(context.conversationId, id);
+  useEffect(() => onLoad(id, product), [id, product, onLoad]);
+  return null;
+}
+
+export function Compare({ component, context }: Props) {
+  const ids = Array.isArray(component.products)
+    ? component.products.map(String).slice(0, 4)
+    : [];
+  const [loaded, setLoaded] = useState<Record<string, Loaded>>({});
+  const [onLoad] = useState(
+    () => (id: string, product: Loaded) =>
+      setLoaded((now) =>
+        now[id] === product ? now : { ...now, [id]: product },
+      ),
+  );
+  const products = ids
+    .map((id) => loaded[id])
+    .filter((product): product is ProductView => !!product);
+  const say = context.ready ? context.say : undefined;
+  const rows = ROWS.map(([label, value]) => {
+    const values = products.map(value);
+    return { label, values, differs: new Set(values).size > 1 };
+  }).filter((row) => row.values.some(Boolean));
+  return (
+    <div className="genui-compare" style={weighted(component)}>
+      {ids.map((id) => (
+        <CompareColumn key={id} context={context} id={id} onLoad={onLoad} />
+      ))}
+      {products.length < 2 ? (
+        <p className="genui-compare-wait">
+          {ids.some((id) => loaded[id] === undefined)
+            ? 'Loading the products…'
+            : 'These products’ details aren’t here any more. Ask again to compare them.'}
+        </p>
+      ) : (
+        <table>
+          <caption className="sr-only">
+            {products.map((product) => product.name).join(' compared with ')}
+          </caption>
+          <thead>
+            <tr>
+              <td />
+              {products.map((product) => (
+                <th key={product.id} scope="col">
+                  <Photo
+                    conversationId={context.conversationId}
+                    product={product.id}
+                    number={product.images ? 1 : 0}
+                    name={product.name}
+                  />
+                  <span>{product.name}</span>
+                  {say && (
+                    <IconButton
+                      size="sm"
+                      variant="ghost"
+                      label={`Choose the ${product.name}`}
+                      onClick={() => say(`I'll go with the ${product.name}.`)}
+                    >
+                      <ThumbsUp size={14} aria-hidden />
+                    </IconButton>
+                  )}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.label} data-differs={row.differs || undefined}>
+                <th scope="row">{row.label}</th>
+                {row.values.map((value, index) => (
+                  <td key={products[index].id}>{value || '—'}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}

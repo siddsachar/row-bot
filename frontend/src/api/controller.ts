@@ -2925,6 +2925,20 @@ export class ClientController {
         signal,
       ),
     );
+  /** A product Row-Bot read in this chat (J3), for its card, and its photos. */
+  product = (conversationId: string, productId: string, signal?: AbortSignal) =>
+    this.query(() =>
+      this.transport.product?.(conversationId, productId, signal),
+    );
+  productImage = (
+    conversationId: string,
+    productId: string,
+    number: number,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.productImage?.(conversationId, productId, number, signal),
+    );
   /** The Home Board (generative UI): the surfaces the person pinned. */
   board = (signal?: AbortSignal) =>
     this.query(() => this.transport.board?.(signal));

@@ -1,0 +1,183 @@
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { ClientController } from '../../../api/controller';
+import type { ProductView, TranscriptRow } from '../../../api/types';
+import { RuntimeContext } from '../../../runtime';
+import { OverlayProvider } from '../../../ui/overlays';
+import { registerPromptSender, setPromptReady } from '../composer-bridge';
+import { TranscriptBlocks } from '../TranscriptBlocks';
+
+type Block = TranscriptRow['blocks'][number];
+
+const TEAPOT: ProductView = {
+  id: 'prod-0123456789',
+  url: 'https://shop.example/teapot',
+  name: 'Stoneware Teapot',
+  brand: 'Kiln & Co',
+  price: '34.50',
+  currency: 'GBP',
+  was_price: '45.00',
+  availability: 'in stock',
+  rating: '4.6',
+  rating_count: 212,
+  retailer: 'Pottery Lane',
+  checked: '8 Dec 09:05',
+  images: 3,
+};
+const KETTLE: ProductView = {
+  ...TEAPOT,
+  id: 'prod-abcdef0123',
+  url: 'https://kettles.example/glass',
+  name: 'Glass Kettle',
+  brand: '',
+  price: '34.50',
+  was_price: '',
+  availability: 'out of stock',
+  rating: '',
+  rating_count: 0,
+  retailer: 'Kettle Corner',
+  images: 0,
+};
+
+let unregister: (() => void) | undefined;
+let sent: ReturnType<typeof vi.fn<(text: string, tapped?: unknown) => boolean>>;
+beforeEach(() => {
+  sent = vi.fn((_text: string, _tapped?: unknown) => true);
+  unregister = registerPromptSender(`chat-${made + 1}`, sent);
+  setPromptReady(`chat-${made + 1}`, true);
+  URL.createObjectURL = vi.fn(() => 'blob:photo');
+  URL.revokeObjectURL = vi.fn();
+});
+afterEach(() => unregister?.());
+
+let made = 0;
+function show(components: object[], known: ProductView[] = [TEAPOT, KETTLE]) {
+  const conversation = `chat-${++made}`;
+  const block: Block = {
+    id: `block:surface-${made}`,
+    type: 'surface',
+    surface_id: 'pots',
+    title: 'Teapots',
+    surface_json: JSON.stringify({
+      surfaceId: 'pots',
+      title: 'Teapots',
+      catalogId: 'https://row-bot.ai/a2ui/catalogs/rowbot/v1',
+      components: [
+        {
+          id: 'root',
+          component: 'Column',
+          children: components.map((_, n) => `c${n}`),
+        },
+        ...components.map((component, n) => ({ id: `c${n}`, ...component })),
+      ],
+    }),
+    text: 'Teapots',
+    state_key: `state-${made}`,
+  };
+  const controller = {
+    subscribe: () => () => {},
+    getSnapshot: () => ({ earlier: [], projection: null }),
+    product: vi.fn(
+      async (_chat: string, id: string) =>
+        known.find((item) => item.id === id) ?? null,
+    ),
+    productImage: vi.fn(async () => new Blob(['png'], { type: 'image/png' })),
+  } as unknown as ClientController;
+  render(
+    <RuntimeContext.Provider value={{ controller } as never}>
+      <OverlayProvider>
+        <TranscriptBlocks
+          blocks={[block]}
+          conversationId={conversation}
+          messageId="reply-1"
+        />
+      </OverlayProvider>
+    </RuntimeContext.Provider>,
+  );
+  return controller;
+}
+
+it('a card shows the facts Row-Bot read, and its buttons answer the chat as the person', async () => {
+  show([
+    {
+      component: 'Product',
+      product: TEAPOT.id,
+      facts: ['Holds 1.2 litres'],
+      sizes: ['Small', 'Large'],
+    },
+  ]);
+
+  const card = await screen.findByRole('article', { name: 'Stoneware Teapot' });
+  expect(within(card).getByText('£34.50')).toBeTruthy();
+  expect(within(card).getByText('£45.00').tagName).toBe('S'); // was, as the store marks it
+  expect(within(card).getByText('in stock')).toBeTruthy();
+  expect(within(card).getByText('Holds 1.2 litres')).toBeTruthy();
+  expect(
+    within(card).getByText('Checked 8 Dec 09:05 at Pottery Lane'),
+  ).toBeTruthy();
+
+  fireEvent.click(within(card).getByRole('button', { name: 'More like this' }));
+  expect(sent).toHaveBeenLastCalledWith(
+    'Show me more like the Stoneware Teapot.',
+    undefined,
+  );
+  const buy = within(card).getByRole('button', {
+    name: 'Buy (choose a size first)',
+  });
+  expect((buy as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(within(card).getByRole('button', { name: 'Large' }));
+  fireEvent.click(within(card).getByRole('button', { name: 'Buy' }));
+  expect(sent).toHaveBeenLastCalledWith(
+    'Buy the Stoneware Teapot, size Large.',
+    undefined,
+  );
+});
+
+it('the photos open as a gallery that steps between them', async () => {
+  show([{ component: 'Product', product: TEAPOT.id }]);
+
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Show the photos of Stoneware Teapot',
+    }),
+  );
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('1 of 3')).toBeTruthy();
+  fireEvent.click(
+    within(dialog).getByRole('button', { name: 'Previous photo' }),
+  );
+  expect(within(dialog).getByText('3 of 3')).toBeTruthy();
+  fireEvent.keyDown(within(dialog).getByText('3 of 3'), { key: 'ArrowRight' });
+  expect(within(dialog).getByText('1 of 3')).toBeTruthy();
+});
+
+it('a product no longer kept says so instead of showing anything made up', async () => {
+  show([{ component: 'Product', product: 'prod-9999999999' }]);
+
+  expect(
+    await screen.findByText(
+      'This product’s details aren’t here any more. Ask again to see it.',
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
+});
+
+it('a comparison lines the products up and marks the rows that differ', async () => {
+  show([{ component: 'Compare', products: [TEAPOT.id, KETTLE.id] }]);
+
+  const table = await screen.findByRole('table', {
+    name: 'Stoneware Teapot compared with Glass Kettle',
+  });
+  const row = (label: string) =>
+    within(table).getByRole('row', { name: new RegExp(`^${label}`) });
+  expect(row('Price').hasAttribute('data-differs')).toBe(false); // the same price
+  expect(row('Availability').hasAttribute('data-differs')).toBe(true);
+  expect(within(row('Availability')).getByText('out of stock')).toBeTruthy();
+  fireEvent.click(
+    within(table).getByRole('button', { name: 'Choose the Glass Kettle' }),
+  );
+  expect(sent).toHaveBeenLastCalledWith(
+    "I'll go with the Glass Kettle.",
+    undefined,
+  );
+});

@@ -1069,6 +1069,20 @@ export function SurfaceView({
     uid,
     sources: Object.keys(spec.sources ?? {}),
     title: spec.title,
+    conversationId: target.conversationId ?? '',
+    say:
+      place === 'board'
+        ? undefined
+        : (words) => {
+            if (
+              !target.conversationId ||
+              !sendPrompt(target.conversationId, words)
+            )
+              notify(
+                'Row-Bot can’t take that right now. Try again when it’s ready.',
+                'warning',
+              );
+          },
   };
   // A later reply drew this interface again: this copy is its history.
   const superseded = !!latestBlock && latestBlock !== blockId;

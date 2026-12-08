@@ -1018,6 +1018,7 @@ def surface_text(surface: dict[str, Any]) -> str:
     by_id = {component["id"]: component for component in surface["components"]}
     data = surface.get("dataModel") or {}
     lines: list[str] = []
+    shown: list[str] = []  # products, in the order the words number them
 
     def say(value: Any, scope: Any) -> str:
         return _shown(_resolve(value, data, scope))
@@ -1085,6 +1086,13 @@ def surface_text(surface: dict[str, Any]) -> str:
                     lines.append(line + (f": {_shown(item.get('detail'))}" if item.get("detail") else ""))
         elif kind == "Code":
             lines.append(say(component.get("code"), scope))
+        elif kind in {"Product", "Compare"}:
+            # Numbered, so the person can answer a chat app with the number.
+            from row_bot.product_reader import line
+
+            for product_id in [component["product"]] if kind == "Product" else component["products"]:
+                shown.append(product_id)
+                lines.append(f"{len(shown)}. {line(product_id) or 'A product Row-Bot read earlier'}")
         elif kind == "Tabs":
             for tab in component["tabs"]:
                 lines.append(say(tab["title"], scope))
