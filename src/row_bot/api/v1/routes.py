@@ -11342,6 +11342,50 @@ def create_router(
         await call(downloads_location.cancel)
         return await respond(request, dto.DownloadsLocationView, await downloads_location_view(request))
 
+    def storage_area(area_id: str, *, free_up: bool = False) -> str:
+        from row_bot import storage_areas
+
+        if storage_areas.area(area_id) is None or (free_up and area_id not in storage_areas.FREE_UP_AREAS):
+            raise ProtocolError("not_found", 404)
+        return area_id
+
+    @router.get("/storage")
+    async def storage_view(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot import storage_areas
+
+        return await respond(request, dto.StorageView, await call(storage_areas.view))
+
+    @router.get("/storage/areas/{area_id}/free-up")
+    async def storage_free_up_plan(area_id: str, request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot import storage_areas
+
+        plan = await call(storage_areas.free_up_plan, storage_area(area_id, free_up=True))
+        return await respond(request, dto.StorageFreeUp, plan)
+
+    @router.post("/storage/areas/{area_id}/free-up")
+    async def storage_free_up(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        chosen = storage_area(area_id, free_up=True)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+
+        return await respond(request, dto.StorageFreeUp, await call(storage_areas.free_up, chosen))
+
+    @router.post("/storage/areas/{area_id}/open")
+    async def storage_open(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        # The file manager opens on this computer's screen.
+        require_this_computer(await _context(request))
+        chosen = storage_area(area_id)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+        from row_bot.application.wiki_commands import _open_directory
+
+        return await respond(request, dto.StorageOpenResult, await call(storage_areas.open_folder, chosen,
+                                                                         _open_directory))
+
     @router.get("/data/backup/download")
     async def data_backup_download(request: Request, name: str | None = None) -> Response:
         """The last backup, for a device that can't open the Backups folder.

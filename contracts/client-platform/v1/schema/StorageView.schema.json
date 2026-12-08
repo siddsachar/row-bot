@@ -1,0 +1,105 @@
+{
+  "$defs": {
+    "StorageAreaView": {
+      "additionalProperties": false,
+      "description": "One area of Settings \u203a Storage (S1); ``size_bytes`` is None until its first sum finishes.",
+      "properties": {
+        "action": {
+          "enum": [
+            "free_up",
+            "move",
+            "open",
+            "learning",
+            "sandboxes"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "area_id": {
+          "enum": [
+            "chats",
+            "models",
+            "learning",
+            "sandboxes",
+            "videos",
+            "backups",
+            "logs"
+          ],
+          "title": "Area Id",
+          "type": "string"
+        },
+        "explanation": {
+          "maxLength": 300,
+          "title": "Explanation",
+          "type": "string"
+        },
+        "folder": {
+          "maxLength": 4096,
+          "title": "Folder",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 80,
+          "title": "Label",
+          "type": "string"
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Size Bytes"
+        }
+      },
+      "required": [
+        "area_id",
+        "label",
+        "explanation",
+        "action",
+        "folder"
+      ],
+      "title": "StorageAreaView",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Settings \u203a Storage: each area with its size, and the free space on the data folder's disk.",
+  "properties": {
+    "areas": {
+      "items": {
+        "$ref": "#/$defs/StorageAreaView"
+      },
+      "maxItems": 20,
+      "title": "Areas",
+      "type": "array"
+    },
+    "drive": {
+      "maxLength": 300,
+      "title": "Drive",
+      "type": "string"
+    },
+    "free_bytes": {
+      "minimum": 0,
+      "title": "Free Bytes",
+      "type": "integer"
+    },
+    "summing": {
+      "title": "Summing",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "areas",
+    "summing",
+    "free_bytes",
+    "drive"
+  ],
+  "title": "StorageView",
+  "type": "object"
+}
