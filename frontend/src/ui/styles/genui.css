@@ -929,8 +929,36 @@ button.genui-product-photo:focus-visible {
   font-weight: normal;
   white-space: nowrap;
 }
-.genui-compare tr[data-differs] td {
-  background: var(--surface-highlight);
+/* Rows that differ: tinted, and a dot by the label, so they read in light and dark alike. */
+.genui-compare tr[data-differs] > * {
+  background: color-mix(in srgb, var(--accent-solid) 9%, transparent);
+}
+.genui-compare tr[data-differs] th::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--accent-solid);
+  vertical-align: middle;
+}
+.genui-compare-wrap {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.genui-compare[data-more] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent);
+}
+.genui-compare-hint {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
 }
 .genui-compare-wait {
   margin: 0;

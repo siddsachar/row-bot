@@ -1,15 +1,15 @@
 import {
   ChevronLeft,
   ChevronRight,
+  CircleCheck,
   Columns3,
   ExternalLink,
   ImageOff,
   ShoppingCart,
   Sparkles,
   Star,
-  ThumbsUp,
 } from 'lucide-react';
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { ProductView } from '../../../api/types';
 import { useOptionalRuntime } from '../../../runtime';
 import { useOverlay } from '../../../ui/overlays';
@@ -316,10 +316,10 @@ export function ProductCard({ component, context }: Props) {
               <IconButton
                 size="sm"
                 variant="ghost"
-                label="Choose this one"
+                label="Select"
                 onClick={() => say(`I'll go with the ${product.name}.`)}
               >
-                <ThumbsUp size={14} aria-hidden />
+                <CircleCheck size={14} aria-hidden />
               </IconButton>
               <IconButton
                 size="sm"
@@ -408,59 +408,102 @@ export function Compare({ component, context }: Props) {
     const values = products.map(value);
     return { label, values, differs: new Set(values).size > 1 };
   }).filter((row) => row.values.some(Boolean));
+  // On a narrow screen the columns scroll: the edge fades while more is to the right, and a hint says so.
+  const scroller = useRef<HTMLDivElement>(null);
+  const [scroll, setScroll] = useState({ overflow: false, more: false });
+  useEffect(() => {
+    const box = scroller.current;
+    if (!box) return;
+    const measure = () => {
+      const overflow = box.scrollWidth > box.clientWidth + 1;
+      const more =
+        overflow && box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
+      setScroll((now) =>
+        now.overflow === overflow && now.more === more
+          ? now
+          : { overflow, more },
+      );
+    };
+    measure();
+    box.addEventListener('scroll', measure, { passive: true });
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? undefined
+        : new ResizeObserver(measure);
+    observer?.observe(box);
+    return () => {
+      box.removeEventListener('scroll', measure);
+      observer?.disconnect();
+    };
+  }, [products.length]);
   return (
-    <div className="genui-compare" style={weighted(component)}>
-      {ids.map((id) => (
-        <CompareColumn key={id} context={context} id={id} onLoad={onLoad} />
-      ))}
-      {products.length < 2 ? (
-        <p className="genui-compare-wait">
-          {ids.some((id) => loaded[id] === undefined)
-            ? 'Loading the products…'
-            : 'These products’ details aren’t here any more. Ask again to compare them.'}
-        </p>
-      ) : (
-        <table>
-          <caption className="sr-only">
-            {products.map((product) => product.name).join(' compared with ')}
-          </caption>
-          <thead>
-            <tr>
-              <td />
-              {products.map((product) => (
-                <th key={product.id} scope="col">
-                  <Photo
-                    conversationId={context.conversationId}
-                    product={product.id}
-                    number={product.images ? 1 : 0}
-                    name={product.name}
-                  />
-                  <span>{product.name}</span>
-                  {say && (
-                    <IconButton
-                      size="sm"
-                      variant="ghost"
-                      label={`Choose the ${product.name}`}
-                      onClick={() => say(`I'll go with the ${product.name}.`)}
-                    >
-                      <ThumbsUp size={14} aria-hidden />
-                    </IconButton>
-                  )}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.label} data-differs={row.differs || undefined}>
-                <th scope="row">{row.label}</th>
-                {row.values.map((value, index) => (
-                  <td key={products[index].id}>{value || '—'}</td>
+    <div className="genui-compare-wrap" style={weighted(component)}>
+      <div
+        ref={scroller}
+        className="genui-compare"
+        data-more={scroll.more || undefined}
+      >
+        {ids.map((id) => (
+          <CompareColumn key={id} context={context} id={id} onLoad={onLoad} />
+        ))}
+        {products.length < 2 ? (
+          <p className="genui-compare-wait">
+            {ids.some((id) => loaded[id] === undefined)
+              ? 'Loading the products…'
+              : 'These products’ details aren’t here any more. Ask again to compare them.'}
+          </p>
+        ) : (
+          <table>
+            <caption className="sr-only">
+              {products.map((product) => product.name).join(' compared with ')}
+            </caption>
+            <thead>
+              <tr>
+                <td />
+                {products.map((product) => (
+                  <th key={product.id} scope="col">
+                    <Photo
+                      conversationId={context.conversationId}
+                      product={product.id}
+                      number={product.images ? 1 : 0}
+                      name={product.name}
+                    />
+                    <span>{product.name}</span>
+                    {say && (
+                      <IconButton
+                        size="sm"
+                        variant="ghost"
+                        label={`Select the ${product.name}`}
+                        onClick={() => say(`I'll go with the ${product.name}.`)}
+                      >
+                        <CircleCheck size={14} aria-hidden />
+                      </IconButton>
+                    )}
+                  </th>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.label} data-differs={row.differs || undefined}>
+                  <th scope="row">
+                    {row.label}
+                    {row.differs && <span className="sr-only"> (differs)</span>}
+                  </th>
+                  {row.values.map((value, index) => (
+                    <td key={products[index].id}>{value || '—'}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {scroll.overflow && (
+        <p className="genui-compare-hint">
+          Swipe to see all {products.length}
+          <ChevronRight size={14} aria-hidden />
+        </p>
       )}
     </div>
   );

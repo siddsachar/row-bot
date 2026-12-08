@@ -174,7 +174,7 @@ it('a comparison lines the products up and marks the rows that differ', async ()
   expect(row('Availability').hasAttribute('data-differs')).toBe(true);
   expect(within(row('Availability')).getByText('out of stock')).toBeTruthy();
   fireEvent.click(
-    within(table).getByRole('button', { name: 'Choose the Glass Kettle' }),
+    within(table).getByRole('button', { name: 'Select the Glass Kettle' }),
   );
   expect(sent).toHaveBeenLastCalledWith(
     "I'll go with the Glass Kettle.",

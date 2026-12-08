@@ -140,6 +140,13 @@ def view(chat: str, product_id: str) -> dict[str, Any] | None:
     return {**asdict(found), "images": len(found.images)}
 
 
+def forget(chat: str) -> None:
+    """A deleted chat's products and photos leave memory too; its kept copy goes with the chat's row."""
+    for _chat, product_id in _PRODUCTS.forget(lambda key: key[0] == chat):
+        _BY_ID.forget(lambda key: key == product_id)
+    _IMAGES.forget(lambda key: key[0] == chat)
+
+
 def _keep(chat: str, found: Product) -> None:
     from row_bot import threads
 

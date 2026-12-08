@@ -71,6 +71,48 @@ def test_a_product_outlives_a_restart_and_goes_with_a_fork(service, chat, monkey
     assert product_reader.view("another-chat", product) is None
 
 
+def test_deleting_a_chat_deletes_its_products(service, chat):
+    from row_bot import product_reader, thread_cleanup, threads
+
+    product = _read(chat)
+    assert threads.load_products(chat)
+
+    assert thread_cleanup.delete_thread(chat).deleted
+
+    assert threads.load_products(chat) == {}
+    assert product_reader.view(chat, product) is None  # nor in memory
+    assert product_reader.line(product) == ""
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        gone = client.get(f"/api/v1/conversations/{chat}/products/{product}", headers=headers)
+    assert gone.status_code == 404
+
+
+def test_an_older_threads_database_gains_the_products_column_and_keeps_its_chats(tmp_path, reload_for_data_dir):
+    import sqlite3
+
+    data = tmp_path / "old"
+    data.mkdir()
+    with sqlite3.connect(data / "threads.db") as conn:  # a threads.db from before products were kept
+        conn.execute("CREATE TABLE thread_meta (thread_id TEXT PRIMARY KEY, name TEXT, created_at TEXT, "
+                     "updated_at TEXT)")
+        conn.execute("INSERT INTO thread_meta VALUES ('old-chat', 'Teapots', '2026-11-01T09:00:00', "
+                     "'2026-11-02T10:00:00')")
+
+    (threads,) = reload_for_data_dir(data, "row_bot.threads")
+    assert threads.load_products("old-chat") == {}
+    assert threads.save_products("old-chat", {"prod-0123456789": {"name": "Teapot"}})
+    (threads,) = reload_for_data_dir(data, "row_bot.threads")  # opened again: nothing added twice
+
+    with sqlite3.connect(data / "threads.db") as conn:
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(thread_meta)")]
+        row = conn.execute("SELECT name, created_at, updated_at FROM thread_meta WHERE thread_id = 'old-chat'"
+                           ).fetchone()
+    assert columns.count("products_json") == 1
+    assert row == ("Teapots", "2026-11-01T09:00:00", "2026-11-02T10:00:00")
+    assert threads.load_products("old-chat") == {"prod-0123456789": {"name": "Teapot"}}
+
+
 def test_a_chat_keeps_its_latest_products_only(chat, monkeypatch):
     from row_bot import product_reader, threads
 
