@@ -10,7 +10,11 @@ import type {
   ProviderSettingsSnapshot,
 } from '../../api/types';
 import { Button, Field, Input, Select, Skeleton } from '../../ui/primitives';
-import { apiKeyLabel, credentialSourceLabel } from '../../ui/format';
+import {
+  apiKeyLabel,
+  credentialSourceLabel,
+  SHARED_KEY_FROM,
+} from '../../ui/format';
 import { ExternalLink, KeyRound, RefreshCw, Trash2, X } from 'lucide-react';
 import {
   keyFormatHint,
@@ -19,10 +23,6 @@ import {
 } from './provider-keys';
 
 type ProviderSettingsView = ProviderSettingsSnapshot;
-/** A provider that uses another's key while it has none of its own (O6). */
-const SHARED_KEY_FROM: Record<string, string> = {
-  opencode_go: 'OpenCode Console',
-};
 type Operation = 'save' | 'clear' | 'restore';
 export type ProviderSettingsEditorProps = {
   compact?: boolean;
