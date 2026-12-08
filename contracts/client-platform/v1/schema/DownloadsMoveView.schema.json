@@ -1,0 +1,57 @@
+{
+  "additionalProperties": false,
+  "description": "The running or last move of the models-and-runtimes location (S8).",
+  "properties": {
+    "done_bytes": {
+      "minimum": 0,
+      "title": "Done Bytes",
+      "type": "integer"
+    },
+    "leftovers": {
+      "items": {
+        "maxLength": 4096,
+        "type": "string"
+      },
+      "maxItems": 64,
+      "title": "Leftovers",
+      "type": "array"
+    },
+    "problem": {
+      "maxLength": 40,
+      "title": "Problem",
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "idle",
+        "copying",
+        "cleaning",
+        "done",
+        "cancelled",
+        "failed"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "target": {
+      "maxLength": 4096,
+      "title": "Target",
+      "type": "string"
+    },
+    "total_bytes": {
+      "minimum": 0,
+      "title": "Total Bytes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "state",
+    "target",
+    "done_bytes",
+    "total_bytes",
+    "problem",
+    "leftovers"
+  ],
+  "title": "DownloadsMoveView",
+  "type": "object"
+}

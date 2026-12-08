@@ -3150,6 +3150,19 @@ export class ClientController {
     this.query(() => this.transport.proactivePreview?.(signal));
   noteProactiveBoundary = (boundary: import('./types').ProactiveBoundary) =>
     this.query(() => this.transport.noteProactiveBoundary?.(boundary));
+  /** Settings › Storage: the models-and-runtimes location (SB1, S8). */
+  downloadsLocation = (signal?: AbortSignal) =>
+    this.query(() => this.transport.downloadsLocation?.(signal));
+  planDownloadsMove = (folderGrant: string | null, signal?: AbortSignal) =>
+    this.query(() =>
+      this.transport.planDownloadsMove?.({ folder_grant: folderGrant }, signal),
+    );
+  startDownloadsMove = (folderGrant: string | null) =>
+    this.query(() =>
+      this.transport.startDownloadsMove?.({ folder_grant: folderGrant }),
+    );
+  cancelDownloadsMove = () =>
+    this.query(() => this.transport.cancelDownloadsMove?.());
   /** Sandboxes (5.3.1 B4): second Row-Bots on made-up data. */
   rowBotSandboxes = (signal?: AbortSignal) =>
     this.query(() => this.transport.rowBotSandboxes?.(signal));

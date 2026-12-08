@@ -707,6 +707,7 @@ _STATUS.update(
     )
 )
 _STATUS["runtime_installation_command_unavailable"] = 404
+_STATUS["runtime_disk_full"] = 507
 _STATUS["mcp_policy_unavailable"] = 409
 _STATUS.update(dict.fromkeys(("mcp_catalog_unavailable", "mcp_catalog_stale"), 409))
 _STATUS.update(dict.fromkeys(("knowledge_changed", "knowledge_outcome_uncertain"), 409))
@@ -11285,6 +11286,61 @@ def create_router(
             _DATA_RECEIPTS[key] = receipt
         receipt = {**receipt, "state": await data_backup_state(request)}
         return await respond(request, dto.DataBackupReceipt, receipt)
+
+    # Settings › Storage: the models-and-runtimes location (SB1, S8), from any signed-in device; a new folder is
+    # the desktop app's pick on this computer.
+    async def downloads_location_view(request: Request) -> dict:
+        from row_bot import downloads_location
+
+        view = await call(downloads_location.view)
+        return {**view, "move_available": on_this_computer(await _context(request))}
+
+    async def downloads_target(request: Request, current: Any, grant: str | None) -> Any:
+        if grant is None:
+            return None
+        if not on_this_computer(await _context(request)):
+            raise ProtocolError("action_denied", 403)  # a pick in the desktop app's own picker
+        return (await call(folder_selections.resolve, grant, current.id)).path
+
+    def downloads_plan(plan: Any, started: bool) -> dict:
+        from row_bot.data_paths import display_path
+
+        return {"target": display_path(plan.target), "size_bytes": plan.size_bytes, "free_bytes": plan.free_bytes,
+                "drive": plan.drive, "problem": plan.problem, "started": started}
+
+    @router.get("/storage/downloads")
+    async def storage_downloads(request: Request) -> JSONResponse:
+        await session(request)
+        return await respond(request, dto.DownloadsLocationView, await downloads_location_view(request))
+
+    @router.post("/storage/downloads/plan")
+    async def storage_downloads_plan(request: Request) -> JSONResponse:
+        current = await session(request)
+        body = await _body(request, dto.DownloadsMoveRequest, 1024)
+        from row_bot import downloads_location
+
+        plan = await call(downloads_location.plan, await downloads_target(request, current, body.folder_grant))
+        return await respond(request, dto.DownloadsMovePlan, downloads_plan(plan, False))
+
+    @router.post("/storage/downloads/move")
+    async def storage_downloads_move(request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.DownloadsMoveRequest, 1024)
+        target = await downloads_target(request, current, body.folder_grant)
+        await call(dispatch_validation(request, current))
+        from row_bot import downloads_location
+
+        plan = await call(downloads_location.start, target)
+        return await respond(request, dto.DownloadsMovePlan, downloads_plan(plan, plan.ok))
+
+    @router.post("/storage/downloads/move/cancel")
+    async def storage_downloads_cancel(request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        await call(dispatch_validation(request, current))
+        from row_bot import downloads_location
+
+        await call(downloads_location.cancel)
+        return await respond(request, dto.DownloadsLocationView, await downloads_location_view(request))
 
     @router.get("/data/backup/download")
     async def data_backup_download(request: Request, name: str | None = None) -> Response:

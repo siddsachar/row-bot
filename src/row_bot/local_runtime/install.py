@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from row_bot import disk_space
 from row_bot.local_runtime import builds, models
 from row_bot.local_runtime.fetch import Fetcher, FetchError, Pinned, Stopped, disk_full, on_disk, rename
 
@@ -68,12 +69,21 @@ def data_dir(root: Path | None = None) -> Path:
     return get_row_bot_data_dir(create=False)
 
 
+def downloads_root(root: Path | None = None) -> Path:
+    """Where the builds and models live: ``root`` when given, else Row-Bot's models-and-runtimes location (SB1)."""
+    if root is not None:
+        return Path(root)
+    from row_bot.data_paths import downloads_dir
+
+    return downloads_dir()
+
+
 def runtime_dir(root: Path | None = None) -> Path:
-    return data_dir(root) / "runtimes" / RUNTIME_FOLDER
+    return downloads_root(root) / "runtimes" / RUNTIME_FOLDER
 
 
 def models_dir(root: Path | None = None) -> Path:
-    return data_dir(root) / MODELS_FOLDER
+    return downloads_root(root) / MODELS_FOLDER
 
 
 def downloads_dir(root: Path | None = None) -> Path:
@@ -408,7 +418,7 @@ class Installer:
         self.root = root
         self.fetcher = fetcher
         self.command = command
-        self._free_bytes = free_bytes or (lambda path: shutil.disk_usage(path).free)
+        self._free_bytes = free_bytes or disk_space.free_bytes
         self.on_ready = on_ready
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
@@ -434,7 +444,7 @@ class Installer:
             total = self.plan(build, model)
             if expected_bytes is not None and int(expected_bytes) != total:
                 raise InstallError("size_changed", download_bytes=total)
-            base = data_dir(self.root)
+            base = downloads_root(self.root)
             base.mkdir(parents=True, exist_ok=True)
             build_needed = self._build_needed(build)
             need = total + (int(build.size * UNPACKED_FACTOR) if build_needed else 0) + DISK_MARGIN_BYTES

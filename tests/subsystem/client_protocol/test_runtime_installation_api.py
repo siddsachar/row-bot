@@ -32,7 +32,7 @@ def fake_provider_availability(monkeypatch):
 
 @pytest.fixture
 def runtimes(tmp_path, monkeypatch):
-    monkeypatch.setattr(requirements, "RUNTIMES_DIR", tmp_path / "managed-runtimes")
+    monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path / "managed-runtimes")
     monkeypatch.setattr(controls, "_OPERATIONS", {})
     windows = platform.system().lower() == "windows"
     calls, archives = [], {}
