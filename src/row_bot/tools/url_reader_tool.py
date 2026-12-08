@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import re
 import socket
 import time
@@ -19,6 +20,7 @@ from row_bot.integrations.safe import _Pinned, _public_addresses
 from row_bot.tools.base import BaseTool
 from row_bot.tools import registry
 
+logger = logging.getLogger(__name__)
 
 # One page of a fetched page's text: fixed, not scaled to the model's context window.
 PAGE_CHARS = 40_000
@@ -188,6 +190,18 @@ def _retry_after(value: str | None) -> float:
         return 3.0
 
 
+def _product(soup, data: bytes, source: str):
+    """The product a page sells (J3), kept for this chat's interfaces; None for any other page."""
+    from row_bot import product_reader
+    from row_bot.agent import _current_thread_id_var
+
+    try:
+        return product_reader.read(soup, data, source, _current_thread_id_var.get() or "default")
+    except Exception:  # A page's odd structured data costs its product block, never the page.
+        logger.warning("Couldn't read the product data of a page", exc_info=True)
+        return None
+
+
 def _read_url(url: str, offset: int = 0, limit: int = PAGE_CHARS, *, readable: bool = True) -> str:
     """Fetch a webpage or PDF and return a page of its text content.
 
@@ -199,6 +213,7 @@ def _read_url(url: str, offset: int = 0, limit: int = PAGE_CHARS, *, readable: b
     from row_bot.tools.readable_page import readable_markdown
 
     url = str(url or "").strip()
+    product = None
     # Asked before fetching: the approval pauses the turn, which a fetch error must not swallow.
     refusal = _local_permission(url)
     if refusal:
@@ -234,6 +249,7 @@ def _read_url(url: str, offset: int = 0, limit: int = PAGE_CHARS, *, readable: b
                         soup = BeautifulSoup(data, "html.parser", from_encoding=charset)
                         # A web page reads as its main content in Markdown (#139); other text as it is.
                         if readable and "html" in content_type.lower():
+                            product = _product(soup, data, source)
                             try:
                                 text = readable_markdown(soup, source)
                             except RecursionError:  # nested deeper than Python's stack: its plain text
@@ -256,12 +272,14 @@ def _read_url(url: str, offset: int = 0, limit: int = PAGE_CHARS, *, readable: b
     limit = min(max(1_000, int(limit or PAGE_CHARS)), PAGE_CHARS_MAX)
     window, start, end = page_chars(text, offset=offset, limit=limit)
     total = len(text)
+    # A product page's facts come first, once, with the page's first window.
+    head = f"SOURCE_URL: {source}\n\n" + (f"{product.block()}\n\n" if product and start == 0 else "")
     if start == 0 and end >= total:
-        return f"SOURCE_URL: {source}\n\n{text}"
+        return f"{head}{text}"
     if start >= total:
-        return f"SOURCE_URL: {source}\n\n[Offset {start:,} is past the end: the page has {total:,} characters.]"
+        return f"{head}[Offset {start:,} is past the end: the page has {total:,} characters.]"
     more = f"Continue with offset={end}." if end < total else "End of page."
-    return f"SOURCE_URL: {source}\n\n{window}\n\n[Characters {start:,}–{end:,} of {total:,}. {more}]"
+    return f"{head}{window}\n\n[Characters {start:,}–{end:,} of {total:,}. {more}]"
 
 
 class URLReaderTool(BaseTool):

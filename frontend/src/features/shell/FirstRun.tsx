@@ -132,7 +132,7 @@ const KEY_LABELS: Record<string, string> = {
   xai: 'xAI',
   minimax: 'MiniMax',
   requesty: 'Requesty',
-  opencode_zen: 'OpenCode Zen',
+  opencode_zen: 'OpenCode Console',
   opencode_go: 'OpenCode Go',
   atlascloud: 'Atlas Cloud',
   ollama_cloud: 'Ollama Cloud',

@@ -97,6 +97,11 @@ def _provider_catalog_stats(provider_id: str) -> dict[str, object]:
     }
 
 
+def key_refused_words(name: str) -> str:
+    """Why a refused key's models can't run, and where to fix it (O3)."""
+    return f"{name} refused the API key saved in Row-Bot. Check it in Settings › Models, or save a new one."
+
+
 def _key_refused(status: dict, refused_fingerprint: str | None) -> bool:
     """The saved key is the one the provider refused at its last model-list read (T10)."""
     return bool(status.get("configured") and refused_fingerprint
@@ -243,9 +248,9 @@ def sign_in_problems() -> list[dict[str, str]]:
         if definition is None or not _key_refused(provider_secret_status(provider_id, "api_key"), fingerprint):
             continue
         name = short_provider_name(definition.display_name)
-        problems.append(_sign_in_problem(provider_id, name, "warn",
-                                         f"{name} refused its API key. Check the key to use its models.",
-                                         title=f"{name} API key"))
+        # "OpenAI API key", not "OpenAI API API key".
+        title = f"{name} key" if name.endswith(" API") else f"{name} API key"
+        problems.append(_sign_in_problem(provider_id, name, "warn", key_refused_words(name), title=title))
     return problems
 
 

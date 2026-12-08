@@ -50,8 +50,10 @@ def credential_snapshot(provider_id: str) -> dict:
         entry = load_provider_config(strict=True).get("providers", {}).get(provider_id, {})
         revision = hashlib.sha256(json.dumps({"status": status, "entry": entry},
             sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-        sources = {"environment", "secret_file", "conflict", "session", "keyring", "encrypted_file", "api_keys"}
-        source = status.get("source")
+        sources = {"environment", "secret_file", "conflict", "session", "keyring", "encrypted_file", "api_keys",
+                   "shared"}
+        # A key only in the old api_keys.json is saved there, in plain text (O2).
+        source = "api_keys" if status.get("source") == "legacy_plaintext" else status.get("source")
         return {"schema_version": 1, "provider_id": provider_id, "revision": revision,
             "configured": bool(status.get("configured")), "source": source if source in sources else "unknown",
             "externally_managed": bool(status.get("externally_managed")),

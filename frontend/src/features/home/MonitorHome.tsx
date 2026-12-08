@@ -292,6 +292,8 @@ type TileView = {
   tone: Tone;
   status: string;
   detail: string;
+  /** The drawer's one line under its status: the checks below say the rest. */
+  headline: string;
   /** "checked 4 minutes ago", or "checked yesterday · Check again". */
   checked: string;
   checks: SystemDiagnosisCheck[];
@@ -337,6 +339,7 @@ function tileFromChecks(
       tone: 'neutral',
       status: 'Checking…',
       detail: 'Running the first checks',
+      headline: 'Running the first checks',
       checked: '',
       checks,
       fix: null,
@@ -349,16 +352,23 @@ function tileFromChecks(
   const ok = checks.filter((check) => check.status === 'ok').length;
   // Name the rest, so "1 of 11 OK" under OK never reads as ten failures (U18).
   const unused = checks.length - ok;
+  const problem = worst.status === 'error' || worst.status === 'warn';
+  const others = checks.filter(
+    (check) => check.status === worst.status && check !== worst,
+  ).length;
+  const detail = problem
+    ? `${worst.name}: ${worst.detail}`
+    : worst.status === 'inactive' && !ok
+      ? 'Not set up'
+      : `${plural(ok, 'check')} OK${unused ? ` · ${unused} not in use` : ''}`;
   return {
     ...tile,
     tone: view.tone,
     status: view.label,
-    detail:
-      worst.status === 'error' || worst.status === 'warn'
-        ? `${worst.name}: ${worst.detail}`
-        : worst.status === 'inactive' && !ok
-          ? 'Not set up'
-          : `${plural(ok, 'check')} OK${unused ? ` · ${unused} not in use` : ''}`,
+    detail,
+    headline: problem
+      ? `${worst.name}${others ? ` and ${others} more` : ''}`
+      : detail,
     checked: checkedWords(checks, now),
     checks,
     fix: worst.fix ?? null,
@@ -1077,6 +1087,7 @@ export default function MonitorHome({
           tone: 'warning',
           status: 'Needs attention',
           detail: `${plural(failing, 'workflow')} failed last time · ${view.detail}`,
+          headline: `${plural(failing, 'workflow')} failed last time`,
           fix: view.fix ?? WORKFLOWS_FIX,
         };
       return view;
@@ -1533,7 +1544,7 @@ export default function MonitorHome({
           if (!next) setDrawer(null);
         }}
         title={open?.label ?? ''}
-        description={open ? `${open.status} · ${open.detail}` : undefined}
+        description={open ? `${open.status} · ${open.headline}` : undefined}
         closeLabel="Close health detail"
         className="health-drawer"
       >

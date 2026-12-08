@@ -416,6 +416,12 @@ def _catalog_row(
     if provider_id == "claude_subscription" and not bool(status.get("runtime_enabled")):
         runtime_ready = False
         status_reason = "Set up Claude in Settings › Models: it runs Claude Code on this computer."
+    if configured and status.get("key_refused"):
+        # The provider refused the saved key at its last model list (O4): its models can't run until it's fixed.
+        from row_bot.providers.status import key_refused_words, short_provider_name
+
+        runtime_ready = False
+        status_reason = key_refused_words(short_provider_name(definition.display_name if definition else provider_id))
     if provider_id == "xai_oauth" and not bool(status.get("runtime_enabled")):
         runtime_ready = False
         status_reason = "xAI Grok runtime needs a Row-Bot OAuth connection."
@@ -478,8 +484,15 @@ def _catalog_runtime_summary(
             probe = {}
         # Chat readiness needs the endpoint's own check to have answered a chat: an
         # endpoint not checked yet is not ready, as its model can't be used until it is.
-        if not probe:
+        # Row-Bot's own pinned models are known to run tools (R9): one not checked yet is ready.
+        from row_bot import local_runtime
+
+        if not probe and provider_id != local_runtime.PROVIDER_ID:
             return False, "", CUSTOM_ENDPOINT_NOT_CHECKED_REASON
+        if not probe:
+            if context_window and context_window < _AGENT_MODE_MIN_CONTEXT:
+                return True, availability or "chat_only", "Chat Only: tools and actions are off."
+            return True, "agent", status_reason
         if probe.get("chat_ok") is not True:
             return False, "blocked", CUSTOM_ENDPOINT_CHECK_FAILED_REASON
         if context_window and context_window < _AGENT_MODE_MIN_CONTEXT:
@@ -503,7 +516,15 @@ def _provider_status_by_id() -> dict[str, dict[str, Any]]:
     try:
         from row_bot.providers.auth_store import provider_secret_status
         from row_bot.providers.catalog import list_provider_definitions
+        from row_bot.providers.model_catalog_cache import read_model_catalog_cache
         from row_bot.providers.runtime import provider_status
+        from row_bot.providers.status import _key_refused
+
+        # The key each provider refused at its last model list (T10), read from the saved catalog itself:
+        # client_status's view of it is built from these rows.
+        refused = {key: str(value.get("refused_key") or "")
+                   for key, value in read_model_catalog_cache(allow_runtime_bootstrap=False).provider_status.items()
+                   if isinstance(value, dict)}
 
         for definition in list_provider_definitions():
             provider_id = str(definition.id)
@@ -526,6 +547,7 @@ def _provider_status_by_id() -> dict[str, dict[str, Any]]:
             status = dict(provider_secret_status(provider_id, "api_key") or {})
             status["provider_id"] = provider_id
             status["runtime_enabled"] = bool(status.get("configured"))
+            status["key_refused"] = _key_refused(status, refused.get(provider_id))
             statuses[provider_id] = status
     except Exception:
         logger.debug("Could not build lightweight provider status map for catalog", exc_info=True)
