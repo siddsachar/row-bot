@@ -6610,6 +6610,8 @@ class VideoEditPage(WireModel):
 VideoProjectId = Annotated[str, StringConstraints(pattern=r"^vid-[0-9a-f]{8}$")]
 VideoSceneId = Annotated[str, StringConstraints(pattern=r"^s[0-9a-f]{6}$")]
 VideoFootage = Literal["clip", "picture", "ai", "card", "screen"]
+# A scene's shot (V15, ``video_studio.SHOTS``); "" none: the camera follows what was done.
+VideoShot = Literal["", "wide", "medium", "close", "pan", "push"]
 VideoRecipe = Literal["", "film", "youtube", "vlog", "montage", "explainer", "demo", "short"]
 VideoGrade = Literal["natural", "warm", "cinematic", "vivid", "bw"]
 VideoTransitions = Literal["cut", "crossfade"]
@@ -6634,6 +6636,7 @@ class VideoScene(WireModel):
     speed: float = Field(ge=0.25, le=4)
     # [x, y, width, height], each 0 to 1: the region the scene punches in on.
     zoom: list[float] | None = Field(min_length=4, max_length=4)
+    shot: VideoShot = ""
     card: str = Field(max_length=120)
     line: str = Field(max_length=300)
     # Its voice says the line as it is now (else it's voiced again when the video is made).
@@ -6667,6 +6670,8 @@ class VideoSceneWrite(WireModel):
     end: float | None = Field(default=None, ge=0)
     speed: float = Field(default=1, ge=0.25, le=4)
     zoom: list[float] | None = Field(default=None, min_length=4, max_length=4)
+    # Its shot (V15): "" none, the camera follows what was done; left out, a scene keeps its own.
+    shot: VideoShot | None = None
     card: str = Field(default="", max_length=120)
     line: str = Field(default="", max_length=300)
     # Its storyboard card: left out, a scene keeps its own.
@@ -6812,6 +6817,10 @@ class VideoProjectChange(WireModel):
     base: int = Field(ge=1)
     scenes: list[VideoSceneWrite] = Field(min_length=1, max_length=200)
     title: str = Field(default="", max_length=80)
+    # Its music (V12): a sound file of the chat by name, "fit" (made to fit the cut) or "" none; left out, unchanged.
+    music: str | None = Field(default=None, max_length=200)
+    # One of the person's own tracks from any chat (an upload's reference), copied into this one as its music (V15).
+    music_from: str | None = Field(default=None, max_length=200)
     music_volume: float | None = Field(default=None, ge=0, le=1)
     captions: bool | None = None
     brand: bool | None = None

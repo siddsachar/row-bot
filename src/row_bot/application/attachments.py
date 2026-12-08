@@ -501,6 +501,34 @@ def set_role(reference: str, role: str, *, output_id: str = "", version: int = 0
         return lineage
 
 
+def remove_attachment(reference: str) -> bool:
+    """Delete one file of a chat and its record (Row-Bot's clean-up of drafts it made); whether it went.
+
+    The bytes go first, so a file is never left without its record. A file open elsewhere (on Windows,
+    one being played) stays, record and all, for the next clean-up.
+    """
+    from row_bot import threads
+    conversation_id, attachment_id = _reference_parts(reference)
+    with _LOCK:
+        _conversation(conversation_id)
+        root = threads._MEDIA_DIR
+        folder = root / conversation_id
+        _metadata(root, folder, attachment_id, reference)
+        for suffix in ("bin", "json"):
+            path = folder / f"attachment_{attachment_id}.{suffix}"
+            _safe_path(root, path)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                return False
+        for copy in folder.glob(f"attachment_{attachment_id}.*.webm"):  # Its WebM copy for players (G1).
+            try:
+                _safe_path(root, copy).unlink(missing_ok=True)
+            except OSError:
+                pass
+        return True
+
+
 def read_attachment(reference: str) -> tuple[dict, bytes]:
     """Authorize existence and validate the file at open, without exposing paths."""
     from row_bot import threads
@@ -640,6 +668,106 @@ def read_attachment_thumbnail(reference: str) -> bytes:
         raise AttachmentError("not_found") from None
     return output.getvalue()
 
+
+
+WEBM_SOURCE_TYPES = frozenset({"video/mp4", "video/quicktime"})
+_WEBM_LOCKS: dict[str, threading.Lock] = {}
+
+
+def read_attachment_webm(reference: str) -> bytes:
+    """A WebM (VP9 and Opus) copy of a video attachment, for a player that can't play H.264 (G1).
+
+    Made once, by PyAV, and kept next to the file under its content's hash, so a changed file gets a
+    new copy; deleting the file deletes it. A WebM attachment is itself; anything but an MP4 or
+    QuickTime video, or one that doesn't decode, is not_found; one over 64 megapixels a frame is
+    never decoded. Without PyAV (the media extra), not_found; without room on the disk for the copy,
+    attachment_storage_full, before anything is encoded.
+    """
+    from row_bot import threads
+    metadata, data = read_attachment(reference)
+    if metadata["mime_type"] == "video/webm":
+        return data
+    if metadata["mime_type"] not in WEBM_SOURCE_TYPES:
+        raise AttachmentError("not_found")
+    conversation_id, attachment_id = _reference_parts(reference)
+    root = threads._MEDIA_DIR
+    folder = root / conversation_id
+    copy = _safe_path(root, folder / f"attachment_{attachment_id}.{hashlib.sha256(data).hexdigest()[:16]}.webm")
+    with _LOCK:
+        lock = _WEBM_LOCKS.setdefault(reference, threading.Lock())
+    with lock:  # One encode at a time per file; a second request waits for it, then reads the copy.
+        try:
+            with _open(root, copy) as kept:
+                return kept.read(MAX_ATTACHMENT_BYTES + 1)
+        except (OSError, ValueError):
+            pass
+        from row_bot import disk_space
+        try:
+            disk_space.require(folder, len(data))  # A copy is about the size of the file.
+            encoded = _webm(data)
+        except ImportError:
+            raise AttachmentError("not_found") from None
+        except disk_space.NotEnoughSpace:
+            raise AttachmentError("attachment_storage_full") from None
+        for stale in folder.glob(f"attachment_{attachment_id}.*.webm"):
+            try:
+                _safe_path(root, stale).unlink(missing_ok=True)
+            except OSError:
+                pass
+        with tempfile.NamedTemporaryFile(dir=folder, suffix=".part", delete=False) as part:
+            part.write(encoded)
+        try:
+            os.replace(part.name, copy)
+        except OSError:
+            Path(part.name).unlink(missing_ok=True)
+        return encoded
+
+
+def _webm(data: bytes) -> bytes:
+    """VP9 video (and Opus sound, if any) of an MP4 or QuickTime video, encoded in-process by PyAV."""
+    import av
+    from fractions import Fraction
+
+    output = io.BytesIO()
+    try:
+        with av.open(io.BytesIO(data), metadata_errors="ignore") as source:
+            if not source.streams.video:
+                raise AttachmentError("not_found")
+            video = source.streams.video[0]
+            width, height = video.codec_context.width, video.codec_context.height
+            if not width or not height or width * height > THUMBNAIL_SOURCE_PIXELS:
+                raise AttachmentError("not_found" if not width or not height else "payload_too_large")
+            sound = source.streams.audio[0] if source.streams.audio else None
+            with av.open(output, mode="w", format="webm") as target:
+                picture = target.add_stream("libvpx-vp9", rate=video.average_rate or 30)
+                picture.width, picture.height, picture.pix_fmt = width - width % 2, height - height % 2, "yuv420p"
+                picture.time_base = Fraction(1, 1000)
+                # Real-time speed: a copy for playback, made while the person waits.
+                picture.options = {"crf": "33", "b:v": "0", "deadline": "realtime", "cpu-used": "8",
+                                   "row-mt": "1"}
+                voice = None
+                if sound is not None:
+                    voice = target.add_stream("libopus", rate=48000)
+                    voice.layout = "stereo"
+                    resample = av.AudioResampler(format="flt", layout="stereo", rate=48000)
+                for frame in source.decode(*(stream for stream in (video, sound) if stream is not None)):
+                    if isinstance(frame, av.VideoFrame):
+                        shown = frame.reformat(width=picture.width, height=picture.height, format="yuv420p")
+                        shown.pts = round((frame.time or 0) * 1000)
+                        shown.time_base = picture.time_base
+                        target.mux(picture.encode(shown))
+                    elif voice is not None:
+                        frame.pts = None
+                        for heard in resample.resample(frame):
+                            target.mux(voice.encode(heard))
+                target.mux(picture.encode(None))
+                if voice is not None:
+                    for heard in resample.resample(None):
+                        target.mux(voice.encode(heard))
+                    target.mux(voice.encode(None))
+    except av.error.FFmpegError:
+        raise AttachmentError("not_found") from None
+    return output.getvalue()
 
 @dataclass
 class _Upload:

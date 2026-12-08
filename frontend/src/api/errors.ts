@@ -1403,6 +1403,10 @@ const CATALOG: Record<string, Entry> = {
     "The computer Row-Bot runs on doesn't have room for that backup. Free up space, then try again.",
     'none',
   ],
+  attachment_storage_full: [
+    "The computer Row-Bot runs on doesn't have room to make a playable copy of that video. Free up space, then try again.",
+    'none',
+  ],
   import_expired: ['This import was closed. Start it again.', 'review'],
   import_busy: [
     'Row-Bot is still working on this import. Wait for it to finish.',

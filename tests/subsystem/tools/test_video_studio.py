@@ -462,6 +462,8 @@ def test_two_hundred_scenes_from_a_hundred_videos_and_pictures_make_one_short_ff
             drawn.append("closed")
 
     monkeypatch.setattr(video_studio, "Studio", Drawing)
+    # Nor is a drawn clip's picture, read for where its words go.
+    monkeypatch.setattr(video_studio, "_card_picture", lambda *_args, **_kwargs: Image.new("RGB", (16, 9)))
     phone = VideoInfo(duration=600.0, width=2160, height=3840, fps=29.97, has_audio=True)
     picture = VideoInfo(duration=0.0, width=4032, height=3024, fps=30.0, has_audio=False, still=True)
     given = [InputVideo(path=f"D:/Footage/clip-{index:02d}.mov", info=phone) for index in range(80)]
@@ -490,3 +492,78 @@ def test_two_hundred_scenes_from_a_hundred_videos_and_pictures_make_one_short_ff
     assert len(plan.args) < 80 and plan.args.count("-i") == 2, "one clip and the pictures laid"
     assert [track.path for track in plan.mix.tracks] == ["narration.wav", "picture.mkv"], "the voices as one track"
     assert len(plan.marks) == 201 and len(plan.voices) == 100
+
+
+def test_a_scenes_shot_frames_it_wide_or_close_on_where_the_action_is(clip, tmp_path):
+    """V15: a close shot holds near on its zoom's region, a wide one the whole picture, and neither follows."""
+    from row_bot.video_editing import InputVideo, Look, SceneCut, Step, VideoInfo
+
+    source = InputVideo(path=str(clip), info=VideoInfo(3.0, 320, 180, 10.0, False))
+    right = [0.55, 0.3, 0.4, 0.4]  # The red half's middle.
+    step = Step(op="scenes", aspect="16:9", look=Look(framing="full"), scenes=[
+        SceneCut(input=0, start=1.0, end=2.0, zoom=tuple(right), shot="close"),
+        SceneCut(input=0, start=1.0, end=2.0, zoom=tuple(right), shot="wide"),
+    ])
+    video_studio.prepare([source], step, tmp_path)
+
+    with _scenes(tmp_path) as reader:
+        frames = [frame.to_image() for frame in reader.decode(video=0)]
+    close, wide = frames[12], frames[36]
+    assert close.getpixel((200, 540))[1] < 80, "close: red to the left edge"
+    assert wide.getpixel((200, 540))[1] > 200 and wide.getpixel((1700, 540))[1] < 80, "wide: the whole picture"
+
+
+def test_a_pan_ends_on_the_action_and_a_push_in_moves_in_once_never_off_the_picture():
+    pan = video_studio.shot_keys("pan", 4.0, (0.95, 0.5))
+    assert view(pan, 0.0)[0] < 0.5 < view(pan, 4.0)[0], "from the far side to the action"
+    assert view(pan, 4.0)[0] == pytest.approx(1 - 1 / (2 * video_studio.MEDIUM), abs=1e-3), "kept inside the picture"
+    push = video_studio.shot_keys("push", 4.0, (0.5, 0.5))
+    assert [view(push, t)[2] for t in (0.0, 4.0, 9.0)] == [1.0, video_studio.PUSH_TO, video_studio.PUSH_TO]
+
+
+def _row_busy(picture, y):
+    grey = picture.convert("L")
+    row = [grey.getpixel((x, y)) for x in range(grey.width)]
+    return sum(abs(a - b) for a, b in zip(row, row[1:])) / (len(row) - 1)
+
+
+@pytest.mark.parametrize("focus", [0.6042, 0.62])
+def test_a_close_view_of_a_screenshot_never_slices_a_line_of_text_at_its_top_or_bottom(tmp_path, focus):
+    """V15 crop safety: lines of text (busy rows) with gaps between them, held close on a place whose view would
+    cut through a line at both edges; the view moves a little to cut between lines instead."""
+    page = Image.new("RGB", (938, 528), (240, 240, 240))
+    for top in range(0, 528, 24):  # A line 14 rows tall every 24 rows: blocks of ink, as text is.
+        for left in range(0, 938, 16):
+            page.paste((20, 20, 20), (left, top, left + 8, top + 14))
+    page.save(tmp_path / "page.png")
+    keys = video_studio.shot_keys("close", 2.0, (0.5, focus))
+
+    studio = video_studio.Studio(tmp_path / "scenes.mkv", (320, 180), fps=30)
+    studio.still(tmp_path / "page.png", 2.0, keys, Frame((320, 180)))
+    studio.close()
+
+    held = _frames(tmp_path / "scenes.mkv")[1][-1].to_image()
+    assert _row_busy(held, 1) < 8 and _row_busy(held, 178) < 8, "both edges between lines"
+    assert any(_row_busy(held, y) > 20 for y in range(180)), "lines of text in view"
+
+
+def test_a_recordings_words_go_to_the_top_only_when_its_bottom_shows_live_ui_and_its_top_is_calm(tmp_path):
+    """V15: a recorded scene (here a screenshot held) with lines of text along its bottom and a calm top has its
+    title and captions laid at the top; a calm one, or footage matched as a clip is, keeps them at the bottom."""
+    from row_bot.video_editing import InputVideo, Look, SceneCut, Step, VideoInfo
+
+    busy = Image.new("RGB", (640, 360), (245, 245, 245))
+    for top in range(260, 352, 18):  # A form's rows of words along the bottom.
+        for left in range(20, 620, 14):
+            busy.paste((30, 30, 30), (left, top, left + 7, top + 10))
+    busy.save(tmp_path / "form.png")
+    Image.new("RGB", (640, 360), (245, 245, 245)).save(tmp_path / "blank.png")
+    inputs = [InputVideo(path=str(tmp_path / name), info=VideoInfo(0.0, 640, 360, 0.0, False, still=True))
+              for name in ("form.png", "blank.png")]
+    step = Step(op="scenes", aspect="16:9", style="caption", look=Look(framing="full"), scenes=[
+        SceneCut(input=0, end=2.0, card="Fill it in"), SceneCut(input=1, end=2.0, card="Done"),
+        SceneCut(input=0, end=2.0, card="Again", matched=True)])
+
+    _joined, made, _drawn = video_studio.prepare(inputs, step, tmp_path)
+
+    assert [scene.high for scene in made.scenes] == [True, False, False]

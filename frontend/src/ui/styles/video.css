@@ -413,6 +413,12 @@ button.video-scene-frame {
   width: auto;
   margin-right: var(--space-1);
 }
+.video-look .video-music {
+  flex: 1 1 12rem;
+  width: auto;
+  min-width: 0;
+  max-width: 24rem;
+}
 .video-cast {
   display: flex;
   flex-wrap: wrap;
@@ -448,8 +454,16 @@ button.video-scene-frame {
   width: auto;
 }
 .video-scene-card {
+  display: inline-flex;
   flex: 1;
+  align-items: center;
+  gap: var(--space-1);
   min-width: 140px;
+  color: var(--text-muted);
+}
+.video-scene-card input {
+  flex: 1;
+  min-width: 0;
 }
 .video-scene-actions {
   flex-wrap: wrap;
