@@ -1182,6 +1182,66 @@ class LearningStore:
         ).fetchone()
         return row is not None
 
+    @staticmethod
+    def _delete_records(connection: sqlite3.Connection, owned: Iterable[tuple[str, str]],
+                        shas: set[str]) -> dict[str, int]:
+        """Delete these records and their rows; the blobs they named are added to *shas*. How many went, by kind."""
+
+        removed: dict[str, int] = {}
+        for kind, record_id in owned:
+            shas.update(
+                str(row[0])
+                for row in connection.execute(
+                    "SELECT sha256 FROM blob_refs WHERE kind = ? AND id = ?", (kind, record_id)
+                )
+            )
+            deleted = connection.execute(
+                "DELETE FROM records WHERE kind = ? AND id = ?", (kind, record_id)
+            ).rowcount
+            for table in ("owners", "derivations", "blob_refs", "marks"):
+                connection.execute(f"DELETE FROM {table} WHERE kind = ? AND id = ?", (kind, record_id))
+            connection.execute("DELETE FROM lineage WHERE kind = ? AND child_id = ?", (kind, record_id))
+            if kind == "decision":
+                connection.execute("DELETE FROM picture_uses WHERE decision_id = ?", (record_id,))
+            if deleted:
+                removed[kind] = removed.get(kind, 0) + 1
+        return removed
+
+    def purge_episode(self, episode_id: str) -> int:
+        """Remove one episode and every record of it, with the blobs only they named: a turn cut off because a
+        payment was asked about in it keeps nothing. Returns how many records went; never creates a store."""
+
+        if not self.exists():
+            return 0
+        shas: set[str] = set()
+        with _LOCK:
+            with self._transaction() as connection:
+                rows = connection.execute(
+                    "SELECT kind, id, thread_id, json_extract(body, '$.conversation_id') FROM records"
+                    " WHERE (kind = 'episode' AND id = ?) OR json_extract(body, '$.episode_id') = ?",
+                    (episode_id, episode_id)).fetchall()
+                conversations = {str(row[3] or row[2]) for row in rows}
+                removed = self._delete_records(connection, [(str(row[0]), str(row[1])) for row in rows], shas)
+                # Its requests' messages are the conversation's: what no call left in it names goes too.
+                for conversation in conversations:
+                    shas.update(str(row[0]) for row in connection.execute(
+                        "SELECT sha256 FROM blob_owners WHERE thread_id = ?", (conversation,)))
+                    connection.execute("DELETE FROM blob_owners WHERE thread_id = ?", (conversation,))
+                    left = connection.execute(
+                        "SELECT body FROM records WHERE kind = 'decision' AND subkind = 'model_call' AND"
+                        " (json_extract(body, '$.conversation_id') = ? OR (thread_id = ? AND"
+                        " COALESCE(json_extract(body, '$.conversation_id'), '') = ''))",
+                        (conversation, conversation)).fetchall()
+                    owning = _Owning()
+                    for (body,) in left:
+                        decision = contracts.from_json(str(body))
+                        if isinstance(decision, contracts.Decision) and decision.request_blob:
+                            self._own_request(connection, decision, owning)
+            if removed:
+                self._checkpoint()
+            self.gc_blobs(shas)
+        return sum(removed.values())
+
     def _purge(self, connection: sqlite3.Connection, thread_id: str, mark: str) -> tuple[
         dict[str, int], set[str], list[tuple[str, str]]
     ]:
@@ -1204,24 +1264,7 @@ class LearningStore:
             connection.execute(f"DELETE FROM blob_owners WHERE sha256 IN ({marks})", chunk)
             connection.execute(f"DELETE FROM quote_blobs WHERE sha256 IN ({marks})", chunk)
         shas.update(quoted)
-        removed: dict[str, int] = {}
-        for kind, record_id in owned:
-            shas.update(
-                str(row[0])
-                for row in connection.execute(
-                    "SELECT sha256 FROM blob_refs WHERE kind = ? AND id = ?", (kind, record_id)
-                )
-            )
-            deleted = connection.execute(
-                "DELETE FROM records WHERE kind = ? AND id = ?", (kind, record_id)
-            ).rowcount
-            for table in ("owners", "derivations", "blob_refs", "marks"):
-                connection.execute(f"DELETE FROM {table} WHERE kind = ? AND id = ?", (kind, record_id))
-            connection.execute("DELETE FROM lineage WHERE kind = ? AND child_id = ?", (kind, record_id))
-            if kind == "decision":
-                connection.execute("DELETE FROM picture_uses WHERE decision_id = ?", (record_id,))
-            if deleted:
-                removed[kind] = removed.get(kind, 0) + 1
+        removed = self._delete_records(connection, owned, shas)
         derived = [
             (str(row[0]), str(row[1]))
             for row in connection.execute(
