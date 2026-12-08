@@ -11,7 +11,8 @@ from typing import Any
 _DESTRUCTIVE_RE = re.compile(
     r"(^|_)(delete|remove|destroy|drop|purge|erase|wipe|truncate|revoke|uninstall|kill|terminate|cancel|refund|"
     r"send|post|reply|forward|comment|invite|share|publish|deploy|merge|commit|push|upload|"
-    r"run|exec|execute|shell|command|payment|pay|charge|transfer|withdraw|trade|buy|sell|order|book|"
+    r"run|exec|execute|shell|command|payment|pay|payout|subscription|charge|transfer|withdraw|trade|buy|sell|"
+    r"order|book|"
     r"grant|permission|permissions|reset|overwrite|eval)(_|$)",
     re.IGNORECASE,
 )
@@ -37,7 +38,8 @@ _READ_RE = re.compile(r"^(read|get|list|search|find|inspect|describe|count|query
 _RUNS_A_READ = re.compile(r"(^|_)(run|exec|execute)s?_(an?_|the_)?(select|search|read_only|readonly)(?!_into)(_|$)",
                           re.IGNORECASE)
 # Words that are also nouns: a read describes them ("List orders", "Get posts"), so their -s form never counts.
-_NOUNS = {"order", "post", "comment", "share", "invite", "book", "charge", "payment", "pay", "trade", "buy", "sell",
+_NOUNS = {"order", "post", "comment", "share", "invite", "book", "charge", "payment", "payout", "subscription", "pay",
+          "trade", "buy", "sell",
           "reply", "forward", "set", "add", "save", "edit", "move", "put", "patch", "command", "shell", "permission",
           "permissions", "eval"}
 
@@ -56,7 +58,8 @@ _SAYS_HIGH_IMPACT = _any_form(_DESTRUCTIVE_RE)
 _DESTRUCTIVE_WORDS = set(re.search(r"\(\^\|_\)\(([a-z|]+)\)\(_\|\$\)", _DESTRUCTIVE_RE.pattern).group(1).split("|"))
 # High-impact words that are also what a read returns: get_commit reads a commit, get_workflow_run a run,
 # get_order an order. Only as the name's verb ("commit_changes", "run_query") are they changes.
-_READ_OBJECTS = {"commit", "run", "order", "post", "comment", "share", "invite", "book", "charge", "payment", "reply",
+_READ_OBJECTS = {"commit", "run", "order", "post", "comment", "share", "invite", "book", "charge", "payment", "payout",
+                 "subscription", "reply",
                  "command", "merge", "push", "deploy", "upload", "permission"}
 # Straight after the read verb, a singular object is a noun only last or before one of these ("get_commit_status");
 # otherwise it may be a second verb ("search_book_flight"). After another word it is part of a noun ("workflow run").
@@ -213,6 +216,23 @@ def _classify(tool_name: str, description: str, tool: Any) -> str:
             said = _without_objects(said, objects)
         return "unknown" if _SAYS_HIGH_IMPACT.search(said) or _SAYS_A_CHANGE.search(said) else "read_only"
     return "high_impact" if _SAYS_HIGH_IMPACT.search(words) else "unknown"
+
+
+# The words of a tool that moves money, as its name says them (create_payment, refund_charge, transfer_funds).
+# A transfer of an issue, a repository or a domain moves no money, nor does setting a sort order.
+_MONEY_RE = re.compile(
+    r"(^|_)(payments?|pay|payouts?|subscriptions?|(?<!sort_)(?<!set_)orders?|money|funds|charge|withdraw|trade|buy|sell|refund|"
+    r"purchase|checkout|"
+    r"transfer(?!_(issues?|repo|repos|repository|repositories|ownership|files?|domains?|projects?)(_|$)))(_|$)",
+    re.IGNORECASE)
+
+
+def moves_money(tool_name: str, destructive: bool) -> bool:
+    """Whether a high-impact tool moves money: only the person approves it, at every level (PAY0).
+
+    *tool_name* is the server's own name for it (a read such as get_payment is never high impact).
+    """
+    return destructive and bool(_MONEY_RE.search(sanitize_name_component(tool_name)))
 
 
 def is_destructive_tool(tool_name: str, description: str = "", tool_obj: Any = None) -> bool:

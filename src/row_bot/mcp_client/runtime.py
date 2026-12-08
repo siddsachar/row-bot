@@ -33,7 +33,8 @@ from row_bot.mcp_client.logging import log_event, redact
 from row_bot.mcp_client.requirements import apply_managed_runtime_env, missing_command_message, resolve_command
 from row_bot.mcp_client.results import normalize_call_result
 from row_bot.integrations.presets import locked as recorded_locked
-from row_bot.mcp_client.safety import (asks_first, classify_tool_effect, hints, is_destructive_tool, prefixed_tool_name,
+from row_bot.mcp_client.safety import (asks_first, classify_tool_effect, hints, is_destructive_tool, moves_money,
+                                       prefixed_tool_name,
                                        sanitize_name_component, saved_schema_digest, schema_digest)
 
 logger = logging.getLogger(__name__)
@@ -1888,6 +1889,14 @@ def get_destructive_tool_names(
                 and _mcp_runtime_name_allowed(info.prefixed_name, allow)
             )
         }
+
+
+def get_money_tool_names() -> set[str]:
+    """App tools that move money (PAY0): only the person approves them, at every level, Hands-off too."""
+    _sync_catalog_from_config()
+    with _runtime_lock:
+        return {info.prefixed_name for tools in _catalog.values() for info in tools.values()
+                if moves_money(info.name, info.destructive)}
 
 
 def get_plugin_destructive_tool_names(

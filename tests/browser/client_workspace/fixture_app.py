@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import base64
+import functools
 import hashlib
 import logging
 import os
@@ -376,6 +377,10 @@ def _n12_stream(text: str, config: dict):
         _N12_PENDING[thread] = (pay_id, pay)
         card = approval_request("browser_click", Consequence("pay", "homecover.example", "Confirm and pay £60"),
                                 url="https://homecover.example/claim/5")
+        # Money is the person's own at every level (PAY0): the card the gate asks with.
+        card = {**card, "person_only": True, "binding": fixture_id(identity + ":pay-binding"), "risk_class": "high",
+                "description": card["description"] + "\nOnly you can approve payments.",
+                "review": {"decision": "ask", "reason": "Only you can approve payments."}}
         yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **card}]
     finally:
         call["quiesced"] = True
@@ -684,11 +689,30 @@ def _n12b_run(call: dict, thread: str, state: dict):
     yield from _natural_final(call, thread, state["final"], "n12b")
 
 
-def _n12b_person_moves_the_mouse(_thread: str) -> None:
-    _FakeBar.instances[-1].person_moves_the_mouse()
+_N12B_PERSON: dict[str, threading.Event] = {}
 
 
-_n12b_person_moves_the_mouse.side_effect = True
+def _n12b_person_uses_the_computer(thread: str) -> None:
+    """The person uses the mouse (their input every 0.2 s) until ``_n12b_person_stops``."""
+    bar = _FakeBar.instances[-1]
+    stop = _N12B_PERSON[thread] = threading.Event()
+
+    def keep_moving() -> None:
+        while not stop.wait(0.2):
+            bar.person_moves_the_mouse()
+
+    bar.person_moves_the_mouse()
+    threading.Thread(target=keep_moving, daemon=True).start()
+
+
+_n12b_person_uses_the_computer.side_effect = True
+
+
+def _n12b_person_stops(thread: str) -> None:
+    _N12B_PERSON.pop(thread).set()
+
+
+_n12b_person_stops.side_effect = True
 
 
 def _n12b_allowed(thread: str) -> None:
@@ -705,8 +729,9 @@ def _n12b_stream(text: str, config: dict):
     call = predecessor._record("submit", config, "n12b-computer")
     thread = call["conversation_id"]
     shot = {"action": "screenshot", "app": "Microsoft Edge"}
-    if "carry on" in text:
-        steps = [_n12b_allowed, shot, _n12b_person_moves_the_mouse, _n12b_at("Make a claim"),
+    if "keeps going" in text:
+        steps = [_n12b_allowed, shot, _n12b_person_uses_the_computer, "hold", _n12b_person_stops,
+                 _n12b_at("Make a claim"),
                  _n12b_at("Make a claim")]
         final = "Your claim form is open: I picked Leak and I'm at the engineer slots."
     elif "not set up" in text:
@@ -3497,6 +3522,8 @@ def _w8_first(thread: str):
 
     def stop():
         made["recording"].capture.clock = 4.5
+        # Its length is the scripted 4.5 s however long the turn took on a loaded machine (0:04, never 0:05).
+        made["recording"].started_at = time.time() - 4.5
         return _s4_in_thread(thread, lambda: browser_record("stop")), []
 
     def create():
@@ -3659,7 +3686,61 @@ _F3_VISUALS = "\n\n".join([
     "And how saving grows over time:",
     f"```rowbot-visual\n{_F3_SLIDER}\n```",
 ])
+# Generative UI (G1): a reply that draws an interface (A2UI 1.0 in a rowbot-ui fence), and the answer to a
+# press on its button, which Row-Bot writes from the surface as "[The person pressed …]".
+_GENUI_TRIP = {
+    "title": "Lisbon trip",
+    "surfaceId": "lisbon_trip",
+    "components": [
+        {"id": "root", "component": "Column", "children": ["intro", "sections", "actions"]},
+        {"id": "intro", "component": "Text",
+         "text": "## Lisbon · 12–15 March\nFour days for two, planned around trams, tiles and custard tarts."},
+        {"id": "sections", "component": "Tabs", "tabs": [
+            {"title": "Days", "child": "days"}, {"title": "Budget", "child": "budget"},
+            {"title": "Packing", "child": "packing"}]},
+        {"id": "days", "component": "List", "children": {"path": "/days", "componentId": "day"}},
+        {"id": "day", "component": "Card", "child": "day_lines"},
+        {"id": "day_lines", "component": "Column", "children": ["day_title", "day_plan"]},
+        {"id": "day_title", "component": "Text",
+         "text": {"@call": "formatString", "args": {"value": "**${day}** · ${area}"}}},
+        {"id": "day_plan", "component": "Text", "variant": "caption", "text": {"@path": "plan"}},
+        {"id": "budget", "component": "Column", "children": ["budget_slider", "stay", "total"]},
+        {"id": "budget_slider", "component": "Slider", "label": "Budget for the stay", "min": 800, "max": 3000,
+         "steps": 22, "value": {"@path": "/budget"}},
+        {"id": "stay", "component": "ChoicePicker", "label": "Where to stay", "displayStyle": "chips",
+         "options": [{"label": "Alfama", "value": "Alfama"}, {"label": "Baixa", "value": "Baixa"},
+                     {"label": "Belém", "value": "Belém"}],
+         "value": {"@path": "/stay"}},
+        {"id": "total", "component": "Text", "text": {"@call": "formatString", "args": {
+            "value": "Up to **£${/budget}** for three nights in ${/stay/0}"}}},
+        {"id": "packing", "component": "Column", "children": ["passport", "adaptor", "shoes"]},
+        {"id": "passport", "component": "CheckBox", "label": "Passport", "value": {"@path": "/pack/passport"}},
+        {"id": "adaptor", "component": "CheckBox", "label": "Plug adaptor", "value": {"@path": "/pack/adaptor"}},
+        {"id": "shoes", "component": "CheckBox", "label": "Shoes for the hills", "value": {"@path": "/pack/shoes"}},
+        {"id": "actions", "component": "Row", "children": ["book", "swap"]},
+        {"id": "book", "component": "Button", "variant": "primary", "child": "book_label",
+         "action": {"event": {"name": "book_hotel",
+                              "context": {"budget": {"@path": "/budget"}, "area": {"@path": "/stay"}}}}},
+        {"id": "book_label", "component": "Text", "text": "Book the hotel"},
+        {"id": "swap", "component": "Button", "child": "swap_label",
+         "action": {"event": {"name": "swap_day"}}},
+        {"id": "swap_label", "component": "Text", "text": "Swap a day"},
+    ],
+    "dataModel": {
+        "budget": 1500, "stay": ["Alfama"],
+        "days": [
+            {"day": "Thursday", "area": "Alfama", "plan": "Tram 28 up to the castle, fado at night."},
+            {"day": "Friday", "area": "Belém", "plan": "The monastery, the tower and pastéis de Belém."},
+            {"day": "Saturday", "area": "Sintra", "plan": "A day trip to Pena Palace by train."},
+            {"day": "Sunday", "area": "Baixa", "plan": "A slow brunch, then the river walk home."}],
+        "pack": {"passport": True, "adaptor": False, "shoes": False},
+    },
+}
+_GENUI_REPLY = ("Here's a plan you can adjust.\n\n```rowbot-ui\n"
+                + json.dumps(_GENUI_TRIP, ensure_ascii=False) + "\n```")
+_GENUI_PRESSED = "Booked a hotel in Baixa for three nights, within £1,800."
 _F3_REPLIES = {
+    "genui trip fixture": _GENUI_REPLY,
     "f3 components fixture": _F3_COMPONENTS,
     "f3 visuals fixture": _F3_VISUALS,
     "List my subscriptions": "You pay for three: music, cloud storage and a news site.",
@@ -3669,7 +3750,8 @@ _F3_REPLIES = {
 def _f3_stream(text: str, config: dict):
     call = predecessor._record("submit", config, "f3-components")
     try:
-        yield from _natural_final(call, call["conversation_id"], _F3_REPLIES[text.strip()], "f3")
+        reply = _GENUI_PRESSED if text.startswith("[The person pressed") else _F3_REPLIES[text.strip()]
+        yield from _natural_final(call, call["conversation_id"], reply, "f3")
     finally:
         call["quiesced"] = True
 
@@ -3859,8 +3941,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         # Pages (N5): the real page tools on the skill's templates.
         yield from _n5_stream(text, config)
         return
-    if text.strip() in _F3_REPLIES:
-        # Answer components (F3): a reply with rowbot-* fences, and the answer to a reply button.
+    if text.strip() in _F3_REPLIES or text.startswith("[The person pressed"):
+        # Answer components (F3) and surfaces (generative UI): a reply with rowbot-* fences, and the answer
+        # to a reply button or a press on a surface's button.
         yield from _f3_stream(text, config)
         return
     if text.startswith("[") and "from the page" in text.split("\n", 1)[0]:
@@ -7368,6 +7451,10 @@ def main() -> None:
         return problem(error, *args, **kwargs)
 
     routes.problem = record_private_failure
+    # Playwright's request context reuses kept-alive sockets; uvicorn closes an idle one after
+    # 5 s, and a fixture call sent on it at that moment fails with ECONNRESET.
+    import uvicorn
+    uvicorn.run = functools.partial(uvicorn.run, timeout_keep_alive=3600)
     runpy.run_module("row_bot.app", run_name="__main__")
 
 

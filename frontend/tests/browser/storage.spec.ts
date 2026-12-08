@@ -67,12 +67,16 @@ test('the models and runtimes say where they are, and move back after a check', 
   });
   await expect(plan).toContainText('Move 6 MB to');
   await expect(plan).toContainText('You can cancel until then.');
+  // A long path is shortened in the middle; the whole of it is its tooltip.
+  const target = plan.locator('.downloads-location-path');
+  await expect(target).toContainText('…');
+  await expect(target).toHaveAttribute('title', /.{41,}/);
   await shoot(page, info, 'storage-move-check');
 
   await plan.getByRole('button', { name: 'Move', exact: true }).click();
-  await expect(section.getByRole('status')).toContainText('Moved to', {
-    timeout: 15_000,
-  });
+  const moved = section.getByRole('status');
+  await expect(moved).toContainText('Moved', { timeout: 15_000 });
+  await expect(moved).toContainText('Row-Bot now keeps models and runtimes in');
   await expect(
     section.getByRole('button', { name: 'Move back to the data folder' }),
   ).toHaveCount(0);

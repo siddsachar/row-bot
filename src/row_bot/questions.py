@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -377,8 +378,28 @@ def ask_person(questions: list[Any]) -> str:
                           ensure_ascii=False)
     from langgraph.types import interrupt
 
+    # Computer use in this chat waits for the person meanwhile: what they do on the computer is expected.
+    computer, thread_id = _computer_use()
+    if computer is not None:
+        first = item["questions"][0]
+        computer.person_step(thread_id, first["header"] or first["question"])
     # The tool runs again from the top when the turn resumes; its own interrupt then returns the answer.
-    return result(item, interrupt(item))
+    answer = interrupt(item)
+    if computer is not None:
+        computer.person_step(thread_id, None)
+    return result(item, answer)
+
+
+def _computer_use() -> tuple[Any, str]:
+    """Computer use's module when it's loaded, and this turn's chat (a session can only exist once it is)."""
+
+    module = sys.modules.get("row_bot.computer_use.service")
+    if module is None:
+        return None, ""
+    from row_bot.agent import get_active_runtime_context
+
+    thread_id = str(get_active_runtime_context().get("thread_id") or "")
+    return (module, thread_id) if thread_id else (None, "")
 
 
 def build_tool() -> StructuredTool:

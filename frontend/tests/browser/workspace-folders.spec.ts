@@ -2,6 +2,7 @@ import type { Locator, Page, TestInfo } from '@playwright/test';
 import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
 import {
+  blockFixtureServiceWorkers,
   composer,
   headerAction,
   newConversation,
@@ -80,7 +81,11 @@ async function codeFolderSetup(page: Page, mode: string) {
   return dialog;
 }
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ context, page }) => {
+  // No service worker: a reload served by one being claimed or replaced can
+  // stall in Chromium under DevTools (Playwright #44287), and none of this
+  // spec's checks needs it.
+  await blockFixtureServiceWorkers(context);
   await page.setViewportSize(DESKTOP);
   const response = await page.request.post('/__s6_fixture/workspace', {
     headers: fixtureHeaders(),

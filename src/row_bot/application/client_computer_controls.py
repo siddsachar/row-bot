@@ -123,7 +123,7 @@ def prepare_approval_resume(
 ) -> str:
     """The turn whose computer session the continuing turn keeps after an answer, or "".
 
-    The session waits while the person answers (an approval, "Carry on?"), and
+    The session waits while the person answers (an approval, a question), and
     the turn that goes on keeps it.
     """
 
@@ -143,7 +143,8 @@ def approval_context(raw: object) -> dict[str, Any]:
     return context if isinstance(context, dict) else {}
 
 
-_STATES = {"working": "working", "paused": "paused", "waiting_approval": "waiting_approval"}
+# Waiting for a step Row-Bot asked the person to do shows as paused: the person has the computer.
+_STATES = {"working": "working", "paused": "paused", "waiting_person": "paused", "waiting_approval": "waiting_approval"}
 
 
 def _picture(service: Any | None) -> tuple[bytes, str, int] | None:

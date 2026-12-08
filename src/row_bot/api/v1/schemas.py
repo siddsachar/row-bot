@@ -155,6 +155,17 @@ class TappedChoice(WireModel):
     label: str | None = Field(default=None, min_length=1, max_length=40)
 
 
+class SurfaceAction(WireModel):
+    """The person pressed a button on a surface a reply drew: the reply, the surface, the button's action
+    name and its context, resolved from the surface's data. Row-Bot writes the message from the surface
+    itself; the action and its context keys must be ones the surface declares."""
+    message_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9:_.-]+$")
+    surface_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.:-]{1,64}$")
+    source_component_id: str = Field(min_length=1, max_length=64)
+    context: dict[str, Any] = Field(default_factory=dict, max_length=32)
+
+
 class VideoPanelRequest(WireModel):
     """The Video panel's request sent as the person's message (C1): a comment on a storyboard card, a swap of its
     footage, a new take, or making a storyboard whose footage Row-Bot makes first."""
@@ -173,6 +184,8 @@ class SubmitPayload(WireModel):
     page_id: str | None = Field(default=None, pattern=r"^page-[0-9a-f]{8}$")
     # A reply button's tap (F3): the reply that offered it. The text is the button's words, the person's own.
     tapped_choice: TappedChoice | None = None
+    # A press on a surface's button (generative UI): the agent reads A2UI's action message, never as approval.
+    surface_action: SurfaceAction | None = None
     # The Video panel's request (C1): which of its buttons sent the person's words.
     video_panel: VideoPanelRequest | None = None
     # The sending device's IANA zone ("Europe/London"): "local time" in this turn means it (M10).
@@ -566,7 +579,8 @@ class ComputerUseSnapshot(WireModel):
     revision: BrowserRevision
     # A session belongs to this conversation.
     active: bool
-    # Paused: the person used the computer, and Row-Bot asks "Carry on?" in the chat.
+    # Paused: the person is using the computer (on their own, or doing a step Row-Bot asked for); Row-Bot goes
+    # on by itself once they stop.
     state: Literal["working", "paused", "waiting_approval", "stopped"]
     app: str = Field(max_length=120)
     window: str = Field(max_length=200)
@@ -10574,6 +10588,61 @@ class ChoicesBlock(WireModel):
     text: str = Field(max_length=4096)
 
 
+class SurfaceBlock(WireModel):
+    """A rowbot-ui surface (generative UI): an A2UI 1.0 tree of Row-Bot's own components, checked by the
+    server (``application/surfaces.py``) and drawn by the client. Data, not code: it loads nothing."""
+    id: OpaqueId
+    type: Literal["surface"]
+    surface_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+    title: str = Field(min_length=1, max_length=120)
+    surface_json: str = Field(min_length=2, max_length=262144)
+    text: str = Field(max_length=16520)
+    # Where what the person enters on it is kept: by reply and surface, shared with a pinned copy.
+    state_key: str = Field(pattern=r"^block:[0-9a-f]{24}$")
+
+
+class SurfaceDataRequest(WireModel):
+    """The values of a surface's sources (private bindings): read on this computer for the person's client."""
+    message_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9:_.-]+$")
+    surface_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+    # Read again now, rather than a copy from the last half-minute.
+    refresh: bool = False
+
+
+class SurfaceData(WireModel):
+    """Each source's value by its data path, and why any couldn't be read; never part of the conversation."""
+    surface_id: str = Field(min_length=1, max_length=64)
+    values: dict[str, Any]
+    problems: dict[str, Annotated[str, StringConstraints(max_length=200)]]
+    read_at: str = Field(max_length=64)
+
+
+class BoardPinRequest(WireModel):
+    """Pin a surface one reply of this chat drew to the Home Board (generative UI)."""
+    conversation_id: OpaqueId
+    message_id: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9:_.-]+$")
+    surface_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+
+
+class BoardItem(WireModel):
+    """A pinned surface: the latest reply in its chat that drew it, or unavailable when that is gone."""
+    pin_id: str = Field(pattern=r"^pin-[0-9a-f]{12}$")
+    conversation_id: OpaqueId
+    conversation_title: str = Field(max_length=160)
+    surface_id: str = Field(min_length=1, max_length=64)
+    title: str = Field(min_length=1, max_length=120)
+    pinned_at: str = Field(max_length=64)
+    available: bool
+    message_id: str | None = Field(default=None, max_length=256)
+    state_key: str | None = Field(default=None, pattern=r"^block:[0-9a-f]{24}$")
+    surface_json: str | None = Field(default=None, max_length=262144)
+
+
+class BoardView(WireModel):
+    """The Home Board: the surfaces the person pinned, newest first."""
+    items: list[BoardItem] = Field(max_length=24)
+
+
 class YouTubeBlock(WireModel):
     id: OpaqueId
     type: Literal["youtube"]
@@ -10604,6 +10673,7 @@ TranscriptBlock = Annotated[
         ProgressBlock,
         ChoicesBlock,
         VisualBlock,
+        SurfaceBlock,
         YouTubeBlock,
         AttachmentBlock,
     ],
@@ -10712,6 +10782,8 @@ class TraceSpecialization(WireModel):
         "video_project",
         # A setting Row-Bot changed: its card shows what changed and offers Undo.
         "setting_change",
+        # An interface pinned to Home that board_show named (generative UI): its card shows it, live.
+        "pinned_surface",
         # A sandbox a sandbox step made or changed: its card is its row in Settings › Data.
         "row_bot_sandbox",
         # What a sandbox said back to a send or answer: quoted on its own card, under the sandbox's name.
@@ -10759,6 +10831,8 @@ class TraceSpecialization(WireModel):
     project_id: str = Field(default="", max_length=32, pattern=r"^(vid-[0-9a-f]{8})?$")
     # setting_change: what changed, in words, and its row; Undo sends the step's result message id.
     setting_change: SettingChange | None = None
+    # pinned_surface: the Board's pin the card shows, re-read by id.
+    pin_id: str = Field(default="", max_length=16, pattern=r"^(pin-[0-9a-f]{12})?$")
     # row_bot_sandbox: the card re-reads the sandbox by this id and acts on it as Settings does.
     sandbox_id: str = Field(default="", max_length=32, pattern=r"^(box-[0-9a-f]{8})?$")
     # sandbox_reply: the sandbox's words, quoted under its name (display_name).
@@ -10859,7 +10933,7 @@ class TranscriptRow(WireModel):
     # model finished a turn the personal model got stuck on.
     # "backup_model" is the quiet line where the backup model took over a turn (#140).
     # "watch": Row-Bot's own line that a watch ran out (B4), written without a model turn.
-    note: Literal["continuation", "agent_task", "agent_guidance", "page", "personal_model_fallback",
+    note: Literal["continuation", "agent_task", "agent_guidance", "page", "surface", "personal_model_fallback",
                   "linked", "backup_model", "watch"] | None = None
     # A message from another conversation (5.3.1 C, note "linked"): where it came from.
     linked_from: LinkedFrom | None = None
@@ -11578,6 +11652,8 @@ class AnswerStateView(WireModel):
     revision: str = Field(max_length=128)
     ticks: dict[AnswerBlockId, dict[AnswerItemId, bool]]
     choices: dict[AnswerBlockId, Annotated[str, StringConstraints(min_length=1, max_length=40)]]
+    # What the person entered on each surface: its data model as they left it (generative UI).
+    surfaces: dict[AnswerBlockId, dict[str, Any]] = Field(default_factory=dict)
 
 
 class AnswerStateChange(WireModel):
@@ -11587,6 +11663,7 @@ class AnswerStateChange(WireModel):
     item_id: AnswerItemId | None = None
     done: bool | None = None
     choice: Annotated[str, StringConstraints(min_length=1, max_length=40)] | None = None
+    surface_data: dict[str, Any] | None = None
 
 
 class ResourceChoice(WireModel):

@@ -27,6 +27,8 @@ pytestmark = pytest.mark.subsystem
 
 CHECKOUT = {"role": "button", "name": "Confirm and pay £60", "url": "https://www.homeserve.co.uk/claim/5",
             "secret": "", "card": True, "price": True, "search": False, "submit": "Confirm and pay £60"}
+SEND = {"role": "button", "name": "Send message", "url": "https://www.homeserve.co.uk/messages", "secret": "",
+        "card": False, "price": False, "search": False, "submit": "Send message"}
 NEXT = {"role": "button", "name": "Next", "url": "https://www.homeserve.co.uk/claim/1", "secret": "",
         "card": False, "price": False, "search": False, "submit": "Next"}
 
@@ -66,7 +68,8 @@ def browser(monkeypatch):
     monkeypatch.setattr(browser_tool, "_session_manager", manager)
     monkeypatch.setattr(browser_tool, "_get_thread_id", lambda: state.conversation)
     monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: state.mode)
-    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: state.asked.append(payload) or state.answer)
+    monkeypatch.setattr("langgraph.types.interrupt",
+                        lambda payload: state.asked.append(payload) or _answer(state, payload))
     monkeypatch.setattr("row_bot.approval_review.review",
                         lambda payload, **_kw: state.reviewed.append(payload) or state.verdict)
     monkeypatch.setattr("row_bot.background_processes.local_servers",
@@ -75,6 +78,13 @@ def browser(monkeypatch):
     state.engine = engine
     yield state
     engine.close()
+
+
+def _answer(state, payload):
+    """The person's answer, as the card sends it: a card only they answer gets one bound to what it showed."""
+    if state.answer is True and payload.get("binding"):
+        return approval_gate.bound_answer(True, payload["binding"])
+    return state.answer
 
 
 def _tool(name: str, **arguments) -> str:
@@ -111,7 +121,9 @@ def test_paying_asks_the_person_in_plain_words_and_runs_once_they_say_yes(browse
 
     [card] = browser.asked
     assert card["question"] == "Pay on homeserve.co.uk?"
-    assert card["description"] == 'Row-Bot will click "Confirm and pay £60" on homeserve.co.uk. This can charge you.'
+    assert card["description"].splitlines() == [
+        'Row-Bot will click "Confirm and pay £60" on homeserve.co.uk. This can charge you.',
+        "Only you can approve payments."]
     assert result == 'Clicking button "Confirm and pay £60": done'
 
 
@@ -126,27 +138,98 @@ def test_a_payment_the_person_refuses_never_runs(browser):
     assert browser.engine.pane_state("conversation-a")["waiting"] == ""
 
 
-def test_under_auto_the_reviewer_decides_and_asks_the_person_when_unsure(browser):
+@pytest.mark.parametrize("level", ["approve", "auto", "full"])
+def test_a_payment_is_the_persons_own_to_approve_under_every_level(browser, level):
+    """PAY0: neither the Auto reviewer nor Hands-off ever approves money, whatever the person asked for."""
     browser.targets["e9"] = CHECKOUT
+    browser.mode = level
+
+    result = _tool("browser_click", ref="e9")
+
+    assert browser.reviewed == []
+    [card] = browser.asked
+    assert card["person_only"] is True and card["review"]["reason"] == "Only you can approve payments."
+    assert "always_allow" not in card  # No standing rule can be made from it.
+    assert result.endswith("done") and len(browser.acts) == 1
+
+
+def test_an_approval_for_another_payment_never_pays_this_one(browser, monkeypatch):
+    browser.targets["e9"] = CHECKOUT
+    browser.mode = "full"
+    monkeypatch.setattr("langgraph.types.interrupt",
+                        lambda payload: browser.asked.append(payload) or approval_gate.bound_answer(True, "another"))
+
+    result = _tool("browser_click", ref="e9")
+
+    assert "changed" in result and browser.acts == []
+
+
+def test_a_standing_rule_or_a_chat_allowance_never_covers_a_payment(browser, monkeypatch):
+    from row_bot import approval_rules
+    from row_bot.application import approval_grants
+
+    browser.targets["e9"] = CHECKOUT
+    browser.mode = "auto"
+    monkeypatch.setattr(approval_rules, "match", lambda _scope: pytest.fail("a rule was looked up for money"))
+    monkeypatch.setattr(approval_grants, "granted", lambda *_a: pytest.fail("a chat grant was looked up for money"))
+
+    _tool("browser_click", ref="e9")
+
+    assert len(browser.asked) == 1 and len(browser.acts) == 1
+
+
+def test_a_sandboxs_made_up_shop_is_judged_like_any_other_action(browser, monkeypatch):
+    from row_bot import sandboxes
+
+    monkeypatch.setattr(sandboxes, "name_at", lambda url: "Tea shop")
+    browser.targets["e9"] = CHECKOUT
+    browser.mode = "full"
+
+    _tool("browser_click", ref="e9")
+
+    assert browser.asked == [] and len(browser.acts) == 1  # No money moves there: Hands-off runs it.
+
+
+@pytest.mark.parametrize("role", ["link", "button", "tab"])
+def test_a_plain_click_on_a_site_that_shows_prices_is_not_money(browser, role):
+    """PAY0 (the evals' edge): a prediction market's "Trending" click is navigation; money is the control's own
+    words, never the site it's on."""
+    browser.targets["e9"] = {"role": role, "name": "Trending", "url": "https://polymarket.com/", "secret": "",
+                             "card": False, "price": True, "search": False, "submit": ""}
+    browser.mode = "full"
+
+    result = _tool("browser_click", ref="e9")
+
+    assert browser.asked == [] and browser.reviewed == [] and len(browser.acts) == 1
+    assert result.endswith("done")
+
+
+def test_under_auto_the_reviewer_decides_and_asks_the_person_when_unsure(browser):
+    browser.targets["e9"] = SEND
     browser.mode = "auto"
     _tool("browser_click", ref="e9")
     assert browser.asked == [] and len(browser.reviewed) == 1 and len(browser.acts) == 1
 
-    browser.verdict = ReviewVerdict("ask", "The person asked to check cover, not to pay.")
+    browser.verdict = ReviewVerdict("ask", "The person asked to check cover, not to write to anyone.")
     _tool("browser_click", ref="e9")
     assert len(browser.asked) == 1 and len(browser.acts) == 2
 
 
 def test_hands_off_runs_it_and_block_refuses_it(browser):
-    browser.targets["e9"] = CHECKOUT
+    browser.targets["e9"] = SEND
     browser.mode = "full"
     _tool("browser_click", ref="e9")
     assert browser.asked == [] and browser.reviewed == [] and len(browser.acts) == 1
 
     browser.mode = "block"
     result = _tool("browser_click", ref="e9")
-    assert result.startswith("BLOCKED: Pay on homeserve.co.uk needs approval")
+    assert result.startswith("BLOCKED: Send on homeserve.co.uk needs approval")
     assert len(browser.acts) == 1
+
+    browser.targets["e9"] = CHECKOUT
+    result = _tool("browser_click", ref="e9")
+    assert result.startswith("BLOCKED: Pay on homeserve.co.uk needs approval")
+    assert len(browser.acts) == 1 and browser.asked == []
 
 
 def test_without_chrome_or_edge_the_browser_asks_once_to_download_its_own_then_goes_on(browser, monkeypatch):
