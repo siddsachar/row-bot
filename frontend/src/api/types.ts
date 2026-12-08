@@ -1310,6 +1310,9 @@ export interface ClientTransport {
   ): Promise<Wire.RowBotSandboxView>;
   rowBotSandboxLink?(sandboxId: string): Promise<Wire.RowBotSandboxLink>;
   deleteRowBotSandbox?(sandboxId: string): Promise<Wire.RowBotSandboxPage>;
+  rowBotSandboxDiagnostics?(
+    sandboxId: string,
+  ): Promise<Wire.RowBotSandboxDiagnostics>;
   rowBotSandboxItems?(
     sandboxId: string,
     signal?: AbortSignal,

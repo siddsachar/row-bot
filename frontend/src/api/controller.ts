@@ -3178,6 +3178,9 @@ export class ClientController {
     this.query(() => this.transport.rowBotSandboxLink?.(sandboxId));
   deleteRowBotSandbox = (sandboxId: string) =>
     this.query(() => this.transport.deleteRowBotSandbox?.(sandboxId));
+  /** Copy diagnostics (X8): its logs and settings, never a key. */
+  rowBotSandboxDiagnostics = (sandboxId: string) =>
+    this.query(() => this.transport.rowBotSandboxDiagnostics?.(sandboxId));
   /** What Bring in and "Use in my Row-Bot" offer (X2). */
   rowBotSandboxItems = (sandboxId: string, signal?: AbortSignal) =>
     this.query(() => this.transport.rowBotSandboxItems?.(sandboxId, signal));

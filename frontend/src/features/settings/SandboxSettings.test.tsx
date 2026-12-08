@@ -10,6 +10,7 @@ import type {
 } from '../../api/types';
 import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
+import { OverlayProvider } from '../../ui/overlays';
 import { SandboxSettings } from './SandboxSettings';
 
 const PACKS: RowBotSandboxPage['packs'] = [
@@ -46,7 +47,9 @@ function setup(page: RowBotSandboxPage) {
   } as unknown as ClientPlatform & Record<string, ReturnType<typeof vi.fn>>;
   render(
     <RuntimeContext.Provider value={{ controller, platform }}>
-      <SandboxSettings />
+      <OverlayProvider>
+        <SandboxSettings />
+      </OverlayProvider>
     </RuntimeContext.Provider>,
   );
   return { controller, platform };
@@ -423,4 +426,32 @@ it('keeps a sandbox item only after its card, sending back the binding it showed
   expect(await within(dialog).findByRole('status')).toHaveTextContent(
     'Kept workflow "Replies" in your Row-Bot.',
   );
+});
+
+it('copies a sandbox’s diagnostics and says what was copied', async () => {
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  const { controller } = setup({
+    items: [box({ status: 'failed' })],
+    packs: PACKS,
+    sign_ins: [],
+    available: true,
+  });
+  controller.rowBotSandboxDiagnostics = vi.fn(async () => ({
+    text: 'Sandbox Demo shop (shop): failed',
+    copied: ['its start-up log', '2 settings files'],
+  }));
+  const row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'Copy diagnostics for Demo shop' }),
+  );
+  expect(writeText).toHaveBeenCalledWith('Sandbox Demo shop (shop): failed');
+  expect(
+    await screen.findByText(
+      'Copied diagnostics for Demo shop: its start-up log, 2 settings files. No keys.',
+    ),
+  ).toBeInTheDocument();
+  vi.unstubAllGlobals();
 });

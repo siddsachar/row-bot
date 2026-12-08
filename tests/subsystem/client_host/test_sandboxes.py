@@ -1343,3 +1343,35 @@ def test_settings_brings_items_in_and_uses_one_only_as_its_card_showed(service, 
                               json={"refs": ["skill:order_notes"]})
         assert (stopped.status_code, stopped.json()["code"]) == (409, "row_bot_sandbox_refused")
         assert client.get(f"/api/v1/row-bot-sandboxes/{box}/items", headers=headers).json()["there"] == []
+
+def test_copy_diagnostics_gives_its_logs_and_settings_without_a_key_and_says_what(service, fake_process,  # noqa: F811
+                                                                                   home):
+    """X8: what the row's Copy diagnostics copies; never a key, a token or the person's user folder name."""
+    box = sandboxes.create("Demo", "shop")
+    folder = sandboxes._folder(box.sandbox_id)
+    secret = "sk-proj-" + "a1B2" * 10
+    (folder / "sandbox.log").write_text(
+        f"Started on 127.0.0.1\nOPENAI_API_KEY={secret}\nBad request with Bearer {secret}\n"
+        "Reading C:\\Users\\pat\\Documents\\notes.md\n", encoding="utf-8")
+    logs = folder / "data" / "logs"
+    logs.mkdir(parents=True)
+    (logs / "row_bot.log").write_text("".join(f"line {n}\n" for n in range(500)), encoding="utf-8")
+    (folder / "data" / "model_settings.json").write_text(
+        json.dumps({"context_size": 65536, "api_key": secret, "endpoints": [{"token": secret, "port": 11434}]}),
+        encoding="utf-8")
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        found = client.get(f"/api/v1/row-bot-sandboxes/{box.sandbox_id}/diagnostics", headers=headers)
+        assert found.status_code == 200, found.text
+        gone = client.get("/api/v1/row-bot-sandboxes/box-00000000/diagnostics", headers=headers)
+        assert gone.status_code == 404
+
+    body = found.json()
+    assert body["copied"] == ["its start-up log", "its Row-Bot log", "1 settings file"]
+    text = body["text"]
+    assert secret not in text and "a1B2a1B2" not in text and "pat" not in text
+    assert "Started on 127.0.0.1" in text and "notes.md" in text
+    assert "line 499" in text and "line 299" not in text, "the end of a long log only"
+    assert '"context_size": 65536' in text and '"port": 11434' in text
+

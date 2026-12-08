@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import {
+  ClipboardList,
   ExternalLink,
   Flag,
   Import,
@@ -12,7 +13,9 @@ import {
 } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type { RowBotSandboxView } from '../../api/types';
+import { copyText } from '../../platform/clipboard';
 import { useRuntime } from '../../runtime';
+import { useNotify } from '../../ui/overlays';
 import { Button, Hint, IconButton, StatusDot } from '../../ui/primitives';
 import { SandboxItems } from './SandboxItems';
 
@@ -50,7 +53,8 @@ const CONFIRM = {
  * one-time link; Save keeps it as it is as its starting point (X3), Reset goes back
  * there (else to its pack, or to the pack when the person picks that), and Reset, Delete
  * and replacing a starting point ask first. Saving a running sandbox restarts it, so
- * while one of its chats works the person is asked first. After each
+ * while one of its chats works the person is asked first. Copy diagnostics
+ * copies its logs and settings without a key, and the toast says what. After each
  * action ``onChanged`` reads the sandboxes again.
  */
 export function SandboxRow({
@@ -71,6 +75,7 @@ export function SandboxRow({
   label?: string;
 }) {
   const { controller, platform } = useRuntime();
+  const notify = useNotify();
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<
     '' | 'reset' | 'save' | 'delete' | 'restart'
@@ -263,6 +268,30 @@ export function SandboxRow({
             onClick={() => setConfirming('reset')}
           >
             <RotateCcw size={16} aria-hidden />
+          </IconButton>
+          <IconButton
+            size="sm"
+            label={`Copy diagnostics for ${sandbox.name}`}
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const found = await controller.rowBotSandboxDiagnostics(id);
+                if (!found) return;
+                if (!(await copyText(found.text)))
+                  notify(
+                    "Couldn't copy: the clipboard isn't available.",
+                    'warning',
+                  );
+                else
+                  notify(
+                    found.copied.length
+                      ? `Copied diagnostics for ${sandbox.name}: ${found.copied.join(', ')}. No keys.`
+                      : `Copied diagnostics for ${sandbox.name}: its state only, as it has no logs or settings yet.`,
+                  );
+              })
+            }
+          >
+            <ClipboardList size={16} aria-hidden />
           </IconButton>
           <IconButton
             size="sm"

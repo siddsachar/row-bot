@@ -779,6 +779,9 @@ export class HttpTransport implements ClientTransport {
   deleteRowBotSandbox(sandboxId: string) {
     return wire.deleteRowBotSandbox(this.base, this.session(), sandboxId);
   }
+  rowBotSandboxDiagnostics(sandboxId: string) {
+    return wire.rowBotSandboxDiagnostics(this.base, this.session(), sandboxId);
+  }
   rowBotSandboxItems(sandboxId: string, signal?: AbortSignal) {
     return wire.rowBotSandboxItems(
       this.base,

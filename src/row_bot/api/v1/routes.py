@@ -6615,6 +6615,15 @@ def create_router(
         url = await _sandbox_call(sandboxes.sign_in_url, _row_bot_sandbox_id(sandbox_id))
         return await respond(request, dto.RowBotSandboxLink, {"url": url})
 
+    @router.get("/row-bot-sandboxes/{sandbox_id}/diagnostics")
+    async def row_bot_sandbox_diagnostics(request: Request, sandbox_id: str) -> JSONResponse:
+        """What Copy diagnostics copies (X8): its logs and settings, never a key."""
+        await session(request)
+        from row_bot import sandboxes
+
+        found = await _sandbox_call(sandboxes.diagnostics, _row_bot_sandbox_id(sandbox_id))
+        return await respond(request, dto.RowBotSandboxDiagnostics, found)
+
     @router.get("/row-bot-sandboxes/{sandbox_id}/items")
     async def row_bot_sandbox_items(request: Request, sandbox_id: str) -> JSONResponse:
         """What Bring in and "Use in my Row-Bot" offer (X2); the sandbox's own only while it runs."""

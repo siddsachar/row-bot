@@ -49,6 +49,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from collections import deque
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -804,6 +805,66 @@ def model(sandbox_id: str) -> str:
 
 def has_model(sandbox_id: str) -> bool:
     return bool(model(sandbox_id))
+
+
+# Copy diagnostics (X8): the end of its two logs and its preference files, without a key, a token, a long
+# opaque string or the person's user folder name.
+_LOG_LINES = 200
+_HIDDEN_KEY = re.compile(r"key|token|secret|password|credential|authorization|cookie", re.IGNORECASE)
+_HIDDEN_TEXT = re.compile(
+    r"\b(?:api[_ -]?key|authorization|password|secret|token)\b\s*[:=]\s*\S+|\bbearer\s+\S+"
+    r"|\b[A-Za-z0-9_-]{32,}\b", re.IGNORECASE)
+_USER_FOLDER = re.compile(r"([A-Za-z]:[\\/]+Users[\\/]+|/(?:Users|home)/)[^\\/\s\"']+")
+
+
+def _hidden(text: str) -> str:
+    return _USER_FOLDER.sub(r"\1…", _HIDDEN_TEXT.sub("[hidden]", text))
+
+
+def _without_keys(value: Any, key: str = "") -> Any:
+    if key and _HIDDEN_KEY.search(key):
+        return "[hidden]"
+    if isinstance(value, dict):
+        return {str(name): _without_keys(item, str(name)) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_without_keys(item) for item in value]
+    return value
+
+
+def _tail(path: Path) -> list[str]:
+    try:
+        with path.open(encoding="utf-8", errors="replace") as lines:
+            return [line.rstrip()[:2000] for line in deque(lines, _LOG_LINES)]
+    except OSError:
+        return []
+
+
+def diagnostics(sandbox_id: str) -> dict[str, Any]:
+    """What "Copy diagnostics" copies (X8): its state, the end of its start-up and Row-Bot logs, and its
+    settings files, with every key and token left out; and, for the toast, what that was."""
+    from row_bot.brand import STRUCTURED_LOG_FILENAME
+
+    sandbox = get(sandbox_id)
+    if sandbox is None:
+        raise SandboxError("That sandbox is no longer here.")
+    folder = _folder(sandbox_id)
+    data = folder / "data"
+    parts = [f"Sandbox {sandbox.name} ({sandbox.pack}): {sandbox.status}, port {sandbox.home_port or 'none yet'}",
+             f"Sign-ins: {', '.join(sandbox.sign_ins) or 'none'}"]
+    if sandbox.problem:
+        parts.append(f"Problem: {sandbox.problem}")
+    copied = []
+    for what, path in (("its start-up log", folder / "sandbox.log"),
+                       ("its Row-Bot log", data / "logs" / STRUCTURED_LOG_FILENAME)):
+        if lines := _tail(path):
+            copied.append(what)
+            parts += ["", f"== {what[4:].capitalize()}, last {len(lines)} lines ==", *lines]
+    settings = {name: _without_keys(_read_object(data / name))
+                for name in ("model_settings.json", "tools_config.json", *_PREFERENCES) if (data / name).is_file()}
+    if settings:
+        copied.append(f"{len(settings)} settings file{'s' if len(settings) > 1 else ''}")
+        parts += ["", "== Its settings, without keys ==", json.dumps(settings, indent=2, sort_keys=True)]
+    return {"text": _hidden("\n".join(parts)), "copied": copied}
 
 
 def view(sandbox: Sandbox) -> dict[str, Any]:

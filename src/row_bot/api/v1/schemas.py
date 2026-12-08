@@ -9992,6 +9992,12 @@ class SandboxKeep(WireModel):
     notes: list[str] = Field(default_factory=list, max_length=8)
 
 
+class RowBotSandboxDiagnostics(WireModel):
+    """Copy diagnostics (X8): its logs and settings without a key, and what that is, for the toast."""
+    text: str = Field(max_length=2_000_000)
+    copied: list[str] = Field(max_length=4)
+
+
 class RowBotSandboxItem(WireModel):
     """One workflow, skill, agent or MCP server a sandbox's pickers offer (X2): its ref and its name."""
     ref: str = Field(min_length=3, max_length=300)
