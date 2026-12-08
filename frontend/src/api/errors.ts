@@ -1966,7 +1966,7 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   row_bot_sandbox_busy: [
-    'A chat in this sandbox is still working. Restart it anyway?',
+    'Saving restarts the sandbox, and a chat in it is still working. Save anyway?',
     'none',
   ],
   video_brand_invalid: [

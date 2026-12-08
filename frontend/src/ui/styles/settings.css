@@ -5715,12 +5715,12 @@ ul.sandbox-items-said {
   background: var(--accent-subtle);
   border-radius: 3px;
 }
-/* The old value muted, so before and after tell apart at a glance. */
+/* The old value muted and struck through, so it never reads as a step of its own. */
 .approval-card-keep .approval-card-before,
 .approval-card-keep .approval-card-arrow {
   color: var(--text-secondary);
 }
-.approval-card-keep .approval-card-before[data-removed] {
+.approval-card-keep .approval-card-before {
   text-decoration: line-through;
 }
 .approval-card-whole {
@@ -5751,7 +5751,7 @@ ul.sandbox-items-said {
   > .button {
   flex: 1;
 }
-/* On a phone: the old value, muted, above the new one, with no arrow. */
+/* On a phone: the old value above the new one; the arrow is only announced. */
 .approval-card[data-kind='sandbox-keep'][data-layout='phone']
   .approval-card-keep {
   grid-template-columns: minmax(0, 1fr);
@@ -5770,7 +5770,12 @@ ul.sandbox-items-said {
 .approval-card[data-kind='sandbox-keep'][data-layout='phone']
   .approval-card-keep
   .approval-card-arrow {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 @media (max-width: 767px) {
   .sandbox-row {

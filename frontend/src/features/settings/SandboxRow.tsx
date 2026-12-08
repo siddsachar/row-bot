@@ -44,7 +44,8 @@ const CONFIRM = {
   reset: 'Back to its pack? Its chats and changes go.',
   save: 'Replace its starting point with how it is now?',
   delete: 'Delete this sandbox and everything in it?',
-  restart: 'A chat in this sandbox is still working. Restart it anyway?',
+  restart:
+    'Saving restarts the sandbox, and a chat in it is still working. Save anyway?',
 } as const;
 
 /**
@@ -195,7 +196,7 @@ export function SandboxRow({
                 : confirming === 'save'
                   ? 'Save'
                   : confirming === 'restart'
-                    ? 'Restart'
+                    ? 'Save and restart'
                     : saved
                       ? 'Reset to starting point'
                       : 'Reset'}

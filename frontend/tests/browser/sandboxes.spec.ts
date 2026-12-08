@@ -438,7 +438,7 @@ test('a running sandbox’s row brings items in, uses one of its own here after 
     .click();
   const ask = row.getByRole('group', { name: 'Confirm' });
   await expect(ask).toContainText(
-    'A chat in this sandbox is still working. Restart it anyway?',
+    'Saving restarts the sandbox, and a chat in it is still working. Save anyway?',
   );
   await views(page, info, 'sandbox-busy-save', section);
   await page.setViewportSize(PHONE);

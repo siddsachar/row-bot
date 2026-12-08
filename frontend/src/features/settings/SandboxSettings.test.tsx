@@ -303,10 +303,12 @@ it('asks before a Save restarts a sandbox whose chat is still working', async ()
   );
   const ask = await within(row).findByRole('group', { name: 'Confirm' });
   expect(ask).toHaveTextContent(
-    'A chat in this sandbox is still working. Restart it anyway?',
+    'Saving restarts the sandbox, and a chat in it is still working. Save anyway?',
   );
   expect(within(row).queryByRole('alert')).not.toBeInTheDocument();
-  await userEvent.click(within(ask).getByRole('button', { name: 'Restart' }));
+  await userEvent.click(
+    within(ask).getByRole('button', { name: 'Save and restart' }),
+  );
   expect(controller.actOnRowBotSandbox).toHaveBeenLastCalledWith(
     'box-0a0b0c0d',
     'save-restart',
