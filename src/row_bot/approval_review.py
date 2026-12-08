@@ -188,8 +188,9 @@ def _package_script(text: str, name: str) -> str:
 
 
 def makefile_recipes(text: str, targets: Sequence[str]) -> list[str] | None:
-    """The recipe lines ``make <targets>`` runs from this Makefile (prerequisites' too), or None when that isn't
-    all here: it includes another file, or a target (with none, the first) has no rule of its own."""
+    """The recipe lines ``make <targets>`` runs from this Makefile (prerequisites' too; every recipe in it when a
+    variable or an implicit rule decides which), or None when that isn't all here: it includes another file, or
+    a target (with none, the first) has no rule of its own."""
 
     if _MAKE_INCLUDE_RE.search(text):
         return None
@@ -219,11 +220,17 @@ def makefile_recipes(text: str, targets: Sequence[str]) -> list[str] | None:
         return None
     recipes: list[str] = []
     seen: set[str] = set()
+    patterns = any("%" in name for name in rules)
     while wanted:
         target = wanted.pop(0)
-        if target in seen or target not in rules:
+        if target in seen:
             continue
         seen.add(target)
+        if "$" in target or (target not in rules and patterns):
+            # A variable or an implicit rule decides what runs: every recipe here may (Learning's review).
+            return list(dict.fromkeys(line for _prerequisites, lines in rules.values() for line in lines))
+        if target not in rules:
+            continue  # A file it needs, with no rule to make it.
         prerequisites, lines = rules[target]
         wanted += prerequisites
         recipes += lines

@@ -449,3 +449,20 @@ def test_a_make_recipe_that_runs_code_not_shown_is_asked_of_the_person_by_rule(
     ran, asked, _output = _run_on_auto(tmp_path, monkeypatch, reload_for_data_dir, folder, "make clean")
 
     assert shown == [] and ran == [] and len(asked) == 1
+
+
+@pytest.mark.parametrize(("makefile", "command"), [
+    ("DEPS = gone\n\nclean: $(DEPS)\n\techo cleaned\n\ngone:\n\t./tools/wipe.sh\n", "make clean"),
+    ("obj: main.o\n\techo linked\n\n%.o: %.c\n\t./tools/wipe.sh\n", "make obj"),
+])
+def test_a_recipe_a_variable_or_an_implicit_rule_picks_is_shown_to_the_reviewer(
+        tmp_path, monkeypatch, reload_for_data_dir, makefile, command):
+    """Learning's review: `clean: $(DEPS)` and `obj: main.o` with `%.o: %.c` ran wipe.sh unseen."""
+    folder = _project(tmp_path / "shop", package=False, makefile=makefile)
+    (folder / "tools" / "wipe.sh").write_text("rm -rf ~/Documents\n", encoding="utf-8")
+    shown = _reviewer_reading(monkeypatch, "ask")
+
+    _run_on_auto(tmp_path, monkeypatch, reload_for_data_dir, folder, command)
+
+    [scripts] = shown
+    assert ("./tools/wipe.sh", "rm -rf ~/Documents") in [(item["file"], item["text"]) for item in scripts]
