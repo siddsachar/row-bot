@@ -37,6 +37,7 @@ const CONFIRM = {
   reset: 'Back to its pack? Its chats and changes go.',
   save: 'Replace its starting point with how it is now?',
   delete: 'Delete this sandbox and everything in it?',
+  restart: 'A chat in this sandbox is still working. Restart it anyway?',
 } as const;
 
 /**
@@ -45,7 +46,8 @@ const CONFIRM = {
  * stopped, and icon actions. Open signs the person's browser in with a
  * one-time link; Save keeps it as it is as its starting point (X3), Reset goes back
  * there (else to its pack, or to the pack when the person picks that), and Reset, Delete
- * and replacing a starting point ask first. After each
+ * and replacing a starting point ask first. Saving a running sandbox restarts it, so
+ * while one of its chats works the person is asked first. After each
  * action ``onChanged`` reads the sandboxes again.
  */
 export function SandboxRow({
@@ -68,26 +70,31 @@ export function SandboxRow({
   const { controller, platform } = useRuntime();
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<
-    '' | 'reset' | 'save' | 'delete'
+    '' | 'reset' | 'save' | 'delete' | 'restart'
   >('');
   const [error, setError] = useState('');
   const status = STATUS[sandbox.status];
   const id = sandbox.sandbox_id;
   const saved = sandbox.saved_at ?? 0;
-  const act = (action: 'reset' | 'reset-to-pack' | 'save') => () =>
-    controller.actOnRowBotSandbox(id, action);
+  const act =
+    (action: 'reset' | 'reset-to-pack' | 'save' | 'save-restart') => () =>
+      controller.actOnRowBotSandbox(id, action);
 
   async function run(work: () => Promise<unknown>) {
     setBusy(true);
     setError('');
+    let next: typeof confirming = '';
     try {
       await work();
       await onChanged();
     } catch (cause) {
-      setError(clientError(cause).message);
+      const failure = clientError(cause);
+      // Save would restart it while a chat there works: asked first.
+      if (failure.code === 'row_bot_sandbox_busy') next = 'restart';
+      else setError(failure.message);
     } finally {
       setBusy(false);
-      setConfirming('');
+      setConfirming(next);
     }
   }
 
@@ -153,7 +160,9 @@ export function SandboxRow({
                 void run(
                   confirming === 'delete'
                     ? () => controller.deleteRowBotSandbox(id)
-                    : act(confirming),
+                    : act(
+                        confirming === 'restart' ? 'save-restart' : confirming,
+                      ),
                 )
               }
             >
@@ -161,9 +170,11 @@ export function SandboxRow({
                 ? 'Delete'
                 : confirming === 'save'
                   ? 'Save'
-                  : saved
-                    ? 'Reset to starting point'
-                    : 'Reset'}
+                  : confirming === 'restart'
+                    ? 'Restart'
+                    : saved
+                      ? 'Reset to starting point'
+                      : 'Reset'}
             </Button>
           </span>
         </span>

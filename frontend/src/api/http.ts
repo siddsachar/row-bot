@@ -763,7 +763,8 @@ export class HttpTransport implements ClientTransport {
   }
   actOnRowBotSandbox(
     sandboxId: string,
-    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
+    action:
+      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
   ) {
     return wire.actOnRowBotSandbox(
       this.base,
@@ -783,6 +784,9 @@ export class HttpTransport implements ClientTransport {
   }
   saveVideoBrand(brand: VideoBrand) {
     return wire.saveVideoBrand(this.base, this.session(), brand);
+  }
+  saveAppearance(choice: wire.AppearancePreference) {
+    return wire.saveAppearance(this.base, this.session(), choice);
   }
   exportVideoProject(projectId: string, shape: VideoProjectExport['shape']) {
     return wire.exportVideoProject(this.base, this.session(), projectId, {

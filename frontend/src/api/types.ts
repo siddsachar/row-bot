@@ -1305,11 +1305,15 @@ export interface ClientTransport {
   ): Promise<Wire.RowBotSandboxView>;
   actOnRowBotSandbox?(
     sandboxId: string,
-    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
+    action:
+      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
   ): Promise<Wire.RowBotSandboxView>;
   rowBotSandboxLink?(sandboxId: string): Promise<Wire.RowBotSandboxLink>;
   deleteRowBotSandbox?(sandboxId: string): Promise<Wire.RowBotSandboxPage>;
   saveVideoBrand?(brand: Wire.VideoBrand): Promise<Wire.VideoBrand>;
+  saveAppearance?(
+    choice: Wire.AppearancePreference,
+  ): Promise<Wire.AppearancePreference>;
   exportVideoProject?(
     projectId: string,
     shape: Wire.VideoProjectExport['shape'],

@@ -1175,6 +1175,8 @@ _STATUS.update(
         "watch_lifetime_max": 409,
         "watch_paused": 409,
         "row_bot_sandbox_refused": 409,
+        # Save would restart a sandbox while one of its chats works: the person is asked first.
+        "row_bot_sandbox_busy": 409,
         "sent_file_unavailable": 404,
         "sent_file_expired": 410,
         "sent_files_gone": 409,
@@ -1724,6 +1726,7 @@ def create_router(
         # Where Row-Bot runs, from this browser's side (U7): "this computer" only when it is.
         from row_bot.hosting import hosted_by, request_place
         from row_bot.server_memory import limit_bytes
+        from row_bot import appearance
 
         kind = request_place(not local_owner)
         host = hosted_by() if kind == "hosted" else None
@@ -1768,6 +1771,7 @@ def create_router(
                 "sandbox": _is_sandbox(),
                 "place": place,
                 "memory_limit_bytes": limit_bytes(),
+                "appearance": appearance.load(),
                 "native_adapter": {
                     "available": native_window,
                     "proof_required": True,
@@ -6616,9 +6620,17 @@ def create_router(
         await session(request, lane="mutation")
         from row_bot import sandboxes
 
+        def save_unless_busy(sandbox_id: str) -> Any:
+            from row_bot import sandbox_chat
+
+            item = sandboxes.get(sandbox_id)
+            if item is not None and item.status == "running" and sandbox_chat.busy(sandbox_id):
+                raise ProtocolError("row_bot_sandbox_busy", 409)
+            return sandboxes.save_starting_point(sandbox_id)
+
         run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset,
                "reset-to-pack": lambda sandbox_id: sandboxes.reset(sandbox_id, to_pack=True),
-               "save": sandboxes.save_starting_point}.get(action)
+               "save": save_unless_busy, "save-restart": sandboxes.save_starting_point}.get(action)
         if run is None:
             raise ProtocolError("row_bot_sandbox_unavailable", 404)
         result = await _sandbox_call(run, _row_bot_sandbox_id(sandbox_id))
@@ -6631,6 +6643,15 @@ def create_router(
 
         await _sandbox_call(sandboxes.delete, _row_bot_sandbox_id(sandbox_id))
         return await respond(request, dto.RowBotSandboxPage, await call(_sandbox_page))
+
+    @router.put("/appearance")
+    async def save_appearance(request: Request) -> JSONResponse:
+        """The person's appearance, kept here so every address and browser shows it (SB2)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.AppearancePreference, 1024)
+        from row_bot import appearance
+
+        return await respond(request, dto.AppearancePreference, await call(appearance.save, body.model_dump()))
 
     @router.get("/video-brand")
     async def video_brand_route(request: Request) -> JSONResponse:

@@ -1965,6 +1965,10 @@ const CATALOG: Record<string, Entry> = {
     'The sandbox can’t do that now: start it first, or delete one (five at most).',
     'none',
   ],
+  row_bot_sandbox_busy: [
+    'A chat in this sandbox is still working. Restart it anyway?',
+    'none',
+  ],
   video_brand_invalid: [
     'The brand kit couldn’t be saved: pick its logo from your pictures again.',
     'none',

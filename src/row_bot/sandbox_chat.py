@@ -328,3 +328,12 @@ def signed_in(sandbox_id: str, act: Callable[[SandboxClient], Any]) -> Any:
     except _Unauthorized:
         forget(sandbox_id)
         return act(client(sandbox_id))
+
+
+def busy(sandbox_id: str) -> bool:
+    """The running sandbox is in the middle of something a restart would break (``SandboxClient.busy``). One that
+    doesn't answer counts as busy, so the person is asked first."""
+    try:
+        return bool(signed_in(sandbox_id, lambda made: made.busy()))
+    except (SandboxChatError, ValueError):  # ValueError: sandboxes.SandboxError, it gave no sign-in.
+        return True

@@ -11253,6 +11253,15 @@ class Limits(WireModel):
     upload_ttl_seconds: Literal[1800] = 1800
 
 
+class AppearancePreference(WireModel):
+    """The person's appearance (SB2), kept by the server so a new address or browser shows the same look."""
+    version: Literal[1]
+    appearance: Literal["system", "light", "dark"]
+    accent: Literal["blue", "teal", "violet", "amber"]
+    density: Literal["comfortable", "compact"]
+    reduce_transparency: bool
+
+
 class HandshakeView(Choices):
     protocol_version: Literal["1.0"]
     minimum_client_version: Literal["1.0"]
@@ -11285,6 +11294,8 @@ class HandshakeView(Choices):
     # The server's memory limit when it has one (a container's, H12), so Voice and Documents say what
     # fits (U8); null on the desktop.
     memory_limit_bytes: int | None = Field(default=None, ge=1)
+    # The appearance saved here (SB2), or null until the person chooses one.
+    appearance: AppearancePreference | None = None
     native_adapter: NativeAdapter
     limits: Limits
 

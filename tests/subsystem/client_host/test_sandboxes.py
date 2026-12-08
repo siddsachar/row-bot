@@ -1185,3 +1185,114 @@ def test_row_bot_signs_in_to_a_sandbox_once_per_run_like_a_window(fake_process, 
     sandboxes.wait_running(box.sandbox_id, 5)
     assert sandbox_chat.client(box.sandbox_id, transport=transport) is not first, "a new run signs in again"
     assert asked == [box.sandbox_id, box.sandbox_id]
+
+
+def test_a_sandbox_starts_with_this_row_bots_preferences_and_none_of_its_secrets_or_data(fake_process, home):
+    """SB2: its look, voice, speech language, vision, context sizes and media models; never keys, chats or paths."""
+    host = home / "data"
+    host.mkdir(parents=True, exist_ok=True)
+    look = {"version": 1, "appearance": "dark", "accent": "teal", "density": "comfortable",
+            "reduce_transparency": True}
+    (host / "appearance.json").write_text(json.dumps(look), encoding="utf-8")
+    (host / "voice_runtime_settings.json").write_text(json.dumps({"speech_language": "fr"}), encoding="utf-8")
+    (host / "tts_settings.json").write_text(json.dumps({"voice": "bf_emma", "speed": 1.2}), encoding="utf-8")
+    (host / "model_settings.json").write_text(json.dumps({"model": "model:openai:gpt-6", "context_size": 65536}),
+                                              encoding="utf-8")
+    (host / "tools_config.json").write_text(json.dumps({
+        "tools": {"image_gen": True, "filesystem": True, "gmail": True},
+        "tool_configs": {"image_gen": {"model": "openai/gpt-image-2"}, "filesystem": {"workspace_root": str(home)},
+                         "gmail": {"credentials_path": str(home / "gmail.json")}}}), encoding="utf-8")
+    (host / "api_keys.json").write_text("{}", encoding="utf-8")
+    (host / "threads.db").write_bytes(b"chats")
+
+    box = sandboxes.create("Demo", "shop")
+    data = sandboxes._folder(box.sandbox_id) / "data"
+
+    assert json.loads((data / "appearance.json").read_text(encoding="utf-8")) == look
+    assert json.loads((data / "voice_runtime_settings.json").read_text(encoding="utf-8"))["speech_language"] == "fr"
+    assert json.loads((data / "tts_settings.json").read_text(encoding="utf-8"))["voice"] == "bf_emma"
+    assert json.loads((data / "model_settings.json").read_text(encoding="utf-8")) == {"context_size": 65536}, (
+        "its chat model comes from its own sign-ins")
+    assert json.loads((data / "tools_config.json").read_text(encoding="utf-8")) == {
+        "tools": {"image_gen": True}, "tool_configs": {"image_gen": {"model": "openai/gpt-image-2"}}}
+    assert not (data / "api_keys.json").exists() and not (data / "threads.db").exists()
+
+    (host / "appearance.json").write_text(json.dumps({**look, "accent": "amber"}), encoding="utf-8")
+    (data / "appearance.json").write_text(json.dumps({**look, "accent": "violet"}), encoding="utf-8")
+    sandboxes.reset(box.sandbox_id)
+    assert json.loads((data / "appearance.json").read_text(encoding="utf-8"))["accent"] == "amber", (
+        "back to its pack, it takes this Row-Bot's preferences as they are then")
+
+
+def test_a_sandbox_keeps_its_port_across_restarts_unless_something_else_took_it(fake_process, home):
+    """SB3: its sign-in tabs and bookmarks keep working."""
+    import socket
+
+    box = sandboxes.create("Demo", "shop")
+    first = sandboxes.start(box.sandbox_id).port
+    sandboxes.stop(box.sandbox_id)
+    assert sandboxes.start(box.sandbox_id).port == first
+    sandboxes.stop(box.sandbox_id)
+    sandboxes.reset(box.sandbox_id)
+    assert sandboxes.start(box.sandbox_id).port == first, "a reset keeps its address too"
+    sandboxes.stop(box.sandbox_id)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as other:
+        other.bind(("127.0.0.1", first))
+        other.listen()
+        moved = sandboxes.start(box.sandbox_id).port
+    assert moved and moved != first
+    sandboxes.stop(box.sandbox_id)
+    assert sandboxes.get(box.sandbox_id).home_port == moved, "and keeps the new one from then on"
+
+
+def test_deleting_a_sandbox_removes_the_keys_it_saved_itself_and_only_its_own(fake_process, lent, monkeypatch):
+    """Keys saved inside a sandbox (a channel's token, a plugin's key) used to stay in the keychain after Delete."""
+    from row_bot import secret_store
+
+    host_service = secret_store.service_name_for(Path(os.environ["ROW_BOT_DATA_DIR"]))
+    secret_store.set_secret("TELEGRAM_BOT_TOKEN", "host-token", namespace="channels:telegram", service=host_service)
+    box = sandboxes.create("Demo", "shop", sign_ins=["openrouter"])
+    data = sandboxes._folder(box.sandbox_id) / "data"
+    own = secret_store.service_name_for(data)
+
+    def inside(save) -> None:  # As the sandbox's own process saves: its own data folder, marked a sandbox.
+        with monkeypatch.context() as scope:
+            scope.setenv("ROW_BOT_DATA_DIR", str(data))
+            scope.setenv(sandboxes.SANDBOX_ENV, "1")
+            save()
+
+    inside(lambda: secret_store.set_secret("TELEGRAM_BOT_TOKEN", "box-token", namespace="channels:telegram",
+                                           service=own))
+    inside(lambda: secret_store.set_secret("acme:token", "box-plugin", namespace="plugin_secrets", service=own))
+    noted = (data / secret_store.SANDBOX_ENTRIES).read_text(encoding="utf-8")
+    assert "box-token" not in noted and "box-plugin" not in noted, "names only, never a value"
+
+    sandboxes.reset(box.sandbox_id)
+    assert (data / secret_store.SANDBOX_ENTRIES).is_file(), "a reset keeps its sign-ins, so their names too"
+    sandboxes.delete(box.sandbox_id)
+
+    assert lent.get_password(own, "channels:telegram:TELEGRAM_BOT_TOKEN") is None
+    assert lent.get_password(own, "plugin_secrets:acme:token") is None
+    assert _sandbox_key(lent, box.sandbox_id, "OPENROUTER_API_KEY") is None, "the copied key goes too"
+    assert lent.get_password(host_service, "channels:telegram:TELEGRAM_BOT_TOKEN") == "host-token"
+
+
+def test_settings_save_asks_before_restarting_a_sandbox_whose_chat_is_working(service, talking,  # noqa: F811
+                                                                              monkeypatch):
+    """Save restarts a running sandbox: while a chat there works or waits on the person, they are asked first."""
+    box, talk = talking
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        asked = client.post(f"/api/v1/row-bot-sandboxes/{box}/save", headers=headers)
+        assert (asked.status_code, asked.json()["code"]) == (409, "row_bot_sandbox_busy"), asked.text
+        assert sandboxes.get(box).status == "running" and not sandboxes.get(box).saved_at, "nothing stopped"
+
+        anyway = client.post(f"/api/v1/row-bot-sandboxes/{box}/save-restart", headers=headers)
+        assert anyway.status_code == 200, anyway.text
+        assert anyway.json()["saved_at"]
+
+        talk.waits = []
+        sandboxes.wait_running(box, 5)
+        idle = client.post(f"/api/v1/row-bot-sandboxes/{box}/save", headers=headers)
+        assert idle.status_code == 200, "an idle one is saved at once"

@@ -51,6 +51,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from row_bot.secret_store import SANDBOX_ENTRIES
+
 logger = logging.getLogger(__name__)
 
 SANDBOX_ID = re.compile(r"box-[0-9a-f]{8}")
@@ -97,6 +99,9 @@ class Sandbox:
     sign_ins: tuple[str, ...] = ()
     # When "Save as starting point" last kept it as it was (X3), or 0: Reset goes back there, else to its pack.
     saved_at: float = 0.0
+    # The port it starts on each time (SB3), so its sign-in tabs and bookmarks keep working; a new one only when
+    # something else has taken it.
+    home_port: int = 0
 
     @property
     def url(self) -> str:
@@ -142,7 +147,7 @@ def _load(path: Path) -> Sandbox | None:
                        problem=str(data.get("problem") or "")[:300], pid=int(data.get("pid") or 0),
                        pid_birth=float(data.get("pid_birth") or 0), approval=_level(data.get("approval")),
                        sign_ins=tuple(str(item) for item in data.get("sign_ins") or [] if isinstance(item, str)),
-                       saved_at=float(data.get("saved_at") or 0))
+                       saved_at=float(data.get("saved_at") or 0), home_port=int(data.get("home_port") or 0))
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
@@ -186,7 +191,7 @@ def _level(value: Any) -> str:
 
 # Its model sign-in: the model chosen, its providers and their saved credentials, and the keys it may use
 # (keychain entries are kept by the data folder's path). A reset keeps them, so a sandbox signs in once.
-_SIGN_IN = ("model_settings.json", "providers.json", "api_keys.json", "secure-secrets")
+_SIGN_IN = ("model_settings.json", "providers.json", "api_keys.json", "secure-secrets", SANDBOX_ENTRIES)
 
 
 def _sign_ins() -> set[str]:
@@ -248,6 +253,53 @@ def _seed(sandbox: Sandbox, *, keep_sign_in: bool = False) -> None:
         target = folder / "workspace" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8", newline="\n")
+    _copy_preferences(folder / "data")
+
+
+# SB2: this Row-Bot's preferences that hold no secret, so a new sandbox looks and sounds the same. Whole files: its
+# appearance, voice and speech (with the speech language), and vision. Never its memory, chats, workspace, channels
+# or keys.
+_PREFERENCES = ("appearance.json", "voice_settings.json", "tts_settings.json", "voice_runtime_settings.json",
+                "vision_settings.json")
+# From the model settings: how much each model reads, and each local model's own settings (its chat model comes from
+# its sign-ins). From the tools: whether the media tools are on, and the model each uses.
+_MODEL_PREFERENCES = ("context_policy_version", "local_context_mode", "context_size", "cloud_context_override",
+                      "cloud_context_size", "local_model_settings")
+_MEDIA_TOOLS = ("image_gen", "video_gen")
+
+
+def _read_object(path: Path) -> dict[str, Any]:
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _copy_preferences(data: Path) -> None:
+    """This Row-Bot's no-secret preferences as they are now (SB2), into a sandbox's data folder started afresh."""
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    host = get_row_bot_data_dir(create=False)
+    try:
+        for name in _PREFERENCES:
+            if (host / name).is_file() and not (host / name).is_symlink():
+                shutil.copyfile(host / name, data / name)
+        models = {key: value for key, value in _read_object(host / "model_settings.json").items()
+                  if key in _MODEL_PREFERENCES}
+        if models:  # Beside the chat model a reset keeps.
+            models = {**_read_object(data / "model_settings.json"), **models}
+            (data / "model_settings.json").write_text(json.dumps(models), encoding="utf-8", newline="\n")
+        tools = _read_object(host / "tools_config.json")
+        switched = tools.get("tools") if isinstance(tools.get("tools"), dict) else tools
+        configs = tools.get("tool_configs") if isinstance(tools.get("tool_configs"), dict) else {}
+        media = {"tools": {name: bool(switched[name]) for name in _MEDIA_TOOLS if name in switched},
+                 "tool_configs": {name: configs[name] for name in _MEDIA_TOOLS
+                                  if isinstance(configs.get(name), dict)}}
+        if media["tools"] or media["tool_configs"]:
+            (data / "tools_config.json").write_text(json.dumps(media), encoding="utf-8", newline="\n")
+    except OSError:
+        logger.warning("A sandbox couldn't take this Row-Bot's preferences; it starts with its own", exc_info=True)
 
 
 # A model on this computer (Ollama) needs no sign-in: a sandbox can start with it chosen.
@@ -364,7 +416,8 @@ def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "
     if not (parsed and (parsed[0] in chosen or str(model).startswith(LOCAL_MODEL_PREFIX))):
         model = _first_sign_in_model(chosen)
     if model:
-        (data / "model_settings.json").write_text(json.dumps({"model": model}), encoding="utf-8", newline="\n")
+        chosen_model = {**_read_object(data / "model_settings.json"), "model": model}
+        (data / "model_settings.json").write_text(json.dumps(chosen_model), encoding="utf-8", newline="\n")
     logger.info("Sandbox created (%s, %d sign-ins)", pack, len(chosen))
     return sandbox
 
@@ -437,10 +490,18 @@ def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] |
     return with_code_on_path(kept)  # It runs ``-m row_bot.app`` from its workspace.
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+def _free_port(preferred: int = 0) -> int:
+    """*preferred* when nothing else listens there, else a free port."""
+    for port in ((preferred, 0) if preferred else (0,)):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            if os.name != "nt":  # As its server binds: a port its last run just let go of is free again.
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return int(probe.getsockname()[1])
+    raise SandboxError("No port is free on this computer for the sandbox.")
 
 
 def _ping(port: int, secret: str) -> bool:
@@ -463,7 +524,7 @@ def start(sandbox_id: str) -> Sandbox:
         if sandbox_id in _PROCESSES and _PROCESSES[sandbox_id].poll() is None:
             return sandbox
         _end_left_over(sandbox)  # Never two on one data folder.
-        port, secret = _free_port(), secrets.token_urlsafe(32)
+        port, secret = _free_port(sandbox.home_port), secrets.token_urlsafe(32)
         lend = secrets.token_urlsafe(32) if set(sandbox.sign_ins) & set(LENT) else ""
         folder = _folder(sandbox_id)
         log = open(folder / "sandbox.log", "ab")  # noqa: SIM115 - the process writes to it while it runs.
@@ -480,7 +541,7 @@ def start(sandbox_id: str) -> Sandbox:
             _LENDS[sandbox_id] = lend
         from row_bot.background_processes import _birth
 
-        sandbox.status, sandbox.port, sandbox.problem = "starting", port, ""
+        sandbox.status, sandbox.port, sandbox.home_port, sandbox.problem = "starting", port, port, ""
         sandbox.pid, sandbox.pid_birth = int(process.pid or 0), float(_birth(process.pid) or 0)
         _save(sandbox)
     threading.Thread(target=_follow, args=(sandbox_id, process, port, secret), daemon=True,
@@ -598,10 +659,28 @@ def save_starting_point(sandbox_id: str) -> Sandbox:
     return get(sandbox_id)  # type: ignore[return-value]
 
 
-def delete(sandbox_id: str) -> None:
-    """Ended (its lent sign-ins with it), its folder removed, and the copies of the person's keys it had taken out
-    of the keychain."""
+def _keychain_entries(sandbox: Sandbox) -> set[tuple[str, str]]:
+    """Its keychain entries, as (namespace, name): the person's keys copied into it, and those it saved itself."""
     from row_bot.providers.auth_store import PROVIDER_API_KEY_ENV
+
+    found = {("api_keys", PROVIDER_API_KEY_ENV[item]) for item in sandbox.sign_ins if item in PROVIDER_API_KEY_ENV}
+    try:
+        lines = (_folder(sandbox.sandbox_id) / "data" / SANDBOX_ENTRIES).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            namespace, name = json.loads(line)
+        except (ValueError, TypeError):
+            continue  # A line cut short when it was written.
+        if isinstance(namespace, str) and isinstance(name, str) and namespace and name:
+            found.add((namespace, name))
+    return found
+
+
+def delete(sandbox_id: str) -> None:
+    """Ended (its lent sign-ins with it), its keychain entries removed (the copies of the person's keys and any it
+    saved itself), and its folder."""
     from row_bot.secret_store import SecretStoreError, delete_secret
 
     with _LOCK:
@@ -609,11 +688,14 @@ def delete(sandbox_id: str) -> None:
         if sandbox is None:
             raise SandboxError("That sandbox is no longer here.")
         _end(sandbox_id)
-        for provider_id in (item for item in sandbox.sign_ins if item in PROVIDER_API_KEY_ENV):  # copied keys
+        left = 0
+        for namespace, name in sorted(_keychain_entries(sandbox)):
             try:
-                delete_secret(PROVIDER_API_KEY_ENV[provider_id], service=_key_service(sandbox_id))
-            except (SecretStoreError, KeyError):
-                logger.warning("A sandbox's copy of a sign-in could not be removed", exc_info=True)
+                delete_secret(name, namespace=namespace, service=_key_service(sandbox_id))
+            except SecretStoreError:
+                left += 1
+        if left:
+            logger.warning("%d of a deleted sandbox's keychain entries could not be removed", left)
         shutil.rmtree(_folder(sandbox_id), ignore_errors=True)
 
 

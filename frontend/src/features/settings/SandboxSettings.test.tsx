@@ -273,3 +273,37 @@ it('saves a starting point at once, asks before replacing it, and resets to it o
     'reset-to-pack',
   );
 });
+
+it('asks before a Save restarts a sandbox whose chat is still working', async () => {
+  const { controller } = setup({
+    items: [box()],
+    packs: PACKS,
+    sign_ins: [],
+    available: true,
+  });
+  vi.mocked(controller.actOnRowBotSandbox).mockRejectedValueOnce({
+    code: 'row_bot_sandbox_busy',
+    status: 409,
+  });
+  const row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  await userEvent.click(
+    within(row).getByRole('button', {
+      name: 'Save Demo shop as its starting point. Restarts the sandbox.',
+    }),
+  );
+  const ask = await within(row).findByRole('group', { name: 'Confirm' });
+  expect(ask).toHaveTextContent(
+    'A chat in this sandbox is still working. Restart it anyway?',
+  );
+  expect(within(row).queryByRole('alert')).not.toBeInTheDocument();
+  await userEvent.click(within(ask).getByRole('button', { name: 'Restart' }));
+  expect(controller.actOnRowBotSandbox).toHaveBeenLastCalledWith(
+    'box-0a0b0c0d',
+    'save-restart',
+  );
+  expect(
+    within(row).queryByRole('group', { name: 'Confirm' }),
+  ).not.toBeInTheDocument();
+});

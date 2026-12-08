@@ -2,6 +2,7 @@ import {
   isCommand,
   isEvent,
   validateWire,
+  type AppearancePreference,
 } from '../../../contracts/client-platform/v1/typescript/client';
 import { aborted, clientError, failureStatus } from './errors';
 import { LiveUpdates } from './live-updates';
@@ -3170,7 +3171,8 @@ export class ClientController {
     this.query(() => this.transport.createRowBotSandbox?.(body));
   actOnRowBotSandbox = (
     sandboxId: string,
-    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
+    action:
+      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
   ) => this.query(() => this.transport.actOnRowBotSandbox?.(sandboxId, action));
   rowBotSandboxLink = (sandboxId: string) =>
     this.query(() => this.transport.rowBotSandboxLink?.(sandboxId));
@@ -3181,6 +3183,9 @@ export class ClientController {
     this.query(() => this.transport.videoBrand?.(signal));
   saveVideoBrand = (brand: VideoBrand) =>
     this.query(() => this.transport.saveVideoBrand?.(brand));
+  /** The person's appearance, kept by the server (SB2). */
+  saveAppearance = (choice: AppearancePreference) =>
+    this.query(() => this.transport.saveAppearance?.(choice));
   exportVideoProject = (
     projectId: string,
     shape: VideoProjectExport['shape'],
