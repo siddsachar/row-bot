@@ -194,22 +194,28 @@ export default function VideoPanel({
   }, [controller, projectId, shown, visible, attempt]);
 
   const reference = status === 'made' ? (view?.edit?.media_ref ?? '') : '';
+  // A browser that can't play the video's H.264 plays its WebM copy (G1).
+  const [webmFor, setWebmFor] = useState('');
+  const webm = Boolean(reference) && webmFor === reference;
   useEffect(() => {
     if (!reference) {
       setUrl('');
       return;
     }
     let live = true;
-    void acquire(reference, (signal) =>
-      controller.download(reference, signal),
+    const key = webm ? `${reference} webm` : reference;
+    void acquire(key, (signal) =>
+      webm
+        ? controller.attachmentWebm(reference, signal)
+        : controller.download(reference, signal),
     ).then((next) => {
       if (live) setUrl(next);
     });
     return () => {
       live = false;
-      release(reference);
+      release(key);
     };
-  }, [controller, reference]);
+  }, [controller, reference, webm]);
 
   const scenes = view?.scenes ?? [];
   const edited = draft ?? (view ? draftOf(view) : null);
@@ -527,6 +533,7 @@ export default function VideoPanel({
             <video
               ref={player}
               src={url}
+              onError={() => setWebmFor(reference)}
               onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
               onSeeked={(event) => setTime(event.currentTarget.currentTime)}
               controls

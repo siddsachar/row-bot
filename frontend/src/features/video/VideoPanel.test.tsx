@@ -139,6 +139,9 @@ function setup(
     }),
     restoreVideoProject: vi.fn(async () => view({ number: 3, latest: 3 })),
     download: vi.fn(async () => new Blob(['mp4'], { type: 'video/mp4' })),
+    attachmentWebm: vi.fn(
+      async () => new Blob(['vp9'], { type: 'video/webm' }),
+    ),
     videoSceneFrame: vi.fn(async () => new Blob(['jpeg'])),
     controlsSettled: vi.fn(async () => undefined),
     workspaceFor: vi.fn(async () => ({
@@ -985,4 +988,31 @@ it('offers the person’s tracks from their other chats once each, and sends the
   const sent = vi.mocked(controller.changeVideoProject).mock.lastCall?.[1];
   expect(sent).toMatchObject({ music_from: 'conversation-b:2' });
   expect(sent).not.toHaveProperty('music');
+});
+
+it('plays the made video from its WebM copy in a browser without H.264 (G1)', async () => {
+  vi.stubGlobal('URL', {
+    ...URL,
+    createObjectURL: (blob: Blob) =>
+      blob.type === 'video/webm' ? 'blob:webm' : 'blob:mp4',
+    revokeObjectURL: () => undefined,
+  });
+  const { controller } = setup(
+    view({ edit: { ...view().edit!, media_ref: 'conversation-a:g1' } }),
+  );
+  const player = await screen.findByLabelText('Launch demo, version 2');
+  await waitFor(() => expect(player).toHaveAttribute('src', 'blob:mp4'));
+
+  fireEvent.error(player);
+
+  await waitFor(() =>
+    expect(screen.getByLabelText('Launch demo, version 2')).toHaveAttribute(
+      'src',
+      'blob:webm',
+    ),
+  );
+  expect(controller.attachmentWebm).toHaveBeenCalledExactlyOnceWith(
+    'conversation-a:g1',
+    expect.any(AbortSignal),
+  );
 });
