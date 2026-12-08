@@ -54,6 +54,8 @@ from row_bot.tools import approval_gate
 from row_bot.tools.approval_gate import (
     APPROVAL_DENIED,
     APPROVAL_NOT_NEEDED_SAFE,
+    APPROVAL_REVIEWED_SCRIPT_CHANGED,
+    REVIEWER_APPROVAL,
     approval_check,
     resolve_approval_line,
     with_approval,
@@ -67,6 +69,10 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 _HISTORY_PATH = DATA_DIR / "shell_history.json"
 # What the model is told about a background process's life (an app quit stops it; a row-bot run leaves it running).
 _WHEN_IT_STOPS = "In the app it stops when Row-Bot quits; in a row-bot run task it keeps running after the run ends."
+# How long run_command waits for a command before it carries on in the background. A build or a test run may ask for
+# up to ten minutes, so it ends in one call instead of starting, then checking again and again (T4, Terminal-Bench).
+DEFAULT_WAIT_MINUTES = 2
+MAX_WAIT_MINUTES = 10
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -674,6 +680,210 @@ def _installs_system_software(command: str) -> bool:
 
     return installs_system_software(command)
 
+
+# Script files a command may run, by their extension: the Auto reviewer reads them whole (J4).
+_SCRIPT_SUFFIXES = frozenset({".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".sh", ".bash", ".zsh", ".ps1",
+                              ".bat", ".cmd", ".rb", ".pl", ".php", ".r"})
+_WORD = re.compile(r"""[^\s"'&|;<>()]+|"[^"]*"|'[^']*'""")
+# Words that move a command to another folder first (``cd sub && python tidy.py``, ``git -C``, ``npm --prefix``):
+# a relative script name then means a file the reviewer can't be sure of.
+_CHANGES_FOLDER = frozenset({"cd", "chdir", "pushd", "set-location", "sl", "push-location", "-c", "--prefix",
+                             "--cwd", "--cd", "--dir", "--directory", "-workingdirectory"})
+
+
+# One command of a line: the text between `&&`, `||`, `;`, `|`, `&` and line ends outside quotes.
+_SEGMENT = re.compile(r"""(?:[^"'&|;\r\n]|"[^"]*"|'[^']*')+""")
+# Programs that run a package.json script, and the words that name one (L2-2b).
+_PACKAGE_RUNNERS = frozenset({"npm", "pnpm", "yarn", "bun"})
+_RUN_WORDS = frozenset({"run", "run-script"})
+_NAMED_SCRIPTS = {"test": "test", "t": "test", "tst": "test", "start": "start", "stop": "stop", "restart": "restart"}
+# Options that run another package's scripts: a package.json the reviewer isn't shown.
+_OTHER_PACKAGE = frozenset({"-w", "--workspace", "--workspaces", "-ws", "--filter", "-F", "-r", "--recursive",
+                            "workspace", "workspaces"})
+_PACKAGE_VALUE_OPTIONS = frozenset({"--prefix", "-C", "--cwd", "--dir", "-w", "--workspace", "--filter", "-F"})
+_MAKES = frozenset({"make", "gmake", "mingw32-make"})
+_MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
+_MAKE_VALUE_OPTIONS = frozenset({"-j", "-l", "-o", "-I", "--jobs", "--load-average", "--old-file",
+                                 "--include-dir"})
+# How deep scripts that run other scripts are followed; deeper ones are asked of the person.
+_MAX_NESTED = 2
+# A recipe that runs make again, on a Makefile the reviewer isn't shown.
+_SUB_MAKE = re.compile(r"\$[({]MAKE[)}]")
+
+
+def _program(word: str) -> str:
+    name = word.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+    for suffix in (".cmd", ".exe", ".bat", ".ps1"):
+        name = name.removesuffix(suffix)
+    return name
+
+
+def _reviewed_file(path: Path) -> tuple[str, str] | None:
+    """A file's full path and digest, or None when it isn't one that can be read."""
+    from row_bot.approval_review import script_digest
+
+    try:
+        return (str(path.resolve()), script_digest(path.read_bytes())) if path.is_file() else None
+    except OSError:
+        return None
+
+
+def _package_scripts(path: str) -> dict[str, str]:
+    try:
+        scripts = json.loads(Path(path).read_text(encoding="utf-8")).get("scripts")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return {str(key): value for key, value in scripts.items() if isinstance(value, str)} \
+        if isinstance(scripts, dict) else {}
+
+
+def _package_script_run(words: list[str], cwd: str, moves: bool, depth: int) -> list[dict[str, str]]:
+    """The package.json script ``npm run clean`` (``npm test``, ``yarn build``) runs, and the script files it
+    names; an entry with no path when it can't be read (no package.json, another folder or package)."""
+    runner, rest = _program(words[0]), words[1:]
+    other = moves or any(word in _OTHER_PACKAGE or word.startswith(("--workspace=", "--filter="))
+                         for word in rest)
+    plain = [word for index, word in enumerate(rest) if not word.startswith("-")
+             and not (index and rest[index - 1] in _PACKAGE_VALUE_OPTIONS)]
+    if not plain:
+        return []
+    first = plain[0].casefold()
+    if first in _RUN_WORDS:
+        if len(plain) < 2:
+            return []  # `npm run` alone lists the scripts.
+        script = plain[1]
+        if runner == "bun" and Path(script).suffix.casefold() in _SCRIPT_SUFFIXES:
+            return []  # `bun run build.ts` runs the file itself.
+    elif first in _NAMED_SCRIPTS and runner != "bun":
+        script = _NAMED_SCRIPTS[first]
+    elif runner in {"yarn", "pnpm"}:
+        script = plain[0]  # `yarn build`: a script when package.json has one, else one of yarn's own commands.
+    else:
+        return []
+    name = f"package.json: {runner} run {script}"
+    package = None if other else _reviewed_file(Path(cwd) / "package.json")
+    if package is None:
+        return [] if first not in _RUN_WORDS and first not in _NAMED_SCRIPTS else [{"name": name, "path": ""}]
+    path, digest = package
+    scripts = _package_scripts(path)
+    if first not in _RUN_WORDS and first not in _NAMED_SCRIPTS and script not in scripts:
+        return []
+    found = [{"name": name, "path": path, "sha256": digest, "part": f"npm:{script}"}]
+    for text in (scripts.get(f"pre{script}"), scripts.get(script), scripts.get(f"post{script}")):
+        if text:
+            found += scripts_run_by(text, str(Path(path).parent), _depth=depth + 1)
+    return found
+
+
+def _make_run(words: list[str], cwd: str, moves: bool, depth: int) -> list[dict[str, str]]:
+    """The Makefile ``make clean`` runs, with the targets it asks for, and the code its recipes run; no path when
+    it can't be read (a sub-make among them: it runs a Makefile not shown)."""
+    makefile, targets, skip = "", [], False
+    for index, word in enumerate(words[1:], start=1):
+        if skip:
+            skip = False
+            continue
+        if word in {"-f", "--file", "--makefile"}:
+            makefile = words[index + 1] if index + 1 < len(words) else ""
+            skip = True
+        elif word.startswith(("--file=", "--makefile=")):
+            makefile = word.split("=", 1)[1]
+        elif word.startswith("-f") and len(word) > 2 and not word.startswith("--"):
+            makefile = word[2:]
+        elif word.startswith(("-C", "--directory")):
+            moves = True
+        elif word in _MAKE_VALUE_OPTIONS:
+            skip = index + 1 < len(words) and (word not in {"-j", "-l"} or words[index + 1].isdigit())
+        elif not word.startswith("-") and "=" not in word:
+            targets.append(word)
+    name = f"{Path(makefile).name or 'Makefile'}: make {' '.join(targets)}".rstrip()
+    if moves and not (makefile and Path(makefile).expanduser().is_absolute()):
+        return [{"name": name, "path": ""}]
+    if makefile:
+        given = Path(makefile).expanduser()
+        found = _reviewed_file(given if given.is_absolute() else Path(cwd) / given)
+    else:
+        found = next(filter(None, (_reviewed_file(Path(cwd) / candidate) for candidate in _MAKEFILES)), None)
+    if found is None:
+        return [{"name": name, "path": ""}]
+    entries = [{"name": name, "path": found[0], "sha256": found[1], "part": "make:" + " ".join(targets)}]
+    from row_bot.approval_review import makefile_recipes
+
+    try:
+        recipes = makefile_recipes(Path(found[0]).read_text(encoding="utf-8"), targets) or []
+    except (OSError, UnicodeDecodeError):
+        recipes = []  # The review finds it can't be read.
+    folder = str(Path(found[0]).parent)
+    for line in recipes:
+        line = line.lstrip("@-+ ")
+        if _SUB_MAKE.search(line):
+            entries.append({"name": f"{Path(found[0]).name}: {line[:160]}", "path": ""})
+        entries += scripts_run_by(line, folder, _depth=depth + 1)
+    return entries
+
+
+def scripts_run_by(command: str, cwd: str, *, _depth: int = 0) -> list[dict[str, str]]:
+    """The code a command runs that the reviewer can read, each once: script files it names (``python tidy.py``,
+    ``.\\build.ps1``), the package.json script of ``npm run clean`` and the Makefile of ``make clean`` (L2-2b),
+    with the name the command gives it, the file's full path (relative names count from *cwd*), its digest and,
+    for a package script or a make target, which ``part``.
+
+    Code it can't read comes with no path, so the person is asked: a relative name in a command that changes
+    folder first, ``npm run`` with no package.json here, ``make`` with no Makefile.
+    """
+    words = [word.strip("\"'") for word in _WORD.findall(command)]
+    # `npm --prefix=sub` moves as `--prefix sub` does.
+    moves = any(word.split("=", 1)[0].casefold() in _CHANGES_FOLDER and (word != "-c") for word in words)
+    found: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(item: dict[str, str]) -> None:
+        key = (item["path"], item.get("part", "")) if item["path"] else (item["name"], "")
+        if key not in seen:
+            seen.add(key)
+            found.append(item)
+
+    for name in words:
+        if Path(name).suffix.casefold() not in _SCRIPT_SUFFIXES:
+            continue
+        path = Path(name).expanduser()
+        if moves and not path.is_absolute():
+            add({"name": name, "path": ""})
+            continue
+        file = _reviewed_file(path if path.is_absolute() else Path(cwd) / path)
+        if file is not None:
+            add({"name": name, "path": file[0], "sha256": file[1]})
+    for segment in _SEGMENT.findall(command):
+        words = [word.strip("\"'") for word in _WORD.findall(segment)]
+        while words and ("=" in words[0] or words[0].casefold() in {"env", "cross-env"}):
+            words = words[1:]
+        if not words:
+            continue
+        program = _program(words[0])
+        if program in _PACKAGE_RUNNERS | _MAKES and _depth > _MAX_NESTED:
+            add({"name": " ".join(words)[:160], "path": ""})  # Nested too deep to follow: the person decides.
+        elif program in _PACKAGE_RUNNERS:
+            for item in _package_script_run(words, cwd, moves, _depth):
+                add(item)
+        elif program in _MAKES:
+            for item in _make_run(words, cwd, moves, _depth):
+                add(item)
+    return found
+
+
+def _scripts_changed(files: list[dict[str, str]]) -> bool:
+    """Whether a script the reviewer read has changed (or gone) since."""
+    from row_bot.approval_review import script_digest
+
+    for item in files:
+        try:
+            if script_digest(Path(item["path"]).read_bytes()) != item["sha256"]:
+                return True
+        except (OSError, KeyError):
+            return True
+    return False
+
+
 class ShellSession:
     """A logical shell session that tracks cwd across commands.
 
@@ -1096,9 +1306,11 @@ class ShellTool(BaseTool):
         runtime_config: RunnableConfig | None = None,
         approval_reason: str = "",
         background: bool = False,
+        wait_minutes: int = DEFAULT_WAIT_MINUTES,
     ) -> str:
         """Run a shell command.  Self-gates with ``interrupt()`` for
-        non-safe commands."""
+        non-safe commands. The turn waits *wait_minutes* (at most ``MAX_WAIT_MINUTES``) for it to end
+        before it carries on in the background."""
         command = command.strip()
         if not command:
             return "No command provided."
@@ -1125,6 +1337,7 @@ class ShellTool(BaseTool):
         if _installs_system_software(command):
             # The Auto reviewer passed `winget install` as "a necessary step" of a video (D3): never its call.
             risks += (approval_gate.SYSTEM_INSTALL_RISK,)
+        review_files = scripts_run_by(command, session.cwd)
         refusal, approval = self._gate(
             command=command,
             classification=classification,
@@ -1138,6 +1351,8 @@ class ShellTool(BaseTool):
                 "folder": Path(session.cwd).name or session.cwd,
                 # And the folder itself, for a standing rule's scope (never shown, never to the reviewer).
                 "folder_path": str(session.cwd),
+                # The scripts it runs, which the Auto reviewer reads whole (J4; never shown on the card).
+                "review_files": review_files,
             },
             risks=risks,
             private_description=(
@@ -1151,6 +1366,10 @@ class ShellTool(BaseTool):
         )
         if refusal:
             return refusal
+        if approval.startswith(REVIEWER_APPROVAL) and _scripts_changed(review_files):
+            # Workspace writes don't wait for a review: the script may have changed while it was read (J4).
+            return with_approval(APPROVAL_REVIEWED_SCRIPT_CHANGED,
+                                 "Run the command again to have the script reviewed as it is now.")
         # A command using ffmpeg on a computer without one gets Row-Bot's own, asked once (5.3.1 A1): once
         # downloaded it's on every command's PATH.
         if _FFMPEG_COMMAND.search(command):
@@ -1163,7 +1382,9 @@ class ShellTool(BaseTool):
 
         # ── Execute ──────────────────────────────────────────────────────
         try:
-            result = session.run_command(command, conversation_id=thread_id, background=background)
+            minutes = _wait_minutes(wait_minutes)
+            result = session.run_command(command, timeout=minutes * 60, conversation_id=thread_id,
+                                         background=background)
         except Exception as exc:
             from row_bot.background_processes import ProcessStartError
 
@@ -1182,7 +1403,7 @@ class ShellTool(BaseTool):
         cwd = result["cwd"]
 
         if result.get("process_id"):
-            return with_approval(approval, _carried_on_text(result, started=background))
+            return with_approval(approval, _carried_on_text(result, started=background, waited_minutes=minutes))
 
         parts = [f"$ {command}"]
         if output:
@@ -1330,6 +1551,7 @@ class ShellTool(BaseTool):
             command: str,
             approval_reason: str = "",
             background: bool = False,
+            wait_minutes: int = DEFAULT_WAIT_MINUTES,
             config: RunnableConfig = None,
         ) -> str:
             """Execute a shell command on the user's computer.
@@ -1347,14 +1569,17 @@ class ShellTool(BaseTool):
                         why this command is needed if approval is required.
                 background: Start it as a background process and return at
                         once, for a command that takes long (a build, a
-                        download). A command still running after 2 minutes
+                        download). A command still running after its wait
                         carries on in the background anyway.
+                wait_minutes: How long to wait for it here: 2 by default, up
+                        to 10 for a build or a test run.
             """
             return guarded(lambda: tool_instance.execute(
                 command,
                 runtime_config=config,
                 approval_reason=approval_reason,
                 background=bool(background),
+                wait_minutes=wait_minutes,
             ))
 
         def start_process(
@@ -1404,11 +1629,10 @@ class ShellTool(BaseTool):
                 func=run_command,
                 name="run_command",
                 description=(
-                    "Run a shell command on this computer, in a persistent session (cd persists). Safe "
-                    "commands run at once; others ask the person, so give approval_reason, one short "
-                    "sentence. Returns the output and exit code. One still running after 2 minutes (or "
-                    "background=true) carries on in the background, with a process_id. For a server or "
-                    "watcher, use start_process."
+                    "Run a shell command on this computer (cd persists). Safe ones run at once; others ask "
+                    "the person: give approval_reason, one short sentence. It waits 2 minutes, or wait_minutes "
+                    "up to 10 for a build or a test run; one still running then (or "
+                    "background=true) carries on in the background. For a server or watcher, use start_process."
                 ),
             ),
             StructuredTool.from_function(
@@ -1566,13 +1790,21 @@ def process_text(record, *, lines: int, conversation_id: str, spill_full: bool =
     return "\n".join(parts)
 
 
-def _carried_on_text(result: dict, *, started: bool) -> str:
-    """run_command's result for a command that carries on in the background (F6)."""
-    from row_bot import background_processes as processes
+def _wait_minutes(value: object) -> int:
+    """run_command's wait in minutes: the model's number, within 1 and ``MAX_WAIT_MINUTES``."""
+    try:
+        minutes = int(value)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return DEFAULT_WAIT_MINUTES
+    return max(1, min(MAX_WAIT_MINUTES, minutes))
 
+
+def _carried_on_text(result: dict, *, started: bool, waited_minutes: int) -> str:
+    """run_command's result for a command that carries on in the background (F6)."""
     process_id = str(result["process_id"])
+    unit = "minute" if waited_minutes == 1 else "minutes"
     lead = ("started in the background" if started else
-            f"still running after {processes.INLINE_SECONDS // 60} minutes, so it carries on in the background")
+            f"still running after {waited_minutes} {unit}, so it carries on in the background")
     parts = [f"Background process {process_id}: {lead}.", f"$ {result['command']}"]
     output = str(result.get("output") or "").rstrip()
     if output:

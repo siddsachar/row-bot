@@ -55,7 +55,7 @@ on:
       version:
         description: Version to build. Must match src/row_bot/version.py and installer/row_bot_setup.iss.
         type: string
-        default: "5.4.0"
+        default: "5.4.1"
       dry_run:
         description: Build everything without publishing (any branch; no draft release; the app is notarized once)
         type: boolean
@@ -91,7 +91,7 @@ concurrency:
 # Tracks the version this workflow is currently shipping. Kept in sync with
 # `installer/row_bot_setup.iss` (#define MyAppVersion) and `src/row_bot/version.py`.
 env:
-  ROW_BOT_VERSION: ${{ inputs.version || '5.4.0' }}
+  ROW_BOT_VERSION: ${{ inputs.version || '5.4.1' }}
   WINDOWS_PYTHON_VERSION: "3.13.2"
   # python-build-standalone in installer/build_mac_app.sh and build_linux_app.sh;
   # the wheel check plans for it and checksums-and-manifest checks the builds agree.
@@ -116,7 +116,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         id: python
         with:
           python-version: "3.12"
@@ -136,7 +136,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_VERSION: ${{ inputs.version || '5.4.0' }}
+          RELEASE_VERSION: ${{ inputs.version || '5.4.1' }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           args=(--version "$RELEASE_VERSION" --sha "$GITHUB_SHA" --ref "$GITHUB_REF")
@@ -175,7 +175,7 @@ jobs:
       - name: Build local client assets
         uses: ./.github/actions/build-client
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         id: python
         with:
           python-version: "3.12"
@@ -296,7 +296,7 @@ jobs:
         uses: ./.github/actions/build-client
 
       # System Python (used by build script to find tkinter for bundling)
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.WINDOWS_PYTHON_VERSION }}
 
@@ -380,7 +380,7 @@ jobs:
       - name: Build local client assets
         uses: ./.github/actions/build-client
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -455,7 +455,7 @@ jobs:
       - name: Build local client assets
         uses: ./.github/actions/build-client
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -616,7 +616,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -704,7 +704,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -812,7 +812,7 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.WINDOWS_PYTHON_VERSION }}
 

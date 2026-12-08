@@ -25,7 +25,7 @@ SETTINGS_PAGES = {
     "proactive": "Proactive", "models": "Models",
     "voice": "Voice", "knowledge": "Memory", "documents": "Documents", "tracker": "Tracker", "tools": "Tools",
     "skills": "Skills", "apps": "Apps", "system": "System", "activity": "Activity", "access": "Devices & remote access",
-    "updates": "Updates", "data": "Data",
+    "updates": "Updates", "storage": "Storage", "data": "Data",
 }
 _IN_APP_LINK = re.compile(r"\[([^\]\n]{1,200})\]\((/(?:app-v2/)?settings/[^\s)]*|/docs/[^\s)]*|/\?tab=[^\s)]*)\)")
 

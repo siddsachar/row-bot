@@ -75,6 +75,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "CustomToolLibrary", "CustomToolLibraryCommand", "CustomToolLibraryReceipt",
     "DataBackupState", "DataBackupCommand", "DataBackupReceipt", "DataRestoreReview",
     "DataBackupUploadRequest", "DataBackupUploadView",
+    "DownloadsMoveView", "DownloadsLocationView", "DownloadsMoveRequest", "DownloadsMovePlan",
     "MemoryImportModel", "MemoryImportSource", "MemoryImportReceipt", "MemoryImportWaiting", "MemoryImportSources",
     "MemoryImportRequest",
     "MemoryImportFileRequest", "MemoryImportFileView", "MemoryImportText", "MemoryImportJob", "MemoryImportBatch",
@@ -116,7 +117,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DictationCapability", "DictationStart", "DictationIdentity", "DictationHandle", "DictationSnapshot", "DictationResult",
     "TalkStart", "TalkSnapshot", "TalkStarted", "VoiceTicket", "ReadAloudRequest", "RealtimeSnapshot", "RealtimeStart", "DefaultModelSnapshot",
     "FolderGrantClaim", "FolderGrantView", "DeckSetupOptions", "ArtifactSetupOptions", "ArtifactPreview", "ArtifactEditingState", "ArtifactLifecycleState", "WorkspaceInspector", "WorkspaceChanges",
-    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "ParentSteeringView", "ClientQueueView",
+    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "BoardPinRequest", "BoardView", "ParentSteeringView", "ClientQueueView",
     "ConversationLinkPage", "Notice", "NoticePage", "NoticeFrame", "LiveFrame")}
 
 # The protocol's WebSockets: path and what it carries. OpenAPI has no WebSocket
@@ -432,6 +433,10 @@ OPERATIONS = (
     ("get", "/data/backup/uploads/{upload_id}", None, "DataBackupUploadView"),
     ("put", "/data/backup/uploads/{upload_id}/chunks", "bytes", "DataBackupUploadView"),
     ("delete", "/data/backup/uploads/{upload_id}", None, "UploadCancelled"),
+    ("get", "/storage/downloads", None, "DownloadsLocationView"),
+    ("post", "/storage/downloads/plan", "DownloadsMoveRequest", "DownloadsMovePlan"),
+    ("post", "/storage/downloads/move", "DownloadsMoveRequest", "DownloadsMovePlan"),
+    ("post", "/storage/downloads/move/cancel", None, "DownloadsLocationView"),
     ("get", "/knowledge/import/sources", None, "MemoryImportSources"),
     ("post", "/knowledge/import/batches", "MemoryImportRequest", "MemoryImportBatch"),
     ("get", "/knowledge/import/batches/{batch_id}", None, "MemoryImportBatch"),
@@ -631,6 +636,10 @@ OPERATIONS = (
     ("post", "/conversations/{conversation_id}/browser/demo/{demo_id}/draft", "SkillDemoDraftRequest", "SkillOfferPage"),
     ("post", "/skills/{name}/try", None, "SkillTryResult"),
     ("post", "/conversations/{conversation_id}/visual-page", "VisualPageRequest", "PageView"),
+    ("post", "/conversations/{conversation_id}/surface-data", "SurfaceDataRequest", "SurfaceData"),
+    ("get", "/boards", None, "BoardView"),
+    ("post", "/boards/pins", "BoardPinRequest", "BoardView"),
+    ("delete", "/boards/pins/{pin_id}", None, "BoardView"),
     ("post", "/conversations/{conversation_id}/visual-frame", "VisualFrameRequest", "VisualFrame"),
     ("post", "/resources/commands", "Command", "CommandReceipt"),
     ("post", "/resources/folder-selection", None, "FolderGrantView"),
@@ -768,6 +777,9 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // each of these as a view read too.)
   const view = /^\/conversations\/[^/?]+(?:\/(?:open|workspace|delegated|answer-state|goals|links))?(?:\?|$)/.test(path)
     || /^\/approvals\/[^/?]+(?:\?|$)/.test(path)
+    // A surface's values filled in on this computer, and the Home Board, are read as they are shown.
+    || method === 'POST' && /^\/conversations\/[^/]+\/surface-data$/.test(path)
+    || method === 'GET' && path === '/boards'
     || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
   // Following a computer-use session (about once a second) is observation.
@@ -898,6 +910,16 @@ export const draftDemoSkill = (base: string, proof: SessionProof, conversation: 
   jsonRequest(base, `/conversations/${id(conversation)}/browser/demo/${id(demo)}/draft`, 'SkillOfferPage', proof, 'POST', validateWire('SkillDemoDraftRequest', body), undefined, signal);
 export const trySkill = (base: string, proof: SessionProof, name: string, signal?: AbortSignal): Promise<SkillTryResult> =>
   jsonRequest(base, `/skills/${id(name)}/try`, 'SkillTryResult', proof, 'POST', undefined, undefined, signal);
+/** The values of a surface's sources, read on this computer for this client only (generative UI). */
+export const getSurfaceData = (base: string, proof: SessionProof, conversation: string, body: SurfaceDataRequest, signal?: AbortSignal): Promise<SurfaceData> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/surface-data`, 'SurfaceData', proof, 'POST', body, undefined, signal);
+/** The Home Board (generative UI): pinned surfaces; pin one; unpin one. */
+export const getBoard = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<BoardView> =>
+  jsonRequest(base, `/boards`, 'BoardView', proof, 'GET', undefined, undefined, signal);
+export const pinToBoard = (base: string, proof: SessionProof, body: BoardPinRequest, signal?: AbortSignal): Promise<BoardView> =>
+  jsonRequest(base, `/boards/pins`, 'BoardView', proof, 'POST', body, undefined, signal);
+export const unpinFromBoard = (base: string, proof: SessionProof, pin: string, signal?: AbortSignal): Promise<BoardView> =>
+  jsonRequest(base, `/boards/pins/${id(pin)}`, 'BoardView', proof, 'DELETE', undefined, undefined, signal);
 /** One frame address for a visual in a reply (F3): served once, sandboxed, no network. */
 export const createVisualFrame = (base: string, proof: SessionProof, conversation: string, body: VisualFrameRequest, signal?: AbortSignal): Promise<VisualFrame> =>
   jsonRequest(base, `/conversations/${id(conversation)}/visual-frame`, 'VisualFrame', proof, 'POST', body, undefined, signal);
@@ -1442,6 +1464,14 @@ export const getCustomToolLibraryReceipt = (base: string, proof: SessionProof, c
   jsonRequest(base, `/custom-tools/commands/${id(command)}`, 'CustomToolLibraryReceipt', proof, 'GET', undefined, undefined, signal);
 export const sendCustomToolLibraryCommand = (base: string, proof: SessionProof, command: CustomToolLibraryCommand, signal?: AbortSignal): Promise<CustomToolLibraryReceipt> =>
   jsonRequest(base, '/custom-tools/commands', 'CustomToolLibraryReceipt', proof, 'POST', validateWire('CustomToolLibraryCommand', command), command.command_id, signal);
+export const getDownloadsLocation = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>
+  jsonRequest(base, '/storage/downloads', 'DownloadsLocationView', proof, 'GET', undefined, undefined, signal);
+export const planDownloadsMove = (base: string, proof: SessionProof, body: DownloadsMoveRequest, signal?: AbortSignal): Promise<DownloadsMovePlan> =>
+  jsonRequest(base, '/storage/downloads/plan', 'DownloadsMovePlan', proof, 'POST', validateWire('DownloadsMoveRequest', body), undefined, signal);
+export const startDownloadsMove = (base: string, proof: SessionProof, body: DownloadsMoveRequest, signal?: AbortSignal): Promise<DownloadsMovePlan> =>
+  jsonRequest(base, '/storage/downloads/move', 'DownloadsMovePlan', proof, 'POST', validateWire('DownloadsMoveRequest', body), undefined, signal);
+export const cancelDownloadsMove = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>
+  jsonRequest(base, '/storage/downloads/move/cancel', 'DownloadsLocationView', proof, 'POST', undefined, undefined, signal);
 export const getDataBackup = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DataBackupState> =>
   jsonRequest(base, '/data/backup', 'DataBackupState', proof, 'GET', undefined, undefined, signal);
 export const sendDataBackupCommand = (base: string, proof: SessionProof, command: DataBackupCommand, signal?: AbortSignal): Promise<DataBackupReceipt> =>

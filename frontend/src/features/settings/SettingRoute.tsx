@@ -1,4 +1,5 @@
 import { SandboxSettings } from './SandboxSettings';
+import { StorageSettings } from './StorageSettings';
 import BuddySurface, { BuddyStatusCard } from '../buddy/BuddySurface';
 import { Lightbulb } from 'lucide-react';
 import { usePhone } from '../../ui/on-your-computer';
@@ -237,6 +238,7 @@ export default function SettingRoute() {
     provider: string;
     action: 'connect' | 'manage' | 'disconnect';
     expired: boolean;
+    connected: boolean;
   } | null>(null);
   const [selectedSubscriptionOption, setSelectedSubscriptionOption] =
     useState('');
@@ -579,6 +581,12 @@ export default function SettingRoute() {
           </>
         ) : leaf.id === 'appearance' ? (
           <AppearanceSettings />
+        ) : leaf.id === 'storage' ? (
+          <StorageSettings
+            pickFolder={(signal) =>
+              pickSettingsFolder(platform, controller, signal)
+            }
+          />
         ) : leaf.id === 'preferences' ||
           leaf.id === 'updates' ||
           leaf.id === 'data' ? (
@@ -616,8 +624,13 @@ export default function SettingRoute() {
                     refreshState={controller.liveProviderRefresh}
                     testRuntime={controller.testLiveProviderRuntime}
                     owner={providerSettingsSessions}
-                    onSubscription={(provider, action, expired) =>
-                      setSelectedSubscription({ provider, action, expired })
+                    onSubscription={(provider, action, expired, connected) =>
+                      setSelectedSubscription({
+                        provider,
+                        action,
+                        expired,
+                        connected,
+                      })
                     }
                     onSubscriptionOption={setSelectedSubscriptionOption}
                     hideCustom={Boolean(providerConfigurationOwner?.get())}
@@ -722,6 +735,7 @@ export default function SettingRoute() {
                     }
                     initialAction={selectedSubscription.action}
                     signInExpired={selectedSubscription.expired}
+                    connectedHere={selectedSubscription.connected}
                     remote={!onThisComputer}
                     onClose={() => setSelectedSubscription(null)}
                     session={subscriptionAccountsOwner.get()}

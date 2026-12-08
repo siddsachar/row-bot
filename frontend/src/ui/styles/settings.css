@@ -4293,6 +4293,65 @@
   color: var(--text-muted);
 }
 
+/* Settings › Storage › Models and runtimes: the folder, its size and the free
+   space there, then the move's confirm or progress. */
+.downloads-location-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.downloads-location-row > .settings-folder-chip {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.downloads-location-path {
+  overflow-wrap: anywhere;
+}
+.downloads-location-facts {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+  font-variant-numeric: tabular-nums;
+}
+.downloads-location-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+.downloads-location-plan {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+}
+.downloads-location-plan > p {
+  margin: 0;
+  font-size: var(--text-13);
+  overflow-wrap: anywhere;
+}
+.downloads-location-plan-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.downloads-location-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: var(--text-13);
+  font-variant-numeric: tabular-nums;
+}
+.downloads-location-progress > progress {
+  flex: 1 1 160px;
+  min-width: 120px;
+  accent-color: var(--accent-solid);
+}
+
 /* A disclosure that is one row of a surface ("Advanced context", "Show 21
    more"); rows inside it keep the same hairlines. */
 .settings-page-content .settings-group-disclosure > .disclosure-summary {
@@ -5547,7 +5606,8 @@ button.settings-mcp-server-name:hover {
   color: var(--text-primary);
   font-weight: var(--weight-semibold);
 }
-.sandbox-reply blockquote {
+/* The card's own quote only: a line the reply quotes (a nested blockquote) flows as one line. */
+.sandbox-reply .transcript-card-text > blockquote {
   display: grid;
   gap: 4px;
   margin: 6px 0 0;
@@ -5558,6 +5618,12 @@ button.settings-mcp-server-name:hover {
 }
 .sandbox-reply blockquote p {
   margin: 0;
+}
+.sandbox-reply blockquote blockquote {
+  margin: 0;
+  padding: 0 0 0 10px;
+  border-left: 2px solid var(--border-subtle);
+  color: var(--text-secondary);
 }
 .approval-card-sandbox {
   align-self: flex-start;

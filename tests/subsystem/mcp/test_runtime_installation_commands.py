@@ -28,7 +28,7 @@ _DOWNLOAD = requirements._download
 def owner(tmp_path, monkeypatch):
     from row_bot import tasks
     monkeypatch.setattr(tasks, "_DB_PATH", str(tmp_path / "tasks.db"))
-    monkeypatch.setattr(requirements, "RUNTIMES_DIR", tmp_path / "runtimes")
+    monkeypatch.setattr(requirements, "runtimes_dir", lambda: tmp_path / "runtimes")
     monkeypatch.setattr(controls, "_OPERATIONS", {})
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as archive:
@@ -168,7 +168,7 @@ def test_same_byte_replacement_cannot_recover_manifest_publication(owner):
     execute(service, install)
     settled(service, install)
     private = admissions.read_command_receipt("owner", install["command_id"])[controls._PRIVATE]
-    path = requirements.RUNTIMES_DIR / "node/manifest.json"
+    path = requirements.runtimes_dir() / "node/manifest.json"
     original = path.read_bytes()
     path.rename(path.with_name("retained-original.json"))
     path.write_bytes(original)
@@ -282,7 +282,7 @@ def test_manifest_checkpoint_fault_fails_finally_never_republishes_and_a_retry_i
     result = settled(service, install)
     assert result["status"] == "partial" and result["installation"]["stage"] == "failed"
     assert result["installation"]["quiesced"] is True
-    runtime = requirements.RUNTIMES_DIR / "node"
+    runtime = requirements.runtimes_dir() / "node"
     # The unpublished generation is never advertised or left to block a retry.
     assert not (runtime / "manifest.json").exists() and not (runtime / "1.2.3").exists()
     assert not list(runtime.glob(".install-*"))
@@ -459,7 +459,7 @@ def test_a_failed_install_is_final_logged_without_paths_and_a_retry_is_accepted(
     assert any("OSError" in message and "stage extracting" in message for message in warnings), warnings
     assert str(root) not in caplog.text and "private" not in caplog.text
     # The staging folder is removed and the install lock released.
-    assert not list((requirements.RUNTIMES_DIR / "node").glob(".install-*"))
+    assert not list((requirements.runtimes_dir() / "node").glob(".install-*"))
     state = service.snapshot("node", owner_id="owner", validate=lambda: None)
     assert state.availability == "missing" and state.active_command_id is None and state.quiesced is True
     assert execute(service, install) == failed
@@ -480,7 +480,7 @@ def test_an_admitting_install_left_by_a_dead_process_is_recovered_at_start(owner
         "code": "runtime_installation_unconfirmed", "installation": stopped},
         {"runtime_id": "node", "operation": "install", "owner_pid": os.getpid(), "owner_birth": 1.0,
          "finished_outcome": {**stopped, "quiesced": False}})
-    staging = requirements.RUNTIMES_DIR / "node" / ".install-0123456789abcdef"
+    staging = requirements.runtimes_dir() / "node" / ".install-0123456789abcdef"
     (staging / "extracted").mkdir(parents=True)
     (staging / "extracted" / "node.exe").write_bytes(b"partial runtime never executed")
     assert service.snapshot("node", owner_id="owner", validate=lambda: None).availability == "recovery_required"
@@ -496,7 +496,7 @@ def test_an_admitting_install_left_by_a_dead_process_is_recovered_at_start(owner
 def test_a_manifest_left_by_an_old_data_folder_is_reported_cleanly_and_replaced(owner, tmp_path):
     service, _, _ = owner
     elsewhere = tmp_path / "old-home" / ".thoth" / "runtimes" / "node" / "v20.0.0"
-    runtime = requirements.RUNTIMES_DIR / "node"
+    runtime = requirements.runtimes_dir() / "node"
     runtime.mkdir(parents=True)
     (runtime / "manifest.json").write_text(json.dumps({"installed": True, "version": "v20.0.0",
         "root": str(elsewhere), "bin_dir": str(elsewhere), "executable_path": str(elsewhere / "node.exe")}),

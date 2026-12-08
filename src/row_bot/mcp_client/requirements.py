@@ -27,7 +27,15 @@ from typing import Any, Callable
 from row_bot.mcp_client.config import DATA_DIR
 from row_bot.mcp_client.logging import log_event
 
-RUNTIMES_DIR = DATA_DIR / "runtimes"
+
+
+def runtimes_dir() -> Path:
+    """Where the managed runtimes (Node.js, uv, browsers, Cua Driver) are kept: the models-and-runtimes location
+    (SB1), shared with this Row-Bot's sandboxes."""
+    from row_bot.data_paths import downloads_dir
+
+    return downloads_dir() / "runtimes"
+
 ARCHIVE_BYTE_LIMIT = 256 * 1024 * 1024
 # A slow connection gets this long for a reviewed archive (Cua Driver for macOS is 65 MB);
 # a read that stalls still fails after its own 20 s timeout.
@@ -193,7 +201,7 @@ def discard_install_staging(runtime_id: str) -> None:
     _safe_component(runtime_id)
     with _INSTALL_LOCK:
         try:
-            with _owned_directory(RUNTIMES_DIR / runtime_id) as runtime:
+            with _owned_directory(runtimes_dir() / runtime_id) as runtime:
                 for name in os.listdir(runtime.fd if runtime.fd is not None else runtime.path):
                     if name.startswith(_STAGING_PREFIX):
                         _discard_tree(runtime, name)
@@ -204,7 +212,7 @@ def discard_install_staging(runtime_id: str) -> None:
 def _manifest_bytes(runtime_id):
     _safe_component(runtime_id)
     try:
-        with _owned_directory(RUNTIMES_DIR / runtime_id) as directory:
+        with _owned_directory(runtimes_dir() / runtime_id) as directory:
             return directory.read("manifest.json", METADATA_BYTE_LIMIT)
     except FileNotFoundError:
         return b""
@@ -227,7 +235,7 @@ def runtime_install_revision(runtime_id: str) -> str:
     """Saved installation identity only; never discover, create or execute."""
     from row_bot.file_ownership import directory_identity, guard_directory
     _safe_component(runtime_id)
-    target = (RUNTIMES_DIR / runtime_id).absolute()
+    target = (runtimes_dir() / runtime_id).absolute()
     ancestor = target
     while not os.path.lexists(ancestor):
         ancestor = ancestor.parent
@@ -454,7 +462,7 @@ def _looks_like_playwright_mcp(config: dict[str, Any] | None) -> bool:
 
 
 def _manifest_path(runtime_id: str) -> Path:
-    return RUNTIMES_DIR / runtime_id / "manifest.json"
+    return runtimes_dir() / runtime_id / "manifest.json"
 
 
 def _read_manifest(runtime_id: str) -> dict[str, Any]:
@@ -478,7 +486,7 @@ def owned_manifest(runtime_id: str) -> dict[str, Any]:
 
 def _inside(runtime_id: str, manifest: dict[str, Any]) -> bool:
     root = Path(str(manifest.get("root") or "")).absolute()
-    return root.parent == (RUNTIMES_DIR / runtime_id).absolute()
+    return root.parent == (runtimes_dir() / runtime_id).absolute()
 
 
 def system_runtime_available(runtime_id: str) -> bool:
@@ -494,7 +502,7 @@ def _write_manifest(runtime_id: str, data: dict[str, Any], *, expected_revision:
     encoded = json.dumps(data, indent=2, allow_nan=False)
     if len(encoded.encode()) > METADATA_BYTE_LIMIT:
         raise RuntimeError("Runtime manifest exceeds its byte budget")
-    with _INSTALL_LOCK, _owned_directory(RUNTIMES_DIR / runtime_id, create=True) as directory:
+    with _INSTALL_LOCK, _owned_directory(runtimes_dir() / runtime_id, create=True) as directory:
         def authority():
             validate()
             if expected_revision is not None and runtime_install_revision(runtime_id) != expected_revision:
@@ -516,7 +524,7 @@ def _managed_bin_dir(runtime_id: str) -> Path | None:
     try:
         manifest = _read_manifest(runtime_id)
         directory = Path(str(manifest.get("bin_dir") or "")).absolute()
-        managed = (RUNTIMES_DIR / _safe_component(runtime_id)).absolute()
+        managed = (runtimes_dir() / _safe_component(runtime_id)).absolute()
         root = Path(str(manifest.get("root") or "")).absolute()
         if not directory.is_relative_to(managed) or not root.is_relative_to(managed) or not directory.is_relative_to(root):
             return None
@@ -1078,7 +1086,7 @@ def _install_archive_bytes(plan, data, *, progress=None, cancelled=None, validat
     with _INSTALL_LOCK:
         authority()
         _validated_plan(plan)
-        with _owned_directory(RUNTIMES_DIR / plan.runtime_id, create=True) as runtime:
+        with _owned_directory(runtimes_dir() / plan.runtime_id, create=True) as runtime:
             baseline = runtime_install_revision(plan.runtime_id)
             previous = _read_manifest(plan.runtime_id)
             stage_name = _STAGING_PREFIX + uuid.uuid4().hex
@@ -1300,7 +1308,7 @@ def _validated_runtime_root(runtime_id: str, value: Any) -> Path | None:
     try:
         _safe_component(runtime_id)
         candidate = Path(str(value or "")).absolute()
-        if candidate.parent != (RUNTIMES_DIR / runtime_id).absolute():
+        if candidate.parent != (runtimes_dir() / runtime_id).absolute():
             return None
         _safe_component(candidate.name)
         with _owned_directory(candidate):
@@ -1312,7 +1320,7 @@ def _validated_runtime_root(runtime_id: str, value: Any) -> Path | None:
 
 def _retire_runtime_generation(runtime_id, root):
     # Retire by name instead of deleting a tree which may have been edited.
-    with _owned_directory(RUNTIMES_DIR / runtime_id) as owner:
+    with _owned_directory(runtimes_dir() / runtime_id) as owner:
         before = owner.stat(root.name)
         if not stat.S_ISDIR(before.st_mode) or getattr(before, "st_file_attributes", 0) & 0x400:
             raise RuntimeError("Runtime generation is not an owned directory")
@@ -1476,7 +1484,7 @@ def install_managed_runtime(runtime_id: str, progress: Callable[[str], None] | N
         return RuntimeInstallResult(False, runtime_id, f"Unknown runtime: {runtime_id}")
     if not requirement.managed:
         return RuntimeInstallResult(False, runtime_id, f"{requirement.label} must be installed manually.")
-    RUNTIMES_DIR.mkdir(parents=True, exist_ok=True)
+    runtimes_dir().mkdir(parents=True, exist_ok=True)
     try:
         if runtime_id == "node":
             return _install_node(progress)

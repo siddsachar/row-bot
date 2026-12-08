@@ -2912,6 +2912,38 @@ export class ClientController {
         throw clientError({ code: 'capability_unavailable' });
       return this.transport.saveAnswerState(conversationId, change, signal);
     });
+  /** The values of a surface's sources, read on this computer (generative UI, private bindings). */
+  surfaceData = (
+    conversationId: string,
+    body: { message_id: string; surface_id: string; refresh?: boolean },
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.surfaceData?.(
+        conversationId,
+        { refresh: false, ...body },
+        signal,
+      ),
+    );
+  /** The Home Board (generative UI): the surfaces the person pinned. */
+  board = (signal?: AbortSignal) =>
+    this.query(() => this.transport.board?.(signal));
+  pinToBoard = (body: {
+    conversation_id: string;
+    message_id: string;
+    surface_id: string;
+  }) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.pinToBoard)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.pinToBoard(body, signal);
+    });
+  unpinFromBoard = (pinId: string) =>
+    this.authenticatedResult((signal) => {
+      if (!this.transport.unpinFromBoard)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.unpinFromBoard(pinId, signal);
+    });
   /** One frame address for a visual in a reply (F3): served once, sandboxed, no network. */
   visualFrame = (
     conversationId: string,
@@ -3118,6 +3150,19 @@ export class ClientController {
     this.query(() => this.transport.proactivePreview?.(signal));
   noteProactiveBoundary = (boundary: import('./types').ProactiveBoundary) =>
     this.query(() => this.transport.noteProactiveBoundary?.(boundary));
+  /** Settings › Storage: the models-and-runtimes location (SB1, S8). */
+  downloadsLocation = (signal?: AbortSignal) =>
+    this.query(() => this.transport.downloadsLocation?.(signal));
+  planDownloadsMove = (folderGrant: string | null, signal?: AbortSignal) =>
+    this.query(() =>
+      this.transport.planDownloadsMove?.({ folder_grant: folderGrant }, signal),
+    );
+  startDownloadsMove = (folderGrant: string | null) =>
+    this.query(() =>
+      this.transport.startDownloadsMove?.({ folder_grant: folderGrant }),
+    );
+  cancelDownloadsMove = () =>
+    this.query(() => this.transport.cancelDownloadsMove?.());
   /** Sandboxes (5.3.1 B4): second Row-Bots on made-up data. */
   rowBotSandboxes = (signal?: AbortSignal) =>
     this.query(() => this.transport.rowBotSandboxes?.(signal));

@@ -312,9 +312,11 @@ def _uv() -> str:
 
 
 def _uv_env() -> dict:
-    """uv with Row-Bot's own cache and managed Python, ignoring any user or project configuration."""
-    data = get_row_bot_data_dir(create=False)
-    return _env(UV_NO_CONFIG="1", UV_CACHE_DIR=str(_folder(".uv-cache")), UV_PYTHON_INSTALL_DIR=str(data / "runtimes" / "uv-python"),
+    """uv with Row-Bot's own cache and managed Python (kept with the other runtimes), ignoring any user or project
+    configuration."""
+    from row_bot.mcp_client.requirements import runtimes_dir
+
+    return _env(UV_NO_CONFIG="1", UV_CACHE_DIR=str(_folder(".uv-cache")), UV_PYTHON_INSTALL_DIR=str(runtimes_dir() / "uv-python"),
                 UV_PYTHON_PREFERENCE="only-managed", UV_NO_PROGRESS="1", PYTHONDONTWRITEBYTECODE="1")
 
 

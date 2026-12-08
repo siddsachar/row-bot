@@ -8,6 +8,7 @@ network or the real data folder.
 from __future__ import annotations
 
 import threading
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -170,6 +171,55 @@ def test_a_dropped_connection_continues_where_it_stopped(tmp_path):
 
     assert target.read_bytes() == data
     assert files.asked(model.file) == [None, "bytes=1000-"]
+
+
+def _paced(data: bytes, seconds_per_block):
+    """An opener whose connections send 1,000-byte blocks, each taking ``seconds_per_block(connection,
+    block)`` on a fake clock, and the Range each connection asked for."""
+
+    now, asked = [0.0], []
+
+    @contextmanager
+    def paced(url, headers):
+        start = int(headers["Range"].split("=")[1].rstrip("-")) if headers else 0
+        asked.append(headers.get("Range"))
+        connection = len(asked)
+
+        class Response:
+            status_code = 206 if start else 200
+            headers = {"content-range": f"bytes {start}-{len(data) - 1}/{len(data)}"}
+
+            def iter_bytes(self, chunk_size=None):
+                for offset in range(start, len(data), 1000):
+                    now[0] += seconds_per_block(connection, offset // 1000)
+                    yield data[offset:offset + 1000]
+
+        yield Response()
+
+    return paced, asked, lambda: now[0]
+
+
+def test_a_connection_that_slows_to_a_crawl_continues_on_a_new_one(tmp_path):
+    """HF stall: a connection that sank to a tenth of its speed and stayed there needed Stop and Download.
+    It is dropped and the download continues where it stopped, at full speed."""
+    data = bytes(range(250)) * 160
+    # The first connection: a second a block for 20 blocks, then ten seconds a block. The second: fast.
+    paced, asked, clock = _paced(data, lambda connection, block: 10.0 if connection == 1 and block >= 20 else 1.0)
+    item = Pinned("https://huggingface.co/m/model.gguf", "model.gguf", len(data), sha256(data))
+
+    target = Fetcher(opener=paced, retry_wait=0, clock=clock).fetch(item, tmp_path)
+
+    assert target.read_bytes() == data
+    assert asked == [None, "bytes=22000-"]
+
+
+def test_a_link_that_is_slow_from_the_start_keeps_its_connection(tmp_path):
+    data = bytes(range(250)) * 40
+    paced, asked, clock = _paced(data, lambda connection, block: 10.0)
+    item = Pinned("https://huggingface.co/m/model.gguf", "model.gguf", len(data), sha256(data))
+
+    assert Fetcher(opener=paced, retry_wait=0, clock=clock).fetch(item, tmp_path).read_bytes() == data
+    assert asked == [None]
 
 
 def test_a_download_starts_only_with_the_size_the_person_agreed_to_and_enough_disk(tmp_path):

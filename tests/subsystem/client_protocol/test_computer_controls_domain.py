@@ -20,7 +20,7 @@ from row_bot.computer_use.client import CuaClient
 from row_bot.computer_use.readiness import CuaReadiness, ReadinessCode, acknowledge_disclosure
 from row_bot.computer_use.service import ComputerUseService
 from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
-from tests.fixtures.fake_desktop import FakeBar, FakeDesktop
+from tests.fixtures.fake_desktop import FakeBar, FakeClock, FakeDesktop
 from tests.helpers.client_platform_fakes import fixture_id
 from tests.subsystem.client_platform.test_finished_turns_answer_every_call import ProviderShapedModel, _call
 from tests.subsystem.computer_use.conftest import desktop_apps, desktop_windows
@@ -37,7 +37,12 @@ def desktop() -> FakeDesktop:
 
 
 @pytest.fixture
-def computer(platform, desktop, monkeypatch):
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.fixture
+def computer(platform, desktop, monkeypatch, clock):
     """The computer use service on the fake desktop, as the tool and the platform both find it."""
 
     from row_bot import agent
@@ -55,6 +60,9 @@ def computer(platform, desktop, monkeypatch):
         stop_turn=lambda thread_id: platform.stop_conversation(thread_id),
         window_display=desktop.window_display,
         cursor_position=desktop.cursor_position,
+        clock=clock,
+        wait=clock.wait,
+        spawn=clock.spawn,
     )
     service.SETTLE_SECONDS = 0
     monkeypatch.setattr(module, "_SERVICE", service)
@@ -171,33 +179,20 @@ def test_a_turn_asks_to_use_an_app_and_goes_on_with_the_computer_after_the_ok(pl
     assert _read()["active"] is False and FakeBar.instances[0].closed
 
 
-def test_the_persons_input_asks_carry_on_and_the_turn_keeps_the_same_computer(platform, computer, desktop):
-    turns = ComputerTurns([_call("computer", "shot", action="screenshot", app="Notepad"),
-                           _call("computer", "click", action="click", x=20, y=100)])
-    computer.allow(CONVERSATION, "Notepad")
-    original = computer.screenshot
+def test_the_step_shows_a_pause_while_the_person_uses_the_computer_and_working_again_after(computer, clock):
+    _working(computer)
+    FakeBar.instances[0].person_moves_the_mouse()
 
-    def then_the_person_moves_the_mouse(app: str = ""):
-        shot = original(app)
-        FakeBar.instances[0].person_moves_the_mouse()
-        return shot
+    paused = _read()
+    assert (paused["state"], paused["has_picture"], paused["can_stop"]) == ("paused", False, True)
+    assert _preview(paused["revision"])["state"] == "hidden"
 
-    computer.screenshot = then_the_person_moves_the_mouse
-    waiting = _submit(platform, turns, "carry-on")
+    [watch] = clock.watches
+    watch()  # The person stopped: Row-Bot goes on by itself, no question in the chat.
 
-    assert waiting.status == "waiting_approval"
-    view = platform.get_approval(waiting.approval_id)
-    assert view["questions"][0]["question"] == "You used the computer while Row-Bot was working in Notepad. Carry on?"
-    card = _read()
-    assert (card["state"], card["has_picture"]) == ("paused", False)
-    assert _preview(card["revision"])["state"] == "hidden"
-
-    done = _resolve(platform, waiting.approval_id, "carry-on-answer",
-                    {"decision": "approve", "answers": [{"choices": [0], "other": ""}]})
-
-    assert done.status == "completed"
-    assert _tool_results()[-1].startswith("The person used the computer, then said to carry on. Nothing was done")
-    assert desktop.inputs == []  # The click it was about to make never happened.
+    working = _read()
+    assert (working["state"], working["has_picture"]) == ("working", True)
+    assert _preview(working["revision"])["state"] == "available"
 
 
 def test_the_step_shows_the_app_what_row_bot_does_and_a_live_picture_in_its_own_chat_only(computer):

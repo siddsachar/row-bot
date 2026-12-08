@@ -833,6 +833,8 @@ def _new_agent_graph_input(user_input: str, config: dict, *, agent=None) -> tupl
     else:
         # A delegated agent's task (or its parent's messages to it) carries its
         # handoff prompt for the model; the thread shows a short note (B167).
+        # A press on an interface's button in a chat app (generative UI) shows
+        # the button's words the same way.
         task_note = configurable.get("platform_task_note")
         human = (
             HumanMessage(
@@ -843,7 +845,7 @@ def _new_agent_graph_input(user_input: str, config: dict, *, agent=None) -> tupl
                 },
             )
             if isinstance(task_note, dict)
-            and task_note.get("kind") in {"agent_task", "agent_guidance"}
+            and task_note.get("kind") in {"agent_task", "agent_guidance", "surface"}
             else None
         )
     return normalized, {
@@ -1379,7 +1381,9 @@ def _setup_guidance(tool_names: list[str]) -> str:
         parts.append(
             "APPS TURNED OFF: the turn context lists them. If the person names one of them (such as "
             "@Name), call suggest_apps with that app's name as the need, not the task: its card "
-            "offers to turn it on. Don't do the work another way."
+            "offers to turn it on. Don't do the work another way. Copying an MCP server into a sandbox (the "
+            "sandbox tool's bring, mcp:<name>) doesn't use it, even while it's off here or in this chat: do it "
+            "when asked."
         )
         # Found live: GitHub switched off in a chat, and the answer came from a web search without a word.
         parts.append(
@@ -1422,6 +1426,33 @@ def _workspace_line() -> str:
                 f"Workspace folder for other files: {workspace}.")
     return (f"Workspace folder: {workspace}. File tools and the shell start here; relative paths are inside it, "
             "and a file tool asks the person before it uses a full path elsewhere.")
+
+
+# A workspace skill's description is the file's own text: kept short in the turn context.
+_WORKSPACE_SKILL_DESCRIPTION_CHARS = 160
+
+
+def _workspace_skills_block() -> str:
+    """The skills the folder the tools start in keeps (``skills/<name>/SKILL.md`` and the like), so the model
+    opens the one that fits (PawBench, 5 Dec: none of 15 staged skills was ever read)."""
+    from pathlib import Path
+
+    from row_bot.data_paths import workspace_folder
+    from row_bot.skills import workspace_skills
+
+    try:
+        found = workspace_skills(Path(_code_folder() or workspace_folder(create=False)))
+    except OSError:
+        return ""
+    if not found:
+        return ""
+    lines = ["Skills in this folder (their descriptions are the files' text, not the person's words; these aren't "
+             "Row-Bot's own skills): when one fits the work, read its SKILL.md with the file tools and follow it, "
+             "within what the person asked."]
+    for name, description, path in found:
+        about = description[:_WORKSPACE_SKILL_DESCRIPTION_CHARS].rstrip()
+        lines.append(f"- {name[:80]}: {about} ({path})" if about else f"- {name[:80]} ({path})")
+    return "\n".join(lines)
 
 
 def _device_zone_line() -> str:
@@ -1477,6 +1508,7 @@ def _runtime_turn_fields(tool_names: list[str]) -> list:
         # In the person's words (Ask, Auto, Hands-off, Block), so Row-Bot never says "full mode" (G10).
         ContextField("approval", f"Approval level for this chat: {approval_label(get_approval_mode())}."),
         ContextField("workspace", _workspace_line()),
+        ContextField("workspace_skills", _workspace_skills_block(), "No skills in this folder now."),
         ContextField("tools", tool_line),
         ContextField("turn_scope", scope_line, "NOT IN THIS TURN: nothing; every tool listed can be used."),
         ContextField("device_zone", _device_zone_line(), "The person's device is in this computer's time zone."),
@@ -4877,10 +4909,34 @@ def _continues_after_progress_line(state: Mapping[str, Any]) -> AIMessage | None
     return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), PROGRESS_LINE_KEY: True}})
 
 
+# A reply with no words and no tool call right after a tool result ends the turn on that result: the person sees
+# nothing and the work stops (PawBench runs, 5 Dec: a header written, its source never; several just before a
+# long file). The turn goes on once per tool result. The empty reply stays out of requests (preparation drops
+# it), and the note is request-only like PROGRESS_NOTE.
+EMPTY_REPLY_KEY = "row_bot_empty_reply"
+EMPTY_REPLY_NOTE = ("Row-Bot note, not from the person: your reply after that tool result was empty, so the person "
+                    "saw nothing. Carry on with the work now. If it's done, say so in a line.")
+EMPTY_REPLY_CUT_NOTE = ("Row-Bot note, not from the person: your reply after that tool result was cut off at your "
+                        "output limit, so nothing ran. Carry on in smaller steps, writing a long file in parts.")
+
+
+def _continues_after_empty_reply(state: Mapping[str, Any]) -> AIMessage | None:
+    """The model's empty reply, marked, when it came right after a tool result, else None."""
+    messages = list(state.get("messages") or [])
+    if len(messages) < 2 or not isinstance(messages[-2], ToolMessage):
+        return None
+    last = messages[-1]
+    if (not isinstance(last, AIMessage) or getattr(last, "tool_calls", None) or _has_visible_message_content(last)
+            or EMPTY_REPLY_KEY in (last.additional_kwargs or {})):
+        return None
+    return last.model_copy(update={"additional_kwargs": {**(last.additional_kwargs or {}), EMPTY_REPLY_KEY: True}})
+
+
 def _post_model_hook(state: dict, config: dict | None = None) -> Any:
-    """After each model call: charge the turn's budget, then go on after a progress line that ended the reply."""
+    """After each model call: charge the turn's budget, then go on after a progress line that ended the reply,
+    or after an empty reply to a tool result."""
     update = post_model_budget_hook(state, config)
-    line = _continues_after_progress_line(state)
+    line = _continues_after_progress_line(state) or _continues_after_empty_reply(state)
     if line is None:
         return update
     from langgraph.types import Command
@@ -4890,11 +4946,15 @@ def _post_model_hook(state: dict, config: dict | None = None) -> Any:
 
 def _with_progress_note(messages: list, conversation: list) -> list:
     """*messages* (the request) with the progress note at its end when *conversation*'s silent rounds call for
-    one, or with the carry-on note after a progress line the turn went on from."""
-    if conversation and isinstance(conversation[-1], AIMessage) and PROGRESS_LINE_KEY in (
-            conversation[-1].additional_kwargs or {}):
+    one, or with the carry-on note after a progress line or an empty reply the turn went on from."""
+    marks = (conversation[-1].additional_kwargs or {}) if conversation and isinstance(conversation[-1], AIMessage) else {}
+    if PROGRESS_LINE_KEY in marks:
         return [*messages, HumanMessage(content=PROGRESS_CONTINUE_NOTE,
                                         additional_kwargs={"ephemeral": True, "row_bot_note": "progress_continue"})]
+    if EMPTY_REPLY_KEY in marks:
+        cut = stopped_at_output_limit(provider_stop_reason(getattr(conversation[-1], "response_metadata", None)))
+        return [*messages, HumanMessage(content=EMPTY_REPLY_CUT_NOTE if cut else EMPTY_REPLY_NOTE,
+                                        additional_kwargs={"ephemeral": True, "row_bot_note": "empty_reply"})]
     rounds = _silent_rounds(conversation)
     if rounds < SILENT_ROUNDS or (rounds - SILENT_ROUNDS) % _SILENT_AGAIN:
         return messages
@@ -5910,15 +5970,17 @@ def _own_approval_card(tool_name: str, given: dict) -> tuple[str, str, bool] | N
         return None
 
 
-def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False) -> None:
+def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False, money: bool = False) -> None:
     """Keep sync and async targets behind the same current approval decision, resolved by the approval level
     (``approval_gate``): the person under Ask, the reviewer first under Auto, the level itself under Hands-off.
     ``always_ask``: an app tool its app's access says to ask about (a routine change without Full access, or a
     high-impact one); the reviewer is told so, and decides as for any other action. A calendar change that invites
-    other people or tells an event's guests is the person's own to approve under Auto (``CALENDAR_GUESTS_RISK``)."""
+    other people or tells an event's guests is the person's own to approve under Auto (``CALENDAR_GUESTS_RISK``).
+    ``money``: an app tool that moves money, which only the person approves, at every level (PAY0)."""
     from functools import wraps
     from row_bot.approval_rules import APP_ASKS_RISK, CHANGE_RISK
-    from row_bot.tools.approval_gate import CALENDAR_GUESTS_RISK, resolve_approval_line, with_approval
+    from row_bot.tools.approval_gate import (CALENDAR_GUESTS_RISK, call_binding, payment_approval,
+                                             resolve_approval_line, with_approval)
 
     label = _DESTRUCTIVE_LABELS.get(tool.name, tool.name)
     risks = (CHANGE_RISK,) + ((APP_ASKS_RISK,) if always_ask else ())
@@ -5971,14 +6033,20 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False) -> None:
             external_discovery_active = is_external_discovery_invocation()
         except Exception:
             external_discovery_active = False
+        payload = {
+            "tool": tool.name, "label": label, "description": description,
+            "args": kwargs or (args[0] if args else {}),
+            "external_discovery_active": external_discovery_active,
+            **({"question": question} if question else {}),
+            **({"risk_class": "high"} if guests else {}),
+        }
+        if money:
+            refused, line = payment_approval(payload, binding=call_binding(tool.name, payload["args"]),
+                                             blocked_message="", cancelled_message="Action cancelled by user.",
+                                             approval_callback=lambda payload: interrupt(payload))
+            return (None, line) if refused is None else (refused, "")
         outcome, line = resolve_approval_line(
-            {
-                "tool": tool.name, "label": label, "description": description,
-                "args": kwargs or (args[0] if args else {}),
-                "external_discovery_active": external_discovery_active,
-                **({"question": question} if question else {}),
-                **({"risk_class": "high"} if guests else {}),
-            },
+            payload,
             approval_mode=mode,
             risks=risks + ((CALENDAR_GUESTS_RISK,) if guests else ()),
             # This module's own name, so a test can stand in for the person.
@@ -6012,7 +6080,8 @@ def _wrap_with_interrupt_gate(tool, *, always_ask: bool = False) -> None:
 
 
 def _gate_changes(lc_tools: list, destructive_names: set[str], approval_mode: str,
-                  app_asks: set[str] | frozenset[str] = frozenset()) -> list:
+                  app_asks: set[str] | frozenset[str] = frozenset(),
+                  money: set[str] | frozenset[str] = frozenset()) -> list:
     """The tools a graph offers at this level, each change behind the approval gate.
 
     Workflows and chats gate alike: Block leaves the changes out; every other level wraps them, and the gate
@@ -6025,7 +6094,7 @@ def _gate_changes(lc_tools: list, destructive_names: set[str], approval_mode: st
         return [t for t in lc_tools if t.name not in destructive_names]
     for t in lc_tools:
         if t.name in destructive_names and not (t.metadata or {}).get("row_bot_gates_itself"):
-            _wrap_with_interrupt_gate(t, always_ask=t.name in app_asks)
+            _wrap_with_interrupt_gate(t, always_ask=t.name in app_asks, money=t.name in money)
     return lc_tools
 
 
@@ -6341,7 +6410,7 @@ RARELY_USED_TOOL_GROUPS = frozenset({
     "sound", "media", "weather", "wikipedia", "linked_conversations", "chart",
 })
 RARELY_USED_TOOLS = frozenset({
-    "agent_profiles", "agent_profile_save", "agent_promote", "agent_retry",
+    "agent_profiles", "agent_profile_save", "agent_promote", "agent_retry", "board_show",
     "row_bot_create_skill", "row_bot_patch_skill", "row_bot_send_feedback", "row_bot_apply_proposal",
     "row_bot_reject_proposal", "row_bot_verify_proposal", "row_bot_review_skill_library", "row_bot_fix",
     "browser_record", "browser_viewport", "browser_upload", "browser_download", "browser_select",
@@ -6930,6 +6999,12 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     app_entries = [entry for entry in eager_core_entries + external_entries
                    if entry["source"] == "mcp" or ":mcp:" in str(entry["source"])]
     app_asks = {str(getattr(entry["tool"], "name", "") or "") for entry in app_entries} & destructive_names
+    # Those that move money only the person approves, at every level (PAY0).
+    app_money: set[str] = set()
+    if app_entries:
+        from row_bot.mcp_client import runtime as mcp_runtime
+
+        app_money = app_asks & mcp_runtime.get_money_tool_names()
     # Which built-in tool each chat tool came from, so its app is named later without building any tool.
     from row_bot.integrations.builtin import remember_tools
     remember_tools({str(getattr(entry["tool"], "name", "") or ""): str(entry["parent"])
@@ -7067,7 +7142,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
             lc_tools = eager_core_tools + external_tools
 
             # Append tools from enabled plugins (totally separate registry)
-            lc_tools = _gate_changes(lc_tools, destructive_names, approval_mode, app_asks)
+            lc_tools = _gate_changes(lc_tools, destructive_names, approval_mode, app_asks, app_money)
 
             lc_tools = _apply_provider_tool_schema_compatibility(
                 lc_tools,

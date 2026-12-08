@@ -41,6 +41,8 @@ export type ClientError = {
 };
 /** One part of a saved reply, spoken by Read aloud, and how many parts it has. */
 export type ReadAloudSpeech = Wire.ReadAloudSpeech;
+export type DownloadsLocationView = Wire.DownloadsLocationView;
+export type DownloadsMovePlan = Wire.DownloadsMovePlan;
 /** What the outputs list shows (W3): one chat's or every chat's, made, uploads or working files. */
 export type OutputFilter = {
   conversation_id?: string;
@@ -1103,6 +1105,19 @@ export interface ClientTransport {
     change: Wire.AnswerStateChange,
     signal?: AbortSignal,
   ): Promise<Wire.AnswerStateView>;
+  /** The values of a surface's sources, read on this computer for this client only (generative UI). */
+  surfaceData?(
+    conversationId: string,
+    body: Wire.SurfaceDataRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.SurfaceData>;
+  /** The Home Board (generative UI): pinned surfaces; pin one; unpin one. */
+  board?(signal?: AbortSignal): Promise<Wire.BoardView>;
+  pinToBoard?(
+    body: Wire.BoardPinRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.BoardView>;
+  unpinFromBoard?(pinId: string, signal?: AbortSignal): Promise<Wire.BoardView>;
   /** "Save as a skill" (C1): a chat's offers and drafts. */
   skillOffers?(
     conversationId: string,
@@ -1274,6 +1289,16 @@ export interface ClientTransport {
     boundary: Wire.ProactiveBoundary,
   ): Promise<Wire.ProactiveBoundaryNoted>;
   /** Sandboxes (5.3.1 B4): second Row-Bots on made-up data. */
+  /** Settings › Storage: the models-and-runtimes location and moving it (SB1, S8). */
+  downloadsLocation?(signal?: AbortSignal): Promise<Wire.DownloadsLocationView>;
+  planDownloadsMove?(
+    body: Wire.DownloadsMoveRequest,
+    signal?: AbortSignal,
+  ): Promise<Wire.DownloadsMovePlan>;
+  startDownloadsMove?(
+    body: Wire.DownloadsMoveRequest,
+  ): Promise<Wire.DownloadsMovePlan>;
+  cancelDownloadsMove?(): Promise<Wire.DownloadsLocationView>;
   rowBotSandboxes?(signal?: AbortSignal): Promise<Wire.RowBotSandboxPage>;
   createRowBotSandbox?(
     body: Wire.RowBotSandboxCreate,

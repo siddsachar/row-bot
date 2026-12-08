@@ -2,6 +2,125 @@
 
 ---
 
+## v5.4.1 - Sandboxes In Chat, Local Models That See, And Steadier Runs
+
+Row-Bot 5.4.1 brings sandboxes into the chat. A sandbox is a second Row-Bot on
+made-up data. Ask Row-Bot to try, test or show something safely, and it makes one,
+brings in the workflow, skill, agent or file you mean, and works there while you
+watch. When you like the result, you keep it, and nothing reaches a real person on
+the way. Models on this computer that can see now get your pictures, and looking at
+a picture never turns on your camera unless you ask. Workflows send their channels
+the answer, not the steps they took to get it, and `row-bot run` waits as long as its
+model asked and leaves a server it started running. A pasted key or sign-in code
+stays out of the chat. 5.4.1 arrives through background updates.
+
+### Sandboxes In Chat
+
+- **Try it safely** - ask Row-Bot to try, test or show something without touching
+  your real data, and it makes a sandbox and works in it. The sandbox shows as its own
+  row in **Settings**, and you can open it to watch. Row-Bot reads the files made
+  there without asking.
+- **Bring what you mean** - workflows, skills (even one Row-Bot has only proposed, or
+  a skill folder in your workspace), agents, MCP servers and files come into the
+  sandbox. An MCP server's keys and sign-ins never do, and plugins get a pointer
+  instead.
+- **Talk to it from your chat** - Row-Bot talks to the sandbox's chats for you, and
+  anything the sandbox waits on comes back to you to answer.
+- **Keep what works** - keep brings a workflow, skill or agent back from the sandbox
+  on your card. Save a starting point, and Reset goes back to it.
+- **Nothing reaches anyone** - in a sandbox, workflows and email go to a made-up
+  outbox. Your sign-ins are chosen once: keys are copied, a ChatGPT or Grok plan is
+  lent, and a sandbox may use your Claude plan through your own Claude app.
+- **Easier to follow** - a sandbox's replies show as formatted text, its list line
+  names its model, and a bring that puts the name in the wrong field is told which
+  field takes it.
+- **Quotes read cleanly** - in a sandbox's reply, code and bold words in a quote stay
+  on their line, and a quote inside a quote is indented.
+- **A sandbox that can answer** - when a sandbox's chats must answer, Row-Bot reuses
+  one with a model, or makes one and asks which of your sign-ins it may use. It says
+  so plainly when a sandbox has no model.
+- **Bring an MCP server into a sandbox with its app turned off** - Row-Bot now does it
+  even while that app is turned off in your chat.
+- **Skills by their own names** - a skill named with hyphens, like `shop-tone`, comes
+  into a sandbox and is edited by that name. If a sandbox can't take a skill, it says
+  why: the SKILL.md needs a name and instructions, and skills that list tools can't be
+  brought in.
+- **On a phone too** - on a phone or in a narrow window, the header shows when you're
+  in a sandbox or a view-only window, and a tap explains what that means.
+
+### Pictures And Local Models
+
+- **A local model that can see gets your pictures** - Row-Bot asks Ollama what each
+  model on this computer can do, so qwen3.5, qwen3.6 and qwen3.8 builds that see are
+  no longer told they can't. A build without its image part still says so. Row-Bot's
+  own local models also download their image reader, and can see pictures as soon as
+  it's installed.
+- **No camera unless you ask** - looking at a picture you named looks at that file.
+  With nothing named, Row-Bot asks what to look at; the screen and the camera are
+  used only when you ask, and they still ask first.
+- **The graphics card comes back** - Row-Bot lets go of its own idle local models,
+  and keeps its hands off the card while Learning trains or checks a version.
+
+### Chats, Workflows And Runs
+
+- **A workflow's channels get its answer** - not the lines it worked through, and
+  keeping its notes no longer cuts that answer short. A run's notice skips a heading
+  its answer opens with, and reads as plain words, without list marks or bold.
+- **Approvals that wait too long** - an approval nobody answers for a day is
+  withdrawn, with a line in the chat. The chat's header says what it's waiting for.
+- **Keys stay out of chats** - a key or sign-in code pasted into a chat stays out of
+  its history, memory and the model.
+- **Search every chat** - conversation search finds every chat, not just the 200
+  newest. A tool result never shows its raw text as a message of its own.
+- **`row-bot run`** - it waits for the wait its model set, then carries on; a server a
+  run started keeps running after the run (the app still stops every process); and
+  carry-on decisions use the final reply.
+- **Long commands** - a build or test run can now wait up to 10 minutes for its
+  command to finish, instead of moving to the background after 2.
+- **Compact tool schemas** - with `ROW_BOT_LOW_LATENCY=1`, each model call carries
+  fewer tool descriptions, and the rest stay findable. It's off by default.
+- **Memory** - recalled text keeps ISO dates, and long requests keep their recall
+  queries bounded.
+
+### Providers, Media And Voice
+
+- **Sign-ins** - a provider's sign-in opens where you pressed Connect, one at a time,
+  and a model to connect is a row like any other. ChatGPT sign-in asks again after a
+  short wait when ChatGPT is overloaded. A ChatGPT sign-in this computer can't read,
+  such as one in a copied profile folder, shows as Not connected in Manage too, as on
+  Home, with Reconnect.
+- **Your plan first** - pictures and videos use your plan before a metered key.
+- **Custom endpoints** - reasoning comes back with tool calls, the effort setting is
+  sent, and tool turns stream. If the network drops before any of the reply arrives,
+  Row-Bot retries after a short wait, for ChatGPT too.
+- **Voice** - pronunciations save on Windows, Row-Bot's name is no longer said as
+  "robot", and captions show the written words.
+- **Recordings and posts** - browser recordings run until you stop them, in parts,
+  with no pointer unless you ask; a recorded click that opens a page ends its ring
+  there; and every file of a waiting X post opens from its card and from Review.
+- **Plugins** - a package that doesn't start says so, instead of waiting behind
+  Continue forever.
+
+### Learning (Preview)
+
+- Personal models call tools the way they're served, and the offer shows the
+  trade-off against your main model.
+- Train now frees Row-Bot's own idle model, and every correction counts. A change is
+  tested on its own kind of work, and Row-Bot says when a test is too small.
+- Corrections no longer slow the chat view, and skill edits never overwrite later
+  changes.
+
+### For Hosts
+
+- No breaking changes or new dependencies.
+- New optional setting: `ROW_BOT_LOW_LATENCY=1` sends fewer tool descriptions on
+  each model call. It's off by default.
+- A chat can now make a sandbox by itself when someone asks to try or test
+  something safely. A sandbox is a second Row-Bot process in the same container,
+  on its own data inside the data folder, so memory use rises while one is open.
+
+---
+
 ## v5.4.0 - Talk Like A Person, Learning For Everyone, And A Video Studio
 
 Row-Bot 5.4 talks like a person. Press Talk and it listens hands-free, answers as soon

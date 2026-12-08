@@ -134,6 +134,33 @@ it('a key the provider refused says Check key, on its tile and in its sheet', as
   );
 });
 
+it('a provider using another’s key says whose key it uses, not its last characters (O6)', async () => {
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [
+          {
+            ...card,
+            provider_id: 'opencode_go',
+            display_name: 'OpenCode Go',
+            source: 'shared',
+            fingerprint: '****tial',
+            model_count: 17,
+            key_refused: true,
+          },
+        ],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+    />,
+  );
+  const sheet = await openSheet('OpenCode Go');
+  expect(sheet).toHaveAccessibleDescription(
+    'Check key · OpenCode Go refused this key. Check it, or save a new one · Using OpenCode Console key',
+  );
+});
+
 it('a link with ?provider= opens that provider’s sheet at once', async () => {
   render(
     <ProviderStatus
@@ -577,7 +604,7 @@ it('asks for a ChatGPT sign-in, not a key, and names the plan as ChatGPT does (U
     within(sheet).getByRole('button', { name: 'Connect ChatGPT / Codex' }),
   );
   // Its sign-in has its own dialog: the sheet steps aside.
-  expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', false);
+  expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', false, false);
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   unmount();
   render(
@@ -625,7 +652,7 @@ it('a ChatGPT sign-in that expired says Reconnect and offers it (B342)', async (
   fireEvent.click(
     within(sheet).getByRole('button', { name: 'Reconnect ChatGPT' }),
   );
-  expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', true);
+  expect(onSubscription).toHaveBeenCalledWith('codex', 'connect', true, true);
 });
 
 const claude = (plan: Partial<NonNullable<ProviderLiveCard['claude_plan']>>) =>

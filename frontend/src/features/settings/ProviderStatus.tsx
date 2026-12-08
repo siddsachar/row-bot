@@ -31,7 +31,7 @@ import {
   Tabs,
   type Tone,
 } from '../../ui/primitives';
-import { humanizeToken, maskedTail } from '../../ui/format';
+import { humanizeToken, savedKeyWords } from '../../ui/format';
 import { SettingsGroup, SettingsRefresh } from './anatomy';
 import { Drawer, ModalTask } from '../../ui/overlays';
 import ProviderSettingsPanel from './ProviderSettingsPanel';
@@ -159,7 +159,7 @@ function cardDetail(card: ProviderLiveCard, place: PlaceWords) {
   if (card.configured && card.key_refused)
     return [
       `${card.display_name} refused this key. Check it, or save a new one`,
-      card.fingerprint ? `key ${maskedTail(card.fingerprint)}` : '',
+      savedKeyWords(card),
     ]
       .filter(Boolean)
       .join(' · ');
@@ -188,8 +188,8 @@ function cardDetail(card: ProviderLiveCard, place: PlaceWords) {
     details.push(
       card.last_runtime_probe_ok ? 'last test worked' : 'last test failed',
     );
-  if (card.group === 'api' && card.configured && card.fingerprint)
-    details.push(`key ${maskedTail(card.fingerprint)}`);
+  if (card.group === 'api' && card.configured && savedKeyWords(card))
+    details.push(savedKeyWords(card));
   return details.join(' · ');
 }
 
@@ -267,6 +267,8 @@ export default function ProviderStatus({
     provider: string,
     action: 'connect' | 'manage' | 'disconnect',
     expired: boolean,
+    /** The card counts the sign-in as connected: an unreadable one isn't (R1). */
+    connected: boolean,
   ) => void;
   onSubscriptionOption?: (provider: string) => void;
   /** Custom endpoints listed by their own editor below. */
@@ -446,7 +448,12 @@ export default function ProviderStatus({
         label: `${card.configured ? 'Reconnect' : 'Connect'} ${card.display_name}`,
         icon: <LogIn size={16} aria-hidden />,
         onSelect: handOff(() =>
-          onSubscription(card.provider_id, 'connect', needsReconnect(card)),
+          onSubscription(
+            card.provider_id,
+            'connect',
+            needsReconnect(card),
+            card.configured,
+          ),
         ),
       });
     if (card.provider_id === 'xai_oauth' && onSubscriptionOption)
@@ -473,7 +480,12 @@ export default function ProviderStatus({
         icon: <Link2Off size={16} aria-hidden />,
         danger: true,
         onSelect: handOff(() =>
-          onSubscription(card.provider_id, 'disconnect', needsReconnect(card)),
+          onSubscription(
+            card.provider_id,
+            'disconnect',
+            needsReconnect(card),
+            card.configured,
+          ),
         ),
       });
     return actions;
@@ -621,8 +633,8 @@ export default function ProviderStatus({
                 className="settings-provider-key"
                 summary="API key"
                 meta={
-                  current.configured && current.fingerprint
-                    ? `key ${maskedTail(current.fingerprint)}`
+                  current.configured
+                    ? savedKeyWords(current) || 'Saved'
                     : 'Not saved'
                 }
                 defaultOpen={!current.configured}

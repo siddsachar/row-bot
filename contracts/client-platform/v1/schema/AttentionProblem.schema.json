@@ -21,6 +21,7 @@
           "enum": [
             "restart_channel",
             "reconnect_account",
+            "check_key",
             "choose_model",
             "open",
             "check_again",

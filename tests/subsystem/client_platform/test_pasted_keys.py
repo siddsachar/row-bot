@@ -46,10 +46,16 @@ def _answered(label: str, *before):
 
 
 def _stored() -> bytes:
-    """Every byte this profile keeps on disk: history, drafts, queue, memory and their logs."""
+    """Every byte this profile keeps on disk: history, drafts, queue, memory and their logs.
+
+    A SQLite ``-shm`` file is only the write-ahead log's index (the rows are in the
+    database and its ``-wal``), and Windows refuses to read it while a connection
+    holds its locks, so it is left out.
+    """
     from row_bot.data_paths import get_row_bot_data_dir
 
-    return b"".join(path.read_bytes() for path in Path(get_row_bot_data_dir()).rglob("*") if path.is_file())
+    return b"".join(path.read_bytes() for path in Path(get_row_bot_data_dir()).rglob("*")
+                    if path.is_file() and not path.name.endswith("-shm"))
 
 
 def _user_rows(service) -> list[dict]:
@@ -145,10 +151,11 @@ def test_only_known_key_shapes_are_removed_and_cleaning_twice_changes_nothing(tm
         "sk-ant-api03-" + "a1" * 20: "anthropic", OPENROUTER_KEY: "openrouter", OPENAI_KEY: "openai",
         "sk-" + "b2" * 24: "", "AIza" + "c3" * 17 + "c": "google", "xai-" + "d4" * 20: "xai",
         "gsk_" + "e5" * 20: "groq", "ghp_" + "f6" * 18: "", "github_pat_" + "g7" * 20: "", "hf_" + "h8" * 17: "",
-        "AKIA" + "J9" * 8: "",
+        "AKIA" + "J9" * 8: "", "oc_sk_" + "k1" * 20: "opencode_zen",
     }
     names = {"anthropic": "Anthropic API ", "openrouter": "OpenRouter ", "openai": "OpenAI API ", "": "",
-             "google": "Google AI API ", "xai": "xAI API ", "groq": "Groq "}
+             "google": "Google AI API ", "xai": "xAI API ", "groq": "Groq ",
+             "opencode_zen": "OpenCode Console "}
     for key, provider in shapes.items():
         cleaned = scrub(f"key: {key}.")
         model_key = provider or key.startswith("sk-")

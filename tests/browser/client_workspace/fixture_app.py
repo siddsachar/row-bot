@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import base64
+import functools
 import hashlib
 import logging
 import os
@@ -376,6 +377,10 @@ def _n12_stream(text: str, config: dict):
         _N12_PENDING[thread] = (pay_id, pay)
         card = approval_request("browser_click", Consequence("pay", "homecover.example", "Confirm and pay £60"),
                                 url="https://homecover.example/claim/5")
+        # Money is the person's own at every level (PAY0): the card the gate asks with.
+        card = {**card, "person_only": True, "binding": fixture_id(identity + ":pay-binding"), "risk_class": "high",
+                "description": card["description"] + "\nOnly you can approve payments.",
+                "review": {"decision": "ask", "reason": "Only you can approve payments."}}
         yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **card}]
     finally:
         call["quiesced"] = True
@@ -684,11 +689,30 @@ def _n12b_run(call: dict, thread: str, state: dict):
     yield from _natural_final(call, thread, state["final"], "n12b")
 
 
-def _n12b_person_moves_the_mouse(_thread: str) -> None:
-    _FakeBar.instances[-1].person_moves_the_mouse()
+_N12B_PERSON: dict[str, threading.Event] = {}
 
 
-_n12b_person_moves_the_mouse.side_effect = True
+def _n12b_person_uses_the_computer(thread: str) -> None:
+    """The person uses the mouse (their input every 0.2 s) until ``_n12b_person_stops``."""
+    bar = _FakeBar.instances[-1]
+    stop = _N12B_PERSON[thread] = threading.Event()
+
+    def keep_moving() -> None:
+        while not stop.wait(0.2):
+            bar.person_moves_the_mouse()
+
+    bar.person_moves_the_mouse()
+    threading.Thread(target=keep_moving, daemon=True).start()
+
+
+_n12b_person_uses_the_computer.side_effect = True
+
+
+def _n12b_person_stops(thread: str) -> None:
+    _N12B_PERSON.pop(thread).set()
+
+
+_n12b_person_stops.side_effect = True
 
 
 def _n12b_allowed(thread: str) -> None:
@@ -705,8 +729,9 @@ def _n12b_stream(text: str, config: dict):
     call = predecessor._record("submit", config, "n12b-computer")
     thread = call["conversation_id"]
     shot = {"action": "screenshot", "app": "Microsoft Edge"}
-    if "carry on" in text:
-        steps = [_n12b_allowed, shot, _n12b_person_moves_the_mouse, _n12b_at("Make a claim"),
+    if "keeps going" in text:
+        steps = [_n12b_allowed, shot, _n12b_person_uses_the_computer, "hold", _n12b_person_stops,
+                 _n12b_at("Make a claim"),
                  _n12b_at("Make a claim")]
         final = "Your claim form is open: I picked Leak and I'm at the engineer slots."
     elif "not set up" in text:
@@ -2797,7 +2822,8 @@ def _sb5_resume(config: dict, thread: str, asked: dict, answer):
                    else "Approval: not approved, so the sandbox's Row-Bot was told no.") + (
             "\nIn the \"Caf\u00e9 demo\" sandbox (box-0a1b2c3d), its chat sandbox-chat: the next send goes on there "
             "unless chat is new.\n\"Caf\u00e9 demo\" sandbox replied: "
-            + ("\u00abSent the reply to Ana Ortiz. / It went to the made-up customer only.\u00bb" if approved
+            + ("\u00abSent the reply to Ana Ortiz. / It went to the made-up customer only. / "
+               "> Subject: `Re: order 1042`; ships **Friday**, by post.\u00bb" if approved
                else "\u00abI won't send it.\u00bb"))
         result_id = fixture_id(identity + ":result")
         append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=asked["id"], name="sandbox",
@@ -3496,6 +3522,8 @@ def _w8_first(thread: str):
 
     def stop():
         made["recording"].capture.clock = 4.5
+        # Its length is the scripted 4.5 s however long the turn took on a loaded machine (0:04, never 0:05).
+        made["recording"].started_at = time.time() - 4.5
         return _s4_in_thread(thread, lambda: browser_record("stop")), []
 
     def create():
@@ -3658,7 +3686,61 @@ _F3_VISUALS = "\n\n".join([
     "And how saving grows over time:",
     f"```rowbot-visual\n{_F3_SLIDER}\n```",
 ])
+# Generative UI (G1): a reply that draws an interface (A2UI 1.0 in a rowbot-ui fence), and the answer to a
+# press on its button, which Row-Bot writes from the surface as "[The person pressed …]".
+_GENUI_TRIP = {
+    "title": "Lisbon trip",
+    "surfaceId": "lisbon_trip",
+    "components": [
+        {"id": "root", "component": "Column", "children": ["intro", "sections", "actions"]},
+        {"id": "intro", "component": "Text",
+         "text": "## Lisbon · 12–15 March\nFour days for two, planned around trams, tiles and custard tarts."},
+        {"id": "sections", "component": "Tabs", "tabs": [
+            {"title": "Days", "child": "days"}, {"title": "Budget", "child": "budget"},
+            {"title": "Packing", "child": "packing"}]},
+        {"id": "days", "component": "List", "children": {"path": "/days", "componentId": "day"}},
+        {"id": "day", "component": "Card", "child": "day_lines"},
+        {"id": "day_lines", "component": "Column", "children": ["day_title", "day_plan"]},
+        {"id": "day_title", "component": "Text",
+         "text": {"@call": "formatString", "args": {"value": "**${day}** · ${area}"}}},
+        {"id": "day_plan", "component": "Text", "variant": "caption", "text": {"@path": "plan"}},
+        {"id": "budget", "component": "Column", "children": ["budget_slider", "stay", "total"]},
+        {"id": "budget_slider", "component": "Slider", "label": "Budget for the stay", "min": 800, "max": 3000,
+         "steps": 22, "value": {"@path": "/budget"}},
+        {"id": "stay", "component": "ChoicePicker", "label": "Where to stay", "displayStyle": "chips",
+         "options": [{"label": "Alfama", "value": "Alfama"}, {"label": "Baixa", "value": "Baixa"},
+                     {"label": "Belém", "value": "Belém"}],
+         "value": {"@path": "/stay"}},
+        {"id": "total", "component": "Text", "text": {"@call": "formatString", "args": {
+            "value": "Up to **£${/budget}** for three nights in ${/stay/0}"}}},
+        {"id": "packing", "component": "Column", "children": ["passport", "adaptor", "shoes"]},
+        {"id": "passport", "component": "CheckBox", "label": "Passport", "value": {"@path": "/pack/passport"}},
+        {"id": "adaptor", "component": "CheckBox", "label": "Plug adaptor", "value": {"@path": "/pack/adaptor"}},
+        {"id": "shoes", "component": "CheckBox", "label": "Shoes for the hills", "value": {"@path": "/pack/shoes"}},
+        {"id": "actions", "component": "Row", "children": ["book", "swap"]},
+        {"id": "book", "component": "Button", "variant": "primary", "child": "book_label",
+         "action": {"event": {"name": "book_hotel",
+                              "context": {"budget": {"@path": "/budget"}, "area": {"@path": "/stay"}}}}},
+        {"id": "book_label", "component": "Text", "text": "Book the hotel"},
+        {"id": "swap", "component": "Button", "child": "swap_label",
+         "action": {"event": {"name": "swap_day"}}},
+        {"id": "swap_label", "component": "Text", "text": "Swap a day"},
+    ],
+    "dataModel": {
+        "budget": 1500, "stay": ["Alfama"],
+        "days": [
+            {"day": "Thursday", "area": "Alfama", "plan": "Tram 28 up to the castle, fado at night."},
+            {"day": "Friday", "area": "Belém", "plan": "The monastery, the tower and pastéis de Belém."},
+            {"day": "Saturday", "area": "Sintra", "plan": "A day trip to Pena Palace by train."},
+            {"day": "Sunday", "area": "Baixa", "plan": "A slow brunch, then the river walk home."}],
+        "pack": {"passport": True, "adaptor": False, "shoes": False},
+    },
+}
+_GENUI_REPLY = ("Here's a plan you can adjust.\n\n```rowbot-ui\n"
+                + json.dumps(_GENUI_TRIP, ensure_ascii=False) + "\n```")
+_GENUI_PRESSED = "Booked a hotel in Baixa for three nights, within £1,800."
 _F3_REPLIES = {
+    "genui trip fixture": _GENUI_REPLY,
     "f3 components fixture": _F3_COMPONENTS,
     "f3 visuals fixture": _F3_VISUALS,
     "List my subscriptions": "You pay for three: music, cloud storage and a news site.",
@@ -3668,7 +3750,8 @@ _F3_REPLIES = {
 def _f3_stream(text: str, config: dict):
     call = predecessor._record("submit", config, "f3-components")
     try:
-        yield from _natural_final(call, call["conversation_id"], _F3_REPLIES[text.strip()], "f3")
+        reply = _GENUI_PRESSED if text.startswith("[The person pressed") else _F3_REPLIES[text.strip()]
+        yield from _natural_final(call, call["conversation_id"], reply, "f3")
     finally:
         call["quiesced"] = True
 
@@ -3833,6 +3916,15 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if text.strip() in _R6_ANSWERS:
+        # A run's notice is plain text (R6): the brief answers with a bold date line and a Markdown list.
+        call = predecessor._record("submit", config, "r6")
+        try:
+            yield "thinking", None
+            yield from _natural_final(call, call["conversation_id"], _R6_ANSWERS[text.strip()], "r6")
+        finally:
+            call["quiesced"] = True
+        return
     if text.strip() in _C1_PROMPTS:
         # Home on the phone (C1): a commit waiting for approval, or a turn that keeps working.
         yield from _c1_stream(text.strip(), config, stop_event)
@@ -3849,8 +3941,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         # Pages (N5): the real page tools on the skill's templates.
         yield from _n5_stream(text, config)
         return
-    if text.strip() in _F3_REPLIES:
-        # Answer components (F3): a reply with rowbot-* fences, and the answer to a reply button.
+    if text.strip() in _F3_REPLIES or text.startswith("[The person pressed"):
+        # Answer components (F3) and surfaces (generative UI): a reply with rowbot-* fences, and the answer
+        # to a reply button or a press on a surface's button.
         yield from _f3_stream(text, config)
         return
     if text.startswith("[") and "from the page" in text.split("\n", 1)[0]:
@@ -4980,6 +5073,31 @@ def phone_c2_reset(x_fixture_token: str = Header(default="")) -> dict:
     return {"ok": True}
 
 
+# A run's notice is plain text (5.4.1 real-user test R6): a brief whose answer opens with a bold date line and a
+# Markdown list, run for real from Workflows.
+_R6_PREFIX = "browser-r6-"
+_R6_PROMPT = "Give me today's brief: meetings, mail and weather."
+_R6_ANSWERS = {
+    _R6_PROMPT: "**Sunday 6 December**\n\n- **Meetings:** Nothing on the calendar today.\n"
+                "- **Mail:** A reply from Sam about Friday.\n- **Weather:** Rain after 4.",
+}
+
+
+@app.post("/__r6_fixture/brief")
+def r6_brief(x_fixture_token: str = Header(default="")) -> dict:
+    """One workflow, R6 Morning Brief, never scheduled: its run answers with the brief above."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import tasks
+
+    for task in tasks.list_tasks():
+        if str(task["id"]).startswith(_R6_PREFIX):
+            tasks.delete_task(task["id"])
+    task_id = tasks.create_task(
+        "R6 Morning Brief", prompts=[_R6_PROMPT], icon="📰", schedule=None, enabled=True, safety_mode="approve",
+        apply_default_skills=False, task_id=f"{_R6_PREFIX}{os.urandom(4).hex()}")
+    return {"task_id": task_id}
+
+
 @app.post("/__p3_fixture/large-library")
 def large_library(x_fixture_token: str = Header(default="")) -> dict:
     """Seed 1,001 ordinary conversations and 10,001 durable messages once."""
@@ -5629,7 +5747,8 @@ def p4_runtime_installation(x_fixture_token: str = Header(default="")) -> dict:
     from row_bot.application.mcp_runtime_installation import _OPERATIONS
     if any(item.thread and item.thread.is_alive() for item in _OPERATIONS.values()):
         raise HTTPException(status_code=409, detail="Synthetic runtime still owned")
-    requirements.RUNTIMES_DIR = predecessor.DATA / 'synthetic-runtimes' / str(uuid4())
+    synthetic = predecessor.DATA / 'synthetic-runtimes' / str(uuid4())
+    requirements.runtimes_dir = lambda: synthetic
     _installation_fixture.clear()
     output = io.BytesIO()
     with zipfile.ZipFile(output, 'w') as archive:
@@ -5701,6 +5820,24 @@ def sb4_chatgpt_sign_in(on: int = 1, x_fixture_token: str = Header(default="")) 
     else:  # As before: no ChatGPT entry at all, so a later sign-in starts from scratch.
         from row_bot.providers.config import update_provider_config
         update_provider_config(lambda cfg: cfg.setdefault("providers", {}).pop("codex", None))
+    return {"ready": True}
+
+
+@app.post("/__r1_fixture/chatgpt-unreadable")
+def r1_chatgpt_unreadable(x_fixture_token: str = Header(default="")) -> dict:
+    """A saved ChatGPT sign-in whose secrets can't be read here, as in a copied profile folder (5.4.1 R1): the
+    config still records it, but its references name keychain entries this folder doesn't have."""
+    p4_subscriptions(x_fixture_token)
+    from row_bot.providers import codex
+    from row_bot.providers.config import update_provider_config
+    codex.save_codex_oauth_tokens(codex.CodexTokenSet(
+        access_token="synthetic-browser-access", refresh_token="synthetic-browser-refresh",
+        expires_at="2030-01-01T00:00:00+00:00", account_id="synthetic-browser-account"))
+
+    def elsewhere(cfg: dict) -> None:
+        for reference in cfg["providers"]["codex"]["oauth_bundle_ref"]["values"].values():
+            reference["generation"] = "0" * 32
+    update_provider_config(elsewhere)
     return {"ready": True}
 
 
@@ -7314,6 +7451,10 @@ def main() -> None:
         return problem(error, *args, **kwargs)
 
     routes.problem = record_private_failure
+    # Playwright's request context reuses kept-alive sockets; uvicorn closes an idle one after
+    # 5 s, and a fixture call sent on it at that moment fails with ECONNRESET.
+    import uvicorn
+    uvicorn.run = functools.partial(uvicorn.run, timeout_keep_alive=3600)
     runpy.run_module("row_bot.app", run_name="__main__")
 
 
@@ -10631,6 +10772,43 @@ def d1_rules(state: str, x_fixture_token: str = Header(default="")) -> dict:
         connection.execute("UPDATE approval_rules SET uses = 4, last_used_at = ? WHERE id = ?",
                            (now - 3 * 86_400, notion.rule_id))
     return {"ready": True, "folder": _d1_folder().name}
+
+
+# ── L3-1: the models-and-runtimes location (Settings › Storage) ─────────────
+
+
+def _l31_folder() -> Path:
+    return predecessor.DATA.parent / "l31-models"
+
+
+@app.post("/__l31_fixture/downloads/{state}")
+def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """``chosen``: the models and runtimes were moved to a folder of their own outside the data folder, with a
+    synthetic 6 MB model in it. ``restore``: back in the data folder, as every other spec expects."""
+    predecessor._authorize(x_fixture_token)
+    import shutil
+
+    from row_bot import downloads_location
+    from row_bot.data_paths import DOWNLOADS_LOCATION_FILE, get_row_bot_data_dir
+
+    downloads_location.wait(30)
+    record = get_row_bot_data_dir() / DOWNLOADS_LOCATION_FILE
+    folder = _l31_folder()
+    for leftover in (folder, get_row_bot_data_dir() / "local_models" / "l31-demo.gguf"):
+        if leftover.is_dir():
+            shutil.rmtree(leftover)
+        else:
+            leftover.unlink(missing_ok=True)
+    record.unlink(missing_ok=True)
+    downloads_location._MOVE = downloads_location.Move()
+    if state == "chosen":
+        (folder / "local_models").mkdir(parents=True)
+        (folder / "local_models" / "l31-demo.gguf").write_bytes(b"m" * 6_000_000)
+        (folder / downloads_location.MARKER).write_text("", encoding="utf-8")
+        record.write_text(json.dumps({"path": str(folder)}), encoding="utf-8")
+    elif state != "restore":
+        raise HTTPException(status_code=404, detail="Unknown state")
+    return {"state": state}
 
 
 if __name__ == "__main__":

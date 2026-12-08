@@ -189,6 +189,9 @@ BROWSER_SMOKE_SPECS = (
     # made in a chat (generate, record with beats, make, review, change, present) and its Outputs pane, one tile
     # per output with versions and working files; desktop and phone, light and dark. Appended likewise.
     "media-finals",
+    # Generative UI (G1): a reply's interface drawn from Row-Bot's controls, edited, pressed, kept on reload.
+    # Appended likewise.
+    "generative-ui",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (
@@ -196,7 +199,7 @@ BROWSER_NIGHTLY_SPECS = (
     "navigation", "panels", "persistence", "polish-visual", "resources",
     "settings-claude-plan", "settings-models", "settings-routes", "settings", "sidebar", "suggestions",
     "terminal", "theme", "visual-alignment", "voice", "workflows", "hosted-first-run", "place-words",
-    "memory-guidance", "hosted-settings", "backup-model", "hermes-import",
+    "memory-guidance", "hosted-settings", "backup-model", "hermes-import", "storage",
 )
 # Apps in chat connect fake apps and run fake turns: a backend of their own, so no other spec sees them.
 BROWSER_APPS_SPECS = ("apps-in-chat", "app-views")
@@ -220,7 +223,7 @@ BROWSER_PHONE_SPECS = (
     "learning-hugging-face",
     "learning-other-models",
     "settings-claude-plan", "install-count", "hosted-first-run", "place-words", "memory-guidance",
-    "hosted-settings", "backup-model", "hermes-import", "first-run-local",
+    "hosted-settings", "backup-model", "hermes-import", "first-run-local", "storage",
 )
 # Performance budgets and pixel baselines (recorded on Windows): a quiet local machine only.
 BROWSER_BUDGET_SPECS = ("unified-startup", "unified-memory", "unified-performance", "polish-snapshots")

@@ -644,10 +644,13 @@ def save_endpoint(root: Path | None = None, *, port: int | None = None) -> None:
         "profile": "llama_cpp", "execution_location": "local", "auth_required": False,
         "managed": local_runtime.OWNER, "manual_capabilities": {},
     }
-    listed = sorted((str(item.get("model_id") or item.get("id") or ""), int(item.get("context_window") or 0))
+    # A projector downloaded after its model (R11) changes what the model reads, so the models are listed again.
+    listed = sorted((str(item.get("model_id") or item.get("id") or ""), int(item.get("context_window") or 0),
+                     bool(item.get("vision")))
                     for item in (current or {}).get("models") or () if isinstance(item, dict))
     if current is not None and all(current.get(key) == value for key, value in wanted.items()) and \
-            listed == [(model_id, context) for model_id, _, context in served]:
+            listed == [(model_id, context, local_runtime.model_sees_images(model_id))
+                       for model_id, _, context in served]:
         return
     custom.save_custom_endpoint(wanted, manage_secret=False)
     custom.store_managed_endpoint_models(local_runtime.ENDPOINT_ID, served)

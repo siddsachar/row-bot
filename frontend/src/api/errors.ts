@@ -56,6 +56,7 @@ const MIGRATION = open('data', 'Import', 'migration');
 const UPDATES = open('updates', 'Updates', 'updates.channel');
 const TUNNEL = open('access', 'Tunnel', 'tunnel');
 const REMOTE_ACCESS = open('access', 'Devices & remote access');
+const STORAGE = open('storage', 'Storage');
 
 const CATALOG: Record<string, Entry> = {
   registry_entry_removed: [
@@ -645,6 +646,11 @@ const CATALOG: Record<string, Entry> = {
     "Row-Bot couldn't reach that endpoint. Check its address and that its server is running, then refresh it.",
     'review',
   ],
+  endpoint_slow: [
+    "The model server took too long to answer Row-Bot's check. Try again when it's less busy.",
+    'retry',
+    RETRY,
+  ],
   endpoint_key_rejected: [
     'The model server refused the API key. Check the key and try again.',
     'review',
@@ -818,7 +824,8 @@ const CATALOG: Record<string, Entry> = {
     RETRY,
   ],
   answer_choice_taken: ['A reply was already sent from these buttons.', 'none'],
-  answer_state_full: ["This chat can't keep any more ticks.", 'none'],
+  answer_state_full: ["This chat can't keep any more of your changes.", 'none'],
+  board_full: ['Your Board is full. Unpin something first.', 'none'],
   generation_active: [
     'Row-Bot is still answering. Wait for it to finish, or stop it first.',
     'review',
@@ -2052,6 +2059,11 @@ const CATALOG: Record<string, Entry> = {
     'Another install is still running. Wait for it to finish.',
     'retry',
     RETRY,
+  ],
+  runtime_disk_full: [
+    "There isn't room on this computer for that install. Free up space, then try again.",
+    'review',
+    STORAGE,
   ],
   runtime_installation_pending: [
     'An install is still running. Check it before starting another.',

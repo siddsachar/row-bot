@@ -26,7 +26,7 @@ def archive(members):
 
 @pytest.fixture
 def owner(tmp_path, monkeypatch):
-    monkeypatch.setattr(runtime, "RUNTIMES_DIR", tmp_path / "runtimes")
+    monkeypatch.setattr(runtime, "runtimes_dir", lambda: tmp_path / "runtimes")
     calls = []
     data = archive({"bundle/runtime.exe": b"synthetic executable", "bundle/LICENSE": b"license"})
     def download(url, destination, progress=None):
@@ -82,7 +82,7 @@ def test_same_byte_manifest_replacement_invalidates_the_reviewed_plan(owner):
     _, _, calls, make = owner
     runtime._write_manifest("synthetic", {"unknown": "retained"})
     plan = make()
-    path = runtime.RUNTIMES_DIR / "synthetic/manifest.json"
+    path = runtime.runtimes_dir() / "synthetic/manifest.json"
     data, before = path.read_bytes(), path.stat()
     path.rename(path.with_name("retained-original.json"))
     path.write_bytes(data)
@@ -117,8 +117,8 @@ def test_download_mismatch_retains_prior_manifest_and_generation(owner, monkeypa
     with pytest.raises(RuntimeError, match="mismatch"):
         runtime.install_runtime_plan(plan)
     assert runtime._manifest_bytes("synthetic") == previous
-    assert (runtime.RUNTIMES_DIR / "synthetic/1.2.3/runtime.exe").read_bytes() == b"synthetic executable"
-    assert not (runtime.RUNTIMES_DIR / "synthetic/2.0.0").exists()
+    assert (runtime.runtimes_dir() / "synthetic/1.2.3/runtime.exe").read_bytes() == b"synthetic executable"
+    assert not (runtime.runtimes_dir() / "synthetic/2.0.0").exists()
 
 
 @pytest.mark.slow
@@ -131,10 +131,10 @@ def test_publication_failure_keeps_previous_and_removes_the_unpublished_generati
     with pytest.raises(OSError, match="publication fault"):
         runtime.install_runtime_plan(plan)
     assert runtime._manifest_bytes("synthetic") == previous
-    assert (runtime.RUNTIMES_DIR / "synthetic/1.2.3/runtime.exe").read_bytes() == b"synthetic executable"
+    assert (runtime.runtimes_dir() / "synthetic/1.2.3/runtime.exe").read_bytes() == b"synthetic executable"
     # The never-published generation and the staging folder are gone, so a retry is not blocked.
-    assert not (runtime.RUNTIMES_DIR / "synthetic/2.0.0").exists()
-    assert not list((runtime.RUNTIMES_DIR / "synthetic").glob(".install-*"))
+    assert not (runtime.runtimes_dir() / "synthetic/2.0.0").exists()
+    assert not list((runtime.runtimes_dir() / "synthetic").glob(".install-*"))
     assert runtime._managed_bin_dir("synthetic").name == "1.2.3"
 
 
@@ -190,7 +190,7 @@ def test_canonical_node_link_graph_is_valid_but_generic_archive_still_rejects_li
 
 @pytest.mark.skipif(os.name == "nt", reason="Native POSIX internal Node links require POSIX filesystem semantics")
 def test_native_node_link_install_and_link_target_generation_proof(tmp_path, monkeypatch):
-    monkeypatch.setattr(runtime, "RUNTIMES_DIR", tmp_path / "runtimes")
+    monkeypatch.setattr(runtime, "runtimes_dir", lambda: tmp_path / "runtimes")
     data = node_tar()
     monkeypatch.setattr(runtime, "_download", lambda _u, p, _s=None: p.write_bytes(data))
     plan = runtime.make_archive_runtime_plan("node", version="v1.0.0", url="https://example.invalid/node.tar.gz",
@@ -207,7 +207,7 @@ def test_native_node_link_install_and_link_target_generation_proof(tmp_path, mon
 @pytest.mark.parametrize("runtime_id", ["node", "uv"])
 def test_legacy_install_resolves_once_and_publishes_actual_platform_layout(tmp_path, monkeypatch, runtime_id):
     import json
-    monkeypatch.setattr(runtime, "RUNTIMES_DIR", tmp_path / "runtimes")
+    monkeypatch.setattr(runtime, "runtimes_dir", lambda: tmp_path / "runtimes")
     windows = runtime.platform.system().lower() == "windows"
     version = "v1.2.3" if runtime_id == "node" else "0.1.0"
     asset_name = runtime._node_asset_name(version)[0] if runtime_id == "node" else (
@@ -301,7 +301,7 @@ def test_archive_aggregate_budget_rejects_before_creating_members(tmp_path, monk
 @pytest.mark.parametrize("document", [b'{"version":1,"version":2}', b'{"unknown":NaN}', b'[]', b''])
 def test_corrupt_manifest_is_preserved_and_prevents_plan(owner, document):
     _, _, calls, make = owner
-    root = runtime.RUNTIMES_DIR / "synthetic"
+    root = runtime.runtimes_dir() / "synthetic"
     root.mkdir(parents=True)
     (root / "manifest.json").write_bytes(document)
     with pytest.raises((RuntimeError, ValueError)):
@@ -319,7 +319,7 @@ def test_generation_change_in_final_publication_callback_is_not_reported_install
     with pytest.raises(RuntimeError, match="generation changed"):
         runtime.install_runtime_plan(make())
     assert runtime._read_manifest("synthetic") == {}
-    assert not (runtime.RUNTIMES_DIR / "synthetic/1.2.3").exists()
+    assert not (runtime.runtimes_dir() / "synthetic/1.2.3").exists()
 
 
 def test_cancellation_after_download_never_activates_generation(owner, monkeypatch):
@@ -331,7 +331,7 @@ def test_cancellation_after_download_never_activates_generation(owner, monkeypat
         cancelled = True
     monkeypatch.setattr(runtime, "_download", download)
     result = runtime.install_runtime_plan(make(), cancelled=lambda: cancelled)
-    assert not result.ok and not runtime.RUNTIMES_DIR.exists()
+    assert not result.ok and not runtime.runtimes_dir().exists()
 
 
 def test_explicit_plan_checks_authority_before_downloading(owner):
@@ -344,7 +344,7 @@ def test_explicit_plan_checks_authority_before_downloading(owner):
     revoked = True
     with pytest.raises(PermissionError, match="revoked"):
         runtime.install_runtime_plan(plan, validate=validate)
-    assert not runtime.RUNTIMES_DIR.exists()
+    assert not runtime.runtimes_dir().exists()
 
 
 def test_revocation_while_waiting_for_real_install_lock_prevents_directory_effects(owner):
@@ -369,7 +369,7 @@ def test_revocation_while_waiting_for_real_install_lock_prevents_directory_effec
             revoked.set()
         with pytest.raises(PermissionError, match="lock wait"):
             result.result(timeout=10)
-    assert not runtime.RUNTIMES_DIR.exists()
+    assert not runtime.runtimes_dir().exists()
 
 
 @pytest.mark.slow

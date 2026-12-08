@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   Cpu,
   FolderOpen,
+  KeyRound,
   LogIn,
   Play,
   RefreshCw,
@@ -24,6 +25,8 @@ export function fixLabel(fix: ProblemFix): string {
       return `Restart ${fix.name}`;
     case 'reconnect_account':
       return `Reconnect ${fix.name}`;
+    case 'check_key':
+      return `Check the ${fix.name} key`;
     case 'choose_model':
       return 'Choose a model';
     case 'choose_folder':
@@ -40,6 +43,7 @@ export function fixLabel(fix: ProblemFix): string {
 const ICONS = {
   restart_channel: RotateCw,
   reconnect_account: LogIn,
+  check_key: KeyRound,
   choose_model: Cpu,
   choose_folder: FolderOpen,
   check_again: RefreshCw,

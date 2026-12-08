@@ -365,9 +365,7 @@ it('shows the kept results after leaving the tab, without running anything', asy
 
   fireEvent.click(healthTile('Model runtime'));
   const drawer = screen.getByRole('dialog', { name: 'Model runtime' });
-  expect(drawer).toHaveAccessibleDescription(
-    'Needs attention · Ollama: Server offline',
-  );
+  expect(drawer).toHaveAccessibleDescription('Needs attention · Ollama');
   const checks = within(drawer).getByRole('list', {
     name: 'Model runtime checks',
   });
@@ -536,6 +534,28 @@ it('runs diagnosis on click and presents the new results', async () => {
   expect(run).toHaveBeenCalledTimes(2);
   expect(await within(drawer).findByText('Server ready')).toBeVisible();
   expect(healthTile('Model runtime')).toHaveTextContent('1 check OK');
+});
+
+it('names what needs attention in the drawer header once, leaving the detail to its check', async () => {
+  const refused =
+    'OpenAI API refused the API key saved in Row-Bot. Check it in Settings › Models, or save a new one.';
+  renderMonitor({
+    loadHealth: vi.fn(async () =>
+      diagnosis(
+        check('OpenAI API key', 'warn', refused, 'Models'),
+        check('Ollama', 'warn', 'Server offline', 'Models'),
+        check('Disk', 'ok', 'Ready', 'System'),
+      ),
+    ),
+  });
+  await screen.findByText('Checked just now');
+
+  fireEvent.click(healthTile('Model runtime'));
+  const drawer = screen.getByRole('dialog', { name: 'Model runtime' });
+  expect(drawer).toHaveAccessibleDescription(
+    'Needs attention · OpenAI API key and 1 more',
+  );
+  expect(within(drawer).getAllByText(refused)).toHaveLength(1);
 });
 
 it('sends each check to the settings page that fixes it, by its name', async () => {

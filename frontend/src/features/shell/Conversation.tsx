@@ -46,6 +46,7 @@ import {
   type MenuAction,
 } from '../../ui/primitives';
 import ResourceSetup from './ResourceSetup';
+import PhoneNotices from './PhoneNotices';
 export { MediaPreview as Media } from './MediaPreview';
 import ComposerControls from './ComposerControls';
 import VoiceControls from './VoiceControls';
@@ -153,7 +154,7 @@ import { BrowserStep } from '../browser/BrowserThumbnail';
 import {
   registerPromptSender,
   setPromptReady,
-  type TappedChoice,
+  type Tapped,
 } from './composer-bridge';
 import ConversationHeader from './ConversationHeader';
 import { INCOGNITO_PLACEHOLDER } from './incognito';
@@ -1024,7 +1025,7 @@ export default function Conversation({
     turnKey: `${generation?.generation_id ?? ''}:${generation?.status ?? ''}`,
     load: controller.computerUse,
   });
-  // The person used the computer: Row-Bot asks "Carry on?" on the question card below.
+  // The person is using the computer: Row-Bot goes on by itself once they stop.
   const computerPause =
     Boolean(computer.snapshot?.active) && computer.snapshot?.state === 'paused';
   // A computer step's row says what is happening, as the browser's step does.
@@ -1588,7 +1589,7 @@ export default function Conversation({
     capturedDraft?: ReturnType<typeof controller.getDraft>,
     selectedVersion = controller.getSelectionVersion(),
     retry = false,
-    tapped?: TappedChoice,
+    tapped?: Tapped,
   ) {
     if (
       !id ||
@@ -1722,7 +1723,12 @@ export default function Conversation({
               // Retry runs the last message again in place, never a second copy of it.
               ...(retry ? { retry: true } : {}),
               // A reply button's words: marked as the person's tap on that reply (never a note from Row-Bot).
-              ...(tapped ? { tapped_choice: tapped } : {}),
+              // A surface's button: Row-Bot writes the message from that surface (never approval).
+              ...(tapped
+                ? 'surface' in tapped
+                  ? { surface_action: tapped.surface }
+                  : { tapped_choice: tapped }
+                : {}),
             },
             sendRevision,
             claim.commandId,
@@ -1782,7 +1788,7 @@ export default function Conversation({
     attachments: typeof draft.attachments = [],
     retry = false,
     questionChecked = false,
-    tapped?: TappedChoice,
+    tapped?: Tapped,
   ) {
     const outgoing = example ? { text: example, attachments } : draft;
     // New chat is opening: what was typed goes with it, not into this chat (F17).
@@ -2050,13 +2056,11 @@ export default function Conversation({
     !pendingSteering &&
     !pendingResume,
   );
-  const sendPanelPrompt = useEffectEvent(
-    (text: string, tapped?: TappedChoice) => {
-      if (!promptReady) return false;
-      send(text, true, [], false, false, tapped);
-      return true;
-    },
-  );
+  const sendPanelPrompt = useEffectEvent((text: string, tapped?: Tapped) => {
+    if (!promptReady) return false;
+    send(text, true, [], false, false, tapped);
+    return true;
+  });
   useEffect(() => {
     if (!id) return;
     return registerPromptSender(id, (text, tapped) =>
@@ -3747,6 +3751,8 @@ export default function Conversation({
             })()}
             breadcrumb={breadcrumb}
           >
+            {/* A phone has no sidebar: a sandbox or a view-only tab says so here, one icon (R7). */}
+            {phone && <PhoneNotices combined />}
             {missingReceipt &&
               (missingReceipt.key === steeringKey ||
                 missingReceipt.key === submitKey ||

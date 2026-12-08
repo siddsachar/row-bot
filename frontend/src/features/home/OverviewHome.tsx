@@ -119,6 +119,8 @@ export type OverviewHomeProps = {
   onEditScheduledPost?: (id: string, edit: XPostEdit) => Promise<unknown>;
   /** Buddy's live avatar beside the greeting. */
   buddy?: ReactNode;
+  /** The Board (generative UI): interfaces pinned from chats, kept current on this computer. */
+  board?: ReactNode;
   /**
    * A phone's one-time notifications offer (D13), given how many things need
    * the person now: it comes once something has waited for them.
@@ -583,6 +585,7 @@ export default function OverviewHome({
   loadApprovals,
   loadAttention,
   buddy,
+  board,
   notificationsOffer,
   processes,
   voice,
@@ -635,6 +638,12 @@ export default function OverviewHome({
     .filter((item) => item.goes_out)
     .map((item) => item.id)
     .join('|');
+  // A post approved for later is kept by its chat's turn, which carries on after
+  // the approval has gone: read again as chats wait, work and finish too.
+  const busyKey = conversations
+    .filter((row) => waitingOnYou(row) || working(row))
+    .map((row) => `${row.id}:${row.activity_state ?? ''}`)
+    .join('|');
   useEffect(() => {
     if (!loadScheduledPosts) return;
     const abort = new AbortController();
@@ -645,7 +654,7 @@ export default function OverviewHome({
       () => undefined,
     );
     return () => abort.abort();
-  }, [loadScheduledPosts, reviewKey, refreshKey]);
+  }, [loadScheduledPosts, reviewKey, busyKey, refreshKey]);
   async function cancelScheduled(post: ScheduledPost) {
     if (!onCancelScheduledPost) return;
     setScheduleError('');
@@ -1329,6 +1338,8 @@ export default function OverviewHome({
           </ul>
         </Section>
       )}
+
+      {!needsModel && board}
 
       {!needsModel && (review.length > 0 || scheduled.length > 0) && (
         <Section

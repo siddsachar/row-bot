@@ -20,6 +20,8 @@ from typing import Any
 
 import pytest
 
+from tests.helpers.turn_workers import join_turn_workers, running_turn_workers, settle_activity_log
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 # pytest-xdist workers run side by side: each gets its own data folder (temporary
@@ -431,6 +433,25 @@ def _own_tasks_database(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytes
             leftover.unlink(missing_ok=True)
         except OSError:  # Still open (Windows): pytest's own clean-up of old runs takes it.
             pass
+
+
+_TURN_WORKER_JOIN_S = 5.0
+
+
+@pytest.fixture(autouse=True)
+def _turn_workers_end_with_their_test(request: pytest.FixtureRequest):
+    # A turn's worker that outlived its test ended its turn (goals, workflow run) in the next test's tasks
+    # database (nightly 47655227008); a linked delivery opened the next test's tasks database while that test
+    # made it, which was then locked (PR 1239's run 47670358004). Set up after _own_tasks_database, so this joins
+    # the test's own threads while its databases are still bound; one still running then is a leak, named with
+    # the test.
+    before = running_turn_workers()
+    yield
+    left = join_turn_workers(before, _TURN_WORKER_JOIN_S)
+    settle_activity_log()
+    if left:
+        pytest.fail(f"{request.node.nodeid} left {len(left)} turn thread(s) running "
+                    f"{_TURN_WORKER_JOIN_S:.0f} s after it ended: {', '.join(repr(t) for t in left)}", pytrace=False)
 
 
 @pytest.fixture(autouse=True)

@@ -795,6 +795,15 @@ async def _run_startup_sequence():
     except Exception:
         logger.warning("Could not apply the Developer tool's new default", exc_info=True)
 
+    # The built-in models' endpoint says which of them read images, so the composer knows before the
+    # model's server first starts.
+    try:
+        from row_bot.local_runtime import server as local_server
+        with _startup_phase("local_runtime_endpoint"):
+            await asyncio.to_thread(local_server.save_endpoint)
+    except Exception:
+        logger.warning("Could not list the models on this computer", exc_info=True)
+
     # A step that fails here is logged and start-up carries on, as for the steps around it (G32).
     try:
         await _load_cached_model_catalog(_set)

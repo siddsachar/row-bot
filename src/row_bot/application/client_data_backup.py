@@ -21,7 +21,6 @@ import logging
 import os
 import re
 import secrets
-import shutil
 import tempfile
 import threading
 import time
@@ -31,7 +30,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable
 from uuid import uuid4
 
-from row_bot import profile_restore
+from row_bot import disk_space, profile_restore
 from row_bot.application import profile_backup
 from row_bot.application.client_platform import ClientPlatformError
 
@@ -396,7 +395,7 @@ def begin_upload(session_id: str, *, name: str, size_bytes: int) -> dict:
         if len(held) >= _UPLOADS_HELD:
             raise ClientPlatformError("rate_limited")
         folder = _uploads_folder()
-        if shutil.disk_usage(folder).free < size_bytes + sum(item.size - item.received for item in held):
+        if disk_space.shortfall(folder, size_bytes + sum(item.size - item.received for item in held)) is not None:
             raise ClientPlatformError("backup_storage_full")
         handle, path = tempfile.mkstemp(prefix="upload-", suffix=".zip", dir=folder)
         os.close(handle)

@@ -236,6 +236,7 @@ _STATUS.update(
             "answer_state_revision_conflict",
             "answer_choice_taken",
             "answer_state_full",
+            "board_full",
         ),
         409,
     )
@@ -706,6 +707,7 @@ _STATUS.update(
     )
 )
 _STATUS["runtime_installation_command_unavailable"] = 404
+_STATUS["runtime_disk_full"] = 507
 _STATUS["mcp_policy_unavailable"] = 409
 _STATUS.update(dict.fromkeys(("mcp_catalog_unavailable", "mcp_catalog_stale"), 409))
 _STATUS.update(dict.fromkeys(("knowledge_changed", "knowledge_outcome_uncertain"), 409))
@@ -778,6 +780,7 @@ _STATUS.update(
     dict.fromkeys(
         (
             "endpoint_unreachable",
+            "endpoint_slow",
             "endpoint_key_rejected",
             "endpoint_key_missing",
             "endpoint_private_address",
@@ -3623,7 +3626,7 @@ def create_router(
     @router.put("/conversations/{conversation_id}/answer-state")
     async def answer_state_save(conversation_id: str, request: Request) -> JSONResponse:
         current = await session(request, lane="mutation")
-        body = await _body(request, dto.AnswerStateChange, 4096)
+        body = await _body(request, dto.AnswerStateChange, 80 * 1024)
         from row_bot.application.answer_state import save_answer_state
 
         return await respond(
@@ -6826,6 +6829,57 @@ def create_router(
 
         found = await _page_call(decide, _page_id(page_id), body.id, body.choice, body.note, body.label)
         return await respond(request, dto.PageView, await call(view, found))
+
+    @router.post("/conversations/{conversation_id}/surface-data")
+    async def surface_data(conversation_id: str, request: Request) -> JSONResponse:
+        """The values of a surface's sources (generative UI, private bindings): read here, on this computer,
+        for this client only. They never enter the conversation, so the model never sees them."""
+        await session(request, lane="view")
+        body = await _body(request, dto.SurfaceDataRequest, 1024)
+        from row_bot.application.surface_sources import surface_data as read
+
+        result = await call(read, service, conversation_id, body.message_id, body.surface_id, body.refresh)
+        return await respond(request, dto.SurfaceData, result)
+
+    @router.get("/conversations/{conversation_id}/products/{product_id}/images/{number}")
+    async def product_image(conversation_id: str, product_id: str, number: int, request: Request) -> Response:
+        """A photo of a product Row-Bot read in this chat (J3): fetched through the safe fetcher as a card shows
+        it, for this chat only, and served only as PNG, JPEG, WebP or GIF."""
+        current = await session(request, lane="view")
+        await readable_conversation(conversation_id)
+        from row_bot import product_reader
+
+        found = await call(product_reader.image, conversation_id, product_id, number)
+        if found is None:
+            raise ProtocolError("resource_unavailable", 404)
+        security.session(await _context(request), current.id, current.csrf)
+        data, kind = found
+        return Response(data, media_type=kind, headers={
+            **HEADERS, "Content-Disposition": "inline", "Content-Security-Policy": "default-src 'none'; sandbox"})
+
+    @router.get("/boards")
+    async def board_view(request: Request) -> JSONResponse:
+        """The Home Board (generative UI): pinned surfaces, each the latest drawing in its chat."""
+        await session(request, lane="view")
+        from row_bot.application.boards import board
+
+        return await respond(request, dto.BoardView, await call(board, service))
+
+    @router.post("/boards/pins")
+    async def board_pin(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.BoardPinRequest, 1024)
+        from row_bot.application.boards import pin
+
+        return await respond(request, dto.BoardView,
+                             await call(pin, service, body.conversation_id, body.message_id, body.surface_id))
+
+    @router.delete("/boards/pins/{pin_id}")
+    async def board_unpin(pin_id: str, request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.boards import unpin
+
+        return await respond(request, dto.BoardView, await call(unpin, service, pin_id[:64]))
 
     @router.post("/conversations/{conversation_id}/visual-frame")
     async def visual_frame(conversation_id: str, request: Request) -> JSONResponse:
@@ -11249,6 +11303,61 @@ def create_router(
             _DATA_RECEIPTS[key] = receipt
         receipt = {**receipt, "state": await data_backup_state(request)}
         return await respond(request, dto.DataBackupReceipt, receipt)
+
+    # Settings › Storage: the models-and-runtimes location (SB1, S8), from any signed-in device; a new folder is
+    # the desktop app's pick on this computer.
+    async def downloads_location_view(request: Request) -> dict:
+        from row_bot import downloads_location
+
+        view = await call(downloads_location.view)
+        return {**view, "move_available": on_this_computer(await _context(request))}
+
+    async def downloads_target(request: Request, current: Any, grant: str | None) -> Any:
+        if grant is None:
+            return None
+        if not on_this_computer(await _context(request)):
+            raise ProtocolError("action_denied", 403)  # a pick in the desktop app's own picker
+        return (await call(folder_selections.resolve, grant, current.id)).path
+
+    def downloads_plan(plan: Any, started: bool) -> dict:
+        from row_bot.data_paths import display_path
+
+        return {"target": display_path(plan.target), "size_bytes": plan.size_bytes, "free_bytes": plan.free_bytes,
+                "drive": plan.drive, "problem": plan.problem, "started": started}
+
+    @router.get("/storage/downloads")
+    async def storage_downloads(request: Request) -> JSONResponse:
+        await session(request)
+        return await respond(request, dto.DownloadsLocationView, await downloads_location_view(request))
+
+    @router.post("/storage/downloads/plan")
+    async def storage_downloads_plan(request: Request) -> JSONResponse:
+        current = await session(request)
+        body = await _body(request, dto.DownloadsMoveRequest, 1024)
+        from row_bot import downloads_location
+
+        plan = await call(downloads_location.plan, await downloads_target(request, current, body.folder_grant))
+        return await respond(request, dto.DownloadsMovePlan, downloads_plan(plan, False))
+
+    @router.post("/storage/downloads/move")
+    async def storage_downloads_move(request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        body = await _body(request, dto.DownloadsMoveRequest, 1024)
+        target = await downloads_target(request, current, body.folder_grant)
+        await call(dispatch_validation(request, current))
+        from row_bot import downloads_location
+
+        plan = await call(downloads_location.start, target)
+        return await respond(request, dto.DownloadsMovePlan, downloads_plan(plan, plan.ok))
+
+    @router.post("/storage/downloads/move/cancel")
+    async def storage_downloads_cancel(request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        await call(dispatch_validation(request, current))
+        from row_bot import downloads_location
+
+        await call(downloads_location.cancel)
+        return await respond(request, dto.DownloadsLocationView, await downloads_location_view(request))
 
     @router.get("/data/backup/download")
     async def data_backup_download(request: Request, name: str | None = None) -> Response:

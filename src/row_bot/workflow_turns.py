@@ -369,10 +369,18 @@ def _delivers(task: Mapping[str, Any], status: str) -> bool:
 _HEADING = re.compile(r"#{1,6}\s|(\*\*|__)[^*_]+(\*\*|__):?$")
 
 
+# A list item's marker ("- ", "* ", "1. ") and inline emphasis ("**Meetings:**", "*now*"), kept out of a notice
+# line, which shows as plain text (5.4.1 real-user test R6).
+_LIST_MARKER = re.compile(r"^(?:[-*+]|\d{1,3}[.)])\s+")
+_EMPHASIS = re.compile(r"(\*\*|__|\*)(?=\S)(.+?)(?<=\S)\1")
+
+
 def _first_line(text: str) -> str:
-    """The first line with words, after a heading when words follow it (a brief that opens "## Meetings")."""
+    """The first line with words, after a heading when words follow it (a brief that opens "## Meetings"), as plain
+    text: without a list marker or emphasis marks."""
     lines = [line.strip() for line in str(text or "").splitlines() if line.strip().strip("#*_ ").strip()]
     said = next((line for line in lines if not _HEADING.match(line)), lines[0] if lines else "")
+    said = _EMPHASIS.sub(r"\2", _LIST_MARKER.sub("", said))
     return said.strip("#*_ ").strip()[:240]
 
 

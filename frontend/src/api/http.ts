@@ -420,6 +420,28 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  board(signal?: AbortSignal) {
+    return wire.getBoard(this.base, this.session(), signal);
+  }
+  pinToBoard(body: wire.BoardPinRequest, signal?: AbortSignal) {
+    return wire.pinToBoard(this.base, this.session(), body, signal);
+  }
+  unpinFromBoard(pinId: string, signal?: AbortSignal) {
+    return wire.unpinFromBoard(this.base, this.session(), pinId, signal);
+  }
+  surfaceData(
+    conversationId: string,
+    body: wire.SurfaceDataRequest,
+    signal?: AbortSignal,
+  ) {
+    return wire.getSurfaceData(
+      this.base,
+      this.session(),
+      conversationId,
+      body,
+      signal,
+    );
+  }
   saveAnswerState(
     conversationId: string,
     change: wire.AnswerStateChange,
@@ -720,6 +742,18 @@ export class HttpTransport implements ClientTransport {
   }
   noteProactiveBoundary(boundary: wire.ProactiveBoundary) {
     return wire.noteProactiveBoundary(this.base, this.session(), boundary);
+  }
+  downloadsLocation(signal?: AbortSignal) {
+    return wire.getDownloadsLocation(this.base, this.session(), signal);
+  }
+  planDownloadsMove(body: wire.DownloadsMoveRequest, signal?: AbortSignal) {
+    return wire.planDownloadsMove(this.base, this.session(), body, signal);
+  }
+  startDownloadsMove(body: wire.DownloadsMoveRequest) {
+    return wire.startDownloadsMove(this.base, this.session(), body);
+  }
+  cancelDownloadsMove() {
+    return wire.cancelDownloadsMove(this.base, this.session());
   }
   rowBotSandboxes(signal?: AbortSignal) {
     return wire.getRowBotSandboxes(this.base, this.session(), signal);

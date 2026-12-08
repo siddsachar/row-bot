@@ -1,0 +1,23 @@
+{
+  "additionalProperties": false,
+  "description": "Plan or start a move: the desktop pick of a folder, or None to go back to the data folder.",
+  "properties": {
+    "folder_grant": {
+      "anyOf": [
+        {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9:_-]+$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Folder Grant"
+    }
+  },
+  "title": "DownloadsMoveRequest",
+  "type": "object"
+}

@@ -53,6 +53,9 @@ FOLDER_IN_USE = "Quit Row-Bot (or stop its server) before a run uses this data f
 MAX_ANSWERS = 50
 #: How often a run looks whether a wait the model set has ended.
 WAIT_POLL_SECONDS = 2.0
+# Tool groups a run doesn't offer: it has no chat to show finals in, and offering present cost a round in 9
+# Terminal-Bench trials (T7).
+NOT_IN_A_RUN = frozenset({"presentation"})
 _EXIT_BY_STATUS = {"done": EXIT_DONE, "refused": EXIT_REFUSED, "budget": EXIT_BUDGET,
                    "provider_error": EXIT_PROVIDER, "usage_error": EXIT_USAGE, "error": EXIT_ERROR}
 
@@ -276,7 +279,7 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
     from row_bot.tools import registry
     from row_bot.tools.approval_gate import nobody_to_ask
 
-    tools = [tool.name for tool in registry.get_enabled_tools()]
+    tools = [tool.name for tool in registry.get_enabled_tools() if tool.name not in NOT_IN_A_RUN]
     stop = threading.Event()
     timer = threading.Timer(options.timeout, stop.set) if options.timeout else None
     if timer is not None:

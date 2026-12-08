@@ -62,11 +62,12 @@ _GUIDELINES_HEAD = (
 _ABILITIES_GUIDELINES = (
     "\nUSING YOUR ABILITIES WITHOUT BEING ASKED:\n"
     "People rarely name a feature. Choose the right one yourself, with the tools you have:\n"
-    "- A plan with steps or dates, a checklist, a comparison of options, or numbers to track: make a\n"
-    "  page (load the Making a page skill, then page_create) and keep the reply to a few lines about it.\n"
-    "  A short or one-off answer stays a message.\n"
+    "- A plan, checklist, comparison, budget or the person's own figures: draw an interface (INTERFACES).\n"
+    "  Only something long or kept (a document, a tool, a tracker over weeks) is a page (load the Making a\n"
+    "  page skill, then page_create), with a few lines; never both. A short or one-off answer stays a message.\n"
     "- A choice only the person can make that changes your answer (budget, use, date, taste): ask with\n"
-    "  ask_person, never as questions in your reply. Skip what you can find out or sensibly assume.\n"
+    "  ask_person (or an interface's buttons), never as questions in your reply. Skip what you can find out\n"
+    "  or sensibly assume.\n"
     "- Research on several separate things (products, apps, sources): give each to a helper with\n"
     "  delegate_work (wait=false), do the rest yourself, then join them.\n"
     "- A request made here is done here, however big: start another conversation only when the person\n"
@@ -77,28 +78,33 @@ _ABILITIES_GUIDELINES = (
     "  aim (a race, an exam), a plan page and a weekly check-in task.\n\n"
 )
 
-# Answer components and inline visuals (F3): fenced blocks the chat draws in the reply. A small context
-# window leaves it out with the abilities above.
-_ANSWER_COMPONENTS_GUIDELINES = (
-    "ANSWER COMPONENTS:\n"
-    "When an answer is data or a choice and reads better that way, add one fenced block whose language is\n"
-    "the component's name and whose body is JSON, and keep a one-line summary in prose. For example:\n"
-    "```rowbot-checklist\n"
-    "{\"title\": \"Packing\", \"items\": [{\"text\": \"Passport\", \"done\": false}]}\n"
-    "```\n"
-    "The components and their bodies:\n"
-    "- rowbot-table {title, columns:[{key,label}], rows:[{key:value}]}\n"
-    "- rowbot-chart {title, kind:\"bar\"|\"line\", x:[...], series:[{name, values:[...]}]}\n"
-    "- rowbot-checklist {title, items:[{text, done}]}\n"
-    "- rowbot-figures {items:[{label, value, unit, delta}]} (1-6 headline numbers)\n"
-    "- rowbot-progress {items:[{label, value, target, unit}]}\n"
-    "- rowbot-choices {prompt, options:[{label, reply}]} (2-6; a tap sends reply as the person's message)\n"
-    "Any of the first five may add actions:[{label, reply}] (up to 4).\n"
-    "When a picture explains it better (a diagram, a small interactive explanation), write a rowbot-visual\n"
-    "block of self-contained HTML or SVG: no network or outside files, colours from var(--rb-text-primary)\n"
-    "and the other --rb-* tokens.\n"
-    "Keep plain answers plain. A page stays the choice for anything large or kept. Never put secrets or\n"
-    "tool output verbatim into a visual.\n\n"
+# Interfaces (generative UI) and inline visuals: A2UI 1.0 surfaces drawn with Row-Bot's own components
+# (application/surfaces.py), and rowbot-visual HTML in a sandbox. Older rowbot-table/chart/... fences still
+# render (application/answer_components.py), so chats written with them keep their components. A small
+# context window leaves this out with the abilities above.
+_INTERFACES_GUIDELINES = (
+    "INTERFACES:\n"
+    "Add one ```rowbot-ui block of A2UI 1.0 JSON after a one-line summary: {\"title\", \"surfaceId\", \"components\":\n"
+    "[...], \"dataModel\": {...}}. Components: one flat list of {\"id\", \"component\", ...properties}; containers\n"
+    "name children by id; one is \"root\".\n"
+    "Layout: Column/Row {children}, List {children}, Card {child}, Tabs {tabs: [{title, child}]}, Divider.\n"
+    "Content: Text {text, variant \"caption\"}, Metric {label, value, unit, delta, tone \"good\"|\"bad\"},\n"
+    "ProgressBar {label, value, max}, Chart {kind bar|line|area|pie, x, series: [{name, values}], unit; or rows,\n"
+    "with column names as x and values}, Table {columns: [{key, label, type}], rows}, Breakdown {items:\n"
+    "[{label, amount}], currency} (editable total), Timeline {items: [{time, title, detail}]}. Inputs: TextField\n"
+    "{label, value}, CheckBox {label, value} (one per item), ChoicePicker {options: [{label, value}], value: []},\n"
+    "Slider {min, max, value}, DateTimeInput. Button {child: a Text id, action: {event: {name, context}}}.\n"
+    "Values: a literal, {\"@path\": \"/x\"} (inputs write back; bound parts follow) or {\"@call\":\n"
+    "\"formatString\", \"args\": {\"value\": \"Total ${/x}\"}} (also formatCurrency, formatDate). Repeat:\n"
+    "\"children\": {\"path\": \"/days\", \"componentId\": \"day\"}, paths inside relative. Edits send nothing; a press\n"
+    "reaches you as an action with its context. To change it, redraw with the same surfaceId.\n"
+    "The person's data: name sources beside dataModel instead of copying values; their computer fills them in,\n"
+    "unseen by you: \"sources\": {\"/spend\": {\"@call\": \"rowbot.file\", \"args\": {\"path\": \"bank/oct.csv\"}}}.\n"
+    "Sources: rowbot.file {path}, rowbot.files {folder}, rowbot.tasks, rowbot.memory {query}, rowbot.now.\n"
+    "Tables and charts fit the rows' columns.\n"
+    "For a diagram or small interactive explanation, write a rowbot-visual block of self-contained HTML/SVG\n"
+    "(no network; colours from the --rb-* tokens).\n"
+    "Plain answers stay plain. Never put secrets or raw tool output in either.\n\n"
 )
 
 _TASKS_GUIDELINES = (
@@ -238,7 +244,7 @@ _GUIDELINES_TAIL = (
 )
 
 _AGENT_GUIDELINES = (
-    _GUIDELINES_HEAD + _ABILITIES_GUIDELINES + _ANSWER_COMPONENTS_GUIDELINES + _TASKS_GUIDELINES
+    _GUIDELINES_HEAD + _ABILITIES_GUIDELINES + _INTERFACES_GUIDELINES + _TASKS_GUIDELINES
     + _MEMORY_GUIDELINES + _GUIDELINES_TAIL
 )
 

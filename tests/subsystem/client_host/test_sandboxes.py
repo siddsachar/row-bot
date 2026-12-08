@@ -117,6 +117,21 @@ def test_a_sandbox_gets_none_of_this_row_bots_keys_settings_or_folders(home):
     assert env[sandboxes.SANDBOX_ENV] == "1" and env[sandboxes.SANDBOX_OF_ENV] == str(home / "data")
 
 
+def test_a_sandbox_uses_this_row_bots_models_and_runtimes_so_nothing_downloads_twice(home, monkeypatch):
+    from row_bot import data_paths
+
+    chosen = home / "models-elsewhere"
+    (home / "data").mkdir(parents=True, exist_ok=True)
+    (home / "data" / data_paths.DOWNLOADS_LOCATION_FILE).write_text(json.dumps({"path": str(chosen)}), "utf-8")
+    sandbox = sandboxes.create("Demo shop", "shop")
+    env = sandboxes.environment(sandbox, 51234, "x" * 43, base={})
+
+    assert env[data_paths.DOWNLOADS_DIR_ENV] == str(chosen.absolute())
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", env["ROW_BOT_DATA_DIR"])
+    monkeypatch.setenv(data_paths.DOWNLOADS_DIR_ENV, env[data_paths.DOWNLOADS_DIR_ENV])
+    assert data_paths.downloads_dir() == chosen, "the sandbox reads the host's copy, not its own data folder"
+
+
 def test_a_sandbox_finds_row_bots_code_from_its_own_workspace(home):
     import row_bot
 
@@ -248,7 +263,10 @@ def test_row_bot_makes_and_starts_a_sandbox_without_an_approval_and_opens_it_onl
     files = home / "data" / "sandboxes" / box / "workspace"
     shown = f"Its files: {display_path(files)}"  # The home folder shown as ~ where it is under it.
     assert made.splitlines()[-1] == shown and files.is_dir(), "in this data folder, not a fixed one"
-    assert made.count("no model yet") == 1 and "no model yet: its chats can't answer until" in made
+    assert made.count("no model yet") == 1
+    # 5.4.1 real-user test R3: a sandbox opens View only, so a sign-in comes only from create, never inside it.
+    assert ("no model yet: its chats can't answer without one, and only create gives a sandbox one: it asks which "
+            "of the person's sign-ins the new sandbox may use") in made and "inside it" not in made
     sandboxes.stop(box)
     started = browser_tool.sandbox("start", sandbox=box, open=True)
     assert "running at" in started and "Opened it in this chat's browser, signed in." in started
@@ -293,6 +311,8 @@ def test_a_sandbox_a_crash_left_running_is_ended_before_it_starts_again(fake_pro
     sandbox = sandboxes.create("Demo shop", "shop")
     started = sandboxes.start(sandbox.sandbox_id)
     assert (started.pid, started.pid_birth) != (0, 0.0), "its process is recorded"
+    # Started, so nothing still writes its record while the crash is read back (Windows refuses that read).
+    assert sandboxes.wait_running(sandbox.sandbox_id, 5).status == "running"
     sandboxes._PROCESSES.clear()  # This Row-Bot crashed: it no longer holds the process.
     ended: list[object] = []
     monkeypatch.setattr("row_bot.process_cancellation.kill_process_tree", lambda process: ended.append(process))
@@ -311,6 +331,8 @@ def test_a_forced_quit_of_row_bot_ends_its_sandboxes_too(fake_process, home, mon
 
     sandbox = sandboxes.create("Demo shop", "shop")
     started = sandboxes.start(sandbox.sandbox_id)
+    # Started, so nothing still writes its record while the launcher reads it (Windows refuses that read).
+    assert sandboxes.wait_running(sandbox.sandbox_id, 5).status == "running"
     sandboxes._PROCESSES.clear()  # The server, not the launcher, held the sandbox's process.
     ended: list[object] = []
     monkeypatch.setattr("row_bot.process_cancellation.kill_process_tree", lambda process: ended.append(process))
@@ -451,7 +473,7 @@ def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_proce
     usage = namedtuple("usage", "total used free")
     with monkeypatch.context() as full:
         full.setattr(shutil, "disk_usage", lambda _path: usage(10, 10, 0))
-        with pytest.raises(sandboxes.SandboxError, match="There isn't room to save it: about 0.1 GB is needed."):
+        with pytest.raises(sandboxes.SandboxError, match=r"There isn't room to save it\. Needs 1\.1 GB, 0 MB free on "):
             sandboxes.save_starting_point(box)
     assert (point / "threads.db").read_bytes() == b"chats", "the saved one stays"
 
@@ -971,7 +993,9 @@ def test_send_never_reaches_a_sandbox_without_a_model(fake_process, monkeypatch)
     box = sandboxes.create("Empty", "empty")
     sandboxes.start(box.sandbox_id)
     sandboxes.wait_running(box.sandbox_id, 5)
-    assert "has no model yet" in browser_tool.sandbox("send", sandbox=box.sandbox_id, message="Hello")
+    said = browser_tool.sandbox("send", sandbox=box.sandbox_id, message="Hello")
+    assert said == ("\"Empty\" has no model yet, so its chats can't answer; only create gives a sandbox one (it asks "
+                    "which of the person's sign-ins the new one may use).")
     assert talk.sent == []
 
 
