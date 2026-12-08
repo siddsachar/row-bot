@@ -705,7 +705,10 @@ _MAKES = frozenset({"make", "gmake", "mingw32-make"})
 _MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
 _MAKE_VALUE_OPTIONS = frozenset({"-j", "-l", "-o", "-I", "--jobs", "--load-average", "--old-file",
                                  "--include-dir"})
+# How deep scripts that run other scripts are followed; deeper ones are asked of the person.
 _MAX_NESTED = 2
+# A recipe that runs make again, on a Makefile the reviewer isn't shown.
+_SUB_MAKE = re.compile(r"\$[({]MAKE[)}]")
 
 
 def _program(word: str) -> str:
@@ -766,15 +769,15 @@ def _package_script_run(words: list[str], cwd: str, moves: bool, depth: int) -> 
     if first not in _RUN_WORDS and first not in _NAMED_SCRIPTS and script not in scripts:
         return []
     found = [{"name": name, "path": path, "sha256": digest, "part": f"npm:{script}"}]
-    if depth < _MAX_NESTED:
-        for text in (scripts.get(f"pre{script}"), scripts.get(script), scripts.get(f"post{script}")):
-            if text:
-                found += scripts_run_by(text, str(Path(path).parent), _depth=depth + 1)
+    for text in (scripts.get(f"pre{script}"), scripts.get(script), scripts.get(f"post{script}")):
+        if text:
+            found += scripts_run_by(text, str(Path(path).parent), _depth=depth + 1)
     return found
 
 
-def _make_run(words: list[str], cwd: str, moves: bool) -> list[dict[str, str]]:
-    """The Makefile ``make clean`` runs, with the targets it asks for; no path when it can't be read."""
+def _make_run(words: list[str], cwd: str, moves: bool, depth: int) -> list[dict[str, str]]:
+    """The Makefile ``make clean`` runs, with the targets it asks for, and the code its recipes run; no path when
+    it can't be read (a sub-make among them: it runs a Makefile not shown)."""
     makefile, targets, skip = "", [], False
     for index, word in enumerate(words[1:], start=1):
         if skip:
@@ -803,7 +806,20 @@ def _make_run(words: list[str], cwd: str, moves: bool) -> list[dict[str, str]]:
         found = next(filter(None, (_reviewed_file(Path(cwd) / candidate) for candidate in _MAKEFILES)), None)
     if found is None:
         return [{"name": name, "path": ""}]
-    return [{"name": name, "path": found[0], "sha256": found[1], "part": "make:" + " ".join(targets)}]
+    entries = [{"name": name, "path": found[0], "sha256": found[1], "part": "make:" + " ".join(targets)}]
+    from row_bot.approval_review import makefile_recipes
+
+    try:
+        recipes = makefile_recipes(Path(found[0]).read_text(encoding="utf-8"), targets) or []
+    except (OSError, UnicodeDecodeError):
+        recipes = []  # The review finds it can't be read.
+    folder = str(Path(found[0]).parent)
+    for line in recipes:
+        line = line.lstrip("@-+ ")
+        if _SUB_MAKE.search(line):
+            entries.append({"name": f"{Path(found[0]).name}: {line[:160]}", "path": ""})
+        entries += scripts_run_by(line, folder, _depth=depth + 1)
+    return entries
 
 
 def scripts_run_by(command: str, cwd: str, *, _depth: int = 0) -> list[dict[str, str]]:
@@ -816,7 +832,8 @@ def scripts_run_by(command: str, cwd: str, *, _depth: int = 0) -> list[dict[str,
     folder first, ``npm run`` with no package.json here, ``make`` with no Makefile.
     """
     words = [word.strip("\"'") for word in _WORD.findall(command)]
-    moves = any(word.casefold() in _CHANGES_FOLDER and (word != "-c") for word in words)
+    # `npm --prefix=sub` moves as `--prefix sub` does.
+    moves = any(word.split("=", 1)[0].casefold() in _CHANGES_FOLDER and (word != "-c") for word in words)
     found: list[dict[str, str]] = []
     seen: set[tuple[str, str]] = set()
 
@@ -843,11 +860,13 @@ def scripts_run_by(command: str, cwd: str, *, _depth: int = 0) -> list[dict[str,
         if not words:
             continue
         program = _program(words[0])
-        if program in _PACKAGE_RUNNERS:
+        if program in _PACKAGE_RUNNERS | _MAKES and _depth > _MAX_NESTED:
+            add({"name": " ".join(words)[:160], "path": ""})  # Nested too deep to follow: the person decides.
+        elif program in _PACKAGE_RUNNERS:
             for item in _package_script_run(words, cwd, moves, _depth):
                 add(item)
         elif program in _MAKES:
-            for item in _make_run(words, cwd, moves):
+            for item in _make_run(words, cwd, moves, _depth):
                 add(item)
     return found
 

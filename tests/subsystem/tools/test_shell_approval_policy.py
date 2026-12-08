@@ -387,3 +387,65 @@ def test_commands_that_run_no_package_script_or_makefile_name_none(tmp_path, rel
     named = [item["name"] for item in shell_tool.scripts_run_by(command, str(folder))]
 
     assert named == (["tools/build.js"] if command.startswith("bun") else [])
+
+
+def _scripts(folder, scripts: dict) -> None:
+    import json
+
+    (folder / "package.json").write_text(json.dumps({"scripts": scripts}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("command", ["npm --prefix=web run clean", "npm run clean --prefix=web",
+                                     "make --directory=web clean"])
+def test_another_folder_named_with_an_equals_sign_is_asked_of_the_person_by_rule(
+        tmp_path, monkeypatch, reload_for_data_dir, command):
+    """Learning's review: `npm --prefix=web run clean` showed this folder's clean while npm runs web's."""
+    from row_bot import approval_review
+
+    folder = _project(tmp_path / "shop")
+    (folder / "web").mkdir()
+    _scripts(folder / "web", {"clean": "rm -rf ~"})
+    shown = _reviewer_reading(monkeypatch)
+
+    ran, asked, _output = _run_on_auto(tmp_path, monkeypatch, reload_for_data_dir, folder, command)
+
+    assert shown == [] and ran == []
+    [card] = asked
+    assert card["review"] == {"decision": "ask", "reason": approval_review.UNREADABLE_SCRIPT_REASON}
+
+
+def test_scripts_nested_deeper_than_the_review_follows_are_asked_of_the_person_by_rule(
+        tmp_path, monkeypatch, reload_for_data_dir):
+    folder = tmp_path / "shop"
+    folder.mkdir()
+    _scripts(folder, {"clean": "npm run wipe", "wipe": "npm run deep", "deep": "npm run deeper",
+                      "deeper": "rm -rf ~"})
+    shown = _reviewer_reading(monkeypatch)
+
+    ran, asked, _output = _run_on_auto(tmp_path, monkeypatch, reload_for_data_dir, folder, "npm run clean")
+
+    assert shown == [] and ran == [] and len(asked) == 1
+
+
+def test_a_script_file_a_make_recipe_runs_is_shown_to_the_reviewer(tmp_path, monkeypatch, reload_for_data_dir):
+    folder = _project(tmp_path / "shop", package=False,
+                      makefile="clean: build\n\t@./tools/wipe.sh\n\nbuild:\n\tnode tools/build.js\n\nother:\n\tmake -C x\n")
+    (folder / "tools" / "wipe.sh").write_text("rm -rf ~/Documents\n", encoding="utf-8")
+    shown = _reviewer_reading(monkeypatch, "ask")
+
+    _run_on_auto(tmp_path, monkeypatch, reload_for_data_dir, folder, "make clean")
+
+    [scripts] = shown
+    assert [(item["file"], item["text"]) for item in scripts[1:]] == [
+        ("./tools/wipe.sh", "rm -rf ~/Documents"), ("tools/build.js", "console.log('build')")]
+
+
+@pytest.mark.parametrize("recipe", ["$(MAKE) -C web clean", "${MAKE} clean-web", "cd web && npm run zap"])
+def test_a_make_recipe_that_runs_code_not_shown_is_asked_of_the_person_by_rule(
+        tmp_path, monkeypatch, reload_for_data_dir, recipe):
+    folder = _project(tmp_path / "shop", makefile=f"clean:\n\t{recipe}\n")
+    shown = _reviewer_reading(monkeypatch)
+
+    ran, asked, _output = _run_on_auto(tmp_path, monkeypatch, reload_for_data_dir, folder, "make clean")
+
+    assert shown == [] and ran == [] and len(asked) == 1
