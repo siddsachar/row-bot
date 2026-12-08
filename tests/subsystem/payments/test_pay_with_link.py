@@ -9,6 +9,7 @@ the shop is made up and no browser starts. No network, no real money.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -173,6 +174,39 @@ def test_stop_while_waiting_for_link_cancels_the_request_and_presses_nothing(lin
 
     assert result.startswith("Not paid: The person didn't approve it in Link.")
     assert link.shop.presses == 0 and "spend-request cancel" in _commands(link.fake)[-1]
+
+
+def test_pause_while_waiting_for_link_cancels_the_request_and_presses_nothing(link, monkeypatch):
+    link.fake.set(statuses=["pending_approval"])
+    check = link_provider.LinkCli.check
+
+    def paused_meanwhile(self, request_id):
+        flow.pause()
+        return check(self, request_id)
+
+    monkeypatch.setattr(link_provider.LinkCli, "check", paused_meanwhile)
+    monkeypatch.setattr(link_provider, "APPROVAL_WAIT_SECONDS", 2.0)  # Without the pause check: "in time", fast.
+
+    result = _click()
+
+    assert result.startswith("Not paid: Payments were paused.")
+    assert link.filled == [] and link.shop.presses == 0 and "spend-request cancel" in _commands(link.fake)[-1]
+
+
+def test_a_limit_lowered_while_link_waited_fetches_no_card_and_cancels_links_request(link, monkeypatch):
+    check = link_provider.LinkCli.check
+
+    def lowered_meanwhile(self, request_id):
+        payments.save_settings(replace(payments.settings(), monthly_limit=Decimal("10")))
+        return check(self, request_id)
+
+    monkeypatch.setattr(link_provider.LinkCli, "check", lowered_meanwhile)
+
+    result = _click()
+
+    assert result.startswith("Not paid: Over your monthly limit") and link.shop.presses == 0
+    assert not any("--include" in call for call in link.fake.calls)  # The card was never fetched.
+    assert "spend-request cancel" in _commands(link.fake)[-1]
 
 
 def test_limits_are_checked_before_link_is_asked(link):

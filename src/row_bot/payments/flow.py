@@ -129,6 +129,7 @@ def pay(payment: Payment, provider: Provider, *, ask: AskPerson = ask_person,
             again = _decide(recorded, clock()) if payments.is_enabled() else policy.Decision("refuse", PAUSED)
             if again.kind == "refuse":
                 store.advance(recorded.id, ["quoted"], "blocked", reason=again.reason)
+                _cancel_quietly(provider, recorded)  # What the approval set up (Link's request) goes too.
                 return store.get(recorded.id)  # type: ignore[return-value]
             store.advance(recorded.id, ["quoted"], "approved", reason="You approved.")
     return _carry_out(recorded.id, provider)

@@ -12,6 +12,7 @@ import logging
 import time
 from collections.abc import Callable
 
+import row_bot.payments as payments
 from row_bot.payments import store
 from row_bot.payments.link import APPROVED, ENDED, LinkCli, LinkError
 from row_bot.payments.model import Payment
@@ -26,6 +27,7 @@ APPROVAL_WAIT_SECONDS = 30 * 60
 POLL_SECONDS = 3.0
 NOT_APPROVED = "The person didn't approve it in Link."
 NOT_IN_TIME = "The person didn't approve it in Link in time."
+PAUSED = "Payments were paused."
 
 
 class LinkCheckout:
@@ -73,6 +75,9 @@ class LinkCheckout:
         words = f"approve {payment.total.words()} to {payment.payee.host} there"
         status = request.status
         while status not in ENDED and status != APPROVED:
+            if not payments.is_enabled():
+                self.refused = PAUSED
+                break
             if self._clock() >= deadline:
                 self.refused = NOT_IN_TIME
                 break
