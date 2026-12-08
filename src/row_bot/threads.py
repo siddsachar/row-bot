@@ -74,6 +74,8 @@ _THREAD_META_COLUMNS = {
     "incognito_boundary_json": "TEXT NOT NULL DEFAULT ''",
     # The media tools this chat has called (agent.sticky_media_tools), so a turn needn't read its history; '' = not yet read.
     "media_tools_json": "TEXT NOT NULL DEFAULT ''",
+    # The products read in this chat (product_reader, J3) by id, so its product cards outlive a restart.
+    "products_json": "TEXT NOT NULL DEFAULT ''",
     # A fork (Edit and resend, Fork from here): the conversation it was copied from, and the message it was cut at.
     "forked_from_id": "TEXT NOT NULL DEFAULT ''",
     "forked_at_message_id": "TEXT NOT NULL DEFAULT ''",
@@ -1777,6 +1779,31 @@ def save_media_tools(thread_id: str, names: Iterable[str]) -> bool:
     return bool(updated)
 
 
+def load_products(thread_id: str) -> dict[str, dict]:
+    """The products read in this thread, by id (product_reader); {} when none or no thread row."""
+    if not thread_id:
+        return {}
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        row = conn.execute("SELECT products_json FROM thread_meta WHERE thread_id = ?", (thread_id,)).fetchone()
+    try:
+        products = json.loads(row[0]) if row and row[0] else {}
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return products if isinstance(products, dict) else {}
+
+
+def save_products(thread_id: str, products: dict[str, dict]) -> bool:
+    """Keep the products read in this thread; False when there is no thread row or it may not be written."""
+    if not thread_id or _thread_write_blocked(thread_id):
+        return False
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
+        updated = conn.execute("UPDATE thread_meta SET products_json = ? WHERE thread_id = ?",
+                               (json.dumps(products, ensure_ascii=False), thread_id)).rowcount
+    return bool(updated)
+
+
 def load_compaction_failure(thread_id: str, mode: str) -> dict | None:
     """The marker of the compaction that last failed in this thread and mode, or None."""
     if not thread_id or mode not in _SUMMARY_STATE_COLUMNS:
@@ -2855,6 +2882,7 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
             logger.debug("Attachment %s of %s was not copied into its fork", attachment_id, source[:8])
     copy_saved_outputs(source, new_id, {handle for message in kept
                                         for handle in _SAVED_OUTPUT.findall(_searchable(message))})
+    save_products(new_id, load_products(source))  # The copied replies' product cards.
     if kept and not append_checkpoint_messages(new_id, kept):
         raise RuntimeError("The fork's history could not be saved.")
 

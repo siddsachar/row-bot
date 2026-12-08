@@ -5,20 +5,21 @@ schema.org Product/Offer (JSON-LD), og: product tags, and on a Shopify store its
 ``/products/<handle>.js``. Nothing is guessed from the page's text: a fact the page doesn't state is left
 out, and a was-price only appears when the store marks one.
 
-A product is kept for its chat only, in memory, so the chat's interfaces can show its photos: the client
+A product is kept with its chat only (the chat's own record, so its cards outlive a restart and go with it): the client
 asks ``image`` for photo n of a product of that chat, and it is fetched then through the safe fetcher
 (https, public addresses only, each redirect checked, no cookies) and kept briefly. Only PNG, JPEG, WebP and
 GIF are served, by their bytes, never by what the server claims, and never SVG.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import logging
 import re
+import threading
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 PRODUCT_ID = re.compile(r"prod-[0-9a-f]{10}")
 MAX_IMAGES = 8
+MAX_KEPT = 64  # products kept per chat; the oldest go first
 IMAGE_MAX_BYTES = 5 * 1024 * 1024
 _JSON_LD_MAX = 1024 * 1024
 _SHOPIFY_MAX = 512 * 1024
@@ -43,6 +45,7 @@ _WAS = ("strikethroughprice", "listprice", "msrp")
 # Products by (chat, product id), a day; photos by (chat, product id, number), an hour.
 _PRODUCTS = safe.TtlCache(24 * 3600, 256)
 _IMAGES = safe.TtlCache(3600, 32)
+_KEEPING = threading.Lock()
 
 
 @dataclass
@@ -95,12 +98,44 @@ def read(soup: Any, html: bytes, source: str, chat: str) -> Product | None:
     product.checked = f"{now.day} {now:%b %H:%M}"  # The date too: a chat carried on tomorrow isn't today's price.
     product.images = product.images[:MAX_IMAGES]
     _PRODUCTS.put((chat, product.id), product)
+    _keep(chat, product)
     return product
 
 
 def product(chat: str, product_id: str) -> Product | None:
-    """A product read in this chat, while it's kept."""
-    return _PRODUCTS.get((chat, product_id)) if PRODUCT_ID.fullmatch(product_id or "") else None
+    """A product read in this chat; None for any other id."""
+    if not PRODUCT_ID.fullmatch(product_id or ""):
+        return None
+    found = _PRODUCTS.get((chat, product_id))
+    if found is None:
+        from row_bot import threads
+
+        kept = threads.load_products(chat).get(product_id)
+        if isinstance(kept, dict):
+            names = {item.name for item in fields(Product)}
+            found = Product(**{key: value for key, value in kept.items() if key in names})
+            _PRODUCTS.put((chat, product_id), found)
+    return found
+
+
+def view(chat: str, product_id: str) -> dict[str, Any] | None:
+    """What a product card shows: the facts, and how many photos there are (never their addresses)."""
+    found = product(chat, product_id)
+    if found is None:
+        return None
+    return {**asdict(found), "images": len(found.images)}
+
+
+def _keep(chat: str, found: Product) -> None:
+    from row_bot import threads
+
+    with _KEEPING:
+        kept = threads.load_products(chat)
+        kept.pop(found.id, None)
+        kept[found.id] = asdict(found)
+        while len(kept) > MAX_KEPT:
+            kept.pop(next(iter(kept)))
+        threads.save_products(chat, kept)
 
 
 def image(chat: str, product_id: str, number: int) -> tuple[bytes, str] | None:

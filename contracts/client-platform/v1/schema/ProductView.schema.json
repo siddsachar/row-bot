@@ -1,0 +1,89 @@
+{
+  "additionalProperties": false,
+  "description": "A product Row-Bot read in this chat (J3), as its card shows it: the page's own facts, and how many photos\nit has (they load one by one through Row-Bot, never from their address).",
+  "properties": {
+    "availability": {
+      "maxLength": 40,
+      "title": "Availability",
+      "type": "string"
+    },
+    "brand": {
+      "maxLength": 200,
+      "title": "Brand",
+      "type": "string"
+    },
+    "checked": {
+      "maxLength": 32,
+      "title": "Checked",
+      "type": "string"
+    },
+    "currency": {
+      "maxLength": 3,
+      "title": "Currency",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^prod-[0-9a-f]{10}$",
+      "title": "Id",
+      "type": "string"
+    },
+    "images": {
+      "maximum": 8,
+      "minimum": 0,
+      "title": "Images",
+      "type": "integer"
+    },
+    "name": {
+      "maxLength": 200,
+      "title": "Name",
+      "type": "string"
+    },
+    "price": {
+      "maxLength": 32,
+      "title": "Price",
+      "type": "string"
+    },
+    "rating": {
+      "maxLength": 8,
+      "title": "Rating",
+      "type": "string"
+    },
+    "rating_count": {
+      "minimum": 0,
+      "title": "Rating Count",
+      "type": "integer"
+    },
+    "retailer": {
+      "maxLength": 200,
+      "title": "Retailer",
+      "type": "string"
+    },
+    "url": {
+      "maxLength": 2048,
+      "title": "Url",
+      "type": "string"
+    },
+    "was_price": {
+      "maxLength": 32,
+      "title": "Was Price",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "url",
+    "name",
+    "brand",
+    "price",
+    "currency",
+    "was_price",
+    "availability",
+    "rating",
+    "rating_count",
+    "retailer",
+    "checked",
+    "images"
+  ],
+  "title": "ProductView",
+  "type": "object"
+}

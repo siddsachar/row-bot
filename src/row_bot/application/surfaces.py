@@ -101,6 +101,10 @@ CATALOG: dict[str, tuple[dict[str, Any], frozenset[str], bool]] = {
                   frozenset({"items"}), False),
     "Timeline": ({"items": "any"}, frozenset({"items"}), False),
     "Code": ({"code": "str", "language": "lstr"}, frozenset({"code"}), False),
+    # A product Row-Bot read in this chat (J2/J8): the card draws the page's own facts and photos by its id, so
+    # the price shown is the one read, never one written here. Compare puts two to four side by side.
+    "Product": ({"product": "product", "facts": "strlist", "sizes": "strlist"}, frozenset({"product"}), False),
+    "Compare": ({"products": "products"}, frozenset({"products"}), False),
 }
 
 # Basic-catalog functions. ``openUrl`` needs the person's click, so it is allowed only as a Button's action.
@@ -492,6 +496,17 @@ def _property(kind: Any, value: Any) -> Any:
                 raise SurfaceError("an option has no label or value")
             options.append({"label": _value(option["label"], "str"), "value": _text(option["value"])})
         return options
+    if kind in {"product", "products"}:
+        from row_bot.product_reader import PRODUCT_ID
+    if kind == "product":
+        if not isinstance(value, str) or not PRODUCT_ID.fullmatch(value):
+            raise SurfaceError("not a product Row-Bot read")
+        return value
+    if kind == "products":
+        ids = list(dict.fromkeys(value)) if isinstance(value, list) else []
+        if not 2 <= len(ids) <= 4 or not all(isinstance(item, str) and PRODUCT_ID.fullmatch(item) for item in ids):
+            raise SurfaceError("not two to four products Row-Bot read")
+        return ids
     if kind == "lbool":
         if not isinstance(value, bool):
             raise SurfaceError("not true or false")

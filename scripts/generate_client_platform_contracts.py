@@ -117,7 +117,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DictationCapability", "DictationStart", "DictationIdentity", "DictationHandle", "DictationSnapshot", "DictationResult",
     "TalkStart", "TalkSnapshot", "TalkStarted", "VoiceTicket", "ReadAloudRequest", "RealtimeSnapshot", "RealtimeStart", "DefaultModelSnapshot",
     "FolderGrantClaim", "FolderGrantView", "DeckSetupOptions", "ArtifactSetupOptions", "ArtifactPreview", "ArtifactEditingState", "ArtifactLifecycleState", "WorkspaceInspector", "WorkspaceChanges",
-    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "BoardPinRequest", "BoardView", "ParentSteeringView", "ClientQueueView",
+    "WorkspaceDirectory", "WorkspaceFile", "WorkspaceDiff", "WorkspaceChangeSetPage", "WorkspaceChangeSetFiles", "DraftView", "DraftSave", "AnswerStateView", "AnswerStateChange", "SkillOfferPage", "SkillDraftRequest", "SkillDemoDraftRequest", "SkillTryResult", "VisualPageRequest", "VisualFrameRequest", "VisualFrame", "SurfaceDataRequest", "SurfaceData", "ProductView", "BoardPinRequest", "BoardView", "ParentSteeringView", "ClientQueueView",
     "ConversationLinkPage", "Notice", "NoticePage", "NoticeFrame", "LiveFrame")}
 
 # The protocol's WebSockets: path and what it carries. OpenAPI has no WebSocket
@@ -637,6 +637,8 @@ OPERATIONS = (
     ("post", "/skills/{name}/try", None, "SkillTryResult"),
     ("post", "/conversations/{conversation_id}/visual-page", "VisualPageRequest", "PageView"),
     ("post", "/conversations/{conversation_id}/surface-data", "SurfaceDataRequest", "SurfaceData"),
+    ("get", "/conversations/{conversation_id}/products/{product_id}", None, "ProductView"),
+    ("get", "/conversations/{conversation_id}/products/{product_id}/images/{number}", None, "bytes"),
     ("get", "/boards", None, "BoardView"),
     ("post", "/boards/pins", "BoardPinRequest", "BoardView"),
     ("delete", "/boards/pins/{pin_id}", None, "BoardView"),
@@ -779,6 +781,8 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     || /^\/approvals\/[^/?]+(?:\?|$)/.test(path)
     // A surface's values filled in on this computer, and the Home Board, are read as they are shown.
     || method === 'POST' && /^\/conversations\/[^/]+\/surface-data$/.test(path)
+    // A product card's facts and photos (J3), read as the card shows.
+    || method === 'GET' && /^\/conversations\/[^/]+\/products\/prod-[0-9a-f]{10}(?:\/images\/\d+)?$/.test(path)
     || method === 'GET' && path === '/boards'
     || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
@@ -1108,6 +1112,19 @@ export const makeVideoProject = (base: string, proof: SessionProof, project: str
   jsonRequest(base, `/video-projects/${id(project)}/make`, 'VideoProjectView', proof, 'POST', undefined, undefined, signal);
 export const approveVideoScenes = (base: string, proof: SessionProof, project: string, body: VideoSceneApproval, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/approve`, 'VideoProjectView', proof, 'POST', validateWire('VideoSceneApproval', body), undefined, signal);
+/** A product Row-Bot read in this chat (J3), for its card. */
+export const getProduct = (base: string, proof: SessionProof, conversation: string, product: string, signal?: AbortSignal): Promise<ProductView> =>
+  jsonRequest(base, `/conversations/${id(conversation)}/products/${id(product)}`, 'ProductView', proof, 'GET', undefined, undefined, signal);
+/** A product's photo n (from 1), fetched by Row-Bot for this chat only: PNG, JPEG, WebP or GIF. */
+export async function readProductImage(base: string, proof: SessionProof, conversation: string, product: string, number: number, signal?: AbortSignal): Promise<Blob> {
+  const response = await fetch(`${base}/api/v1/conversations/${id(conversation)}/products/${id(product)}/images/${number}`, {
+    credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
+  });
+  if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
+  const data = await response.blob();
+  if (data.size > 5242880) throw new Error('protocol_incompatible');
+  return data;
+}
 /** A storyboard card's frame (C1): a small JPEG, loaded as the card shows. */
 export async function readVideoSceneFrame(base: string, proof: SessionProof, project: string, scene: string, version?: number, signal?: AbortSignal): Promise<Blob> {
   const response = await fetch(`${base}/api/v1/video-projects/${id(project)}/scenes/${id(scene)}/frame` + query({version: version === undefined ? undefined : String(version)}), {

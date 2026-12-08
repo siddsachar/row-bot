@@ -1111,6 +1111,18 @@ export interface ClientTransport {
     body: Wire.SurfaceDataRequest,
     signal?: AbortSignal,
   ): Promise<Wire.SurfaceData>;
+  /** A product Row-Bot read in this chat (J3) and its photos, for product cards. */
+  product?(
+    conversationId: string,
+    productId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProductView>;
+  productImage?(
+    conversationId: string,
+    productId: string,
+    number: number,
+    signal?: AbortSignal,
+  ): Promise<Blob>;
   /** The Home Board (generative UI): pinned surfaces; pin one; unpin one. */
   board?(signal?: AbortSignal): Promise<Wire.BoardView>;
   pinToBoard?(
