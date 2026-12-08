@@ -1,4 +1,5 @@
 import { Globe, PanelRightOpen } from 'lucide-react';
+import { useEffect } from 'react';
 import type { BrowserPaneState, TranscriptTraceItem } from '../../api/types';
 import { Hint, StatusDot } from '../../ui/primitives';
 import { actingWords } from './BrowserPane';
@@ -63,16 +64,27 @@ export function browserDoing(state: BrowserPaneState | null) {
 }
 
 /**
+ * What the browser waits on, for the turn's step line: "Waiting for your
+ * bank", the words before the colon that the step below goes on with.
+ */
+export function browserWaitLine(state: BrowserPaneState | null) {
+  return (state?.waiting ?? '').split(':')[0].trim();
+}
+
+/**
  * The chat's step while a turn uses the browser: "Using the browser ·
  * homeserve.co.uk", what Row-Bot is doing, and the live picture. Tapping it
- * opens the Browser pane.
+ * opens the Browser pane. What the browser waits on goes to *onWaiting*, for
+ * the turn's step line.
  */
 export function BrowserStep({
   conversationId,
   onOpen,
+  onWaiting,
 }: {
   conversationId: string;
   onOpen: () => void;
+  onWaiting?: (words: string) => void;
 }) {
   const { state, frame } = useBrowserLive({
     conversationId,
@@ -81,6 +93,11 @@ export function BrowserStep({
     enabled: true,
   });
   const doing = browserDoing(state);
+  const waitLine = browserWaitLine(state);
+  useEffect(() => {
+    onWaiting?.(waitLine);
+    return () => onWaiting?.('');
+  }, [onWaiting, waitLine]);
   return (
     <div className="browser-step">
       <Picture state={state} frame={frame} onOpen={onOpen} />

@@ -205,7 +205,7 @@ def test_a_payment_the_person_refuses_never_happens(world):
     page = _to_payment(world)
     world.answer = False
     result = world.agent("browser_click", ref=ref(page, r'button "Confirm and pay'))
-    assert "didn't click it" in result
+    assert "Row-Bot didn't pay. Don't look for another way to pay unless they ask." in result
     assert world.sites.state.paid == []
 
 
