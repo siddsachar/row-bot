@@ -1,0 +1,182 @@
+"""A payment from its quote to its end, never paid twice.
+
+    quoted ─► approved ─► credential_requested ─► submitting ─► paid | failed | unsure
+       │          │                │
+       ▼          ▼                ▼
+    blocked   cancelled        failed | cancelled
+
+Each status is written before the step it allows (``store.advance``, compare-and-set), so a crash leaves a status
+that says how far it got: :func:`reconcile` asks the provider what became of a payment left under way, and
+nothing is submitted again. A retry is a new payment.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import replace
+from datetime import datetime
+
+import row_bot.payments as payments
+from row_bot.data_paths import get_row_bot_data_dir
+from row_bot.payments import policy, store
+from row_bot.payments.model import Payment
+from row_bot.payments.providers.base import Outcome, Provider
+
+logger = logging.getLogger(__name__)
+
+AskPerson = Callable[[Payment], bool]
+UNSURE = "Row-Bot can't tell whether it went through."
+PAUSED = "Payments were paused."
+
+
+def _month_start(now: float) -> float:
+    local = datetime.fromtimestamp(now).astimezone()
+    return local.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def _decide(payment: Payment, now: float) -> policy.Decision:
+    since = _month_start(now)
+    allowances = store.allowances()
+    return policy.decide(
+        payment, payments.settings(), allowances,
+        spent_this_month=store.spent(payment.total.currency, since, leaving_out=payment.id),
+        allowance_spent={item.id: store.spent(item.per_payment.currency, since, allowance_id=item.id,
+                                              leaving_out=payment.id) for item in allowances},
+        now=now)
+
+
+def ask_person(payment: Payment) -> bool:
+    """The payment card: only the person answers it, under every approval level, for exactly this payment."""
+
+    from row_bot.tools.approval_gate import payment_approval
+
+    question = f"Pay {payment.total.words()} to {payment.payee.words()}?"
+    lines = [f"{item.name}: {item.price.words()}" for item in payment.items] + [f"Total: {payment.total.words()}"]
+    refusal, _line = payment_approval(
+        {"tool": "pay", "label": "Pay", "question": question, "description": "\n".join([question, *lines]),
+         "args": {"payment_id": payment.id, "payee": payment.payee.host, "total": payment.total.words()}},
+        binding=payment.binding(),
+        blocked_message="Payments need your OK, and this chat is on Block.",
+        cancelled_message="You said no; Row-Bot didn't pay.")
+    return refusal is None
+
+
+def pay(payment: Payment, provider: Provider, *, ask: AskPerson = ask_person,
+        clock: Callable[[], float] = time.time) -> Payment:
+    """Pay *payment* if the person (or an allowance of theirs) says so; what became of it.
+
+    A payment already recorded under its id never runs twice: it comes back as it is, or, when there was no
+    clear answer, as the provider now says it went.
+    """
+
+    if not payments.is_enabled():
+        # Off or paused: nothing is recorded, and nothing pays.
+        reason = "Payments are paused." if payments.is_paused() else "Payments are off."
+        return replace(payment, status="blocked", reason=reason)
+    recorded = store.quote(payment, now=clock())
+    if recorded.status == "unsure":
+        # A retry after no clear answer: the provider says what became of it; it is never sent again.
+        return _check_with(provider, recorded)
+    if recorded.status != "quoted":
+        return recorded
+    with store.lock:
+        decision = _decide(recorded, clock())
+        if decision.kind == "allowance":
+            store.advance(recorded.id, ["quoted"], "approved", reason="Allowance",
+                          allowance_id=decision.allowance_id)
+    if decision.kind == "refuse":
+        store.advance(recorded.id, ["quoted"], "blocked", reason=decision.reason)
+        return store.get(recorded.id)  # type: ignore[return-value]
+    if decision.kind == "ask":
+        if not ask(recorded):
+            store.advance(recorded.id, ["quoted"], "cancelled", reason="You said no.")
+            return store.get(recorded.id)  # type: ignore[return-value]
+        with store.lock:
+            # Limits and the pause switch may have changed while the card waited.
+            again = _decide(recorded, clock()) if payments.is_enabled() else policy.Decision("refuse", PAUSED)
+            if again.kind == "refuse":
+                store.advance(recorded.id, ["quoted"], "blocked", reason=again.reason)
+                return store.get(recorded.id)  # type: ignore[return-value]
+            store.advance(recorded.id, ["quoted"], "approved", reason="You approved.")
+    return _carry_out(recorded.id, provider)
+
+
+def _carry_out(payment_id: str, provider: Provider) -> Payment:
+    payment = store.get(payment_id)
+    if payment is None or not store.advance(payment_id, ["approved"], "credential_requested"):
+        return payment  # type: ignore[return-value]
+    try:
+        provider.prepare(payment)
+    except Exception:
+        logger.warning("Payment %s couldn't be prepared", payment_id, exc_info=True)
+        store.advance(payment_id, ["credential_requested"], "failed", reason="The payment couldn't be prepared.")
+        _cancel_quietly(provider, payment)
+        return store.get(payment_id)  # type: ignore[return-value]
+    if not store.advance(payment_id, ["credential_requested"], "submitting"):
+        _cancel_quietly(provider, payment)  # Paused while it was being prepared.
+        return store.get(payment_id)  # type: ignore[return-value]
+    try:
+        outcome = provider.submit(payment)
+    except Exception:
+        logger.warning("Payment %s: no clear answer from %s", payment_id, provider.way, exc_info=True)
+        outcome = Outcome("unsure", UNSURE)
+    _settle(payment_id, ["submitting"], outcome)
+    return store.get(payment_id)  # type: ignore[return-value]
+
+
+def _settle(payment_id: str, expected: list[str], outcome: Outcome) -> None:
+    status = "failed" if outcome.status == "none" else outcome.status
+    reason = outcome.detail or {"failed": "It didn't go through.", "unsure": UNSURE}.get(status, "")
+    store.advance(payment_id, expected, status, reason=reason, reference=outcome.reference)
+
+
+def _cancel_quietly(provider: Provider, payment: Payment) -> None:
+    try:
+        provider.cancel(payment)
+    except Exception:
+        logger.warning("Payment %s: %s couldn't drop what it prepared", payment.id, provider.way, exc_info=True)
+
+
+def reconcile(provider: Provider) -> list[Payment]:
+    """After a restart: ask the provider what became of each payment left under way or unsure. Nothing is
+    submitted again; one never submitted is failed and what was prepared for it dropped."""
+
+    settled = []
+    for payment in store.with_status([*store.IN_FLIGHT, "unsure"]):
+        if payment.way != provider.way:
+            continue
+        if payment.status == "credential_requested":
+            store.advance(payment.id, ["credential_requested"], "failed", reason="It wasn't sent before Row-Bot "
+                          "stopped, so nothing was paid.")
+            _cancel_quietly(provider, payment)
+            settled.append(store.get(payment.id))
+        else:
+            settled.append(_check_with(provider, payment))
+    return settled  # type: ignore[return-value]
+
+
+def _check_with(provider: Provider, payment: Payment) -> Payment:
+    """Settle a payment that was sent (or may have been) by the provider's own answer; nothing is sent."""
+
+    try:
+        outcome = provider.status(payment)
+    except Exception:
+        logger.warning("Payment %s: %s couldn't say what became of it", payment.id, provider.way, exc_info=True)
+        outcome = Outcome("unsure", UNSURE)
+    _settle(payment.id, [payment.status], outcome)
+    return store.get(payment.id)  # type: ignore[return-value]
+
+
+def pause(providers: Mapping[str, Provider] | None = None) -> None:
+    """The kill switch: nothing pays from now on, and every payment not yet sent stops."""
+
+    payments.set_paused(True)
+    if not (get_row_bot_data_dir(create=False) / payments.STORE_FILE).exists():
+        return
+    for payment in store.with_status(["quoted", "approved", "credential_requested"]):
+        if store.advance(payment.id, [payment.status], "cancelled", reason=PAUSED) and payment.status != "quoted":
+            provider = (providers or {}).get(payment.way)
+            if provider is not None:
+                _cancel_quietly(provider, payment)
