@@ -86,7 +86,8 @@ def test_bring_makes_each_item_there_through_its_own_commands_and_a_second_bring
         box = _sandbox(client)
         refs = ["workflow:Email replies", "skill:order_notes", "agent:shop_helper", "channel:mailer"]
         assert sandbox_items.bring(BOX, refs, lambda _id, act: act(box)) == [
-            'Brought workflow "Email replies" (paused there: send "run the Email replies workflow now" to try it).',
+            'Brought workflow "Email replies" (paused there: send "run the Email replies workflow now" to try it). '
+            'A version changed there comes back with keep, item="workflow:Email replies", not the workflow tools.',
             'Brought skill "Order notes".',
             'Brought agent "Shop helper".',
             'channel:mailer: "channel:mailer" isn\'t one of: workflow:<name>, skill:<name>, agent:<name>, '

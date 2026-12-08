@@ -104,14 +104,25 @@ def test_generated_channel_send_tools_are_destructive_names() -> None:
 def test_registry_validation_reports_unknown_or_incomplete_delivery() -> None:
     from row_bot.channels import registry
 
+    registry.register(FakeChannel(name="fake"))
+    registry.register(FakeChannel(name="matrix", configured=False))
+
     with pytest.raises(ValueError, match="delivery_target"):
         registry.validate_delivery(None, "target")
 
     with pytest.raises(ValueError, match="delivery_target is empty"):
         registry.validate_delivery("fake", None)
 
-    with pytest.raises(ValueError, match="Unknown delivery channel"):
-        registry.validate_delivery("missing", "target")
+    # F5′: a channel that isn't here is named, with the ones set up and the empty choice, target or not.
+    for target in ("target", None):
+        with pytest.raises(ValueError) as refused:
+            registry.validate_delivery("console", target)
+        assert str(refused.value) == ("There is no 'console' channel. Set up here: fake. Leave delivery_channel "
+                                      "empty to show results in Row-Bot only.")
+
+    registry._reset()
+    with pytest.raises(ValueError, match="No channel is set up here. Leave delivery_channel empty"):
+        registry.validate_delivery("console", "target")
 
 
 def test_channel_auth_store_uses_channel_namespace(monkeypatch) -> None:

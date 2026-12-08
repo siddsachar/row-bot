@@ -88,3 +88,17 @@ def test_the_turns_state_names_the_chats_own_model(tmp_path, monkeypatch):
     assert "- Current model: model:codex:gpt-6.1-sol" in contextvars.copy_context().run(state_with, "")
     chosen = contextvars.copy_context().run(state_with, "model:claude_subscription:claude-opus-5-5")
     assert "- Current model: model:claude_subscription:claude-opus-5-5" in chosen
+
+
+def test_a_sandboxs_state_says_it_is_one_and_its_sign_ins_are_to_use(tmp_path, monkeypatch):
+    """5.4.1 real test (6 Dec): a sandbox's agent held back from the sign-in it was lent ("a live service")."""
+    from row_bot import self_knowledge
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("ROW_BOT_SANDBOX", raising=False)
+    assert "sandbox" not in self_knowledge.get_dynamic_state()
+
+    monkeypatch.setenv("ROW_BOT_SANDBOX", "1")
+    state = self_knowledge.get_dynamic_state()
+    assert state.startswith("Current state:\n- This Row-Bot is a sandbox the person made to try things")
+    assert "its sign-ins are theirs to use here" in state

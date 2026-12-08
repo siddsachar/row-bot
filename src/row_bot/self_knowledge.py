@@ -104,6 +104,13 @@ def get_dynamic_state() -> str:
     """
     parts: list[str] = []
 
+    # In a sandbox, its agent knows it is one (5.4.1 real test, 6 Dec: it held back from the ChatGPT sign-in it
+    # was lent, calling it a live service). Nothing here reaches anyone; the person's own Row-Bot is apart.
+    from row_bot.sandboxes import is_sandbox
+    if is_sandbox():
+        parts.append("- This Row-Bot is a sandbox the person made to try things: it holds copies and made-up "
+                     "data, what it sends goes to a made-up outbox, and its sign-ins are theirs to use here.")
+
     # Current model: this turn's own (a chat's chosen model), else the default. An Opus chat was told it ran
     # on the default GPT model (R12).
     try:

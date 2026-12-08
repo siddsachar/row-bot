@@ -243,7 +243,10 @@ def _bring_workflow(client: SandboxClient, sandbox_id: str, name: str) -> str:
         delivers = tasks.get_effective_task_channel_names({"channels": fields["channels"]})
         client.command("/api/v1/tasks/commands", "task.create", {"fields": {
             **fields, "enabled": False, "channels": sandbox_outbox.made_up_channels(delivers)}})
-        said = f'Brought workflow "{title}" (paused there: send "run the {title} workflow now" to try it).'
+        # F5 (5.4.1 four-flow runs): a version changed there was put into this Row-Bot with the workflow tools, so
+        # the person never saw the change; keep shows it to them first.
+        said = (f'Brought workflow "{title}" (paused there: send "run the {title} workflow now" to try it). '
+                f'A version changed there comes back with keep, item="workflow:{title}", not the workflow tools.')
     _remember(sandbox_id, "workflow", title, _compared(_workflow_fields(snapshot.fields), _WORKFLOW_FIELDS),
               _there_workflow(client, title))
     return said
