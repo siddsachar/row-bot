@@ -515,17 +515,24 @@ export function StoryboardCard({
               ))}
             </Select>
           )}
-          <input
-            className="input video-scene-card"
-            aria-label={`Scene ${number} card`}
-            placeholder={
-              footage === 'card' ? 'Title card' : 'Text on screen (optional)'
-            }
-            maxLength={120}
-            value={scene.card ?? ''}
-            disabled={!editable}
-            onChange={(event) => onChange({ card: event.target.value })}
-          />
+          {/* Filled in, the field shows only its words: the icon says they're on screen. */}
+          <label
+            className="video-scene-card"
+            title={footage === 'card' ? 'Title card' : 'Text on screen'}
+          >
+            <Type size={14} aria-hidden />
+            <input
+              className="input"
+              aria-label={`Scene ${number} card`}
+              placeholder={
+                footage === 'card' ? 'Title card' : 'Text on screen (optional)'
+              }
+              maxLength={120}
+              value={scene.card ?? ''}
+              disabled={!editable}
+              onChange={(event) => onChange({ card: event.target.value })}
+            />
+          </label>
         </div>
         {shown?.cue && (
           <p className="video-scene-cue">

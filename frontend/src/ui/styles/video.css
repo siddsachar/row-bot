@@ -454,8 +454,16 @@ button.video-scene-frame {
   width: auto;
 }
 .video-scene-card {
+  display: inline-flex;
   flex: 1;
+  align-items: center;
+  gap: var(--space-1);
   min-width: 140px;
+  color: var(--text-muted);
+}
+.video-scene-card input {
+  flex: 1;
+  min-width: 0;
 }
 .video-scene-actions {
   flex-wrap: wrap;
