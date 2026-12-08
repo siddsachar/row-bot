@@ -190,6 +190,20 @@ def test_a_sandboxs_made_up_shop_is_judged_like_any_other_action(browser, monkey
     assert browser.asked == [] and len(browser.acts) == 1  # No money moves there: Hands-off runs it.
 
 
+@pytest.mark.parametrize("role", ["link", "button", "tab"])
+def test_a_plain_click_on_a_site_that_shows_prices_is_not_money(browser, role):
+    """PAY0 (the evals' edge): a prediction market's "Trending" click is navigation; money is the control's own
+    words, never the site it's on."""
+    browser.targets["e9"] = {"role": role, "name": "Trending", "url": "https://polymarket.com/", "secret": "",
+                             "card": False, "price": True, "search": False, "submit": ""}
+    browser.mode = "full"
+
+    result = _tool("browser_click", ref="e9")
+
+    assert browser.asked == [] and browser.reviewed == [] and len(browser.acts) == 1
+    assert result.endswith("done")
+
+
 def test_under_auto_the_reviewer_decides_and_asks_the_person_when_unsure(browser):
     browser.targets["e9"] = SEND
     browser.mode = "auto"
