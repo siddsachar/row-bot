@@ -4684,6 +4684,8 @@ class StorageView(WireModel):
     summing: bool
     free_bytes: int = Field(ge=0)
     drive: str = Field(max_length=300)
+    # Open folder opens the file manager on this computer's screen.
+    open_available: bool
 
 
 class StorageFreeUpItem(WireModel):

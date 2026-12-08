@@ -24,6 +24,7 @@ async function fixture(page: Page, path: string) {
 
 test.afterEach(async ({ page }) => {
   await fixture(page, '/__l31_fixture/downloads/restore');
+  await fixture(page, '/__l33_fixture/leftovers/clear');
 });
 
 const phone = (info: TestInfo) =>
@@ -81,4 +82,38 @@ test('the models and runtimes say where they are, and move back after a check', 
     section.getByRole('button', { name: 'Move back to the data folder' }),
   ).toHaveCount(0);
   await shoot(page, info, 'storage-moved');
+});
+
+// Settings › Storage › What Row-Bot keeps (L3-3: S1): each area with its
+// size, worked out in the background, and Free up showing what goes first.
+test('each area shows its size, and Free up shows what goes before it deletes', async ({
+  page,
+}, info) => {
+  await fixture(page, '/__l33_fixture/leftovers/old');
+  await page.goto('/app-v2/settings/storage');
+  const section = page.locator('[data-setting-anchor="storage-areas"]');
+  const list = section.getByRole('list', { name: 'What Row-Bot keeps' });
+  await expect(list.getByRole('listitem')).toHaveCount(6);
+  await expect(
+    list.getByRole('status', { name: 'Working out the size' }),
+  ).toHaveCount(0, { timeout: 15_000 });
+  await section.scrollIntoViewIfNeeded();
+  await shoot(page, info, 'storage-areas');
+
+  const logs = list
+    .getByRole('listitem')
+    .filter({ hasText: 'Logs and caches' });
+  await logs.getByRole('button', { name: 'Free up logs and caches' }).click();
+  const check = logs.getByRole('group', { name: 'Free up logs and caches' });
+  await expect(check).toContainText(
+    /Row-Bot deletes \d+ crash reports \(\d+ MB\)/,
+  );
+  await expect(check).toContainText('The newest 3 of each kind stay');
+  await check.scrollIntoViewIfNeeded();
+  await shoot(page, info, 'storage-free-up-check');
+
+  await check.getByRole('button', { name: 'Free up', exact: true }).click();
+  await expect(check).toContainText('Freed');
+  await expect(check).toContainText(/Deleted \d+ crash reports \(\d+ MB\)\./);
+  await shoot(page, info, 'storage-freed');
 });

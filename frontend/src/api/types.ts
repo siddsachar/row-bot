@@ -43,6 +43,9 @@ export type ClientError = {
 export type ReadAloudSpeech = Wire.ReadAloudSpeech;
 export type DownloadsLocationView = Wire.DownloadsLocationView;
 export type DownloadsMovePlan = Wire.DownloadsMovePlan;
+export type StorageView = Wire.StorageView;
+export type StorageAreaView = Wire.StorageAreaView;
+export type StorageFreeUp = Wire.StorageFreeUp;
 /** What the outputs list shows (W3): one chat's or every chat's, made, uploads or working files. */
 export type OutputFilter = {
   conversation_id?: string;
@@ -1299,6 +1302,14 @@ export interface ClientTransport {
     body: Wire.DownloadsMoveRequest,
   ): Promise<Wire.DownloadsMovePlan>;
   cancelDownloadsMove?(): Promise<Wire.DownloadsLocationView>;
+  /** Settings › Storage (S1): each area with its size, Free up and Open folder. */
+  storage?(signal?: AbortSignal): Promise<Wire.StorageView>;
+  planStorageFreeUp?(
+    area: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.StorageFreeUp>;
+  freeUpStorage?(area: string): Promise<Wire.StorageFreeUp>;
+  openStorageFolder?(area: string): Promise<Wire.StorageOpenResult>;
   rowBotSandboxes?(signal?: AbortSignal): Promise<Wire.RowBotSandboxPage>;
   createRowBotSandbox?(
     body: Wire.RowBotSandboxCreate,

@@ -755,6 +755,18 @@ export class HttpTransport implements ClientTransport {
   cancelDownloadsMove() {
     return wire.cancelDownloadsMove(this.base, this.session());
   }
+  storage(signal?: AbortSignal) {
+    return wire.getStorage(this.base, this.session(), signal);
+  }
+  planStorageFreeUp(area: string, signal?: AbortSignal) {
+    return wire.planStorageFreeUp(this.base, this.session(), area, signal);
+  }
+  freeUpStorage(area: string) {
+    return wire.freeUpStorage(this.base, this.session(), area);
+  }
+  openStorageFolder(area: string) {
+    return wire.openStorageFolder(this.base, this.session(), area);
+  }
   rowBotSandboxes(signal?: AbortSignal) {
     return wire.getRowBotSandboxes(this.base, this.session(), signal);
   }

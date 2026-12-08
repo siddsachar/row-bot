@@ -89,6 +89,10 @@
       "title": "Free Bytes",
       "type": "integer"
     },
+    "open_available": {
+      "title": "Open Available",
+      "type": "boolean"
+    },
     "summing": {
       "title": "Summing",
       "type": "boolean"
@@ -98,7 +102,8 @@
     "areas",
     "summing",
     "free_bytes",
-    "drive"
+    "drive",
+    "open_available"
   ],
   "title": "StorageView",
   "type": "object"

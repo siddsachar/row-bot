@@ -783,6 +783,12 @@ export const settingsRows: SettingsRow[] = [
     keywords: 'move models downloads another drive folder disk space',
   },
   {
+    leaf: 'storage',
+    anchor: 'storage-areas',
+    label: 'What Row-Bot keeps',
+    keywords: 'free up space size backups logs caches chats videos sandboxes',
+  },
+  {
     leaf: 'data',
     anchor: 'sandboxes',
     label: 'Sandboxes',

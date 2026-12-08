@@ -1,9 +1,36 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Folder, HardDrive, Undo2 } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  Archive,
+  ArrowUpRight,
+  CheckCircle2,
+  FlaskConical,
+  Folder,
+  FolderOpen,
+  GraduationCap,
+  HardDrive,
+  MessagesSquare,
+  ScrollText,
+  Sparkles,
+  Undo2,
+  Video,
+} from 'lucide-react';
 import { clientError } from '../../api/errors';
-import type { DownloadsLocationView, DownloadsMovePlan } from '../../api/types';
+import type {
+  DownloadsLocationView,
+  DownloadsMovePlan,
+  StorageAreaView,
+  StorageFreeUp,
+  StorageView,
+} from '../../api/types';
 import { useRuntime } from '../../runtime';
-import { Button, IconButton, Skeleton } from '../../ui/primitives';
+import { AppLink } from '../../ui/app-link';
+import { Button, Hint, IconButton, Skeleton } from '../../ui/primitives';
 import { sizeWords } from '../local-runtime/words';
 import { SettingsItem } from './anatomy';
 import type { SettingsFolderPicker } from './SettingsSnapshotPanels';
@@ -201,7 +228,7 @@ export function DownloadsLocation({
       <div className="downloads-location-row">
         <span className="settings-folder-chip" title={view.path}>
           <Folder size={14} aria-hidden />
-          <span>{view.path}</span>
+          <span>{shortPath(view.path)}</span>
         </span>
         {!view.shared_from_host && !moving && (
           <span className="downloads-location-actions">
@@ -328,11 +355,306 @@ export function DownloadsLocation({
   );
 }
 
-/** Settings › Storage: what Row-Bot keeps where (S1 fills in the other areas). */
+const AREA_ICONS: Record<string, ReactNode> = {
+  chats: <MessagesSquare size={16} aria-hidden />,
+  learning: <GraduationCap size={16} aria-hidden />,
+  sandboxes: <FlaskConical size={16} aria-hidden />,
+  videos: <Video size={16} aria-hidden />,
+  backups: <Archive size={16} aria-hidden />,
+  logs: <ScrollText size={16} aria-hidden />,
+};
+
+/** An area's size: empty, under a megabyte, or as a file manager says it. */
+function areaSize(bytes: number): string {
+  if (bytes === 0) return 'Empty';
+  return bytes < 1_000_000 ? 'Under 1 MB' : diskWords(bytes);
+}
+
+/** What Free up deletes, or deleted: "2 backups (20 MB), 1 crash report (1 MB)". */
+function goesWords(plan: StorageFreeUp): string {
+  return plan.goes
+    .map((item) => `${item.words} (${diskWords(item.size_bytes)})`)
+    .join(', ');
+}
+
+/** A link to another settings page, shown as an icon button. */
+function PageLink({ to, label }: { to: string; label: string }) {
+  return (
+    <Hint label={label}>
+      <AppLink
+        to={to}
+        aria-label={label}
+        className="button ghost icon-button icon-action icon-action-md"
+      >
+        <ArrowUpRight size={16} aria-hidden />
+      </AppLink>
+    </Hint>
+  );
+}
+
+/**
+ * Free up for one area: what goes and what stays first, then what went.
+ * Only Row-Bot's own leftovers go, by the daily clean-up's rule.
+ */
+function FreeUp({
+  area,
+  onClose,
+  onFreed,
+}: {
+  area: StorageAreaView;
+  onClose: () => void;
+  onFreed: () => void;
+}) {
+  const { controller } = useRuntime();
+  const [plan, setPlan] = useState<StorageFreeUp | null>(null);
+  const [done, setDone] = useState<StorageFreeUp | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    controller
+      .planStorageFreeUp(area.area_id)
+      .then((next) => {
+        if (alive && next) setPlan(next);
+      })
+      .catch((cause) => {
+        if (alive) setError(clientError(cause).message);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [controller, area.area_id]);
+
+  async function free() {
+    setBusy(true);
+    setError('');
+    try {
+      const next = await controller.freeUpStorage(area.area_id);
+      if (next) setDone(next);
+      onFreed();
+    } catch (cause) {
+      setError(clientError(cause).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const stays =
+    'The newest 3 of each kind stay, and anything from the last 30 days.';
+  return (
+    <div
+      className="storage-free-up"
+      role="group"
+      aria-label={`Free up ${area.label.toLowerCase()}`}
+    >
+      {done ? (
+        <SettingsItem
+          label={done.goes.length ? 'Freed' : 'Nothing was deleted'}
+          icon={<CheckCircle2 size={16} aria-hidden />}
+          tone="accent"
+          bind={false}
+          help={
+            done.goes.length
+              ? `Deleted ${goesWords(done)}. ${stays}`
+              : 'They were already gone, or still in use.'
+          }
+        />
+      ) : !plan ? (
+        error ? null : (
+          <Skeleton label="Checking what can go" />
+        )
+      ) : plan.goes.length ? (
+        <p>
+          Free up {diskWords(plan.size_bytes)}? Row-Bot deletes{' '}
+          {goesWords(plan)}. {stays}
+        </p>
+      ) : (
+        <p>Nothing to free up here. {stays}</p>
+      )}
+      {error && (
+        <p role="alert" className="settings-error">
+          {error}
+        </p>
+      )}
+      <div className="downloads-location-plan-actions">
+        <Button variant="ghost" onClick={onClose}>
+          {done || !plan?.goes.length ? 'Close' : 'Cancel'}
+        </Button>
+        {!done && plan && plan.goes.length > 0 && (
+          <Button variant="primary" disabled={busy} onClick={() => void free()}>
+            Free up
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Settings › Storage (S1): each area Row-Bot keeps, with its size, a line on
+ * what it is and one action. Sizes are worked out in the background; the
+ * page shows a placeholder until they are in.
+ */
+export function StorageAreas() {
+  const { controller } = useRuntime();
+  const [view, setView] = useState<StorageView | null>(null);
+  const [freeing, setFreeing] = useState('');
+  const [error, setError] = useState('');
+  const alive = useRef(true);
+
+  const refresh = useCallback(async () => {
+    try {
+      const next = await controller.storage();
+      if (next && alive.current) setView(next);
+    } catch (cause) {
+      if (alive.current) setError(clientError(cause).message);
+    }
+  }, [controller]);
+
+  useEffect(() => {
+    alive.current = true;
+    void refresh();
+    return () => {
+      alive.current = false;
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!view?.summing) return;
+    const timer = window.setInterval(() => void refresh(), POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [view?.summing, refresh]);
+
+  async function open(area: StorageAreaView) {
+    setError('');
+    try {
+      const result = await controller.openStorageFolder(area.area_id);
+      if (result && result.status !== 'opened')
+        setError(
+          result.status === 'not_found'
+            ? `There’s no ${area.label.toLowerCase()} folder yet.`
+            : 'The folder couldn’t be opened.',
+        );
+    } catch (cause) {
+      setError(clientError(cause).message);
+    }
+  }
+
+  function action(area: StorageAreaView): ReactNode {
+    switch (area.action) {
+      case 'free_up':
+        return (
+          <IconButton
+            label={`Free up ${area.label.toLowerCase()}`}
+            pressed={freeing === area.area_id}
+            onClick={() =>
+              setFreeing(freeing === area.area_id ? '' : area.area_id)
+            }
+          >
+            <Sparkles size={16} aria-hidden />
+          </IconButton>
+        );
+      case 'open':
+        return view?.open_available ? (
+          <IconButton
+            label={`Open the ${area.label.toLowerCase()} folder`}
+            onClick={() => void open(area)}
+          >
+            <FolderOpen size={16} aria-hidden />
+          </IconButton>
+        ) : null;
+      case 'learning':
+        return (
+          <PageLink to="/settings/learning" label="Open Learning settings" />
+        );
+      case 'sandboxes':
+        return (
+          <PageLink to="/settings/data#sandboxes" label="Manage sandboxes" />
+        );
+      default:
+        return null;
+    }
+  }
+
+  return (
+    <section
+      className="settings-snapshot-section stack storage-areas"
+      aria-labelledby="settings-storage-areas"
+      data-setting-anchor="storage-areas"
+    >
+      <header className="settings-snapshot-heading">
+        <HardDrive size={18} aria-hidden />
+        <div>
+          <h3 id="settings-storage-areas">What Row-Bot keeps</h3>
+          <p>
+            {view
+              ? `${diskWords(view.free_bytes)} free on ${view.drive}. Row-Bot deletes its own old leftovers every day; your chats, files and models are never deleted on their own.`
+              : 'Row-Bot deletes its own old leftovers every day; your chats, files and models are never deleted on their own.'}
+          </p>
+        </div>
+      </header>
+      {!view && !error && <Skeleton label="Checking what Row-Bot keeps" />}
+      {view && (
+        <ul className="storage-area-list" aria-label="What Row-Bot keeps">
+          {view.areas
+            .filter((area) => area.area_id !== 'models')
+            .map((area) => (
+              <li key={area.area_id}>
+                <SettingsItem
+                  label={area.label}
+                  help={area.explanation}
+                  icon={AREA_ICONS[area.area_id]}
+                  layout="inline"
+                  bind={false}
+                  control={
+                    <span className="storage-area-control">
+                      {area.size_bytes == null ? (
+                        <span
+                          className="skeleton storage-area-size-pending"
+                          aria-label="Working out the size"
+                          role="status"
+                        />
+                      ) : (
+                        <span className="storage-area-size">
+                          {areaSize(area.size_bytes)}
+                        </span>
+                      )}
+                      {action(area)}
+                    </span>
+                  }
+                >
+                  {freeing === area.area_id && (
+                    <FreeUp
+                      area={area}
+                      onClose={() => setFreeing('')}
+                      onFreed={() => void refresh()}
+                    />
+                  )}
+                </SettingsItem>
+              </li>
+            ))}
+        </ul>
+      )}
+      {error && (
+        <p role="alert" className="settings-error">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Settings › Storage: where Row-Bot keeps its models and runtimes, then each area with its size. */
 export function StorageSettings({
   pickFolder,
 }: {
   pickFolder?: SettingsFolderPicker;
 }) {
-  return <DownloadsLocation pickFolder={pickFolder} />;
+  return (
+    <>
+      <DownloadsLocation pickFolder={pickFolder} />
+      <StorageAreas />
+    </>
+  );
 }

@@ -11354,7 +11354,9 @@ def create_router(
         await session(request)
         from row_bot import storage_areas
 
-        return await respond(request, dto.StorageView, await call(storage_areas.view))
+        view = await call(storage_areas.view)
+        return await respond(request, dto.StorageView,
+                             {**view, "open_available": on_this_computer(await _context(request))})
 
     @router.get("/storage/areas/{area_id}/free-up")
     async def storage_free_up_plan(area_id: str, request: Request) -> JSONResponse:
