@@ -674,6 +674,28 @@ it('says the key was refused, not that the server was unreachable, and offers th
   expect(props.onCredentials).toHaveBeenCalledWith('custom_openai_synthetic');
 });
 
+it('says a check that took too long was too slow, and lets it run again (R10)', async () => {
+  const props = options();
+  props.apply.mockRejectedValueOnce({ code: 'endpoint_slow', status: 409 });
+  render(<ProviderConfiguration {...props} compact />);
+  const refresh = await screen.findByRole('button', {
+    name: 'Refresh Synthetic endpoint models',
+  });
+  fireEvent.click(refresh);
+  expect(
+    await screen.findByText(
+      "http://127.0.0.1:8123/v1 took too long to answer Row-Bot's check. Try again when it's less busy.",
+    ),
+  ).toBeVisible();
+  // Nothing is left unconfirmed: the endpoint's actions work again.
+  expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Refresh Synthetic endpoint models' }),
+    ).toBeEnabled(),
+  );
+});
+
 it("names the address it couldn't reach, in words for a hosted server", async () => {
   const props = options();
   const remote = { ...fields, base_url: 'https://models.example.com/v1' };

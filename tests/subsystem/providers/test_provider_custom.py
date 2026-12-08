@@ -844,6 +844,37 @@ def test_custom_endpoint_probe_persists_models_and_probe_result(tmp_path, monkey
     assert endpoint["models"][0]["context_window"] == 16384
 
 
+@pytest.mark.parametrize(("failure", "kept"), [("timeout", False), ("refused", True)])
+def test_a_first_check_that_only_ran_out_of_time_is_not_kept(tmp_path, monkeypatch, failure, kept):
+    """R9: a check on a busy card ran out of time and was saved as a failure, blocking the model until the
+    person pressed Probe. Asked not to keep one, it leaves no check; a model that really failed is kept."""
+    import httpx
+
+    monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
+    save_custom_endpoint({"id": "busy", "base_url": "http://127.0.0.1:8000/v1", "auth_required": False})
+
+    class _Models:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"data": [{"id": "busy-model", "max_model_len": 65536}]}
+
+    def fail(*_args, **_kwargs):
+        if failure == "timeout":
+            raise httpx.ReadTimeout("timed out")
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(httpx, "get", lambda *args, **kwargs: _Models())
+    monkeypatch.setattr(httpx, "post", fail)
+    monkeypatch.setattr(httpx, "stream", fail)
+
+    probe = probe_custom_endpoint("busy", "busy-model", keep_timed_out=False)
+
+    assert probe["ok"] is False
+    assert ("last_probe" in get_custom_endpoint("busy")) is kept
+
+
 def test_custom_probe_lookup_is_model_scoped_and_supports_legacy_single_model():
     endpoint = {
         "id": "lab",

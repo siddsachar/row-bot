@@ -106,11 +106,13 @@ def test_an_older_threads_database_gains_the_products_column_and_keeps_its_chats
 
     with sqlite3.connect(data / "threads.db") as conn:
         columns = [row[1] for row in conn.execute("PRAGMA table_info(thread_meta)")]
-        row = conn.execute("SELECT name, created_at, updated_at FROM thread_meta WHERE thread_id = 'old-chat'"
-                           ).fetchone()
-    assert columns.count("products_json") == 1
-    assert row == ("Teapots", "2026-11-01T09:00:00", "2026-11-02T10:00:00")
+        row = conn.execute("SELECT name, created_at, updated_at, payment_asked_at FROM thread_meta "
+                           "WHERE thread_id = 'old-chat'").fetchone()
+    # Both columns added this release (products here, Payments' marker): once each, old rows untouched.
+    assert columns.count("products_json") == 1 and columns.count("payment_asked_at") == 1
+    assert row == ("Teapots", "2026-11-01T09:00:00", "2026-11-02T10:00:00", "")
     assert threads.load_products("old-chat") == {"prod-0123456789": {"name": "Teapot"}}
+    assert not threads.payment_asked("old-chat")
 
 
 def test_a_chat_keeps_its_latest_products_only(chat, monkeypatch):

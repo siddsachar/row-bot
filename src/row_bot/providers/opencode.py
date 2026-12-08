@@ -15,8 +15,12 @@ OPENCODE_ZEN_PROVIDER_ID = "opencode_zen"
 OPENCODE_GO_PROVIDER_ID = "opencode_go"
 OPENCODE_PROVIDER_IDS = frozenset({OPENCODE_ZEN_PROVIDER_ID, OPENCODE_GO_PROVIDER_ID})
 
-OPENCODE_ZEN_BASE_URL = "https://opencode.ai/zen/v1"
-OPENCODE_GO_BASE_URL = "https://opencode.ai/zen/go/v1"
+# Each model family has its own route under these (models.dev's ``provider.api``): ``/openai/v1`` for chat
+# completions and responses (and Mistral), ``/anthropic/v1`` for messages, ``/google/v1beta`` for Gemini.
+_OPENCODE_ROOTS = {
+    OPENCODE_ZEN_PROVIDER_ID: "https://opencode.ai/inference",
+    OPENCODE_GO_PROVIDER_ID: "https://opencode.ai/inference/go",
+}
 OPENCODE_MODELS_DEV_URL = "https://models.dev/api.json"
 OPENCODE_SESSION_HEADER = "x-opencode-session"
 
@@ -51,6 +55,8 @@ _NATIVE_TRANSPORTS = {
     "@ai-sdk/openai": TransportMode.OPENAI_RESPONSES,
     "@ai-sdk/anthropic": TransportMode.ANTHROPIC_MESSAGES,
     "@ai-sdk/google": TransportMode.GOOGLE_GENAI,
+    # OpenCode serves its Mistral model on the OpenAI chat route.
+    "@ai-sdk/mistral": TransportMode.OPENAI_CHAT,
 }
 _SUPPORTED_OPENCODE_TRANSPORTS = frozenset(_NATIVE_TRANSPORTS.values())
 
@@ -89,10 +95,10 @@ class OpenCodeModelRoute:
 
 
 _STALE_MODELS: dict[tuple[str, str], str] = {
-    (OPENCODE_ZEN_PROVIDER_ID, "deepseek-v3.2"): "OpenCode Zen no longer lists deepseek-v3.2; use deepseek-v4-flash-free.",
-    (OPENCODE_GO_PROVIDER_ID, "deepseek-v3.2"): "OpenCode Go no longer lists deepseek-v3.2; use deepseek-v4-pro or deepseek-v4-flash.",
-    (OPENCODE_ZEN_PROVIDER_ID, "mimo-v2.5-pro"): "OpenCode Zen no longer lists mimo-v2.5-pro; this model is available through OpenCode Go.",
-    (OPENCODE_ZEN_PROVIDER_ID, "codex-mini-latest"): "OpenCode Zen no longer lists codex-mini-latest; use a current gpt-*-codex model.",
+    (OPENCODE_ZEN_PROVIDER_ID, "deepseek-v3.2"): "OpenCode Console no longer lists deepseek-v3.2; use deepseek-v4-pro.",
+    (OPENCODE_GO_PROVIDER_ID, "deepseek-v3.2"): "OpenCode Go no longer lists deepseek-v3.2; use deepseek-v4-pro or deepseek-v4.1-flash.",
+    (OPENCODE_ZEN_PROVIDER_ID, "mimo-v2.5-pro"): "OpenCode Console no longer lists mimo-v2.5-pro; this model is available through OpenCode Go.",
+    (OPENCODE_ZEN_PROVIDER_ID, "codex-mini-latest"): "OpenCode Console no longer lists codex-mini-latest; use a current gpt-*-codex model.",
 }
 
 _ZEN_STATIC_FALLBACK_IDS: tuple[str, ...] = (
@@ -131,37 +137,32 @@ _ZEN_STATIC_FALLBACK_IDS: tuple[str, ...] = (
     "kimi-k2.5",
     "qwen3.6-plus",
     "qwen3.5-plus",
-    "big-pickle",
-    "deepseek-v4-flash-free",
-    "mimo-v2.5-free",
-    "nemotron-3-super-free",
+    "deepseek-v4-pro",
 )
 
+# As models.dev lists OpenCode Go's paid models (7 Dec), those its routes below serve.
 _GO_STATIC_FALLBACK_IDS: tuple[str, ...] = (
-    "minimax-m2.7",
-    "minimax-m2.5",
-    "kimi-k2.6",
-    "kimi-k2.5",
-    "glm-5.1",
-    "glm-5",
+    "glm-5.4",
+    "glm-5.3",
+    "glm-5.3-flash",
+    "glm-5.2",
+    "kimi-k3.1-pro",
+    "kimi-k3",
     "deepseek-v4-pro",
-    "deepseek-v4-flash",
-    "qwen3.7-max",
-    "qwen3.6-plus",
-    "qwen3.5-plus",
-    "mimo-v2-pro",
-    "mimo-v2-omni",
+    "deepseek-v4.1-flash",
+    "minimax-m3",
+    "minimax-m2.7",
+    "qwen3.8-max",
+    "qwen3.8-flash",
+    "qwen3.7-plus",
+    "mimo-v2.6-pro",
+    "mimo-v2.6-flash",
     "mimo-v2.5-pro",
     "mimo-v2.5",
 )
 
-_ZEN_CHAT_EXACT = {
-    "big-pickle",
-    "deepseek-v4-flash-free",
-    "grok-build-0.1",
-    "nemotron-3-super-free",
-}
-_ZEN_CHAT_PREFIXES = ("glm-", "kimi-", "minimax-", "mimo-")
+_ZEN_CHAT_EXACT = {"grok-build-0.1"}
+_ZEN_CHAT_PREFIXES = ("glm-", "kimi-", "minimax-", "mimo-", "deepseek-")
 _GO_CHAT_PREFIXES = ("glm-", "kimi-", "deepseek-", "mimo-")
 _GO_MESSAGES_PREFIXES = ("minimax-", "qwen3.")
 
@@ -244,6 +245,14 @@ def _with_image_input_metadata(
     if image_input_model_ids is None or route.unsupported_reason:
         return route
     return replace(route, image_input=route.model_id.lower() in image_input_model_ids)
+
+
+def is_free_opencode_model(model_id: str, metadata: Mapping[str, Any] | None = None) -> bool:
+    """A free model, which OpenCode serves only to its own app: a ``-free`` id, or one models.dev prices at nothing."""
+    if str(model_id or "").strip().lower().endswith("-free"):
+        return True
+    cost = metadata.get("cost") if isinstance(metadata, Mapping) else None
+    return isinstance(cost, Mapping) and cost.get("input") == 0 and cost.get("output") == 0
 
 
 def is_opencode_provider(provider_id: str | None) -> bool:
@@ -407,20 +416,25 @@ def opencode_native_model_route(
     )
 
 
-def opencode_base_url(provider_id: str) -> str:
-    if provider_id == OPENCODE_ZEN_PROVIDER_ID:
-        return OPENCODE_ZEN_BASE_URL
-    if provider_id == OPENCODE_GO_PROVIDER_ID:
-        return OPENCODE_GO_BASE_URL
-    raise ValueError(f"Unknown OpenCode provider: {provider_id}")
+def _opencode_root(provider_id: str) -> str:
+    root = _OPENCODE_ROOTS.get(provider_id)
+    if not root:
+        raise ValueError(f"Unknown OpenCode provider: {provider_id}")
+    return root
 
 
-def opencode_anthropic_base_url(provider_id: str) -> str:
-    return opencode_base_url(provider_id).removesuffix("/v1")
+def opencode_base_url(provider_id: str, transport: TransportMode = TransportMode.OPENAI_CHAT) -> str:
+    """The base URL a client for ``transport`` takes: the Anthropic and Google clients add their own version."""
+    root = _opencode_root(provider_id)
+    if transport == TransportMode.ANTHROPIC_MESSAGES:
+        return f"{root}/anthropic"
+    if transport == TransportMode.GOOGLE_GENAI:
+        return f"{root}/google"
+    return f"{root}/openai/v1"
 
 
 def opencode_models_url(provider_id: str) -> str:
-    return f"{opencode_base_url(provider_id)}/models"
+    return f"{_opencode_root(provider_id)}/v1/models"
 
 
 def _display_name(model_id: str) -> str:
@@ -711,8 +725,7 @@ def opencode_route_diagnostics(provider_id: str, model_id: str) -> dict[str, obj
         "provider_id": provider_id,
         "model_id": model_id,
         "selection_ref": model_ref(provider_id, model_id),
-        "base_url": opencode_base_url(provider_id) if is_opencode_provider(provider_id) else "",
-        "anthropic_base_url": opencode_anthropic_base_url(provider_id) if is_opencode_provider(provider_id) else "",
+        "base_url": opencode_base_url(provider_id, transport or TransportMode.OPENAI_CHAT) if is_opencode_provider(provider_id) else "",
         "transport": transport.value if transport else "",
         "unsupported_reason": route.unsupported_reason if route else "OpenCode model has no supported route mapping.",
     }
@@ -726,7 +739,7 @@ def opencode_failure_diagnostics(provider_id: str, model_id: str, exc: BaseExcep
     if "model" in lower and "not supported" in lower:
         hint = "OpenCode says this model is not supported for the configured account or current route. Refresh the catalog and choose a currently listed OpenCode model."
     elif "401" in lower or "unauthorized" in lower or "api key" in lower or "auth" in lower:
-        label = "OpenCode Zen" if provider_id == OPENCODE_ZEN_PROVIDER_ID else "OpenCode Go"
+        label = "OpenCode Console" if provider_id == OPENCODE_ZEN_PROVIDER_ID else "OpenCode Go"
         hint = f"{label} authentication failed. Check the {provider_id} API key."
     elif "404" in lower or "not found" in lower:
         hint = "OpenCode returned 404; the configured model route may be stale or mapped to the wrong transport."

@@ -29,7 +29,9 @@ on :func:`shutdown`. It never keeps a database handle between batches.
   ``scope.resolve``): denied means nothing of that turn is written. A chat that
   is or was incognito (N11) is denied; one that turns incognito while its turn
   runs is asked again with every later batch, and nothing more of that turn is
-  written (what was written before stays, as memories saved before do). It finds the
+  written (what was written before stays, as memories saved before do). A chat where a
+  payment is asked about is treated the same from that moment, except that nothing of the
+  asking turn is kept: what it already wrote proposed the payment. It finds the
   conversation a delegated Agent's thread belongs to (``conversation_id``), the
   parent episode, and the reply the person's message followed (the next-message
   marker, ``Episode.follows_decision_id``).
@@ -331,6 +333,8 @@ class _Sink:
         self.staged: dict[int, _Serialised] = {}
         self.turns: dict[int, Turn] = {}
         self.pictures = False
+        # A turn cut because a payment was asked about in it: its blobs aren't kept.
+        self.cut = False
 
     def blob(self, data: bytes) -> str:
         sha = hashlib.sha256(data).hexdigest()
@@ -744,7 +748,7 @@ class Capture:
     def _write(self, root: Path, items: list[Any]) -> None:
         store = self._store_factory(root)
         sink = _Sink()
-        incognito: dict[str, bool] = {}  # asked once per conversation in a batch
+        stopped: dict[str, str] = {}  # asked once per conversation in a batch
         for item in items:
             try:
                 if isinstance(item, _Retry):
@@ -754,7 +758,7 @@ class Capture:
                 asked = turn.resolved
                 if not self._resolve(turn, store):
                     continue
-                if asked and self._turned_incognito(turn, incognito):
+                if asked and self._stopped_midway(turn, stopped, store, sink):
                     continue
                 if isinstance(item, _End):
                     # A turn that recorded nothing leaves no empty episode (unless it was stopped).
@@ -779,8 +783,9 @@ class Capture:
         if not sink.records:
             return
         store.put_blobs(list(sink.blobs.values()))
-        if store.put_many(sink.records) < len(sink.records):
-            # A chat switched off meanwhile: its records were skipped, so its blobs go too.
+        if store.put_many(sink.records) < len(sink.records) or sink.cut:
+            # A chat switched off meanwhile (its records were skipped), or a turn cut by a payment ask: their
+            # blobs go too.
             store.gc_blobs(sink.blobs)
         for turn in sink.turns.values():
             turn.written = True
@@ -835,17 +840,26 @@ class Capture:
             self._last_turn.popitem(last=False)
         return True
 
-    def _turned_incognito(self, turn: Turn, asked: dict[str, bool]) -> bool:
-        """N11: the turn's chat turned incognito after its scope was decided. Nothing more of the turn is
-        written, including what is queued now; what was written before stays."""
+    def _stopped_midway(self, turn: Turn, asked: dict[str, str], store: LearningStore, sink: _Sink) -> bool:
+        """The turn's chat turned incognito (N11), or a payment was asked about in it, after its scope was
+        decided. Nothing more of the turn is written, including what is queued now. What was written before
+        incognito stays (it was said openly); a payment's turn keeps nothing, since what it wrote already
+        proposed the payment, and when the writer reached it mustn't matter."""
 
         from row_bot.learning import scope
 
         for thread in dict.fromkeys((turn.thread_id, turn.conversation_id)):
             if thread not in asked:
-                asked[thread] = scope.is_incognito([thread], lookup=self._lookup)
+                asked[thread] = ("incognito" if scope.is_incognito([thread], lookup=self._lookup) else
+                                 "payment" if scope.is_payment_chat([thread], lookup=self._lookup) else "")
             if asked[thread]:
                 turn.allowed = False
+                if asked[thread] == "payment":
+                    store.purge_episode(turn.episode_id)
+                    sink.records = [record for record in sink.records
+                                    if getattr(record, "episode_id", None) != turn.episode_id]
+                    sink.turns.pop(id(turn), None)
+                    sink.cut = True
                 return True
         return False
 

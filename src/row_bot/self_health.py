@@ -50,6 +50,7 @@ def fix_words(fix: dict | None) -> str:
     verb = {
         "restart_channel": f"Restart {name}",
         "reconnect_account": f"Reconnect {name}",
+        "check_key": f"Check the {name} key",
         "choose_model": "Choose a model",
         "choose_folder": "Choose a folder",
         "check_again": f"Check {name} again",

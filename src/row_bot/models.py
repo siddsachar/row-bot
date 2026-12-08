@@ -3410,6 +3410,7 @@ def _fetch_opencode_models(
     from row_bot.providers.auth_store import get_provider_secret
     from row_bot.providers.catalog import model_info_to_cache_entry
     from row_bot.providers.opencode import (
+        is_free_opencode_model,
         list_opencode_model_infos,
         opencode_model_info,
         opencode_models_url,
@@ -3474,6 +3475,8 @@ def _fetch_opencode_models(
         if not model_id or model_id in seen:
             continue
         seen.add(model_id)
+        if is_free_opencode_model(model_id, registry.models.get(model_id)):
+            continue
         route = opencode_native_model_route(provider_id, item, registry)
         if route is None:
             package = opencode_native_package(registry, model_id) or "<missing>"
