@@ -6839,6 +6839,22 @@ def create_router(
         result = await call(read, service, conversation_id, body.message_id, body.surface_id, body.refresh)
         return await respond(request, dto.SurfaceData, result)
 
+    @router.get("/conversations/{conversation_id}/products/{product_id}/images/{number}")
+    async def product_image(conversation_id: str, product_id: str, number: int, request: Request) -> Response:
+        """A photo of a product Row-Bot read in this chat (J3): fetched through the safe fetcher as a card shows
+        it, for this chat only, and served only as PNG, JPEG, WebP or GIF."""
+        current = await session(request, lane="view")
+        await readable_conversation(conversation_id)
+        from row_bot import product_reader
+
+        found = await call(product_reader.image, conversation_id, product_id, number)
+        if found is None:
+            raise ProtocolError("resource_unavailable", 404)
+        security.session(await _context(request), current.id, current.csrf)
+        data, kind = found
+        return Response(data, media_type=kind, headers={
+            **HEADERS, "Content-Disposition": "inline", "Content-Security-Policy": "default-src 'none'; sandbox"})
+
     @router.get("/boards")
     async def board_view(request: Request) -> JSONResponse:
         """The Home Board (generative UI): pinned surfaces, each the latest drawing in its chat."""
