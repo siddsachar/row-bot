@@ -229,6 +229,9 @@ def test_the_linux_uninstaller_removes_the_app_and_leaves_the_profile(tmp_path):
     profile = home / ".row-bot"
     profile.mkdir(parents=True)
     (profile / "threads.db").write_text("keep", encoding="utf-8")
+    files = home / "Documents" / "Row-Bot"
+    files.mkdir(parents=True)
+    (files / "notes.txt").write_text("keep", encoding="utf-8")
     (xdg / "row-bot" / "releases" / "1.0.0").mkdir(parents=True)
     (xdg / "applications").mkdir(parents=True)
     (xdg / "applications" / "ai.row-bot.RowBot.desktop").write_text("x", encoding="utf-8")
@@ -248,6 +251,10 @@ def test_the_linux_uninstaller_removes_the_app_and_leaves_the_profile(tmp_path):
     assert not (xdg / "row-bot").exists()
     assert not (home / ".local" / "bin" / "row-bot").exists()
     assert not (xdg / "applications" / "ai.row-bot.RowBot.desktop").exists()
+    # It says what stays, with sizes (S10).
+    assert f"Chats, memories, settings and downloads: {profile} (" in result.stdout
+    assert f"Your files: {files} (" in result.stdout
+    assert (files / "notes.txt").read_text(encoding="utf-8") == "keep"
 
 
 _FAKE_CURL = """#!/usr/bin/env bash
