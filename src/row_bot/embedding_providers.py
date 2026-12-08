@@ -476,17 +476,29 @@ def get_embedding_provider_for_recall(config: dict[str, Any] | None = None) -> A
     )
 
 
-def _require_cached_snapshot(model_key: str) -> pathlib.Path:
-    """Resolve a model to a local path without allowing network access."""
-    from huggingface_hub import snapshot_download
+def embeddings_cache_dir() -> pathlib.Path:
+    """Where local embedding models are downloaded: in the models-and-runtimes location, so Settings › Storage
+    counts them and a move takes them along (S10)."""
+    from row_bot.data_paths import downloads_dir
 
-    return pathlib.Path(
-        snapshot_download(
-            repo_id=str(LOCAL_MODELS[model_key]["model"]),
-            local_files_only=True,
-            ignore_patterns=list(_LOCAL_MODEL_DOWNLOAD_IGNORE_PATTERNS),
-        )
-    )
+    return downloads_dir() / "cache" / "embeddings"
+
+
+def _require_cached_snapshot(model_key: str) -> pathlib.Path:
+    """Resolve a model to a local path without allowing network access: Row-Bot's own copy, else one downloaded
+    before 5.5 into the shared Hugging Face cache, which other apps may use too, so it is left where it is."""
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    request = {
+        "repo_id": str(LOCAL_MODELS[model_key]["model"]),
+        "local_files_only": True,
+        "ignore_patterns": list(_LOCAL_MODEL_DOWNLOAD_IGNORE_PATTERNS),
+    }
+    try:
+        return pathlib.Path(snapshot_download(cache_dir=str(embeddings_cache_dir()), **request))
+    except LocalEntryNotFoundError:
+        return pathlib.Path(snapshot_download(**request))
 
 
 def _cached_snapshot(model_key: str) -> pathlib.Path | None:
@@ -534,7 +546,7 @@ def retry_local_embedding_load() -> dict[str, Any]:
 
 
 def download_local_embedding_model(model_key: str, *, repair: bool = False) -> pathlib.Path:
-    """Explicitly download or repair a selected model in the Hugging Face cache."""
+    """Explicitly download or repair a selected model into Row-Bot's models folder."""
     if model_key not in LOCAL_MODELS:
         raise ValueError(f"Unknown local embedding model: {model_key}")
     if not repair:
@@ -546,6 +558,7 @@ def download_local_embedding_model(model_key: str, *, repair: bool = False) -> p
     path = pathlib.Path(
         snapshot_download(
             repo_id=str(LOCAL_MODELS[model_key]["model"]),
+            cache_dir=str(embeddings_cache_dir()),
             local_files_only=False,
             force_download=bool(repair),
             ignore_patterns=list(_LOCAL_MODEL_DOWNLOAD_IGNORE_PATTERNS),
