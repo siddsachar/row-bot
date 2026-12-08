@@ -559,35 +559,46 @@ class ComputerUseService:
 
     def _ask_first(self, session: _Session, consequence: policy.Consequence,
                    point: tuple[float, float] | None) -> None:
+        from row_bot.tools.approval_gate import call_binding
+
+        payload = policy.approval_request(consequence)
         self._approve(
             session,
-            policy.approval_request(consequence),
+            payload,
             risks=(consequence.risk,),
             blocked_message=(f"BLOCKED: {consequence.question()[:-1]} needs approval, and this chat is on "
                              "Block. Ask the person to do it themselves, or to change the approval level."),
             cancelled_message=f"The person said no; Row-Bot didn't {consequence.doing}.",
             mark=point,
+            # Money is the person's own at every level, bound to exactly this click (PAY0).
+            payment=call_binding("computer", {**payload["args"], "doing": consequence.doing})
+            if consequence.moves_money else "",
         )
 
     def _approve(self, session: _Session, payload: dict[str, Any], *, risks: tuple[str, ...], blocked_message: str,
-                 cancelled_message: str, mark: tuple[float, float] | None = None) -> str:
+                 cancelled_message: str, mark: tuple[float, float] | None = None, payment: str = "") -> str:
         """Get an approval by the chat's level: its approval line, or a ``ComputerError`` with the refusal.
 
         While the person may be asked, the session waits (the bar says so, and their mouse and keyboard
         don't count as using the computer); once they've answered, they get a moment to let go of the mouse.
+        *payment*: the binding of a click that moves money, which only the person approves, at every level.
         """
 
         from row_bot.approval_policy import normalize_approval_mode
-        from row_bot.tools.approval_gate import approval_check, current_approval_mode
+        from row_bot.tools.approval_gate import approval_check, current_approval_mode, payment_approval
 
-        waits = normalize_approval_mode(current_approval_mode()) != "full"
+        waits = bool(payment) or normalize_approval_mode(current_approval_mode()) != "full"
         with self._lock:
             session.mark = mark
         if waits:
             self._set_state(session, "waiting_approval", "Row-Bot is waiting for your OK in the chat")
         try:
-            refusal, line = approval_check(payload, risks=risks, blocked_message=blocked_message,
-                                           cancelled_message=cancelled_message)
+            if payment:
+                refusal, line = payment_approval(payload, binding=payment, blocked_message=blocked_message,
+                                                 cancelled_message=cancelled_message)
+            else:
+                refusal, line = approval_check(payload, risks=risks, blocked_message=blocked_message,
+                                               cancelled_message=cancelled_message)
         except GraphBubbleUp:
             raise  # The turn waits on the card: the session waits with it, ring and all.
         except BaseException:

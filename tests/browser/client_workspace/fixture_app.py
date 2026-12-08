@@ -377,6 +377,10 @@ def _n12_stream(text: str, config: dict):
         _N12_PENDING[thread] = (pay_id, pay)
         card = approval_request("browser_click", Consequence("pay", "homecover.example", "Confirm and pay £60"),
                                 url="https://homecover.example/claim/5")
+        # Money is the person's own at every level (PAY0): the card the gate asks with.
+        card = {**card, "person_only": True, "binding": fixture_id(identity + ":pay-binding"), "risk_class": "high",
+                "description": card["description"] + "\nOnly you can approve payments.",
+                "review": {"decision": "ask", "reason": "Only you can approve payments."}}
         yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"), **card}]
     finally:
         call["quiesced"] = True

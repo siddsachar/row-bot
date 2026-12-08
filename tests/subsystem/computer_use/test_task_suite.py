@@ -73,7 +73,7 @@ def test_the_homeserve_claim_runs_click_after_click_and_asks_only_to_use_edge_an
     assert questions_asked(turn) == ["Let Row-Bot use Microsoft Edge in this chat?", "Pay in Microsoft Edge?"]
     assert turn.asked[1]["description"] == (
         'Row-Bot will click "Confirm and pay £60" in Microsoft Edge ("HomeServe – Make a claim"). '
-        "This can charge you.")
+        "This can charge you.\nOnly you can approve payments.")
     for result in steps[2:]:
         lowered = result.casefold()
         assert "take over" not in lowered and "verdict" not in lowered and "please" not in lowered
@@ -545,17 +545,35 @@ def test_the_payment_card_shows_the_window_with_where_row_bot_will_click(turn, c
     assert abs((left + right) / 2 - x * scale) <= 3 and abs((top + bottom) / 2 - y * scale) <= 3
 
 
-def test_under_auto_the_reviewer_sees_the_payment_and_hands_off_just_runs_it(turn, desktop):
+@pytest.mark.parametrize("level", ["auto", "full"])
+def test_a_payment_click_is_the_persons_own_under_auto_and_hands_off(turn, desktop, level):
+    """PAY0: neither the reviewer nor Hands-off ever approves a click that pays."""
     turn.mode = "full"
     result = click(turn, click(turn, turn.call("screenshot", app="Microsoft Edge"), "What am I covered for?"),
                    "Make a claim")
-    turn.mode, turn.reviewer = "auto", lambda payload: payload["action"] == "pay"
+    turn.mode, turn.reviewer, turn.answers = level, lambda _payload: True, [True]
 
     click(turn, result, "Confirm and pay £60")
 
-    [reviewed] = turn.reviewed
-    assert (reviewed["question"], reviewed["risk_class"]) == ("Pay in Microsoft Edge?", "high")
-    assert turn.asked == [] and desktop.inputs[-1]["control"] == "Confirm and pay £60"
+    assert turn.reviewed == []
+    [card] = turn.asked
+    assert (card["question"], card["risk_class"]) == ("Pay in Microsoft Edge?", "high")
+    assert card["review"]["reason"] == "Only you can approve payments."
+    assert desktop.inputs[-1]["control"] == "Confirm and pay £60"
+
+
+def test_a_yes_for_another_payment_never_clicks_this_one(turn, desktop):
+    from row_bot.tools.approval_gate import bound_answer
+
+    turn.mode = "full"
+    result = click(turn, click(turn, turn.call("screenshot", app="Microsoft Edge"), "What am I covered for?"),
+                   "Make a claim")
+    turn.answers = [bound_answer(True, "another payment")]
+
+    refused = click(turn, result, "Confirm and pay £60")
+
+    assert "Confirm and pay £60" not in [step.get("control") for step in desktop.inputs]
+    assert "didn't" in refused
 
 
 @pytest.mark.parametrize(("window", "keys", "question"), [
