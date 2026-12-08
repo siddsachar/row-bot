@@ -40,6 +40,7 @@ _SHAPES: tuple[tuple[str, str], ...] = (
     ("google", r"AIza[0-9A-Za-z_-]{35}"),
     ("xai", r"xai-[A-Za-z0-9]{20,}"),
     ("groq", r"gsk_[A-Za-z0-9]{20,}"),
+    ("opencode_zen", r"oc_sk_[A-Za-z0-9_-]{20,}"),
     (_NOT_A_MODEL_KEY, r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"),
     (_NOT_A_MODEL_KEY, r"xox[abprs]-[A-Za-z0-9-]{10,}"),
     (_NOT_A_MODEL_KEY, r"hf_[A-Za-z0-9]{30,}"),

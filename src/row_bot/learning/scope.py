@@ -27,6 +27,9 @@ denied.
 incognito, so nothing of it is read from then on. A delegated Agent's thread answers for the chat
 that started it. What Learning recorded before the chat turned incognito stays, as memories already
 saved from it stay (the dataset still uses it; "Don't learn from this chat" deletes it).
+
+**Payment chats.** Learning records nothing of a chat from the moment a payment is asked about in it
+(``threads.mark_payment_asked``, by incognito's rule): totals, shops, cards and order numbers stay out.
 """
 
 from __future__ import annotations
@@ -57,6 +60,7 @@ LEARNING_OFF = "learning_off"
 LEARNING_PAUSED = "learning_paused"
 CHAT_OPTED_OUT = "chat_opted_out"
 INCOGNITO_CHAT = "incognito_chat"
+PAYMENT_CHAT = "payment_chat"
 UNKNOWN_SOURCE = "unknown_source"
 BACKGROUND_WORK = "background_work"
 SHARED_CONVERSATION = "shared_conversation"
@@ -99,6 +103,8 @@ class SourceFacts:
     historical: bool = False
     # The conversation (or the one a delegated Agent's thread belongs to) is or was incognito (N11).
     incognito: bool = False
+    # A payment was asked about in the conversation (or the one a delegated Agent's thread belongs to).
+    payment: bool = False
 
 
 @dataclass(frozen=True)
@@ -129,6 +135,8 @@ def decide(facts: SourceFacts, settings: ScopeSettings, *, opted_out: bool = Fal
         return _deny(CHAT_OPTED_OUT)
     if facts.incognito:
         return _deny(INCOGNITO_CHAT)
+    if facts.payment:
+        return _deny(PAYMENT_CHAT)
     if facts.conversation == "background":
         return _deny(BACKGROUND_WORK)
     if facts.conversation not in ("app", "channel", "workflow"):
@@ -174,6 +182,8 @@ class ThreadInfo:
     shared: bool | None = None
     # Incognito now, or turned off after being incognito (N11 keeps where): never recorded.
     incognito: bool = False
+    # A payment was asked about here: never recorded from then on.
+    payment: bool = False
 
 
 class ThreadLookup(Protocol):
@@ -183,6 +193,10 @@ class ThreadLookup(Protocol):
 
     def incognito(self, thread_id: str) -> bool:
         """Only :attr:`ThreadInfo.incognito` (capture asks it again while a turn runs)."""
+        ...
+
+    def payment(self, thread_id: str) -> bool:
+        """Only :attr:`ThreadInfo.payment` (capture asks it again while a turn runs)."""
         ...
 
 
@@ -196,6 +210,11 @@ class SavedThreads:
         state = threads.incognito_state(thread_id)
         return state.incognito or state.boundary is not None
 
+    def payment(self, thread_id: str) -> bool:
+        from row_bot import threads
+
+        return threads.payment_asked(thread_id)
+
     def thread(self, thread_id: str) -> ThreadInfo:
         from row_bot import threads
 
@@ -203,6 +222,7 @@ class SavedThreads:
         if not context.get("exists"):
             return ThreadInfo(exists=False)
         incognito = self.incognito(thread_id)
+        payment = self.payment(thread_id)
         thread_type = str(context.get("thread_type") or "")
         parent = ""
         if thread_type == "agent_child":
@@ -224,7 +244,7 @@ class SavedThreads:
             logger.debug("Learning could not read a conversation's channel", exc_info=True)
             # Unknown origin: treat it as a channel conversation we can't classify.
             return ThreadInfo(exists=True, thread_type=thread_type, parent_thread_id=parent,
-                              channel="", shared=None, incognito=incognito)
+                              channel="", shared=None, incognito=incognito, payment=payment)
         if ref:
             channel = str(ref.get("channel") or "")
             target = str(ref.get("target") or "")
@@ -241,6 +261,7 @@ class SavedThreads:
             channel_target=target,
             shared=shared,
             incognito=incognito,
+            payment=payment,
         )
 
     def owner_identity(self, channel: str) -> str:
@@ -300,7 +321,7 @@ def describe_thread(
     try:
         current = clean
         info = source.thread(current)
-        incognito = info.incognito
+        incognito, payment = info.incognito, info.payment
         for _ in range(_MAX_AGENT_DEPTH):
             if not info.exists or info.thread_type != "agent_child":
                 break
@@ -308,7 +329,7 @@ def describe_thread(
                 return SourceFacts("unknown", thread_id=clean, goal=goal, historical=historical)
             current = info.parent_thread_id
             info = source.thread(current)
-            incognito = incognito or info.incognito
+            incognito, payment = incognito or info.incognito, payment or info.payment
         else:
             return SourceFacts("unknown", thread_id=clean, goal=goal, historical=historical)
         if not info.exists or info.thread_type == "agent_child":
@@ -316,7 +337,7 @@ def describe_thread(
                                historical=historical)
         if info.thread_type in BACKGROUND_THREAD_TYPES:
             return SourceFacts("background", thread_id=clean, root_thread_id=current, goal=goal,
-                               historical=historical, incognito=incognito)
+                               historical=historical, incognito=incognito, payment=payment)
         if info.channel is not None:
             channel = info.channel
             with_owner = (
@@ -334,10 +355,11 @@ def describe_thread(
                 goal=goal,
                 historical=historical,
                 incognito=incognito,
+                payment=payment,
             )
         conversation: Conversation = "workflow" if info.is_workflow else "app"
         return SourceFacts(conversation, thread_id=clean, root_thread_id=current, goal=goal,
-                           historical=historical, incognito=incognito)
+                           historical=historical, incognito=incognito, payment=payment)
     except Exception:
         logger.debug("Learning could not classify a conversation; denying", exc_info=True)
         return SourceFacts("unknown", thread_id=clean, goal=goal, historical=historical)
@@ -403,6 +425,14 @@ def is_incognito(thread_ids: Iterable[str], *, lookup: ThreadLookup | None = Non
     return any(source.incognito(thread) for thread in dict.fromkeys(filter(None, thread_ids)))
 
 
+def is_payment_chat(thread_ids: Iterable[str], *, lookup: ThreadLookup | None = None) -> bool:
+    """Whether a payment was asked about in any of these conversations: capture asks it again for a turn that
+    is already being written, so the turn that asks records nothing more."""
+
+    source = lookup or SavedThreads()
+    return any(source.payment(thread) for thread in dict.fromkeys(filter(None, thread_ids)))
+
+
 def set_chat_opt_out(thread_id: str, opted_out: bool, *, store: LearningStore | None = None) -> int:
     """"Don't learn from this chat": opting out purges what Learning recorded from
     it; opting back in restores nothing. Returns how many records were purged."""
@@ -439,6 +469,7 @@ __all__ = [
     "OWNER_SECRETS",
     "OWNER_UNKNOWN",
     "PAST_CHATS_OFF",
+    "PAYMENT_CHAT",
     "SHARED_CONVERSATION",
     "SavedThreads",
     "ScopeDecision",
@@ -452,6 +483,7 @@ __all__ = [
     "decide",
     "describe_thread",
     "is_incognito",
+    "is_payment_chat",
     "resolve",
     "set_chat_opt_out",
 ]

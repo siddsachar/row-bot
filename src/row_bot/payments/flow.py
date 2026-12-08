@@ -71,6 +71,9 @@ def pay(payment: Payment, provider: Provider, *, ask: AskPerson = ask_person,
     clear answer, as the provider now says it went.
     """
 
+    from row_bot.tools.approval_gate import note_payment_chat
+
+    note_payment_chat()  # An allowance's payment too, one refused without asking, and one while paused.
     if not payments.is_enabled():
         # Off or paused: nothing is recorded, and nothing pays.
         reason = "Payments are paused." if payments.is_paused() else "Payments are off."

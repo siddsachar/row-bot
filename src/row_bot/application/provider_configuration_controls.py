@@ -299,8 +299,11 @@ def _execute_probe(owner_id: str, key: str, command: dict, validate: Callable[[]
             custom.refresh_custom_endpoint_models(endpoint_id, validate=authority, strict=True)
     except endpoint_addresses.EndpointAddressRefused as exc:
         failure = exc.code
-    except ProviderConfigError:
-        raise
+    except ProviderConfigError as exc:
+        # Out of time: a busy server (a model still loading) says nothing of what it can do (R10).
+        if exc.code != "provider_probe_limit":
+            raise
+        failure = "endpoint_slow"
     except Exception as exc:
         failure = ("endpoint_key_rejected" if custom.key_rejected(exc)
                    else "endpoint_key_missing" if isinstance(exc, custom.EndpointKeyMissing)
@@ -310,12 +313,14 @@ def _execute_probe(owner_id: str, key: str, command: dict, validate: Callable[[]
     if failure:
         # The endpoint didn't answer, refused the key, or its address was refused (B114, H16).
         # Nothing was published, so the outcome is definite: the endpoint reads Unavailable
-        # and the command is refused with the reason, instead of staying unconfirmed forever.
-        custom._store_custom_endpoint_probe(
-            endpoint_id,
-            {"classification": "unavailable", "ok": False, "models_ok": False, "errors": [f"models: {failure}"]},
-            validate=authority,
-        )
+        # and the command is refused with the reason, instead of staying unconfirmed forever. One that was
+        # only too slow keeps its last check.
+        if failure != "endpoint_slow":
+            custom._store_custom_endpoint_probe(
+                endpoint_id,
+                {"classification": "unavailable", "ok": False, "models_ok": False, "errors": [f"models: {failure}"]},
+                validate=authority,
+            )
         admissions.reject_command(owner_id, key, failure)
         raise ProviderConfigError(failure) from None
     with provider_config_transaction():

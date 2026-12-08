@@ -12,7 +12,7 @@ test('a delayed real observer exhausts history without delaying the producer or 
   page,
   browser,
 }, info) => {
-  test.setTimeout(300_000);
+  test.setTimeout(420_000); // Room for the producer's 120 s and the transcript's 180 s below.
   const conversation = await newConversation(page);
   const origin = new URL(page.url()).origin;
   const slowContext = await browser.newContext({
@@ -140,13 +140,15 @@ test('a delayed real observer exhausts history without delaying the producer or 
       page.getByRole('status').filter({ hasText: /^Draft saved$/ }),
     ).toBeVisible();
     await page.getByRole('button', { name: 'Send', exact: true }).click();
+    // A slow runner emits all 5000 in more than a minute (8 Dec, run 48127013019: 4,811 after 60 s;
+    // the 30 Nov nightly showed 3,118 after 60 s). A producer the observer blocks stalls far short.
     await expect
       .poll(
         async () =>
           (await fixtureState(page)).calls
             .filter((item) => item.conversation_id === conversation)
             .at(-1)?.emitted_tokens,
-        { timeout: 60_000 },
+        { timeout: 120_000 },
       )
       .toBe(5000);
     call = (await fixtureState(page)).calls

@@ -303,6 +303,26 @@ def test_nested_probe_stage_cannot_restart_overall_deadline(store, monkeypatch):
         custom._endpoint_timeout(inner, 15)
 
 
+def test_a_probe_that_runs_out_of_time_ends_definitely_and_keeps_the_last_check(store, monkeypatch):
+    """R10: a probe of a busy server (a model still loading) ran out of time with a code nothing mapped, stayed
+    unconfirmed and left Probe disabled until a restart. It is refused as too slow now, and the endpoint keeps
+    the check it had: being slow once says nothing of what it can do."""
+    execute(command())
+    before = custom.get_custom_endpoint("synthetic").get("last_probe")
+
+    def too_slow(*_args, **_kwargs):
+        raise custom.EndpointAuthorityError("provider_probe_limit")
+
+    monkeypatch.setattr(custom, "_probe_request", too_slow)
+    probe = command("provider.endpoint.probe", {"endpoint_id": "synthetic"})
+    with pytest.raises(config.ProviderConfigError, match="endpoint_slow"):
+        execute(probe)
+    receipt = controls.read_provider_configuration_receipt(
+        owner_id="owner", command_id=probe["command_id"], validate=lambda: None)
+    assert receipt["status"] == "rejected"
+    assert custom.get_custom_endpoint("synthetic").get("last_probe") == before
+
+
 def test_an_unreachable_endpoint_refresh_ends_definitely_and_says_so(store, monkeypatch):
     """B114: a refresh of an endpoint that doesn't answer stayed "unconfirmed"
     forever (the list hid behind "Check again" until a reload) and the
