@@ -9,6 +9,7 @@ import {
   Archive,
   ArrowUpRight,
   CheckCircle2,
+  Files,
   FlaskConical,
   Folder,
   FolderOpen,
@@ -362,7 +363,21 @@ const AREA_ICONS: Record<string, ReactNode> = {
   videos: <Video size={16} aria-hidden />,
   backups: <Archive size={16} aria-hidden />,
   logs: <ScrollText size={16} aria-hidden />,
+  duplicates: <Files size={16} aria-hidden />,
 };
+
+/** What Free up leaves, by area: the clean-up rule, or the received files' own copies. */
+function staysWords(area: StorageAreaView): string {
+  return area.area_id === 'duplicates'
+    ? 'Their copies in your workspace’s Received Files stay.'
+    : 'The newest 3 of each kind stay, and anything from the last 30 days.';
+}
+
+/** Models have their own section above; duplicate received files show only while there are some. */
+function listed(area: StorageAreaView): boolean {
+  if (area.area_id === 'models') return false;
+  return area.area_id !== 'duplicates' || (area.size_bytes ?? 0) > 0;
+}
 
 /** An area's size: empty, under a megabyte, or as a file manager says it. */
 function areaSize(bytes: number): string {
@@ -440,8 +455,7 @@ function FreeUp({
     }
   }
 
-  const stays =
-    'The newest 3 of each kind stay, and anything from the last 30 days.';
+  const stays = staysWords(area);
   return (
     <div
       className="storage-free-up"
@@ -598,7 +612,7 @@ export function StorageAreas() {
       {view && (
         <ul className="storage-area-list" aria-label="What Row-Bot keeps">
           {view.areas
-            .filter((area) => area.area_id !== 'models')
+            .filter((area) => listed(area) || freeing === area.area_id)
             .map((area) => (
               <li key={area.area_id}>
                 <SettingsItem

@@ -9,7 +9,8 @@ Nothing else is ever touched: never the person's chats, files, media or models, 
 sandbox's own folder (its own Row-Bot cleans up after itself), and never a link. Video drafts are the video
 projects' own to keep. Each pass that deletes something, or gives a sandbox notice, says so in Activity.
 
-Settings › Storage frees one area now by the same rule (``free_up``), after showing what goes (``leftovers``).
+Settings › Storage frees one area now by the same rule (``free_up``), after showing what goes (``leftovers``). It
+also offers, once, to delete the second copies of received files kept before 5.5 (``DUPLICATES``; S2's tidy).
 """
 
 from __future__ import annotations
@@ -29,7 +30,8 @@ KEEP_NEWEST = 3
 OLDER_THAN_DAYS = 30
 _DAY = 86400.0
 # The Storage page's areas these are freed from (S1).
-BACKUPS, LOGS = "backups", "logs"
+BACKUPS, LOGS, DUPLICATES = "backups", "logs", "duplicates"
+_DUPLICATE_WORDS = ("duplicate received file", "duplicate received files")
 
 
 @dataclass(frozen=True)
@@ -140,11 +142,44 @@ def _note(label: str, summary: str) -> None:
         decisions=({"stage": "decided", "label": label, "description": summary},)))
 
 
+def duplicate_received_files() -> list[Path]:
+    """Copies in Row-Bot's inbox of files sent in chat apps that are also, byte for byte, in the workspace's Received
+    Files: before 5.5 each was kept twice (S2). Only the inbox copy is Row-Bot's to delete; never a link."""
+    import filecmp
+
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    workspace = _workspace()
+    inbox = get_row_bot_data_dir(create=False) / "inbox"
+    if workspace is None or _linked(inbox):
+        return []
+    received: dict[int, list[Path]] = {}
+    try:
+        for path in (workspace / "Received Files").iterdir():
+            if path.is_file() and not _linked(path):
+                received.setdefault(path.stat().st_size, []).append(path)
+        copies = [path for path in inbox.iterdir() if path.is_file() and not _linked(path)]
+    except OSError:
+        return []
+    found = []
+    for copy in copies:
+        try:
+            if any(filecmp.cmp(copy, twin, shallow=False) for twin in received.get(copy.stat().st_size, [])):
+                found.append(copy)
+        except OSError:
+            continue
+    return found
+
+
 def leftovers(*, area: str | None = None, now: float | None = None) -> list[Leftover]:
     """What the rule takes now, in one area (``BACKUPS``, ``LOGS``) or all: of each kind, past the newest
-    ``KEEP_NEWEST``, those older than ``OLDER_THAN_DAYS``."""
+    ``KEEP_NEWEST``, those older than ``OLDER_THAN_DAYS``. ``DUPLICATES`` (only when asked for by name, never in the
+    daily pass): every duplicate received file."""
     from row_bot.data_paths import downloads_dir, get_row_bot_data_dir
     from row_bot.video_projects import projects_root
+
+    if area == DUPLICATES:
+        return [Leftover(_DUPLICATE_WORDS, DUPLICATES, path, _size(path)) for path in duplicate_received_files()]
 
     moment = time.time() if now is None else now
     data = get_row_bot_data_dir(create=False)
@@ -168,22 +203,24 @@ def _delete_all(items: list[Leftover]) -> list[Leftover]:
     return [item for item in items if _delete(item.path)]
 
 
-def _say_deleted(gone: list[Leftover]) -> None:
+def _say_deleted(gone: list[Leftover], stays: str = f"The newest {KEEP_NEWEST} of each are kept.") -> None:
     from row_bot import disk_space
 
     if not gone:
         return
     listed = ", ".join(words for words, _size in counted(gone))
     freed = sum(item.size for item in gone)
-    _note("Cleaned up Row-Bot's old leftovers",
-          f"Deleted {listed} ({disk_space.size_words(freed)}). The newest {KEEP_NEWEST} of each are kept.")
+    _note("Cleaned up Row-Bot's old leftovers", f"Deleted {listed} ({disk_space.size_words(freed)}). {stays}")
     logger.info("Cleaned up Row-Bot's leftovers: %s, %d bytes", listed, freed)
 
 
 def free_up(area: str, *, now: float | None = None) -> list[Leftover]:
     """Settings › Storage › Free up (S1): the rule now, in one area; what was deleted, said in Activity too."""
     gone = _delete_all(leftovers(area=area, now=now))
-    _say_deleted(gone)
+    if area == DUPLICATES:
+        _say_deleted(gone, "Their copies in Received Files stay.")
+    else:
+        _say_deleted(gone)
     return gone
 
 

@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
@@ -131,4 +131,32 @@ it('has no Open folder button on another device', async () => {
   expect(
     screen.queryByRole('button', { name: /^Open the / }),
   ).not.toBeInTheDocument();
+});
+
+it('offers to free up duplicate received files only while there are some, keeping the Received Files copies', async () => {
+  const user = userEvent.setup();
+  const withDuplicates = (size: number): StorageView => ({
+    ...storage(true),
+    areas: [
+      ...storage(true).areas,
+      area('duplicates', 'Duplicate received files', 'free_up', size),
+    ],
+  });
+  setup([withDuplicates(0)]);
+  await screen.findByText('2.4 GB');
+  expect(screen.queryByText('Duplicate received files')).not.toBeInTheDocument();
+
+  cleanup();
+  setup([withDuplicates(80_000_000)]);
+  const row = (await screen.findByText('Duplicate received files')).closest('li')!;
+  await user.click(
+    within(row).getByRole('button', { name: 'Free up duplicate received files' }),
+  );
+  const check = await within(row).findByRole('group', {
+    name: 'Free up duplicate received files',
+  });
+  expect(check).toHaveTextContent(
+    'Their copies in your workspace’s Received Files stay.',
+  );
+  expect(check).not.toHaveTextContent('The newest 3');
 });

@@ -4665,7 +4665,7 @@ class DownloadsMovePlan(WireModel):
     started: bool
 
 
-StorageAreaId = Literal["chats", "models", "learning", "sandboxes", "videos", "backups", "logs"]
+StorageAreaId = Literal["chats", "models", "learning", "sandboxes", "videos", "backups", "logs", "duplicates"]
 
 
 class StorageAreaView(WireModel):

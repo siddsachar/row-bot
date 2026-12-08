@@ -60,8 +60,8 @@ def _chats() -> tuple[list[Path], list[Path]]:
     data, workspace = _data(), _workspace()
     own = [data / name for name in ("media", "thread_ui", "memory_vectors", "vector_store", "vault", "document_index",
                                     "document_ingestion")]
-    own += _starting(data, "threads.db", "memory.db")
-    leave = _starting(data, "memory.db.pre-")
+    own += _starting(data, "threads.db", "memory.db") + [data / "inbox"]
+    leave = _starting(data, "memory.db.pre-") + _duplicates()[0]
     if workspace is not None:
         own.append(workspace)
         leave.append(workspace / "Backups")
@@ -73,6 +73,12 @@ def _models() -> tuple[list[Path], list[Path]]:
 
     root = downloads_dir()
     return [root / name for name in DOWNLOAD_FOLDERS], [_data() / name for name in STAYS_IN_DATA_FOLDER]
+
+
+def _duplicates() -> tuple[list[Path], list[Path]]:
+    from row_bot.storage_cleanup import duplicate_received_files
+
+    return duplicate_received_files(), []
 
 
 def _learning() -> tuple[list[Path], list[Path]]:
@@ -131,6 +137,9 @@ AREAS: tuple[Area, ...] = (
          _backups, _backups_folder),
     Area("logs", "Logs and caches", "Logs, crash reports, catalogs Row-Bot keeps to start faster, and unfinished "
          "temporary files.", "free_up", _logs, lambda: _data() / "logs"),
+    # S2's one-time tidy: the page shows it only while there are some.
+    Area("duplicates", "Duplicate received files", "Second copies Row-Bot kept of files sent to you in chat apps.",
+         "free_up", _duplicates),
 )
 FREE_UP_AREAS = frozenset(area.area_id for area in AREAS if area.action == "free_up")
 

@@ -23,7 +23,8 @@
             "sandboxes",
             "videos",
             "backups",
-            "logs"
+            "logs",
+            "duplicates"
           ],
           "title": "Area Id",
           "type": "string"

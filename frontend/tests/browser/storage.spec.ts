@@ -93,10 +93,11 @@ test('each area shows its size, and Free up shows what goes before it deletes', 
   await page.goto('/app-v2/settings/storage');
   const section = page.locator('[data-setting-anchor="storage-areas"]');
   const list = section.getByRole('list', { name: 'What Row-Bot keeps' });
-  await expect(list.getByRole('listitem')).toHaveCount(6);
   await expect(
     list.getByRole('status', { name: 'Working out the size' }),
   ).toHaveCount(0, { timeout: 15_000 });
+  // Six areas, and the duplicate received files while there are some.
+  await expect(list.getByRole('listitem')).toHaveCount(7);
   await section.scrollIntoViewIfNeeded();
   await shoot(page, info, 'storage-areas');
 
@@ -116,4 +117,21 @@ test('each area shows its size, and Free up shows what goes before it deletes', 
   await expect(check).toContainText('Freed');
   await expect(check).toContainText(/Deleted \d+ crash reports \(\d+ MB\)\./);
   await shoot(page, info, 'storage-freed');
+
+  // S2's one-time tidy: the inbox copy goes, the Received Files copy stays.
+  const duplicates = list
+    .getByRole('listitem')
+    .filter({ hasText: 'Duplicate received files' });
+  await duplicates
+    .getByRole('button', { name: 'Free up duplicate received files' })
+    .click();
+  const tidy = duplicates.getByRole('group', {
+    name: 'Free up duplicate received files',
+  });
+  await expect(tidy).toContainText(
+    'Row-Bot deletes 1 duplicate received file (3 MB)',
+  );
+  await expect(tidy).toContainText('Received Files stay');
+  await tidy.scrollIntoViewIfNeeded();
+  await shoot(page, info, 'storage-duplicates-check');
 });

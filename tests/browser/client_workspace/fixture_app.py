@@ -10797,19 +10797,25 @@ def l32_sandboxes_unused(x_fixture_token: str = Header(default="")) -> dict:
 
 @app.post("/__l33_fixture/leftovers/{state}")
 def l33_leftovers(state: str, x_fixture_token: str = Header(default="")) -> dict:
-    """S1: ``old``: five 2 MB crash reports from 40-60 days ago, so Free up has two to delete (the newest 3 stay).
-    ``clear``: none of them. Either way the page's sizes are summed again."""
+    """S1: ``old``: five 2 MB crash reports from 40-60 days ago, so Free up has two to delete (the newest 3 stay),
+    and a 3 MB received file kept twice (S2's tidy). ``clear``: none of them. Either way the page's sizes are summed
+    again."""
     predecessor._authorize(x_fixture_token)
     import os
     import time
 
-    from row_bot import storage_areas
+    from row_bot import storage_areas, storage_cleanup
     from row_bot.data_paths import get_row_bot_data_dir
 
     crashes = get_row_bot_data_dir() / "crashes"
-    for leftover in crashes.glob("l33-crash-*.txt"):
+    received = storage_cleanup._workspace() / "Received Files" / "l33-report.pdf"
+    inbox = get_row_bot_data_dir() / "inbox" / "1700000000_0123456789abcdef0123456789abcdef_l33-report.pdf"
+    for leftover in [*crashes.glob("l33-crash-*.txt"), received, inbox]:
         leftover.unlink(missing_ok=True)
     if state == "old":
+        for copy in (received, inbox):
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes(b"r" * 3_000_000)
         crashes.mkdir(parents=True, exist_ok=True)
         for index, days in enumerate((40, 45, 50, 55, 60)):
             report = crashes / f"l33-crash-{index}.txt"

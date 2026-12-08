@@ -81,7 +81,7 @@ def test_each_area_has_its_size_summed_in_the_background_and_nothing_counted_twi
 
     # The chats and memory the app keeps count as chats; the backup and the copy before a change, as backups.
     assert sizes == {"chats": 150 + databases, "models": 4096, "learning": 220, "sandboxes": 0, "videos": 0, "backups": 37,
-                     "logs": 10}
+                     "logs": 10, "duplicates": 0}
 
 
 def test_free_up_shows_what_goes_then_deletes_only_that(folders):
@@ -105,6 +105,37 @@ def test_free_up_shows_what_goes_then_deletes_only_that(folders):
         assert client.get(f"{STORAGE}/areas/chats/free-up", headers=headers).status_code == 404
         assert client.get(f"{STORAGE}/areas/nowhere/free-up", headers=headers).status_code == 404
     assert [path.exists() for path in backups] == [True, True, True, False, False] and mine.exists()
+
+
+def test_duplicate_received_files_go_only_when_asked_and_only_the_inbox_copy(folders):
+    """S2's one-time tidy: an inbox copy byte for byte the same as a file in Received Files goes when the person frees
+    it up, never in the daily pass; the workspace's copy, and an inbox file that differs, stay."""
+    from row_bot import storage_cleanup
+
+    data, workspace = folders
+    kept = workspace / "Received Files" / "report.pdf"
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(b"%PDF same")
+    twin = data / "inbox" / "1700000000_0123456789abcdef0123456789abcdef_report.pdf"
+    twin.parent.mkdir()
+    twin.write_bytes(b"%PDF same")
+    other = data / "inbox" / "1700000001_0123456789abcdef0123456789abcdee_other.pdf"
+    other.write_bytes(b"%PDF diff")  # Same size, other bytes.
+    storage_cleanup.clean_up(now=time.time() + 400 * DAY)
+    assert twin.exists(), "the daily pass never takes them"
+
+    client, _service, _active = client_app()
+    with client:
+        _proof, headers = _native_proof(client)
+        client.get(STORAGE, headers=headers)
+        sizes = {area["area_id"]: area["size_bytes"] for area in client.get(STORAGE, headers=headers).json()["areas"]}
+        assert sizes["duplicates"] == 9
+        plan = client.get(f"{STORAGE}/areas/duplicates/free-up", headers=headers).json()
+        assert plan["goes"] == [{"words": "1 duplicate received file", "size_bytes": 9}]
+        done = client.post(f"{STORAGE}/areas/duplicates/free-up", headers={**headers, "Idempotency-Key": str(uuid4())})
+        assert done.status_code == 200, done.text
+    assert not twin.exists()
+    assert kept.read_bytes() == b"%PDF same" and other.exists()
 
 
 def test_open_folder_opens_only_the_areas_own_folder_in_the_file_manager(folders, monkeypatch):
