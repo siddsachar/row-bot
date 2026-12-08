@@ -296,6 +296,8 @@ def test_a_sandbox_a_crash_left_running_is_ended_before_it_starts_again(fake_pro
     sandbox = sandboxes.create("Demo shop", "shop")
     started = sandboxes.start(sandbox.sandbox_id)
     assert (started.pid, started.pid_birth) != (0, 0.0), "its process is recorded"
+    # Started, so nothing still writes its record while the crash is read back (Windows refuses that read).
+    assert sandboxes.wait_running(sandbox.sandbox_id, 5).status == "running"
     sandboxes._PROCESSES.clear()  # This Row-Bot crashed: it no longer holds the process.
     ended: list[object] = []
     monkeypatch.setattr("row_bot.process_cancellation.kill_process_tree", lambda process: ended.append(process))
@@ -314,6 +316,8 @@ def test_a_forced_quit_of_row_bot_ends_its_sandboxes_too(fake_process, home, mon
 
     sandbox = sandboxes.create("Demo shop", "shop")
     started = sandboxes.start(sandbox.sandbox_id)
+    # Started, so nothing still writes its record while the launcher reads it (Windows refuses that read).
+    assert sandboxes.wait_running(sandbox.sandbox_id, 5).status == "running"
     sandboxes._PROCESSES.clear()  # The server, not the launcher, held the sandbox's process.
     ended: list[object] = []
     monkeypatch.setattr("row_bot.process_cancellation.kill_process_tree", lambda process: ended.append(process))
