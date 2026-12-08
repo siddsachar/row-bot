@@ -237,7 +237,7 @@ it('allows a fresh explicit review after an expired unadmitted intent is authori
     await f.entry.session.execute(f.entry.api, true);
   });
   expect(
-    screen.getByRole('button', { name: 'Reload container changes' }),
+    screen.getByRole('button', { name: 'Reload sandbox changes' }),
   ).toBeEnabled();
   expect(f.entry.session.getSnapshot().pending).toBeNull();
   expect(f.entry.session.getSnapshot().reviewed).toBeNull();

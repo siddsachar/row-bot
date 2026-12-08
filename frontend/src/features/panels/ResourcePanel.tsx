@@ -396,7 +396,7 @@ function WorkspaceSurface({
         }
         imports={
           <Disclosure
-            summary="Container changes"
+            summary="Sandbox changes"
             meta={pendingImports ? `${pendingImports} waiting` : undefined}
             defaultOpen={pendingImports > 0}
             className="dev-disclosure"
@@ -410,7 +410,7 @@ function WorkspaceSurface({
               />
             ) : (
               <p className="dev-muted-line" role="status">
-                Finish the container imports another workspace kept open first.
+                Finish the sandbox imports another workspace kept open first.
               </p>
             )}
           </Disclosure>

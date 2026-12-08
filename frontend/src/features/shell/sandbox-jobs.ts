@@ -25,19 +25,19 @@ export function jobLive(view: SandboxJobView | null | undefined) {
 export function jobTitle(view: SandboxJobView) {
   if (view.kind === 'pull')
     return {
-      pulling: 'Downloading the container image',
-      installing: 'Downloading the container image',
-      finishing: 'Downloading the container image',
-      ready: 'Container image downloaded',
-      failed: "Couldn't download the container image",
+      pulling: 'Downloading the sandbox image',
+      installing: 'Downloading the sandbox image',
+      finishing: 'Downloading the sandbox image',
+      ready: 'Sandbox image downloaded',
+      failed: "Couldn't download the sandbox image",
       stopped: 'Download stopped',
     }[view.status];
   return {
-    pulling: 'Getting the container image first',
-    installing: 'Preparing the container',
+    pulling: 'Getting the sandbox image first',
+    installing: 'Preparing the sandbox',
     finishing: 'Turning the network off',
-    ready: 'Container ready for tests',
-    failed: "Couldn't prepare the container",
+    ready: 'Sandbox ready for tests',
+    failed: "Couldn't prepare the sandbox",
     stopped: 'Prepare stopped',
   }[view.status];
 }
@@ -85,7 +85,7 @@ export function networkWords(view: SandboxJobView): {
     return {
       text:
         view.kind === 'pull'
-          ? 'Docker downloads it; the container network stays off'
+          ? 'Docker downloads it; the sandbox network stays off'
           : 'Network stayed off',
       warning: false,
     };

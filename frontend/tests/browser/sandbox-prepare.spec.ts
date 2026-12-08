@@ -103,7 +103,7 @@ test('a test run that lacked pytest offers Prepare sandbox, which installs with 
   const transcript = page.getByRole('log', { name: 'Conversation' });
   const offer = transcript.getByRole('group', { name: "Tests couldn't run" });
   await expect(offer).toContainText(
-    "Tests couldn't run: pytest isn't installed in the container",
+    "Tests couldn't run: pytest isn't installed in the sandbox",
   );
   await expect(offer).toContainText(
     "The container's network is off; it's on only while they install, then off again.",
@@ -126,24 +126,22 @@ test('a test run that lacked pytest offers Prepare sandbox, which installs with 
   });
 
   await offer
-    .getByRole('button', { name: 'Prepare container', exact: true })
+    .getByRole('button', { name: 'Prepare sandbox', exact: true })
     .click();
-  const confirm = offer.getByRole('group', {
-    name: 'Confirm Prepare container',
-  });
+  const confirm = offer.getByRole('group', { name: 'Confirm Prepare sandbox' });
   await expect(confirm).toContainText(
-    'Prepare the container? Row-Bot turns the container network on for the install only, installs pytest and the project with its test extra (from pyproject.toml), then turns the network off again.',
+    'Prepare the sandbox? Row-Bot turns the sandbox network on for the install only, installs pytest and the project with its test extra (from pyproject.toml), then turns the network off again.',
   );
   await everywhere(page, info, 'prepare-confirm', async () => {
     await chat();
     await confirm.scrollIntoViewIfNeeded();
   });
   await confirm
-    .getByRole('button', { name: 'Prepare container', exact: true })
+    .getByRole('button', { name: 'Prepare sandbox', exact: true })
     .click();
 
   const running = transcript.getByRole('group', {
-    name: 'Preparing the container: Installing',
+    name: 'Preparing the sandbox: Installing',
   });
   await expect(running).toContainText('Network on for this install');
   // The fake install waits on this line until the fixture releases it.
@@ -161,7 +159,7 @@ test('a test run that lacked pytest offers Prepare sandbox, which installs with 
   });
   expect(released.ok()).toBe(true);
   const ready = transcript.getByRole('group', {
-    name: 'Container ready for tests: Ready',
+    name: 'Sandbox ready for tests: Ready',
   });
   await expect(ready).toContainText('Network off again', { timeout: 20_000 });
   await expect(ready).toContainText(
@@ -187,7 +185,7 @@ test('Docker mode offers to download the image, and Safety boundaries explains t
   await inspector
     .getByRole('button', { name: 'Refresh inspector', exact: true })
     .click();
-  await expect(inspector).toContainText('Container · network off');
+  await expect(inspector).toContainText('Docker sandbox · network off');
 
   const safety = async () => {
     await page
@@ -199,7 +197,7 @@ test('Docker mode offers to download the image, and Safety boundaries explains t
       'The container’s network is off, as it is by default: commands there can’t reach the internet.',
     );
     await expect(popover).toContainText(
-      'Prepare container turns it on only while it installs the project’s test tools',
+      'Prepare sandbox turns it on only while it installs the project’s test tools',
     );
   };
   await safety();
@@ -224,15 +222,15 @@ test('Docker mode offers to download the image, and Safety boundaries explains t
   };
   const controls = await sandboxSection();
   const offer = controls.getByRole('group', {
-    name: 'Container image',
+    name: 'Sandbox image',
     exact: true,
   });
-  await expect(offer).toContainText('Download the container image?');
+  await expect(offer).toContainText('Download the sandbox image?');
   await expect(offer).toContainText('about 570 MB from Docker Hub');
   const imageOffer = async () => {
     await sandboxSection();
     await page
-      .getByRole('group', { name: 'Container image', exact: true })
+      .getByRole('group', { name: 'Sandbox image', exact: true })
       .scrollIntoViewIfNeeded();
   };
   await expect(imageOffer).toPass();
@@ -249,11 +247,11 @@ test('Docker mode offers to download the image, and Safety boundaries explains t
     .getByRole('button', { name: 'Download image', exact: true })
     .click();
   const downloaded = controls.getByRole('group', {
-    name: 'Container image downloaded: Done',
+    name: 'Sandbox image downloaded: Done',
   });
   await expect(downloaded).toBeVisible({ timeout: 20_000 });
   await expect(
-    controls.getByRole('group', { name: 'Container image', exact: true }),
+    controls.getByRole('group', { name: 'Sandbox image', exact: true }),
   ).toHaveCount(0);
 
   await page.setViewportSize(PHONE);
@@ -274,7 +272,9 @@ test('a networked sandbox whose network gate cannot start says its network is of
   const settle = async () => {
     const inspector = page.getByRole('region', { name: / inspector$/ });
     await expect(inspector).toBeVisible();
-    await expect(inspector).toContainText('Container · network off for now');
+    await expect(inspector).toContainText(
+      'Docker sandbox · network off for now',
+    );
     await expect(note).toHaveAttribute('role', 'status');
     await expect(note).toContainText(
       "The sandbox's network is off for now. The network gate needs the default sandbox image, which isn't on this computer",

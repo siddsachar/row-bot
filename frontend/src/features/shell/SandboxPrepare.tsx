@@ -32,11 +32,11 @@ export function PrepareConfirm({
     <div
       className="sandbox-confirm"
       role="group"
-      aria-label="Confirm Prepare container"
+      aria-label="Confirm Prepare sandbox"
     >
       <p>
-        <strong>Prepare the container?</strong> Row-Bot turns the container
-        network on for the install only, installs {plan.summary} (from{' '}
+        <strong>Prepare the sandbox?</strong> Row-Bot turns the sandbox network
+        on for the install only, installs {plan.summary} (from{' '}
         {plan.sources.join(', ')}), then turns the network off again.
       </p>
       <Disclosure summary="What it runs" className="sandbox-confirm-commands">
@@ -47,7 +47,7 @@ export function PrepareConfirm({
           Cancel
         </Button>
         <Button variant="primary" disabled={busy} onClick={onConfirm}>
-          Prepare container
+          Prepare sandbox
         </Button>
       </div>
     </div>
@@ -105,8 +105,8 @@ function useStart(conversationId: string | null | undefined) {
 }
 
 const REASONS = {
-  pytest_missing: "pytest isn't installed in the container",
-  packages_missing: "the project's packages aren't installed in the container",
+  pytest_missing: "pytest isn't installed in the sandbox",
+  packages_missing: "the project's packages aren't installed in the sandbox",
 } as const;
 
 /**
@@ -145,8 +145,8 @@ export function SandboxPrepareOffer({
       <div className="transcript-card-text recording-card-text">
         <strong>Tests couldn&apos;t run: {why}</strong>
         <span className="sandbox-offer-advice">
-          Prepare container installs the project&apos;s test tools. The
-          container&apos;s network is off; it&apos;s on only while they install,
+          Prepare sandbox installs the project&apos;s test tools. The
+          sandbox&apos;s network is off; it&apos;s on only while they install,
           then off again.
         </span>
       </div>
@@ -157,7 +157,7 @@ export function SandboxPrepareOffer({
             disabled={!conversationId || (!plan && !sandbox.error)}
             onClick={() => setAsking(true)}
           >
-            Prepare container
+            Prepare sandbox
           </Button>
         </div>
       )}
@@ -224,7 +224,7 @@ export function SandboxReadiness({
         </Button>
       </p>
     ) : (
-      <Skeleton label="Checking the container" />
+      <Skeleton label="Checking the sandbox" />
     );
   if (status.execution_mode !== 'docker') return null;
   // The job just started, until the sandbox's own record of it is fresher.
@@ -246,19 +246,19 @@ export function SandboxReadiness({
         <div
           className="sandbox-image-offer"
           role="group"
-          aria-label="Container image"
+          aria-label="Sandbox image"
         >
           <Download className="sandbox-ready-icon" aria-hidden />
           <div>
-            <strong>Download the container image?</strong>
+            <strong>Download the sandbox image?</strong>
             <span className="sandbox-image-name">{status.image}</span>
             <p>
               It isn&apos;t {place.on} yet. Docker downloads it once
               {status.image_download
                 ? ` (${status.image_download} from Docker Hub)`
                 : ''}
-              ; every container command then uses it. The container network
-              stays off.
+              ; every sandbox command then uses it. The sandbox network stays
+              off.
             </p>
           </div>
           <Button
@@ -286,7 +286,7 @@ export function SandboxReadiness({
           </p>
           {status.prepare && !asking && (
             <Button disabled={busy} onClick={() => setAsking(true)}>
-              Prepare container
+              Prepare sandbox
             </Button>
           )}
         </div>

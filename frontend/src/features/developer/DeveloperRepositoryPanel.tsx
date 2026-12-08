@@ -341,8 +341,8 @@ const REASONS: Record<string, string> = {
   worktree_exists: 'This conversation already has a worktree.',
   worktree_unavailable: 'This conversation has no worktree yet.',
   sandbox_busy_or_pending_import:
-    'Finish running commands and container imports first.',
-  docker_sandbox_required: 'Only for a container.',
+    'Finish running commands and sandbox imports first.',
+  docker_sandbox_required: 'Only for the Docker sandbox.',
 };
 
 function reasonText(code: string | null) {
@@ -357,9 +357,9 @@ const DONE_WORDS: Partial<Record<DeveloperRepositoryAction, string>> = {
   'developer.repository.pull_request': 'Pull request opened.',
   'developer.repository.worktree.create': 'Worktree created.',
   'developer.repository.worktree.preserve': 'Worktree kept.',
-  'developer.repository.sandbox.configure': 'Saved.',
-  'developer.repository.sandbox.rebuild': 'Container rebuilt.',
-  'developer.repository.sandbox.cleanup': 'Container cleaned up.',
+  'developer.repository.sandbox.configure': 'Sandbox settings saved.',
+  'developer.repository.sandbox.rebuild': 'Sandbox rebuilt.',
+  'developer.repository.sandbox.cleanup': 'Sandbox cleaned up.',
 };
 
 const POLICY_WORDS: Record<string, string> = {
@@ -684,8 +684,8 @@ export default function DeveloperRepositoryPanel(
   const disclosureWords: Record<string, string> = {
     'developer.repository.push': 'Push the current branch',
     'developer.repository.pull_request': 'Open a pull request',
-    'developer.repository.sandbox.rebuild': 'Rebuild the container',
-    'developer.repository.sandbox.cleanup': 'Clean up the container',
+    'developer.repository.sandbox.rebuild': 'Rebuild the sandbox',
+    'developer.repository.sandbox.cleanup': 'Clean up the sandbox',
   };
   // Results and confirmations show beside the control that asked (B300).
   const notices = (
@@ -1187,8 +1187,8 @@ export default function DeveloperRepositoryPanel(
             </Button>
           </div>
         </section>
-        <section className="dev-git-section" aria-label="Where commands run">
-          <h4>Where commands run</h4>
+        <section className="dev-git-section" aria-label="Execution sandbox">
+          <h4>Sandbox</h4>
           <p className="muted">
             {snapshot.sandbox.pending_imports} pending{' '}
             {snapshot.sandbox.pending_imports === 1 ? 'import' : 'imports'} ·{' '}
@@ -1206,10 +1206,10 @@ export default function DeveloperRepositoryPanel(
               }
             >
               <option value="local">{where.label}</option>
-              <option value="docker">In a container (Docker)</option>
+              <option value="docker">Docker sandbox</option>
             </Select>
           </Field>
-          <Field label="Container network">
+          <Field label="Sandbox network">
             <Select
               value={state.drafts.sandboxNetwork}
               disabled={locked}
@@ -1225,7 +1225,7 @@ export default function DeveloperRepositoryPanel(
               <option value="on">On</option>
             </Select>
           </Field>
-          <Field label="Container image">
+          <Field label="Sandbox image">
             <Input
               value={state.drafts.sandboxImage}
               disabled={locked}
@@ -1249,11 +1249,11 @@ export default function DeveloperRepositoryPanel(
                 })
               }
             >
-              Save
+              Save sandbox settings
             </Button>
           </div>
           {snapshot.sandbox.execution_mode === 'docker' && (
-            // Container mode: the image (offered when it isn't here yet) and Prepare container (F18).
+            // Docker mode: the image (offered when it isn't here yet) and Prepare sandbox (F18).
             <SandboxReadiness
               conversationId={snapshot.conversation_id}
               revisionKey={`${snapshot.resource_revision}:${snapshot.sandbox.image}`}
@@ -1262,11 +1262,11 @@ export default function DeveloperRepositoryPanel(
           <div
             className="dev-danger"
             role="group"
-            aria-label="Container danger zone"
+            aria-label="Sandbox danger zone"
           >
             <p className="muted">
-              Rebuilding replaces the container and its shadow copy; cleaning up
-              removes them. Both ask for confirmation.
+              Rebuilding replaces the sandbox container and its shadow copy;
+              cleaning up removes them. Both ask for confirmation.
             </p>
             <div className="action-cluster">
               <Button
@@ -1278,7 +1278,7 @@ export default function DeveloperRepositoryPanel(
                   void prepare('developer.repository.sandbox.rebuild')
                 }
               >
-                Rebuild container
+                Rebuild sandbox
               </Button>
               <Button
                 variant="ghost"
@@ -1290,7 +1290,7 @@ export default function DeveloperRepositoryPanel(
                   void prepare('developer.repository.sandbox.cleanup')
                 }
               >
-                Clean up container
+                Clean up sandbox
               </Button>
             </div>
             {place === 'sandbox' && notices}

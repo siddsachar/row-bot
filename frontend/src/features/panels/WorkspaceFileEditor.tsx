@@ -57,7 +57,7 @@ export default function WorkspaceFileEditor(props: WorkspaceFileEditorProps) {
           <h3>Edit {state.path}</h3>
           <p>
             {snapshot?.target === 'sandbox_shadow'
-              ? 'Prepared container file'
+              ? 'Prepared sandbox file'
               : 'Workspace file'}{' '}
             · saves use the reviewed file revision.
           </p>

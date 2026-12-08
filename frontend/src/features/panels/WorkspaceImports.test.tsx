@@ -155,7 +155,7 @@ it('submits only once and retains the exact review, command and late result acro
   view.unmount();
   await act(async () => finish(result(command)));
   render(<WorkspaceImports {...p} session={session} />);
-  await screen.findByText(/Container changes imported/);
+  await screen.findByText(/Sandbox changes imported/);
   expect(p.load).toHaveBeenCalledTimes(1);
   expect(p.onImported).toHaveBeenCalledTimes(1);
   expect(session.hasRetained()).toBe(false);
@@ -175,7 +175,7 @@ it('retains uncertainty and explicitly recovers only the original reviewed comma
   view.unmount();
   render(<WorkspaceImports {...p} session={session} />);
   expect(
-    screen.getByRole('button', { name: 'Reload container changes' }),
+    screen.getByRole('button', { name: 'Reload sandbox changes' }),
   ).toBeDisabled();
   expect(
     screen.queryByRole('button', { name: 'Cancel review' }),
@@ -187,7 +187,7 @@ it('retains uncertainty and explicitly recovers only the original reviewed comma
   fireEvent.click(
     screen.getByRole('button', { name: 'Recover original import' }),
   );
-  await screen.findByText(/Container changes imported/);
+  await screen.findByText(/Sandbox changes imported/);
   expect(p.recover).toHaveBeenCalledExactlyOnceWith(...original);
   expect(p.review).toHaveBeenCalledTimes(1);
 });
@@ -292,7 +292,7 @@ it('bounds visible rows at 200 while every forward page remains reachable and re
     await act(async () => {});
     expect(p.load).toHaveBeenCalledTimes(index + 2);
     expect(document.body).not.toHaveTextContent(
-      'Reading saved container changes',
+      'Reading saved sandbox changes',
     );
   }
   const buttons = screen.getAllByRole('button', { name: /Pending · 1 file/ });
@@ -303,7 +303,7 @@ it('bounds visible rows at 200 while every forward page remains reachable and re
   expect(shown(buttons.at(-1)!)).toBe(minute(302));
   expect(document.body).not.toHaveTextContent('Load more changes');
   expect(screen.getByText(/latest 200 loaded changes/)).toBeInTheDocument();
-  fireEvent.click(button('Reload container changes'));
+  fireEvent.click(button('Reload sandbox changes'));
   await act(async () => {});
   expect(
     screen.getAllByRole('button', { name: /Pending · 1 file/ }),
@@ -394,7 +394,7 @@ it('lists a change that was set aside as not imported, says why and offers no im
   );
   await screen.findByLabelText('Saved patch');
   expect(screen.getByRole('status')).toHaveTextContent(
-    /files changed in the code folder after the container made this change/,
+    /files changed in the code folder after the sandbox made this change/,
   );
   expect(
     screen.queryByRole('button', { name: 'Import selected changes' }),

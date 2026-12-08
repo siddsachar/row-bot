@@ -146,7 +146,7 @@ describe('tool activity', () => {
       'Open a pull request?',
     );
     expect(approvalQuestion('developer_import_sandbox_changes')).toBe(
-      'Apply the container changes?',
+      'Apply the sandbox changes?',
     );
     // F10: never "Allow Row bot apply proposal?".
     expect(approvalQuestion('row_bot_apply_proposal')).toBe(

@@ -771,9 +771,9 @@ test('Phase 4 sandbox import and Undo retain reviews and restore exact original 
   await inspector.getByRole('tab', { name: /^Changes/ }).click();
   const sandboxChanges = inspector
     .locator('summary')
-    .filter({ hasText: 'Container changes' });
+    .filter({ hasText: 'Sandbox changes' });
   const imports = page.getByRole('region', {
-    name: 'Container imports',
+    name: 'Sandbox imports',
     exact: true,
   });
   // The section opens by itself once it counts a waiting import; opening it by
@@ -814,7 +814,7 @@ test('Phase 4 sandbox import and Undo retain reviews and restore exact original 
     .click();
   await expect(
     imports.getByText(
-      'Container changes imported. Original files and change history are retained.',
+      'Sandbox changes imported. Original files and change history are retained.',
       { exact: true },
     ),
   ).toBeVisible();

@@ -1765,7 +1765,7 @@ const CATALOG: Record<string, Entry> = {
   ],
   dirty_git_root_required: ['There are no uncommitted changes to use.', 'none'],
   docker_sandbox_required: [
-    'This needs a container. Switch the code folder to run commands in a container first.',
+    'This needs the Docker sandbox. Switch the code folder to Docker first.',
     'review',
   ],
   edit_recovery_conflict: [
@@ -2029,13 +2029,13 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   sandbox_unavailable: [
-    'This conversation has no code folder with a container.',
+    'This conversation has no code folder with a sandbox.',
     'none',
   ],
-  sandbox_job_unavailable: ['That container job is no longer listed.', 'none'],
+  sandbox_job_unavailable: ['That sandbox job is no longer listed.', 'none'],
   sandbox_docker_required: [
     (place) =>
-      `This code folder runs commands ${place.on}, not in a container, so there is nothing to prepare.`,
+      `This code folder runs commands ${place.on}, not in the Docker sandbox, so there is nothing to prepare.`,
     'none',
   ],
   sandbox_nothing_to_install: [
@@ -2048,7 +2048,7 @@ const CATALOG: Record<string, Entry> = {
     'retry',
   ],
   sandbox_prepare_blocked: [
-    "Approvals are set to Block in this chat, so the container can't be prepared. Change Approvals to prepare it.",
+    "Approvals are set to Block in this chat, so the sandbox can't be prepared. Change Approvals to prepare it.",
     'none',
   ],
   clone_blocked: [
@@ -2109,7 +2109,7 @@ const CATALOG: Record<string, Entry> = {
     RETRY,
   ],
   sandbox_busy_or_pending_import: [
-    'The container is busy or has changes waiting to import. Import or discard them first.',
+    'The sandbox is busy or has changes waiting to import. Import or discard them first.',
     'review',
   ],
   sandbox_change_already_imported: [
@@ -2117,13 +2117,13 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   sandbox_change_revision_conflict: [
-    'The container changed. Refresh it, then try again.',
+    'The sandbox changed. Refresh it, then try again.',
     'retry',
     RETRY,
   ],
-  sandbox_change_unavailable: ['Those container changes are gone.', 'none'],
+  sandbox_change_unavailable: ['Those sandbox changes are gone.', 'none'],
   sandbox_history_unavailable: [
-    "The container history couldn't be read. Try again.",
+    "The sandbox history couldn't be read. Try again.",
     'retry',
     RETRY,
   ],
@@ -2136,11 +2136,11 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   sandbox_patch_unavailable: [
-    "The container changes couldn't be read. Try again.",
+    "The sandbox changes couldn't be read. Try again.",
     'retry',
     RETRY,
   ],
-  sandbox_process_unavailable: ["The container isn't running.", 'review'],
+  sandbox_process_unavailable: ["The sandbox isn't running.", 'review'],
   use_workspace_process_review: [
     'Installs and network commands run from the Run tab, where you check them first.',
     'review',

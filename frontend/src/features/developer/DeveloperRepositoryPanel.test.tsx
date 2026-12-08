@@ -246,14 +246,16 @@ it('saves exact sandbox policy fields in one click without rebuilding', async ()
   fireEvent.change(screen.getByLabelText('Execution mode'), {
     target: { value: 'docker' },
   });
-  fireEvent.change(screen.getByLabelText('Container network'), {
+  fireEvent.change(screen.getByLabelText('Sandbox network'), {
     target: { value: 'ask' },
   });
-  fireEvent.change(screen.getByLabelText('Container image'), {
+  fireEvent.change(screen.getByLabelText('Sandbox image'), {
     target: { value: 'local/synthetic:1' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  await screen.findByText('Saved.');
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Save sandbox settings' }),
+  );
+  await screen.findByText('Sandbox settings saved.');
   expect(props.review).toHaveBeenCalledWith(
     'developer.repository.sandbox.configure',
     {
@@ -506,7 +508,7 @@ it('keeps sandbox choices made while a re-read was on its way (B176)', async () 
   });
   expect(screen.getByLabelText('Execution mode')).toHaveValue('docker');
   // Fields the person left alone still follow the repository.
-  expect(screen.getByLabelText('Container image')).toHaveValue(
+  expect(screen.getByLabelText('Sandbox image')).toHaveValue(
     page.sandbox.image,
   );
 });

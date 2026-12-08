@@ -83,11 +83,11 @@ On this computer, only Row-Bot's own window, or a browser it opens for you from 
 
 Your phone and every other device you signed in keep full access, and so does an account you paired in a chat app, for work that started there.
 
-## The Code Container
+## The Code Sandbox
 
-A code folder can run its commands in a Docker container instead of on this computer ([Code Folders](/docs/developer/#where-commands-run)). Changes reach your real folder only when you apply them.
+A code folder can run its commands in a Docker sandbox instead of on this computer ([Code Folders](/docs/developer/#sandbox-modes)). Changes reach your real folder only when you apply them.
 
-The container's network is off by default. When you turn it on, it reaches the public internet only: a small network gate beside it refuses this computer (so a local Ollama or Row-Bot itself), your local network and cloud metadata addresses. See [The Container Network](/docs/developer/#the-container-network-and-prepare-container).
+The sandbox's network is off by default. When you turn it on, it reaches the public internet only: a small network gate beside it refuses this computer (so a local Ollama or Row-Bot itself), your local network and cloud metadata addresses. See [The Sandbox Network](/docs/developer/#the-sandbox-network-and-prepare-sandbox).
 
 ## Things Row-Bot Never Does
 
@@ -103,7 +103,7 @@ The approval gate is the boundary. These are not, and the safer habit for each i
 - **Hands-off runs everything.** It still refuses blocked commands, tools you switched off and the data folder (unless you allowed it), but nothing else asks, and workflows don't pause. Use it for work you understand, in conversations you watch.
 - **The reviewer is a model.** It can approve an action that matches your words but not what you meant. Use **Ask** for unfamiliar or high-stakes work.
 - **The workspace folder is open to the file tools.** Inside it they read, write and copy without asking; moving and deleting ask. Choose a narrow workspace folder.
-- **Commands, Row-Bot's browser and apps on your screen run as you.** They have your account's rights on this computer; only a code folder's container isolates commands. Approvals decide what starts, not what a program does once it runs.
+- **Commands, Row-Bot's browser and apps on your screen run as you.** They have your account's rights on this computer; only a code folder's Docker sandbox isolates commands. Approvals decide what starts, not what a program does once it runs.
 - **Packages and MCP servers that run on this computer aren't sandboxed.** Their code can read files and start programs like any program. Their tools follow your approvals, but add them only from publishers you trust, and keep them off until you need them.
 - **There is no list of allowed websites.** A tool that may reach the internet can reach any public site. Addresses on this computer or your network ask first in Row-Bot's browser.
 - **There is no single log of every action.** Each conversation's tool steps record what ran and whether it was approved.
