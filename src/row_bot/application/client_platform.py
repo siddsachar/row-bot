@@ -2452,6 +2452,7 @@ class ClientPlatformService:
     def _resolve_approval_locked(self, approval_id: str, payload: dict, *,
                                  runtime_surface: str = "normal_chat") -> dict:
         from row_bot.tasks import _get_conn, respond_to_approval
+        from row_bot.tools.approval_gate import APP_SOURCE
         with _get_conn() as conn:
             row = conn.execute("SELECT * FROM approval_requests WHERE id=?", (approval_id,)).fetchone()
         if not row or row["status"] != "pending":
@@ -2508,7 +2509,8 @@ class ClientPlatformService:
                                                        isinstance(item, dict) and isinstance(item.get("memory_save"), dict)
                                                        for item in (interrupt if isinstance(interrupt, list) else [interrupt]))})
             return {**result, "approval_id": approval_id}
-        if not respond_to_approval(row["resume_token"], payload.get("decision") == "approve", answer=answer):
+        if not respond_to_approval(row["resume_token"], payload.get("decision") == "approve", answer=answer,
+                                   source=APP_SOURCE):
             raise ClientPlatformError("approval_already_resolved")
         return {"approval_id": approval_id, "status": "completed"}
 
