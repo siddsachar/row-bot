@@ -2789,28 +2789,13 @@ get_running_workflows = get_running_tasks
 def _validate_delivery(channel: str | None, target: str | None) -> None:
     """Raise ``ValueError`` if delivery settings are invalid.
 
-    Delegates to the channel registry for validation when available.
+    The channel registry checks it.
     """
     if not channel and not target:
         return  # no delivery — valid
-    if channel and not target and channel != "telegram":
-        raise ValueError(
-            f"delivery_channel is '{channel}' but delivery_target is empty."
-        )
-    if target and not channel:
-        raise ValueError(
-            "delivery_target is set but delivery_channel is empty."
-        )
-    # Validate via channel registry
-    try:
-        from row_bot.channels import registry as _ch_reg
-        _ch_reg.validate_delivery(channel, target)
-    except ImportError:
-        # Fallback: accept known channel names
-        if channel not in ("telegram",):
-            raise ValueError(
-                f"Unknown delivery_channel '{channel}'."
-            )
+    # The registry's checks, an unknown channel first (F5′): its own missing-target check masked "console".
+    from row_bot.channels import registry as _ch_reg
+    _ch_reg.validate_delivery(channel, target)
 
 
 def _load_task_config() -> dict:

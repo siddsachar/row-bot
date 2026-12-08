@@ -101,4 +101,4 @@ def test_a_sandboxs_state_says_it_is_one_and_its_sign_ins_are_to_use(tmp_path, m
     monkeypatch.setenv("ROW_BOT_SANDBOX", "1")
     state = self_knowledge.get_dynamic_state()
     assert state.startswith("Current state:\n- This Row-Bot is a sandbox the person made to try things")
-    assert "its sign-ins are theirs to use here" in state
+    assert "the sign-ins they lent it are theirs to use here. The web and browser are real." in state

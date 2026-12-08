@@ -136,7 +136,7 @@ def validate_delivery(channel_name: str | None, target: str | None) -> None:
         names = ", ".join(channel.name for channel in configured_channels())
         raise ValueError(
             f"There is no '{channel_name}' channel. "
-            + (f"Set up here: {names}. " if names else "No channel is set up here. ")
+            + (f"Channels set up here: {names}. " if names else "No channel is set up here. ")
             + "Leave delivery_channel empty to show results in Row-Bot only."
         )
 

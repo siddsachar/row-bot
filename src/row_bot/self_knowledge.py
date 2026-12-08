@@ -108,8 +108,9 @@ def get_dynamic_state() -> str:
     # was lent, calling it a live service). Nothing here reaches anyone; the person's own Row-Bot is apart.
     from row_bot.sandboxes import is_sandbox
     if is_sandbox():
-        parts.append("- This Row-Bot is a sandbox the person made to try things: it holds copies and made-up "
-                     "data, what it sends goes to a made-up outbox, and its sign-ins are theirs to use here.")
+        parts.append("- This Row-Bot is a sandbox the person made to try things: its files are copies or made up, "
+                     "its channels deliver to a made-up outbox, and the sign-ins they lent it are theirs to use "
+                     "here. The web and browser are real.")
 
     # Current model: this turn's own (a chat's chosen model), else the default. An Opus chat was told it ran
     # on the default GPT model (R12).
