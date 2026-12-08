@@ -91,6 +91,9 @@ Priorities, in order:
   Download into the data folder's `runtimes/llamacpp/` and `local_models/`, and
   the loopback `llama-server` behind the `llamacpp` endpoint
   (`docs/LOCAL_RUNTIME.md`). It imports nothing from Learning.
+- `src/row_bot/payments/`: Payments (preview, `ROW_BOT_PAYMENTS_PREVIEW=1` and the person's switch):
+  the money model, `payments.db`, limits and allowances (`policy.py`), and the flow that never pays
+  twice. Row-Bot holds no money or card numbers; every payment is the person's own call.
 - `frontend/`: the React client (the only UI), served at `/app-v2/`.
 - `src/row_bot/server.py` and `src/row_bot/app.py`: the FastAPI app, its
   routes, middleware and start-up sequence, run by uvicorn.
@@ -224,6 +227,8 @@ jobs with `ROW_BOT_TEST_SHARD=k/N`.
   `tests/contracts/installers/`.
 - React client: vitest next to the component; browser specs in
   `frontend/tests/browser/`.
+- Payments: `tests/subsystem/payments/` (fake providers in `tests/fixtures/payments.py`; never real
+  money).
 - Live providers, real MCP, real channels, real network: `tests/e2e/` with
   `live_provider` or `e2e` markers.
 

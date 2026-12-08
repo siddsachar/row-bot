@@ -26,6 +26,10 @@ from row_bot.runtime import admissions
 logger = logging.getLogger(__name__)
 
 
+# Room a runtime install needs, as a multiple of its archive's size (S6).
+UNPACK_FACTOR = 4
+
+
 class RuntimeInstallationError(ValueError):
     def __init__(self, code: str):
         self.code = code
@@ -440,6 +444,12 @@ class McpRuntimeInstallationService:
         if _policy(read_policy, operation) != policy:
             raise RuntimeInstallationError("runtime_review_changed")
         plan = _source_plan(owner_id, payload["source_command_id"], runtime_id) if operation == "install" else None
+        if plan is not None:
+            from row_bot import disk_space
+
+            # The archive, its unpacked files and the previous generation kept until the new one works.
+            if disk_space.shortfall(requirements.runtimes_dir(), plan.size_bytes * UNPACK_FACTOR) is not None:
+                raise RuntimeInstallationError("runtime_disk_full")
         with _LOCK:
             unfinished = admissions.read_unfinished_target_commands(_target(runtime_id), limit=1)
             if runtime_id in _OPERATIONS or unfinished["items"] or unfinished["overflow"]:

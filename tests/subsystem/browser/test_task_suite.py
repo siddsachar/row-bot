@@ -39,7 +39,10 @@ def world(tmp_path, monkeypatch):
     state = SimpleNamespace(mode="ask", answer=True, asked=[], reviewed=[], steps=0,
                             verdict=ReviewVerdict("approve", "The person asked to book the plumber and pay the excess."))
     monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: state.mode)
-    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: state.asked.append(payload) or state.answer)
+    # A card only the person answers (a payment) gets an answer bound to what it showed, as the app sends it.
+    monkeypatch.setattr("langgraph.types.interrupt", lambda payload: state.asked.append(payload) or (
+        approval_gate.bound_answer(True, payload["binding"]) if state.answer is True and payload.get("binding")
+        else state.answer))
     monkeypatch.setattr("row_bot.approval_review.review",
                         lambda payload, **_kw: state.reviewed.append(payload) or state.verdict)
     manager = service.BrowserSessionManager()
@@ -187,12 +190,14 @@ def _to_payment(world) -> str:
     return page
 
 
-def test_under_auto_the_reviewer_approves_a_payment_that_matches_the_request(world):
+def test_under_auto_a_payment_the_person_asked_for_is_still_theirs_to_approve(world):
+    """PAY0: the reviewer never approves money, even when it matches what the person asked for."""
     world.mode = "auto"
     page = _to_payment(world)
     page = world.agent("browser_click", ref=ref(page, r'button "Confirm and pay'))
-    assert world.asked == []  # The person wasn't asked.
-    assert world.reviewed and world.reviewed[-1]["action"] == "pay"
+    assert [entry["action"] for entry in world.asked] == ["pay"]
+    assert world.asked[-1]["review"]["reason"] == "Only you can approve payments."
+    assert not any(entry.get("action") == "pay" for entry in world.reviewed)
     assert world.sites.state.paid == ["4242424242424242"] and "Your claim is booked" in page
 
 

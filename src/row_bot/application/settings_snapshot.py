@@ -422,8 +422,10 @@ def _buddy(root: Path) -> dict[str, Any]:
     }
 
 
-def _whisper_installed(root: Path, size: str) -> bool:
-    cache = Path(os.environ.get("ROW_BOT_WHISPER_CACHE_DIR") or root / "cache" / "whisper")
+def _whisper_installed(size: str) -> bool:
+    from row_bot.data_paths import downloads_dir
+
+    cache = Path(os.environ.get("ROW_BOT_WHISPER_CACHE_DIR") or downloads_dir() / "cache" / "whisper")
     model_dir = cache / f"models--Systran--faster-whisper-{size}"
     try:
         return model_dir.is_dir() and any(model_dir.iterdir())
@@ -540,7 +542,10 @@ def _voice(root: Path) -> dict[str, Any]:
         speed = max(0.5, min(2.0, float(tts.get("speed", 1.0))))
     except (TypeError, ValueError):
         speed = 1.0
+    from row_bot.data_paths import downloads_dir
     from row_bot.voice import languages
+
+    kokoro = downloads_dir() / "kokoro"
 
     speech_language = languages.setting(runtime.get("speech_language"))
     picked = _mapping(tts.get("language_voices"))
@@ -577,15 +582,15 @@ def _voice(root: Path) -> dict[str, Any]:
         },
         "local": {
             "whisper_model": whisper,
-            "whisper_installed": _whisper_installed(root, whisper),
+            "whisper_installed": _whisper_installed(whisper),
             "sensevoice_path_configured": bool(
                 _text(local.get("sensevoice_model_path"))
             ),
             "runtime_state": "cached_unknown",
         },
         "tts": {
-            "installed": (root / "kokoro" / "kokoro-v1.0.fp16.onnx").is_file()
-            and (root / "kokoro" / "voices-v1.0.bin").is_file(),
+            "installed": (kokoro / "kokoro-v1.0.fp16.onnx").is_file()
+            and (kokoro / "voices-v1.0.bin").is_file(),
             "voice": tts_voice,
             "speed": speed,
             "language_voices": language_voices,

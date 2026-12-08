@@ -694,9 +694,9 @@ def _no_python_shims(path: str) -> str:
     if getattr(sys, "platform", "") != "darwin" or shutil.which("python3", path=path) != "/usr/bin/python3" \
             or _apple_tools():
         return ""
-    from row_bot.data_paths import get_row_bot_data_dir
+    from row_bot.data_paths import downloads_dir
 
-    folder = get_row_bot_data_dir() / "runtimes" / "no-python"
+    folder = downloads_dir() / "runtimes" / "no-python"
     text = ("#!/bin/sh\necho \"There's no Python on this Mac: Apple's python3 needs its Command Line Developer "
             "Tools, which aren't installed. Python code can't run here until Python is installed (python.org).\" >&2\n"
             "exit 127\n")

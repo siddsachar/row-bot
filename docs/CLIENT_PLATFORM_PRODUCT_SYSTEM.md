@@ -554,8 +554,7 @@ explicit action. Controls keep 44px targets on coarse pointers.
 
 Home is five tabs under one `Home capabilities` tablist, addressed by
 `?tab=`: **Overview** (the default) · Workflows · Knowledge · Monitor ·
-Insights, and a sixth, **Learning**, while Learning (preview) is on in a build
-started with `ROW_BOT_LEARNING_PREVIEW=1` (see below). `?tab=workflows&workflow=<id>` opens one workflow's runs and then
+Insights, and a sixth, **Learning**, while Learning is on or paused (it is on by default; see below). `?tab=workflows&workflow=<id>` opens one workflow's runs and then
 drops only the `workflow` parameter. Home shares its reads: the knowledge graph,
 the monitor snapshot and the first workflow page are reused for 20 s across
 tabs, and nothing is read before the workspace is connected.
@@ -641,9 +640,8 @@ tabs, and nothing is read before the workspace is connected.
   two-line summary, an expandable Why, one suggested action, and pin and
   dismiss icons; All | Pinned filters it. The skill library report renders as
   rows, never raw JSON.
-- **Learning** (preview; `?tab=learning&view=`) exists only while Learning is
-  on, paused or not, and only in a build with the preview flag (the handshake
-  offers `learning:preview`). A one-line header (Learning, On or Paused, quiet
+- **Learning** (`?tab=learning&view=`) exists only while Learning is on,
+  paused or not. Every build has Learning (O34), and it is on by default (O195). A one-line header (Learning, On or Paused, quiet
   hours and "N of M tokens this month", ⋯ with Pause or Resume, Learning
   settings and Delete learning data…) sits over a segmented Overview · Changes
   · Lessons · Personal model. Overview has Needs you, Overnight, What Row-Bot

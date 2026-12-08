@@ -247,7 +247,7 @@ def _both_downloads_consent() -> tuple[str, str] | None:
     refusal, line = approval_check(
         request,
         risks=(*ffmpeg_runtime.consent_risks(wheel),
-               f"downloads a voice model ({voice}) from GitHub and keeps it in Row-Bot's data folder"),
+               f"downloads a voice model ({voice}) from GitHub and keeps it in Row-Bot's models folder"),
         blocked_message=("BLOCKED: making this video needs ffmpeg and Row-Bot's voice, and downloading them needs "
                          "approval, but this chat is on Block. Install the voice in Settings › Voice, or change "
                          "the approval level."),
@@ -255,8 +255,12 @@ def _both_downloads_consent() -> tuple[str, str] | None:
     )
     if refusal:
         return refusal, ""
+    from row_bot import disk_space
+
     try:
         tts.TTSService().download_model()
+    except disk_space.NotEnoughSpace as error:
+        return f"Row-Bot's voice couldn't be downloaded: {error} {disk_space.TELL_THE_PERSON}", ""
     except Exception as error:  # A network or fingerprint problem: said in words, nothing kept.
         return f"Row-Bot's voice couldn't be downloaded: {error}", ""
     return "", line

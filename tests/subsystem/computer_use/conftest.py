@@ -177,7 +177,13 @@ class Turn:
                 self.asked.append(asked.payload)
                 if not self.answers:
                     raise AssertionError(f"Nobody answered: {asked.payload.get('question') or asked.payload}")
-                self._resume.append(self.answers.pop(0))
+                answer = self.answers.pop(0)
+                if answer is True and asked.payload.get("binding"):
+                    # A card only the person answers (a payment): the app sends a yes bound to what it showed.
+                    from row_bot.tools.approval_gate import bound_answer
+
+                    answer = bound_answer(True, asked.payload["binding"])
+                self._resume.append(answer)
 
     @staticmethod
     def choose(option: int) -> dict[str, Any]:

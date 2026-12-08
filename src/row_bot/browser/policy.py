@@ -90,6 +90,12 @@ class Consequence:
     def risk(self) -> str:
         return _RISKS[self.kind]
 
+    @property
+    def moves_money(self) -> bool:
+        """Paying, buying or a booking that shows a charge: only the person approves it (PAY0). A sandbox's
+        made-up shop charges no one."""
+        return self.kind in {"pay", "book"} and not self.sandbox
+
     def question(self) -> str:
         if self.sandbox:
             verb = {"pay": "Pay", "book": "Book", "send": "Send", "delete": "Delete",

@@ -32,7 +32,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Literal, Mapping
 
-from row_bot import install_layout
+from row_bot import disk_space, install_layout
 from row_bot.install_layout import InstallLayout
 from row_bot.updates import activity as activity_module
 from row_bot.updates import switcher
@@ -145,6 +145,18 @@ class EngineStatus:
         data.pop("downloaded")
         data.pop("total")
         return {"schema": 1, **data}
+
+
+def _tree_bytes(root: Path) -> int:
+    """The size of the files under *root* (links not followed)."""
+    total = 0
+    for folder, _dirs, names in os.walk(root):
+        for name in names:
+            try:
+                total += os.lstat(os.path.join(folder, name)).st_size
+            except OSError:
+                continue
+    return total
 
 
 def _now_iso() -> str:
@@ -482,6 +494,8 @@ class UpdateEngine:
                 self._needs_full_installer(release, parts.runtime.reason)
                 return
             files = [parts.code] + ([parts.assets] if parts.assets else []) + ([parts.pylock] if parts.pylock else [])
+            # Room first (S6): the downloads, their unpacked copies and the new version cloned from this one.
+            disk_space.require(work, 2 * sum(item.size for item in files) + _tree_bytes(version_root))
             with self._lock:
                 self._status.total = sum(item.size for item in files)
                 self._status.downloaded = 0
@@ -553,7 +567,8 @@ class UpdateEngine:
             self._set(phase="failed", step=None, error=code, message=_MESSAGES[code], retryable=exc.retryable)
         except OSError as exc:
             if exc.errno == errno.ENOSPC:
-                self._set(phase="failed", step=None, error="disk", message=_MESSAGES["disk"], retryable=True)
+                message = f"{_MESSAGES['disk']} {exc}" if isinstance(exc, disk_space.NotEnoughSpace) else _MESSAGES["disk"]
+                self._set(phase="failed", step=None, error="disk", message=message, retryable=True)
             else:
                 logger.warning("Preparing the update failed", exc_info=True)
                 self._set(phase="failed", step=None, error="prepare", message=_MESSAGES["prepare"], retryable=True)

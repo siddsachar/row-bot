@@ -199,6 +199,13 @@ def backup_state(data_dir: Path) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
 def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = None,
                   outside: Iterable[Path] = ()) -> dict:
     """Write one archive of the profile into ``destination`` and return its facts.
@@ -217,6 +224,12 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
         target = destination / f"{stem} {counter}.zip"
         counter += 1
     partial = target.with_suffix(".zip.partial")
+    chosen = list(_files(data_dir, kept))
+    from row_bot import disk_space
+
+    # Room first (S6): at most the profile's own size, since the archive is compressed.
+    if disk_space.shortfall(destination, sum(_size(path) for path in chosen)) is not None:
+        raise BackupError("backup_storage_full")
     files = 0
     total = 0
     mcp: list[str] = []
@@ -226,7 +239,7 @@ def create_backup(data_dir: Path, destination: Path, *, now: datetime | None = N
         with tempfile.TemporaryDirectory() as scratch, zipfile.ZipFile(
             partial, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True
         ) as archive:
-            for path in _files(data_dir, kept):
+            for path in chosen:
                 arcname = path.relative_to(data_dir).as_posix()
                 if path.suffix in {".db", ".sqlite", ".sqlite3"}:
                     copy = Path(scratch) / f"{files}.db"

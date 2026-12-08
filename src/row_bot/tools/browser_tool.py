@@ -434,16 +434,19 @@ def _ask_first(session: BrowserSession, thread_id: str, tool: str, consequence: 
                verb: str) -> str | None:
     """The approval a consequential action needs (D19); a refusal, or None to go ahead."""
 
-    from row_bot.tools.approval_gate import approval_check
+    from row_bot.tools.approval_gate import approval_check, call_binding, payment_approval
 
     session.set_waiting(thread_id, "Waiting for your OK in the chat")
-    refusal, _line = approval_check(
-        approval_request(tool, consequence, url=url, verb=verb),
-        risks=(consequence.risk,),
-        blocked_message=(f"BLOCKED: {consequence.question()[:-1]} needs approval, and this chat is on Block. "
-                         "Ask the person to do it in the browser pane, or to change the approval level."),
-        cancelled_message=f"The person said no; Row-Bot didn't {verb} it.",
-    )
+    request = approval_request(tool, consequence, url=url, verb=verb)
+    blocked = (f"BLOCKED: {consequence.question()[:-1]} needs approval, and this chat is on Block. "
+               "Ask the person to do it in the browser pane, or to change the approval level.")
+    cancelled = f"The person said no; Row-Bot didn't {verb} it."
+    if consequence.moves_money:
+        refusal, _line = payment_approval(request, binding=call_binding(tool, {**request["args"], "url": url}),
+                                          blocked_message=blocked, cancelled_message=cancelled)
+    else:
+        refusal, _line = approval_check(request, risks=(consequence.risk,), blocked_message=blocked,
+                                        cancelled_message=cancelled)
     session.set_waiting(thread_id, "")
     return refusal
 
