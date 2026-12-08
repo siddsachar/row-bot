@@ -137,10 +137,10 @@ def capture_chat_runtime(
         if not credential:
             raise ValueError("document_provider_unavailable")
     if provider in {"opencode_zen", "opencode_go"}:
-        from row_bot.providers.opencode import opencode_model_route, opencode_base_url, opencode_anthropic_base_url
+        from row_bot.providers.opencode import opencode_model_route, opencode_base_url
         route = opencode_model_route(provider,resolved.runtime_model)
         transport = route.transport.value
-        base = opencode_anthropic_base_url(provider) if transport in {"anthropic_messages","google_genai"} else opencode_base_url(provider)
+        base = opencode_base_url(provider, route.transport)
         resolved = replace(resolved,transport=route.transport,base_url=base,endpoint={
             "provider_id":provider,"base_url":base,"profile":"opencode","transport":transport})
     _captured_endpoint(resolved.base_url)
@@ -896,12 +896,11 @@ def _create_chat_model(
             OpenCodeUnsupportedRouteError,
             add_opencode_request_headers,
             add_opencode_request_headers_async,
-            opencode_anthropic_base_url,
             opencode_base_url,
             opencode_model_route,
         )
 
-        provider_label = "OpenCode Zen" if provider == "opencode_zen" else "OpenCode Go"
+        provider_label = "OpenCode Console" if provider == "opencode_zen" else "OpenCode Go"
         api_key = get_provider_secret(provider)
         if not api_key:
             raise ValueError(f"{provider_label} API key not configured. Set it in Settings › Models.")
@@ -957,7 +956,7 @@ def _create_chat_model(
             return OpenCodeChatAnthropic(
                 model=model_name,
                 api_key=api_key,
-                base_url=opencode_anthropic_base_url(provider),
+                base_url=opencode_base_url(provider, transport),
                 **_reasoning_constructor_kwargs(reasoning_plan, provider=provider),
             )
         if transport == "google_genai" or transport.value == "google_genai":
@@ -967,8 +966,8 @@ def _create_chat_model(
             return ChatGemini(
                 model=model_name,
                 google_api_key=api_key,
-                base_url=opencode_anthropic_base_url(provider),
-                api_version="v1",
+                base_url=opencode_base_url(provider, transport),
+                api_version="v1beta",
                 **_reasoning_constructor_kwargs(reasoning_plan, provider="google"),
             )
         raise OpenCodeUnsupportedRouteError(

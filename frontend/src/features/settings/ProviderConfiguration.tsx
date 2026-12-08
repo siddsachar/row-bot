@@ -116,6 +116,7 @@ const possessive = (name: string) =>
 /** Refreshes and probes that end with one of these were refused with a reason: nothing to check again. */
 const ENDPOINT_PROBLEMS = new Set([
   'endpoint_unreachable',
+  'endpoint_slow',
   'endpoint_key_rejected',
   'endpoint_key_missing',
   'endpoint_private_address',
@@ -136,6 +137,8 @@ function endpointProblem(
     return hostName && !allowed && !THIS_SERVER.test(urlHost(url))
       ? `Row-Bot couldn't reach ${url}. Check it's running and reachable from the internet.`
       : `Row-Bot couldn't reach ${url}. Check the address and that the server is running.`;
+  if (failure.code === 'endpoint_slow')
+    return `${url} took too long to answer Row-Bot's check. Try again when it's less busy.`;
   if (failure.code === 'endpoint_private_address')
     return `${urlHost(url)} is on ${hostName ? possessive(hostName) : "your host's"} private network. Edit the endpoint to allow it.`;
   return failure.message;

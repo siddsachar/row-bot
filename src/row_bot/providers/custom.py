@@ -760,7 +760,12 @@ def reload_lmstudio_model(endpoint_or_provider_id: str, model_id: str, context: 
 
 def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = None, *,
                           validate: Callable[[], None] = lambda: None,
-                          record_commit: Callable[[dict], None] | None = None, strict: bool = False) -> dict[str, Any]:
+                          record_commit: Callable[[dict], None] | None = None, strict: bool = False,
+                          keep_timed_out: bool = True) -> dict[str, Any]:
+    """Check an endpoint's model and save what it can do. ``keep_timed_out=False``: a check that failed only
+    because a step ran out of time (a busy card) is not saved, as it says nothing of the model (R9)."""
+    import httpx
+
     endpoint = get_custom_endpoint(endpoint_or_provider_id)
     if not endpoint:
         raise ValueError("Custom endpoint not found.")
@@ -794,6 +799,13 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
         "transport": endpoint.get("transport") or TransportMode.OPENAI_CHAT.value,
         "errors": [],
     }
+    timed_out = False
+
+    def failed(step: str, exc: Exception) -> None:
+        nonlocal timed_out
+        timed_out = timed_out or isinstance(exc, httpx.TimeoutException)
+        result["errors"].append(f"{step}: {exc}")
+
     try:
         infos = refresh_custom_endpoint_models(endpoint_or_provider_id, validate=guard, strict=strict)
         result["models_ok"] = True
@@ -803,7 +815,7 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
         if strict and key_rejected(exc):
             raise  # A reviewed probe says the key is wrong, not "unavailable".
         infos = []
-        result["errors"].append(f"models: {exc}")
+        failed("models", exc)
 
     target_model = str(model_id or "")
     if not target_model and infos:
@@ -848,7 +860,7 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     except EndpointAuthorityError:
         raise
     except Exception as exc:
-        result["errors"].append(f"chat: {exc}")
+        failed("chat", exc)
 
     tool_body = {
         "model": target_model,
@@ -875,7 +887,7 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
         raise
     except Exception as exc:
         result["tool_calling"] = False
-        result["errors"].append(f"tools: {exc}")
+        failed("tools", exc)
 
     if tool_call_payload is not None:
         call_id = str(tool_call_payload.get("id") or "call_row_bot_probe_echo")
@@ -906,7 +918,7 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
             raise
         except Exception as exc:
             result["tool_round_trip"] = False
-            result["errors"].append(f"tool_round_trip: {exc}")
+            failed("tool_round_trip", exc)
     stream_body = dict(body)
     stream_body["stream"] = True
     stream_body["max_tokens"] = STREAMING_PROBE_MAX_TOKENS
@@ -927,7 +939,7 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
         raise
     except Exception as exc:
         result["streaming_ok"] = False
-        result["errors"].append(f"streaming: {exc}")
+        failed("streaming", exc)
 
     stream_tool_body = dict(tool_body)
     stream_tool_body["stream"] = True
@@ -946,7 +958,7 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
     except Exception as exc:
         result["streaming_tool_calling"] = False
         result["streaming_tool_error"] = str(exc)
-        result["errors"].append(f"streaming_tools: {exc}")
+        failed("streaming_tools", exc)
 
     should_probe_vision, vision_skip_reason = _vision_probe_decision(endpoint, matched, target_model)
     if should_probe_vision:
@@ -973,13 +985,17 @@ def probe_custom_endpoint(endpoint_or_provider_id: str, model_id: str | None = N
         except Exception as exc:
             result["vision_ok"] = False
             result["vision_error"] = str(exc)
-            result["errors"].append(f"vision: {exc}")
+            failed("vision", exc)
     else:
         result["vision_probe_skip_reason"] = vision_skip_reason
 
     _classify_probe_result(result)
     if strict:
         _redact_probe_diagnostics(result)
+    if timed_out and not keep_timed_out and not result["ok"]:
+        logger.warning("Endpoint check ran out of time and wasn't kept: id=%s errors=%s",
+                       endpoint["id"], "; ".join(result["errors"]))
+        return result
     _store_custom_endpoint_probe(endpoint["id"], result, validate=guard, record_commit=record_commit)
     if strict:
         logger.info("Reviewed endpoint probe completed: %s", result["classification"])

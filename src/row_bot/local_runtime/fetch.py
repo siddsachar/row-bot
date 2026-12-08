@@ -1,7 +1,7 @@
 """Pinned downloads that resume: the llama.cpp build and the model file.
 
 A download goes into ``<name>.part`` and continues where it stopped (an HTTP ``Range`` request)
-after a Stop, a dropped connection or Row-Bot closing. Only a whole file whose size and SHA-256
+after a Stop, a dropped connection, a connection that slowed to a crawl or Row-Bot closing. Only a whole file whose size and SHA-256
 match its pin is renamed into place; anything else is deleted and reported, never used. Requests go
 through Row-Bot's one safe download path (``integrations.safe.open_stream``): https, reviewed hosts
 only, checked addresses, no credentials, never a Hugging Face token.
@@ -27,7 +27,13 @@ from typing import Protocol
 logger = logging.getLogger(__name__)
 
 CHUNK = 1024 * 1024
+# Attempts in a row that bring nothing new; one that brought bytes starts the count again.
 ATTEMPTS = 4
+# A connection whose speed over SLOW_WINDOW seconds falls below its own best by SLOW_FACTOR is dropped
+# and the download continues on a new one: a Hugging Face connection can sink from ~65 MB/s to ~3 MB/s
+# and stay there, while a new one runs at full speed again. A link that is slow from the start never is.
+SLOW_WINDOW = 20.0
+SLOW_FACTOR = 4
 # llama.cpp's GitHub release (and the hosts GitHub redirects its assets to) and Hugging Face (and its
 # storage, which large files redirect to).
 HOSTS: frozenset[str] = frozenset({
@@ -149,9 +155,11 @@ def disk_full(error: OSError) -> bool:
 class Fetcher:
     """Downloads pinned files into a folder, resuming partial ones (one file at a time)."""
 
-    def __init__(self, *, opener: Opener | None = None, retry_wait: float = 2.0) -> None:
+    def __init__(self, *, opener: Opener | None = None, retry_wait: float = 2.0,
+                 clock: Callable[[], float] = time.monotonic) -> None:
         self.opener = opener or safe_opener()
         self.retry_wait = retry_wait
+        self.clock = clock
         self._wait = threading.Event()
 
     def fetch(self, item: Pinned, folder: Path, *, progress: Callable[[int], None] = lambda _bytes: None,
@@ -172,13 +180,15 @@ class Fetcher:
         failures = 0
         while True:
             check()
+            before = part.stat().st_size if part.is_file() else 0
             try:
                 self._download(item, part, progress, check)
                 break
             except FetchError as error:
                 if error.code != "network":
                     raise
-                failures += 1
+                brought = part.is_file() and part.stat().st_size > before
+                failures = 0 if brought else failures + 1
                 if failures >= ATTEMPTS:
                     raise
                 logger.info("A local-model download was interrupted; it continues where it stopped")
@@ -211,6 +221,8 @@ class Fetcher:
                 else:
                     raise FetchError("network")
                 written = offset
+                best = 0.0
+                window_start, window_bytes = self.clock(), 0
                 with open(part, mode) as handle:
                     for block in response.iter_bytes():
                         if not block:
@@ -221,6 +233,16 @@ class Fetcher:
                         handle.write(block)
                         progress(written)
                         check()
+                        window_bytes += len(block)
+                        now = self.clock()
+                        if now - window_start >= SLOW_WINDOW:
+                            rate = window_bytes / (now - window_start)
+                            if rate * SLOW_FACTOR < best:
+                                logger.info("A local-model download slowed to a crawl; it continues on a new "
+                                            "connection")
+                                raise FetchError("network")
+                            best = max(best, rate)
+                            window_start, window_bytes = now, 0
                     handle.flush()
                     os.fsync(handle.fileno())
                 if written < item.size:

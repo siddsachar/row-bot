@@ -464,6 +464,42 @@ it('never checks a custom endpoint key with a public provider', async () => {
 
 afterEach(() => setPlace(null));
 
+it('says a key from the old api_keys.json is there, and OpenCode Go uses the Console key (O2, O6)', async () => {
+  const legacy = render(
+    <ProviderSettingsEditor
+      {...props()}
+      load={vi.fn().mockResolvedValue({ ...snapshot, source: 'api_keys' })}
+      compact
+    />,
+  );
+  expect(
+    await screen.findByText(
+      'Connected · Key saved · in api_keys.json (plain text)',
+    ),
+  ).toBeVisible();
+  legacy.unmount();
+
+  render(
+    <ProviderSettingsEditor
+      {...props()}
+      providerId="opencode_go"
+      load={vi.fn().mockResolvedValue({
+        ...snapshot,
+        provider_id: 'opencode_go',
+        display_name: 'OpenCode Go',
+        source: 'shared',
+      })}
+      compact
+    />,
+  );
+  expect(
+    await screen.findByText('Connected · Uses your OpenCode Console key'),
+  ).toBeVisible();
+  // Its own key can be saved instead; there is none of its own to clear.
+  expect(screen.getByRole('button', { name: 'Save key' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Clear key' })).toBeNull();
+});
+
 it('says where a saved key is kept: this computer’s keychain, or encrypted on the server (U7)', async () => {
   const show = () =>
     render(
