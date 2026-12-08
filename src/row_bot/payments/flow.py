@@ -67,7 +67,8 @@ def pay(payment: Payment, provider: Provider, *, ask: AskPerson = ask_person,
         clock: Callable[[], float] = time.time) -> Payment:
     """Pay *payment* if the person (or an allowance of theirs) says so; what became of it.
 
-    A payment already recorded under its id comes back as it is: it never runs twice.
+    A payment already recorded under its id never runs twice: it comes back as it is, or, when there was no
+    clear answer, as the provider now says it went.
     """
 
     if not payments.is_enabled():
@@ -75,6 +76,9 @@ def pay(payment: Payment, provider: Provider, *, ask: AskPerson = ask_person,
         reason = "Payments are paused." if payments.is_paused() else "Payments are off."
         return replace(payment, status="blocked", reason=reason)
     recorded = store.quote(payment, now=clock())
+    if recorded.status == "unsure":
+        # A retry after no clear answer: the provider says what became of it; it is never sent again.
+        return _check_with(provider, recorded)
     if recorded.status != "quoted":
         return recorded
     with store.lock:
@@ -147,16 +151,22 @@ def reconcile(provider: Provider) -> list[Payment]:
             store.advance(payment.id, ["credential_requested"], "failed", reason="It wasn't sent before Row-Bot "
                           "stopped, so nothing was paid.")
             _cancel_quietly(provider, payment)
+            settled.append(store.get(payment.id))
         else:
-            try:
-                outcome = provider.status(payment)
-            except Exception:
-                logger.warning("Payment %s: %s couldn't say what became of it", payment.id, provider.way,
-                               exc_info=True)
-                outcome = Outcome("unsure", UNSURE)
-            _settle(payment.id, [payment.status], outcome)
-        settled.append(store.get(payment.id))
+            settled.append(_check_with(provider, payment))
     return settled  # type: ignore[return-value]
+
+
+def _check_with(provider: Provider, payment: Payment) -> Payment:
+    """Settle a payment that was sent (or may have been) by the provider's own answer; nothing is sent."""
+
+    try:
+        outcome = provider.status(payment)
+    except Exception:
+        logger.warning("Payment %s: %s couldn't say what became of it", payment.id, provider.way, exc_info=True)
+        outcome = Outcome("unsure", UNSURE)
+    _settle(payment.id, [payment.status], outcome)
+    return store.get(payment.id)  # type: ignore[return-value]
 
 
 def pause(providers: Mapping[str, Provider] | None = None) -> None:

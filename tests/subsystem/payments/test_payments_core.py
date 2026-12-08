@@ -217,6 +217,30 @@ def test_an_allowance_never_covers_what_the_person_didnt_set_it_up_for(on, shop,
     assert result.status == "cancelled" and len(person.asked) == 1 and shop.calls == []
 
 
+@pytest.mark.parametrize("level", ["approve", "auto", "full"])
+def test_hands_off_never_pays_on_its_own_and_widens_no_allowance(on, shop, monkeypatch, level):
+    """D1: only the person's own allowance pays without the card, the same on every level; whatever it doesn't
+    cover goes to the person on the card, on Hands-off too, and the reviewer is never asked."""
+    from row_bot.tools import approval_gate
+
+    monkeypatch.setattr(approval_gate, "current_approval_mode", lambda: level)
+    monkeypatch.setattr("row_bot.approval_review.review", lambda *_a, **_k: pytest.fail("the reviewer was asked"))
+    cards: list[dict] = []
+    monkeypatch.setattr("langgraph.types.interrupt", lambda card: cards.append(card) or approval_gate.bound_answer(
+        False, card["binding"]))
+    _allowance()
+
+    covered = flow.pay(_payment("30.00"), shop, clock=_clock)
+    uncovered = [flow.pay(_payment(**change), shop, clock=_clock)
+                 for change in ({"origin": "background"}, {"origin": "content"}, {"total": "40.01"},
+                                {"host": "store.anker.com"})]
+
+    assert covered.status == "paid"
+    assert [payment.status for payment in uncovered] == ["cancelled"] * 4
+    assert len(cards) == 4 and all(card["person_only"] for card in cards)
+    assert len(shop.paid) == 1
+
+
 @pytest.mark.parametrize("allowance", [{"paused": True}, {"ends_at": NOW}])
 def test_a_paused_or_ended_allowance_asks(on, shop, allowance):
     _allowance(**allowance)
@@ -247,11 +271,47 @@ def test_a_lost_answer_is_unsure_until_the_provider_says_and_is_never_sent_again
     shop.fail_at = "submit"
     payment = _payment()
     assert _pay(payment, shop).status == "unsure"
-    assert _pay(payment, shop).status == "unsure"  # Asked again: nothing resent.
 
     [settled] = flow.reconcile(shop)
 
     assert settled.status == "paid" and settled.reference == "order-1" and shop.submits(payment.id) == 1
+
+
+@pytest.mark.parametrize("error", [TimeoutError("timed out"), ConnectionError("connection lost")])
+def test_a_retry_after_no_clear_answer_asks_the_provider_first_and_never_sends_again(on, shop, monkeypatch, error):
+    payment = _payment()
+    sent = shop.submit
+
+    def times_out(submitted):
+        sent(submitted)  # The money moved; the answer never came back.
+        raise error
+
+    monkeypatch.setattr(shop, "submit", times_out)
+    assert _pay(payment, shop).status == "unsure"
+    monkeypatch.setattr(shop, "submit", sent)
+
+    retried = _pay(payment, shop)
+
+    assert retried.status == "paid" and shop.submits(payment.id) == 1
+    assert shop.calls[-1] == ("status", payment.id)
+
+
+@pytest.mark.parametrize("step", ["prepare", "submit", "crash:prepare", "crash:submit"])
+def test_a_failure_at_any_step_then_restart_and_retry_never_charges_twice(on, shop, step):
+    shop.fail_at = step
+    payment = _payment()
+    try:
+        _pay(payment, shop)
+    except Crash:
+        pass
+    shop.fail_at = ""
+
+    flow.reconcile(shop)  # What start-up does.
+    final = _pay(payment, shop)  # The same payment asked for again.
+
+    assert shop.submits(payment.id) <= 1
+    assert final.status == ("paid" if step.endswith("submit") else "failed")
+    assert len(shop.paid) == (1 if step.endswith("submit") else 0)
 
 
 def test_a_crash_while_sending_is_settled_by_asking_the_provider_never_by_sending_again(on, shop):
