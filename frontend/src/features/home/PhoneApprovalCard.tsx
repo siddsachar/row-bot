@@ -75,7 +75,9 @@ export default function PhoneApprovalCard({
       ? actionWords(view)
       : 'Approval needed';
   const inline = Boolean(view && answersInline(view));
-  const reason = view?.reason?.trim() || item.what;
+  // A payment is listed by its question, which is already the heading: said once.
+  const given = view?.reason?.trim() || item.what;
+  const reason = given === action ? '' : given;
 
   async function decide(decision: 'approve' | 'reject') {
     if (!view || busy || answered) return;

@@ -194,3 +194,14 @@ it('Row-Bot’s question says so and is answered in the sheet', async () => {
   expect(runtime.approval).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull();
 });
+
+it('a payment says its question once, as the heading', async () => {
+  runtime.approval.mockResolvedValue(
+    view({ question: 'Pay £35.99 to anker.com?', reason: '' }),
+  );
+  show({ what: 'Pay £35.99 to anker.com?' });
+  const open = await screen.findByRole('button', {
+    name: /^Open Pay £35\.99 to anker\.com\?/,
+  });
+  expect(within(open).getAllByText('Pay £35.99 to anker.com?')).toHaveLength(1);
+});
