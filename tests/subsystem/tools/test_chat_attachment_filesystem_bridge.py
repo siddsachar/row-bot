@@ -223,12 +223,13 @@ def test_a_long_pdf_says_which_pages_are_missing_and_where_to_read_on(tmp_path, 
     assert head == f"[Attached PDF: manual.pdf, 32 pages; pages 1–{shown} are shown here, pages {shown + 1}–32 are not]"
     end = context.splitlines()[-1]
     assert end.startswith(f"[Pages {shown + 1}–32 of manual.pdf aren't shown. Read them with workspace_read_file "
-                          "(offset ") and end.endswith(") before saying the file doesn't hold something.]")
+                          '(file_path "Received Files/manual.pdf", offset ')
+    assert end.endswith(") before saying the file doesn't hold something.]")
     assert f"--- Page {shown} ---" in context and f"--- Page {shown + 1} ---" not in context
     assert "Trimmed" not in context and " chars]" not in context and "QX-27" not in context
     assert warnings == [f"📎 manual.pdf: 32 pages, only the first {shown} shown"]
 
-    offset = int(end.split("(offset ")[1].split(")")[0])
+    offset = int(end.split(", offset ")[1].split(")")[0])
     read_on = _make_pdf_aware_read_tool(str(workspace)).invoke(
         {"file_path": "Received Files/manual.pdf", "offset": offset})
     assert read_on.startswith(f"--- Page {shown + 1} ---\n"), "the offset lands on the first page not shown"
@@ -258,8 +259,8 @@ def test_the_total_budget_cuts_each_attachment_on_a_page_or_line_and_says_so(tmp
     assert text.splitlines()[0] == (f"[Attached file: terms.txt, 400 lines; lines 1–{shown} are shown here, "
                                     f"lines {shown + 1}–400 are not]")
     assert text.splitlines()[-1] == (f"[Lines {shown + 1}–400 of terms.txt aren't shown. Read them with "
-                                     f"workspace_read_file (offset {shown + 1}) before saying the file doesn't hold "
-                                     "something.]")
+                                     f'workspace_read_file (file_path "Received Files/terms.txt", offset {shown + 1}) '
+                                     "before saying the file doesn't hold something.]")
     assert f"Clause {shown}: " in text and f"Clause {shown + 1}: " not in text and "Trimmed" not in context
     read_on = _make_pdf_aware_read_tool(str(workspace)).invoke(
         {"file_path": "Received Files/terms.txt", "offset": shown + 1})
@@ -278,3 +279,22 @@ def test_a_file_that_fits_is_shown_whole_with_no_marker(monkeypatch):
     assert context.startswith("[Attached PDF: manual.pdf, 3 pages]\n--- Page 1 ---\n")
     assert context.endswith("\n\n[Attached file: note.txt]\none\ntwo") and warnings == []
     assert "aren't shown" not in context
+
+
+def test_an_attachment_cut_by_characters_says_how_to_read_the_rest(monkeypatch):
+    import row_bot.data_reader as data_reader
+    import row_bot.file_context as file_context
+
+    monkeypatch.setattr(file_context, "file_budget", lambda _model=None: 4_000)
+    monkeypatch.setattr(data_reader, "read_data_file",
+                        lambda source, *, name="", max_chars=None, sheet="": "row, value\n" * 1_000)
+    files = [{"name": "rows.csv", "data": b"a", "workspace_path": "Received Files/rows.csv"},
+             {"name": "more.csv", "data": b"a"}]
+
+    context, _images, _warnings = file_context.process_attached_files(files, None, {}, model_name="qwen")
+
+    saved, unsaved = context.split("\n\n[Attached data file: more.csv]")
+    assert saved.endswith("[Cut here to fit: the rest of this attachment isn't shown. Read it with workspace_read_file "
+                          '(file_path "Received Files/rows.csv") before saying it doesn\'t hold something.]')
+    assert unsaved.endswith("[Cut here to fit: the rest of this attachment isn't shown. Say so; don't say the file "
+                            "doesn't hold something.]")

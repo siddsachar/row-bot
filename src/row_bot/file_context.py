@@ -88,8 +88,19 @@ def materialize_chat_attachments(files: list[dict]) -> list[dict]:
             manifest.append({"name": name, "workspace_path": None, "error": str(exc)})
     return manifest
 
+def _workspace_path(f: dict) -> str:
+    return str(f.get("workspace_path") or "").replace("\\", "/").strip()
+
+
+def _read_on(path: str, what: str) -> str:
+    """The end of a cut's last line: how to read the rest (named here too: the head is far above), or to say so."""
+    if not path:
+        return "Say so; don't say the file doesn't hold something."
+    return f'Read {what} with workspace_read_file (file_path "{path}"'
+
+
 def _workspace_hint(f: dict) -> str:
-    ws_path = str(f.get("workspace_path") or "").replace("\\", "/").strip()
+    ws_path = _workspace_path(f)
     if not ws_path:
         return ""
     return (
@@ -115,6 +126,7 @@ class _Pieces:
     pieces: list[tuple[int, str]]  # (page or line number, its text)
     total: int  # pages in the PDF, or lines in the file
     hint: str  # the workspace path and how to read it, or ""
+    path: str  # the workspace path, or "" when no copy was saved
     shown: int = 0  # the last page or line shown, after render()
     partial: bool = False  # only the start of the first one fitted
 
@@ -164,10 +176,10 @@ class _Pieces:
     def _end(self, first: int) -> str:
         missing, plural = self._missing(first)
         missing = f"{missing[0].upper()}{missing[1:]} of {self.name} {'aren' if plural else 'isn'}'t shown."
-        if not self.hint:
-            return f"[{missing} Say so; don't say the file doesn't hold something.]"
-        return (f"[{missing} Read {'them' if plural else 'it'} with workspace_read_file (offset "
-                f"{self._offset(first)}) before saying the file doesn't hold something.]")
+        if not self.path:
+            return f"[{missing} {_read_on('', '')}]"
+        return (f"[{missing} {_read_on(self.path, 'them' if plural else 'it')}, offset {self._offset(first)}) "
+                "before saying the file doesn't hold something.]")
 
     def _offset(self, first: int) -> int:
         """The line workspace_read_file starts *first* on: it reads a PDF as its pages' text, "\n\n" between."""
@@ -272,7 +284,8 @@ def process_attached_files(
                         pages.append((i, f"--- Page {i} ---\n{text}"))
                         size += len(pages[-1][1]) + 1
                 if pages:
-                    pieces[len(context_parts)] = _Pieces(name, True, pages, len(reader.pages), _workspace_hint(f))
+                    pieces[len(context_parts)] = _Pieces(name, True, pages, len(reader.pages), _workspace_hint(f),
+                                                          _workspace_path(f))
                     context_parts.append(pieces[len(context_parts)].render(budget))
                 else:
                     context_parts.append(_with_workspace_hint(
@@ -306,7 +319,8 @@ def process_attached_files(
             try:
                 text = data.decode("utf-8", errors="replace")
                 lines = list(enumerate(text.splitlines(keepends=True), 1))
-                pieces[len(context_parts)] = _Pieces(name, False, lines, len(lines), _workspace_hint(f))
+                pieces[len(context_parts)] = _Pieces(name, False, lines, len(lines), _workspace_hint(f),
+                                                  _workspace_path(f))
                 context_parts.append(pieces[len(context_parts)].render(budget))
             except Exception as exc:
                 context_parts.append(_with_workspace_hint(
@@ -333,7 +347,10 @@ def process_attached_files(
                 context_parts[idx] = pieces[idx].render(cap)
             else:
                 warnings.append("📎 An attachment was cut to fit the model's context")
-                context_parts[idx] = part[:cap] + "\n[Cut here to fit: the rest of this attachment isn't shown.]"
+                # Each file gave one part, in order.
+                path = _workspace_path(files[idx])
+                then = f"{_read_on(path, 'it')}) before saying it doesn't hold something." if path else _read_on("", "")
+                context_parts[idx] = part[:cap] + f"\n[Cut here to fit: the rest of this attachment isn't shown. {then}]"
     warnings.extend(warning for warning in (item.warning() for item in pieces.values()) if warning)
 
     return "\n\n".join(context_parts), images_b64, warnings
