@@ -30,6 +30,7 @@ import {
   Home as HomeIcon,
   Library,
   Lightbulb,
+  Loader2,
   MessageSquare,
   Maximize2,
   Minimize2,
@@ -388,26 +389,32 @@ function connectionTitle(status: ClientStatus) {
     ? 'Reload to continue'
     : status === 'unauthorized'
       ? 'Connect to continue'
-      : status === 'reconnecting'
-        ? 'Reconnecting…'
-        : 'Connection interrupted';
+      : 'Connection interrupted';
 }
-/** What happened, and what happens next. Reconnecting keeps trying by itself (SB9), maybe for minutes. */
-function connectionMessage(status: ClientStatus, message: string) {
-  if (status === 'reconnecting')
-    return (
-      <span>
-        Row-Bot isn’t answering yet. What you last saw is kept, and this picks
-        up by itself when it’s back. Reconnect tries now.
-      </span>
-    );
+function connectionHint(status: ClientStatus) {
+  return status === 'disconnected' ? (
+    <span> Sending and live updates resume when Row-Bot reconnects.</span>
+  ) : null;
+}
+/**
+ * A reconnect fixes itself, maybe after minutes (SB9): a calm notice that says
+ * so, with Try now, not the red error kept for being offline.
+ */
+function ReconnectingNotice({ onTryNow }: { onTryNow: () => void }) {
   return (
-    <>
-      <span>{message}</span>
-      {status === 'disconnected' && (
-        <span> Sending and live updates resume when Row-Bot reconnects.</span>
-      )}
-    </>
+    <div className="reconnecting-notice" role="status">
+      <div className="reconnecting-notice-head">
+        <Loader2 size={16} className="spin" aria-hidden />
+        <strong>Reconnecting…</strong>
+        <Hint label="Reconnect now">
+          <Button onClick={onTryNow}>Try now</Button>
+        </Hint>
+      </div>
+      <p>
+        Row-Bot isn’t answering yet. What you last saw is kept, and the chat
+        picks up by itself when it’s back.
+      </p>
+    </div>
   );
 }
 
@@ -2095,14 +2102,17 @@ export default function Workspace() {
             )}
           </aside>
         )}
-        {homeOpen && state.error && (
+        {homeOpen && state.error && state.status === 'reconnecting' ? (
+          <ReconnectingNotice onTryNow={() => void controller.reconnect()} />
+        ) : homeOpen && state.error ? (
           <ErrorState
             title={connectionTitle(state.status)}
             action={connectionAction}
           >
-            {connectionMessage(state.status, state.error.message)}
+            <span>{state.error.message}</span>
+            {connectionHint(state.status)}
           </ErrorState>
-        )}
+        ) : null}
         <Group
           id="workspace-columns"
           className="workspace-columns"
@@ -2222,15 +2232,17 @@ export default function Workspace() {
                         {state.status === 'loading' ||
                         state.loadingConversation ? (
                           <Skeleton label="Opening conversation" />
+                        ) : state.error && state.status === 'reconnecting' ? (
+                          <ReconnectingNotice
+                            onTryNow={() => void controller.reconnect()}
+                          />
                         ) : state.error ? (
                           <ErrorState
                             title={connectionTitle(state.status)}
                             action={connectionAction}
                           >
-                            {connectionMessage(
-                              state.status,
-                              state.error.message,
-                            )}
+                            <span>{state.error.message}</span>
+                            {connectionHint(state.status)}
                           </ErrorState>
                         ) : null}
                         <Conversation

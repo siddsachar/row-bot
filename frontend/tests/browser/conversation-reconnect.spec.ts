@@ -64,19 +64,17 @@ test('a conversation whose server goes away keeps reconnecting, says so, and pic
   down = true;
   startOutage();
 
-  const banner = page.getByRole('alert').filter({
-    hasText: 'Reconnecting…',
-  });
+  const banner = page.locator('.reconnecting-notice');
   await expect(banner).toBeVisible({ timeout: 15_000 });
   // 1, 2, 5 and 10 s, then every 30 s: after 25 s it is on the long wait,
   // still trying, with words and a Reconnect to try now.
   await page.waitForTimeout(25_000);
   await expect(banner).toBeVisible();
   await expect(banner).toContainText(
-    'Row-Bot isn’t answering yet. What you last saw is kept, and this picks up by itself when it’s back. Reconnect tries now.',
+    'Row-Bot isn’t answering yet. What you last saw is kept, and the chat picks up by itself when it’s back.',
   );
   await expect(
-    banner.getByRole('button', { name: 'Reconnect', exact: true }),
+    banner.getByRole('button', { name: 'Try now', exact: true }),
   ).toBeVisible();
   await shoot(page, testInfo, 'reconnecting-long');
 
