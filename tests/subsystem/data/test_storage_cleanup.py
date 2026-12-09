@@ -56,16 +56,35 @@ def test_of_each_kind_the_newest_three_stay_and_older_ones_past_30_days_go(folde
     result = clean_up()
 
     assert [path.exists() for path in crashes] == [True, True, True, False, False]
-    assert [path.exists() for path in backups] == [True, True, True, False]
+    assert all(path.exists() for path in backups), "the person's backups are theirs: the daily pass leaves them"
     assert [path.exists() for path in asides] == [True, True, True, False]
     assert all(path.exists() for path in copies), "none past 30 days: all stay"
     assert [path.exists() for path in parts] == [True, True, True, False]
     assert all(path.exists() for path in old_name), "only two: the newest three stay"
     assert all(path.exists() for path in theirs), "never the person's files, Learning's or a sandbox's"
-    assert result["crash reports"] == 2 and result["bytes_freed"] == 50
+    assert result["crash reports"] == 2 and result["bytes_freed"] == 40
     assert notes == [{"stage": "decided", "label": "Cleaned up Row-Bot's old leftovers",
-                      "description": "Deleted 1 copy set aside by a restore, 2 crash reports, 1 backup, "
+                      "description": "Deleted 1 copy set aside by a restore, 2 crash reports, "
                                      "1 unfinished temporary file (1 MB). The newest 3 of each are kept."}]
+
+
+def test_old_backups_go_only_when_the_person_frees_them(folders):
+    """An old backup zip survives the daily pass; Settings › Storage › Backups › Free up lists it, by the same
+    rule, and deletes it, saying so in Activity."""
+    from row_bot.storage_cleanup import BACKUPS, clean_up, counted, free_up, leftovers
+
+    _data, workspace, notes = folders
+    backups = [_made(workspace / "Backups" / f"Row-Bot backup 2026-0{index + 1}-01 1200.zip", age)
+               for index, age in enumerate((1, 2, 3, 400))]
+
+    clean_up()
+    assert all(path.exists() for path in backups) and notes == []
+
+    assert counted(leftovers(area=BACKUPS)) == [("1 backup", 10)]
+    assert [item.path for item in free_up(BACKUPS)] == [backups[3]]
+    assert [path.exists() for path in backups] == [True, True, True, False]
+    assert notes == [{"stage": "decided", "label": "Cleaned up Row-Bot's old leftovers",
+                      "description": "Deleted 1 backup (1 MB). The newest 3 of each are kept."}]
 
 
 def _link(link: Path, target: Path) -> None:

@@ -1,16 +1,18 @@
 """Row-Bot's own leftovers, cleaned up in the idle pass by one rule (S4).
 
 Of each kind below, the newest 3 always stay, and any other older than 30 days is deleted: copies a restore set
-aside, crash reports, copies of the memory database kept before a change, backups in the workspace's Backups
-folder, logs from Row-Bot's old name, and temporary ``.part`` files a write or download left behind. Sandboxes
-unused for 30 days go too, after a week's notice (``sandboxes.sweep_idle``).
+aside, crash reports, copies of the memory database kept before a change, logs from Row-Bot's old name, and
+temporary ``.part`` files a write or download left behind. Sandboxes unused for 30 days go too, after a week's
+notice (``sandboxes.sweep_idle``).
 
-Nothing else is ever touched: never the person's chats, files, media or models, never Learning's data, never a
-sandbox's own folder (its own Row-Bot cleans up after itself), and never a link. Video drafts are the video
-projects' own to keep. Each pass that deletes something, or gives a sandbox notice, says so in Activity.
+Nothing else is ever touched: never the person's chats, files, media, models or backups, never Learning's data,
+never a sandbox's own folder (its own Row-Bot cleans up after itself), and never a link. Video drafts are the
+video projects' own to keep. Each pass that deletes something, or gives a sandbox notice, says so in Activity.
 
-Settings › Storage frees one area now by the same rule (``free_up``), after showing what goes (``leftovers``). It
-also offers, once, to delete the second copies of received files kept before 5.5 (``DUPLICATES``; S2's tidy).
+Settings › Storage frees one area now by the same rule (``free_up``), after showing what goes (``leftovers``).
+Only there, as the person's own choice, does the rule reach the backups in the workspace's Backups folder: they
+are the person's safety net, so the daily pass leaves them. It also offers, once, to delete the second copies of
+received files kept before 5.5 (``DUPLICATES``; S2's tidy).
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ class _Kind:
     area: str
     folder: Path
     name: re.Pattern[str]
+    daily: bool = True  # False: only when the person frees its area in Settings › Storage, never the daily pass.
 
 
 @dataclass(frozen=True)
@@ -64,7 +67,7 @@ def _kinds(data: Path, workspace: Path | None) -> list[_Kind]:
     ]
     if workspace is not None:
         kinds.append(_Kind(("backup", "backups"), BACKUPS, workspace / "Backups",
-                           re.compile(r"Row-Bot backup .+\.zip(?:\.partial)?")))
+                           re.compile(r"Row-Bot backup .+\.zip(?:\.partial)?"), daily=False))
     return kinds
 
 
@@ -172,9 +175,9 @@ def duplicate_received_files() -> list[Path]:
 
 
 def leftovers(*, area: str | None = None, now: float | None = None) -> list[Leftover]:
-    """What the rule takes now, in one area (``BACKUPS``, ``LOGS``) or all: of each kind, past the newest
-    ``KEEP_NEWEST``, those older than ``OLDER_THAN_DAYS``. ``DUPLICATES`` (only when asked for by name, never in the
-    daily pass): every duplicate received file."""
+    """What the rule takes now, in one area (``BACKUPS``, ``LOGS``) or, for the daily pass, all but the person's
+    backups: of each kind, past the newest ``KEEP_NEWEST``, those older than ``OLDER_THAN_DAYS``. ``DUPLICATES``
+    (only when asked for by name, never in the daily pass): every duplicate received file."""
     from row_bot.data_paths import downloads_dir, get_row_bot_data_dir
     from row_bot.video_projects import projects_root
 
@@ -183,7 +186,8 @@ def leftovers(*, area: str | None = None, now: float | None = None) -> list[Left
 
     moment = time.time() if now is None else now
     data = get_row_bot_data_dir(create=False)
-    groups = [(kind.words, kind.area, _entries(kind)) for kind in _kinds(data, _workspace())]
+    groups = [(kind.words, kind.area, _entries(kind)) for kind in _kinds(data, _workspace())
+              if kind.daily or area == kind.area]
     roots = [data] + [folder for folder in [downloads_dir()] if folder.resolve() != data.resolve()]
     parts = _part_files([root for root in roots if root.is_dir()], skip={projects_root()})  # Video drafts: lane 4's.
     groups.append((("unfinished temporary file", "unfinished temporary files"), LOGS, parts))
