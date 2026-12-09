@@ -182,3 +182,99 @@ def test_transcript_reload_strips_hidden_attachment_context():
     assert ui_messages == [
         {"role": "user", "content": "\U0001f4ce rows.csv\n\nplease total column a"}
     ]
+
+
+def _manual(monkeypatch, pages: int = 32):
+    """A PDF of *pages* pages of about 600 characters; the fact sits on page 27."""
+
+    class Page:
+        def __init__(self, number):
+            self.number = number
+
+        def extract_text(self):
+            fact = "The access code is QX-27.\n" if self.number == 27 else ""
+            return f"Section {self.number}.\n{fact}" + "Field notes, routine checks.\n" * 20
+
+    class Reader:
+        def __init__(self, source):
+            self.pages = [Page(number) for number in range(1, pages + 1)]
+
+    monkeypatch.setitem(sys.modules, "pypdf", SimpleNamespace(PdfReader=Reader))
+
+
+def test_a_long_pdf_says_which_pages_are_missing_and_where_to_read_on(tmp_path, monkeypatch):
+    """B: the model saw pages 1-21 under "32 pages" and "[showing first 137,625 of 138,956 chars]", and said it
+    had read all 32 pages. What it sees now names the missing pages, and the offset reads on from the first."""
+    import row_bot.file_context as file_context
+    from row_bot.tools.filesystem_tool import _make_pdf_aware_read_tool
+
+    workspace = _set_workspace(tmp_path, monkeypatch)
+    _manual(monkeypatch)
+    monkeypatch.setattr(file_context, "file_budget", lambda _model=None: 10_000)
+    (workspace / "Received Files").mkdir(parents=True)
+    (workspace / "Received Files" / "manual.pdf").write_bytes(b"%PDF")
+    files = [{"name": "manual.pdf", "data": b"%PDF", "workspace_path": "Received Files/manual.pdf"}]
+
+    context, _images, warnings = file_context.process_attached_files(files, None, {}, model_name="qwen")
+
+    head = context.splitlines()[0]
+    shown = int(head.split("pages 1–")[1].split(" ")[0])
+    assert 10 < shown < 27 and len(context) <= 10_000
+    assert head == f"[Attached PDF: manual.pdf, 32 pages; pages 1–{shown} are shown here, pages {shown + 1}–32 are not]"
+    end = context.splitlines()[-1]
+    assert end.startswith(f"[Pages {shown + 1}–32 of manual.pdf aren't shown. Read them with workspace_read_file "
+                          "(offset ") and end.endswith(") before saying the file doesn't hold something.]")
+    assert f"--- Page {shown} ---" in context and f"--- Page {shown + 1} ---" not in context
+    assert "Trimmed" not in context and " chars]" not in context and "QX-27" not in context
+    assert warnings == [f"📎 manual.pdf: 32 pages, only the first {shown} shown"]
+
+    offset = int(end.split("(offset ")[1].split(")")[0])
+    read_on = _make_pdf_aware_read_tool(str(workspace)).invoke(
+        {"file_path": "Received Files/manual.pdf", "offset": offset})
+    assert read_on.startswith(f"--- Page {shown + 1} ---\n"), "the offset lands on the first page not shown"
+
+
+def test_the_total_budget_cuts_each_attachment_on_a_page_or_line_and_says_so(tmp_path, monkeypatch):
+    """G: a text file cut once, then again to share the budget, lost its own marker and read as 99.85% shown."""
+    import row_bot.file_context as file_context
+    from row_bot.tools.filesystem_tool import _make_pdf_aware_read_tool
+
+    workspace = _set_workspace(tmp_path, monkeypatch)
+    _manual(monkeypatch)
+    monkeypatch.setattr(file_context, "file_budget", lambda _model=None: 12_000)
+    terms = "".join(f"Clause {number}: standard terms apply.\n" for number in range(1, 400)) + "Schedule F: 3.75%.\n"
+    (workspace / "Received Files").mkdir(parents=True)
+    (workspace / "Received Files" / "terms.txt").write_text(terms, encoding="utf-8", newline="")
+    files = [{"name": "manual.pdf", "data": b"%PDF", "workspace_path": "Received Files/manual.pdf"},
+             {"name": "terms.txt", "data": terms.encode(), "workspace_path": "Received Files/terms.txt"}]
+
+    context, _images, _warnings = file_context.process_attached_files(files, None, {}, model_name="qwen")
+
+    pdf, text = context.split("\n\n[Attached file: terms.txt")
+    text = "[Attached file: terms.txt" + text
+    assert len(pdf) < 7_000 and len(text) < 7_000, "each cut to its share"
+    assert ", 32 pages; pages 1–" in pdf.splitlines()[0] and pdf.splitlines()[-1].startswith("[Pages ")
+    shown = int(text.splitlines()[0].split("lines 1–")[1].split(" ")[0])
+    assert text.splitlines()[0] == (f"[Attached file: terms.txt, 400 lines; lines 1–{shown} are shown here, "
+                                    f"lines {shown + 1}–400 are not]")
+    assert text.splitlines()[-1] == (f"[Lines {shown + 1}–400 of terms.txt aren't shown. Read them with "
+                                     f"workspace_read_file (offset {shown + 1}) before saying the file doesn't hold "
+                                     "something.]")
+    assert f"Clause {shown}: " in text and f"Clause {shown + 1}: " not in text and "Trimmed" not in context
+    read_on = _make_pdf_aware_read_tool(str(workspace)).invoke(
+        {"file_path": "Received Files/terms.txt", "offset": shown + 1})
+    assert read_on.startswith(f"Clause {shown + 1}: "), "the offset lands on the first line not shown"
+
+
+def test_a_file_that_fits_is_shown_whole_with_no_marker(monkeypatch):
+    import row_bot.file_context as file_context
+
+    _manual(monkeypatch, pages=3)
+    monkeypatch.setattr(file_context, "file_budget", lambda _model=None: 10_000)
+    files = [{"name": "manual.pdf", "data": b"%PDF"}, {"name": "note.txt", "data": b"one\ntwo\n"}]
+
+    context, _images, warnings = file_context.process_attached_files(files, None, {}, model_name="qwen")
+
+    assert context.startswith("[Attached PDF: manual.pdf, 3 pages]\n--- Page 1 ---\n")
+    assert context.endswith("\n\n[Attached file: note.txt]\none\ntwo") and warnings == []
+    assert "aren't shown" not in context
