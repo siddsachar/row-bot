@@ -857,6 +857,7 @@ _STATUS.update(
         "skill_offer_changed": 409,
         "skill_draft_busy": 409,
         "skill_draft_private": 409,
+        "skill_draft_payment": 409,
         "skill_draft_no_steps": 409,
         "skill_draft_unavailable": 503,
         "skill_draft_failed": 422,
@@ -6310,7 +6311,7 @@ def create_router(
     # Read by the person's own app only; no tool reads, writes or clears it.
 
     _ACTIVITY_SURFACES = {"", "chat", "workflow", "agent", "goal", "channel", "proactive", "developer"}
-    _ACTIVITY_OUTCOMES = {"", "needed", "denied", "blocked"}
+    _ACTIVITY_OUTCOMES = {"", "needed", "denied", "blocked", "payments"}
 
     @router.get("/activity")
     async def activity_page(request: Request, before: int = 0, limit: int = 50, surface: str = "",

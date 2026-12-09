@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -51,7 +52,7 @@ function page(
 
 function setup(
   pages: ActivityPage[] = [page([entry()])],
-  { any = true, failures = 0 } = {},
+  { any = true, failures = 0, payments = false } = {},
 ) {
   const queue = [...pages];
   let failing = failures;
@@ -72,6 +73,7 @@ function setup(
       value: { kind: 'download' as const },
     })),
     clear: vi.fn(async () => ({ schema_version: 1 as const, removed: 3 })),
+    payments,
   } satisfies ActivityIO;
   render(
     <MemoryRouter>
@@ -202,6 +204,41 @@ describe('Settings › System › Activity', () => {
       ),
     );
     expect(list.queryByText(/Check the calendar/)).toBeNull();
+  });
+
+  it('shows a Payments filter only with the Payments preview, and who paid', async () => {
+    setup();
+    await screen.findByText('Reviewer approved');
+    expect(screen.queryByRole('radio', { name: 'Payments' })).toBeNull();
+    cleanup();
+
+    const io = setup(
+      [
+        page([entry()]),
+        page([
+          entry({
+            tool: 'pay',
+            title: 'Pay',
+            summary: '£35.99 to anker.com',
+            outcome: 'allowed_by_rule',
+            decided_by: 'allowance',
+            reason: 'Your allowance for this shop.',
+            risk: 'payment',
+          }),
+        ]),
+      ],
+      { payments: true },
+    );
+    await screen.findByText('Reviewer approved');
+    await userEvent.click(screen.getByRole('radio', { name: 'Payments' }));
+    await waitFor(() =>
+      expect(io.list).toHaveBeenCalledWith(
+        expect.objectContaining({ outcome: 'payments' }),
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(await screen.findByText('£35.99 to anker.com')).toBeVisible();
+    expect(screen.getByText('Paid by your allowance')).toBeVisible();
   });
 
   it('filters by outcome, by where it ran and by words', async () => {

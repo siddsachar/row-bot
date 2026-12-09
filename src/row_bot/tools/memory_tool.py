@@ -11,6 +11,7 @@ entities) and ``explore_connections`` (traverse the knowledge graph).
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from typing import Literal
 
@@ -197,12 +198,65 @@ def _incognito_hold(tool: str, arguments: dict, text: str) -> str | None:
     return None if approved else with_approval(line, INCOGNITO_NOT_SAVED)
 
 
+# ── Payment chats (PAY2) ─────────────────────────────────────────────────────
+
+PAYMENT_NOT_SAVED = ("Not saved: this names a payment from this chat (its shop or total). Row-Bot saves a payment's "
+                     "details to memory only when the person asks in their own words.")
+# The person's own words asking to keep something; a model's paraphrase never counts.
+_ASKED_TO_REMEMBER = re.compile(
+    r"\b(remember|memori[sz]e|save (?:it|this|that)|note (?:it|this|that)|make a note|keep (?:it|this|that) in mind|"
+    r"don'?t forget|do not forget)\b", re.IGNORECASE)
+
+
+def _payment_terms(chat_id: str) -> list[str]:
+    """The shops and totals of the payments asked in *chat_id*, as a memory might name them."""
+
+    from row_bot.payments import store
+
+    terms: list[str] = []
+    for payment in store.in_chat(chat_id):
+        host = payment.payee.host.lower()
+        terms += [host, host.removeprefix("www."), payment.total.words(), f"{payment.total.amount}"]
+    return [term for term in dict.fromkeys(terms) if term]
+
+
+def _persons_own_words() -> str:
+    """What the person wrote in the running turn ("" when the turn holds no message of theirs)."""
+
+    from row_bot.agent import current_turn_messages
+    from row_bot.approval_review import person_messages
+
+    found = person_messages(current_turn_messages(), limit=1)
+    return found[-1] if found else ""
+
+
+def _payment_hold(*texts: str) -> str | None:
+    """In a chat where a payment was asked about, from the ask on: a memory naming one of its payments (the shop
+    or the total) is saved only when the person's own message in this turn asks to remember. None when the save
+    may go on; otherwise what the tool answers. Every other chat, and a payment chat before its ask, are as ever."""
+
+    from row_bot.threads import payment_asked
+    from row_bot.tool_outputs import current_thread_id
+
+    chat_id = current_thread_id()
+    if not chat_id or not payment_asked(chat_id):
+        return None
+    text = " ".join(texts).lower()
+    named = any(re.search(rf"(?<![\w.]){re.escape(term.lower())}(?![\w])", text) for term in _payment_terms(chat_id))
+    if not named or _ASKED_TO_REMEMBER.search(_persons_own_words()):
+        return None
+    return PAYMENT_NOT_SAVED
+
+
 # ── Tool functions ───────────────────────────────────────────────────────────
 
 def _save_memory(category: str, subject: str, content: str, tags: str = "") -> str:
     """Save a new memory, or update an existing one if a near-duplicate exists."""
     held = _incognito_hold("save_memory", {"category": category, "subject": subject, "content": content,
                                            "tags": tags}, f"{subject.strip()}: {content.strip()}")
+    if held is not None:
+        return held
+    held = _payment_hold(subject, content, tags)
     if held is not None:
         return held
     try:

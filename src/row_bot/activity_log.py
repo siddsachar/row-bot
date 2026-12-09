@@ -51,10 +51,12 @@ OUTCOMES: tuple[str, ...] = (
     "ran", "asked", "approved_by_you", "approved_by_reviewer", "hands_off", "allowed_by_rule",
     "allowed_in_chat", "denied", "changed", "blocked", "failed",
 )
-DECIDERS: tuple[str, ...] = ("none", "person", "reviewer", "hands_off", "rule", "chat_grant", "block", "policy")
+DECIDERS: tuple[str, ...] = ("none", "person", "reviewer", "hands_off", "rule", "chat_grant", "block", "policy",
+                              "allowance")
 SURFACES: tuple[str, ...] = ("chat", "workflow", "agent", "goal", "channel", "proactive", "developer")
 LEVELS: tuple[str, ...] = ("block", "approve", "auto", "full")
-RISKS: tuple[str, ...] = ("low", "medium", "high", "critical", "unknown")
+# "payment": every decision about a payment (PAY2), whatever its card's own risk: the Payments chip's rows.
+RISKS: tuple[str, ...] = ("low", "medium", "high", "critical", "unknown", "payment")
 # What a filter chip shows: everything that needed an approval, what the person (or a change) refused,
 # and what was blocked.
 OUTCOME_GROUPS: dict[str, tuple[str, ...]] = {
@@ -69,7 +71,7 @@ _SURFACE_OF = {
     "workflow": "workflow", "agent": "agent", "agent_child": "agent", "goal": "goal",
     "channel": "channel", "approval": "channel", "proactive": "proactive", "developer": "developer",
 }
-_BY_ORDER = ("person", "reviewer", "chat_grant", "rule", "hands_off")
+_BY_ORDER = ("person", "reviewer", "chat_grant", "rule", "allowance", "hands_off")
 
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS actions ("
@@ -202,13 +204,13 @@ def outcome_of(call: ToolCall) -> Outcome | None:
     if refused is not None:
         return Outcome("changed" if refused.get("outcome") == "changed" else "denied",
                        str(refused.get("by") or "person"), **base)
-    if call.blocked:
+    if call.blocked or any(note.get("outcome") == "refuse" for note in decided):
         return Outcome("blocked", "policy", **base)
     by = next((who for who in _BY_ORDER if any(note.get("by") == who for note in decided)), "none")
     if call.failed:
         return Outcome("failed", by, **base)
     outcome = {"person": "approved_by_you", "reviewer": "approved_by_reviewer", "hands_off": "hands_off",
-               "rule": "allowed_by_rule", "chat_grant": "allowed_in_chat"}.get(by, "ran")
+               "rule": "allowed_by_rule", "allowance": "allowed_by_rule", "chat_grant": "allowed_in_chat"}.get(by, "ran")
     return Outcome(outcome, by, **base)
 
 
@@ -511,7 +513,9 @@ def _filters(*, surface: str = "", outcome: str = "", conversation: str = "", ap
         where.append("surface = ?")
         values.append(surface)
     group = OUTCOME_GROUPS.get(outcome)
-    if group:
+    if outcome == "payments":
+        where.append("risk = 'payment'")
+    elif group:
         where.append(f"outcome IN ({', '.join('?' * len(group))})")
         values.extend(group)
     elif outcome in OUTCOMES:
