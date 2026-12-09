@@ -138,8 +138,12 @@ def ensure(tool: str, path: str) -> tuple[dict[str, str] | None, str]:
     )
     if refusal:
         return None, refusal
+    from row_bot import disk_space
+
     try:
         return install(), line
+    except disk_space.NotEnoughSpace as error:
+        return None, f"Python couldn't be installed: {error} {disk_space.TELL_THE_PERSON}"
     except PythonRuntimeError as error:
         return None, str(error)
 

@@ -177,3 +177,18 @@ def test_moving_the_models_and_runtimes_takes_it_along_and_remove_deletes_it(she
     assert python_runtime.installed() is not None and python_runtime.install_root().is_relative_to(moved)
     python_runtime.remove()
     assert python_runtime.installed() is None and not python_runtime.install_root().exists()
+
+
+def test_a_full_disk_says_so_and_nothing_runs(shell, monkeypatch, tmp_path):
+    from row_bot import disk_space, python_runtime
+
+    _cards(shell, monkeypatch, "allow")
+    calls, ran = [], []
+    _fake_uv(monkeypatch, calls)
+    monkeypatch.setattr(disk_space, "free_bytes", lambda _path: 10_000_000)
+    monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
+
+    output = shell.ShellTool().execute("python --version")
+
+    assert "Python couldn't be installed: Needs" in output and "Don't delete files to make room." in output
+    assert ran == [] and calls == [] and python_runtime.installed() is None
