@@ -1320,6 +1320,12 @@ def _is_sandbox() -> bool:
     return is_sandbox()
 
 
+def _sandbox_first_messages() -> list[dict[str, str]]:
+    from row_bot.sandboxes import first_messages
+
+    return first_messages()
+
+
 def problem(exc: Exception) -> JSONResponse:
     code = getattr(exc, "code", "dependency_unavailable")
     # Retained readers use exact ValueError codes; never expose arbitrary messages.
@@ -1776,6 +1782,7 @@ def create_router(
                 # A new schedule keeps its times in this zone unless another is chosen (N9).
                 "server_timezone": _schedule_zone_name(),
                 "sandbox": _is_sandbox(),
+                "sandbox_first_messages": _sandbox_first_messages(),
                 "place": place,
                 "memory_limit_bytes": limit_bytes(),
                 "appearance": appearance.load(),
@@ -6223,11 +6230,12 @@ def create_router(
 
     def _sandbox_page() -> dict[str, Any]:
         from row_bot import sandboxes
-        from row_bot.sandbox_packs import ABOUT, PACKS
+        from row_bot.sandbox_packs import ABOUT, PACKS, TRY_ON
 
         inside = sandboxes.is_sandbox()
         return {"items": [] if inside else [sandboxes.view(item) for item in sandboxes.list_sandboxes()],
-                "packs": [{"pack": pack, "name": name, "about": ABOUT.get(pack, "")} for pack, name in PACKS.items()], "available": not inside,
+                "packs": [{"pack": pack, "name": name, "about": ABOUT.get(pack, ""), "try_on": TRY_ON.get(pack, "")}
+                          for pack, name in PACKS.items()], "available": not inside,
                 "sign_ins": [] if inside else sandboxes.offered_sign_ins()}
 
     def _wait_page() -> dict:

@@ -22,6 +22,61 @@ ABOUT: dict[str, str] = {
     "code": "A small to-do app in Python, with its tests.",
 }
 
+# Each pack's title in "Try Row-Bot on sample data" (X7); the empty pack is not offered.
+TRY_ON: dict[str, str] = {
+    "shop": "A small shop",
+    "charity": "A charity's documents",
+    "paperwork": "Household paperwork",
+    "code": "A small code project",
+}
+# Three first messages to try in each pack's sandbox (X7), shown in its new chats as (label, message).
+FIRST_MESSAGES: dict[str, tuple[tuple[str, str], ...]] = {
+    "shop": (
+        (
+            "Answer customer emails",
+            "Read the customer emails in inbox/ and draft a reply to each.",
+        ),
+        (
+            "Try the shop's web app",
+            "Open the shop's web app, put two teas in the basket and place an order as a made-up customer.",
+        ),
+        (
+            "Sum up October",
+            "Which tea sold best in October, and who ordered more than once?",
+        ),
+    ),
+    "charity": (
+        (
+            "Tighten the report",
+            "Read the annual report draft and suggest three changes that make it clearer.",
+        ),
+        (
+            "Find rota gaps",
+            "Which volunteer shifts are empty, and who could cover them?",
+        ),
+        (
+            "Chart donations",
+            "Make a chart of donations by month and say what stands out.",
+        ),
+    ),
+    "paperwork": (
+        ("What's due when", "List what each letter asks me to do, and by when."),
+        (
+            "Check the renewal",
+            "How much more is the car insurance renewal than last year, and what can I do before it renews?",
+        ),
+        (
+            "Plan the bills",
+            "Make a monthly plan for paying the council tax and energy bills.",
+        ),
+    ),
+    "code": (
+        ("Run the tests", "Run the tests and tell me what passes and what fails."),
+        ("Add a feature", "Add a due date to each to-do, with a test for it."),
+        ("Explain the code", "Explain how this to-do app is put together."),
+    ),
+}
+
 FILES: dict[str, dict[str, str]] = {
     "empty": {},
     "shop": {
@@ -32,16 +87,16 @@ FILES: dict[str, dict[str, str]] = {
             "`outbox/`, named after the email it answers.\n"
         ),
         "app/index.html": (
-            "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
-            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-            "<title>Fernleaf Teas</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n"
-            "<header><h1>Fernleaf Teas</h1><a href=\"#basket\" id=\"basket-link\">Basket (0)</a></header>\n"
-            "<main>\n<h2>Our teas</h2>\n<ul id=\"products\"></ul>\n"
-            "<section id=\"basket\"><h2>Basket</h2><ul id=\"basket-items\"></ul>\n"
-            "<form id=\"checkout\"><label>Name <input name=\"name\" required></label>\n"
-            "<label>Email <input name=\"email\" type=\"email\" required></label>\n"
-            "<button type=\"submit\">Place order</button></form>\n<p id=\"thanks\" hidden>Thank you! "
-            "Your order is on its way.</p></section>\n</main>\n<script src=\"app.js\"></script>\n</body>\n</html>\n"
+            '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+            '<title>Fernleaf Teas</title>\n<link rel="stylesheet" href="style.css">\n</head>\n<body>\n'
+            '<header><h1>Fernleaf Teas</h1><a href="#basket" id="basket-link">Basket (0)</a></header>\n'
+            '<main>\n<h2>Our teas</h2>\n<ul id="products"></ul>\n'
+            '<section id="basket"><h2>Basket</h2><ul id="basket-items"></ul>\n'
+            '<form id="checkout"><label>Name <input name="name" required></label>\n'
+            '<label>Email <input name="email" type="email" required></label>\n'
+            '<button type="submit">Place order</button></form>\n<p id="thanks" hidden>Thank you! '
+            'Your order is on its way.</p></section>\n</main>\n<script src="app.js"></script>\n</body>\n</html>\n'
         ),
         "app/style.css": (
             "body { font-family: system-ui, sans-serif; margin: 0; color: #1f2937; }\n"
@@ -125,7 +180,7 @@ FILES: dict[str, dict[str, str]] = {
     "code": {
         "README.md": "# tiny-todo\n\nA made-up command-line to-do list for trying Row-Bot's Developer tools.\n",
         "todo.py": (
-            "\"\"\"A tiny to-do list kept in a JSON file.\"\"\"\n\nimport json\nimport sys\nfrom pathlib import Path\n\n"
+            '"""A tiny to-do list kept in a JSON file."""\n\nimport json\nimport sys\nfrom pathlib import Path\n\n'
             "STORE = Path('todos.json')\n\n\ndef load():\n    return json.loads(STORE.read_text()) if STORE.exists() "
             "else []\n\n\ndef add(text):\n    items = load()\n    items.append({'text': text, 'done': False})\n"
             "    STORE.write_text(json.dumps(items))\n    return len(items)\n\n\ndef done(number):\n"

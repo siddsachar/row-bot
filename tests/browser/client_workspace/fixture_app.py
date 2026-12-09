@@ -2959,6 +2959,20 @@ def l34_sandbox_row(on: int = 1, x_fixture_token: str = Header(default="")) -> d
     return {"sandbox_id": item.sandbox_id}
 
 
+# X7: this fixture Row-Bot as a sandbox made from the shop pack, so its new chats suggest the shop's messages.
+@app.post("/__x7_fixture/inside-shop")
+def x7_inside_shop(on: int = 1, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot import sandboxes
+
+    for name, value in ((sandboxes.SANDBOX_ENV, "1"), (sandboxes.SANDBOX_PACK_ENV, "shop")):
+        if on:
+            os.environ[name] = value
+        else:
+            os.environ.pop(name, None)
+    return {"inside": bool(on)}
+
+
 # Keep (X2): a workflow changed in the sandbox comes back only on the person's card, showing each change.
 _X2_ARGS = {"action": "keep", "sandbox": "box-0a1b2c3d", "item": "workflow:Email replies"}
 
