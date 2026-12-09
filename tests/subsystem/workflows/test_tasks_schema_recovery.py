@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
 
 import pytest
@@ -169,3 +170,31 @@ def test_compacting_the_chats_is_refused_while_row_bot_runs_on_the_folder(tmp_pa
                         lambda path: {"before": int(9.7 * 1024 ** 2), "after": 512 * 1024, "checkpoints": 0})
     assert launcher._compact_chats() == 0
     assert "Chat database: 9.7 MB -> 512 KB (unused space given back)." in capsys.readouterr().out
+
+
+def test_two_reads_that_both_create_the_workflow_store_both_get_it(tmp_path, reload_for_data_dir):
+    # The store's file is new (removed, or replaced by a repair) when two reads open
+    # it: switching a new file to WAL, SQLite refuses the second connection at once
+    # ("database is locked") rather than waiting. The Windows nightly hit it.
+    tasks = _fresh_tasks(tmp_path, reload_for_data_dir)
+    errors: list[BaseException] = []
+    for _ in range(15):
+        if errors:
+            break
+        for suffix in ("", "-wal", "-shm"):
+            (tmp_path / f"tasks.db{suffix}").unlink(missing_ok=True)
+        start = threading.Barrier(2)
+
+        def read() -> None:
+            start.wait()
+            try:
+                tasks.list_tasks()
+            except BaseException as exc:  # noqa: BLE001 - collected for the assertion
+                errors.append(exc)
+
+        readers = [threading.Thread(target=read) for _ in range(2)]
+        for reader in readers:
+            reader.start()
+        for reader in readers:
+            reader.join()
+    assert errors == []
