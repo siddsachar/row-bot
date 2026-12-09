@@ -12,7 +12,7 @@ person's own call (``approval_gate.payment_approval``), except one inside an all
 Settings live in ``payments_config.json`` in the data folder::
 
     {"enabled": true, "paused": false, "monthly_limit": "200.00", "currency": "GBP",
-     "never_pay": ["example-casino.com"]}
+     "never_pay": ["example-casino.com"], "link": false}
 
 Every key is optional. With no monthly limit nothing pays: the person sets one when they turn Payments on.
 """
@@ -46,6 +46,9 @@ class Settings:
     monthly_limit: Decimal | None = None
     currency: str = ""
     never_pay: tuple[str, ...] = field(default_factory=tuple)
+    # Link (US and Canada): pay shops that ask for a card with a one-time card from the person's own Link,
+    # approved in their Link app (``payments/link.py``).
+    link: bool = False
 
 
 _lock = threading.Lock()
@@ -75,7 +78,8 @@ def _parse(raw: object) -> Settings:
     never = raw.get("never_pay") if isinstance(raw.get("never_pay"), list) else []
     return Settings(enabled=raw.get("enabled") is True, paused=raw.get("paused") is True,
                     monthly_limit=amount if valid else None, currency=currency if valid else "",
-                    never_pay=tuple(str(host).strip().lower() for host in never if str(host).strip()))
+                    never_pay=tuple(str(host).strip().lower() for host in never if str(host).strip()),
+                    link=raw.get("link") is True)
 
 
 def settings() -> Settings:
@@ -108,7 +112,7 @@ def save_settings(value: Settings) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {"enabled": value.enabled, "paused": value.paused,
             "monthly_limit": None if value.monthly_limit is None else str(value.monthly_limit),
-            "currency": value.currency, "never_pay": list(value.never_pay)}
+            "currency": value.currency, "never_pay": list(value.never_pay), "link": value.link}
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
     os.replace(temporary, path)

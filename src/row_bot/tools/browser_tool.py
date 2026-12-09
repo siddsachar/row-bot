@@ -516,6 +516,12 @@ def _pay_on_page(session: BrowserSession, thread_id: str, tool: str, consequence
     if total is None:
         return ("Not paid: Row-Bot couldn't find one clear total on this page, so it can't pay here. Ask the person "
                 "to finish the payment themselves in the browser pane.")
+    from row_bot.payments.link import CURRENCIES
+
+    # Link pays in US and Canadian dollars only: any other total is the person's own card, as without Link.
+    if payments.settings().link and total.currency in CURRENCIES and session.asks_for_card(thread_id):
+        return _pay_with_link(session, thread_id, shop, Payment(
+            payee=Payee(host, consequence.site), total=total, way="link", origin=_payment_origin()), scope)
     payment = Payment(payee=Payee(host, consequence.site), total=total, way=shop.way, origin=_payment_origin())
     how = f'Row-Bot will {verb} "{consequence.control}" on {host}. You pay there with your own card or wallet.'
     session.set_waiting(thread_id, "Waiting for your OK in the chat")
@@ -528,6 +534,38 @@ def _pay_on_page(session: BrowserSession, thread_id: str, tool: str, consequence
 
 
 _TELL_THE_PERSON = "Tell the person why; don't look for another way to pay."
+
+
+def _pay_with_link(session: BrowserSession, thread_id: str, shop: Any, payment: Any, scope: Any) -> str:
+    """A checkout that asks for a card, paid with a one-time card from the person's Link (PAY5): they approve
+    it in their Link app, the card goes into the page's fields from memory, then the shop's button is pressed."""
+
+    from row_bot.payments import flow
+    from row_bot.payments.link import LinkCli
+    from row_bot.payments.providers.link import NOT_APPROVED, POLL_SECONDS, LinkCheckout
+
+    def wait(words: str) -> bool:
+        session.set_waiting(thread_id, f"Waiting for your Link app: {words}")
+        if scope is not None and scope.is_cancelled():
+            return False
+        time.sleep(POLL_SECONDS)
+        return not (scope is not None and scope.is_cancelled())
+
+    link = LinkCheckout(shop, LinkCli(), lambda card: session.fill_card(thread_id, card), wait)
+    try:
+        paid = flow.pay(payment, link, ask=link.ask)
+    finally:
+        session.set_waiting(thread_id, "")
+    if paid.status == "cancelled" and link.refused == NOT_APPROVED:
+        # The person's own no, read like the payment card's (SAID_NO_TO_PAYING).
+        return f"Not paid: {NOT_APPROVED} Don't look for another way to pay unless they ask."
+    if paid.status == "cancelled" and link.refused:
+        return f"Not paid: {link.refused} {_TELL_THE_PERSON}"
+    result = _payment_result(paid, link.pressed, changed=bool(link.changed))
+    if paid.status == "paid":
+        return result.replace(f"Paid {paid.total.words()} to {paid.payee.host}",
+                              f"Paid {paid.total.words()} to {paid.payee.host} with a one-time card from Link", 1)
+    return result
 
 
 def _payment_result(payment: Any, page: str, *, changed: bool = False) -> str:
