@@ -121,8 +121,10 @@ def test_registry_validation_reports_unknown_or_incomplete_delivery() -> None:
                                       "empty to show results in Row-Bot only.")
 
     registry._reset()
-    with pytest.raises(ValueError, match="No channel is set up here. Leave delivery_channel empty"):
+    with pytest.raises(ValueError) as refused:
         registry.validate_delivery("console", "target")
+    assert str(refused.value) == ("There is no 'console' channel, and no channels are set up here. Leave "
+                                  "delivery_channel empty to show results in Row-Bot only.")
 
 
 def test_channel_auth_store_uses_channel_namespace(monkeypatch) -> None:
