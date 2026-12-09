@@ -282,6 +282,30 @@ def google(media, monkeypatch):
     return state
 
 
+def test_a_failed_veo_download_leaves_no_temporary_file(media, google, monkeypatch, tmp_path):
+    """S11: the downloaded video's temporary copy goes when the download fails half-way, not only when it works."""
+    import tempfile
+    from pathlib import Path
+
+    from row_bot.tools import video_gen_tool
+
+    class Broken:
+        def save(self, path):
+            Path(path).write_bytes(b"half a video")
+            raise OSError("connection reset")
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    client = video_gen_tool._get_google_client()
+    monkeypatch.setattr(client.models, "generate_videos", lambda **_request: SimpleNamespace(
+        done=True, response=SimpleNamespace(generated_videos=[SimpleNamespace(video=Broken())])))
+    media.video = "google/veo-3.1-generate-001"
+
+    result = media.video_tool._generate_video("she walks in", 8)
+
+    assert "download failed" in result and media.videos == []
+    assert list(tmp_path.glob("*.mp4")) == []
+
+
 def test_veo_takes_reference_pictures_at_eight_seconds_and_a_last_frame_with_a_first(media, google):
     media.video = "google/veo-3.1-generate-001"
 

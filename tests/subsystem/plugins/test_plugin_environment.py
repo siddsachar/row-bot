@@ -183,6 +183,35 @@ def test_unrequested_transitive_url_rejected_even_in_inactive_marker(setup):
     assert not prepare(setup).ready and len(setup[3]) == 2
 
 
+def test_a_plugin_keeps_its_current_environment_and_the_one_before_it(setup):
+    """S3: each new environment deletes the older ones (and their records); the one before stays to go back to."""
+    installer, state = setup[0], setup[1]
+    first, second, third = (str(UUID(int=number)) for number in (11, 12, 13))
+
+    for operation in (first, second, third):
+        assert prepare(setup, operation=operation).ready
+
+    saved = state.get_plugin_environment_state("sample-plugin")
+    assert saved["active_operation_id"] == third and set(saved["operations"]) == {second, third}
+    folder = installer.DATA_DIR / "plugin_environments" / "sample-plugin"
+    assert sorted(path.name for path in folder.iterdir()) == sorted([second, third])
+
+
+def test_uninstalling_a_plugin_deletes_its_environments_and_keeps_its_data(setup):
+    """S3: an uninstall frees the environments' space; the plugin's saved data stays unless purged."""
+    installer, state = setup[0], setup[1]
+    assert prepare(setup).ready
+    data = installer.DATA_DIR / "plugin_data" / "sample-plugin"
+    data.mkdir(parents=True)
+    (data / "notes.json").write_text("{}", encoding="utf-8")
+
+    assert installer.uninstall_plugin("sample-plugin").success
+
+    assert not (installer.DATA_DIR / "plugin_environments" / "sample-plugin").exists()
+    assert state.get_plugin_environment_state("sample-plugin") == {}
+    assert (data / "notes.json").is_file()
+
+
 def test_failed_replacement_retains_ready_generation_and_outcome(setup, monkeypatch):
     from row_bot.plugins import sandbox
 

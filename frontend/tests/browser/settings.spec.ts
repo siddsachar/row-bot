@@ -803,8 +803,13 @@ test('Document processing reviews the selected conversation and runs the admitte
   ).toHaveLength(1);
   // The canonical worker embeds the source body and media metadata, saves and
   // embeds the newly extracted knowledge, then drains the pending projections
-  // captured before admission.
-  expect(result.embeddings).toBe(pending_knowledge_embeddings + 3);
+  // captured before admission. The person entity is new only to the first
+  // run in this server's data folder: a later project's run finds it saved.
+  const person = result.embedding_inputs.filter((value: string) =>
+    value.startsWith('person | User |'),
+  ).length;
+  expect(person).toBeLessThanOrEqual(1);
+  expect(result.embeddings).toBe(pending_knowledge_embeddings + 2 + person);
   await processing
     .getByRole('button', {
       name: 'Check processing',
@@ -1588,30 +1593,36 @@ test('Models catalog applies a default and retains it across navigation', async 
     exact: true,
   });
   await expect(defaultPicker).toBeVisible();
-  // Specs share one server: use models the U10 spec (103, 104) never stars.
-  const index = /Saved example 102\b/.test(
-    (await defaultPicker.textContent()) ?? '',
-  )
-    ? '101'
-    : '102';
-  const label = 'Saved example ' + index;
   await models
     .getByRole('button', { name: /^Open / })
     .first()
     .click();
   await models.getByRole('button', { name: 'Show more models' }).click();
-  const row = models
-    .locator('.settings-model-catalog .settings-model-row-list > li')
-    .filter({ hasText: label });
+  const rows = models.locator(
+    '.settings-model-catalog .settings-model-row-list > li',
+  );
+  const makeMain = (label: string) =>
+    rows
+      .filter({ hasText: label })
+      .getByRole('button', { name: 'Make ' + label + ' the main model' });
+  // Specs share one server: use models the U10 spec (103, 104) never stars,
+  // and not the one an earlier run already made the main model.
+  await expect(makeMain('Saved example 102')).toBeVisible();
+  const label = (await makeMain('Saved example 102').isEnabled())
+    ? 'Saved example 102'
+    : 'Saved example 101';
+  const row = rows.filter({ hasText: label });
   await expect(row).toBeVisible();
-  await row
-    .getByRole('button', { name: 'Add ' + label + ' to your models' })
-    .click();
-  await expect(
-    row.getByRole('button', {
-      name: 'Remove ' + label + ' from your models',
-    }),
-  ).toBeVisible();
+  const add = row.getByRole('button', {
+    name: 'Add ' + label + ' to your models',
+  });
+  const remove = row.getByRole('button', {
+    name: 'Remove ' + label + ' from your models',
+  });
+  // An earlier project's run in this server may have added it already.
+  await expect(add.or(remove)).toBeVisible();
+  if (await add.isVisible()) await add.click();
+  await expect(remove).toBeVisible();
   await row
     .getByRole('button', { name: 'Make ' + label + ' the main model' })
     .click();
