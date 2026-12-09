@@ -170,6 +170,7 @@ it('without an item it offers the made-up packs, makes one from the pack chosen 
     name: 'Try Row-Bot on sample data',
   });
   const packs = within(dialog).getAllByRole('radio');
+  await vi.waitFor(() => expect(packs[0]).toHaveFocus());
   expect(packs.map((radio) => radio.closest('label')?.textContent)).toEqual([
     'Try Row-Bot on a small shopA made-up café.',
     "Try Row-Bot on a charity's documentsA made-up charity.",

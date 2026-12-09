@@ -5587,7 +5587,7 @@ button.settings-mcp-server-name:hover {
 .sandbox-packs {
   display: grid;
   gap: var(--space-2);
-  margin: 0;
+  margin: 0 0 var(--space-3);
   padding: 0;
   border: 0;
 }

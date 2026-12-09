@@ -599,6 +599,8 @@ test('Home and the Setup Center offer Row-Bot on sample data, and a sandbox’s 
   await expect(sheet).toHaveCount(0);
   // A narrow window on Row-Bot's own computer keeps the offer: it goes by place, not width.
   await page.setViewportSize(PHONE);
+  await expect(offer).toBeVisible();
+  await expect(offer.getByRole('button', { name: 'Try it' })).toBeEnabled();
   await views(page, info, 'home-sample-data-phone', offer);
   await offer.getByRole('button', { name: 'Try it' }).click();
   await views(page, info, 'sample-data-sheet-phone', sheet);

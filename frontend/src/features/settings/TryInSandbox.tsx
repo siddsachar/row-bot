@@ -199,6 +199,8 @@ export function TryInSandbox(props: {
                       value={item.pack}
                       checked={pack === item.pack}
                       disabled={busy}
+                      // First focus is on the pack chosen, not on Close.
+                      autoFocus={pack === item.pack}
                       onChange={() => setPack(item.pack)}
                     />
                     <span>
