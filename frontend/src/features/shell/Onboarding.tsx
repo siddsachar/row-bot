@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Archive,
@@ -41,6 +47,7 @@ import {
 import { useWorkspaceActions } from './workspace-actions';
 import FirstRun from './FirstRun';
 import { DESKTOP_APP_URL, OWN_MODEL_SERVER_GUIDE } from './hosted-links';
+import SampleDataOffer, { useSampleDataOffered } from '../home/SampleDataOffer';
 
 type Owner = {
   load: (signal?: AbortSignal) => Promise<OnboardingSnapshot>;
@@ -174,7 +181,14 @@ function StatusChip({
   );
 }
 
-export function OnboardingCenter({ owner }: { owner: Owner }) {
+export function OnboardingCenter({
+  owner,
+  sampleData,
+}: {
+  owner: Owner;
+  /** "Try Row-Bot on sample data" (X7), where sandboxes open on this computer. */
+  sampleData?: ReactNode;
+}) {
   const workspace = useWorkspaceActions();
   const [snapshot, setSnapshot] = useState<OnboardingSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -405,6 +419,7 @@ export function OnboardingCenter({ owner }: { owner: Owner }) {
       )}
       {snapshot && (
         <>
+          {sampleData}
           <section className="setup-section" aria-label="Your goals">
             <div className="setup-section-head">
               <h2>What would you like to use?</h2>
@@ -597,5 +612,11 @@ export default function Onboarding() {
     load: (signal) => controller.onboarding(signal),
     send: (command) => controller.onboardingCommand(command),
   });
-  return <OnboardingCenter owner={owner.current} />;
+  const sampleOffered = useSampleDataOffered();
+  return (
+    <OnboardingCenter
+      owner={owner.current}
+      sampleData={sampleOffered ? <SampleDataOffer /> : undefined}
+    />
+  );
 }

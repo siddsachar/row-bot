@@ -6915,6 +6915,15 @@ class SandboxPackView(WireModel):
     pack: SandboxPack
     name: str = Field(max_length=80)
     about: str = Field(default="", max_length=200)
+    # "Try Row-Bot on <try_on>" (X7); empty for the empty pack.
+    try_on: str = Field(default="", max_length=80)
+
+
+class SandboxFirstMessage(WireModel):
+    """One of a sandbox's first messages to try (X7): a short label, and the message it fills in."""
+
+    label: str = Field(min_length=1, max_length=40)
+    prompt: str = Field(min_length=1, max_length=200)
 
 
 class RowBotSignInView(WireModel):
@@ -11389,6 +11398,8 @@ class HandshakeView(Choices):
     server_timezone: str | None = Field(default=None, max_length=64)
     # A sandbox (5.3.1 B4): a second Row-Bot on made-up data; the client shows its mark.
     sandbox: bool = False
+    # In a sandbox, its pack's first messages to try (X7), in place of a new chat's usual examples.
+    sandbox_first_messages: list[SandboxFirstMessage] = Field(default_factory=list, max_length=3)
     # Where Row-Bot runs, from this browser's side (U7): the client says "this computer" only when it is.
     place: Place
     # The server's memory limit when it has one (a container's, H12), so Voice and Documents say what

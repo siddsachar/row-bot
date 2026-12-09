@@ -3975,6 +3975,7 @@ export default function Conversation({
                   }
                   recent={state.conversations}
                   onOpen={(target) => navigate(`/conversations/${target}`)}
+                  tries={state.handshake?.sandbox_first_messages}
                   design={resources.some(
                     (item) => item.binding.kind === 'artifact',
                   )}

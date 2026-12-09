@@ -19,13 +19,31 @@ function setup(
   items: RowBotSandboxView[],
   afterStart = 1,
   opens: Array<'ok' | 'unavailable'> = ['ok'],
+  item: { itemRef?: string; itemName?: string } = {
+    itemRef: 'workflow:Morning digest',
+    itemName: 'Morning digest',
+  },
 ) {
   let list = items;
   let reads = 0;
   const page = (): RowBotSandboxPage =>
     ({
       items: list,
-      packs: [{ pack: 'shop', name: 'Café shop', about: 'A made-up café.' }],
+      packs: [
+        { pack: 'empty', name: 'Empty', about: 'Nothing yet.', try_on: '' },
+        {
+          pack: 'shop',
+          name: 'Café shop',
+          about: 'A made-up café.',
+          try_on: 'a small shop',
+        },
+        {
+          pack: 'charity',
+          name: 'Charity documents',
+          about: 'A made-up charity.',
+          try_on: "a charity's documents",
+        },
+      ],
       sign_ins: [{ provider_id: 'openai', name: 'OpenAI key' }],
       available: true,
     }) as unknown as RowBotSandboxPage;
@@ -67,12 +85,7 @@ function setup(
     <RuntimeContext.Provider
       value={{ controller, platform: platform as unknown as ClientPlatform }}
     >
-      <TryInSandbox
-        itemRef="workflow:Morning digest"
-        itemName="Morning digest"
-        open
-        onOpenChange={closed}
-      />
+      <TryInSandbox {...item} open onOpenChange={closed} />
     </RuntimeContext.Provider>,
   );
   return { controller, platform, closed };
@@ -148,4 +161,49 @@ it('when the browser tab will not open it without a fresh click, it says it is r
   await userEvent.click(open);
   await vi.waitFor(() => expect(closed).toHaveBeenCalledWith(false));
   expect(platform.openExternal).toHaveBeenCalledTimes(2);
+});
+
+it('without an item it offers the made-up packs, makes one from the pack chosen and opens it (X7)', async () => {
+  const { controller, platform } = setup([], 1, ['ok'], {});
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Try Row-Bot on sample data',
+  });
+  const packs = within(dialog).getAllByRole('radio');
+  expect(packs.map((radio) => radio.closest('label')?.textContent)).toEqual([
+    'Try Row-Bot on a small shopA made-up café.',
+    "Try Row-Bot on a charity's documentsA made-up charity.",
+  ]);
+  expect(
+    within(dialog).queryByRole('combobox', { name: 'Sandbox' }),
+  ).toBeNull();
+  await userEvent.click(
+    within(dialog).getByRole('radio', { name: /a charity's documents/ }),
+  );
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Try it' }));
+  await vi.waitFor(() => expect(platform.openExternal).toHaveBeenCalled(), {
+    timeout: 5000,
+  });
+  expect(controller.createRowBotSandbox).toHaveBeenCalledWith({
+    name: 'Charity documents',
+    pack: 'charity',
+    sign_ins: ['openai'],
+  });
+  expect(controller.bringIntoRowBotSandbox).not.toHaveBeenCalled();
+});
+
+it('sample data opens the sandbox already made from that pack instead of making another (X7)', async () => {
+  const shop = {
+    ...sandbox('box-shop0001', 'Small shop', 'running'),
+    pack: 'shop',
+  } as RowBotSandboxView;
+  const { controller, platform } = setup([shop], 1, ['ok'], {});
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Try Row-Bot on sample data',
+  });
+  expect(dialog).toHaveTextContent('Opens your sandbox “Small shop”');
+  expect(within(dialog).queryByRole('switch')).toBeNull();
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Try it' }));
+  await vi.waitFor(() => expect(platform.openExternal).toHaveBeenCalled());
+  expect(controller.createRowBotSandbox).not.toHaveBeenCalled();
+  expect(controller.rowBotSandboxLink).toHaveBeenCalledWith('box-shop0001');
 });

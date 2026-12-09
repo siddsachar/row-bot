@@ -272,6 +272,35 @@ def test_a_sandboxs_windows_carry_its_mark(service, monkeypatch):  # noqa: F811
         assert handshake["sandbox"] is True
 
 
+def test_a_sandboxs_new_chats_suggest_its_packs_first_messages_and_others_suggest_none(service, home,  # noqa: F811
+                                                                                     monkeypatch):
+    """X7: a sandbox started from the shop pack offers the shop's three first messages; Row-Bot itself none."""
+    env = sandboxes.environment(sandboxes.create("Demo shop", "shop"), 51234, "x" * 43, base={})
+    with _client(service) as client:
+        handshake, _headers = bootstrap(client)
+        assert handshake["sandbox_first_messages"] == []
+    for name in (sandboxes.SANDBOX_ENV, sandboxes.SANDBOX_PACK_ENV):
+        monkeypatch.setenv(name, env[name])
+    with _client(service) as client:
+        handshake, _headers = bootstrap(client)
+    labels = [item["label"] for item in handshake["sandbox_first_messages"]]
+    assert labels == ["Answer customer emails", "Try the shop's web app", "Sum up October"]
+    assert "inbox/" in handshake["sandbox_first_messages"][0]["prompt"]
+    monkeypatch.setenv(sandboxes.SANDBOX_PACK_ENV, "empty")
+    with _client(service) as client:
+        handshake, _headers = bootstrap(client)
+        assert handshake["sandbox_first_messages"] == []
+
+
+def test_each_pack_but_the_empty_one_is_offered_as_try_row_bot_on_it(service):  # noqa: F811
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        packs = client.get("/api/v1/row-bot-sandboxes", headers=headers).json()["packs"]
+    assert {pack["pack"]: pack["try_on"] for pack in packs} == {
+        "empty": "", "shop": "a small shop", "charity": "a charity's documents",
+        "paperwork": "household paperwork", "code": "a small code project"}
+
+
 def test_row_bot_makes_and_starts_a_sandbox_without_an_approval_and_opens_it_only_to_watch(fake_process, home,
                                                                                          monkeypatch):
     """Q2: made-up data on this computer needs no approval, at any level; with no sign-ins to lend, nothing asks.

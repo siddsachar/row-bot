@@ -5583,6 +5583,33 @@ button.settings-mcp-server-name:hover {
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
 }
+/* "Try Row-Bot on sample data" (X7): one card per made-up pack. */
+.sandbox-packs {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sandbox-pack {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.sandbox-pack[data-selected='true'] {
+  border-color: var(--accent-solid);
+  background: var(--accent-subtle);
+}
+.sandbox-pack > span {
+  display: grid;
+}
+.sandbox-pack small {
+  color: var(--text-secondary);
+}
 .sandbox-sign-in {
   display: flex;
   align-items: center;

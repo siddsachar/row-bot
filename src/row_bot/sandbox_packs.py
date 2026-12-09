@@ -22,6 +22,38 @@ ABOUT: dict[str, str] = {
     "code": "A small to-do app in Python, with its tests.",
 }
 
+# "Try Row-Bot on ..." (X7): how Home and the Setup Center offer each pack.
+TRY_ON: dict[str, str] = {
+    "shop": "a small shop",
+    "charity": "a charity's documents",
+    "paperwork": "household paperwork",
+    "code": "a small code project",
+}
+# Three first messages to try in each pack's sandbox (X7), shown in its new chats as (label, message).
+FIRST_MESSAGES: dict[str, tuple[tuple[str, str], ...]] = {
+    "shop": (
+        ("Answer customer emails", "Read the customer emails in inbox/ and draft a reply to each."),
+        ("Try the shop's web app", "Open the shop's web app, put two teas in the basket and place an order."),
+        ("Sum up October", "Which tea sold best in October, and who ordered more than once?"),
+    ),
+    "charity": (
+        ("Tighten the report", "Read the annual report draft and suggest three changes that make it clearer."),
+        ("Find rota gaps", "Which volunteer shifts are empty, and who could cover them?"),
+        ("Chart donations", "Make a chart of donations by month and say what stands out."),
+    ),
+    "paperwork": (
+        ("What's due when", "List what each letter asks me to do, and by when."),
+        ("Check the renewal",
+         "How much more is the car insurance renewal than last year, and what can I do before it renews?"),
+        ("Plan the payments", "Make a monthly plan for the council tax and energy payments."),
+    ),
+    "code": (
+        ("Run the tests", "Run the tests and tell me what passes and what fails."),
+        ("Add a feature", "Add a due date to each to-do, with a test for it."),
+        ("Explain the code", "Explain how this to-do app is put together."),
+    ),
+}
+
 FILES: dict[str, dict[str, str]] = {
     "empty": {},
     "shop": {

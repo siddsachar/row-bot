@@ -3,6 +3,9 @@
  * and agent pages. It reuses a sandbox or makes a new one (the person chooses
  * which sign-ins it may use, as in Settings), starts it, brings the item in and
  * opens it. Nothing secret is copied (X2's Bring in).
+ *
+ * Without an item it is "Try Row-Bot on sample data" (X7): the person picks a
+ * made-up pack, and the sandbox already made from it is used again.
  */
 import { useEffect, useState } from 'react';
 import { clientError } from '../../api/errors';
@@ -22,12 +25,13 @@ function firstChoice(items: RowBotSandboxView[]): string {
 }
 
 export function TryInSandbox(props: {
-  /** What Bring in takes ("skill:<name>", "mcp:<key>", "workflow:<name>", "agent:<slug>"). */
-  itemRef: string;
-  itemName: string;
+  /** What Bring in takes ("skill:<name>", "mcp:<key>", "workflow:<name>", "agent:<slug>"); none for sample data. */
+  itemRef?: string;
+  itemName?: string;
   open: boolean;
   onOpenChange(open: boolean): void;
 }) {
+  const sample = !props.itemRef;
   const { controller, platform } = useRuntime();
   const [page, setPage] = useState<RowBotSandboxPage | null>(null);
   const [choice, setChoice] = useState('');
@@ -50,14 +54,14 @@ export function TryInSandbox(props: {
       (next) => {
         if (!next) return;
         setPage(next);
-        setChoice(firstChoice(next.items));
+        setChoice(sample ? NEW : firstChoice(next.items));
       },
       (cause) => {
         if (!abort.signal.aborted) setError(clientError(cause).message);
       },
     );
     return () => abort.abort();
-  }, [controller, props.open]);
+  }, [controller, props.open, sample]);
 
   async function running(id: string): Promise<void> {
     const deadline = Date.now() + START_WAIT_MS;
@@ -83,11 +87,13 @@ export function TryInSandbox(props: {
     setError('');
     setLines([]);
     try {
-      let id = choice;
+      let id = sample ? (madeFrom?.sandbox_id ?? NEW) : choice;
       if (id === NEW) {
         setStep('Making the sandbox…');
         const made = await controller.createRowBotSandbox({
-          name: `Try ${props.itemName}`.slice(0, 60),
+          name: sample
+            ? (packView?.name ?? 'Sample data')
+            : `Try ${props.itemName}`.slice(0, 60),
           pack,
           sign_ins: page.sign_ins
             .map((item) => item.provider_id)
@@ -105,11 +111,13 @@ export function TryInSandbox(props: {
           await controller.actOnRowBotSandbox(id, 'start');
         await running(id);
       }
-      setStep(`Bringing in ${props.itemName}…`);
-      const brought = await controller.bringIntoRowBotSandbox(id, [
-        props.itemRef,
-      ]);
-      setLines(brought?.lines ?? []);
+      if (props.itemRef) {
+        setStep(`Bringing in ${props.itemName}…`);
+        const brought = await controller.bringIntoRowBotSandbox(id, [
+          props.itemRef,
+        ]);
+        setLines(brought?.lines ?? []);
+      }
       setStep('Opening it…');
       await openIt(id);
     } catch (cause) {
@@ -128,12 +136,27 @@ export function TryInSandbox(props: {
 
   const busy = Boolean(step);
   const items = page?.items ?? [];
+  const packView = page?.packs.find((item) => item.pack === pack);
+  // Sample data uses the sandbox already made from that pack, a running one first.
+  const fromPack = items.filter((item) => item.pack === pack);
+  const madeFrom = sample
+    ? (fromPack.find((item) => item.status === 'running') ?? fromPack[0])
+    : undefined;
+  const making = sample ? !madeFrom : choice === NEW;
   return (
     <ModalTask
       open={props.open}
       onOpenChange={(next) => !busy && props.onOpenChange(next)}
-      title={`Try ${props.itemName} in a sandbox`}
-      description="A second Row-Bot on made-up data. It gets a copy of this item, never your keys, chats or memory."
+      title={
+        sample
+          ? 'Try Row-Bot on sample data'
+          : `Try ${props.itemName} in a sandbox`
+      }
+      description={
+        sample
+          ? 'A second Row-Bot on made-up files, with its own chats and settings. Nothing of yours goes in.'
+          : 'A second Row-Bot on made-up data. It gets a copy of this item, never your keys, chats or memory.'
+      }
       className="try-in-sandbox"
     >
       {!page && !error && <Skeleton label="Reading your sandboxes" />}
@@ -142,48 +165,84 @@ export function TryInSandbox(props: {
       )}
       {page?.available && (
         <>
-          <Field label="Sandbox" layout="row">
-            <Select
-              aria-label="Sandbox"
-              value={choice}
-              disabled={busy}
-              onChange={(event) => setChoice(event.target.value)}
-            >
-              {items.map((item) => (
-                <option key={item.sandbox_id} value={item.sandbox_id}>
-                  {item.status === 'running'
-                    ? `${item.name} (running)`
-                    : item.name}
-                </option>
-              ))}
-              <option value={NEW}>New sandbox</option>
-            </Select>
-          </Field>
-          {choice === NEW && (
-            <>
-              <Field
-                label="Starts with"
-                layout="row"
-                hint={
-                  page.packs.find((item) => item.pack === pack)?.about ||
-                  undefined
-                }
+          {sample && (
+            <fieldset className="sandbox-packs">
+              <legend className="visually-hidden">Sample data</legend>
+              {page.packs
+                .filter((item) => item.try_on)
+                .map((item) => (
+                  <label
+                    key={item.pack}
+                    className="sandbox-pack"
+                    data-selected={pack === item.pack}
+                  >
+                    <input
+                      type="radio"
+                      name="sandbox-pack"
+                      value={item.pack}
+                      checked={pack === item.pack}
+                      disabled={busy}
+                      onChange={() => setPack(item.pack)}
+                    />
+                    <span>
+                      <strong>Try Row-Bot on {item.try_on}</strong>
+                      <small>{item.about}</small>
+                    </span>
+                  </label>
+                ))}
+            </fieldset>
+          )}
+          {madeFrom && (
+            <p className="settings-help">
+              Opens your sandbox “{madeFrom.name}”, made from it before.
+            </p>
+          )}
+          {!sample && (
+            <Field label="Sandbox" layout="row">
+              <Select
+                aria-label="Sandbox"
+                value={choice}
+                disabled={busy}
+                onChange={(event) => setChoice(event.target.value)}
               >
-                <Select
-                  aria-label="Starts with"
-                  value={pack}
-                  disabled={busy}
-                  onChange={(event) =>
-                    setPack(event.target.value as SandboxPack)
+                {items.map((item) => (
+                  <option key={item.sandbox_id} value={item.sandbox_id}>
+                    {item.status === 'running'
+                      ? `${item.name} (running)`
+                      : item.name}
+                  </option>
+                ))}
+                <option value={NEW}>New sandbox</option>
+              </Select>
+            </Field>
+          )}
+          {making && (
+            <>
+              {!sample && (
+                <Field
+                  label="Starts with"
+                  layout="row"
+                  hint={
+                    page.packs.find((item) => item.pack === pack)?.about ||
+                    undefined
                   }
                 >
-                  {page.packs.map((item) => (
-                    <option key={item.pack} value={item.pack}>
-                      {item.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
+                  <Select
+                    aria-label="Starts with"
+                    value={pack}
+                    disabled={busy}
+                    onChange={(event) =>
+                      setPack(event.target.value as SandboxPack)
+                    }
+                  >
+                    {page.packs.map((item) => (
+                      <option key={item.pack} value={item.pack}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
               {page.sign_ins.length > 0 && (
                 <fieldset className="sandbox-sign-ins">
                   <legend>Sign-ins it may use</legend>
