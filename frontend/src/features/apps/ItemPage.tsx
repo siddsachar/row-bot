@@ -34,7 +34,7 @@ import { ModalTask } from '../../ui/overlays';
 import { SettingsGroup, StatusLine } from '../settings/anatomy';
 import { useWorkspaceActions } from '../shell/workspace-actions';
 import AccessSheet, { ToolGroups } from './AccessSheet';
-import { TryInSandbox } from '../settings/TryInSandbox';
+import { TryInSandbox, useSandboxesOpenHere } from '../settings/TryInSandbox';
 import {
   ConsentSheet,
   hostOf,
@@ -353,8 +353,9 @@ function Detail({
   const [detail, setDetail] = useState<IntegrationDetail | null>(null);
   const [error, setError] = useState('');
   const [changing, setChanging] = useState(false);
-  // "Try in a sandbox" (X1): its sheet is open.
+  // "Try in a sandbox" (X1): its sheet is open; offered only on Row-Bot's own computer.
   const [trying, setTrying] = useState(false);
+  const sandboxesHere = useSandboxesOpenHere();
   const [editing, setEditing] = useState(false);
   // Opened from Home's "Needs you" with ?fix=1: the fix starts once, here.
   const [search, setSearch] = useSearchParams();
@@ -524,6 +525,7 @@ function Detail({
     });
   // The person's own skills and connected MCP servers can be tried in a sandbox (X1).
   const tryable =
+    sandboxesHere &&
     entry.installed &&
     (entry.kind === 'skill' || (entry.kind === 'mcp' && !entry.parent_id));
   if (tryable)

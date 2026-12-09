@@ -1479,3 +1479,21 @@ it('the New chat menu opens a running sandbox, and Sandboxes… lists them all (
     expect(controller.rowBotSandboxLink).toHaveBeenCalledWith('box-cafe0001'),
   );
 });
+
+it('over remote access or on a paired phone, New chat ▾ offers no sandboxes and reads none (X1)', async () => {
+  const user = userEvent.setup();
+  const { controller, nav } = await setupAgents((transport) => {
+    const connect = transport.connect.bind(transport);
+    transport.connect = async (signal) => ({
+      ...(await connect(signal)),
+      place: { kind: 'server', host_name: null },
+    });
+  });
+  controller.rowBotSandboxes = vi.fn();
+  await user.click(
+    within(nav).getByRole('button', { name: 'New chat options' }),
+  );
+  const menu = await screen.findByRole('menu', { name: 'New chat options' });
+  expect(menuNames(menu)).not.toContain('Sandboxes…');
+  expect(controller.rowBotSandboxes).not.toHaveBeenCalled();
+});

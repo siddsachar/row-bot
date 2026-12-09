@@ -74,7 +74,7 @@ import {
   isRunning,
   ranOnce,
 } from './workflow-status';
-import { TryInSandbox } from '../settings/TryInSandbox';
+import { TryInSandbox, sandboxesOpenHere } from '../settings/TryInSandbox';
 
 type Filter = 'all' | 'enabled' | 'scheduled' | 'failed';
 const FILTERS: { value: Filter; label: string }[] = [
@@ -230,6 +230,7 @@ export function SavedTasks({
   onCreate,
   onRuns,
   onSettings,
+  tryInSandbox = false,
   onOpenConversation,
   deliveryDefaults = [],
   deliveryOptions = [],
@@ -250,6 +251,8 @@ export function SavedTasks({
   /** Open the run drawer: review, Run now, history and approvals. */
   onRuns?: (id: string, name: string) => void;
   onSettings?: (id: string, name: string) => void;
+  /** "Try in a sandbox…" on each row (X1): only on Row-Bot's own computer. */
+  tryInSandbox?: boolean;
   onOpenConversation?: (id: string) => void;
   deliveryDefaults?: ReadonlyArray<{ id: string; label: string }>;
   deliveryOptions?: ReadonlyArray<{ id: string; label: string }>;
@@ -772,8 +775,8 @@ export function SavedTasks({
                         } satisfies MenuAction,
                       ]
                     : []),
-                  // Where the full row actions are (the Workflows page), it can be tried in a sandbox (X1).
-                  ...(onSettings
+                  // On Row-Bot's own computer, it can be tried in a sandbox (X1).
+                  ...(tryInSandbox
                     ? [
                         {
                           label: 'Try in a sandbox…',
@@ -1586,6 +1589,7 @@ export default function TaskLibrary() {
         deliveryOptions={delivery?.channels ?? []}
         onSetDeliveryDefaults={saveDeliveryDefaults}
         onSettings={(id, name) => taskEditSessions.open('settings', id, name)}
+        tryInSandbox={sandboxesOpenHere(state.handshake)}
       />
       <AppTemplates
         load={controller.workflowTemplates}

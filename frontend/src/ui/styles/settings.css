@@ -5610,6 +5610,25 @@ button.settings-mcp-server-name:hover {
 .sandbox-pack small {
   color: var(--text-secondary);
 }
+/* "Try in a sandbox" (X1) as a full-screen task: Try it fills the foot of the sheet. */
+@media (max-width: 1023px) {
+  .try-in-sandbox > .dialog-body {
+    display: flex;
+    flex-direction: column;
+  }
+  .try-in-sandbox .app-dialog-actions {
+    position: sticky;
+    bottom: 0;
+    order: 1;
+    margin-top: auto;
+    padding-top: var(--space-3);
+    background: inherit;
+  }
+  .try-in-sandbox .app-dialog-actions > .button {
+    flex: 1;
+    min-height: 44px;
+  }
+}
 .sandbox-sign-in {
   display: flex;
   align-items: center;

@@ -23,6 +23,7 @@ function setup(
     itemRef: 'workflow:Morning digest',
     itemName: 'Morning digest',
   },
+  signIns = [{ provider_id: 'openai', name: 'OpenAI key' }],
 ) {
   let list = items;
   let reads = 0;
@@ -44,7 +45,7 @@ function setup(
           try_on: "a charity's documents",
         },
       ],
-      sign_ins: [{ provider_id: 'openai', name: 'OpenAI key' }],
+      sign_ins: signIns,
       available: true,
     }) as unknown as RowBotSandboxPage;
   const controller = {
@@ -206,4 +207,25 @@ it('sample data opens the sandbox already made from that pack instead of making 
   await vi.waitFor(() => expect(platform.openExternal).toHaveBeenCalled());
   expect(controller.createRowBotSandbox).not.toHaveBeenCalled();
   expect(controller.rowBotSandboxLink).toHaveBeenCalledWith('box-shop0001');
+});
+
+it('starts focused on the Sandbox choice, and a new sandbox with no sign-ins to lend says it needs a model', async () => {
+  setup(
+    [sandbox('box-run00001', 'Recording', 'running')],
+    1,
+    ['ok'],
+    undefined,
+    [],
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Try Morning digest in a sandbox',
+  });
+  const choice = within(dialog).getByRole('combobox', { name: 'Sandbox' });
+  await vi.waitFor(() => expect(choice).toHaveFocus());
+  expect(dialog).not.toHaveTextContent('It needs a model');
+  await userEvent.selectOptions(choice, 'new');
+  expect(dialog).toHaveTextContent(
+    'It needs a model: sign in inside it once it opens.',
+  );
+  expect(within(dialog).queryByRole('switch')).toBeNull();
 });
