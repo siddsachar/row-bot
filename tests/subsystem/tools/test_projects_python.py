@@ -109,7 +109,8 @@ def test_declining_installs_nothing_and_the_command_does_not_run(shell, monkeypa
     output = shell.ShellTool().execute("python3 --version")
 
     assert ran == [] and calls == [] and python_runtime.installed() is None
-    assert "didn't allow installing Python" in output and "no Python" in output
+    assert output.endswith("$ python3 --version\nThe person said no: Row-Bot didn't install Python, and the command "
+                           "didn't run. Don't install Python another way unless they ask.")
 
 
 def test_on_block_nothing_is_installed_or_run(shell, monkeypatch, tmp_path):
@@ -122,7 +123,9 @@ def test_on_block_nothing_is_installed_or_run(shell, monkeypatch, tmp_path):
 
     output = shell.ShellTool().execute("python --version")
 
-    assert "$ python --version\nBLOCKED:" in output and "Install Python yourself" in output
+    assert output.endswith("$ python --version\nBLOCKED: This command needs Python, which this computer doesn't "
+                           "have, and installing it needs approval, but this chat is on Block. Ask the person to "
+                           "install Python themselves or change the approval level.")
     assert ran == [] and calls == [] and python_runtime.installed() is None
 
 
@@ -192,3 +195,24 @@ def test_a_full_disk_says_so_and_nothing_runs(shell, monkeypatch, tmp_path):
 
     assert "Python couldn't be installed: Needs" in output and "Don't delete files to make room." in output
     assert ran == [] and calls == [] and python_runtime.installed() is None
+
+
+def test_a_failed_install_says_to_tell_the_person_never_to_try_again(shell, monkeypatch, tmp_path):
+    """uv couldn't be installed: its own message, cut short, and no "try again" (the next command would ask again)."""
+    from row_bot import python_runtime
+    from row_bot.mcp_client import requirements
+
+    _cards(shell, monkeypatch, "allow")
+    ran: list[str] = []
+    monkeypatch.setattr(requirements, "managed_command_path", lambda *_: None)
+    monkeypatch.setattr(requirements, "install_managed_runtime", lambda _runtime: requirements.RuntimeInstallResult(
+        False, "uv", "Failed to install uv: " + "the download stopped " * 40))
+    monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
+
+    output = shell.ShellTool().execute("pip --version")
+
+    said = output.split("$ pip --version\n", 1)[1]
+    assert said.startswith("Python couldn't be installed: Failed to install uv: the download stopped")
+    assert said.endswith(". Tell the person; don't install Python another way unless they ask.")
+    assert len(said) < 420 and "again" not in said.lower()
+    assert ran == [] and python_runtime.installed() is None

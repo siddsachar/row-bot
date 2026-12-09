@@ -130,11 +130,11 @@ def ensure(tool: str, path: str) -> tuple[dict[str, str] | None, str]:
     refusal, line = approval_check(
         consent_request(tool),
         risks=consent_risks(),
-        blocked_message=("BLOCKED: this command needs Python, which this computer doesn't have, and installing it "
-                         "needs approval, but this chat is on Block. Install Python yourself or change the "
-                         "approval level."),
-        cancelled_message=("The person didn't allow installing Python, so nothing was installed and the command "
-                           "didn't run. This computer has no Python for it."),
+        blocked_message=("BLOCKED: This command needs Python, which this computer doesn't have, and installing it "
+                         "needs approval, but this chat is on Block. Ask the person to install Python themselves "
+                         "or change the approval level."),
+        cancelled_message=("The person said no: Row-Bot didn't install Python, and the command didn't run. "
+                           "Don't install Python another way unless they ask."),
     )
     if refusal:
         return None, refusal
@@ -145,7 +145,8 @@ def ensure(tool: str, path: str) -> tuple[dict[str, str] | None, str]:
     except disk_space.NotEnoughSpace as error:
         return None, f"Python couldn't be installed: {error} {disk_space.TELL_THE_PERSON}"
     except PythonRuntimeError as error:
-        return None, str(error)
+        # Never "try again": the next Python command would ask the person all over again.
+        return None, f"{error} Tell the person; don't install Python another way unless they ask."
 
 
 def _uv() -> str:
@@ -158,7 +159,8 @@ def _uv() -> str:
     result = requirements.install_managed_runtime("uv")
     found = requirements.managed_command_path("uv", "uv") if result.ok else None
     if not found:
-        raise PythonRuntimeError(f"Python couldn't be installed: {result.message}")
+        said = " ".join(str(result.message).split()).rstrip(".")
+        raise PythonRuntimeError(f"Python couldn't be installed: {said[:300]}.")
     return found
 
 
@@ -168,10 +170,10 @@ def _run(args: list[str], env: dict[str, str]) -> str:
     result = run_cancellable_subprocess(args, cwd=str(install_root()), timeout=INSTALL_SECONDS, env=env,
                                         encoding="utf-8", errors="replace")
     if result.timed_out:
-        raise PythonRuntimeError("Installing Python took too long, so it was stopped. Try again later.")
+        raise PythonRuntimeError("Installing Python took too long, so it was stopped.")
     if result.returncode != 0:
         logger.warning("uv failed (%s): %s", result.returncode, (result.stderr or "")[-2000:])
-        raise PythonRuntimeError("Python couldn't be installed: uv couldn't download it. Try again later.")
+        raise PythonRuntimeError("Python couldn't be installed: uv couldn't download it.")
     return (result.stdout or "").strip()
 
 
