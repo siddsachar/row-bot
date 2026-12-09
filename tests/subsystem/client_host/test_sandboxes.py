@@ -1272,6 +1272,28 @@ def test_a_sandbox_starts_with_this_row_bots_preferences_and_none_of_its_secrets
         "back to its pack, it takes this Row-Bot's preferences as they are then")
 
 
+def test_a_sandbox_lists_the_models_on_this_computer_and_no_cloud_ones(fake_process, home):
+    """Its model menu lists this computer's Ollama models from the start: nothing refreshes a local-only catalog."""
+    from dataclasses import replace
+
+    from row_bot.providers.model_catalog_cache import (
+        empty_catalog_cache, read_model_catalog_cache, write_model_catalog_cache)
+
+    host = home / "data"
+    local = [{"model_id": "qwen3:0.6b", "installed": True}, {"model_id": "qwen3.8:27b", "installed": True}]
+    write_model_catalog_cache(replace(empty_catalog_cache(), generated_at=1_000.0, ollama_rows=local,
+                                      cloud_cache={"openai/gpt-6": {"provider_id": "openai"}},
+                                      provider_status={"openai": {"configured": True}}),
+                              host / "model_catalog_cache.json")
+
+    box = sandboxes.create("Demo", "empty")
+    listed = read_model_catalog_cache(sandboxes._folder(box.sandbox_id) / "data" / "model_catalog_cache.json",
+                                      allow_runtime_bootstrap=False)
+
+    assert [row["model_id"] for row in listed.ollama_rows] == ["qwen3:0.6b", "qwen3.8:27b"]
+    assert listed.cloud_cache == {} and listed.provider_status == {}, "a cloud model needs its own sign-in there"
+
+
 def test_a_sandbox_keeps_its_port_across_restarts_unless_something_else_took_it(fake_process, home):
     """SB3: its sign-in tabs and bookmarks keep working."""
     import socket

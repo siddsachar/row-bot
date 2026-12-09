@@ -311,8 +311,24 @@ def _copy_preferences(data: Path) -> None:
                                   if isinstance(configs.get(name), dict)}}
         if media["tools"] or media["tool_configs"]:
             (data / "tools_config.json").write_text(json.dumps(media), encoding="utf-8", newline="\n")
+        _copy_local_models(host, data)
     except OSError:
         logger.warning("A sandbox couldn't take this Row-Bot's preferences; it starts with its own", exc_info=True)
+
+
+def _copy_local_models(host: Path, data: Path) -> None:
+    """The models on this computer as this Row-Bot's catalog lists them, so a sandbox's model menu lists them too:
+    the same Ollama serves both, and with only local models nothing refreshes a catalog by itself. No cloud rows."""
+    from dataclasses import replace
+
+    from row_bot.providers.model_catalog_cache import (
+        empty_catalog_cache, read_model_catalog_cache, write_model_catalog_cache)
+
+    name = "model_catalog_cache.json"
+    found = read_model_catalog_cache(host / name, allow_runtime_bootstrap=False)
+    if found.ollama_rows:
+        write_model_catalog_cache(replace(empty_catalog_cache(), generated_at=found.generated_at,
+                                          ollama_rows=found.ollama_rows, reason="sandbox"), data / name)
 
 
 # A model on this computer (Ollama) needs no sign-in: a sandbox can start with it chosen.
