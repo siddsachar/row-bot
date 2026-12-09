@@ -1,0 +1,16 @@
+{
+  "additionalProperties": false,
+  "description": "The Python Row-Bot installed for the person's code (L3-5): its version.",
+  "properties": {
+    "version": {
+      "maxLength": 40,
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "title": "ProjectsPythonView",
+  "type": "object"
+}

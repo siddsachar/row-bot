@@ -56,6 +56,22 @@
       ],
       "title": "DownloadsMoveView",
       "type": "object"
+    },
+    "ProjectsPythonView": {
+      "additionalProperties": false,
+      "description": "The Python Row-Bot installed for the person's code (L3-5): its version.",
+      "properties": {
+        "version": {
+          "maxLength": 40,
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "title": "ProjectsPythonView",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -90,6 +106,17 @@
       "maxLength": 4096,
       "title": "Path",
       "type": "string"
+    },
+    "projects_python": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProjectsPythonView"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "shared_from_host": {
       "title": "Shared From Host",

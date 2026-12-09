@@ -483,4 +483,13 @@ def view() -> dict[str, Any]:
         "size_bytes": size_bytes(current),
         "free_bytes": free,
         "move": status(),
+        "projects_python": _projects_python(),
     }
+
+
+def _projects_python() -> dict[str, str] | None:
+    """The Python installed for the person's code (L3-5), by its version."""
+    from row_bot import python_runtime
+
+    found = python_runtime.installed()
+    return {"version": found["version"]} if found else None

@@ -1,0 +1,179 @@
+"""Python for the person's projects (L3-5): a command that needs Python on a computer without one asks once to
+install it, then runs; a computer with its own Python is never asked, and its Python comes first."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.platform
+
+EXE = "python.exe" if os.name == "nt" else "python3"
+
+
+@pytest.fixture
+def shell(tmp_path, reload_for_data_dir, monkeypatch):
+    approval_gate, shell_tool = reload_for_data_dir(
+        tmp_path / "data", "row_bot.tools.approval_gate", "row_bot.tools.shell_tool")
+    monkeypatch.delenv("ROW_BOT_DOWNLOADS_DIR", raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    return shell_tool
+
+
+def _program(folder: Path, name: str = EXE) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    program = folder / name
+    program.write_text("#!/bin/sh\n", encoding="utf-8")
+    program.chmod(0o755)
+    return program
+
+
+def _fake_uv(monkeypatch, calls: list[list[str]]):
+    """uv as it behaves: installs a CPython with its EXTERNALLY-MANAGED marker into UV_PYTHON_INSTALL_DIR."""
+    from row_bot import python_runtime
+
+    def run(args, env):
+        calls.append(list(args))
+        root = Path(env["UV_PYTHON_INSTALL_DIR"])
+        home = root / "cpython-3.13.9-test"
+        executable = home / EXE if os.name == "nt" else home / "bin" / EXE
+        if args[1:3] == ["python", "install"]:
+            _program(executable.parent, executable.name)
+            marker = home / "Lib" if os.name == "nt" else home / "lib" / "python3.13"
+            marker.mkdir(parents=True, exist_ok=True)
+            (marker / "EXTERNALLY-MANAGED").write_text("[externally-managed]\n", encoding="utf-8")
+            return ""
+        if args[1:3] == ["python", "find"]:
+            return str(executable)
+        return "Python 3.13.9"
+
+    monkeypatch.setattr(python_runtime, "_uv", lambda: "uv")
+    monkeypatch.setattr(python_runtime, "_run", run)
+
+
+class _Session:
+    def __init__(self, cwd: str, ran: list[str]) -> None:
+        self.cwd, self.ran = cwd, ran
+
+    def run_command(self, command: str, **_kwargs) -> dict:
+        self.ran.append(command)
+        return {"output": "Python 3.13.9", "exit_code": 0, "duration": 0.0, "cwd": self.cwd}
+
+
+def _cards(shell, monkeypatch, answer: str) -> list[dict]:
+    """Every approval asked, answered *answer* ("allow" or "deny") as the person would."""
+    cards: list[dict] = []
+
+    def approval_check(request, *, risks=(), blocked_message="", cancelled_message=""):
+        cards.append(request)
+        return ("", "Approval: allowed by you") if answer == "allow" else (cancelled_message, "")
+
+    monkeypatch.setattr(shell.approval_gate, "approval_check", approval_check)
+    return cards
+
+
+def test_a_command_needing_python_asks_once_then_runs_with_the_one_installed(shell, monkeypatch, tmp_path):
+    from row_bot import python_runtime
+
+    cards, calls, ran = _cards(shell, monkeypatch, "allow"), [], []
+    _fake_uv(monkeypatch, calls)
+    monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
+
+    first = shell.ShellTool().execute("python --version")
+    second = shell.ShellTool().execute("pip --version")
+
+    assert [card["label"] for card in cards] == ["Install Python"], "asked once, then silent"
+    assert cards[0]["question"] == "Install Python for your projects? (about 70 MB, kept in Row-Bot's models folder)"
+    assert "keep it in Row-Bot's models folder (" in cards[0]["description"], "the folder itself, once"
+    assert ran == ["python --version", "pip --version"] and "Python 3.13.9" in first and "Python 3.13.9" in second
+    install = next(call for call in calls if call[1:3] == ["python", "install"])
+    assert "--no-bin" in install and "--no-registry" in install, "nothing outside Row-Bot's folder"
+    find = next(call for call in calls if call[1:3] == ["python", "find"])
+    assert "--managed-python" in find and "--system" in find, "never the computer's or a project's Python"
+    found = python_runtime.installed()
+    assert found is not None and found["version"] == "3.13.9"
+    assert not list(python_runtime.install_root().rglob("EXTERNALLY-MANAGED")), "pip install works in it"
+
+
+def test_declining_installs_nothing_and_the_command_does_not_run(shell, monkeypatch, tmp_path):
+    from row_bot import python_runtime
+
+    _cards(shell, monkeypatch, "deny")
+    calls, ran = [], []
+    _fake_uv(monkeypatch, calls)
+    monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
+
+    output = shell.ShellTool().execute("python3 --version")
+
+    assert ran == [] and calls == [] and python_runtime.installed() is None
+    assert "didn't allow installing Python" in output and "no Python" in output
+
+
+def test_on_block_nothing_is_installed_or_run(shell, monkeypatch, tmp_path):
+    from row_bot import python_runtime
+
+    monkeypatch.setattr(shell.approval_gate, "current_approval_mode", lambda: "block")
+    calls, ran = [], []
+    _fake_uv(monkeypatch, calls)
+    monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
+
+    output = shell.ShellTool().execute("python --version")
+
+    assert "$ python --version\nBLOCKED:" in output and "Install Python yourself" in output
+    assert ran == [] and calls == [] and python_runtime.installed() is None
+
+
+def test_a_computer_with_its_own_python_is_never_asked(shell, monkeypatch, tmp_path):
+    cards, ran = _cards(shell, monkeypatch, "allow"), []
+    _program(tmp_path / "their-python")
+    monkeypatch.setenv("PATH", str(tmp_path / "their-python"))
+    monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
+
+    shell.ShellTool().execute("python --version")
+
+    assert cards == [] and ran == ["python --version"]
+
+
+def test_the_windows_store_stand_in_is_not_python(shell):
+    from row_bot import python_runtime
+
+    store = Path(os.environ["PATH"]).parent / "AppData" / "Local" / "Microsoft" / "WindowsApps"
+    _program(store)
+
+    assert python_runtime.on_path(str(store)) is None
+
+
+def test_its_python_comes_after_the_computers_own_and_before_the_store_stand_in(shell, monkeypatch, tmp_path):
+    from row_bot import python_runtime
+    from row_bot.developer.runtime import command_environment
+
+    _fake_uv(monkeypatch, [])
+    python_runtime.install()
+    folder = str(Path(python_runtime.installed()["executable"]).parent)
+    store = str(_program(tmp_path / "Microsoft" / "WindowsApps").parent)
+    theirs = str(_program(tmp_path / "their-python").parent)
+
+    monkeypatch.setenv("PATH", os.pathsep.join([store, theirs]))
+    assert command_environment()["PATH"].split(os.pathsep)[:3] == [store, theirs, folder]
+
+    monkeypatch.setenv("PATH", store)
+    assert command_environment()["PATH"].split(os.pathsep)[0] == folder
+
+
+def test_moving_the_models_and_runtimes_takes_it_along_and_remove_deletes_it(shell, monkeypatch, tmp_path):
+    from row_bot import python_runtime
+
+    _fake_uv(monkeypatch, [])
+    python_runtime.install()
+    record = json.loads((python_runtime.install_root() / "install.json").read_text(encoding="utf-8"))
+    assert not Path(record["executable"]).is_absolute()
+    moved = tmp_path / "Models"
+    python_runtime.install_root().parent.parent.rename(moved)
+    monkeypatch.setenv("ROW_BOT_DOWNLOADS_DIR", str(moved))
+
+    assert python_runtime.installed() is not None and python_runtime.install_root().is_relative_to(moved)
+    python_runtime.remove()
+    assert python_runtime.installed() is None and not python_runtime.install_root().exists()

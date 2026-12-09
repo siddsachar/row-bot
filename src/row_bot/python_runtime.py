@@ -1,0 +1,223 @@
+"""Python for the person's own code (L3-5): one CPython, installed by uv after the person agrees.
+
+Row-Bot's own Python never runs the person's code (G8), so a computer without Python had none for it. The first
+command that needs Python there asks once: "Install Python for your projects?". uv (Row-Bot's managed copy, as
+app connections use it) downloads a python-build-standalone build and checks it against the fingerprint uv ships
+with, into the models-and-runtimes location (SB1). Commands then find it on their PATH after any Python the
+computer already has, so the person's own Python always comes first. It is the person's: uv's EXTERNALLY-MANAGED
+marker is removed, so ``pip install`` works in it. Settings › Storage shows its version and removes it.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shutil
+import threading
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+VERSION = "3.13"
+SIZE_BYTES = 70_000_000
+HOST = "github.com"
+INSTALL_SECONDS = 20 * 60
+_FOLDER = "python"
+_RECORD = "install.json"
+_LOCK = threading.Lock()
+_VERSION_WORDS = re.compile(r"Python (\d+\.\d+\.\d+)")
+
+
+class PythonRuntimeError(RuntimeError):
+    """Installing or removing it failed; the message is for the person."""
+
+
+def install_root() -> Path:
+    from row_bot.mcp_client.requirements import runtimes_dir
+
+    return runtimes_dir() / _FOLDER
+
+
+def size_words() -> str:
+    return f"about {round(SIZE_BYTES / 1_000_000)} MB"
+
+
+def installed() -> dict[str, str] | None:
+    """The installed one, ``{"version", "executable"}``, or None. Only a program inside its own folder counts."""
+    root = install_root()
+    try:
+        record = json.loads((root / _RECORD).read_text(encoding="utf-8"))
+        # Kept relative to its folder, so moving the models and runtimes (SB1) takes it along.
+        executable = root / str(record.get("executable") or "")
+        inside = executable.resolve().is_relative_to(root.resolve()) and executable != root
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    if not inside or not executable.is_file():
+        return None
+    return {"version": str(record.get("version") or ""), "executable": str(executable)}
+
+
+def path_folders() -> list[str]:
+    """The folders that put it on a command's PATH: its programs and those pip installs."""
+    found = installed()
+    if found is None:
+        return []
+    folder = Path(found["executable"]).parent
+    return [str(folder), str(folder / "Scripts")] if os.name == "nt" else [str(folder)]
+
+
+def _ours(found: str) -> bool:
+    """Under Row-Bot's runtimes (this Python, the macOS no-Python note) or the Windows Store's stand-in,
+    which opens the Store instead of running anything."""
+    from row_bot.mcp_client.requirements import runtimes_dir
+
+    path = Path(found)
+    try:
+        if path.resolve().is_relative_to(runtimes_dir().resolve()):
+            return True
+    except OSError:
+        return True
+    return "windowsapps" in os.path.normcase(str(path)).split(os.sep)
+
+
+def on_path(path: str) -> str | None:
+    """A Python the computer already has on *path* (a command's PATH), never one of Row-Bot's: folder by folder,
+    so the Store's stand-in early on the PATH doesn't hide a real one after it."""
+    for folder in filter(None, path.split(os.pathsep)):
+        for name in ("python3", "python", "py"):
+            found = shutil.which(name, path=folder)
+            if found and not _ours(found):
+                return found
+    return None
+
+
+def consent_request(tool: str) -> dict[str, Any]:
+    """The card: what, from where, how big and where it's kept."""
+    from row_bot.data_paths import models_folder_words
+
+    size, where = size_words(), models_folder_words()
+    return {
+        "tool": tool,
+        "label": "Install Python",
+        "question": f"Install Python for your projects? ({size}, kept in Row-Bot's models folder)",
+        "description": (
+            f"This command needs Python, and this computer has none. Row-Bot will have uv download Python "
+            f"{VERSION} ({size}) from GitHub, check it against the fingerprint uv ships with, and keep it in "
+            f"{where} for your own code. Settings › Storage shows it and removes it. This happens once."),
+        "risk_class": "medium",
+        "args": {"download": f"Python {VERSION} ({size})", "from": HOST},
+    }
+
+
+def consent_risks() -> tuple[str, ...]:
+    return (f"downloads Python ({size_words()}) from GitHub and keeps it in Row-Bot's models folder",)
+
+
+def ensure(tool: str, path: str) -> tuple[dict[str, str] | None, str]:
+    """Python for a command whose PATH is *path*: the computer's own, this one, or (after asking) this one
+    installed while the turn waits. Returns (installed or None when the computer has its own, approval line),
+    or (None, the refusal in plain words)."""
+    from row_bot.tools.approval_gate import approval_check
+
+    if on_path(path) is not None:
+        return None, ""
+    found = installed()
+    if found is not None:
+        return found, ""
+    refusal, line = approval_check(
+        consent_request(tool),
+        risks=consent_risks(),
+        blocked_message=("BLOCKED: this command needs Python, which this computer doesn't have, and installing it "
+                         "needs approval, but this chat is on Block. Install Python yourself or change the "
+                         "approval level."),
+        cancelled_message=("The person didn't allow installing Python, so nothing was installed and the command "
+                           "didn't run. This computer has no Python for it."),
+    )
+    if refusal:
+        return None, refusal
+    try:
+        return install(), line
+    except PythonRuntimeError as error:
+        return None, str(error)
+
+
+def _uv() -> str:
+    """Row-Bot's managed uv, installed first when it isn't here yet."""
+    from row_bot.mcp_client import requirements
+
+    found = requirements.managed_command_path("uv", "uv")
+    if found:
+        return found
+    result = requirements.install_managed_runtime("uv")
+    found = requirements.managed_command_path("uv", "uv") if result.ok else None
+    if not found:
+        raise PythonRuntimeError(f"Python couldn't be installed: {result.message}")
+    return found
+
+
+def _run(args: list[str], env: dict[str, str]) -> str:
+    from row_bot.process_cancellation import run_cancellable_subprocess
+
+    result = run_cancellable_subprocess(args, cwd=str(install_root()), timeout=INSTALL_SECONDS, env=env,
+                                        encoding="utf-8", errors="replace")
+    if result.timed_out:
+        raise PythonRuntimeError("Installing Python took too long, so it was stopped. Try again later.")
+    if result.returncode != 0:
+        logger.warning("uv failed (%s): %s", result.returncode, (result.stderr or "")[-2000:])
+        raise PythonRuntimeError("Python couldn't be installed: uv couldn't download it. Try again later.")
+    return (result.stdout or "").strip()
+
+
+def install() -> dict[str, str]:
+    """Install it (once; a second caller waits and gets the same one)."""
+    from row_bot import disk_space
+    from row_bot.api_keys import child_environment
+
+    with _LOCK:
+        found = installed()
+        if found is not None:
+            return found
+        root = install_root()
+        root.mkdir(parents=True, exist_ok=True)
+        disk_space.require(root, SIZE_BYTES)
+        cache = root / ".uv-cache"
+        # Only this folder: no shims in ~/.local/bin, no Windows registry entry, no user or project uv config,
+        # and never a virtual environment that happens to be active (uv would find that first).
+        env = {name: value for name, value in child_environment().items()
+               if name.upper() not in {"VIRTUAL_ENV", "CONDA_PREFIX"}}
+        env.update({"UV_PYTHON_INSTALL_DIR": str(root), "UV_CACHE_DIR": str(cache), "UV_NO_CONFIG": "1"})
+        uv = _uv()
+        try:
+            _run([uv, "python", "install", VERSION, "--no-bin", "--no-registry", "--no-config"], env)
+            executable = Path(_run([uv, "python", "find", VERSION, "--managed-python", "--system", "--no-config"],
+                                   env))
+        finally:
+            shutil.rmtree(cache, ignore_errors=True)
+        if not executable.is_file() or not executable.resolve().is_relative_to(root.resolve()):
+            raise PythonRuntimeError("Python couldn't be installed: uv didn't put it in Row-Bot's folder.")
+        version = _VERSION_WORDS.search(_run([str(executable), "--version"], env))
+        home = executable.parent if os.name == "nt" else executable.parent.parent
+        for marker in (*home.glob("Lib/EXTERNALLY-MANAGED"), *home.glob("lib/python3*/EXTERNALLY-MANAGED")):
+            marker.unlink()
+        record = {"version": version.group(1) if version else VERSION,
+                  "executable": executable.resolve().relative_to(root.resolve()).as_posix()}
+        (root / _RECORD).write_text(json.dumps(record), encoding="utf-8")
+        logger.info("Installed Python %s for the person's code", record["version"])
+        return {**record, "executable": str(executable)}
+
+
+def remove() -> None:
+    """Remove it and everything pip put in it."""
+    with _LOCK:
+        root = install_root()
+        if not root.exists():
+            return
+        try:
+            shutil.rmtree(root)
+        except OSError as error:
+            raise PythonRuntimeError("Python couldn't be removed: a program may still be using it. Close it and "
+                                     "try again.") from error
+        logger.info("Removed the Python for the person's code")
