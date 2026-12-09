@@ -3193,6 +3193,15 @@ export class ClientController {
     );
   cancelDownloadsMove = () =>
     this.query(() => this.transport.cancelDownloadsMove?.());
+  /** Settings › Storage (S1): each area with its size, Free up and Open folder. */
+  storage = (signal?: AbortSignal) =>
+    this.query(() => this.transport.storage?.(signal));
+  planStorageFreeUp = (area: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.planStorageFreeUp?.(area, signal));
+  freeUpStorage = (area: string) =>
+    this.query(() => this.transport.freeUpStorage?.(area));
+  openStorageFolder = (area: string) =>
+    this.query(() => this.transport.openStorageFolder?.(area));
   /** The Python installed for the person's code (L3-5). */
   removeProjectsPython = () =>
     this.query(() => this.transport.removeProjectsPython?.());

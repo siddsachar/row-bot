@@ -76,6 +76,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "DataBackupState", "DataBackupCommand", "DataBackupReceipt", "DataRestoreReview",
     "DataBackupUploadRequest", "DataBackupUploadView",
     "DownloadsMoveView", "ProjectsPythonView", "DownloadsLocationView", "DownloadsMoveRequest", "DownloadsMovePlan",
+    "StorageAreaView", "StorageView", "StorageFreeUpItem", "StorageFreeUp", "StorageOpenResult",
     "MemoryImportModel", "MemoryImportSource", "MemoryImportReceipt", "MemoryImportWaiting", "MemoryImportSources",
     "MemoryImportRequest",
     "MemoryImportFileRequest", "MemoryImportFileView", "MemoryImportText", "MemoryImportJob", "MemoryImportBatch",
@@ -442,6 +443,10 @@ OPERATIONS = (
     ("post", "/storage/downloads/plan", "DownloadsMoveRequest", "DownloadsMovePlan"),
     ("post", "/storage/downloads/move", "DownloadsMoveRequest", "DownloadsMovePlan"),
     ("post", "/storage/downloads/move/cancel", None, "DownloadsLocationView"),
+    ("get", "/storage", None, "StorageView"),
+    ("get", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
+    ("post", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
+    ("post", "/storage/areas/{area_id}/open", None, "StorageOpenResult"),
     ("post", "/storage/downloads/python/remove", None, "DownloadsLocationView"),
     ("get", "/knowledge/import/sources", None, "MemoryImportSources"),
     ("post", "/knowledge/import/batches", "MemoryImportRequest", "MemoryImportBatch"),
@@ -1494,6 +1499,14 @@ export const startDownloadsMove = (base: string, proof: SessionProof, body: Down
   jsonRequest(base, '/storage/downloads/move', 'DownloadsMovePlan', proof, 'POST', validateWire('DownloadsMoveRequest', body), undefined, signal);
 export const cancelDownloadsMove = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>
   jsonRequest(base, '/storage/downloads/move/cancel', 'DownloadsLocationView', proof, 'POST', undefined, undefined, signal);
+export const getStorage = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<StorageView> =>
+  jsonRequest(base, '/storage', 'StorageView', proof, 'GET', undefined, undefined, signal);
+export const planStorageFreeUp = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'GET', undefined, undefined, signal);
+export const freeUpStorage = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
+export const openStorageFolder = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageOpenResult> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/open`, 'StorageOpenResult', proof, 'POST', undefined, undefined, signal);
 export const removeProjectsPython = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>
   jsonRequest(base, '/storage/downloads/python/remove', 'DownloadsLocationView', proof, 'POST', undefined, undefined, signal);
 export const getDataBackup = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DataBackupState> =>
