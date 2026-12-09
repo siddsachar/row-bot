@@ -2,6 +2,7 @@ import {
   isCommand,
   isEvent,
   validateWire,
+  type AppearancePreference,
 } from '../../../contracts/client-platform/v1/typescript/client';
 import { aborted, clientError, failureStatus } from './errors';
 import { LiveUpdates } from './live-updates';
@@ -3191,17 +3192,34 @@ export class ClientController {
     this.query(() => this.transport.createRowBotSandbox?.(body));
   actOnRowBotSandbox = (
     sandboxId: string,
-    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
+    action:
+      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
   ) => this.query(() => this.transport.actOnRowBotSandbox?.(sandboxId, action));
   rowBotSandboxLink = (sandboxId: string) =>
     this.query(() => this.transport.rowBotSandboxLink?.(sandboxId));
   deleteRowBotSandbox = (sandboxId: string) =>
     this.query(() => this.transport.deleteRowBotSandbox?.(sandboxId));
+  /** Copy diagnostics (X8): its logs and settings, never a key. */
+  rowBotSandboxDiagnostics = (sandboxId: string) =>
+    this.query(() => this.transport.rowBotSandboxDiagnostics?.(sandboxId));
+  /** What Bring in and "Use in my Row-Bot" offer (X2). */
+  rowBotSandboxItems = (sandboxId: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.rowBotSandboxItems?.(sandboxId, signal));
+  bringIntoRowBotSandbox = (sandboxId: string, refs: string[]) =>
+    this.query(() => this.transport.bringIntoRowBotSandbox?.(sandboxId, refs));
+  /** Without a binding, the card; with the shown card's binding, keep it. */
+  keepFromRowBotSandbox = (sandboxId: string, ref: string, binding = '') =>
+    this.query(() =>
+      this.transport.keepFromRowBotSandbox?.(sandboxId, ref, binding),
+    );
   /** The brand kit (5.3.1 B3). */
   videoBrand = (signal?: AbortSignal) =>
     this.query(() => this.transport.videoBrand?.(signal));
   saveVideoBrand = (brand: VideoBrand) =>
     this.query(() => this.transport.saveVideoBrand?.(brand));
+  /** The person's appearance, kept by the server (SB2). */
+  saveAppearance = (choice: AppearancePreference) =>
+    this.query(() => this.transport.saveAppearance?.(choice));
   exportVideoProject = (
     projectId: string,
     shape: VideoProjectExport['shape'],

@@ -598,6 +598,7 @@
     "review_stale": 409,
     "review_storage_unavailable": 503,
     "revision_conflict": 409,
+    "row_bot_sandbox_busy": 409,
     "row_bot_sandbox_refused": 409,
     "row_bot_sandbox_unavailable": 404,
     "rule_command_refused": 422,

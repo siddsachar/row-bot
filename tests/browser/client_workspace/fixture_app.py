@@ -2736,6 +2736,59 @@ def _sb5_card() -> dict:
             "binding": "box-0a1b2c3d:appr-1:" + "n" * 32}
 
 
+# The sandbox row's own Bring in and "Use in my Row-Bot" (X2) and a busy Save (L3-4): a sandbox shown running
+# without a second app (a process record that has already ended), its items read and written by fakes.
+_L34_SEAMS: dict = {}
+
+
+@app.post("/__l34_fixture/sandbox-row")
+def l34_sandbox_row(on: int = 1, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot import sandbox_chat, sandbox_items, sandboxes
+    from row_bot.sandbox_items import Change, Keep, Offered
+
+    for (module, name), value in _L34_SEAMS.items():
+        setattr(module, name, value)
+    _L34_SEAMS.clear()
+    if not on:
+        return {"ok": True}
+
+    class _Shown:
+        pid = 0
+
+        def poll(self) -> int:
+            return 0
+
+    keep = Keep("workflow", "Email replies", False, [
+        Change("Step 2", "Draft a reply to each.", "Draft a reply to each, signed by the shop."),
+        Change("Added step 3", "", "Flag any refund request.")], {}, "a" * 64,
+        ["Not copied: its approval level in the sandbox (Hands-off)."])
+    fakes = {
+        (sandbox_chat, "signed_in"): lambda sandbox_id, work: work(None),
+        (sandbox_chat, "busy"): lambda sandbox_id: True,
+        (sandbox_items, "offered_here"): lambda: [
+            Offered("workflow:Morning brief", "workflow", "Morning brief"),
+            Offered("workflow:Weekly invoices", "workflow", "Weekly invoices"),
+            Offered("skill:order-notes", "skill", "Order notes"),
+            Offered("agent:researcher", "agent", "Researcher"),
+            Offered("mcp:github", "mcp", "GitHub")],
+        (sandbox_items, "offered_there"): lambda client: [
+            Offered("workflow:Email replies", "workflow", "Email replies"),
+            Offered("skill:shop-voice", "skill", "Shop voice")],
+        (sandbox_items, "bring"): lambda sandbox_id, refs, signed_in: [
+            f"Brought {ref.split(':', 1)[0]} \u201c{ref.split(':', 1)[1]}\u201d." for ref in refs],
+        (sandbox_items, "keep_preview"): lambda sandbox_id, ref, signed_in: keep,
+        (sandbox_items, "write"): lambda kept: None,
+    }
+    for (module, name), fake in fakes.items():
+        _L34_SEAMS[(module, name)] = getattr(module, name)
+        setattr(module, name, fake)
+    item = sandboxes.create("Caf\u00e9 demo", "shop")
+    sandboxes._PROCESSES[item.sandbox_id] = _Shown()
+    sandboxes._set(item.sandbox_id, status="running", port=51234, home_port=51234)
+    return {"sandbox_id": item.sandbox_id}
+
+
 # Keep (X2): a workflow changed in the sandbox comes back only on the person's card, showing each change.
 _X2_ARGS = {"action": "keep", "sandbox": "box-0a1b2c3d", "item": "workflow:Email replies"}
 
