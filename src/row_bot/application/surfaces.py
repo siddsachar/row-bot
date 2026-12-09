@@ -15,8 +15,11 @@ A surface that can't be read stays an ordinary code block: nothing is lost.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 CATALOG_ID = "https://row-bot.ai/a2ui/catalogs/rowbot/v1"
 # The A2UI basic catalog: Row-Bot's extends it, so a surface written for it is drawn the same way.
@@ -665,7 +668,47 @@ def _settle(components: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
             visit(child, depth + 1, path | {key})
 
     visit("root", 0, frozenset())
+    _wire_unwired_cards(settled, reachable)
     return reachable
+
+
+# The cards a surface draws though the model wired them to nothing: their content is only what Row-Bot read.
+_WIRED_WHEN_UNWIRED = frozenset({"Product", "Compare"})
+
+
+def _wire_unwired_cards(settled: dict[str, dict[str, Any]], reachable: dict[str, dict[str, Any]]) -> None:
+    """Healed: a Product or Compare card written but left out of the tree joins the root's children.
+
+    A local model may write its product cards and forget to list them, and the person would see the words
+    around them with no products. A card's id is checked and its price, photos and facts come from the page
+    Row-Bot read, so a card wired in this way can't show anything made up. One whose products are already
+    shown stays out. Text, pictures, tables and inputs the model left unwired stay out too: one may be a draft.
+    """
+
+    root = reachable["root"]
+    if CATALOG[root["component"]][0].get("children") != "children" or not isinstance(root.get("children"), list):
+        return
+    shown: set[str] = set()
+    for component in reachable.values():
+        if component["component"] in _WIRED_WHEN_UNWIRED:
+            shown.update(_card_products(component))
+    wired: list[str] = []
+    for key, component in settled.items():
+        if key in reachable or component["component"] not in _WIRED_WHEN_UNWIRED:
+            continue
+        products = _card_products(component)
+        if set(products) <= shown:
+            continue
+        shown.update(products)
+        reachable[key] = component
+        wired.append(key)
+    if wired:
+        reachable["root"] = {**root, "children": [*root["children"], *wired]}
+        logger.info("surfaces.unwired_cards_wired count=%d", len(wired))
+
+
+def _card_products(component: dict[str, Any]) -> list[str]:
+    return [component["product"]] if component["component"] == "Product" else list(component["products"])
 
 
 # An input written without its value starts empty (and _bound_inputs gives it its place).

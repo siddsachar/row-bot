@@ -145,6 +145,26 @@ def test_the_interface_names_products_by_id_and_compares_two_to_four():
     assert not {"a", "b", "c", "d"} & set(refused)
 
 
+def test_product_cards_written_but_left_out_of_the_tree_are_still_drawn():
+    from row_bot.application import surfaces
+
+    a, b, c = "prod-000000000a", "prod-000000000b", "prod-000000000c"
+    tree = surfaces.read_surface(json.dumps({"title": "Jackets", "surfaceId": "jackets", "components": [
+        # A local model's tree: the root lists the words but none of the cards.
+        {"id": "root", "component": "Column", "children": ["intro", "shown"]},
+        {"id": "intro", "component": "Text", "text": "Three jackets under £300"},
+        {"id": "shown", "component": "Product", "product": a},
+        {"id": "again", "component": "Product", "product": a},  # already shown: not a second card
+        {"id": "biker", "component": "Product", "product": b},
+        {"id": "bomber", "component": "Product", "product": c},
+        {"id": "both", "component": "Compare", "products": [b, c]},  # every product already shown
+        {"id": "draft", "component": "Text", "text": "An unwired draft line"},
+    ]}))
+    root = tree["components"][0]
+    assert root["children"] == ["intro", "shown", "biker", "bomber"]
+    assert {component["id"] for component in tree["components"]} == {"root", "intro", "shown", "biker", "bomber"}
+
+
 def test_an_untitled_product_interface_is_named_by_the_product_not_its_link(monkeypatch):
     from row_bot import product_reader
     from row_bot.application import surfaces

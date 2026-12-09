@@ -13,12 +13,14 @@ A reply that starts with "/" is refused, so a button can never run a slash comma
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
+logger = logging.getLogger(__name__)
 
 MAX_COMPONENT_CHARS = 128 * 1024
 MAX_COMPONENT_TEXT_CHARS = 256 * 1024
@@ -588,11 +590,71 @@ def _loose_spans(text: str) -> list[Span]:
     return spans
 
 
+def _fence_ranges(text: str) -> list[tuple[int, int]]:
+    """Where each ``` fence runs, as (start, end); one left open runs to the end of the reply."""
+
+    ranges: list[tuple[int, int]] = []
+    opening: int | None = None
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        match = _FENCE_LINE_RE.fullmatch(line.rstrip("\r\n"))
+        if match is not None:
+            if opening is None:
+                opening = offset
+            elif not match.group(1):
+                ranges.append((opening, offset + len(line)))
+                opening = None
+        offset += len(line)
+    if opening is not None:
+        ranges.append((opening, len(text)))
+    return ranges
+
+
+_DECODER = json.JSONDecoder()
+
+
+def _bare_surface_spans(text: str) -> list[Span]:
+    """A2UI written as a bare object after some words, with no fence: a surface only when it passes whole.
+
+    A local model may write an interface's JSON straight into its reply, and the person would see raw JSON
+    with product ids. The object must start a line and end one, outside every fence, parse as strict JSON
+    and pass the same checks as a ```rowbot-ui body. A slip in the JSON, a part of an object, any other JSON
+    and anything in a fence stay as written. The reply itself is kept as the model wrote it.
+    """
+
+    if '"components"' not in text and '"createSurface"' not in text:
+        return []
+    from row_bot.application.surfaces import MAX_SOURCE_CHARS, looks_like, parse
+
+    fences = _fence_ranges(text)
+    spans: list[Span] = []
+    offset = after = 0
+    for line in text.splitlines(keepends=True):
+        start = offset + len(line) - len(line.lstrip(" \t"))
+        offset += len(line)
+        if start < after or not line.lstrip(" \t").startswith("{") or any(a <= start < b for a, b in fences):
+            continue
+        try:
+            raw, end = _DECODER.raw_decode(text, start)
+        except (ValueError, RecursionError):
+            continue
+        if text[end:].split("\n", 1)[0].strip() or end - start > MAX_SOURCE_CHARS or not looks_like(raw):
+            continue
+        component = parse(text[start:end])
+        if component is None:
+            continue
+        logger.info("answer_components.bare_surface_read")
+        spans.append((start, end, *component))
+        after = end
+    return spans
+
+
 def component_spans(text: str) -> list[Span]:
     """Every answer component in a reply as (start, end, block type, fields), in order.
 
     A ```rowbot-<tag> fence is read by its tag. A ```json or untagged fence, or a reply that is nothing
     but one JSON object, is a component only when ``infer_component`` finds exactly one that fits (W14).
+    An interface written bare after some words is read only when it passes whole (``_bare_surface_spans``).
     """
 
     stripped = text.strip()
@@ -601,8 +663,9 @@ def component_spans(text: str) -> list[Span]:
         if component is not None:
             start = text.index(stripped)
             return [(start, start + len(stripped), *component)]
+    bare = _bare_surface_spans(text)
     if "```" not in text:
-        return []
+        return bare
     tagged: list[Span] = []
     if "```rowbot-" in text:
         for match in FENCE_RE.finditer(text):
@@ -611,4 +674,4 @@ def component_spans(text: str) -> list[Span]:
                 tagged.append((match.start(), match.end(), *component))
     loose = [span for span in _loose_spans(text)
              if not any(span[0] < end and start < span[1] for start, end, *_ in tagged)]
-    return sorted(tagged + loose, key=lambda span: span[0])
+    return sorted(tagged + loose + bare, key=lambda span: span[0])

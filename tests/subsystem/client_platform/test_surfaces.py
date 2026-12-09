@@ -87,6 +87,41 @@ def test_an_untagged_a2ui_envelope_from_a_local_model_is_a_surface_too():
     assert [block["type"] for block in blocks] == ["surface"]
 
 
+PICKS = {"title": "Black jackets", "surfaceId": "jackets", "components": [
+    {"id": "root", "component": "Column", "children": ["intro", "pick"]},
+    {"id": "intro", "component": "Text", "text": "Three jackets under £300"},
+    {"id": "pick", "component": "Text", "text": "My pick: the biker"}]}
+
+
+def test_an_interface_written_bare_after_some_words_is_drawn_never_shown_as_json():
+    text = "Here are the ones most like it.\n\n" + json.dumps(PICKS) + "\n\nWant me to compare them?"
+    blocks = _project(text)
+    assert [block["type"] for block in blocks] == ["markdown", "surface", "markdown"]
+    assert blocks[1]["surface_id"] == "jackets"
+    assert '"components"' not in blocks[0]["text"] + blocks[2]["text"]
+    assert '"components"' not in components_as_text(text)
+
+
+@pytest.mark.parametrize("text", [
+    # A slip in the JSON: not the whole object.
+    "Here they are.\n\n" + json.dumps(PICKS)[:-2],
+    # Not an interface.
+    'Here is the product.\n\n{"name": "Biker jacket", "price": "£169"}',
+    # An interface with nothing the catalog can draw.
+    'Here.\n\n{"surfaceId": "s", "components": [{"id": "root", "component": "Hologram"}]}',
+    # Written inside a sentence, or with words after it on its line.
+    "The interface is " + json.dumps(PICKS) + " as you asked.",
+    "Here.\n\n" + json.dumps(PICKS) + " is what I'd send.",
+    # Inside a code block the person asked for, closed or still open.
+    "The JSON you asked for:\n\n```javascript\n" + json.dumps(PICKS) + "\n```",
+    "The JSON you asked for:\n\n```javascript\n" + json.dumps(PICKS),
+])
+def test_json_that_is_not_a_whole_bare_interface_stays_as_written(text):
+    blocks = _project(text)
+    assert [block["type"] for block in blocks] == ["markdown"]
+    assert blocks[0]["text"].strip() == text.strip()
+
+
 @pytest.mark.parametrize("body", [
     "not json",
     {"components": []},
