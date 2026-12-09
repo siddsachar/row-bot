@@ -1,8 +1,8 @@
+import { readFileSync } from 'node:fs';
 import type { Page, TestInfo } from '@playwright/test';
 import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
 import { composer, newConversation, revealContext } from './unified-helpers';
-import { SIGNED_IN_STATE } from './signed-in';
 
 /*
  * C3 · Show Row-Bot how. In the Browser pane the person starts a demo (the
@@ -79,20 +79,14 @@ function pane(page: Page) {
   return page.getByRole('region', { name: 'Browser' });
 }
 
-/** The fixture's account page, pictured at a desktop window's size. */
-async function picture(page: Page): Promise<string> {
-  const browser = page.context().browser();
-  if (!browser) throw new Error('The spec needs its own browser');
-  const context = await browser.newContext({
-    storageState: SIGNED_IN_STATE,
-    viewport: { width: 1280, height: 800 },
-  });
-  const tab = await context.newPage();
-  await tab.goto(new URL('/__n12_fixture/site/account', page.url()).href);
-  const jpeg = await tab.screenshot({ type: 'jpeg', quality: 75 });
-  await context.close();
-  return jpeg.toString('base64');
-}
+/**
+ * The fixture's account page at a desktop window's size, as the pane's frame.
+ * A fixed picture: this spec is about the pane showing a frame, and
+ * browser-pane covers pictures taken of live pages.
+ */
+const ACCOUNT_FRAME = readFileSync(
+  new URL('./fixtures/browser-demo-account.jpg', import.meta.url),
+).toString('base64');
 
 async function views(page: Page, info: TestInfo, name: string) {
   await assertNoOverflow(page);
@@ -119,7 +113,7 @@ for (const size of ['desktop', 'phone'] as const) {
       await post(page, '/__n12_fixture/browser', {
         conversation_id: conversation,
         state: RUNNING,
-        frame: await picture(page),
+        frame: ACCOUNT_FRAME,
         width: 1280,
         height: 800,
       });
@@ -224,7 +218,7 @@ test('a skill drafted by Show Row-Bot how offers Try it when approved later from
   await post(page, '/__n12_fixture/browser', {
     conversation_id: conversation,
     state: RUNNING,
-    frame: await picture(page),
+    frame: ACCOUNT_FRAME,
     width: 1280,
     height: 800,
   });
