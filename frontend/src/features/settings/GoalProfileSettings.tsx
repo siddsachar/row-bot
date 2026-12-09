@@ -48,6 +48,7 @@ import {
 } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
 import { ProfileChecklist, type ChecklistOption } from './ProfileChecklist';
+import { TryInSandbox } from './TryInSandbox';
 import {
   toggleAgentFavourite,
   useAgentFavourites,
@@ -615,6 +616,8 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(
     () => new Set(['Everyday']),
   );
+  // "Try in a sandbox" (X1): the agent whose sheet is open.
+  const [trying, setTrying] = useState<ProfileSummary | null>(null);
   // A search opens every group that holds a match; closing one still works.
   const searchingProfiles = Boolean(state.profileQuery.trim());
   useEffect(() => {
@@ -1676,6 +1679,11 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
                 },
               })}
               {rowAction({
+                label: `Try ${profile.display_name} in a sandbox`,
+                icon: <FlaskConical size={14} aria-hidden />,
+                onClick: () => setTrying(profile),
+              })}
+              {rowAction({
                 label: `${profile.enabled ? 'Disable' : 'Enable'} ${profile.display_name}`,
                 icon: <Power size={14} aria-hidden />,
                 onClick: () => {
@@ -1857,6 +1865,14 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
         (state.profileMode === 'view' && state.selectedProfile
           ? profileDetails(state.selectedProfile)
           : profileEditor)}
+      {trying && (
+        <TryInSandbox
+          itemRef={`agent:${trying.slug}`}
+          itemName={trying.display_name}
+          open
+          onOpenChange={(open) => !open && setTrying(null)}
+        />
+      )}
     </section>
   );
 
