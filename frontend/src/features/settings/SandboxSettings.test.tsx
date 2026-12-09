@@ -13,11 +13,6 @@ import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
 import { SandboxSettings } from './SandboxSettings';
 
-const PACKS: RowBotSandboxPage['packs'] = [
-  { pack: 'empty', name: 'Empty' },
-  { pack: 'shop', name: 'A small shop, with its own web app' },
-];
-
 function box(patch: Partial<RowBotSandboxView> = {}): RowBotSandboxView {
   return {
     sandbox_id: 'box-0a0b0c0d',
@@ -58,7 +53,6 @@ function setup(page: RowBotSandboxPage) {
 it('lists sandboxes with their state, opens a running one signed in, and confirms before deleting', async () => {
   const { controller, platform } = setup({
     items: [box()],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });
@@ -83,10 +77,9 @@ it('lists sandboxes with their state, opens a running one signed in, and confirm
   expect(controller.deleteRowBotSandbox).toHaveBeenCalledWith('box-0a0b0c0d');
 });
 
-it('makes a new sandbox from a pack', async () => {
+it('makes a new sandbox, empty: there is no pack to choose', async () => {
   const { controller } = setup({
     items: [],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });
@@ -94,17 +87,17 @@ it('makes a new sandbox from a pack', async () => {
   expect(
     within(form).queryByRole('group', { name: 'Sign-ins it may use' }),
   ).not.toBeInTheDocument();
-  await userEvent.type(within(form).getByLabelText('Name'), 'Shop demo');
-  await userEvent.selectOptions(
-    within(form).getByLabelText('Starts with'),
-    'A small shop, with its own web app',
+  expect(within(form).queryByLabelText('Starts with')).not.toBeInTheDocument();
+  expect(within(form).getByLabelText('Name')).toHaveAttribute(
+    'placeholder',
+    'Sandbox',
   );
+  await userEvent.type(within(form).getByLabelText('Name'), 'Invoice trial');
   await userEvent.click(
     within(form).getByRole('button', { name: 'New sandbox' }),
   );
   expect(controller.createRowBotSandbox).toHaveBeenCalledWith({
-    name: 'Shop demo',
-    pack: 'shop',
+    name: 'Invoice trial',
     sign_ins: [],
   });
 });
@@ -112,7 +105,6 @@ it('makes a new sandbox from a pack', async () => {
 it('lends a new sandbox only the sign-ins left switched on, and shows what each one uses', async () => {
   const { controller } = setup({
     items: [box({ sign_ins: ['OpenRouter'] })],
-    packs: PACKS,
     sign_ins: [
       { provider_id: 'openai', name: 'OpenAI API', how: 'copied' },
       { provider_id: 'openrouter', name: 'OpenRouter', how: 'copied' },
@@ -157,47 +149,35 @@ it('lends a new sandbox only the sign-ins left switched on, and shows what each 
   );
   expect(controller.createRowBotSandbox).toHaveBeenCalledWith({
     name: '',
-    pack: 'shop',
     sign_ins: ['openrouter', 'codex', 'claude_subscription'],
   });
 });
 
-it('names an unnamed sandbox after its pack, once, and suggests that name', async () => {
+it('names the pack only of a sandbox Row-Bot made from one, never of an empty one', async () => {
   setup({
     items: [
+      box({ sandbox_id: 'box-00000001', status: 'stopped', url: '' }),
       box({
-        name: 'A small shop, with its own web app',
+        sandbox_id: 'box-00000002',
+        name: 'Invoice trial',
+        pack: 'empty',
+        pack_name: 'Empty',
         status: 'stopped',
         url: '',
       }),
     ],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });
-  const row = (await screen.findAllByRole('listitem'))[0];
-  expect(
-    within(row).getAllByText('A small shop, with its own web app'),
-  ).toHaveLength(1);
-  const form = screen.getByRole('group', { name: 'New sandbox' });
-  expect(within(form).getByLabelText('Name')).toHaveAttribute(
-    'placeholder',
-    'A small shop, with its own web app',
-  );
-  await userEvent.selectOptions(
-    within(form).getByLabelText('Starts with'),
-    'Empty',
-  );
-  expect(within(form).getByLabelText('Name')).toHaveAttribute(
-    'placeholder',
-    'Empty',
-  );
+  const [made, empty] = await screen.findAllByRole('listitem');
+  expect(made).toHaveTextContent('A small shop, with its own web app');
+  expect(empty).toHaveTextContent('Invoice trial');
+  expect(empty).not.toHaveTextContent('Empty');
 });
 
 it('shows nothing inside a sandbox, which starts none of its own', async () => {
   const { controller } = setup({
     items: [],
-    packs: PACKS,
     sign_ins: [],
     available: false,
   });
@@ -207,10 +187,9 @@ it('shows nothing inside a sandbox, which starts none of its own', async () => {
   ).not.toBeInTheDocument();
 });
 
-it('saves a starting point at once, asks before replacing it, and resets to it or back to the pack', async () => {
+it('saves a starting point at once, asks before replacing it, and resets to it or afresh', async () => {
   const { controller } = setup({
     items: [box({ status: 'stopped', url: '' })],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });
@@ -230,17 +209,16 @@ it('saves a starting point at once, asks before replacing it, and resets to it o
     within(row).getByRole('button', { name: 'Reset Demo shop' }),
   );
   expect(within(row).getByRole('group', { name: 'Confirm' })).toHaveTextContent(
-    'Back to its pack? Its chats and changes go.',
+    'Reset it? Its chats and changes go.',
   );
   expect(
-    within(row).queryByRole('button', { name: 'Start from the pack' }),
+    within(row).queryByRole('button', { name: 'Start afresh' }),
   ).not.toBeInTheDocument();
   await userEvent.click(within(row).getByRole('button', { name: 'Cancel' }));
 
-  // Saved: the row says when, and Reset goes back there unless the person picks the pack.
+  // Saved: the row says when, and Reset goes back there unless the person starts afresh.
   vi.mocked(controller.rowBotSandboxes).mockResolvedValue({
     items: [box({ status: 'stopped', url: '', saved_at: 1_796_000_000 })],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });
@@ -274,7 +252,7 @@ it('saves a starting point at once, asks before replacing it, and resets to it o
     'Reset Demo shop? Chats and changes since the starting point go.',
   );
   await userEvent.click(
-    within(row).getByRole('button', { name: 'Start from the pack' }),
+    within(row).getByRole('button', { name: 'Start afresh' }),
   );
   expect(controller.actOnRowBotSandbox).toHaveBeenLastCalledWith(
     'box-0a0b0c0d',
@@ -285,7 +263,6 @@ it('saves a starting point at once, asks before replacing it, and resets to it o
 it('says when an unused sandbox will be deleted unless it is started', async () => {
   setup({
     items: [box({ status: 'stopped', url: '', deletes_at: 1_796_000_000 })],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });
@@ -300,7 +277,6 @@ it('says when an unused sandbox will be deleted unless it is started', async () 
 it('asks before a Save restarts a sandbox whose chat is still working', async () => {
   const { controller } = setup({
     items: [box()],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });
@@ -344,7 +320,6 @@ const ITEMS: RowBotSandboxItems = {
 it('brings the ticked items into a running sandbox and says what came', async () => {
   const { controller } = setup({
     items: [box()],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });
@@ -384,7 +359,6 @@ it('brings the ticked items into a running sandbox and says what came', async ()
 it('keeps a sandbox item only after its card, sending back the binding it showed', async () => {
   const { controller } = setup({
     items: [box()],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });
@@ -456,7 +430,6 @@ it('copies a sandbox’s diagnostics and says what was copied', async () => {
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
   const { controller } = setup({
     items: [box({ status: 'failed' })],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });

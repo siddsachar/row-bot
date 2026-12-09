@@ -53,11 +53,6 @@ import LearningHome, {
 } from '../learning/LearningHome';
 import { learningTabShown, useLearning } from '../learning/learning-state';
 import { LearningIntro } from '../learning/LearningIntro';
-import SampleDataOffer, {
-  hideSampleData,
-  sampleDataHidden,
-  sampleDataOffered,
-} from '../home/SampleDataOffer';
 
 const homeTabs = [
   'overview',
@@ -88,9 +83,6 @@ export default function Home({
   onPanel?: (panel: PanelDescriptor, options?: { wide?: boolean }) => void;
 } = {}) {
   const state = useClientState();
-  // Home's "Try Row-Bot on sample data" (X7), until hidden on this device.
-  const sampleOffered = sampleDataOffered(state.handshake);
-  const [sampleHidden, setSampleHidden] = useState(sampleDataHidden);
   const { controller, knowledgeOwner, platform, taskEditSessions } =
     useRuntime();
   // A chat started and never used has nothing to continue.
@@ -657,16 +649,6 @@ export default function Home({
                 onRetryScheduledPost={controller.retryScheduledPost}
                 onEditScheduledPost={controller.editScheduledPost}
                 buddy={<BuddyPortrait />}
-                sampleData={
-                  sampleOffered && !sampleHidden ? (
-                    <SampleDataOffer
-                      onHide={() => {
-                        hideSampleData();
-                        setSampleHidden(true);
-                      }}
-                    />
-                  ) : undefined
-                }
                 notificationsOffer={
                   identity
                     ? (waiting) => <PhoneNotificationsOffer waiting={waiting} />

@@ -68,9 +68,9 @@ _DAY = 86400.0
 SANDBOX_ENV = "ROW_BOT_SANDBOX"
 # The real data folder, private to the sandbox (its file tools never read or change it).
 SANDBOX_OF_ENV = "ROW_BOT_SANDBOX_OF"
-# The pack it started from: its new chats suggest that pack's first messages (X7).
-SANDBOX_PACK_ENV = "ROW_BOT_SANDBOX_PACK"
 _FOLDER = "sandboxes"
+# An unnamed empty sandbox is just a sandbox; one made from a pack is named after it.
+_DEFAULT_NAME = {"empty": "Sandbox"}
 # Never passed on: anything that looks like a key, token, password or credential, and Row-Bot's own settings
 # (the sandbox gets its own below).
 _SECRET_NAME = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|SESSION)", re.IGNORECASE)
@@ -410,7 +410,8 @@ def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "
     if not set(chosen) <= offered:
         raise SandboxError("A sandbox can use only your sign-ins listed here.")
     sandbox = Sandbox(sandbox_id=f"box-{uuid.uuid4().hex[:8]}",
-                      name=re.sub(r"\s+", " ", str(name or "")).strip()[:60] or PACKS[pack], pack=pack,
+                      name=re.sub(r"\s+", " ", str(name or "")).strip()[:60] or _DEFAULT_NAME.get(pack, PACKS[pack]),
+                      pack=pack,
                       created_at=time.time(), approval=_level(approval), sign_ins=tuple(chosen))
     _seed(sandbox)
     _save(sandbox)
@@ -488,7 +489,6 @@ def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] |
         "ROW_BOT_DISABLE_SPLASH": "1",
         SANDBOX_ENV: "1",
         SANDBOX_OF_ENV: str(get_row_bot_data_dir(create=False)),
-        SANDBOX_PACK_ENV: sandbox.pack,
         # This Row-Bot's models and runtimes (SB1): nothing is downloaded twice, and no download stops it.
         DOWNLOADS_DIR_ENV: str(downloads_dir().absolute()),
     })
@@ -931,14 +931,3 @@ def view(sandbox: Sandbox) -> dict[str, Any]:
 def is_sandbox(environ: dict[str, str] | None = None) -> bool:
     """True in a sandbox's own process."""
     return str((os.environ if environ is None else environ).get(SANDBOX_ENV) or "") == "1"
-
-
-def first_messages(environ: dict[str, str] | None = None) -> list[dict[str, str]]:
-    """In a sandbox, its pack's three first messages to try (X7); elsewhere none."""
-    from row_bot.sandbox_packs import FIRST_MESSAGES
-
-    environ = os.environ if environ is None else environ
-    if not is_sandbox(environ):
-        return []
-    pack = str(environ.get(SANDBOX_PACK_ENV) or "")
-    return [{"label": label, "prompt": prompt} for label, prompt in FIRST_MESSAGES.get(pack, ())]

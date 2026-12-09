@@ -23,7 +23,7 @@ function box(patch: Partial<RowBotSandboxView> = {}): RowBotSandboxView {
 }
 
 function page(items: RowBotSandboxView[]): RowBotSandboxPage {
-  return { items, packs: [], sign_ins: [], available: true };
+  return { items, sign_ins: [], available: true };
 }
 
 function setup(...pages: RowBotSandboxPage[]) {

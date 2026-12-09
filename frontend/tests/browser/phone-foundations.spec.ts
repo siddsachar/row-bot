@@ -55,7 +55,7 @@ async function asViewOnlySandbox(page: Page): Promise<void> {
   });
 }
 
-const SANDBOX = 'Sandbox · made-up data';
+const SANDBOX = 'Sandbox · kept apart';
 const VIEW_ONLY = 'View only on this computer';
 const SANDBOX_STATUS = /^Sandbox\. This is a sandbox/;
 const VIEW_ONLY_STATUS = /^View only\. To make changes here/;
@@ -120,7 +120,7 @@ for (const phone of PHONES)
       let popover = await tapShows(
         page,
         SANDBOX,
-        /made-up data, with its own chats/,
+        /kept apart from your own, with its own chats/,
       );
       await screenshot(page, info, `r7-phone-${width}-home-tap-sandbox`);
       await page.keyboard.press('Escape');
@@ -160,7 +160,11 @@ for (const phone of PHONES)
         await screenshot(page, info, `r7-phone-${width}-chat-${appearance}`);
       }
       await page.emulateMedia({ colorScheme: 'light' });
-      popover = await tapShows(page, both, /made-up data, with its own chats/);
+      popover = await tapShows(
+        page,
+        both,
+        /kept apart from your own, with its own chats/,
+      );
       await expect(popover).toContainText(/To make changes here/);
       await screenshot(page, info, `r7-phone-${width}-chat-tap`);
     });

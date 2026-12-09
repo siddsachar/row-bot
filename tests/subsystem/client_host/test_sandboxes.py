@@ -1,4 +1,4 @@
-"""Sandboxes (5.3.1 B4): a second Row-Bot on its own data folder, port and workspace, on made-up data.
+"""Sandboxes (5.3.1 B4): a second Row-Bot on its own data folder, port and workspace, starting empty.
 
 Nothing of the real profile reaches one but the sign-ins the person lends it when it's made (SB4)
 and their preferences (SB2, never a secret): its environment carries no keys, tokens or Row-Bot
@@ -244,7 +244,12 @@ def test_settings_list_create_start_and_delete_sandboxes_but_a_sandbox_starts_no
         page = client.get("/api/v1/row-bot-sandboxes", headers=headers)
         assert page.status_code == 200, page.text
         assert page.json()["available"] and page.json()["items"] == []
-        assert [pack["pack"] for pack in page.json()["packs"]] == ["empty", "shop", "charity", "paperwork", "code"]
+        assert "packs" not in page.json(), "no screen offers a made-up pack"
+        # A new one starts empty, called a sandbox; the API still takes a pack (the sandbox tool's demos).
+        plain = client.post("/api/v1/row-bot-sandboxes", headers=headers, json={"sign_ins": []})
+        assert plain.status_code == 200, plain.text
+        assert (plain.json()["name"], plain.json()["pack"]) == ("Sandbox", "empty")
+        assert client.delete(f"/api/v1/row-bot-sandboxes/{plain.json()['sandbox_id']}", headers=headers).status_code == 200
         created = client.post("/api/v1/row-bot-sandboxes", headers=headers, json={"name": "Demo", "pack": "code"})
         assert created.status_code == 200, created.text
         box = created.json()["sandbox_id"]
@@ -270,35 +275,6 @@ def test_a_sandboxs_windows_carry_its_mark(service, monkeypatch):  # noqa: F811
     with _client(service) as client:
         handshake, _headers = bootstrap(client)
         assert handshake["sandbox"] is True
-
-
-def test_a_sandboxs_new_chats_suggest_its_packs_first_messages_and_others_suggest_none(service, home,  # noqa: F811
-                                                                                     monkeypatch):
-    """X7: a sandbox started from the shop pack offers the shop's three first messages; Row-Bot itself none."""
-    env = sandboxes.environment(sandboxes.create("Demo shop", "shop"), 51234, "x" * 43, base={})
-    with _client(service) as client:
-        handshake, _headers = bootstrap(client)
-        assert handshake["sandbox_first_messages"] == []
-    for name in (sandboxes.SANDBOX_ENV, sandboxes.SANDBOX_PACK_ENV):
-        monkeypatch.setenv(name, env[name])
-    with _client(service) as client:
-        handshake, _headers = bootstrap(client)
-    labels = [item["label"] for item in handshake["sandbox_first_messages"]]
-    assert labels == ["Answer customer emails", "Try the shop's web app", "Sum up October"]
-    assert "inbox/" in handshake["sandbox_first_messages"][0]["prompt"]
-    monkeypatch.setenv(sandboxes.SANDBOX_PACK_ENV, "empty")
-    with _client(service) as client:
-        handshake, _headers = bootstrap(client)
-        assert handshake["sandbox_first_messages"] == []
-
-
-def test_each_pack_but_the_empty_one_is_offered_as_sample_data(service):  # noqa: F811
-    with _client(service) as client:
-        _, headers = bootstrap(client)
-        packs = client.get("/api/v1/row-bot-sandboxes", headers=headers).json()["packs"]
-    assert {pack["pack"]: pack["try_on"] for pack in packs} == {
-        "empty": "", "shop": "A small shop", "charity": "A charity's documents",
-        "paperwork": "Household paperwork", "code": "A small code project"}
 
 
 def test_row_bot_makes_and_starts_a_sandbox_without_an_approval_and_opens_it_only_to_watch(fake_process, home,

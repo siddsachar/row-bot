@@ -1306,7 +1306,7 @@ export interface ClientTransport {
   noteProactiveBoundary?(
     boundary: Wire.ProactiveBoundary,
   ): Promise<Wire.ProactiveBoundaryNoted>;
-  /** Sandboxes (5.3.1 B4): second Row-Bots on made-up data. */
+  /** Sandboxes (5.3.1 B4): second Row-Bots, kept apart from this one. */
   /** Settings › Storage: the models-and-runtimes location and moving it (SB1, S8). */
   downloadsLocation?(signal?: AbortSignal): Promise<Wire.DownloadsLocationView>;
   planDownloadsMove?(
