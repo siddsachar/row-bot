@@ -101,4 +101,7 @@ def test_a_sandboxs_state_says_it_is_one_and_its_sign_ins_are_to_use(tmp_path, m
     monkeypatch.setenv("ROW_BOT_SANDBOX", "1")
     state = self_knowledge.get_dynamic_state()
     assert state.startswith("Current state:\n- This Row-Bot is a sandbox the person made to try things")
-    assert "the sign-ins they lent it are theirs to use here. The web and browser are real." in state
+    assert ("nothing in its workspace is their original, its channels deliver to an outbox that reaches no one, "
+            "and the sign-ins they lent it are theirs to use here. The web, the browser and files outside its "
+            "workspace are real.") in state
+    assert "made up" not in state and "made-up" not in state  # #1300: a sandbox starts empty
