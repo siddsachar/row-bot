@@ -182,9 +182,9 @@ class _SandboxInput(BaseModel):
     action: Literal["list", "create", "start", "stop", "reset", "save", "open", "send", "answer", "bring",
                     "keep", "help"] = Field(default="list", description="What to do; help says how each works")
     sandbox: str = Field(default="", description="Its id (box-…), for all but list, create and help")
-    name: str = Field(default="", description="For create, e.g. Bug repro")
+    name: str = Field(default="", description="For create, e.g. Trial run")
     pack: Literal["empty", "shop", "charity", "paperwork", "code"] = Field(
-        default="empty", description="For create: empty unless the person wants made-up files")
+        default="empty", description="For create: empty unless asked for made-up files")
     open: bool = Field(default=False, description="For create and start: open it here, only to watch or film it")
     message: str = Field(default="", description="For send")
     chat: str = Field(default="", description="For send: a chat id; empty is the last one; new starts another")
