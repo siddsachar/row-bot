@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
 import { validateWire } from '../../../contracts/client-platform/v1/typescript/client';
 import * as wire from '../../../contracts/client-platform/v1/typescript/client';
-import { ClientController } from './controller';
+import {
+  ClientController,
+  RECONNECT_CEILING_MS,
+  reconnectDelay,
+} from './controller';
 import { ACK_RETIRE_TIMEOUT_MS } from './acknowledgements';
 import { HttpTransport } from './http';
 import {
@@ -1116,6 +1120,51 @@ describe('connection and lifecycle ownership', () => {
     expect(transport.counters.listeners).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
     expect(transport.counters.commands).toBe(0);
+  });
+  it('keeps reconnecting a lost conversation stream, at most 30 s apart, and picks up by itself (SB9)', async () => {
+    vi.useFakeTimers();
+    const transport = new FixtureTransport();
+    const value = client(transport);
+    await value.start();
+    await value.selectConversation('conversation-a');
+    await flush();
+    const connects = transport.counters.connects;
+    // The server goes away (a sandbox restarting, a computer asleep) for ten minutes.
+    transport.disconnect();
+    await flush();
+    expect(value.getSnapshot().status).toBe('reconnecting');
+    for (let minute = 0; minute < 10; minute++) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(value.getSnapshot().status).toBe('reconnecting');
+    }
+    const tries = value.metrics.reconnects;
+    // 1, 2, 5 and 10 s, then every 30 s: about 23 tries in ten minutes, never a give-up.
+    expect(tries).toBeGreaterThanOrEqual(20);
+    expect(tries).toBeLessThanOrEqual(26);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(value.metrics.reconnects).toBeGreaterThan(tries);
+
+    transport.scenario = 'normal';
+    await vi.advanceTimersByTimeAsync(30_000);
+    await flush();
+    expect(value.getSnapshot().status).toBe('ready');
+    expect(value.getSnapshot().connection).not.toBe('none');
+    expect(value.getSnapshot().selectedConversationId).toBe('conversation-a');
+    expect(value.getSnapshot().projection?.conversation_id).toBe(
+      'conversation-a',
+    );
+    expect(transport.counters.connects).toBe(connects);
+  });
+  it('never waits more than 30 s between stream retries (SB9)', () => {
+    for (let failures = 1; failures <= 200; failures++)
+      for (const random of [0, 0.5, 1, 7, -3, Number.NaN]) {
+        const delay = reconnectDelay(failures, random);
+        expect(delay).toBeLessThanOrEqual(RECONNECT_CEILING_MS);
+        expect(delay).toBeGreaterThan(0);
+      }
+    expect(reconnectDelay(1, 1)).toBe(1000);
+    expect(reconnectDelay(5, 1)).toBe(RECONNECT_CEILING_MS);
+    expect(reconnectDelay(500, 0)).toBe(RECONNECT_CEILING_MS * 0.8);
   });
   it('switches sequential SSE retries to identical-cursor polling, never concurrently', async () => {
     vi.useFakeTimers();

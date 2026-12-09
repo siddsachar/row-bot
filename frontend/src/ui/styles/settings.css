@@ -4305,6 +4305,31 @@
   flex: 1 1 auto;
   min-width: 0;
 }
+.storage-area-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.storage-area-control {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.storage-area-size {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.storage-area-size-pending {
+  display: inline-block;
+  width: 4rem;
+  height: 0.9rem;
+}
+.storage-free-up {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
 .downloads-location-path {
   overflow-wrap: anywhere;
 }

@@ -25,6 +25,7 @@ async function fixture(page: Page, path: string) {
 
 test.afterEach(async ({ page }) => {
   await fixture(page, '/__l31_fixture/downloads/restore');
+  await fixture(page, '/__l33_fixture/leftovers/clear');
 });
 
 const phone = (info: TestInfo) =>
@@ -82,6 +83,104 @@ test('the models and runtimes say where they are, and move back after a check', 
     section.getByRole('button', { name: 'Move back to the data folder' }),
   ).toHaveCount(0);
   await shoot(page, info, 'storage-moved');
+});
+
+// Settings › Storage › What Row-Bot keeps (L3-3: S1): each area with its
+// size, worked out in the background, and Free up showing what goes first.
+test('each area shows its size, and Free up shows what goes before it deletes', async ({
+  page,
+}, info) => {
+  await fixture(page, '/__l33_fixture/leftovers/old');
+  await page.goto('/app-v2/settings/storage');
+  const section = page.locator('[data-setting-anchor="storage-areas"]');
+  const list = section.getByRole('list', { name: 'What Row-Bot keeps' });
+  await expect(
+    list.getByRole('status', { name: 'Working out the size' }),
+  ).toHaveCount(0, { timeout: 15_000 });
+  // Six areas, and the duplicate received files while there are some.
+  await expect(list.getByRole('listitem')).toHaveCount(7);
+  await section.scrollIntoViewIfNeeded();
+  await shoot(page, info, 'storage-areas');
+
+  const logs = list
+    .getByRole('listitem')
+    .filter({ hasText: 'Logs and caches' });
+  await logs.getByRole('button', { name: 'Free up logs and caches…' }).click();
+  const check = logs.getByRole('group', { name: 'Free up logs and caches' });
+  await expect(check).toContainText(
+    /Row-Bot deletes \d+ crash reports \(\d+ MB\)/,
+  );
+  await expect(check).toContainText('The newest 3 of each kind stay');
+  await check.scrollIntoViewIfNeeded();
+  await shoot(page, info, 'storage-free-up-check');
+
+  await check.getByRole('button', { name: 'Free up', exact: true }).click();
+  await expect(check).toContainText('Freed');
+  await expect(check).toContainText(/Deleted \d+ crash reports \(\d+ MB\)\./);
+  await shoot(page, info, 'storage-freed');
+
+  // S2's one-time tidy: the inbox copy goes, the Received Files copy stays.
+  const duplicates = list
+    .getByRole('listitem')
+    .filter({ hasText: 'Duplicate received files' });
+  await duplicates
+    .getByRole('button', { name: 'Free up duplicate received files…' })
+    .click();
+  const tidy = duplicates.getByRole('group', {
+    name: 'Free up duplicate received files',
+  });
+  await expect(tidy).toContainText(
+    'Row-Bot deletes 1 duplicate received file (3 MB)',
+  );
+  await expect(tidy).toContainText('Received Files stay');
+  await tidy.scrollIntoViewIfNeeded();
+  await shoot(page, info, 'storage-duplicates-check');
+});
+
+// Settings › Voice › Advanced › Voice models (L3-3: S10): each downloaded
+// voice model has a remove icon, which asks first. Placeholder Kokoro files;
+// nothing loads or downloads them.
+test('a downloaded voice model is removed from Voice settings after a confirm', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  await fixture(page, '/__v8_fixture/kokoro/installed');
+  try {
+    await page.goto('/app-v2/settings/voice');
+    const kokoro = page
+      .locator('.settings-row')
+      .filter({ hasText: 'Speech output ·' });
+    const remove = page.getByRole('button', {
+      name: 'Remove the Kokoro voices',
+    });
+    // The page renders again once its settings are in, which can close
+    // Advanced: open it until the voice models show.
+    await expect(async () => {
+      if (!(await remove.isVisible()))
+        await page
+          .getByText('Live voice, other speech models, diagnostics')
+          .click();
+      await expect(remove).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
+    await remove.scrollIntoViewIfNeeded();
+    await shoot(page, info, 'voice-models-remove');
+
+    await remove.click();
+    await expect(
+      page.getByText("This deletes Row-Bot's copy of the Kokoro voices."),
+    ).toBeVisible();
+    await shoot(page, info, 'voice-models-remove-confirm');
+    await page
+      .getByRole('button', { name: 'Remove the Kokoro voices' })
+      .last()
+      .click();
+    await expect(
+      page.getByRole('button', { name: 'Remove the Kokoro voices' }),
+    ).toHaveCount(0);
+    await expect(kokoro).toContainText('Not installed');
+  } finally {
+    await fixture(page, '/__v8_fixture/kokoro/fresh');
+  }
 });
 
 test('a command needing Python asks once to install it, and Storage shows and removes it', async ({

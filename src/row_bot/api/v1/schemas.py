@@ -4666,6 +4666,45 @@ class DownloadsMovePlan(WireModel):
     started: bool
 
 
+StorageAreaId = Literal["chats", "models", "learning", "sandboxes", "videos", "backups", "logs", "duplicates"]
+
+
+class StorageAreaView(WireModel):
+    """One area of Settings › Storage (S1); ``size_bytes`` is None until its first sum finishes."""
+    area_id: StorageAreaId
+    label: str = Field(max_length=80)
+    explanation: str = Field(max_length=300)
+    action: Literal["free_up", "move", "open", "learning", "sandboxes"]
+    size_bytes: int | None = Field(default=None, ge=0)
+    folder: str = Field(max_length=4096)
+
+
+class StorageView(WireModel):
+    """Settings › Storage: each area with its size, and the free space on the data folder's disk."""
+    areas: list[StorageAreaView] = Field(max_length=20)
+    summing: bool
+    free_bytes: int = Field(ge=0)
+    drive: str = Field(max_length=300)
+    # Open folder opens the file manager on this computer's screen.
+    open_available: bool
+
+
+class StorageFreeUpItem(WireModel):
+    words: str = Field(max_length=200)
+    size_bytes: int = Field(ge=0)
+
+
+class StorageFreeUp(WireModel):
+    """What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went)."""
+    area_id: StorageAreaId
+    goes: list[StorageFreeUpItem] = Field(max_length=20)
+    size_bytes: int = Field(ge=0)
+
+
+class StorageOpenResult(WireModel):
+    status: Literal["opened", "unavailable", "not_found"]
+
+
 class DataRestoreReview(WireModel):
     review_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     source_name: str = Field(max_length=200)

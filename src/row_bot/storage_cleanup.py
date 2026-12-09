@@ -8,6 +8,9 @@ unused for 30 days go too, after a week's notice (``sandboxes.sweep_idle``).
 Nothing else is ever touched: never the person's chats, files, media or models, never Learning's data, never a
 sandbox's own folder (its own Row-Bot cleans up after itself), and never a link. Video drafts are the video
 projects' own to keep. Each pass that deletes something, or gives a sandbox notice, says so in Activity.
+
+Settings › Storage frees one area now by the same rule (``free_up``), after showing what goes (``leftovers``). It
+also offers, once, to delete the second copies of received files kept before 5.5 (``DUPLICATES``; S2's tidy).
 """
 
 from __future__ import annotations
@@ -26,27 +29,41 @@ logger = logging.getLogger(__name__)
 KEEP_NEWEST = 3
 OLDER_THAN_DAYS = 30
 _DAY = 86400.0
+# The Storage page's areas these are freed from (S1).
+BACKUPS, LOGS, DUPLICATES = "backups", "logs", "duplicates"
+_DUPLICATE_WORDS = ("duplicate received file", "duplicate received files")
 
 
 @dataclass(frozen=True)
 class _Kind:
     words: tuple[str, str]  # Said in Activity, one and more: "1 crash report", "2 crash reports".
+    area: str
     folder: Path
     name: re.Pattern[str]
+
+
+@dataclass(frozen=True)
+class Leftover:
+    """One of Row-Bot's own leftovers the rule takes now."""
+    words: tuple[str, str]
+    area: str
+    path: Path
+    size: int
 
 
 def _kinds(data: Path, workspace: Path | None) -> list[_Kind]:
     from row_bot.profile_restore import ASIDE_PREFIX
 
     kinds = [
-        _Kind(("copy set aside by a restore", "copies set aside by a restore"), data,
+        _Kind(("copy set aside by a restore", "copies set aside by a restore"), BACKUPS, data,
               re.compile(re.escape(ASIDE_PREFIX) + r".+")),
-        _Kind(("crash report", "crash reports"), data / "crashes", re.compile(r".+")),
-        _Kind(("copy of the memory database", "copies of the memory database"), data, re.compile(r"memory\.db\.pre-.+")),
-        _Kind(("log from Row-Bot's old name", "logs from Row-Bot's old name"), data, re.compile(r"thoth_.+")),
+        _Kind(("crash report", "crash reports"), LOGS, data / "crashes", re.compile(r".+")),
+        _Kind(("copy of the memory database", "copies of the memory database"), BACKUPS, data,
+              re.compile(r"memory\.db\.pre-.+")),
+        _Kind(("log from Row-Bot's old name", "logs from Row-Bot's old name"), LOGS, data, re.compile(r"thoth_.+")),
     ]
     if workspace is not None:
-        kinds.append(_Kind(("backup", "backups"), workspace / "Backups",
+        kinds.append(_Kind(("backup", "backups"), BACKUPS, workspace / "Backups",
                            re.compile(r"Row-Bot backup .+\.zip(?:\.partial)?")))
     return kinds
 
@@ -125,31 +142,95 @@ def _note(label: str, summary: str) -> None:
         decisions=({"stage": "decided", "label": label, "description": summary},)))
 
 
-def clean_up(*, now: float | None = None) -> dict[str, int]:
-    """Apply the rule to each kind, and the idle-sandbox rule; what went, as counts by kind and bytes freed."""
-    from row_bot import disk_space, sandboxes
+def duplicate_received_files() -> list[Path]:
+    """Copies in Row-Bot's inbox of files sent in chat apps that are also, byte for byte, in the workspace's Received
+    Files: before 5.5 each was kept twice (S2). Only the inbox copy is Row-Bot's to delete; never a link."""
+    import filecmp
+
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    workspace = _workspace()
+    inbox = get_row_bot_data_dir(create=False) / "inbox"
+    if workspace is None or _linked(inbox):
+        return []
+    received: dict[int, list[Path]] = {}
+    try:
+        for path in (workspace / "Received Files").iterdir():
+            if path.is_file() and not _linked(path):
+                received.setdefault(path.stat().st_size, []).append(path)
+        copies = [path for path in inbox.iterdir() if path.is_file() and not _linked(path)]
+    except OSError:
+        return []
+    found = []
+    for copy in copies:
+        try:
+            if any(filecmp.cmp(copy, twin, shallow=False) for twin in received.get(copy.stat().st_size, [])):
+                found.append(copy)
+        except OSError:
+            continue
+    return found
+
+
+def leftovers(*, area: str | None = None, now: float | None = None) -> list[Leftover]:
+    """What the rule takes now, in one area (``BACKUPS``, ``LOGS``) or all: of each kind, past the newest
+    ``KEEP_NEWEST``, those older than ``OLDER_THAN_DAYS``. ``DUPLICATES`` (only when asked for by name, never in the
+    daily pass): every duplicate received file."""
     from row_bot.data_paths import downloads_dir, get_row_bot_data_dir
     from row_bot.video_projects import projects_root
 
+    if area == DUPLICATES:
+        return [Leftover(_DUPLICATE_WORDS, DUPLICATES, path, _size(path)) for path in duplicate_received_files()]
+
     moment = time.time() if now is None else now
     data = get_row_bot_data_dir(create=False)
-    groups = [(kind.words, _entries(kind)) for kind in _kinds(data, _workspace())]
+    groups = [(kind.words, kind.area, _entries(kind)) for kind in _kinds(data, _workspace())]
     roots = [data] + [folder for folder in [downloads_dir()] if folder.resolve() != data.resolve()]
     parts = _part_files([root for root in roots if root.is_dir()], skip={projects_root()})  # Video drafts: lane 4's.
-    groups.append((("unfinished temporary file", "unfinished temporary files"), parts))
-    counts: dict[tuple[str, str], int] = {}
-    freed = 0
-    for words, paths in groups:
-        for path in _old_ones(paths, moment):
-            size = _size(path)
-            if _delete(path):
-                counts[words] = counts.get(words, 0) + 1
-                freed += size
-    if counts:
-        listed = ", ".join(f"{count} {words[count > 1]}" for words, count in counts.items())
-        _note("Cleaned up Row-Bot's old leftovers",
-              f"Deleted {listed} ({disk_space.size_words(freed)}). The newest {KEEP_NEWEST} of each are kept.")
-        logger.info("Cleaned up Row-Bot's leftovers: %s, %d bytes", counts, freed)
+    groups.append((("unfinished temporary file", "unfinished temporary files"), LOGS, parts))
+    return [Leftover(words, kind_area, path, _size(path)) for words, kind_area, paths in groups
+            if area in (None, kind_area) for path in _old_ones(paths, moment)]
+
+
+def counted(items: list[Leftover]) -> list[tuple[str, int]]:
+    """Each kind as said, with its size: [("2 crash reports", 14_000_000), ...]."""
+    totals: dict[tuple[str, str], list[int]] = {}
+    for item in items:
+        totals.setdefault(item.words, []).append(item.size)
+    return [(f"{len(sizes)} {words[len(sizes) > 1]}", sum(sizes)) for words, sizes in totals.items()]
+
+
+def _delete_all(items: list[Leftover]) -> list[Leftover]:
+    return [item for item in items if _delete(item.path)]
+
+
+def _say_deleted(gone: list[Leftover], stays: str = f"The newest {KEEP_NEWEST} of each are kept.") -> None:
+    from row_bot import disk_space
+
+    if not gone:
+        return
+    listed = ", ".join(words for words, _size in counted(gone))
+    freed = sum(item.size for item in gone)
+    _note("Cleaned up Row-Bot's old leftovers", f"Deleted {listed} ({disk_space.size_words(freed)}). {stays}")
+    logger.info("Cleaned up Row-Bot's leftovers: %s, %d bytes", listed, freed)
+
+
+def free_up(area: str, *, now: float | None = None) -> list[Leftover]:
+    """Settings › Storage › Free up (S1): the rule now, in one area; what was deleted, said in Activity too."""
+    gone = _delete_all(leftovers(area=area, now=now))
+    if area == DUPLICATES:
+        _say_deleted(gone, "Their copies in Received Files stay.")
+    else:
+        _say_deleted(gone)
+    return gone
+
+
+def clean_up(*, now: float | None = None) -> dict[str, int]:
+    """Apply the rule to each kind, and the idle-sandbox rule; what went, as counts by kind and bytes freed."""
+    from row_bot import sandboxes
+
+    moment = time.time() if now is None else now
+    gone = _delete_all(leftovers(now=moment))
+    _say_deleted(gone)
     try:
         deleted, noticed = sandboxes.sweep_idle(now=moment)
     except Exception:
@@ -163,4 +244,8 @@ def clean_up(*, now: float | None = None) -> dict[str, int]:
               f'The sandbox "{name}" hasn\'t been used for {sandboxes.IDLE_DAYS - sandboxes.NOTICE_DAYS} days. '
               f"It will be deleted on {time.strftime('%d %b', time.localtime(when)).lstrip('0')} unless it's "
               "started before then.")
-    return {**{words[1]: count for words, count in counts.items()}, "bytes_freed": freed, "sandboxes_deleted": len(deleted), "sandboxes_noticed": len(noticed)}
+    counts: dict[str, int] = {}
+    for item in gone:
+        counts[item.words[1]] = counts.get(item.words[1], 0) + 1
+    return {**counts, "bytes_freed": sum(item.size for item in gone), "sandboxes_deleted": len(deleted),
+            "sandboxes_noticed": len(noticed)}

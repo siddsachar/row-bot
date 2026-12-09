@@ -30,7 +30,7 @@ DOWNLOADS_LOCATION_FILE = "downloads_location.json"
 # its place in the data folder), local models, ffmpeg, the WhatsApp bridge's Node.js and the voice and speech
 # models. Moving the location moves exactly these.
 DOWNLOAD_FOLDERS = ("runtimes", "local_models", "ffmpeg", "node", "kokoro", "cache/whisper", "cache/sensevoice",
-                    "models/speech")
+                    "cache/embeddings", "models/speech")
 STAYS_IN_DATA_FOLDER = ("runtimes/learning",)
 
 

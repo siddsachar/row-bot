@@ -11540,6 +11540,51 @@ def create_router(
         await call(downloads_location.cancel)
         return await respond(request, dto.DownloadsLocationView, await downloads_location_view(request))
 
+    def storage_area(area_id: str, *, free_up: bool = False) -> str:
+        from row_bot import storage_areas
+
+        if storage_areas.area(area_id) is None or (free_up and area_id not in storage_areas.FREE_UP_AREAS):
+            raise ProtocolError("not_found", 404)
+        return area_id
+
+    @router.get("/storage")
+    async def storage_view(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot import storage_areas
+
+        view = await call(storage_areas.view)
+        return await respond(request, dto.StorageView,
+                             {**view, "open_available": on_this_computer(await _context(request))})
+
+    @router.get("/storage/areas/{area_id}/free-up")
+    async def storage_free_up_plan(area_id: str, request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot import storage_areas
+
+        plan = await call(storage_areas.free_up_plan, storage_area(area_id, free_up=True))
+        return await respond(request, dto.StorageFreeUp, plan)
+
+    @router.post("/storage/areas/{area_id}/free-up")
+    async def storage_free_up(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        chosen = storage_area(area_id, free_up=True)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+
+        return await respond(request, dto.StorageFreeUp, await call(storage_areas.free_up, chosen))
+
+    @router.post("/storage/areas/{area_id}/open")
+    async def storage_open(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        # The file manager opens on this computer's screen.
+        require_this_computer(await _context(request))
+        chosen = storage_area(area_id)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+        from row_bot.application.wiki_commands import _open_directory
+
+        return await respond(request, dto.StorageOpenResult, await call(storage_areas.open_folder, chosen,
+                                                                         _open_directory))
     @router.post("/storage/downloads/python/remove")
     async def storage_downloads_python_remove(request: Request) -> JSONResponse:
         current = await session(request, lane="mutation")
@@ -12768,7 +12813,7 @@ def create_router(
             heartbeat = started = checked = security.clock()
             # How it ended, for the log (#568): a dropped window left no trace before.
             ended = "the window went away, or Row-Bot is stopping"
-            logger.debug("Event stream opened (session %s)", current.id[:8])
+            logger.info("Event stream opened (session %s)", current.id[:8])
             try:
                 # Flush the accepted stream even when replay is empty; an idle
                 # connection need not wait for the periodic heartbeat.
@@ -12833,8 +12878,8 @@ def create_router(
                 return
             finally:
                 security.leave_stream(sub)
-                logger.debug("Event stream ended after %.0f s: %s (session %s)",
-                             security.clock() - started, ended, current.id[:8])
+                logger.info("Event stream ended after %.0f s: %s (session %s)",
+                            security.clock() - started, ended, current.id[:8])
 
         return StreamingResponse(
             stream(), media_type="text/event-stream", headers=HEADERS
@@ -12854,7 +12899,7 @@ def create_router(
             sent: tuple[str, int] | None = None
             heartbeat = started = security.clock()
             ended = "the window went away, or Row-Bot is stopping"
-            logger.debug("Live stream opened (session %s)", current.id[:8])
+            logger.info("Live stream opened (session %s)", current.id[:8])
             try:
                 yield ": connected\n\n"
                 while not await request.is_disconnected():
@@ -12874,8 +12919,8 @@ def create_router(
                 return
             finally:
                 security.leave_live(current)
-                logger.debug("Live stream ended after %.0f s: %s (session %s)",
-                             security.clock() - started, ended, current.id[:8])
+                logger.info("Live stream ended after %.0f s: %s (session %s)",
+                            security.clock() - started, ended, current.id[:8])
 
         return StreamingResponse(
             stream(), media_type="text/event-stream", headers=HEADERS

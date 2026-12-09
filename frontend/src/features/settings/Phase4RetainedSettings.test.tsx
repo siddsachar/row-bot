@@ -2383,6 +2383,62 @@ it('installs the chosen Whisper size from Voice settings (B140)', () => {
   expect(screen.queryByRole('button', { name: /Install Whisper/ })).toBeNull();
 });
 
+it('removes a downloaded voice model only after a confirm, and offers it only once installed (S10)', async () => {
+  mutation.page = 'voice';
+  const installed = (yes: boolean) => ({
+    ...snapshot.voice,
+    local: {
+      ...snapshot.voice.local,
+      whisper_installed: yes,
+      sensevoice_path_configured: yes,
+    },
+    tts: { ...snapshot.voice.tts, installed: yes },
+  });
+  const { rerender } = render(
+    <MemoryRouter>
+      <VoiceSnapshotPanel
+        snapshot={installed(false)}
+        conversationId="conversation-a"
+        mutation={mutation}
+      />
+    </MemoryRouter>,
+  );
+  fireEvent.click(screen.getByText('Advanced'));
+  expect(screen.queryByRole('button', { name: /^Remove / })).toBeNull();
+
+  rerender(
+    <MemoryRouter>
+      <VoiceSnapshotPanel
+        snapshot={installed(true)}
+        conversationId="conversation-a"
+        mutation={mutation}
+      />
+    </MemoryRouter>,
+  );
+  for (const name of [
+    'Remove the Whisper speech models',
+    'Remove SenseVoice Small',
+  ]) {
+    expect(screen.getByRole('button', { name })).toBeVisible();
+  }
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Remove the Kokoro voices' }),
+  );
+  expect(
+    screen.getByText(/This deletes Row-Bot's copy of the Kokoro voices/),
+  ).toBeVisible();
+  expect(mutation.review).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getAllByRole('button', { name: 'Remove the Kokoro voices' }).at(-1)!,
+  );
+  await waitFor(() =>
+    expect(mutation.review).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 'voice', field: 'tts.remove' }),
+      expect.any(AbortSignal),
+    ),
+  );
+});
+
 it('picks the model for documents next to the queue and saves at once (U45)', async () => {
   mutation.page = 'documents';
   // Nothing picked is the default: no "Reset … to default" until a model is.
