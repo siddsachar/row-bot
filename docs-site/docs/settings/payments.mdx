@@ -32,3 +32,15 @@ Open **Settings**, then choose **Payments** in the **Capabilities** group, or se
 ## Approving A Payment
 
 Every payment that isn't covered by an allowance shows a payment card in the chat, with the shop, the items and the total. Only you can approve it, and only in Row-Bot's own app: a chat app (Telegram, WhatsApp, Slack and others) says the card waits in the app. If Row-Bot can't tell whether an earlier payment to the same shop went through, the card says so and asks you to check before you pay again.
+
+A payment waiting for you is also listed where every approval waits, by its own question ("Pay £35.99 to anker.com?").
+
+## Privacy
+
+From the turn where Row-Bot first asks you to pay, a chat stays out of what Row-Bot learns and keeps:
+
+- Memory, Dream Cycle, the wiki vault, Proactive Row-Bot, skill suggestions and Learning read nothing from that turn on. Earlier turns are read as before.
+- Row-Bot doesn't save a memory that names the shop or the total of a payment from that chat unless you ask it to remember in your own words. This covers payments made by a helper agent the chat started.
+- Card numbers never reach Row-Bot's log files or crash reports.
+
+**Settings › Activity** has a **Payments** filter that lists every payment decision and who made it: you on the card, your allowance, or your monthly limit.

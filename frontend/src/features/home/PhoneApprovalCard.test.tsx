@@ -197,11 +197,16 @@ it('Row-Bot’s question says so and is answered in the sheet', async () => {
 
 it('a payment says its question once, as the heading', async () => {
   runtime.approval.mockResolvedValue(
-    view({ question: 'Pay £35.99 to anker.com?', reason: '' }),
+    view({
+      question: 'Pay £35.99 to anker.com?',
+      reason: 'Nano 65W charger: £35.99 Total: £35.99',
+      payment: { total: '£35.99', how: '', warning: '', items: [] },
+    }),
   );
   show({ what: 'Pay £35.99 to anker.com?' });
   const open = await screen.findByRole('button', {
     name: /^Open Pay £35\.99 to anker\.com\?/,
   });
   expect(within(open).getAllByText('Pay £35.99 to anker.com?')).toHaveLength(1);
+  expect(open).not.toHaveTextContent('Total:');
 });
