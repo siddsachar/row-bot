@@ -1129,6 +1129,7 @@ def test_direct_restart_reloads_durable_host_when_cli_host_was_omitted(monkeypat
     class FakeControl:
         port = None
         open_token = ""
+        quit_token = ""
 
         def __init__(self, callback, **_options):
             callbacks.append(callback)
