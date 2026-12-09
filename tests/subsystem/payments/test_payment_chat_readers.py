@@ -15,8 +15,6 @@ from tests.contracts.client_platform.test_headless_lifecycle import platform
 
 pytestmark = pytest.mark.subsystem
 
-NOW = datetime.now().astimezone()
-
 
 def _context(turn_id: str, began: datetime):
     from row_bot import turn_context
@@ -35,13 +33,16 @@ def _chat(chat_id: str, *, payment: bool) -> None:
     """Three turns: one an hour before the payment ask, the asking turn, and one after it."""
     from row_bot import threads
 
+    # Read now, not at import: the ask is marked at the real time, and a long suite reaches this test over an hour
+    # after collecting it (the Linux nightly).
+    now = datetime.now().astimezone()
     threads.create_thread("Charger", thread_id=chat_id, seed_default_skills=False)
     assert threads.append_checkpoint_messages(chat_id, [
-        *_turn(1, "My sister is called Maya.", NOW - timedelta(hours=1)),
-        *_turn(2, "Buy the Anker charger for her.", NOW - timedelta(minutes=1))])
+        *_turn(1, "My sister is called Maya.", now - timedelta(hours=1)),
+        *_turn(2, "Buy the Anker charger for her.", now - timedelta(minutes=1))])
     if payment:
         threads.mark_payment_asked(chat_id)
-    assert threads.append_checkpoint_messages(chat_id, _turn(3, "It goes to 4 Elm Road.", NOW + timedelta(hours=1)))
+    assert threads.append_checkpoint_messages(chat_id, _turn(3, "It goes to 4 Elm Road.", now + timedelta(hours=1)))
 
 
 def test_memory_reads_only_the_turns_before_the_payment(platform):

@@ -207,7 +207,9 @@ def _activity_note(stage: str, payload: dict[str, Any], mode: object, **fields: 
             "risk": "payment" if payload.get("payment") else str(payload.get("risk_class") or payload.get("risk")
                                                                  or "unknown"),
             "person_only": bool(payload.get("person_only")),
-            **(scope.note() if (scope := _scope_var.get()) is not None else {}),
+            # A payment is never a rule's: it takes no scope, not even one an earlier decision in this context
+            # left behind (an allowance pays with no card of its own).
+            **(scope.note() if not payload.get("payment") and (scope := _scope_var.get()) is not None else {}),
             **fields,
         })
     except Exception as exc:  # Noting never fails the action.
