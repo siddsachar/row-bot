@@ -133,15 +133,18 @@ it('lists every group with its leaves and marks the open page', () => {
       .getAllByRole('list')
       .map((list) => list.getAttribute('aria-label')),
   ).toEqual(settingsGroups.map((group) => group.label));
-  expect(within(navigation).getAllByRole('link')).toHaveLength(
-    settingsLeaves.length,
-  );
+  // Payments is a preview: its page shows only in a build that has it.
+  const shown = settingsLeaves.filter((leaf) => leaf.id !== 'payments');
+  expect(within(navigation).getAllByRole('link')).toHaveLength(shown.length);
   for (const group of settingsGroups)
     expect(
       within(
         within(navigation).getByRole('list', { name: group.label }),
       ).getAllByRole('link'),
-    ).toHaveLength(group.leaves.length);
+    ).toHaveLength(shown.filter((leaf) => leaf.group === group.id).length);
+  expect(
+    within(navigation).queryByRole('link', { name: 'Payments' }),
+  ).not.toBeInTheDocument();
   expect(
     within(within(navigation).getByRole('list', { name: 'General' })).getByRole(
       'link',
@@ -544,6 +547,7 @@ it('on a phone keeps every page open: More settings lists the rest, and goes bac
           'activity',
           'buddy',
           'proactive',
+          'payments',
         ].includes(item.id),
     ))
       expect(reachable.has(leaf.href)).toBe(true);

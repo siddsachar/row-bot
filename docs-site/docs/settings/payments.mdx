@@ -1,0 +1,34 @@
+---
+title: "Settings: Payments (preview)"
+description: "Turn Payments on, set a monthly limit, choose a way to pay, add allowances, see the latest payments and pause every payment at once."
+---
+
+# Settings: Payments (preview)
+
+:::note Preview
+This page is only in a Row-Bot started with the preview switch, `ROW_BOT_PAYMENTS_PREVIEW=1`. Link by Stripe runs in test mode only: no real money moves through Link.
+:::
+
+Payments lets Row-Bot pay a shop for you, only with your OK and within limits you set.
+
+Row-Bot never sees or keeps your card or bank numbers, and holds no money.
+
+## Where To Find It
+
+Open **Settings**, then choose **Payments** in the **Capabilities** group, or search for it with **Find a setting**.
+
+## Controls
+
+- **Payments** turns Payments on or off. It stays off until you set a monthly limit.
+- **Pause payments** stops every payment not yet sent, and Link's open requests, at once. While paused, a banner shows at the top of the page; only you can resume, with **Resume payments**.
+- **A way to pay** shows the ways Row-Bot can pay:
+  - **Pay on the website**: Row-Bot fills in the order and you pick or enter your card on the shop's own page. Nothing to connect.
+  - **Link by Stripe** (US and Canada): a one-time card for each purchase, approved by you in the Link app. Install Stripe's Link tool, then sign in with **Sign in to Link**; the sign-in opens in your browser.
+- **Monthly limit** is the most Row-Bot pays in a calendar month, even with your OK, unless you raise it.
+- **Allowances** lets Row-Bot pay one shop without asking, up to an amount per payment and per month, for a time you choose. Row-Bot still asks if the total is higher, the shop's address changes, or you have reached your monthly limit. Pause or delete an allowance from its row.
+- **Latest payments** lists recent payments with what became of each (paid, not paid, or not sure it went through) and why.
+- **Never pay** is a list of sites Row-Bot refuses to pay, even with your OK.
+
+## Approving A Payment
+
+Every payment that isn't covered by an allowance shows a payment card in the chat, with the shop, the items and the total. Only you can approve it, and only in Row-Bot's own app: a chat app (Telegram, WhatsApp, Slack and others) says the card waits in the app. If Row-Bot can't tell whether an earlier payment to the same shop went through, the card says so and asks you to check before you pay again.
