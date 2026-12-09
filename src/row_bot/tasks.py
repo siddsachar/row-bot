@@ -58,6 +58,9 @@ _subtask_depth_var: ContextVar[int] = ContextVar("subtask_depth", default=0)
 # ── Persistence ──────────────────────────────────────────────────────────────
 _DATA_DIR = get_row_bot_data_dir()
 _DATA_DIR.mkdir(parents=True, exist_ok=True)
+# Two connections switching a new file to WAL at once: SQLite refuses one at once,
+# without waiting ("database is locked"), so connections switch one at a time.
+_WAL_SWITCH_LOCK = threading.Lock()
 _DB_PATH = str(get_tasks_db_path())
 _OLD_WF_DB = str(_DATA_DIR / "workflows.db")
 _TASK_CONFIG_PATH = str(_DATA_DIR / "task_config.json")
@@ -375,7 +378,8 @@ def _raw_conn() -> sqlite3.Connection:
     conn = sqlite3.connect(_DB_PATH, check_same_thread=False)
     try:
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
+        with _WAL_SWITCH_LOCK:
+            conn.execute("PRAGMA journal_mode=WAL")
         return conn
     except Exception:
         conn.close()
@@ -1376,13 +1380,15 @@ def get_task(task_id: str) -> dict | None:
 @_schema_retry
 def list_tasks() -> list[dict]:
     conn = _get_conn()
-    rows = conn.execute(
-        "SELECT t.*, "
-        "(SELECT r.status FROM task_runs r WHERE r.task_id = t.id "
-        " ORDER BY r.started_at DESC LIMIT 1) AS last_status "
-        "FROM tasks t ORDER BY t.sort_order, t.created_at"
-    ).fetchall()
-    conn.close()
+    try:
+        rows = conn.execute(
+            "SELECT t.*, "
+            "(SELECT r.status FROM task_runs r WHERE r.task_id = t.id "
+            " ORDER BY r.started_at DESC LIMIT 1) AS last_status "
+            "FROM tasks t ORDER BY t.sort_order, t.created_at"
+        ).fetchall()
+    finally:
+        conn.close()
     return [_row_to_dict(r) for r in rows]
 
 
