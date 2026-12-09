@@ -403,3 +403,20 @@ def test_what_isnt_money_is_refused(amount, currency):
 ])
 def test_a_payee_is_the_host_it_is_paid_at(url, host):
     assert payee_host(url) == host
+
+
+def test_a_payment_is_kept_with_the_chat_it_was_asked_in(on, shop, monkeypatch):
+    import sqlite3
+
+    from row_bot.payments import STORE_FILE
+
+    monkeypatch.setattr("row_bot.tools.approval_gate.note_payment_chat", lambda: "bought")
+    paid = _pay(_payment(), shop)
+
+    assert [payment.id for payment in store.in_chat("bought")] == [paid.id]
+    assert store.in_chat("everyday") == [] and store.in_chat("") == []
+    # A store from before chats were kept gains the column, its payments in no chat.
+    with sqlite3.connect(on / STORE_FILE) as db:
+        db.execute("ALTER TABLE payments DROP COLUMN chat_id")
+    store._UPGRADED.clear()
+    assert store.in_chat("bought") == [] and store.get(paid.id).status == "paid"

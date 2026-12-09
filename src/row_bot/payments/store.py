@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS payments (
     id TEXT PRIMARY KEY, payee_host TEXT NOT NULL, payee_name TEXT NOT NULL, currency TEXT NOT NULL,
     total_minor INTEGER NOT NULL, items TEXT NOT NULL, way TEXT NOT NULL, origin TEXT NOT NULL,
     allowance_id TEXT NOT NULL, from_content INTEGER NOT NULL, category TEXT NOT NULL, status TEXT NOT NULL,
-    reason TEXT NOT NULL, reference TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+    reason TEXT NOT NULL, reference TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL,
+    chat_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, payment_id TEXT NOT NULL, at REAL NOT NULL, status TEXT NOT NULL,
     detail TEXT NOT NULL);
@@ -38,6 +39,8 @@ CREATE TABLE IF NOT EXISTS allowances (
 
 # Held while a payment is decided and approved, so two can't both fit in what's left of a limit.
 lock = threading.RLock()
+# Stores already given the columns added since the preview began (PAY2's chat_id).
+_UPGRADED: set[Path] = set()
 
 
 def _path() -> Path:
@@ -53,10 +56,21 @@ def _db() -> Iterator[sqlite3.Connection]:
         try:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(_SCHEMA)
+            _upgrade(connection)
             with connection:
                 yield connection
         finally:
             connection.close()
+
+
+def _upgrade(connection: sqlite3.Connection) -> None:
+    path = _path()
+    if path in _UPGRADED:
+        return
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(payments)")}
+    if "chat_id" not in columns:
+        connection.execute("ALTER TABLE payments ADD COLUMN chat_id TEXT NOT NULL DEFAULT ''")
+    _UPGRADED.add(path)
 
 
 def _payment(row: sqlite3.Row | tuple) -> Payment:
@@ -72,8 +86,9 @@ _COLUMNS = ("id, payee_host, payee_name, currency, total_minor, items, way, orig
             "category, status, reason, reference")
 
 
-def quote(payment: Payment, *, now: float | None = None) -> Payment:
-    """Record a payment as quoted; one already recorded under its id comes back as it is (never quoted twice)."""
+def quote(payment: Payment, *, now: float | None = None, chat_id: str = "") -> Payment:
+    """Record a payment as quoted; one already recorded under its id comes back as it is (never quoted twice).
+    *chat_id* is the conversation it was asked in ("" outside one)."""
 
     at = time.time() if now is None else now
     items = json.dumps([[item.name, item.price.minor, item.price.currency] for item in payment.items],
@@ -82,14 +97,25 @@ def quote(payment: Payment, *, now: float | None = None) -> Payment:
         found = db.execute(f"SELECT {_COLUMNS} FROM payments WHERE id = ?", (payment.id,)).fetchone()
         if found is not None:
             return _payment(found)
-        db.execute(f"INSERT INTO payments ({_COLUMNS}, created_at, updated_at) VALUES "
-                   "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'quoted', '', '', ?, ?)",
+        db.execute(f"INSERT INTO payments ({_COLUMNS}, created_at, updated_at, chat_id) VALUES "
+                   "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'quoted', '', '', ?, ?, ?)",
                    (payment.id, payment.payee.host, payment.payee.name, payment.total.currency,
                     payment.total.minor, items, payment.way, payment.origin, payment.allowance_id,
-                    int(payment.from_content), payment.category, at, at))
+                    int(payment.from_content), payment.category, at, at, str(chat_id or "")))
         db.execute("INSERT INTO events (payment_id, at, status, detail) VALUES (?, ?, 'quoted', '')",
                    (payment.id, at))
     return get(payment.id)  # type: ignore[return-value]
+
+
+def in_chat(chat_id: str) -> list[Payment]:
+    """The payments asked in conversation *chat_id*, oldest first."""
+
+    if not chat_id:
+        return []
+    with _db() as db:
+        rows = db.execute(f"SELECT {_COLUMNS} FROM payments WHERE chat_id = ? ORDER BY created_at",
+                          (chat_id,)).fetchall()
+    return [_payment(row) for row in rows]
 
 
 def get(payment_id: str) -> Payment | None:

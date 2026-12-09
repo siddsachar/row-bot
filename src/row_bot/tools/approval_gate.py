@@ -204,7 +204,8 @@ def _activity_note(stage: str, payload: dict[str, Any], mode: object, **fields: 
             "tool": str(payload.get("tool") or ""),
             "label": str(payload.get("label") or "")[:300],
             "description": str(payload.get("description") or "")[:600],
-            "risk": str(payload.get("risk_class") or payload.get("risk") or "unknown"),
+            "risk": "payment" if payload.get("payment") else str(payload.get("risk_class") or payload.get("risk")
+                                                                 or "unknown"),
             "person_only": bool(payload.get("person_only")),
             **(scope.note() if (scope := _scope_var.get()) is not None else {}),
             **fields,
@@ -237,6 +238,16 @@ def _note_for_activity(payload: dict[str, Any], mode: object, outcome: str, *, b
     who, reason, rule_id = _decider_var.get()
     _activity_note("decided", payload, mode, outcome=str(outcome), by=by or who or "person", reason=reason,
                    **({"rule_id": rule_id} if rule_id else {}))
+
+
+def note_payment_decision(payment: dict[str, Any], *, by: str, outcome: str, reason: str) -> None:
+    """A payment decided without a card, for the activity log: an allowance paid it ("allowance", "approve") or
+    a limit refused it ("policy", "refuse"). *payment* is the card's own ``payment`` part (its total, never card
+    data); the row is the person's alone, so no standing rule learns from it."""
+
+    payload = {"tool": "pay", "label": "Pay", "description": str(payment.get("summary") or ""), "payment": payment,
+               "person_only": True}
+    _activity_note("decided", payload, current_approval_mode(), outcome=outcome, by=by, reason=str(reason or ""))
 
 
 def current_approval_mode() -> str:
@@ -362,14 +373,17 @@ def person_approval(
     return outcome == "allow", line
 
 
-def note_payment_chat() -> None:
+def note_payment_chat() -> str:
     """Mark the running chat (and the one a delegated Agent's thread was started from) as one where a payment
-    was asked about, before any card shows: Learning records nothing of it from then on."""
+    was asked about, before any card shows: Learning records nothing of it from then on. The running chat's id
+    ("" outside one)."""
 
     from row_bot import threads
     from row_bot.agent import get_current_thread_id
 
-    threads.mark_payment_asked(get_current_thread_id())
+    chat_id = str(get_current_thread_id() or "")
+    threads.mark_payment_asked(chat_id)
+    return chat_id
 
 
 def in_chat_app() -> bool:
