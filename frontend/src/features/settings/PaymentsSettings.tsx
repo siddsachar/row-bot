@@ -173,9 +173,7 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
           <Button
             variant="primary"
             disabled={busy === 'pause'}
-            onClick={() =>
-              void run('pause', () => io.pause(false), 'Payments resumed')
-            }
+            onClick={() => void run('pause', () => io.pause(false))}
           >
             Resume payments
           </Button>
@@ -214,6 +212,25 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
             />
           }
         />
+        {view.enabled && !view.paused && (
+          <SettingsItem
+            icon={<Pause size={16} aria-hidden />}
+            tone="neutral"
+            label="Pause payments"
+            help="Stops every payment not yet sent, and Link’s open requests, at once. Only you can resume, here."
+            layout="inline"
+            bind={false}
+            control={
+              <Button
+                variant="danger"
+                disabled={busy === 'pause'}
+                onClick={() => void run('pause', () => io.pause(true))}
+              >
+                Pause
+              </Button>
+            }
+          />
+        )}
       </SettingsGroup>
 
       <SettingsGroup
@@ -284,10 +301,8 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
               <Button
                 disabled={!limitChanged || !validLimit || busy === 'limit'}
                 onClick={() =>
-                  void run(
-                    'limit',
-                    () => io.change({ monthly_limit: limit.trim(), currency }),
-                    'Monthly limit saved',
+                  void run('limit', () =>
+                    io.change({ monthly_limit: limit.trim(), currency }),
                   )
                 }
               >
@@ -300,7 +315,7 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
 
       <SettingsGroup
         title="Allowances"
-        note="Shops Row-Bot may pay without asking, up to amounts you choose. It still asks if the total is higher, the shop’s address changes, or you’ve reached your monthly limit."
+        note="Shops Row-Bot may pay without asking, within amounts you choose."
         meta={
           <IconButton
             label="Add an allowance"
@@ -399,40 +414,12 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
         </form>
       </SettingsGroup>
 
-      {!view.paused && (
-        <SettingsGroup label="Pause payments">
-          <SettingsItem
-            icon={<Pause size={16} aria-hidden />}
-            tone="neutral"
-            label="Pause payments"
-            help="Stops every payment not yet sent, and Link’s open requests, at once. Only you can resume, here."
-            layout="inline"
-            bind={false}
-            control={
-              <Button
-                variant="danger"
-                disabled={busy === 'pause'}
-                onClick={() =>
-                  void run('pause', () => io.pause(true), 'Payments paused')
-                }
-              >
-                Pause
-              </Button>
-            }
-          />
-        </SettingsGroup>
-      )}
-
       {adding && (
         <AllowanceSheet
           currency={view.currency}
           onClose={() => setAdding(false)}
           onSave={async (allowance) => {
-            await run(
-              'allowance',
-              () => io.addAllowance(allowance),
-              `Allowance for ${allowance.payee_host} saved`,
-            );
+            await run('allowance', () => io.addAllowance(allowance));
             setAdding(false);
           }}
         />

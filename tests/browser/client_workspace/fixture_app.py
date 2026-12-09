@@ -442,6 +442,7 @@ def pay4_preview(body: dict, x_fixture_token: str = Header(default="")) -> dict:
     from decimal import Decimal
     from row_bot.payments import store
     from row_bot.payments.model import Money, Payee, Payment
+    from row_bot.payments.providers.link import NOT_IN_TIME
     from tests.fixtures import link_cli
 
     predecessor._authorize(x_fixture_token)
@@ -467,7 +468,7 @@ def pay4_preview(body: dict, x_fixture_token: str = Header(default="")) -> dict:
                                                  currency="GBP"))
         for host, total, status, reason, reference in (
                 ("tesco.com", "71.85", "paid", "You approved.", "A-1042"),
-                ("anker.com", "35.99", "cancelled", "The person didn't approve it in Link in time.", ""),
+                ("anker.com", "35.99", "cancelled", NOT_IN_TIME, ""),
                 ("shop.example", "12.00", "cancelled", "Payments were paused.", ""),
                 ("pizza.example", "24.50", "unsure", "The shop's page didn't say whether it went through.", "")):
             payment = store.quote(Payment(payee=Payee(host), total=Money.parse(total, "GBP"), way="website",

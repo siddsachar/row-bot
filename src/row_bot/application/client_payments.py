@@ -23,6 +23,14 @@ from row_bot.application.client_platform import ClientPlatformError
 
 RECENT = 50
 MAX_ALLOWANCE_DAYS = 366
+def _in_your_words(reason: str) -> str:
+    """A payment's reason as the person reads it: Link's are written for the model ("The person didn't...")."""
+    from row_bot.payments.providers import link
+
+    return {link.NOT_APPROVED: "You didn't approve it in Link.",
+            link.NOT_IN_TIME: "You didn't approve it in Link in time."}.get(reason, reason)
+
+
 _HOST = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 
 
@@ -81,7 +89,7 @@ def read_payments() -> dict[str, Any]:
             "used_this_month": Money(used, allowance.per_month.currency).words(), "ends_at": allowance.ends_at,
             "paused": allowance.paused, "ended": now >= allowance.ends_at})
     recent = [{"payment_id": payment.id, "payee_host": payment.payee.host, "total": payment.total.words(),
-               "status": payment.status, "reason": payment.reason[:300], "way": payment.way,
+               "status": payment.status, "reason": _in_your_words(payment.reason)[:300], "way": payment.way,
                "reference": _shown_reference(payment.reference)[:120], "at": at}
               for payment, at in (store.recent(RECENT) if stored else [])]
     return {"schema_version": 1, "available": True, "enabled": saved.enabled, "paused": saved.paused,

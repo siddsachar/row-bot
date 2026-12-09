@@ -79,6 +79,15 @@ pages:
     docs_route: /docs/settings/skills
     security: Adding a skill turns it on; scripts inside a skill never run when it is
       added.
+  payments:
+    description: "Payments (preview, shown only with ROW_BOT_PAYMENTS_PREVIEW=1): turn
+      Payments on, set the monthly limit, choose a way to pay (the shop's own page, or
+      Link by Stripe in test mode), add allowances for shops, see the latest payments,
+      keep a never-pay list, and pause every payment at once."
+    docs_route: /docs/settings/payments
+    security: Row-Bot pays only with your OK in Row-Bot's own app, within your monthly
+      limit; it never sees or keeps card or bank numbers, and chat apps can't approve a
+      payment.
   apps:
     description: Find and connect the services Row-Bot can work in, including the
       GitHub, Google and X accounts, messaging channels and key-based tools built into

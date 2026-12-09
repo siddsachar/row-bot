@@ -196,3 +196,14 @@ def test_the_app_lists_payments_only_in_a_build_with_the_preview(data, monkeypat
         handshake, _headers = bootstrap(client)
 
     assert ("payments" in handshake["application_capabilities"]) is preview
+
+
+def test_the_history_says_link_s_reasons_to_the_person(api):
+    from row_bot.payments.providers.link import NOT_IN_TIME
+
+    _on(api)
+    payment = store.quote(Payment(payee=Payee("shop.example"), total=Money.parse("12.00", "GBP"), way="link",
+                                  origin="person"))
+    store.advance(payment.id, ["quoted"], "cancelled", reason=NOT_IN_TIME)
+
+    assert api.get()["recent"][0]["reason"] == "You didn't approve it in Link in time."

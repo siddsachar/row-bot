@@ -92,6 +92,7 @@ const sidebars: SidebarsConfig = {
         'settings/tracker',
         'settings/tools',
         'settings/skills',
+        'settings/payments',
         'settings/apps',
         'settings/system',
       ],

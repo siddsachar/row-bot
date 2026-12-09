@@ -130,7 +130,7 @@ for (const [size, viewport] of [
     const recent = page.getByRole('list', { name: 'Latest payments' });
     await expect(recent.getByText('Order A-1042')).toBeVisible();
     await expect(
-      recent.getByText("The person didn't approve it in Link in time."),
+      recent.getByText("You didn't approve it in Link in time."),
     ).toBeVisible();
     await expect(recent.getByText('Payments were paused.')).toBeVisible();
     await expect(recent.getByText('Not sure it went through')).toBeVisible();
