@@ -2043,15 +2043,9 @@ class DocumentRemovalReceipt(WireModel):
     removal: DocumentRemovalOutcome | None = None
 
 
-class SubscriptionReferenceState(WireModel):
-    provider_id: Literal["codex"]
-    metadata_saved: bool
-
-
 class SubscriptionOptionsSnapshot(WireModel):
     schema_version: Literal[1]
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    references: list[SubscriptionReferenceState] = Field(min_length=1, max_length=1)
     xai_client_id_source: Literal["environment", "override", "default", "missing"]
     xai_saved_client_id: str | None = Field(max_length=512)
     xai_default_available: bool
@@ -2061,7 +2055,7 @@ class SubscriptionOptionsSnapshot(WireModel):
 class SubscriptionOptionsRequest(WireModel):
     provider_id: SubscriptionProvider
     provider_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    operation: Literal["reference", "client_id_save", "client_id_reset"]
+    operation: Literal["client_id_save", "client_id_reset"]
     value: str | None = Field(max_length=512)
 
 
@@ -2086,7 +2080,6 @@ class SubscriptionOptionsReceipt(WireModel):
 
 
 class SubscriptionOptionsReview(SubscriptionOptionsRequest):
-    reference_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     action_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     nonce: str = Field(min_length=1, max_length=128)
 
@@ -9597,7 +9590,6 @@ class Command(WireModel):
         "provider.subscription.disconnect",
         "provider.subscription.restore",
         "provider.subscription.import_token",
-        "provider.subscription.reference",
         "provider.subscription.client_id.save",
         "provider.subscription.client_id.reset",
         "provider.subscription.probe",
@@ -9785,7 +9777,6 @@ COMMAND_PAYLOADS = {
     "provider.subscription.disconnect": SubscriptionActionPayload,
     "provider.subscription.restore": SubscriptionActionPayload,
     "provider.subscription.import_token": SubscriptionActionPayload,
-    "provider.subscription.reference": SubscriptionOptionsPayload,
     "provider.subscription.probe": SubscriptionProbePayload,
     "document.remove": DocumentRemovalPayload,
     "document.removal.retry": DocumentRemovalRetryPayload,

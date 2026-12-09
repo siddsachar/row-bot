@@ -3993,6 +3993,53 @@ def stop_orchestration(orchestration_id: str, *, run_id: str = "") -> dict[str, 
     return orchestration_overview(orchestration_id)
 
 
+def stop_thread_work(parent_thread_id: str, parent_generation_id: str = "") -> list[str]:
+    """Stop with the chat (B202): the helpers its turns started stop too, and nothing wakes it again.
+
+    The person's Stop ends what the chat is doing, helpers included. Each active orchestration (only the one
+    *parent_generation_id* started, when given) is marked stopped before its helpers are, so their ends wake
+    no parent turn. Returns the stopped orchestrations' ids.
+    """
+
+    _ensure_schema()
+    from row_bot import agent_runner
+
+    active = sorted(ACTIVE_ORCHESTRATION_STATUSES | {"interrupted"})
+    clauses = f"parent_thread_id = ? AND status IN ({', '.join('?' for _ in active)})"
+    params: list[Any] = [str(parent_thread_id), *active]
+    if parent_generation_id:
+        clauses += " AND parent_generation_id = ?"
+        params.append(str(parent_generation_id))
+    now = _now()
+    conn = _conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        ids = [str(row["id"]) for row in conn.execute(
+            f"SELECT id FROM agent_orchestrations WHERE {clauses}", params).fetchall()]
+        for orchestration_id in ids:
+            conn.execute(
+                "UPDATE agent_orchestrations SET status = 'stopped', "
+                "parent_state = CASE WHEN orchestration_version >= 2 THEN 'completed' ELSE parent_state END, "
+                "lease_owner = '', lease_expires_at = '', wake_requested_at = '', "
+                "completed_at = ?, updated_at = ? WHERE id = ?",
+                (now, now, orchestration_id),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    for orchestration_id in ids:
+        for member in list_members(orchestration_id, include_runs=False):
+            if member["status"] not in TERMINAL_MEMBER_STATUSES:
+                agent_runner.stop_agent_run(str(member["run_id"]))
+        terminal_row = get_orchestration(orchestration_id)
+        if terminal_row:
+            _emit_orchestration_buddy_event(terminal_row, terminal=True)
+    return ids
+
+
 def dismiss_orchestrations(parent_thread_id: str) -> int:
     """Close the thread's delegated work that waits on the person; runs nothing.
 

@@ -230,6 +230,8 @@ export class ClientController {
   private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
   private online = true;
   private disposed = false;
+  /** A frame that will show the streamed text applied since the last notice (A5). */
+  private streamFrame: number | null = null;
   private retiredSubscriptions = new Set<string>();
   private selectionNumber = 0;
   private dictationStartNumber = 0;
@@ -614,7 +616,7 @@ export class ClientController {
       this.listeners.delete(listener);
     };
   };
-  private update(patch: Partial<ClientState>): void {
+  private update(patch: Partial<ClientState>, streamed = false): void {
     if (this.disposed) return;
     if (
       patch.projection &&
@@ -625,6 +627,22 @@ export class ClientController {
       throw new Error('protocol_incompatible');
     }
     this.state = { ...this.state, ...patch, revision: this.state.revision + 1 };
+    // A long reply streams in thousands of pieces. Each re-rendered and laid
+    // out the whole chat, so it showed slower and slower (A5): its text is
+    // shown once a frame instead. Anything else shows at once, with it.
+    if (streamed) {
+      this.streamFrame ??= requestAnimationFrame(() => {
+        this.streamFrame = null;
+        this.notify();
+      });
+      return;
+    }
+    if (this.streamFrame !== null) cancelAnimationFrame(this.streamFrame);
+    this.streamFrame = null;
+    this.notify();
+  }
+  private notify(): void {
+    if (this.disposed) return;
     this.metrics.notifications += 1;
     this.noteFirstScreen();
     this.listeners.forEach((listener) => listener());
@@ -1726,7 +1744,10 @@ export class ClientController {
             ),
           }
         : this.state.workspace;
-    this.update({ projection: next, activity, workspace });
+    this.update(
+      { projection: next, activity, workspace },
+      event.type === 'transcript.delta',
+    );
     if (
       event.type === 'tool.activity' &&
       [
@@ -4508,7 +4529,6 @@ export class ClientController {
     const handshake = this.state.handshake;
     if (!handshake) throw clientError({ code: 'session_expired' });
     const kinds = {
-      reference: 'provider.subscription.reference',
       client_id_save: 'provider.subscription.client_id.save',
       client_id_reset: 'provider.subscription.client_id.reset',
     } as const;
@@ -6417,6 +6437,8 @@ export class ClientController {
     this.stopObservation(true);
     this.live.stop();
     this.disposed = true;
+    if (this.streamFrame !== null) cancelAnimationFrame(this.streamFrame);
+    this.streamFrame = null;
     this.cancelRecovery();
     this.unsavedDrafts.clear();
     if (this.noticeTimer) clearInterval(this.noticeTimer);

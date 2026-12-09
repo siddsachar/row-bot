@@ -10,7 +10,7 @@ import { openSeedConversation } from './surface-helpers';
 
 /*
  * V17 · A key pasted into a chat never reaches its history, memory or the
- * model: the person's message keeps "[key removed]" and a quiet line under it
+ * model: the person's message keeps a "key removed" chip and a quiet line under it
  * says which key it was, with where it goes. A synthetic key; the model is the
  * fixture's script.
  */
@@ -40,9 +40,13 @@ test('a pasted key is kept out of the chat, and the chat says where it goes', as
     .getByRole('article', { name: 'You message' })
     .filter({ hasText: 'kept out fixture' })
     .last();
+  // A quiet chip where the key was; the line under the message says the rest.
   await expect(message).toContainText(
-    'My OpenRouter key is [OpenRouter key removed] kept out fixture',
+    'My OpenRouter key is OpenRouter key removed kept out fixture',
   );
+  await expect(
+    message.getByTitle('Row-Bot kept it out of this chat'),
+  ).toHaveText('OpenRouter key removed');
   const chip = message.getByText('OpenRouter key kept out of this chat');
   await expect(chip).toBeVisible();
   await expect(

@@ -1575,6 +1575,71 @@ it('drops a send the server refused because a message waits, and offers Send now
   );
 });
 
+it('leaves no Check message once a send is accepted, though the chat was selected again meanwhile (B107)', async () => {
+  const key = idleConversation();
+  let accept!: () => void;
+  mock.intent.mockImplementation(
+    (_conversation, _type, payload, _revision, commandId) =>
+      new Promise((resolve) => {
+        accept = () =>
+          resolve({
+            command_id: commandId,
+            conversation_id: 'conversation-a',
+            submission_id: payload.submission_id,
+            status: 'accepted',
+          });
+      }),
+  );
+  await act(async () => conversation());
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+    target: { value: 'Hello there' },
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  expect(commandReceipts.read(key)).not.toBeNull();
+  // The same chat is selected again while the send is on its way.
+  mock.version += 1;
+  await act(async () => accept());
+  expect(commandReceipts.read(key)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Check message' })).toBeNull();
+});
+
+it('clears Check message from a composer remounted mid-send once the send is accepted (B107)', async () => {
+  const key = idleConversation();
+  let accept!: () => void;
+  mock.intent.mockImplementation(
+    (_conversation, _type, payload, _revision, commandId) =>
+      new Promise((resolve) => {
+        accept = () =>
+          resolve({
+            command_id: commandId,
+            conversation_id: 'conversation-a',
+            submission_id: payload.submission_id,
+            status: 'accepted',
+          });
+      }),
+  );
+  let first!: ReturnType<typeof conversation>;
+  await act(async () => {
+    first = conversation();
+  });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+    target: { value: 'Hello there' },
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  // A phone-to-desktop switch mid-send mounts a new composer, which finds the
+  // unconfirmed send and offers to check it.
+  first.unmount();
+  await act(async () => conversation());
+  expect(screen.getByRole('button', { name: 'Check message' })).toBeEnabled();
+  await act(async () => accept());
+  expect(commandReceipts.read(key)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Check message' })).toBeNull();
+});
+
 it('drops a claim whose check reads a refusal instead of looping on Check (B107)', async () => {
   const key = idleConversation(),
     saved = { commandId: crypto.randomUUID(), steeringId: crypto.randomUUID() };

@@ -1637,6 +1637,10 @@ class ClientPlatformService:
                 self.registry.stop(conversation_id)
                 from row_bot.application.client_queue import pause_pending
                 pause_pending(self, conversation_id)
+            # The helpers the chat's turns started stop with it (B202), the stopped turn's only for a
+            # Buddy click on that turn.
+            from row_bot.agent_orchestrator import stop_thread_work
+            stop_thread_work(conversation_id, generation_id)
             for handle in self.registry.active(conversation_id):
                 self.projection.publish(conversation_id, "generation.state", handle.view())
             if (waiting and waiting.get("approval_id") in withdrawn
