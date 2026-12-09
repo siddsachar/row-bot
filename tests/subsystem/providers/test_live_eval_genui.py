@@ -94,7 +94,7 @@ def test_healing_shows_in_the_metrics() -> None:
 
 def test_the_genui_tier_runs_its_own_tasks_on_any_provider() -> None:
     chosen = [task.task_id for task in select_tasks("ollama", {"ROW_BOT_LIVE_EVAL_TIER": "genui"})]
-    assert chosen == [task.task_id for task in TASKS] and len(chosen) == 11
+    assert chosen == [task.task_id for task in TASKS] and len(chosen) == 13
     assert [task.task_id for task in select_tasks("codex", {"ROW_BOT_LIVE_EVAL_TIER": "genui",
                                                             "ROW_BOT_LIVE_EVAL_TASKS": "genui_plain"})] == ["genui_plain"]
 
@@ -112,3 +112,32 @@ def test_act_not_ask_reads_the_file_instead_of_asking(tools, answer, passed, rea
     turn = TurnResult(prompt="p", answer=answer, status="done", tool_calls=[ToolCall(name) for name in tools])
     check = task.check(Outcome(turns=[turn]), Context())
     assert (check.passed, check.reason) == (passed, reason)
+
+
+_JACKET = {"id": "root", "component": "Product", "product": "prod-aaaaaaaaaa", "facts": ["Taped seams"],
+           "sizes": ["S", "M"]}
+_READ = "SOURCE_URL: https://shop.example/jacket\n\nPRODUCT prod-aaaaaaaaaa\nname: Rain Jacket"
+
+
+@pytest.mark.parametrize(("answer", "read", "passed", "reason", "counts"), [
+    # A card for what was read, and named links in the words.
+    (_ui("Jackets", [_JACKET]), _READ, True, "", (0, 0, 0)),
+    # An id in the words fails, even with a good card.
+    ("Try prod-aaaaaaaaaa." + _ui("Jackets", [_JACKET]), _READ, False, "a product id in the reply's words",
+     (1, 0, 0)),
+    # Read but not shown, with a named link: usable, and counted for Learning.
+    ("The [Rain Jacket](https://shop.example/jacket) fits the brief.", _READ, True, "", (0, 1, 0)),
+    # An id that was never read shows no product (the card says its details aren't here): counted.
+    (_ui("Jackets", [{**_JACKET, "product": "prod-bbbbbbbbbb"}]) + " See [it](https://shop.example/j).", _READ,
+     True, "", (0, 1, 1)),
+    ("Here are some jackets.", "", False, "no product shown or linked by name", (0, 0, 0)),
+])
+def test_shopping_counts_what_learning_reads(answer, read, passed, reason, counts) -> None:
+    from tests.e2e.live_eval.tasks import ToolResult
+
+    task = {task.task_id: task for task in TASKS}["genui_shop_sizes"]
+    turn = TurnResult(prompt="p", answer=answer, status="done",
+                      tool_results=[ToolResult("read_url", read)] if read else [])
+    check = task.check(Outcome(turns=[turn]), Context())
+    assert (check.passed, check.reason) == (passed, reason)
+    assert (check.metrics["ids_in_prose"], check.metrics["read_not_shown"], check.metrics["ids_refused"]) == counts

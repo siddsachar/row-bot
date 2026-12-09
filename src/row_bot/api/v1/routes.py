@@ -7022,6 +7022,18 @@ def create_router(
         result = await call(read, service, conversation_id, body.message_id, body.surface_id, body.refresh)
         return await respond(request, dto.SurfaceData, result)
 
+    @router.get("/conversations/{conversation_id}/products/{product_id}")
+    async def product_view(conversation_id: str, product_id: str, request: Request) -> JSONResponse:
+        """A product Row-Bot read in this chat (J3), for its card: the facts and how many photos it has."""
+        await session(request, lane="view")
+        await readable_conversation(conversation_id)
+        from row_bot import product_reader
+
+        found = await call(product_reader.view, conversation_id, product_id)
+        if found is None:
+            raise ProtocolError("resource_unavailable", 404)
+        return await respond(request, dto.ProductView, found)
+
     @router.get("/conversations/{conversation_id}/products/{product_id}/images/{number}")
     async def product_image(conversation_id: str, product_id: str, number: int, request: Request) -> Response:
         """A photo of a product Row-Bot read in this chat (J3): fetched through the safe fetcher as a card shows

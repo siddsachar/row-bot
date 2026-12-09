@@ -10720,6 +10720,24 @@ class SurfaceData(WireModel):
     read_at: str = Field(max_length=64)
 
 
+class ProductView(WireModel):
+    """A product Row-Bot read in this chat (J3), as its card shows it: the page's own facts, and how many photos
+    it has (they load one by one through Row-Bot, never from their address)."""
+    id: str = Field(pattern=r"^prod-[0-9a-f]{10}$")
+    url: str = Field(max_length=2048)
+    name: str = Field(max_length=200)
+    brand: str = Field(max_length=200)
+    price: str = Field(max_length=32)
+    currency: str = Field(max_length=3)
+    was_price: str = Field(max_length=32)
+    availability: str = Field(max_length=40)
+    rating: str = Field(max_length=8)
+    rating_count: int = Field(ge=0)
+    retailer: str = Field(max_length=200)
+    checked: str = Field(max_length=32)
+    images: int = Field(ge=0, le=8)
+
+
 class BoardPinRequest(WireModel):
     """Pin a surface one reply of this chat drew to the Home Board (generative UI)."""
     conversation_id: OpaqueId

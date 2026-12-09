@@ -3978,8 +3978,62 @@ _GENUI_TRIP = {
 _GENUI_REPLY = ("Here's a plan you can adjust.\n\n```rowbot-ui\n"
                 + json.dumps(_GENUI_TRIP, ensure_ascii=False) + "\n```")
 _GENUI_PRESSED = "Booked a hotel in Baixa for three nights, within £1,800."
+# Product cards (J-B): synthetic shop pages read into the chat as the reply is written, with plain photos.
+_GENUI_PRODUCTS = (
+    ("Stoneware Teapot, 1.2 litres", "34.50", "45.00", "InStock", "Pottery Lane", "4.6", 212, (176, 122, 92), 3,
+     "https://shop.example/stoneware-teapot"),
+    ("Glass Kettle", "29.00", "", "OutOfStock", "Kettle Corner", "4.2", 88, (120, 160, 190), 2,
+     "https://kettles.example/glass-kettle"),
+    ("Cast Iron Teapot", "42.00", "", "InStock", "Tea House", "4.8", 51, (70, 72, 84), 2,
+     "https://teahouse.example/cast-iron-teapot"),
+)
+
+
+def _png(rgb: tuple[int, ...], size: int = 240) -> bytes:
+    """A plain square photo of one colour, like _synthetic_image with no external image data."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    rows = b"".join(b"\x00" + bytes(rgb) * size for _ in range(size))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def _genui_products_reply(conversation_id: str) -> str:
+    from bs4 import BeautifulSoup
+
+    from row_bot import product_reader
+
+    ids = []
+    for name, price, was, stock, seller, rating, count, rgb, photos, url in _GENUI_PRODUCTS:
+        offer = {"price": price, "priceCurrency": "GBP", "availability": f"https://schema.org/{stock}",
+                 "seller": {"name": seller}}
+        if was:
+            offer["priceSpecification"] = {"priceType": "https://schema.org/StrikethroughPrice", "price": was}
+        page = {"@type": "Product", "name": name, "offers": offer,
+                "image": [f"{url}/photo-{number}.png" for number in range(1, photos + 1)],
+                "aggregateRating": {"ratingValue": rating, "reviewCount": count}}
+        soup = BeautifulSoup(f'<script type="application/ld+json">{json.dumps(page)}</script>', "html.parser")
+        found = product_reader.read(soup, b"", url, conversation_id)
+        for number in range(1, photos + 1):
+            shade = tuple(min(255, value + 30 * (number - 1)) for value in rgb)
+            product_reader._IMAGES.put((conversation_id, found.id, number), (_png(shade), "image/png"))
+        ids.append(found.id)
+    surface = {"title": "Teapots", "surfaceId": "teapots", "components": [
+        {"id": "root", "component": "Column", "children": ["cards", "compare"]},
+        {"id": "cards", "component": "Row", "children": ["first", "second"]},
+        {"id": "first", "component": "Product", "product": ids[0], "facts": ["Holds 1.2 litres", "Dishwasher safe"],
+         "sizes": ["0.8 l", "1.2 l"]},
+        {"id": "second", "component": "Product", "product": ids[2], "facts": ["Keeps tea hot for an hour"]},
+        {"id": "compare", "component": "Compare", "products": ids}]}
+    return ("Two stand out: the stoneware teapot is on sale at [Pottery Lane](https://shop.example/stoneware-teapot), "
+            "and the cast iron one keeps tea hot longest.\n\n```rowbot-ui\n" + json.dumps(surface) + "\n```")
+
+
 _F3_REPLIES = {
     "genui trip fixture": _GENUI_REPLY,
+    "genui products fixture": None,  # written for its chat (_genui_products_reply)
+    "Show me more like the Stoneware Teapot, 1.2 litres.": "Here are three more stoneware teapots.",
     # "Keep this as a page" (J1): the person asks, and only then is a page made.
     "Make this a page I can keep.": "I'll keep the Lisbon plan as a page.",
     "f3 components fixture": _F3_COMPONENTS,
@@ -3992,6 +4046,8 @@ def _f3_stream(text: str, config: dict):
     call = predecessor._record("submit", config, "f3-components")
     try:
         reply = _GENUI_PRESSED if text.startswith("[The person pressed") else _F3_REPLIES[text.strip()]
+        if reply is None:
+            reply = _genui_products_reply(call["conversation_id"])
         yield from _natural_final(call, call["conversation_id"], reply, "f3")
     finally:
         call["quiesced"] = True

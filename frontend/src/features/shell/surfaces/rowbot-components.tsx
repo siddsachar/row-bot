@@ -12,6 +12,7 @@ import {
   type SurfaceComponent,
 } from './a2ui';
 import { text, weighted, type Context } from './context';
+import { Compare, ProductCard } from './products';
 import { chartOverRows, columnDecimals, fitColumns, type Column } from './fit';
 
 /**
@@ -28,6 +29,8 @@ export const ROWBOT_COMPONENTS = new Set([
   'Breakdown',
   'Timeline',
   'Code',
+  'Product',
+  'Compare',
 ]);
 
 type Props = { component: SurfaceComponent; context: Context; scope: Scope };
@@ -55,6 +58,10 @@ export function RowBotComponent(props: Props) {
           />
         </div>
       );
+    case 'Product':
+      return <ProductCard {...props} />;
+    case 'Compare':
+      return <Compare {...props} />;
     default:
       return null;
   }

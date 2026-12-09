@@ -310,6 +310,14 @@ class TtlCache:
                 del self._items[next(iter(self._items))]
             self._items[key] = (self.clock(), value)
 
+    def forget(self, match: Callable[[Any], bool]) -> list[Any]:
+        """Drop the keys *match* picks (an owner's values when the owner goes); returns them."""
+        with self._lock:
+            gone = [key for key in self._items if match(key)]
+            for key in gone:
+                del self._items[key]
+            return gone
+
     def __len__(self) -> int:
         return len(self._items)
 
