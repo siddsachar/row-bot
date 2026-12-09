@@ -11114,7 +11114,11 @@ def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict
     downloads_location.wait(30)
     record = get_row_bot_data_dir() / DOWNLOADS_LOCATION_FILE
     folder = _l31_folder()
-    python = get_row_bot_data_dir() / "runtimes" / "python"
+    from row_bot import python_runtime
+
+    # Where Row-Bot looks for it: settings.spec points the runtimes at a synthetic folder of its own and this
+    # server keeps that, so a fixed data-folder path would hold a Python that Storage never finds.
+    python = python_runtime.install_root()
     for leftover in (folder, get_row_bot_data_dir() / "local_models" / "l31-demo.gguf", python):
         if leftover.is_dir():
             shutil.rmtree(leftover)
