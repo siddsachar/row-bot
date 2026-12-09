@@ -764,9 +764,6 @@ export default function SettingRoute() {
                 <div className="settings-provider-dialog-content">
                   <SubscriptionOptions
                     compact
-                    initialProvider={
-                      selectedSubscriptionOption as 'codex' | 'xai_oauth'
-                    }
                     onClose={() => setSelectedSubscriptionOption('')}
                     session={subscriptionOptionsOwner.get()}
                     load={controller.subscriptionOptions}

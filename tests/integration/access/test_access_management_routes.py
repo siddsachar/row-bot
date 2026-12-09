@@ -585,6 +585,39 @@ def test_a_signed_in_device_checks_tailscale_only_when_asked(tmp_path, monkeypat
     assert fake.detect_count == 1
 
 
+def test_tailscale_check_that_cannot_look_forgets_the_status_it_had(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """B205: a check whose detection failed left an earlier verified status showing."""
+    from row_bot.access.tailscale import TailscaleState, TailscaleStatus
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "profile"))
+
+    class FakeTailscale:
+        broken = False
+
+        def detect(self, *, port):
+            if self.broken:
+                raise OSError("tailscale went away")
+            return TailscaleStatus(state=TailscaleState.READY, detail="Ready")
+
+    fake = FakeTailscale()
+    client, _service, _registration = _application(
+        tmp_path, mode="desktop", tailscale_controller=fake
+    )
+    headers = {"origin": "http://localhost:8080"}
+    assert client.post("/api/access/tailscale/check", headers=headers).status_code == 200
+    assert client.get("/api/access/tailscale").json()["status"]["state"] == "ready"
+
+    fake.broken = True
+    failed = client.post("/api/access/tailscale/check", headers=headers)
+
+    assert failed.status_code == 503
+    assert failed.json()["error"] == "dependency_unavailable"
+    assert client.get("/api/access/tailscale").json()["status"] is None
+
+
 def test_remote_owner_can_list_status_invitations_devices_and_sessions(
     tmp_path,
 ) -> None:

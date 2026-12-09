@@ -173,12 +173,15 @@ def test_what_row_bot_never_pays_is_refused_without_asking(data, shop, settings,
 def test_limits_and_the_pause_switch_are_checked_again_after_the_card_waited(on, shop):
     lowered = Person(meanwhile=lambda: payments.save_settings(
         replace(payments.settings(), monthly_limit=Decimal("10"))))
-    assert _pay(_payment(), shop, lowered).status == "blocked" and shop.calls == []
+    blocked = _pay(_payment(), shop, lowered)
+    # Nothing is sent, and what the approval set up at the provider (Link's request) is dropped.
+    assert blocked.status == "blocked" and shop.calls == [("cancel", blocked.id)]
 
     payments.save_settings(replace(payments.settings(), monthly_limit=Decimal("200")))
     paused = Person(meanwhile=flow.pause)
     result = _pay(_payment(), shop, paused)
-    assert (result.status, result.reason) == ("cancelled", flow.PAUSED) and shop.calls == []
+    assert (result.status, result.reason) == ("cancelled", flow.PAUSED)
+    assert shop.calls == [("cancel", blocked.id), ("cancel", result.id)]  # Sent nothing; dropped what was set up.
 
 
 # ── Allowances ───────────────────────────────────────────────────────────────

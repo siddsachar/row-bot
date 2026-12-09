@@ -2,6 +2,7 @@ import {
   isCommand,
   isEvent,
   validateWire,
+  type AppearancePreference,
 } from '../../../contracts/client-platform/v1/typescript/client';
 import { aborted, clientError, failureStatus } from './errors';
 import { LiveUpdates } from './live-updates';
@@ -230,6 +231,8 @@ export class ClientController {
   private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
   private online = true;
   private disposed = false;
+  /** A frame that will show the streamed text applied since the last notice (A5). */
+  private streamFrame: number | null = null;
   private retiredSubscriptions = new Set<string>();
   private selectionNumber = 0;
   private dictationStartNumber = 0;
@@ -614,7 +617,7 @@ export class ClientController {
       this.listeners.delete(listener);
     };
   };
-  private update(patch: Partial<ClientState>): void {
+  private update(patch: Partial<ClientState>, streamed = false): void {
     if (this.disposed) return;
     if (
       patch.projection &&
@@ -625,6 +628,22 @@ export class ClientController {
       throw new Error('protocol_incompatible');
     }
     this.state = { ...this.state, ...patch, revision: this.state.revision + 1 };
+    // A long reply streams in thousands of pieces. Each re-rendered and laid
+    // out the whole chat, so it showed slower and slower (A5): its text is
+    // shown once a frame instead. Anything else shows at once, with it.
+    if (streamed) {
+      this.streamFrame ??= requestAnimationFrame(() => {
+        this.streamFrame = null;
+        this.notify();
+      });
+      return;
+    }
+    if (this.streamFrame !== null) cancelAnimationFrame(this.streamFrame);
+    this.streamFrame = null;
+    this.notify();
+  }
+  private notify(): void {
+    if (this.disposed) return;
     this.metrics.notifications += 1;
     this.noteFirstScreen();
     this.listeners.forEach((listener) => listener());
@@ -1726,7 +1745,10 @@ export class ClientController {
             ),
           }
         : this.state.workspace;
-    this.update({ projection: next, activity, workspace });
+    this.update(
+      { projection: next, activity, workspace },
+      event.type === 'transcript.delta',
+    );
     if (
       event.type === 'tool.activity' &&
       [
@@ -3173,17 +3195,34 @@ export class ClientController {
     this.query(() => this.transport.createRowBotSandbox?.(body));
   actOnRowBotSandbox = (
     sandboxId: string,
-    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
+    action:
+      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
   ) => this.query(() => this.transport.actOnRowBotSandbox?.(sandboxId, action));
   rowBotSandboxLink = (sandboxId: string) =>
     this.query(() => this.transport.rowBotSandboxLink?.(sandboxId));
   deleteRowBotSandbox = (sandboxId: string) =>
     this.query(() => this.transport.deleteRowBotSandbox?.(sandboxId));
+  /** Copy diagnostics (X8): its logs and settings, never a key. */
+  rowBotSandboxDiagnostics = (sandboxId: string) =>
+    this.query(() => this.transport.rowBotSandboxDiagnostics?.(sandboxId));
+  /** What Bring in and "Use in my Row-Bot" offer (X2). */
+  rowBotSandboxItems = (sandboxId: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.rowBotSandboxItems?.(sandboxId, signal));
+  bringIntoRowBotSandbox = (sandboxId: string, refs: string[]) =>
+    this.query(() => this.transport.bringIntoRowBotSandbox?.(sandboxId, refs));
+  /** Without a binding, the card; with the shown card's binding, keep it. */
+  keepFromRowBotSandbox = (sandboxId: string, ref: string, binding = '') =>
+    this.query(() =>
+      this.transport.keepFromRowBotSandbox?.(sandboxId, ref, binding),
+    );
   /** The brand kit (5.3.1 B3). */
   videoBrand = (signal?: AbortSignal) =>
     this.query(() => this.transport.videoBrand?.(signal));
   saveVideoBrand = (brand: VideoBrand) =>
     this.query(() => this.transport.saveVideoBrand?.(brand));
+  /** The person's appearance, kept by the server (SB2). */
+  saveAppearance = (choice: AppearancePreference) =>
+    this.query(() => this.transport.saveAppearance?.(choice));
   exportVideoProject = (
     projectId: string,
     shape: VideoProjectExport['shape'],
@@ -4511,7 +4550,6 @@ export class ClientController {
     const handshake = this.state.handshake;
     if (!handshake) throw clientError({ code: 'session_expired' });
     const kinds = {
-      reference: 'provider.subscription.reference',
       client_id_save: 'provider.subscription.client_id.save',
       client_id_reset: 'provider.subscription.client_id.reset',
     } as const;
@@ -6420,6 +6458,8 @@ export class ClientController {
     this.stopObservation(true);
     this.live.stop();
     this.disposed = true;
+    if (this.streamFrame !== null) cancelAnimationFrame(this.streamFrame);
+    this.streamFrame = null;
     this.cancelRecovery();
     this.unsavedDrafts.clear();
     if (this.noticeTimer) clearInterval(this.noticeTimer);

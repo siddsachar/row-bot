@@ -109,8 +109,10 @@ def pay(payment: Payment, provider: Provider, *, ask: AskPerson = ask_person,
         return recorded
     with store.lock:
         decision = _decide(recorded, clock())
-        if decision.kind == "allowance" and store.unsettled(recorded.payee.host, leaving_out=recorded.id):
-            # An earlier payment there may have gone through: the person decides, not the allowance.
+        if decision.kind == "allowance" and (store.unsettled(recorded.payee.host, leaving_out=recorded.id)
+                                             or getattr(provider, "asks_always", False)):
+            # An earlier payment there may have gone through, or the way to pay asks the person itself (Link):
+            # the person decides, not the allowance.
             decision = policy.Decision("ask", "")
         if decision.kind == "allowance":
             store.advance(recorded.id, ["quoted"], "approved", reason="Allowance",
@@ -127,6 +129,7 @@ def pay(payment: Payment, provider: Provider, *, ask: AskPerson = ask_person,
             again = _decide(recorded, clock()) if payments.is_enabled() else policy.Decision("refuse", PAUSED)
             if again.kind == "refuse":
                 store.advance(recorded.id, ["quoted"], "blocked", reason=again.reason)
+                _cancel_quietly(provider, recorded)  # What the approval set up (Link's request) goes too.
                 return store.get(recorded.id)  # type: ignore[return-value]
             store.advance(recorded.id, ["quoted"], "approved", reason="You approved.")
     return _carry_out(recorded.id, provider)

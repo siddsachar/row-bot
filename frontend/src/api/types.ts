@@ -1306,11 +1306,31 @@ export interface ClientTransport {
   ): Promise<Wire.RowBotSandboxView>;
   actOnRowBotSandbox?(
     sandboxId: string,
-    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
+    action:
+      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
   ): Promise<Wire.RowBotSandboxView>;
   rowBotSandboxLink?(sandboxId: string): Promise<Wire.RowBotSandboxLink>;
   deleteRowBotSandbox?(sandboxId: string): Promise<Wire.RowBotSandboxPage>;
+  rowBotSandboxDiagnostics?(
+    sandboxId: string,
+  ): Promise<Wire.RowBotSandboxDiagnostics>;
+  rowBotSandboxItems?(
+    sandboxId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.RowBotSandboxItems>;
+  bringIntoRowBotSandbox?(
+    sandboxId: string,
+    refs: string[],
+  ): Promise<Wire.RowBotSandboxBrought>;
+  keepFromRowBotSandbox?(
+    sandboxId: string,
+    ref: string,
+    binding?: string,
+  ): Promise<Wire.RowBotSandboxKeepView>;
   saveVideoBrand?(brand: Wire.VideoBrand): Promise<Wire.VideoBrand>;
+  saveAppearance?(
+    choice: Wire.AppearancePreference,
+  ): Promise<Wire.AppearancePreference>;
   exportVideoProject?(
     projectId: string,
     shape: Wire.VideoProjectExport['shape'],
