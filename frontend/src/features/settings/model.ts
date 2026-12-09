@@ -20,7 +20,7 @@ export const settingsGroups = [
   {
     id: 'capabilities',
     label: 'Capabilities',
-    leaves: ['tools', 'skills'],
+    leaves: ['tools', 'skills', 'payments'],
   },
   {
     id: 'connections',
@@ -51,6 +51,7 @@ const leafLabels: Record<SettingsLeafId, string> = {
   tracker: 'Tracker',
   tools: 'Tools',
   skills: 'Skills',
+  payments: 'Payments',
   apps: 'Apps',
   system: 'System',
   activity: 'Activity',
@@ -78,6 +79,8 @@ export const settingsKeywords: Record<SettingsLeafId, string> = {
   tools:
     'utilities built-in search web research custom tools api key tavily wolfram',
   skills: 'skill library slash commands instructions clawhub create import',
+  payments:
+    'pay buy purchase checkout card link stripe allowance monthly limit spend pause receipts',
   apps: 'integrations mcp plugins packages connectors servers marketplace discover connect catalogs runtimes accounts github google gmail calendar x twitter outlook microsoft office 365 oauth channels telegram discord slack sms whatsapp messaging',
   system:
     'shell commands browser computer use workspace folder logging logs files blocked privacy telemetry',
@@ -108,6 +111,23 @@ export const settingsLeaves: SettingsLeaf[] = settingsGroups.flatMap((group) =>
     href: `/settings/${id}`,
   })),
 );
+
+/**
+ * Pages only some builds have, and the handshake capability that shows them:
+ * Payments is a preview (ROW_BOT_PAYMENTS_PREVIEW).
+ */
+const PREVIEW_LEAVES: Partial<Record<SettingsLeafId, string>> = {
+  payments: 'payments',
+};
+
+/** Whether this Row-Bot has the page (`capabilities` from its handshake). */
+export function leafShown(
+  id: SettingsLeafId,
+  capabilities: readonly string[] = [],
+) {
+  const needs = PREVIEW_LEAVES[id];
+  return !needs || capabilities.includes(needs);
+}
 
 /** Legacy ids and moved pages: where they live now. */
 export const settingsRedirects: Record<

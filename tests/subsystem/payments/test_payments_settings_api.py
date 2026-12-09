@@ -185,3 +185,14 @@ def test_turning_link_on_and_the_limit_down_are_saved(api):
 
     assert view["link_on"] is True and view["monthly_limit"] == "50.5"
     assert payments.settings().monthly_limit == Decimal("50.5")
+
+
+@pytest.mark.parametrize("preview", [True, False])
+def test_the_app_lists_payments_only_in_a_build_with_the_preview(data, monkeypatch, preview):
+    if not preview:
+        monkeypatch.delenv(payments.PREVIEW_ENV)
+    client, _service, _active = client_app()
+    with client:
+        handshake, _headers = bootstrap(client)
+
+    assert ("payments" in handshake["application_capabilities"]) is preview

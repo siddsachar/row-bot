@@ -1,0 +1,235 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import type { PaymentsView } from '../../api/types';
+import { OverlayProvider } from '../../ui/overlays';
+import PaymentsSettings, { type PaymentsIO } from './PaymentsSettings';
+
+const NOW = Date.now() / 1000;
+
+function view(overrides: Partial<PaymentsView> = {}): PaymentsView {
+  return {
+    schema_version: 1,
+    available: true,
+    enabled: true,
+    paused: false,
+    monthly_limit: '200',
+    currency: 'GBP',
+    spent_this_month: '£71.85',
+    never_pay: [],
+    link_on: false,
+    link: {
+      state: 'signed_out',
+      words: '',
+      install: 'npm install -g @stripe/link-cli',
+      regions: 'US and Canada',
+      test_mode: 'Test mode: no real money moves.',
+    },
+    allowances: [],
+    recent: [],
+    ...overrides,
+  };
+}
+
+function setup(start: PaymentsView = view()) {
+  let current = start;
+  const answer = async (next: Partial<PaymentsView>) => {
+    current = { ...current, ...next };
+    return current;
+  };
+  const io = {
+    read: vi.fn(async () => current),
+    change: vi.fn(async (change) =>
+      answer({
+        ...('enabled' in change ? { enabled: change.enabled } : {}),
+        ...(change.monthly_limit
+          ? { monthly_limit: change.monthly_limit, currency: change.currency }
+          : {}),
+        ...(change.never_pay ? { never_pay: change.never_pay } : {}),
+      }),
+    ),
+    pause: vi.fn(async (paused: boolean) => answer({ paused })),
+    addAllowance: vi.fn(async (allowance) =>
+      answer({
+        allowances: [
+          {
+            allowance_id: 'a'.repeat(32),
+            payee_host: allowance.payee_host,
+            per_payment: `£${allowance.per_payment}.00`,
+            per_month: `£${allowance.per_month}.00`,
+            used_this_month: '£0.00',
+            ends_at: NOW + allowance.days * 86400,
+            paused: false,
+            ended: false,
+          },
+        ],
+      }),
+    ),
+    pauseAllowance: vi.fn(async () => current),
+    deleteAllowance: vi.fn(async () => answer({ allowances: [] })),
+    linkSignIn: vi.fn(async () => ({
+      url: 'https://link.example/device',
+      phrase: 'brave-otter-42',
+      problem: '',
+    })),
+    linkSignOut: vi.fn(async () => current),
+    open: vi.fn(async () => null),
+  } satisfies PaymentsIO;
+  render(
+    <OverlayProvider>
+      <PaymentsSettings io={io} />
+    </OverlayProvider>,
+  );
+  return { io, user: userEvent.setup() };
+}
+
+describe('Settings › Payments', () => {
+  it('says what this month has spent against the limit', async () => {
+    setup();
+
+    expect(
+      await screen.findByText(/On · £71.85 of £200.00 this month/),
+    ).toBeInTheDocument();
+  });
+
+  it('can only be switched on once a monthly limit is set', async () => {
+    const { io, user } = setup(
+      view({ enabled: false, monthly_limit: '', currency: '' }),
+    );
+
+    const toggle = await screen.findByRole('switch', { name: 'Payments' });
+    expect(toggle).toBeDisabled();
+    expect(
+      screen.getByText('Set a monthly limit to turn Payments on'),
+    ).toBeInTheDocument();
+
+    await user.type(
+      screen.getByRole('textbox', { name: 'Monthly limit' }),
+      '150',
+    );
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(io.change).toHaveBeenCalledWith({
+      monthly_limit: '150',
+      currency: 'GBP',
+    });
+    await waitFor(() => expect(toggle).toBeEnabled());
+  });
+
+  it('pauses at once and shows a banner that resumes', async () => {
+    const { io, user } = setup();
+
+    await user.click(await screen.findByRole('button', { name: 'Pause' }));
+
+    expect(io.pause).toHaveBeenCalledWith(true);
+    const banner = await screen.findByText(
+      'Payments are paused. Nothing pays until you resume.',
+    );
+    await user.click(screen.getByRole('button', { name: 'Resume payments' }));
+    expect(io.pause).toHaveBeenLastCalledWith(false);
+    await waitFor(() => expect(banner).not.toBeInTheDocument());
+  });
+
+  it('marks Link as test mode and signs in on Link’s own page', async () => {
+    const { io, user } = setup();
+
+    expect(
+      await screen.findByText('Test mode: no real money moves.'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Sign in to Link' }));
+
+    expect(io.open).toHaveBeenCalledWith('https://link.example/device');
+    expect(await screen.findByText('brave-otter-42')).toBeInTheDocument();
+  });
+
+  it('shows how to get Link when it isn’t on this computer', async () => {
+    setup(view({ link: { ...view().link!, state: 'missing' } }));
+
+    expect(
+      await screen.findByText('npm install -g @stripe/link-cli'),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Sign in to Link' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('adds an allowance only when its month covers one payment', async () => {
+    const { io, user } = setup();
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Add an allowance' }),
+    );
+    const sheet = await screen.findByRole('dialog');
+    await user.type(
+      within(sheet).getByRole('textbox', { name: 'Shop' }),
+      'tesco.com',
+    );
+    await user.type(
+      within(sheet).getByRole('textbox', { name: 'Up to a payment (GBP)' }),
+      '90',
+    );
+    await user.type(
+      within(sheet).getByRole('textbox', { name: 'At most a month (GBP)' }),
+      '50',
+    );
+    const save = within(sheet).getByRole('button', { name: 'Save allowance' });
+    expect(save).toBeDisabled();
+
+    await user.type(
+      within(sheet).getByRole('textbox', { name: 'At most a month (GBP)' }),
+      '0',
+    );
+    await user.click(save);
+
+    expect(io.addAllowance).toHaveBeenCalledWith({
+      payee_host: 'tesco.com',
+      per_payment: '90',
+      per_month: '500',
+      days: 91,
+    });
+    expect(
+      await screen.findByText('Up to £90.00 a payment, £500.00 a month'),
+    ).toBeInTheDocument();
+  });
+
+  it('lists the latest payments with why each ended, never a card', async () => {
+    setup(
+      view({
+        recent: [
+          {
+            payment_id: 'b'.repeat(32),
+            payee_host: 'tesco.com',
+            total: '£71.85',
+            status: 'paid',
+            reason: 'You approved.',
+            way: 'website',
+            reference: 'A-1',
+            at: NOW,
+          },
+          {
+            payment_id: 'c'.repeat(32),
+            payee_host: 'shop.example',
+            total: '£12.00',
+            status: 'cancelled',
+            reason: 'Payments were paused.',
+            way: 'link',
+            reference: '',
+            at: NOW,
+          },
+        ],
+      }),
+    );
+
+    const list = await screen.findByRole('list', { name: 'Latest payments' });
+    expect(within(list).getByText('Order A-1')).toBeInTheDocument();
+    expect(within(list).getByText('Payments were paused.')).toBeInTheDocument();
+  });
+
+  it('says so in a build without the preview', async () => {
+    setup(view({ available: false, link: null }));
+
+    expect(
+      await screen.findByText('Payments aren’t in this version'),
+    ).toBeInTheDocument();
+  });
+});

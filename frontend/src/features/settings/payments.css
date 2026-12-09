@@ -1,0 +1,125 @@
+/* Settings › Payments (preview): the switch, ways to pay, limit, allowances, latest payments, Pause. */
+
+.payments-settings {
+  display: grid;
+  gap: var(--content-gap, 20px);
+}
+
+.payments-paused {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--status-warning-border);
+  border-radius: 12px;
+  background: var(--status-warning-background);
+  color: var(--status-warning-text);
+  font-size: var(--text-13);
+}
+.payments-paused > span {
+  flex: 1 1 220px;
+  font-weight: 500;
+}
+
+.payments-limit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.payments-limit > .input {
+  width: 112px;
+  font-variant-numeric: tabular-nums;
+}
+.payments-limit > select {
+  width: auto;
+}
+
+.payments-test-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--status-warning-border);
+  border-radius: 999px;
+  background: var(--status-warning-background);
+  color: var(--status-warning-text);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+.payments-link-detail {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+.payments-link-detail p {
+  margin: 0;
+}
+.payments-link-detail code {
+  user-select: all;
+}
+
+.payments-row-actions {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.payments-empty {
+  margin: 0;
+  padding: 14px 16px;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+
+.payments-recent {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.payments-record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.payments-record:last-child {
+  border-bottom: 0;
+}
+.payments-record-main {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--text-14);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.payments-amount {
+  font-variant-numeric: tabular-nums;
+}
+.payments-record-when {
+  grid-row: 1;
+  grid-column: 2;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+}
+.payments-record > .settings-row-status-line {
+  grid-column: 1 / -1;
+}
+
+.payments-never {
+  display: flex;
+  gap: 8px;
+  padding: 10px 16px;
+}
+.payments-never > .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.payments-sheet {
+  display: grid;
+  gap: 14px;
+}

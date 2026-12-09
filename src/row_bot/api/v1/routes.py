@@ -75,6 +75,12 @@ _LOCAL_APPLICATION_CAPABILITIES = (
 _PRESENTATION_FEATURES = frozenset({"panels", "responsive", "pwa", "compact"})
 
 
+def _payments_preview() -> bool:
+    from row_bot.payments import preview
+
+    return preview()
+
+
 def _hosted() -> bool:
     from row_bot.hosting import hosted_by
 
@@ -1750,6 +1756,8 @@ def create_router(
                     *(_LOCAL_APPLICATION_CAPABILITIES if local_owner else ()),
                     # A known host runs this Row-Bot (H13): its first chat and phone card (U3, U10).
                     *(("hosted",) if _hosted() else ()),
+                    # Settings › Payments, only in a build with the Payments preview.
+                    *(("payments",) if _payments_preview() else ()),
                 ],
                 "presentation_capabilities": sorted(
                     set(body.presentation_features) & _PRESENTATION_FEATURES

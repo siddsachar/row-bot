@@ -47,6 +47,7 @@ const KIND_WORDS: Record<ConversationKind, string> = {
 };
 import {
   agentProfileLibrary,
+  leafShown,
   settingsKeywords,
   settingsLeaves,
   settingsRows,
@@ -447,6 +448,10 @@ export default function CommandPalette({
           });
       }
       for (const leaf of settingsLeaves) {
+        if (
+          !leafShown(leaf.id, state.handshake?.application_capabilities ?? [])
+        )
+          continue;
         const legacy = LEGACY_SETTING_NAMES[leaf.id];
         const aliases = Object.entries(settingsRedirects)
           .filter(([, target]) => target.leaf === leaf.id)
@@ -640,6 +645,7 @@ export default function CommandPalette({
     onOpenWorkflow,
     phone,
     state.conversations,
+    state.handshake?.application_capabilities,
     state.search,
     switches,
     trimmed,

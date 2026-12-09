@@ -743,6 +743,32 @@ export class HttpTransport implements ClientTransport {
   noteProactiveBoundary(boundary: wire.ProactiveBoundary) {
     return wire.noteProactiveBoundary(this.base, this.session(), boundary);
   }
+  payments(signal?: AbortSignal) {
+    return wire.getPayments(this.base, this.session(), signal);
+  }
+  changePaymentsSettings(change: wire.PaymentsSettingsChange) {
+    return wire.changePaymentsSettings(this.base, this.session(), change);
+  }
+  pausePayments(paused: boolean) {
+    return wire.pausePayments(this.base, this.session(), { paused });
+  }
+  addPaymentsAllowance(allowance: wire.PaymentsAllowanceWrite) {
+    return wire.addPaymentsAllowance(this.base, this.session(), allowance);
+  }
+  pausePaymentsAllowance(allowanceId: string, paused: boolean) {
+    return wire.pausePaymentsAllowance(this.base, this.session(), allowanceId, {
+      paused,
+    });
+  }
+  deletePaymentsAllowance(allowanceId: string) {
+    return wire.deletePaymentsAllowance(this.base, this.session(), allowanceId);
+  }
+  startPaymentsLinkSignIn() {
+    return wire.startPaymentsLinkSignIn(this.base, this.session());
+  }
+  signOutPaymentsLink() {
+    return wire.signOutPaymentsLink(this.base, this.session());
+  }
   downloadsLocation(signal?: AbortSignal) {
     return wire.getDownloadsLocation(this.base, this.session(), signal);
   }
