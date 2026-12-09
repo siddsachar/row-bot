@@ -300,61 +300,61 @@ export function ProductCard({ component, context }: Props) {
             ))}
           </div>
         )}
-        <div className="genui-product-actions">
-          <IconButton
-            size="sm"
-            variant="ghost"
-            label={`Open at ${product.retailer}`}
-            onClick={() =>
-              window.open(product.url, '_blank', 'noopener,noreferrer')
-            }
-          >
-            <ExternalLink size={14} aria-hidden />
-          </IconButton>
-          {say && (
-            <>
-              <IconButton
-                size="sm"
-                variant="ghost"
-                label="Select"
-                onClick={() => say(`I'll go with the ${product.name}.`)}
-              >
-                <CircleCheck size={14} aria-hidden />
-              </IconButton>
-              <IconButton
-                size="sm"
-                variant="ghost"
-                label="More like this"
-                onClick={() => say(`Show me more like the ${product.name}.`)}
-              >
-                <Sparkles size={14} aria-hidden />
-              </IconButton>
-              <IconButton
-                size="sm"
-                variant="ghost"
-                label="Compare"
-                onClick={() =>
-                  say(`Compare the ${product.name} with the others.`)
-                }
-              >
-                <Columns3 size={14} aria-hidden />
-              </IconButton>
-              <IconButton
-                size="sm"
-                variant="ghost"
-                label={
-                  sizes.length && !size ? 'Buy (choose a size first)' : 'Buy'
-                }
-                disabled={sizes.length > 0 && !size}
-                onClick={() =>
-                  say(`Buy the ${product.name}${size ? `, size ${size}` : ''}.`)
-                }
-              >
-                <ShoppingCart size={14} aria-hidden />
-              </IconButton>
-            </>
-          )}
-        </div>
+      </div>
+      <div className="genui-product-actions">
+        <IconButton
+          size="sm"
+          variant="ghost"
+          label={`Open at ${product.retailer}`}
+          onClick={() =>
+            window.open(product.url, '_blank', 'noopener,noreferrer')
+          }
+        >
+          <ExternalLink size={14} aria-hidden />
+        </IconButton>
+        {say && (
+          <>
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label="Select"
+              onClick={() => say(`I'll go with the ${product.name}.`)}
+            >
+              <CircleCheck size={14} aria-hidden />
+            </IconButton>
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label="More like this"
+              onClick={() => say(`Show me more like the ${product.name}.`)}
+            >
+              <Sparkles size={14} aria-hidden />
+            </IconButton>
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label="Compare"
+              onClick={() =>
+                say(`Compare the ${product.name} with the others.`)
+              }
+            >
+              <Columns3 size={14} aria-hidden />
+            </IconButton>
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label={
+                sizes.length && !size ? 'Buy (choose a size first)' : 'Buy'
+              }
+              disabled={sizes.length > 0 && !size}
+              onClick={() =>
+                say(`Buy the ${product.name}${size ? `, size ${size}` : ''}.`)
+              }
+            >
+              <ShoppingCart size={14} aria-hidden />
+            </IconButton>
+          </>
+        )}
       </div>
     </article>
   );
