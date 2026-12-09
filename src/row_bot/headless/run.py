@@ -24,13 +24,15 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+import signal
 import sys
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 from row_bot.headless.cli import (
     API_STYLES,
@@ -98,7 +100,7 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
     log = _file_log(options.output_dir)
     thread_id = ""
     try:
-        with alone(data_dir, message=FOLDER_IN_USE):
+        with alone(data_dir, message=FOLDER_IN_USE), _stopped_by_sigterm() as driving:
             try:
                 model_ref = _setup(options, data_dir)
                 result.model = model_ref
@@ -106,9 +108,13 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
                 drive(thread_id, model_ref, options, result)
             except UsageError as exc:
                 result.stop("usage_error", str(exc))
+            except _Terminated:
+                logger.warning("row-bot run was stopped by SIGTERM; writing what it did so far")
+                result.stop("budget", "the run was stopped from outside (SIGTERM) before it finished")
             except Exception as exc:  # noqa: BLE001 - recorded; the exit code says it
                 logger.exception("row-bot run failed")
                 result.stop("error", f"{type(exc).__name__}: {exc}")
+            driving.clear()
             if options.output_dir is not None:
                 try:
                     _write_outputs(options, result, thread_id, started, throwaway)
@@ -128,6 +134,34 @@ def run(options: RunOptions, *, data_dir: Path, throwaway: bool) -> RunResult:
         if throwaway:
             _forget(data_dir)
     return result
+
+
+class _Terminated(BaseException):
+    """SIGTERM reached a run while it drove its task."""
+
+
+@contextmanager
+def _stopped_by_sigterm() -> Iterator[threading.Event]:
+    """While the event is set, SIGTERM stops the run with what it did so far, so its files are still written (T6, 6
+    Dec: a benchmark that stopped a run at its time limit got no trajectory). A second one waits for the files."""
+    driving = threading.Event()
+    driving.set()
+
+    def stop(_signum: int, _frame: Any) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        if driving.is_set():
+            driving.clear()
+            raise _Terminated
+
+    try:
+        before = signal.signal(signal.SIGTERM, stop)
+    except (ValueError, OSError):  # Not the main thread: nothing to catch it with.
+        yield driving
+        return
+    try:
+        yield driving
+    finally:
+        signal.signal(signal.SIGTERM, before)
 
 
 def _forget(data_dir: Path) -> None:
@@ -278,6 +312,7 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
     from row_bot.application.conversation_followups import MAX_CARRY_ONS, followup_after, stopped_on_next_step
     from row_bot.tools import registry
     from row_bot.tools.approval_gate import nobody_to_ask
+    from row_bot.tools.shell_tool import waits_end_by
 
     tools = [tool.name for tool in registry.get_enabled_tools() if tool.name not in NOT_IN_A_RUN]
     stop = threading.Event()
@@ -290,7 +325,7 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
     prompt: str | None = options.task
     carry_ons = 0
     try:
-        with nobody_to_ask():
+        with nobody_to_ask(), waits_end_by(options.timeout):
             while prompt is not None and result.status == "running":
                 result.turns += 1
                 result.last_reply = ""

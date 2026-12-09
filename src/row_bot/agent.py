@@ -5038,6 +5038,13 @@ def _with_inline_thinking_moved(message: Any, provider_id: str | None) -> Any:
     )
 
 
+def _summed_attempts(metadata: Any) -> bool:
+    """Whether a reply's counts add up more than one attempt (a retry), so they measure no one request."""
+    from row_bot.providers.transports.ollama_local import SUMMED_ATTEMPTS_KEY
+
+    return isinstance(metadata, Mapping) and bool(metadata.get(SUMMED_ATTEMPTS_KEY))
+
+
 def _observe_request_size(config: dict | None, response: Any) -> None:
     """Teach the calibration what this request really cost (F29). Never fails the call."""
     try:
@@ -5052,7 +5059,10 @@ def _observe_request_size(config: dict | None, response: Any) -> None:
         from row_bot import context_calibration
 
         provider, model = _calibration_key(inputs.policy, provider_id=inputs.provider_id, model_ref=inputs.model_ref)
-        context_calibration.observe(provider, model, estimated=estimate, reported=usage.input_tokens)
+        if _summed_attempts(getattr(response, "response_metadata", None)):
+            return
+        context_calibration.observe(provider, model, estimated=estimate, reported=usage.input_tokens,
+                                    limit=getattr(inputs.policy, "effective_limit_tokens", None))
     except Exception:
         logger.debug("Request size calibration skipped", exc_info=True)
 
@@ -8747,12 +8757,14 @@ def _stream_chat_only_events(
             provider_id=preparation_inputs.provider_id,
             model_ref=preparation_inputs.model_ref,
         )
-        context_calibration.observe(
-            provider,
-            model,
-            estimated=getattr(prepared, "raw_estimated_input_tokens", 0),
-            reported=normalize_model_usage(dict(latest_response_metadata)).input_tokens,
-        )
+        if not _summed_attempts(latest_response_metadata):
+            context_calibration.observe(
+                provider,
+                model,
+                estimated=getattr(prepared, "raw_estimated_input_tokens", 0),
+                reported=normalize_model_usage(dict(latest_response_metadata)).input_tokens,
+                limit=getattr(preparation_inputs.policy, "effective_limit_tokens", None),
+            )
     except Exception:
         logger.debug("Chat Only request size calibration skipped", exc_info=True)
 

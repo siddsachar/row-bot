@@ -29,7 +29,8 @@ from row_bot.tools import approval_gate
 from tests.helpers.atif_schema import problems
 from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
 
-pytestmark = pytest.mark.subsystem
+# The run's command waits come from row_bot.tools.shell_tool (OS-sensitive), and SIGTERM differs by OS.
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 DELETED: list[str] = []
 QUESTION = {"header": "Which", "question": "Which file should go?", "multi_select": False,
@@ -435,3 +436,60 @@ def test_a_run_does_not_offer_present_as_it_has_no_chat_to_show_finals_in(monkey
 
     assert result.answer == "Done." and offered
     assert "presentation" not in offered[0] and "filesystem" in offered[0]
+
+
+def test_a_run_with_a_timeout_ends_a_commands_wait_before_the_run_does(monkeypatch, tmp_path):
+    """T4 follow-up (7 Dec): run_command's ten-minute waits outlasted the benchmark's time budget."""
+    from row_bot.tools import shell_tool
+
+    given: list[float] = []
+
+    @tool
+    def build() -> str:
+        """Run the build (run_command, asking for its longest wait)."""
+        given.append(shell_tool._wait_seconds(shell_tool.MAX_WAIT_MINUTES))
+        return "Background process proc-1: still running."
+
+    model = ScriptedModel(responses=[asks(call("build", "c1")), says("The build carries on.")], seen=[])
+    turns = AgentTurns(monkeypatch, model, [build], approval_mode=APPROVALS["ask"])
+    options = RunOptions(task="Build it", workspace=tmp_path, model="test-model", approval="ask", timeout=300)
+
+    drive(turns.thread_id, turns.model_ref, options)
+
+    assert len(given) == 1 and 230 < given[0] <= 240, "it waits until a minute before the run's five are up"
+    assert shell_tool._wait_seconds(shell_tool.MAX_WAIT_MINUTES) == 600, "after the run, as before"
+
+
+def test_sigterm_stops_a_run_that_still_writes_what_it_did(monkeypatch, tmp_path):
+    """T6 (6 Dec): a benchmark that stopped a run at its time limit got no trajectory and no summary."""
+    import signal
+
+    from row_bot.headless import run as run_module
+
+    before = signal.getsignal(signal.SIGTERM)
+
+    @tool
+    def build() -> str:
+        """Run the build (stopped from outside meanwhile)."""
+        if signal.getsignal(signal.SIGTERM) == before:
+            return "SIGTERM isn't caught: sending it would end the test process"
+        signal.raise_signal(signal.SIGTERM)  # Handled in the main thread, as a real one is.
+        return "built"
+
+    model = ScriptedModel(responses=[asks(call("build", "b1")), says("unused")], seen=[])
+    turns = AgentTurns(monkeypatch, model, [build], approval_mode=APPROVALS["ask"])
+    monkeypatch.setattr(run_module, "_setup", lambda options, data_dir: turns.model_ref)
+    monkeypatch.setattr(run_module, "_new_conversation", lambda model_ref, options: turns.thread_id)
+    out = tmp_path / "out"
+    options = RunOptions(task="Build it", workspace=tmp_path, model="test-model", approval="ask", output_dir=out)
+
+    result = run_module.run(options, data_dir=tmp_path / "data", throwaway=False)
+
+    assert (result.status, result.exit_code) == ("budget", EXIT_BUDGET)
+    assert result.reason == "the run was stopped from outside (SIGTERM) before it finished"
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert summary["status"] == "budget"
+    trajectory = json.loads((out / "trajectory.json").read_text(encoding="utf-8"))
+    assert problems(trajectory) == []
+    assert [step["message"] for step in trajectory["steps"] if step["source"] == "user"][0] == "Build it"
+    assert signal.getsignal(signal.SIGTERM) == before, "the process's own handler is back"

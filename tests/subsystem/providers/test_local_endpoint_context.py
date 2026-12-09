@@ -267,3 +267,21 @@ def test_a_manual_window_beats_a_llamacpp_router_models_own_n_ctx(providers, mon
     assert infos[0].context_window == 32_768
     assert get_custom_endpoint("router")["models"][0]["context_window"] == 32_768
     assert models.get_context_size(f"model:{custom_provider_id('router')}:qwen3.5-9b") == 32_768
+
+
+def test_the_assumed_window_is_logged_once_per_model(providers, caplog, monkeypatch):
+    """R8a (6 Dec): a headless run at the assumed 32K had a smaller tool set, and nothing in its log said why."""
+    monkeypatch.setattr(models, "_CONTEXT_FALLBACK_LOGGED", set())
+    ref = _endpoint("lm-studio", profile="lmstudio")
+
+    with caplog.at_level("WARNING", logger="row_bot.models"):
+        models.get_context_policy(ref)
+        models.get_context_policy(ref)
+
+    said = [record.getMessage() for record in caplog.records if "states no context window" in record.getMessage()]
+    assert said == [f"{ref} states no context window, so Row-Bot assumes 32,768 tokens and a smaller tool set; set "
+                    "the real window (row-bot run --context-window, or the endpoint's context setting) for more."]
+    explicit = _endpoint("vllm", ctx=65_536)
+    with caplog.at_level("WARNING", logger="row_bot.models"):
+        models.get_context_policy(explicit)
+    assert not [record for record in caplog.records if explicit in record.getMessage()]

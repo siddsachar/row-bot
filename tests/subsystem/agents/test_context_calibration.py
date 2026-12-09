@@ -58,12 +58,42 @@ def test_the_factor_is_bounded_and_implausible_samples_are_ignored() -> None:
     assert context_calibration.factor(PROVIDER, MODEL) >= low
 
 
-def test_small_requests_and_local_ollama_are_never_learned_from() -> None:
+def test_small_requests_are_never_learned_from() -> None:
     assert context_calibration.observe(PROVIDER, MODEL, estimated=400, reported=800) is None
-    # Ollama's prompt_eval_count counts only what it had not cached.
-    assert context_calibration.observe("ollama", "model:ollama:qwen3:14b", estimated=20_000, reported=30_000) is None
-    assert context_calibration.factor("ollama", "model:ollama:qwen3:14b") == 1.0
     assert context_calibration.factor(PROVIDER, MODEL) == 1.0
+
+
+def test_local_ollamas_count_only_ever_raises_the_factor_up_to_the_window() -> None:
+    """F3 (6 Dec): qwen prompts reached 63-65K of a 65,536 window while the estimate stayed under 49K. Ollama's
+    prompt_eval_count counts only what it had not cached, so it is a lower bound on the request's size."""
+    qwen = "model:ollama:qwen3.8:27b"
+    # A cached request: the count is small and says nothing.
+    assert context_calibration.observe("ollama", qwen, estimated=40_000, reported=900, limit=65_536) is None
+    assert context_calibration.factor("ollama", qwen) == 1.0
+    # A full one: the request was at least that large.
+    assert context_calibration.observe("ollama", qwen, estimated=48_000, reported=62_400,
+                                       limit=65_536) == pytest.approx(1.3)
+    # A smaller count never lowers it.
+    assert context_calibration.observe("ollama", qwen, estimated=48_000, reported=50_000, limit=65_536) is None
+    assert context_calibration.factor("ollama", qwen) == pytest.approx(1.3)
+
+
+def test_a_bad_ollama_sample_cant_ratchet_the_factor_past_its_ceiling() -> None:
+    """The factor only rises and is kept: two attempts summed on a medium request (45K counted for a 20K estimate)
+    must not leave qwen compacting at half its room for good."""
+    qwen = "model:ollama:qwen3.8:27b"
+    ceiling = context_calibration.LOWER_BOUND_FACTOR_MAX
+    for _ in range(20):
+        context_calibration.observe("ollama", qwen, estimated=20_000, reported=45_000, limit=65_536)
+        context_calibration.observe("ollama", qwen, estimated=10_000, reported=79_000, limit=65_536)
+    assert context_calibration.factor("ollama", qwen) == pytest.approx(ceiling)
+    assert ceiling <= 1.5
+    # A cached count never brings it down either.
+    assert context_calibration.observe("ollama", qwen, estimated=40_000, reported=2_000, limit=65_536) is None
+    assert context_calibration.factor("ollama", qwen) == pytest.approx(ceiling)
+    # Providers that report the whole request keep their own bounds.
+    context_calibration.observe(PROVIDER, MODEL, estimated=10_000, reported=20_000)
+    assert context_calibration.factor(PROVIDER, MODEL) == pytest.approx(2.0)
 
 
 def test_the_factor_is_kept_in_usage_db_and_holds_no_conversation(usage_folder) -> None:

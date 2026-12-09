@@ -37,7 +37,7 @@ exit codes:
   1  Row-Bot failed (see the log)
   2  the command line is wrong (a flag, the task file, the key's variable)
   3  finished, but an action that needed approval was refused (nobody could approve it)
-  4  the --timeout or --max-rounds budget ran out, or the turn stopped repeating itself
+  4  the --timeout or --max-rounds budget ran out, a SIGTERM stopped it, or the turn stopped repeating itself
   5  the model endpoint failed (unreachable, key refused, a rate limit, the model can't run)
 
 Flags marked [env] can also be set with ROW_BOT_RUN_<FLAG> (ROW_BOT_RUN_MODEL, ROW_BOT_RUN_BASE_URL, ...).

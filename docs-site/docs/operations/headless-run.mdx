@@ -88,7 +88,7 @@ The model reads Row-Bot's normal prompts. A headless run changes only four lines
 | `--context-window TOKENS` | The context window to work within. Older messages are trimmed or summarised to fit. |
 | `--max-output-tokens TOKENS` | The longest reply the model may write. |
 | `--reasoning-effort LEVEL` | The model's reasoning effort, where it has one (`low`, `medium`, `high`, ...). |
-| `--timeout SECONDS` | Stops the run after this long. |
+| `--timeout SECONDS` | Stops the run after this long. A command the agent runs stops waiting a minute before then, and carries on in the background, so the agent can still act on it. |
 | `--max-rounds N` | The most model rounds the turn may take. The default is 1,000. |
 | `--approval LEVEL` | `ask`, `auto` or `hands-off`, as above. |
 | `--output-dir DIR` | Where the output files go. |
@@ -109,6 +109,8 @@ With `--output-dir`, the folder gets:
 - **`summary.json`**: the status, exit code and reason, the model and settings, refused actions, the token and cost totals by purpose, the harness text, and timings.
 - **`row-bot.log`**: the run's log.
 
+If the run is stopped from outside with SIGTERM, as a benchmark harness does at its time limit, it still writes these files with what it did so far, and exits with code `4`.
+
 ## Exit Codes
 
 | Code | Meaning |
@@ -117,7 +119,7 @@ With `--output-dir`, the folder gets:
 | `1` | Row-Bot failed. See `row-bot.log`. |
 | `2` | The command line is wrong: a flag, the task file, or the key's variable. Nothing was run. |
 | `3` | Finished, but at least one action that needed approval was refused, so the answer may be incomplete. |
-| `4` | A budget ran out: `--timeout`, or the `--max-rounds` ceiling. This code is also used when the turn stopped because it kept repeating the same action. |
+| `4` | A budget ran out: `--timeout`, the `--max-rounds` ceiling, or a SIGTERM from outside. This code is also used when the turn stopped because it kept repeating the same action. |
 | `5` | The model endpoint failed: it was unreachable, refused the key, hit a rate limit, or the model can't run there. |
 
 ## Installing A Pinned Version On Plain Linux

@@ -65,17 +65,25 @@ def test_compaction_starts_near_the_limit_with_room_for_the_reply_and_the_summar
     assert (window - compact_at) / window >= 0.033
 
 
-def test_the_policy_of_a_1m_window_compacts_at_967k(monkeypatch) -> None:
-    monkeypatch.setattr(models, "_cloud_context_override", 1_000_000)
+@pytest.mark.parametrize(("window", "compact_at"), [
+    # V16 (owner, 3 Dec): a 1M window compacts at 400K, not 967K; a long chat sent about 770K every turn.
+    (1_000_000, 400_000),
+    (500_000, 400_000),
+    # A window up to about 433K keeps the point near its end.
+    (400_000, 367_000),
+    (262_144, 229_144),
+])
+def test_a_very_large_window_compacts_at_400k(monkeypatch, window, compact_at) -> None:
+    monkeypatch.setattr(models, "_cloud_context_override", window)
     monkeypatch.setattr(models, "get_model_max_context", lambda model_name=None, **_kwargs: None)
     monkeypatch.setattr(models, "_cloud_model_cache", {})
     monkeypatch.setattr(models, "_context_catalog", {})
 
     policy = models.get_context_policy("model:openai:not-a-maintained-model")
 
-    assert policy.effective_limit_tokens == 1_000_000
-    assert policy.usable_input_tokens == 980_000
-    assert policy.compact_at_tokens == 967_000
+    assert policy.effective_limit_tokens == window
+    assert policy.usable_input_tokens == window - 20_000
+    assert policy.compact_at_tokens == compact_at
 
 
 def _summarizer(monkeypatch) -> list:
@@ -192,3 +200,32 @@ def test_a_summary_brings_a_full_turn_context_snapshot_on_the_next_call(monkeypa
     assert latest["full"] is True
     assert latest["summary"]  # it names the summary it follows
     assert "Current date and time" in str(request[-1].content)
+
+
+def test_a_long_turn_on_a_1m_window_clears_its_stale_results_at_400k(monkeypatch) -> None:
+    """V16: the turn in flight on a 1M window is cleared at the 400K point, not near 967K, oldest first, until it
+    fits; the newest results stay whole and the turn goes on."""
+    monkeypatch.setattr(models, "_cloud_context_override", 1_000_000)
+    monkeypatch.setattr(models, "get_model_max_context", lambda model_name=None, **_kwargs: None)
+    monkeypatch.setattr(models, "_cloud_model_cache", {})
+    monkeypatch.setattr(models, "_context_catalog", {})
+    policy = models.get_context_policy("model:openai:not-a-maintained-model")
+    pages = {step: text_of_tokens(f"page {step}", 60_000) for step in range(1, 9)}  # 480K in one turn
+
+    def a_turn_of_steps(compact_at: int) -> tuple[dict[int, str], int]:
+        conversation = AgentConversation(agent, monkeypatch, context_window=1_000_000, compact_at=compact_at,
+                                         usable=policy.usable_input_tokens)
+        conversation.say("Read the whole archive.")
+        calls = {step: conversation.tool("read_file", text) for step, text in pages.items()}
+        request = conversation.request()
+        contents = tool_contents(request)
+        return {step: contents[call] for step, call in calls.items()}, agent._request_tokens([], "", request)
+
+    before, _size = a_turn_of_steps(967_000)
+    assert before == pages, "under the old point the whole turn went in full"
+    sent, size = a_turn_of_steps(policy.compact_at_tokens)
+    whole = [step for step, text in sent.items() if text == pages[step]]
+    assert whole[-3:] == [6, 7, 8], "the newest results stay whole"
+    assert whole == list(range(whole[0], 9)) and whole[0] > 1, "cleared from the oldest, never in between"
+    assert all(_cleared(sent[step]) for step in range(1, whole[0]))
+    assert size < 400_000, "it fits under the point"
