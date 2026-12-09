@@ -592,7 +592,7 @@ test('Home and the Setup Center offer Row-Bot on sample data, and a sandbox’s 
   });
   await expect(sheet.getByRole('radio')).toHaveCount(4);
   await expect(
-    sheet.getByRole('radio', { name: /Try Row-Bot on a small shop/ }),
+    sheet.getByRole('radio', { name: /^A small shop/ }),
   ).toBeChecked();
   await views(page, info, 'sample-data-sheet', sheet);
   await page.keyboard.press('Escape');

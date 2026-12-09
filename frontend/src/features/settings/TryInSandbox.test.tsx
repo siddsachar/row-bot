@@ -36,13 +36,13 @@ function setup(
           pack: 'shop',
           name: 'Café shop',
           about: 'A made-up café.',
-          try_on: 'a small shop',
+          try_on: 'A small shop',
         },
         {
           pack: 'charity',
           name: 'Charity documents',
           about: 'A made-up charity.',
-          try_on: "a charity's documents",
+          try_on: "A charity's documents",
         },
       ],
       sign_ins: signIns,
@@ -172,14 +172,14 @@ it('without an item it offers the made-up packs, makes one from the pack chosen 
   const packs = within(dialog).getAllByRole('radio');
   await vi.waitFor(() => expect(packs[0]).toHaveFocus());
   expect(packs.map((radio) => radio.closest('label')?.textContent)).toEqual([
-    'Try Row-Bot on a small shopA made-up café.',
-    "Try Row-Bot on a charity's documentsA made-up charity.",
+    'A small shopA made-up café.',
+    "A charity's documentsA made-up charity.",
   ]);
   expect(
     within(dialog).queryByRole('combobox', { name: 'Sandbox' }),
   ).toBeNull();
   await userEvent.click(
-    within(dialog).getByRole('radio', { name: /a charity's documents/ }),
+    within(dialog).getByRole('radio', { name: /^A charity's documents/ }),
   );
   await userEvent.click(within(dialog).getByRole('button', { name: 'Try it' }));
   await vi.waitFor(() => expect(platform.openExternal).toHaveBeenCalled(), {

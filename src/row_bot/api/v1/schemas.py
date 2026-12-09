@@ -6915,7 +6915,7 @@ class SandboxPackView(WireModel):
     pack: SandboxPack
     name: str = Field(max_length=80)
     about: str = Field(default="", max_length=200)
-    # "Try Row-Bot on <try_on>" (X7); empty for the empty pack.
+    # Its title in "Try Row-Bot on sample data" (X7); empty for the empty pack.
     try_on: str = Field(default="", max_length=80)
 
 

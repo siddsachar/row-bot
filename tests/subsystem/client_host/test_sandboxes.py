@@ -292,13 +292,13 @@ def test_a_sandboxs_new_chats_suggest_its_packs_first_messages_and_others_sugges
         assert handshake["sandbox_first_messages"] == []
 
 
-def test_each_pack_but_the_empty_one_is_offered_as_try_row_bot_on_it(service):  # noqa: F811
+def test_each_pack_but_the_empty_one_is_offered_as_sample_data(service):  # noqa: F811
     with _client(service) as client:
         _, headers = bootstrap(client)
         packs = client.get("/api/v1/row-bot-sandboxes", headers=headers).json()["packs"]
     assert {pack["pack"]: pack["try_on"] for pack in packs} == {
-        "empty": "", "shop": "a small shop", "charity": "a charity's documents",
-        "paperwork": "household paperwork", "code": "a small code project"}
+        "empty": "", "shop": "A small shop", "charity": "A charity's documents",
+        "paperwork": "Household paperwork", "code": "A small code project"}
 
 
 def test_row_bot_makes_and_starts_a_sandbox_without_an_approval_and_opens_it_only_to_watch(fake_process, home,

@@ -204,7 +204,7 @@ export function TryInSandbox(props: {
                       onChange={() => setPack(item.pack)}
                     />
                     <span>
-                      <strong>Try Row-Bot on {item.try_on}</strong>
+                      <strong>{item.try_on}</strong>
                       <small>{item.about}</small>
                     </span>
                   </label>

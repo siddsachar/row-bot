@@ -22,12 +22,12 @@ ABOUT: dict[str, str] = {
     "code": "A small to-do app in Python, with its tests.",
 }
 
-# "Try Row-Bot on ..." (X7): how Home and the Setup Center offer each pack.
+# Each pack's title in "Try Row-Bot on sample data" (X7); the empty pack is not offered.
 TRY_ON: dict[str, str] = {
-    "shop": "a small shop",
-    "charity": "a charity's documents",
-    "paperwork": "household paperwork",
-    "code": "a small code project",
+    "shop": "A small shop",
+    "charity": "A charity's documents",
+    "paperwork": "Household paperwork",
+    "code": "A small code project",
 }
 # Three first messages to try in each pack's sandbox (X7), shown in its new chats as (label, message).
 FIRST_MESSAGES: dict[str, tuple[tuple[str, str], ...]] = {
