@@ -37,6 +37,7 @@ test.beforeEach(async ({ context }) => blockFixtureServiceWorkers(context));
 
 test('Phase 4 generated image and video use the shared authenticated preview with playback and download', async ({
   page,
+  browserName,
 }, info) => {
   await newConversation(page);
   let call: FixtureCall | undefined;
@@ -45,13 +46,14 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
   // downloaded once (B22): not again by a folded tool row or Context, whose
   // Outputs grid reads only the picture's small thumbnail.
   const mediaReads = new Map<string, number>();
+  let webmReads = 0;
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if (
-      request.method() === 'GET' &&
-      path.startsWith('/api/v1/attachments/') &&
-      !path.endsWith('/thumbnail')
-    )
+    if (request.method() !== 'GET' || !path.startsWith('/api/v1/attachments/'))
+      return;
+    // A browser without H.264 reads the video's WebM copy once more (G1).
+    if (path.endsWith('/webm')) webmReads += 1;
+    else if (!path.endsWith('/thumbnail'))
       mediaReads.set(path, (mediaReads.get(path) ?? 0) + 1);
   });
   try {
@@ -123,9 +125,14 @@ test('Phase 4 generated image and video use the shared authenticated preview wit
         },
         { timeout: 10_000 },
       )
-      .toMatch(/^(fallback|playback)$/);
+      .toMatch(
+        // Chromium without H.264 plays the WebM copy (G1); other engines may
+        // still offer the download.
+        browserName === 'chromium' ? /^playback$/ : /^(fallback|playback)$/,
+      );
     // Image and video, one read each, before any explicit retry.
     expect([...mediaReads.values()]).toEqual([1, 1]);
+    expect(webmReads).toBeLessThanOrEqual(1);
 
     let playback:
       | {

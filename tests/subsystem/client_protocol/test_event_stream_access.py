@@ -69,3 +69,46 @@ def test_an_idle_stream_checks_access_twice_a_second_and_ends_soon_after_a_revoc
     # Opening it checks once, then about every half second: before, two checks every quarter second (8).
     assert len(idle) <= 4, f"{len(idle)} checks in 1 s of an idle stream"
     assert ended_at - revoked_at < 1.0, "a revoked session's stream ends within a second"
+
+
+def test_a_window_that_goes_away_leaves_one_line_when_its_stream_opened_and_one_saying_why_it_ended(caplog):
+    """SB9: a sandbox's log (which Copy diagnostics copies) shows each drop and each reconnect, two lines a stream."""
+    import logging
+
+    service = Service()
+    service.snapshot = lambda conversation: {"conversation_id": conversation, "server_epoch": service.server_epoch,
+        "projection_revision": "0", "cursor": "0", "checkpoint_revision": "", "rows": [], "generation": None}
+    service.events_since = lambda *_: {"server_epoch": service.server_epoch, "snapshot_required": False, "events": []}
+    app = create_client_platform_app(service, security=ClientSecurity("fixture"),
+                                     choices=lambda: {"models": [], "capabilities": []})
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234)) as client:
+        _, headers = bootstrap(client)
+        sub = client.post("/api/v1/conversations/idle/subscriptions", headers=headers).json()
+
+        async def stream() -> None:
+            async def receive():
+                await asyncio.sleep(0.3)  # the window goes away
+                return {"type": "http.disconnect"}
+
+            async def send(message):
+                pass
+
+            scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"},
+                     "http_version": "1.1", "method": "GET", "scheme": "http", "path": "/api/v1/events",
+                     "raw_path": b"/api/v1/events", "root_path": "",
+                     "query_string": urlencode({"subscription_id": sub["subscription_id"],
+                                                "cursor": sub["cursor"]}).encode(),
+                     "headers": [(b"host", b"localhost"), *((key.lower().encode(), value.encode())
+                                                            for key, value in headers.items())],
+                     "client": ("127.0.0.1", 1234), "server": ("localhost", 80)}
+            await asyncio.wait_for(app(scope, receive, send), timeout=5)
+
+        with caplog.at_level(logging.INFO, logger="row_bot.api.v1.routes"):
+            asyncio.run(stream())
+
+    lines = [record for record in caplog.records if "Event stream" in record.getMessage()]
+    assert [record.levelno for record in lines] == [logging.INFO, logging.INFO], "one at open, one at its end"
+    assert lines[0].getMessage().startswith("Event stream opened (session ")
+    assert lines[1].getMessage().startswith("Event stream ended after ")
+    assert lines[1].getMessage().endswith(": the window went away, or Row-Bot is stopping (session "
+                                          f"{lines[0].getMessage().split('(session ')[1]}")

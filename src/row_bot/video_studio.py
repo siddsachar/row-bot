@@ -66,11 +66,23 @@ SHADOW_BLUR, SHADOW_DROP, SHADOW_ALPHA = 0.022, 0.012, 120
 # pushed in this far over it (Ken Burns), gently.
 STILL_SECONDS = 3.5
 PUSH_IN = 1.12
+# A scene's shot, as a director names it (V15); none lets the camera follow what was done. Wide holds the whole
+# picture; medium and close hold nearer on where the action is; pan moves across at medium, ending there; push is
+# one slow push in on it over the scene.
+SHOTS = ("wide", "medium", "close", "pan", "push")
+MEDIUM, CLOSE, PUSH_TO = 1.5, 2.2, 1.3
+# Crop safety (V15): a view in on a picture moves its top and bottom edges at most this far (of its height) to cut
+# between lines of text, never through one.
+CALM_REACH = 0.05
+# Text kept off live UI (V15): a recording's title and captions go to the top of the frame when the band at its
+# bottom, where they sit, shows on-screen text (rows at least this busy on average) and the band at its top half
+# that or less.
+WORDS_BAND, BUSY = 0.3, 6.0
 # Threads to decode a scene's video and to encode the clip: past 8, a 4K clip's decoding and the encoder's frames held
 # for them doubled the memory (1.5 GB, from 0.7) and drew no faster.
 THREADS = 8
 # How a scene is drawn: a change to the drawing changes this, so no clip drawn the old way is reused.
-DRAWING = 1
+DRAWING = 2
 # A video in its own footage's shape is at most this long on its longer side, as HD is.
 LONGEST = 1920
 # A project's drawn clips that no make used are kept this long (a make running beside this one may still read them).
@@ -148,6 +160,64 @@ def crop_box(x: float, y: float, zoom: float, width: int, height: int) -> tuple[
     left = min(max(0.0, x * width - seen_width / 2), width - seen_width)
     top = min(max(0.0, y * height - seen_height / 2), height - seen_height)
     return left, top, left + seen_width, top + seen_height
+
+
+def busy_rows(picture: Any) -> Any:
+    """How busy each row of a picture is (its mean change from pixel to pixel across, 0–255): a line of text is
+    busy, the gap between two lines calm."""
+    import numpy
+
+    grey = numpy.asarray(picture.convert("L").resize((min(picture.width, 320), picture.height)), dtype="int16")
+    return numpy.abs(numpy.diff(grey, axis=1)).mean(axis=1)
+
+
+def calm_edges(key: Key, busy: Any) -> Key:
+    """A key of a view in on a picture whose rows are this busy (``busy_rows``), moved up or down at most
+    ``CALM_REACH`` of its height so its top and bottom edges cut through the calmest rows near them: no line of text
+    sliced at the frame's edge. A view of the whole picture is left as it is."""
+    when, x, y, zoom = key
+    rows = len(busy)
+    if zoom <= 1.0 or rows < 8:
+        return key
+    seen = rows / zoom
+    top = min(max(0.0, y * rows - seen / 2), rows - seen)
+    reach = max(1, round(CALM_REACH * seen))
+
+    def cut(edge: float) -> float:
+        row = round(edge)
+        return 0.0 if row <= 0 or row >= rows else float(busy[max(0, row - 1):row + 2].max())
+
+    shifts = [shift for shift in range(-reach, reach + 1) if 0 <= top + shift <= rows - seen]
+    shift = min(shifts or [0], key=lambda shift: (round(cut(top + shift) + cut(top + shift + seen), 1), abs(shift)))
+    return when, x, round((top + shift + seen / 2) / rows, 4), zoom
+
+
+def words_go_high(picture: Any) -> bool:
+    """Whether a recorded scene's title and captions go at the top of the frame, off the live UI: its picture's
+    bottom band, where they sit, is busy with on-screen text and its top band calm."""
+    busy = busy_rows(picture)
+    band = max(1, round(len(busy) * WORDS_BAND))
+    top, bottom = float(busy[:band].mean()), float(busy[-band:].mean())
+    return bottom >= BUSY and top * 2 <= bottom
+
+
+class _Camera:
+    """A scene's camera as it is drawn: each key made crop safe (``calm_edges``) on the picture shown as the view
+    sets off towards it, so no edge moves while the view holds."""
+
+    def __init__(self, keys: tuple[Key, ...]) -> None:
+        self.keys = list(keys)
+        self._settled = 0
+        self._busy: tuple[int, Any] = (0, None)
+
+    def at(self, t: float, picture: Any) -> tuple[float, float, float]:
+        while self._settled < len(self.keys) and (self._settled == 0 or self.keys[self._settled - 1][0] <= t):
+            if self.keys[self._settled][3] > 1.0:
+                if self._busy[0] != id(picture):
+                    self._busy = (id(picture), busy_rows(picture))
+                self.keys[self._settled] = calm_edges(self.keys[self._settled], self._busy[1])
+            self._settled += 1
+        return view(tuple(self.keys), t)
 
 
 @dataclass(frozen=True)
@@ -254,6 +324,19 @@ def push_in(seconds: float, box: tuple[float, float, float, float] | None = None
         x, y, width, height = box
         target = (x + width / 2, y + height / 2, max(PUSH_IN, min(1 / max(width, 1e-3), 1 / max(height, 1e-3))))
     return ((0.0, 0.5, 0.5, 1.0), (round(max(seconds, 0.1), 3), *(round(value, 4) for value in target)))
+
+
+def shot_keys(shot: str, seconds: float, focus: tuple[float, float] = (0.5, 0.5)) -> tuple[Key, ...]:
+    """A scene's camera for its shot (``SHOTS``) over ``seconds`` of its footage, around ``focus`` (0–1 across)."""
+    seconds = round(max(seconds, 0.1), 3)
+    zoom = {"medium": MEDIUM, "close": CLOSE, "pan": MEDIUM}.get(shot, 1.0)
+    edge = 1 / (2 * zoom)  # The view's middle stays this far in, so the view never runs off the picture.
+    x, y = (round(min(max(value, edge), 1 - edge), 4) for value in focus)
+    if shot == "pan":  # From the far side to where the action is.
+        return ((0.0, 1 - edge if x < 0.5 else edge, y, zoom), (seconds, x, y, zoom))
+    if shot == "push":
+        return ((0.0, x, y, 1.0), (seconds, x, y, PUSH_TO))
+    return ((0.0, x, y, zoom),)
 
 
 def still_seconds(scene: Any) -> float:
@@ -405,6 +488,7 @@ class Studio:
         # A view that doesn't move, filling the frame: ffmpeg's scaler draws it, no Pillow.
         direct = frame.framing == "full" and (not keys or (len(keys) == 1 and keys[0][3] == 1.0))
         latest = shown = picture = run = None
+        camera = _Camera(keys)
         seen = b""
         upright = (0, 0)  # The footage's size, turned upright.
 
@@ -426,7 +510,7 @@ class Studio:
             elif direct:
                 self._put(picture)
             else:
-                self._draw(picture, keys, frame, first, showing)
+                self._draw(picture, camera, frame, first, showing)
 
         resample = av.AudioResampler(format="fltp", layout="stereo", rate=self.RATE) if self._audio else None
         with av.open(str(source), options={"protocol_whitelist": "file", "format_whitelist": INPUT_FORMATS}) as reader:
@@ -467,8 +551,9 @@ class Studio:
         first = self.written
         count = max(1, round(seconds * self.fps))
         picture = _picture(source, frame.size, max([1.0, *(key[3] for key in keys)]))
+        camera = _Camera(keys)
         while self.written - first < count:
-            self._draw(picture, keys, frame, first)
+            self._draw(picture, camera, frame, first)
         self._pad()
         return first / self.fps, count / self.fps
 
@@ -480,11 +565,11 @@ class Studio:
             self._writer.mux(packet)
         self.written += 1
 
-    def _draw(self, picture: Any, keys: tuple[Key, ...], frame: Frame, first: int,
+    def _draw(self, picture: Any, camera: _Camera, frame: Frame, first: int,
               showing: tuple[Any, ...] = ()) -> None:
         import av
 
-        at = view(keys, (self.written - first) / self.fps)
+        at = camera.at((self.written - first) / self.fps, picture)
         key = (id(picture), frame, tuple(round(value, 5) for value in at), showing)
         if self._drawn[0] != key:
             drawn = compose(picture, frame, at)
@@ -751,6 +836,10 @@ def prepare(inputs: list[Any], step: Any, folder: Path, *, stopped: Callable[[],
 
     def keys_of(scene: Any) -> tuple[Key, ...]:
         info = inputs[scene.input].info
+        if scene.shot:
+            box = scene.zoom
+            focus = (scene.focus or ((box[0] + box[2] / 2, box[1] + box[3] / 2) if box else (0.5, 0.5)))
+            return shot_keys(scene.shot, (info.duration if scene.end is None else scene.end) - scene.start, focus)
         if info.still:
             return push_in(scene.end - scene.start, scene.zoom)
         if scene.zoom:
@@ -762,8 +851,9 @@ def prepare(inputs: list[Any], step: Any, folder: Path, *, stopped: Callable[[],
         return ()
 
     def marks_of(scene: Any, start: float, end: float, keys: tuple[Key, ...]) -> tuple[Any, ...]:
-        """What was done in a recorded scene, ringed or spotlit (C9): none for a picture or a scene's own zoom."""
-        if not scene.actions or scene.zoom or inputs[scene.input].info.still:
+        """What was done in a recorded scene, ringed or spotlit (C9): none for a picture, or a scene's own zoom or
+        shot."""
+        if not scene.actions or scene.zoom or scene.shot or inputs[scene.input].info.still:
             return ()
         return video_screen.marks(scene.actions, start, end, scene.speed, look.camera,
                                   keys if look.camera == "follow" and scene.camera else ())
@@ -840,9 +930,13 @@ def prepare(inputs: list[Any], step: Any, folder: Path, *, stopped: Callable[[],
         at = written / fps
         written += count
         clips.append((clip, count / fps))
+        # A recording's words (its title, its captions) laid over it: off the live UI it shows (V15).
+        worded = scene.card or step.style == "caption"
+        high = bool(worded and not scene.matched and frame.framing == "full"
+                    and words_go_high(_card_picture(clip, picture=False, at=count / fps / 2)))
         # Its times are now the video's: what its recording logged moves with it.
         shift = at - start
-        scenes.append(replace(scene, input=0, start=round(at, 3), end=round(at + count / fps, 3), zoom=None,
+        scenes.append(replace(scene, input=0, start=round(at, 3), end=round(at + count / fps, 3), zoom=None, high=high,
                               camera=(), actions=(), waits=tuple((begin + shift, until + shift) for begin, until in scene.waits)))
     if matching:
         _keep_tones(shelf, {path.name: noted[path.name] for path, _seconds in clips if path.name in noted})

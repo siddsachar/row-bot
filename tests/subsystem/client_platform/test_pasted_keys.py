@@ -151,10 +151,11 @@ def test_only_known_key_shapes_are_removed_and_cleaning_twice_changes_nothing(tm
         "sk-ant-api03-" + "a1" * 20: "anthropic", OPENROUTER_KEY: "openrouter", OPENAI_KEY: "openai",
         "sk-" + "b2" * 24: "", "AIza" + "c3" * 17 + "c": "google", "xai-" + "d4" * 20: "xai",
         "gsk_" + "e5" * 20: "groq", "ghp_" + "f6" * 18: "", "github_pat_" + "g7" * 20: "", "hf_" + "h8" * 17: "",
-        "AKIA" + "J9" * 8: "",
+        "AKIA" + "J9" * 8: "", "oc_sk_" + "k1" * 20: "opencode_zen",
     }
     names = {"anthropic": "Anthropic API ", "openrouter": "OpenRouter ", "openai": "OpenAI API ", "": "",
-             "google": "Google AI API ", "xai": "xAI API ", "groq": "Groq "}
+             "google": "Google AI API ", "xai": "xAI API ", "groq": "Groq ",
+             "opencode_zen": "OpenCode Console "}
     for key, provider in shapes.items():
         cleaned = scrub(f"key: {key}.")
         model_key = provider or key.startswith("sk-")

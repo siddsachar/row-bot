@@ -139,12 +139,12 @@ def test_ollama_rows_are_ready_only_when_the_daemon_has_them(providers):
     assert rows["gemma4:missing"].status_reason == "This model is not currently available from the provider."
 
 
-def _custom_row(providers, *, context=65_536, probe=None, models=("model-a",)):
-    provider_id = custom_provider_id("synthetic")
+def _custom_row(providers, *, context=65_536, probe=None, models=("model-a",), endpoint_id="synthetic"):
+    provider_id = custom_provider_id(endpoint_id)
     providers[provider_id] = {"configured": True, "runtime_enabled": True}
     snapshot = {"tasks": ["chat"], "input_modalities": ["text"], "output_modalities": ["text"], "transport": "openai_chat"}
     endpoint = {
-        "id": "synthetic",
+        "id": endpoint_id,
         "base_url": "http://127.0.0.1:1235/v1",
         "auth_required": False,
         "models": [
@@ -175,6 +175,14 @@ def test_custom_endpoint_never_checked_is_not_ready(providers):
 
     assert (row.runtime_ready, row.runtime_mode) == (False, "")
     assert row.status_reason == "Row-Bot hasn't checked this server yet. Probe it in Settings › Models."
+
+
+@pytest.mark.parametrize(("context", "mode"), [(65_536, "agent"), (20_000, "chat_only")])
+def test_row_bots_own_model_is_ready_before_its_first_check(providers, context, mode):
+    """R9: Row-Bot's pinned models run tools; one whose first check didn't finish isn't blocked waiting for it."""
+    row = _custom_row(providers, endpoint_id="llamacpp", context=context)["model-a"]
+
+    assert (row.runtime_ready, row.runtime_mode) == (True, mode)
 
 
 @pytest.mark.parametrize(

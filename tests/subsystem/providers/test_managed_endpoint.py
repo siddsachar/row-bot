@@ -124,5 +124,9 @@ def test_any_other_endpoint_still_keeps_only_its_last_probe_and_drops_it_for_a_n
 
     saved = custom.get_custom_endpoint("custom_openai_lab")
     assert custom.custom_probe_for_model(saved, "a") == {} and custom.custom_probe_for_model(saved, "b")["ok"]
-    custom.save_custom_endpoint({**endpoint, "base_url": "http://127.0.0.1:9000/v1"})
+    # Renamed, it keeps what its checks found (B204); a new address drops it.
+    custom.save_custom_endpoint({**endpoint, "name": "Lab box"})
+    renamed = custom.get_custom_endpoint("custom_openai_lab")
+    assert renamed["display_name"] == "Lab box" and custom.custom_probe_for_model(renamed, "b")["ok"]
+    custom.save_custom_endpoint({**endpoint, "name": "Lab box", "base_url": "http://127.0.0.1:9000/v1"})
     assert custom.custom_probe_for_model(custom.get_custom_endpoint("custom_openai_lab"), "b") == {}

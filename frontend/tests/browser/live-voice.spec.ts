@@ -111,6 +111,10 @@ for (const [size, width, height] of [
       await expect(
         page.getByRole('menuitem', { name: 'Live voice · Grok Voice' }),
       ).toContainText('Needs your xAI API key');
+      // The price says when it was checked (VF5).
+      await expect(
+        page.getByRole('menuitem', { name: 'Live voice · Gemini Live' }),
+      ).toContainText(/a minute \(prices checked \d{1,2} \w{3} \d{4}\)/);
       await screenshot(page, info, `live-voice-menu-${size}-${scheme}`);
       await page
         .getByRole('menuitem', { name: 'Live voice · Grok Voice' })

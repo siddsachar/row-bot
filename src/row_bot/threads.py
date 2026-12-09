@@ -72,6 +72,8 @@ _THREAD_META_COLUMNS = {
     "incognito": "INTEGER NOT NULL DEFAULT 0",
     # Where incognito was last turned off (IncognitoBoundary); what came before it is never read for memory.
     "incognito_boundary_json": "TEXT NOT NULL DEFAULT ''",
+    # When a payment was first asked about here (Payments, PAY3): from then on Learning records nothing of it.
+    "payment_asked_at": "TEXT NOT NULL DEFAULT ''",
     # The media tools this chat has called (agent.sticky_media_tools), so a turn needn't read its history; '' = not yet read.
     "media_tools_json": "TEXT NOT NULL DEFAULT ''",
     # A fork (Edit and resend, Fork from here): the conversation it was copied from, and the message it was cut at.
@@ -819,6 +821,83 @@ def set_thread_incognito(thread_id: str, incognito: bool) -> IncognitoState:
     if changed:
         logger.info("Incognito turned %s for thread %s", "on" if incognito else "off", tid[:8])
     return incognito_state(tid)
+
+
+def mark_payment_asked(thread_id: str) -> None:
+    """Note that a payment was asked about in *thread_id*, and in the conversations that started it when it is a
+    delegated Agent's thread. Learning never records such a chat from then on (as with incognito, N11); the mark
+    is written whether Learning is on or off, and it stays."""
+    tid = str(thread_id or "").strip()
+    if not tid:
+        return
+    from row_bot.agent_runs import get_agent_run_for_thread
+
+    _ensure_thread_db()
+    now = datetime.now().isoformat()
+    seen: set[str] = set()
+    while tid and tid not in seen and len(seen) < 8:
+        seen.add(tid)
+        with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+            row = conn.execute("SELECT thread_type FROM thread_meta WHERE thread_id = ?", (tid,)).fetchone()
+            conn.execute("UPDATE thread_meta SET payment_asked_at = ? WHERE thread_id = ? AND payment_asked_at = ''",
+                         (now, tid))
+        if row is None:
+            # Learning denies a conversation it can't find anyway; say so in case that ever changes.
+            logger.warning("A payment was asked about in a conversation with no saved row")
+            break
+        if str(row[0] or "") != "agent_child":
+            break
+        tid = str((get_agent_run_for_thread(tid) or {}).get("parent_thread_id") or "")
+
+
+def payment_asked(thread_id: str) -> bool:
+    """Whether a payment was ever asked about in *thread_id* (``mark_payment_asked``)."""
+    return _payment_asked_at(thread_id) != ""
+
+
+def _payment_asked_at(thread_id: str) -> str:
+    tid = str(thread_id or "").strip()
+    if not tid:
+        return ""
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        row = conn.execute("SELECT payment_asked_at FROM thread_meta WHERE thread_id = ?", (tid,)).fetchone()
+    return str(row[0] or "") if row else ""
+
+
+def _local(moment: datetime) -> datetime:
+    return moment.astimezone().replace(tzinfo=None) if moment.tzinfo else moment
+
+
+def readable_before_payment(thread_id: str, messages: Sequence[object]) -> int:
+    """How many of a checkpoint's *messages* memory may read: all of them unless a payment was asked about,
+    else those before the turn it was first asked in (that turn and every later one give nothing).
+
+    A turn starts at the person's message; its context, just after it, says when it began. A payment asked
+    before any turn that says so hides the whole chat.
+    """
+    asked_at = _payment_asked_at(thread_id)
+    if not asked_at:
+        return len(messages)
+    from row_bot.turn_context import is_person_message, is_turn_context_message, turn_began
+
+    try:
+        asked = _local(datetime.fromisoformat(asked_at))
+    except ValueError:
+        return 0
+    until, person = 0, None
+    for index, message in enumerate(messages):
+        if is_person_message(message):
+            person = index
+        elif is_turn_context_message(message):
+            began = turn_began(message)
+            if began is None:
+                continue
+            if _local(began) > asked:
+                break
+            if person is not None:
+                until = person
+    return until
 
 
 def list_developer_workspace_threads(workspace_id: str) -> list[tuple]:
@@ -2876,7 +2955,7 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
     with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
         conn.execute(
             "UPDATE thread_meta SET reasoning_selections_json = ?, skills_override = ?, apps_off_json = ?, "
-            "client_runtime_mode = ?, incognito_boundary_json = ?, summary_state_json = ?, "
+            "client_runtime_mode = ?, incognito_boundary_json = ?, payment_asked_at = ?, summary_state_json = ?, "
             "chat_only_summary_state_json = ?, summary = ?, summary_msg_count = ?, context_usage_json = '', "
             "prepared_summary_json = ?, forked_from_id = ?, forked_at_message_id = ? WHERE thread_id = ?",
             (
@@ -2884,6 +2963,8 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
                 str(meta.get("apps_off_json") or ""), str(meta.get("client_runtime_mode") or "agent"),
                 # What was said incognito stays unread in the fork: the boundary's message id is kept.
                 str(meta.get("incognito_boundary_json") or ""),
+                # A fork keeps the payment mark, so Learning records none of the fork either.
+                str(meta.get("payment_asked_at") or ""),
                 *(json.dumps(summaries[mode], sort_keys=True, ensure_ascii=False) if summaries[mode] else ""
                   for mode in ("agent", "chat_only")),
                 str((shown or {}).get("summary") or ""), int((shown or {}).get("boundary_message_count") or 0),

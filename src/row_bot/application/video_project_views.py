@@ -51,9 +51,11 @@ def change_video_project(project_id: str, body: dict[str, Any]) -> dict[str, Any
     making = base is not None and not video_projects.storyboard(base)
     if making:
         _need_ffmpeg()
+    music = _track(body["music_from"], project.conversation_id) if body.get("music_from") else body.get("music")
     try:
         version = video_projects.change(project, by="you", base=int(body["base"]), scenes=list(body["scenes"]),
-                                        title=body.get("title") or None, music_volume=body.get("music_volume"),
+                                        title=body.get("title") or None, music=music,
+                                        music_volume=body.get("music_volume"),
                                         captions=body.get("captions"), brand=body.get("brand"),
                                         voice=body.get("voice"), note=body.get("note") or "Edited in the panel",
                                         cast=None if body.get("cast") is None
@@ -65,6 +67,22 @@ def change_video_project(project_id: str, body: dict[str, Any]) -> dict[str, Any
     if making:
         video_projects.make(project, version.number)
     return video_projects.view(_stored(project), version.number)
+
+
+def _track(reference: str, conversation_id: str) -> str:
+    """The name, in this chat, of one of the person's own tracks (V15's track library): a sound file of any chat,
+    copied into this one when it is another's."""
+    from row_bot.application.attachments import AttachmentError, copy_attachment, inspect_attachment
+
+    try:
+        track = inspect_attachment(reference)
+        if not str(track["mime_type"]).startswith("audio/"):
+            raise ProjectRefused("video_project_invalid")
+        if reference.rsplit(":", 1)[0] != conversation_id:
+            track = copy_attachment(reference, conversation_id)
+    except AttachmentError:
+        raise ProjectRefused("video_project_invalid") from None
+    return str(track["name"])
 
 
 def approve_video_scenes(project_id: str, body: dict[str, Any]) -> dict[str, Any] | None:

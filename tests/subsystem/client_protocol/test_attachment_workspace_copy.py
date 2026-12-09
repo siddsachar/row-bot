@@ -23,8 +23,7 @@ def workspace(tmp_path, monkeypatch):
     return root
 
 
-def test_simultaneous_materialization_keeps_both_same_name_sources_and_destinations(workspace, monkeypatch):
-    from row_bot.file_context import materialize_chat_attachments
+def test_simultaneous_received_files_keep_both_same_name_copies_once(workspace, monkeypatch):
     barrier = Barrier(2)
     original_copy = media.copy_to_workspace
     original_open = os.open
@@ -44,18 +43,14 @@ def test_simultaneous_materialization_keeps_both_same_name_sources_and_destinati
     monkeypatch.setattr(os, "open", synchronized_open)
 
     def run(content):
-        files = [{"name": "same.txt", "data": content}]
-        manifest = materialize_chat_attachments(files)
-        assert "error" not in manifest[0]
-        return manifest[0]
+        return media.keep_received_file(content, "same.txt")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(run, (b"first", b"second")))
-    assert len({item["saved_path"] for item in results}) == 2
-    assert len({item["workspace_path"] for item in results}) == 2
-    for result, expected in zip(results, (b"first", b"second")):
-        assert Path(result["saved_path"]).read_bytes() == expected
-        assert (workspace / result["workspace_path"]).read_bytes() == expected
+    assert len({workspace_path for workspace_path, _saved in results}) == 2
+    for (workspace_path, saved), expected in zip(results, (b"first", b"second")):
+        assert (workspace / workspace_path).read_bytes() == expected
+        assert not saved.exists(), "one copy: the inbox copy goes once the workspace has it (S2)"
 
 
 def test_copy_preserves_existing_file_and_writes_in_bounded_chunks(workspace, tmp_path, monkeypatch):

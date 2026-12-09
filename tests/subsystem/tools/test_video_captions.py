@@ -81,3 +81,20 @@ def test_one_narration_over_the_whole_video_is_captioned_as_it_says_it_instead_o
     plan = build_plan([InputVideo("input-1.mp4", HD)], [step], "output.mp4")
     shown = sorted((box.start, box.end) for box in plan.texts if box.kind == "caption")
     assert [round(start, 1) for start, _end in shown] == [0.2, 4.0], "the narration's two phrases, nothing else"
+
+
+def test_a_scene_whose_live_ui_is_at_the_bottom_has_its_title_and_captions_at_the_top():
+    """V15: the studio pass marks a recording whose bottom shows on-screen text ``high``; its lower third and its
+    captions, one narration's too, sit at the top over it, and the other scenes' at the bottom as before."""
+    narration = ((0.2, 0.6, "Open"), (0.6, 0.9, "the"), (0.9, 1.4, "settings."), (4.0, 4.4, "Then"),
+                 (4.4, 4.8, "press"), (4.8, 5.2, "save."))
+    step = Step(op="scenes", style="caption", look=Look(), words=narration, scenes=[
+        SceneCut(input=0, end=3.5, card="Settings", high=True), SceneCut(input=0, start=4, end=7.5, card="Save")])
+    plan = build_plan([InputVideo("input-1.mp4", HD)], [step], "output.mp4")
+
+    def top(kind):
+        return [box.y + box.height / 2 < 360 / 2 for box in sorted(plan.texts, key=lambda box: box.start)
+                if box.kind == kind]
+
+    assert top("title") == [True, False], "its title at the top, the next scene's in the lower third"
+    assert top("caption") == [True, False], "the narration's caption over each scene follows that scene"

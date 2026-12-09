@@ -784,3 +784,31 @@ it('opens the group that holds a search match', async () => {
     screen.getByRole('button', { name: 'Delete Focused Writer' }),
   ).toBeVisible();
 });
+
+it.each([
+  ['on Row-Bot’s own computer', true],
+  ['over remote access or on a paired phone', false],
+] as const)(
+  'the person’s own agent offers Try in a sandbox %s, a built-in never (X1)',
+  async (_where, sandboxesHere) => {
+    render(
+      <GoalProfileSettings
+        {...options()}
+        conversationId={undefined}
+        profilesOnly
+        sandboxesHere={sandboxesHere}
+      />,
+    );
+    await screen.findByText('Focused Writer');
+    expect(
+      screen.queryAllByRole('button', {
+        name: 'Try Focused Writer in a sandbox',
+      }),
+    ).toHaveLength(sandboxesHere ? 1 : 0);
+    expect(
+      screen.queryByRole('button', {
+        name: 'Try General Assistant in a sandbox',
+      }),
+    ).toBeNull();
+  },
+);

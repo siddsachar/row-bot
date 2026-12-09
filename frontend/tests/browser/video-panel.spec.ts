@@ -207,6 +207,43 @@ test('a video Row-Bot made opens beside the chat as scenes, and an edit there is
   await expect(timeline.getByRole('button')).toHaveCount(2);
 });
 
+test('each scene takes a shot and the video its music, chosen on the storyboard (V12, V15)', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await newConversation(page);
+  await composer(page).fill('b3 video fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const card = page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('group', { name: 'Launch demo · video' });
+  await expect(card).toContainText('Made');
+  await card.getByRole('button', { name: 'Open' }).click();
+
+  const panel = page.getByRole('region', { name: 'Launch demo video' });
+  const shot = panel.getByLabel('Scene 1 shot');
+  await expect(shot).toHaveValue('');
+  await shot.selectOption({ label: 'Close' });
+  await expect(shot).toHaveValue('close');
+  const music = panel.getByRole('group', { name: 'Music' });
+  await expect(music.getByLabel('Music for this video')).toBeVisible();
+  await expect(
+    music.getByRole('button', { name: 'Add your own music file' }),
+  ).toBeVisible();
+  // Clear of the sticky bar that offers to save the edit.
+  const centred = (picker: Locator) =>
+    picker.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  await centred(shot);
+  await views(page, info, 'v15-shot', shot);
+  await views(page, info, 'v12-music', music);
+  await page.setViewportSize(PHONE);
+  const phoneShot = panel.getByLabel('Scene 1 shot');
+  await phoneShot.selectOption({ label: 'Close' });
+  await centred(phoneShot);
+  await views(page, info, 'v15-shot-phone', phoneShot);
+  await views(page, info, 'v12-music-phone', music);
+});
+
 test('a made video is got ready to publish: its thumbnail, title, description and subtitles', async ({
   page,
 }, info) => {

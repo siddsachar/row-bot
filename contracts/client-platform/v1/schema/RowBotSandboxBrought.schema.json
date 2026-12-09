@@ -1,0 +1,19 @@
+{
+  "additionalProperties": false,
+  "description": "One line for each item: brought, or why not.",
+  "properties": {
+    "lines": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20,
+      "title": "Lines",
+      "type": "array"
+    }
+  },
+  "required": [
+    "lines"
+  ],
+  "title": "RowBotSandboxBrought",
+  "type": "object"
+}

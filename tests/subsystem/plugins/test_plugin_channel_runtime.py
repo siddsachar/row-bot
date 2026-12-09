@@ -114,6 +114,31 @@ def test_plugin_channel_message_dispatches_to_agent(monkeypatch: pytest.MonkeyPa
     assert configurable["runtime_channel"] == "teams"
 
 
+def test_a_key_pasted_into_a_plugin_channel_never_reaches_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_common_runtime(monkeypatch)
+    import row_bot.agent as agent
+    from row_bot.plugins.channel_runtime import handle_plugin_channel_message
+
+    key = "sk-or-v1-" + "0123456789abcdef" * 4
+    heard: list[str] = []
+
+    def fake_stream_agent(user_input: str, _enabled: list[str], _config: dict):
+        heard.append(user_input)
+        yield ("done", "Added.")
+
+    monkeypatch.setattr(agent, "stream_agent", fake_stream_agent)
+    monkeypatch.setattr(agent, "RECURSION_LIMIT_CHAT", 25)
+
+    asyncio.run(handle_plugin_channel_message(
+        plugin_id="teams-plugin", message=_message(f"Use {key} for the deploy"),
+        callbacks=ChannelOutboundCallbacks(send_text=lambda _text: None), channel=None,
+        enabled_tool_names=[], stream=False))
+
+    [text] = heard
+    assert key not in text and text.startswith("Use ") and text.endswith(" for the deploy")
+    assert "[OpenRouter key removed: Row-Bot kept it out of this chat." in text
+
+
 def test_plugin_channel_delivers_unified_parent_progress_without_adapter_synthesis(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -508,3 +533,24 @@ def test_process_channel_attachment_rejects_url_only() -> None:
     )
 
     assert "URL-only attachments" in result.error
+
+
+def test_a_channel_reply_file_is_kept_a_week(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S3: files made for channel replies older than a week are deleted when the next one is saved."""
+    import os
+    import time
+
+    from row_bot.plugins import channel_runtime
+
+    monkeypatch.setattr("row_bot.data_paths.get_row_bot_data_dir", lambda *a, **k: tmp_path)
+    folder = tmp_path / "channel_outputs"
+    folder.mkdir()
+    old, recent = folder / "1_old.png", folder / "2_recent.png"
+    for path, days in ((old, 8), (recent, 6)):
+        path.write_bytes(b"png")
+        stamp = time.time() - days * 86400
+        os.utime(path, (stamp, stamp))
+
+    saved = channel_runtime._save_channel_output(b"new", "reply.png")
+
+    assert sorted(path.name for path in folder.iterdir()) == sorted([recent.name, os.path.basename(saved)])

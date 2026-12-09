@@ -250,3 +250,28 @@ def get_voice_service() -> VoiceService:
             _instance = VoiceService()
         return _instance
 
+
+def remove_voice_model(engine: str) -> bool:
+    """Delete Row-Bot's copy of a downloaded voice model, "tts" (Kokoro), "whisper" or "sensevoice", so its space
+    comes back (S10); False when there was none. The running service lets go of it first. Raises OSError while
+    some of its files are still in use."""
+    import shutil
+
+    from row_bot.tts import kokoro_dir
+    from row_bot.voice.local_provider import sensevoice_cache_dir
+
+    folder = {"tts": kokoro_dir, "whisper": whisper_cache_dir, "sensevoice": sensevoice_cache_dir}[engine]()
+    with _instance_lock:
+        if _instance is not None:
+            _instance._whisper_model = None
+            _instance._funasr_provider = None
+    if engine == "sensevoice":
+        settings = _load_voice_settings()
+        if settings.pop("sensevoice_model_path", None) is not None:
+            _save_voice_settings(settings)
+        if _instance is not None:
+            _instance._sensevoice_model_path = ""
+    if not folder.is_dir():
+        return False
+    shutil.rmtree(folder)
+    return True

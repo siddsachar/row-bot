@@ -36,7 +36,8 @@
         "rule",
         "chat_grant",
         "block",
-        "policy"
+        "policy",
+        "allowance"
       ],
       "title": "Decided By",
       "type": "string"
@@ -90,7 +91,8 @@
         "medium",
         "high",
         "critical",
-        "unknown"
+        "unknown",
+        "payment"
       ],
       "title": "Risk",
       "type": "string"

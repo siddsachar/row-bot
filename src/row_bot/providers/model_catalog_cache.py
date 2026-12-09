@@ -187,6 +187,7 @@ def refresh_model_catalog_cache(
         logger.warning("Model catalog refresh produced an empty cache; preserving previous last-known-good cache")
         return previous
     write_model_catalog_cache(snapshot)
+    _sign_ins_changed()  # A key the provider refused, or took again, shows in Needs you at once (O7).
     logger.info(
         "perf: model catalog cache refreshed in %.3fs rows=%d warnings=%d reason=%s provider=%s",
         time.perf_counter() - started,
@@ -269,6 +270,13 @@ def _refresh_once(reason: str, force: bool, provider_id: str | None) -> dict[str
         _refresh_lock.release()
 
 
+def _sign_ins_changed() -> None:
+    """Monitor's kept sign-in check (and so Home and Needs you) reads the keys and sign-ins again now."""
+    from row_bot.application.client_diagnosis import recheck_sign_ins
+
+    recheck_sign_ins()
+
+
 def provider_connection_changed(provider_id: str, *, connected: bool) -> None:
     """A provider was signed in to or given a key, or disconnected: Settings › Models shows it at once (B411).
 
@@ -277,6 +285,7 @@ def provider_connection_changed(provider_id: str, *, connected: bool) -> None:
     catalog read assesses readiness from local state, so open pages only read again.
     The connection changed either way, so a refresh that can't start is logged, never raised.
     """
+    _sign_ins_changed()  # A new key is not the refused one; a removed key refuses nothing (O7).
     if not connected:
         _publish_live("models")
         return

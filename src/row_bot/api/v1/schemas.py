@@ -2043,15 +2043,9 @@ class DocumentRemovalReceipt(WireModel):
     removal: DocumentRemovalOutcome | None = None
 
 
-class SubscriptionReferenceState(WireModel):
-    provider_id: Literal["codex"]
-    metadata_saved: bool
-
-
 class SubscriptionOptionsSnapshot(WireModel):
     schema_version: Literal[1]
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    references: list[SubscriptionReferenceState] = Field(min_length=1, max_length=1)
     xai_client_id_source: Literal["environment", "override", "default", "missing"]
     xai_saved_client_id: str | None = Field(max_length=512)
     xai_default_available: bool
@@ -2061,7 +2055,7 @@ class SubscriptionOptionsSnapshot(WireModel):
 class SubscriptionOptionsRequest(WireModel):
     provider_id: SubscriptionProvider
     provider_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    operation: Literal["reference", "client_id_save", "client_id_reset"]
+    operation: Literal["client_id_save", "client_id_reset"]
     value: str | None = Field(max_length=512)
 
 
@@ -2086,7 +2080,6 @@ class SubscriptionOptionsReceipt(WireModel):
 
 
 class SubscriptionOptionsReview(SubscriptionOptionsRequest):
-    reference_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     action_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     nonce: str = Field(min_length=1, max_length=128)
 
@@ -2395,7 +2388,8 @@ class ProblemFix(WireModel):
     """The one fix offered with a problem (Phase 18). The client words it and
     runs it through the owner that does it in Settings: a channel restart or
     an account sign-in reviewed as there, or opening the exact setting."""
-    kind: Literal["restart_channel", "reconnect_account", "choose_model", "open", "check_again", "choose_folder"]
+    kind: Literal["restart_channel", "reconnect_account", "check_key", "choose_model", "open", "check_again",
+                  "choose_folder"]
     # Where it is fixed by hand, an in-app path ("/settings/access#tunnel").
     href: str | None = Field(max_length=160, pattern=r"^/[A-Za-z0-9/?=&#._:-]{0,159}$")
     # restart_channel: the channel's id; reconnect_account: "google" or "x".
@@ -3026,9 +3020,10 @@ class ActivityEntry(WireModel):
     summary: str = Field(max_length=300)
     level: Literal["", "block", "approve", "auto", "full"]
     outcome: ActivityOutcome
-    decided_by: Literal["none", "person", "reviewer", "hands_off", "rule", "chat_grant", "block", "policy"]
+    decided_by: Literal["none", "person", "reviewer", "hands_off", "rule", "chat_grant", "block", "policy",
+                        "allowance"]
     reason: str = Field(max_length=180)
-    risk: Literal["low", "medium", "high", "critical", "unknown"]
+    risk: Literal["low", "medium", "high", "critical", "unknown", "payment"]
     # Still waiting for the person's answer (an "asked" row that isn't pending was never answered).
     pending: bool
     # The Always allow rule that allowed it ("" when none did).
@@ -3055,7 +3050,7 @@ class ActivityExportRequest(WireModel):
     """The filters the page shows, for the CSV the person saves."""
 
     surface: Literal["", "chat", "workflow", "agent", "goal", "channel", "proactive", "developer"] = ""
-    outcome: Literal["", "needed", "denied", "blocked"] = ""
+    outcome: Literal["", "needed", "denied", "blocked", "payments"] = ""
     q: str = Field(default="", max_length=200)
 
 
@@ -4635,6 +4630,12 @@ class DownloadsMoveView(WireModel):
     leftovers: list[Annotated[str, StringConstraints(max_length=4096)]] = Field(max_length=64)
 
 
+class ProjectsPythonView(WireModel):
+    """The Python Row-Bot installed for the person's code (L3-5): its version and size."""
+    version: str = Field(max_length=40)
+    size_bytes: int = Field(ge=0)
+
+
 class DownloadsLocationView(WireModel):
     """Settings › Storage: where Row-Bot keeps the models and runtimes it downloads (SB1, S8)."""
     path: str = Field(max_length=4096)
@@ -4648,6 +4649,7 @@ class DownloadsLocationView(WireModel):
     move: DownloadsMoveView
     # Choose… opens the desktop app's folder picker on this computer's screen.
     move_available: bool
+    projects_python: ProjectsPythonView | None = None
 
 
 class DownloadsMoveRequest(WireModel):
@@ -4663,6 +4665,45 @@ class DownloadsMovePlan(WireModel):
     drive: str = Field(max_length=300)
     problem: Literal["", "sandbox", "same_place", "inside", "not_writable", "not_enough_space", "busy", "downloading"]
     started: bool
+
+
+StorageAreaId = Literal["chats", "models", "learning", "sandboxes", "videos", "backups", "logs", "duplicates"]
+
+
+class StorageAreaView(WireModel):
+    """One area of Settings › Storage (S1); ``size_bytes`` is None until its first sum finishes."""
+    area_id: StorageAreaId
+    label: str = Field(max_length=80)
+    explanation: str = Field(max_length=300)
+    action: Literal["free_up", "move", "open", "learning", "sandboxes"]
+    size_bytes: int | None = Field(default=None, ge=0)
+    folder: str = Field(max_length=4096)
+
+
+class StorageView(WireModel):
+    """Settings › Storage: each area with its size, and the free space on the data folder's disk."""
+    areas: list[StorageAreaView] = Field(max_length=20)
+    summing: bool
+    free_bytes: int = Field(ge=0)
+    drive: str = Field(max_length=300)
+    # Open folder opens the file manager on this computer's screen.
+    open_available: bool
+
+
+class StorageFreeUpItem(WireModel):
+    words: str = Field(max_length=200)
+    size_bytes: int = Field(ge=0)
+
+
+class StorageFreeUp(WireModel):
+    """What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went)."""
+    area_id: StorageAreaId
+    goes: list[StorageFreeUpItem] = Field(max_length=20)
+    size_bytes: int = Field(ge=0)
+
+
+class StorageOpenResult(WireModel):
+    status: Literal["opened", "unavailable", "not_found"]
 
 
 class DataRestoreReview(WireModel):
@@ -6609,6 +6650,8 @@ class VideoEditPage(WireModel):
 VideoProjectId = Annotated[str, StringConstraints(pattern=r"^vid-[0-9a-f]{8}$")]
 VideoSceneId = Annotated[str, StringConstraints(pattern=r"^s[0-9a-f]{6}$")]
 VideoFootage = Literal["clip", "picture", "ai", "card", "screen"]
+# A scene's shot (V15, ``video_studio.SHOTS``); "" none: the camera follows what was done.
+VideoShot = Literal["", "wide", "medium", "close", "pan", "push"]
 VideoRecipe = Literal["", "film", "youtube", "vlog", "montage", "explainer", "demo", "short"]
 VideoGrade = Literal["natural", "warm", "cinematic", "vivid", "bw"]
 VideoTransitions = Literal["cut", "crossfade"]
@@ -6633,6 +6676,7 @@ class VideoScene(WireModel):
     speed: float = Field(ge=0.25, le=4)
     # [x, y, width, height], each 0 to 1: the region the scene punches in on.
     zoom: list[float] | None = Field(min_length=4, max_length=4)
+    shot: VideoShot = ""
     card: str = Field(max_length=120)
     line: str = Field(max_length=300)
     # Its voice says the line as it is now (else it's voiced again when the video is made).
@@ -6666,6 +6710,8 @@ class VideoSceneWrite(WireModel):
     end: float | None = Field(default=None, ge=0)
     speed: float = Field(default=1, ge=0.25, le=4)
     zoom: list[float] | None = Field(default=None, min_length=4, max_length=4)
+    # Its shot (V15): "" none, the camera follows what was done; left out, a scene keeps its own.
+    shot: VideoShot | None = None
     card: str = Field(default="", max_length=120)
     line: str = Field(default="", max_length=300)
     # Its storyboard card: left out, a scene keeps its own.
@@ -6811,6 +6857,10 @@ class VideoProjectChange(WireModel):
     base: int = Field(ge=1)
     scenes: list[VideoSceneWrite] = Field(min_length=1, max_length=200)
     title: str = Field(default="", max_length=80)
+    # Its music (V12): a sound file of the chat by name, "fit" (made to fit the cut) or "" none; left out, unchanged.
+    music: str | None = Field(default=None, max_length=200)
+    # One of the person's own tracks from any chat (an upload's reference), copied into this one as its music (V15).
+    music_from: str | None = Field(default=None, max_length=200)
     music_volume: float | None = Field(default=None, ge=0, le=1)
     captions: bool | None = None
     brand: bool | None = None
@@ -6856,14 +6906,10 @@ class RowBotSandboxView(WireModel):
     needs_model: bool = False
     # The person's sign-ins it may use, by name (SB4): copied into its own keychain entry when it was made.
     sign_ins: list[str] = Field(max_length=64)
-    # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to its pack.
+    # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to how it began.
     saved_at: float | None = None
-
-
-class SandboxPackView(WireModel):
-    pack: SandboxPack
-    name: str = Field(max_length=80)
-    about: str = Field(default="", max_length=200)
+    # When the idle pass will delete it, unused for 30 days (S4); set a week before, and none once it's started.
+    deletes_at: float | None = None
 
 
 class RowBotSignInView(WireModel):
@@ -6877,7 +6923,6 @@ class RowBotSignInView(WireModel):
 
 class RowBotSandboxPage(WireModel):
     items: list[RowBotSandboxView] = Field(max_length=500)
-    packs: list[SandboxPackView] = Field(max_length=8)
     # The person's sign-ins a new one may use: keys copied, ChatGPT or Grok lent, the Claude plan through their own
     # Claude app (no Claude credential is ever read or copied).
     sign_ins: list[RowBotSignInView] = Field(max_length=64)
@@ -7754,6 +7799,7 @@ class ProviderCredentialState(WireModel):
         "keyring",
         "encrypted_file",
         "api_keys",
+        "shared",
         "unknown",
     ]
     externally_managed: bool
@@ -9586,7 +9632,6 @@ class Command(WireModel):
         "provider.subscription.disconnect",
         "provider.subscription.restore",
         "provider.subscription.import_token",
-        "provider.subscription.reference",
         "provider.subscription.client_id.save",
         "provider.subscription.client_id.reset",
         "provider.subscription.probe",
@@ -9774,7 +9819,6 @@ COMMAND_PAYLOADS = {
     "provider.subscription.disconnect": SubscriptionActionPayload,
     "provider.subscription.restore": SubscriptionActionPayload,
     "provider.subscription.import_token": SubscriptionActionPayload,
-    "provider.subscription.reference": SubscriptionOptionsPayload,
     "provider.subscription.probe": SubscriptionProbePayload,
     "document.remove": DocumentRemovalPayload,
     "document.removal.retry": DocumentRemovalRetryPayload,
@@ -9904,6 +9948,23 @@ class ApprovalPrice(WireModel):
     basis: str = Field(default="", max_length=160)
 
 
+class ApprovalPaymentItem(WireModel):
+    """One thing a payment pays for, with its price in words."""
+
+    name: str = Field(min_length=1, max_length=120)
+    price: str = Field(min_length=1, max_length=64)
+
+
+class ApprovalPayment(WireModel):
+    """The payment card (PAY0): the total in words ("£60.00"), how Row-Bot pays once the person says yes, and a
+    warning only when one applies (an earlier payment to the same payee may have gone through)."""
+
+    total: str = Field(min_length=1, max_length=64)
+    how: str = Field(default="", max_length=320)
+    warning: str = Field(default="", max_length=320)
+    items: list[ApprovalPaymentItem] = Field(default_factory=list, max_length=20)
+
+
 class ApprovalQuestionOption(WireModel):
     """One option of a question card; the recommended one carries its own tag."""
 
@@ -9981,6 +10042,48 @@ class SandboxKeep(WireModel):
     notes: list[str] = Field(default_factory=list, max_length=8)
 
 
+class RowBotSandboxDiagnostics(WireModel):
+    """Copy diagnostics (X8): its logs and settings without a key, and what that is, for the toast."""
+    text: str = Field(max_length=2_000_000)
+    copied: list[str] = Field(max_length=4)
+
+
+class RowBotSandboxItem(WireModel):
+    """One workflow, skill, agent or MCP server a sandbox's pickers offer (X2): its ref and its name."""
+    ref: str = Field(min_length=3, max_length=300)
+    kind: Literal["workflow", "skill", "agent", "mcp"]
+    name: str = Field(min_length=1, max_length=200)
+
+
+class RowBotSandboxItems(WireModel):
+    """What Bring in offers (this Row-Bot's own items) and what "Use in my Row-Bot" offers (the running sandbox's)."""
+    here: list[RowBotSandboxItem] = Field(max_length=800)
+    there: list[RowBotSandboxItem] = Field(max_length=800)
+
+
+class RowBotSandboxBring(WireModel):
+    refs: list[str] = Field(min_length=1, max_length=20)
+
+
+class RowBotSandboxBrought(WireModel):
+    """One line for each item: brought, or why not."""
+    lines: list[str] = Field(max_length=20)
+
+
+class RowBotSandboxKeepRequest(WireModel):
+    ref: str = Field(min_length=3, max_length=300)
+    # The card the person saw: "Use it" writes only that change.
+    binding: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+
+
+class RowBotSandboxKeepView(WireModel):
+    """What keeping it here would change (its card), with the binding Use it sends back; or, in words, why it can't
+    be kept, or that it was kept."""
+    keep: SandboxKeep | None = None
+    binding: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+    said: str = Field(default="", max_length=600)
+
+
 class ApprovalRequired(WireModel):
     status: Literal["waiting_approval"]
     approval_id: OpaqueId | None = None
@@ -10008,6 +10111,8 @@ class ApprovalRequired(WireModel):
     setting_change: SettingChange | None = None
     # A paid picture or video: what it costs, roughly (D4).
     price: ApprovalPrice | None = None
+    # A payment (PAY0): its card shows the total first.
+    payment: ApprovalPayment | None = None
     # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
     sandbox: SandboxAsking | None = None
     sandbox_keep: SandboxKeep | None = None
@@ -11242,6 +11347,15 @@ class Limits(WireModel):
     upload_ttl_seconds: Literal[1800] = 1800
 
 
+class AppearancePreference(WireModel):
+    """The person's appearance (SB2), kept by the server so a new address or browser shows the same look."""
+    version: Literal[1]
+    appearance: Literal["system", "light", "dark"]
+    accent: Literal["blue", "teal", "violet", "amber"]
+    density: Literal["comfortable", "compact"]
+    reduce_transparency: bool
+
+
 class HandshakeView(Choices):
     protocol_version: Literal["1.0"]
     minimum_client_version: Literal["1.0"]
@@ -11274,6 +11388,8 @@ class HandshakeView(Choices):
     # The server's memory limit when it has one (a container's, H12), so Voice and Documents say what
     # fits (U8); null on the desktop.
     memory_limit_bytes: int | None = Field(default=None, ge=1)
+    # The appearance saved here (SB2), or null until the person chooses one.
+    appearance: AppearancePreference | None = None
     native_adapter: NativeAdapter
     limits: Limits
 
@@ -11393,6 +11509,8 @@ class ApprovalView(WireModel):
     setting_change: SettingChange | None = None
     # A paid picture or video: what it costs, roughly (D4).
     price: ApprovalPrice | None = None
+    # A payment (PAY0): its card shows the total first.
+    payment: ApprovalPayment | None = None
     # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
     sandbox: SandboxAsking | None = None
     sandbox_keep: SandboxKeep | None = None
@@ -12580,3 +12698,96 @@ class PlanReviewRequest(WireModel):
     revision: str = Field(default="", max_length=64)
     intent: PlanIntent | Literal[""] = ""
     cleanup: bool = False
+
+
+# ── Payments (preview): Settings › Payments ──────────────────────────────────
+
+PaymentStatus = Literal["quoted", "approved", "credential_requested", "submitting", "paid", "failed", "unsure",
+                        "blocked", "cancelled"]
+PaymentAmount = Annotated[str, StringConstraints(pattern=r"^\d{1,9}(\.\d{1,3})?$")]
+PaymentHost = Annotated[str, StringConstraints(min_length=1, max_length=253)]
+
+
+class PaymentsLinkView(WireModel):
+    """Link on this computer: "missing" (no link-cli), "signed_out" or "signed_in"; always test mode in 5.5."""
+
+    state: Literal["missing", "signed_out", "signed_in"]
+    words: str = Field(max_length=400)
+    install: str = Field(max_length=120)
+    regions: str = Field(max_length=120)
+    test_mode: str = Field(max_length=200)
+
+
+class PaymentsAllowanceView(WireModel):
+    allowance_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    payee_host: PaymentHost
+    per_payment: str = Field(max_length=40)
+    per_month: str = Field(max_length=40)
+    used_this_month: str = Field(max_length=40)
+    ends_at: float
+    paused: bool
+    ended: bool
+
+
+class PaymentsRecordView(WireModel):
+    """One payment and why it ended; the shop's order number, never a card."""
+
+    payment_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    payee_host: PaymentHost
+    total: str = Field(max_length=40)
+    status: PaymentStatus
+    reason: str = Field(max_length=300)
+    way: str = Field(max_length=40)
+    reference: str = Field(max_length=120)
+    at: float
+
+
+class PaymentsView(WireModel):
+    """Settings › Payments. ``available`` is false in a build without the Payments preview."""
+
+    schema_version: Literal[1]
+    available: bool
+    enabled: bool
+    paused: bool
+    # A decimal in ``currency`` ("" until the person sets one).
+    monthly_limit: str = Field(max_length=16)
+    currency: str = Field(pattern=r"^([A-Z]{3})?$")
+    spent_this_month: str = Field(max_length=40)
+    # The part of it Row-Bot can't tell went through ("" when none): counted, and said so.
+    unconfirmed_this_month: str = Field(max_length=40)
+    never_pay: list[PaymentHost] = Field(max_length=100)
+    link_on: bool
+    link: PaymentsLinkView | None
+    allowances: list[PaymentsAllowanceView] = Field(max_length=200)
+    recent: list[PaymentsRecordView] = Field(max_length=50)
+
+
+class PaymentsSettingsChange(WireModel):
+    """A change to some of the settings; what is left out stays as it is."""
+
+    enabled: bool | None = None
+    monthly_limit: PaymentAmount | None = None
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    never_pay: list[PaymentHost] | None = Field(default=None, max_length=100)
+    link: bool | None = None
+
+
+class PaymentsPause(WireModel):
+    paused: bool
+
+
+class PaymentsAllowanceWrite(WireModel):
+    """An allowance the person makes: one payee, a cap a payment and a month, for some days (a year at most)."""
+
+    payee_host: PaymentHost
+    per_payment: PaymentAmount
+    per_month: PaymentAmount
+    days: int = Field(ge=1, le=366)
+
+
+class PaymentsLinkSignIn(WireModel):
+    """Link's own sign-in page and the phrase to check there, or why it couldn't start."""
+
+    url: str = Field(max_length=500)
+    phrase: str = Field(max_length=64)
+    problem: str = Field(max_length=300)

@@ -75,6 +75,12 @@ _LOCAL_APPLICATION_CAPABILITIES = (
 _PRESENTATION_FEATURES = frozenset({"panels", "responsive", "pwa", "compact"})
 
 
+def _payments_preview() -> bool:
+    from row_bot.payments import preview
+
+    return preview()
+
+
 def _hosted() -> bool:
     from row_bot.hosting import hosted_by
 
@@ -399,6 +405,7 @@ _STATUS.update(
         "backup_unavailable": 404,
         "backup_storage_unavailable": 503,
         "backup_storage_full": 507,
+        "attachment_storage_full": 507,
         "data_job_running": 409,
         "custom_tool_draft_unavailable": 404,
         "custom_tool_unavailable": 404,
@@ -780,6 +787,7 @@ _STATUS.update(
     dict.fromkeys(
         (
             "endpoint_unreachable",
+            "endpoint_slow",
             "endpoint_key_rejected",
             "endpoint_key_missing",
             "endpoint_private_address",
@@ -855,6 +863,7 @@ _STATUS.update(
         "skill_offer_changed": 409,
         "skill_draft_busy": 409,
         "skill_draft_private": 409,
+        "skill_draft_payment": 409,
         "skill_draft_no_steps": 409,
         "skill_draft_unavailable": 503,
         "skill_draft_failed": 422,
@@ -1027,8 +1036,6 @@ _STATUS.update(
         (
             "subscription_options_review_invalid",
             "subscription_options_unconfirmed",
-            "subscription_reference_unavailable",
-            "subscription_reference_changed",
         ),
         409,
     )
@@ -1173,6 +1180,8 @@ _STATUS.update(
         "watch_lifetime_max": 409,
         "watch_paused": 409,
         "row_bot_sandbox_refused": 409,
+        # Save would restart a sandbox while one of its chats works: the person is asked first.
+        "row_bot_sandbox_busy": 409,
         "sent_file_unavailable": 404,
         "sent_file_expired": 410,
         "sent_files_gone": 409,
@@ -1722,6 +1731,7 @@ def create_router(
         # Where Row-Bot runs, from this browser's side (U7): "this computer" only when it is.
         from row_bot.hosting import hosted_by, request_place
         from row_bot.server_memory import limit_bytes
+        from row_bot import appearance
 
         kind = request_place(not local_owner)
         host = hosted_by() if kind == "hosted" else None
@@ -1750,6 +1760,8 @@ def create_router(
                     *(_LOCAL_APPLICATION_CAPABILITIES if local_owner else ()),
                     # A known host runs this Row-Bot (H13): its first chat and phone card (U3, U10).
                     *(("hosted",) if _hosted() else ()),
+                    # Settings › Payments, only in a build with the Payments preview.
+                    *(("payments",) if _payments_preview() else ()),
                 ],
                 "presentation_capabilities": sorted(
                     set(body.presentation_features) & _PRESENTATION_FEATURES
@@ -1766,6 +1778,7 @@ def create_router(
                 "sandbox": _is_sandbox(),
                 "place": place,
                 "memory_limit_bytes": limit_bytes(),
+                "appearance": appearance.load(),
                 "native_adapter": {
                     "available": native_window,
                     "proof_required": True,
@@ -4227,7 +4240,6 @@ def create_router(
             )
             return await respond(request, dto.CommandReceipt, result)
         if body.type in {
-            "provider.subscription.reference",
             "provider.subscription.client_id.save",
             "provider.subscription.client_id.reset",
         }:
@@ -6211,11 +6223,10 @@ def create_router(
 
     def _sandbox_page() -> dict[str, Any]:
         from row_bot import sandboxes
-        from row_bot.sandbox_packs import ABOUT, PACKS
 
         inside = sandboxes.is_sandbox()
         return {"items": [] if inside else [sandboxes.view(item) for item in sandboxes.list_sandboxes()],
-                "packs": [{"pack": pack, "name": name, "about": ABOUT.get(pack, "")} for pack, name in PACKS.items()], "available": not inside,
+                "available": not inside,
                 "sign_ins": [] if inside else sandboxes.offered_sign_ins()}
 
     def _wait_page() -> dict:
@@ -6311,7 +6322,7 @@ def create_router(
     # Read by the person's own app only; no tool reads, writes or clears it.
 
     _ACTIVITY_SURFACES = {"", "chat", "workflow", "agent", "goal", "channel", "proactive", "developer"}
-    _ACTIVITY_OUTCOMES = {"", "needed", "denied", "blocked"}
+    _ACTIVITY_OUTCOMES = {"", "needed", "denied", "blocked", "payments"}
 
     @router.get("/activity")
     async def activity_page(request: Request, before: int = 0, limit: int = 50, surface: str = "",
@@ -6443,6 +6454,75 @@ def create_router(
         if len(rule_id) != 12 or any(char not in "0123456789abcdef" for char in rule_id):
             raise ProtocolError("not_found", 404)
         return rule_id
+
+    def _allowance_id(allowance_id: str) -> str:
+        if len(allowance_id) != 32 or any(char not in "0123456789abcdef" for char in allowance_id):
+            raise ProtocolError("not_found", 404)
+        return allowance_id
+
+    @router.get("/payments")
+    async def payments_view(request: Request) -> JSONResponse:
+        """Settings › Payments (preview): the switch, limit, Link, allowances and the latest payments."""
+        await session(request)
+        from row_bot.application.client_payments import read_payments
+
+        return await respond(request, dto.PaymentsView, await call(read_payments))
+
+    @router.put("/payments/settings")
+    async def payments_settings(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.PaymentsSettingsChange, 8 * 1024)
+        from row_bot.application.client_payments import update_settings
+
+        return await respond(request, dto.PaymentsView, await call(update_settings, body.model_dump(exclude_none=True)))
+
+    @router.post("/payments/pause")
+    async def payments_pause(request: Request) -> JSONResponse:
+        """Pause (every payment not yet sent stops) or Resume."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.PaymentsPause, 256)
+        from row_bot.application.client_payments import set_paused
+
+        return await respond(request, dto.PaymentsView, await call(set_paused, body.paused))
+
+    @router.post("/payments/allowances")
+    async def payments_add_allowance(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.PaymentsAllowanceWrite, 1024)
+        from row_bot.application.client_payments import add_allowance
+
+        return await respond(request, dto.PaymentsView, await call(add_allowance, body.model_dump()))
+
+    @router.post("/payments/allowances/{allowance_id}/pause")
+    async def payments_pause_allowance(request: Request, allowance_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.PaymentsPause, 256)
+        from row_bot.application.client_payments import pause_allowance
+
+        return await respond(request, dto.PaymentsView,
+                             await call(pause_allowance, _allowance_id(allowance_id), body.paused))
+
+    @router.delete("/payments/allowances/{allowance_id}")
+    async def payments_delete_allowance(request: Request, allowance_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.client_payments import delete_allowance
+
+        return await respond(request, dto.PaymentsView, await call(delete_allowance, _allowance_id(allowance_id)))
+
+    @router.post("/payments/link/sign-in")
+    async def payments_link_sign_in(request: Request) -> JSONResponse:
+        """Start Link's own sign-in: the person opens its page and checks the phrase there."""
+        await session(request, lane="mutation")
+        from row_bot.application.client_payments import link_sign_in
+
+        return await respond(request, dto.PaymentsLinkSignIn, await call(link_sign_in))
+
+    @router.post("/payments/link/sign-out")
+    async def payments_link_sign_out(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.client_payments import link_sign_out
+
+        return await respond(request, dto.PaymentsView, await call(link_sign_out))
 
     @router.get("/proactive/moments")
     async def proactive_moments(request: Request) -> JSONResponse:
@@ -6609,14 +6689,107 @@ def create_router(
         url = await _sandbox_call(sandboxes.sign_in_url, _row_bot_sandbox_id(sandbox_id))
         return await respond(request, dto.RowBotSandboxLink, {"url": url})
 
+    @router.get("/row-bot-sandboxes/{sandbox_id}/diagnostics")
+    async def row_bot_sandbox_diagnostics(request: Request, sandbox_id: str) -> JSONResponse:
+        """What Copy diagnostics copies (X8): its logs and settings, never a key."""
+        await session(request)
+        from row_bot import sandboxes
+
+        found = await _sandbox_call(sandboxes.diagnostics, _row_bot_sandbox_id(sandbox_id))
+        return await respond(request, dto.RowBotSandboxDiagnostics, found)
+
+    @router.get("/row-bot-sandboxes/{sandbox_id}/items")
+    async def row_bot_sandbox_items(request: Request, sandbox_id: str) -> JSONResponse:
+        """What Bring in and "Use in my Row-Bot" offer (X2); the sandbox's own only while it runs."""
+        await session(request)
+        from row_bot import sandbox_chat, sandbox_items, sandboxes
+
+        def offered(sandbox_id: str) -> dict[str, Any]:
+            item = sandboxes.get(sandbox_id)
+            if item is None:
+                raise sandboxes.SandboxError("That sandbox is no longer here.")
+            there: list[Any] = []
+            if item.status == "running":
+                try:
+                    there = sandbox_chat.signed_in(sandbox_id, sandbox_items.offered_there)
+                except sandbox_chat.SandboxChatError:
+                    logger.warning("A sandbox's items couldn't be read", exc_info=True)
+            return {"here": [asdict(found) for found in sandbox_items.offered_here()],
+                    "there": [asdict(found) for found in there]}
+
+        found = await _sandbox_call(offered, _row_bot_sandbox_id(sandbox_id))
+        return await respond(request, dto.RowBotSandboxItems, found)
+
+    @router.post("/row-bot-sandboxes/{sandbox_id}/bring")
+    async def bring_into_row_bot_sandbox(request: Request, sandbox_id: str) -> JSONResponse:
+        """This Row-Bot's items copied into the running sandbox (X2): never keys, chats or memory."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.RowBotSandboxBring, 16 * 1024)
+        from row_bot import sandbox_chat, sandbox_items, sandboxes
+
+        def brought(sandbox_id: str) -> dict[str, Any]:
+            item = sandboxes.get(sandbox_id)
+            if item is None:
+                raise sandboxes.SandboxError("That sandbox is no longer here.")
+            if item.status != "running":
+                raise sandboxes.SandboxError("Start the sandbox first.")
+            return {"lines": sandbox_items.bring(sandbox_id, body.refs, sandbox_chat.signed_in)}
+
+        return await respond(request, dto.RowBotSandboxBrought,
+                             await _sandbox_call(brought, _row_bot_sandbox_id(sandbox_id)))
+
+    @router.post("/row-bot-sandboxes/{sandbox_id}/keep")
+    async def keep_from_row_bot_sandbox(request: Request, sandbox_id: str) -> JSONResponse:
+        """One of the sandbox's workflows, skills or agents in this Row-Bot (X2). Without a binding, the card: what
+        would change here. With the binding of the card the person saw, Use it: written exactly so, or refused when
+        it changed since."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.RowBotSandboxKeepRequest, 4 * 1024)
+        from row_bot import sandbox_chat, sandbox_items, sandboxes
+
+        def kept(sandbox_id: str) -> dict[str, Any]:
+            item = sandboxes.get(sandbox_id)
+            if item is None:
+                raise sandboxes.SandboxError("That sandbox is no longer here.")
+            if item.status != "running":
+                raise sandboxes.SandboxError("Start the sandbox first.")
+            try:
+                keep = sandbox_items.keep_preview(sandbox_id, body.ref, sandbox_chat.signed_in)
+                what = f'{keep.kind} "{keep.name}"'
+                if not keep.changes:
+                    return {"said": f"Your Row-Bot's {what} is the same already."}
+                binding = keep.binding(sandbox_id)
+                if not body.binding:
+                    changes = [asdict(change) for change in keep.changes]
+                    return {"binding": binding, "keep": {
+                        "name": item.name, "kind": keep.kind, "item": keep.name, "new": keep.new,
+                        "changes": changes, "notes": list(keep.notes)}}
+                if not secrets.compare_digest(binding, body.binding):
+                    return {"said": "It changed since you looked, so nothing was kept. Look again."}
+                sandbox_items.write(keep)
+            except sandbox_chat.SandboxChatError as error:
+                return {"said": str(error)[:600]}
+            return {"said": f"Kept {what} in your Row-Bot."}
+
+        return await respond(request, dto.RowBotSandboxKeepView,
+                             await _sandbox_call(kept, _row_bot_sandbox_id(sandbox_id)))
+
     @router.post("/row-bot-sandboxes/{sandbox_id}/{action}")
     async def act_on_row_bot_sandbox(request: Request, sandbox_id: str, action: str) -> JSONResponse:
         await session(request, lane="mutation")
         from row_bot import sandboxes
 
+        def save_unless_busy(sandbox_id: str) -> Any:
+            from row_bot import sandbox_chat
+
+            item = sandboxes.get(sandbox_id)
+            if item is not None and item.status == "running" and sandbox_chat.busy(sandbox_id):
+                raise ProtocolError("row_bot_sandbox_busy", 409)
+            return sandboxes.save_starting_point(sandbox_id)
+
         run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset,
                "reset-to-pack": lambda sandbox_id: sandboxes.reset(sandbox_id, to_pack=True),
-               "save": sandboxes.save_starting_point}.get(action)
+               "save": save_unless_busy, "save-restart": sandboxes.save_starting_point}.get(action)
         if run is None:
             raise ProtocolError("row_bot_sandbox_unavailable", 404)
         result = await _sandbox_call(run, _row_bot_sandbox_id(sandbox_id))
@@ -6629,6 +6802,15 @@ def create_router(
 
         await _sandbox_call(sandboxes.delete, _row_bot_sandbox_id(sandbox_id))
         return await respond(request, dto.RowBotSandboxPage, await call(_sandbox_page))
+
+    @router.put("/appearance")
+    async def save_appearance(request: Request) -> JSONResponse:
+        """The person's appearance, kept here so every address and browser shows it (SB2)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.AppearancePreference, 1024)
+        from row_bot import appearance
+
+        return await respond(request, dto.AppearancePreference, await call(appearance.save, body.model_dump()))
 
     @router.get("/video-brand")
     async def video_brand_route(request: Request) -> JSONResponse:
@@ -11358,6 +11540,68 @@ def create_router(
         await call(downloads_location.cancel)
         return await respond(request, dto.DownloadsLocationView, await downloads_location_view(request))
 
+    def storage_area(area_id: str, *, free_up: bool = False) -> str:
+        from row_bot import storage_areas
+
+        if storage_areas.area(area_id) is None or (free_up and area_id not in storage_areas.FREE_UP_AREAS):
+            raise ProtocolError("not_found", 404)
+        return area_id
+
+    @router.get("/storage")
+    async def storage_view(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot import storage_areas
+
+        view = await call(storage_areas.view)
+        return await respond(request, dto.StorageView,
+                             {**view, "open_available": on_this_computer(await _context(request))})
+
+    @router.get("/storage/areas/{area_id}/free-up")
+    async def storage_free_up_plan(area_id: str, request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot import storage_areas
+
+        plan = await call(storage_areas.free_up_plan, storage_area(area_id, free_up=True))
+        return await respond(request, dto.StorageFreeUp, plan)
+
+    @router.post("/storage/areas/{area_id}/free-up")
+    async def storage_free_up(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        chosen = storage_area(area_id, free_up=True)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+
+        return await respond(request, dto.StorageFreeUp, await call(storage_areas.free_up, chosen))
+
+    @router.post("/storage/areas/{area_id}/open")
+    async def storage_open(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        # The file manager opens on this computer's screen.
+        require_this_computer(await _context(request))
+        chosen = storage_area(area_id)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+        from row_bot.application.wiki_commands import _open_directory
+
+        return await respond(request, dto.StorageOpenResult, await call(storage_areas.open_folder, chosen,
+                                                                         _open_directory))
+    @router.post("/storage/downloads/python/remove")
+    async def storage_downloads_python_remove(request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        await call(dispatch_validation(request, current))
+        import os
+
+        from row_bot import python_runtime
+        from row_bot.data_paths import DOWNLOADS_DIR_ENV
+
+        if str(os.environ.get(DOWNLOADS_DIR_ENV) or "").strip():
+            raise ProtocolError("action_denied", 403)  # a sandbox's runtimes are its host's
+        try:
+            await call(python_runtime.remove)
+        except python_runtime.PythonRuntimeError as error:
+            raise ProtocolError("projects_python_in_use") from error
+        return await respond(request, dto.DownloadsLocationView, await downloads_location_view(request))
+
     @router.get("/data/backup/download")
     async def data_backup_download(request: Request, name: str | None = None) -> Response:
         """The last backup, for a device that can't open the Backups folder.
@@ -12406,6 +12650,7 @@ def create_router(
                 "x_post",
                 "setting_change",
                 "price",
+                "payment",
                 "sandbox",
                 "sandbox_keep",
                 "policy_revision",
@@ -12568,7 +12813,7 @@ def create_router(
             heartbeat = started = checked = security.clock()
             # How it ended, for the log (#568): a dropped window left no trace before.
             ended = "the window went away, or Row-Bot is stopping"
-            logger.debug("Event stream opened (session %s)", current.id[:8])
+            logger.info("Event stream opened (session %s)", current.id[:8])
             try:
                 # Flush the accepted stream even when replay is empty; an idle
                 # connection need not wait for the periodic heartbeat.
@@ -12633,8 +12878,8 @@ def create_router(
                 return
             finally:
                 security.leave_stream(sub)
-                logger.debug("Event stream ended after %.0f s: %s (session %s)",
-                             security.clock() - started, ended, current.id[:8])
+                logger.info("Event stream ended after %.0f s: %s (session %s)",
+                            security.clock() - started, ended, current.id[:8])
 
         return StreamingResponse(
             stream(), media_type="text/event-stream", headers=HEADERS
@@ -12654,7 +12899,7 @@ def create_router(
             sent: tuple[str, int] | None = None
             heartbeat = started = security.clock()
             ended = "the window went away, or Row-Bot is stopping"
-            logger.debug("Live stream opened (session %s)", current.id[:8])
+            logger.info("Live stream opened (session %s)", current.id[:8])
             try:
                 yield ": connected\n\n"
                 while not await request.is_disconnected():
@@ -12674,8 +12919,8 @@ def create_router(
                 return
             finally:
                 security.leave_live(current)
-                logger.debug("Live stream ended after %.0f s: %s (session %s)",
-                             security.clock() - started, ended, current.id[:8])
+                logger.info("Live stream ended after %.0f s: %s (session %s)",
+                            security.clock() - started, ended, current.id[:8])
 
         return StreamingResponse(
             stream(), media_type="text/event-stream", headers=HEADERS
@@ -12876,6 +13121,24 @@ def create_router(
         return Response(
             data,
             media_type="image/png",
+            headers={
+                **HEADERS,
+                "Content-Disposition": "inline",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+            },
+        )
+
+    @router.get("/attachments/{reference}/webm")
+    async def attachment_webm(reference: str, request: Request) -> Response:
+        """A video attachment as WebM, for a player that can't play its H.264 (G1); made once, then kept."""
+        current = await session(request, lane="view")
+        from row_bot.application.attachments import read_attachment_webm
+
+        data = await call(read_attachment_webm, reference)
+        security.session(await _context(request), current.id, current.csrf)
+        return Response(
+            data,
+            media_type="video/webm",
             headers={
                 **HEADERS,
                 "Content-Disposition": "inline",

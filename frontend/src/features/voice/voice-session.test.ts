@@ -303,3 +303,99 @@ it('hears which chosen cloud speech parts run locally for now, and a cloud failu
     /voice service didn’t answer, so that stays on screen/,
   );
 });
+
+it('waiting on the microphone prompt says so, and the call starts with a fresh ticket (VF4)', async () => {
+  vi.useFakeTimers();
+  const { session, sockets, audio, deps } = setup();
+  let allow = () => {};
+  audio.startCapture.mockImplementationOnce(
+    (callbacks) =>
+      new Promise<void>((resolve) => {
+        audio.capture = callbacks;
+        allow = resolve;
+      }),
+  );
+  const started = session.start();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(session.getSnapshot().askingMic).toBeFalsy();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(session.getSnapshot()).toMatchObject({
+    orb: 'connecting',
+    askingMic: true,
+  });
+  expect(sockets).toHaveLength(0);
+
+  allow();
+  await started;
+  expect(session.getSnapshot().askingMic).toBe(false);
+  expect(deps.ticket).toHaveBeenCalledOnce();
+  sockets[0].open();
+  expect(sockets[0].json()[0]).toEqual({
+    type: 'hello',
+    ticket: 'second-ticket-xxxxxxxxxxxxxxxxxxxx',
+  });
+});
+
+it('a cold start keeps what the person says from the microphone’s opening and sends it once the host listens', async () => {
+  const { session, sockets, audio } = setup();
+  const frames = Array.from({ length: 800 }, (_, index) => {
+    const frame = new ArrayBuffer(640);
+    new Int16Array(frame)[0] = index;
+    return frame;
+  });
+  const said = (from: number, to: number) => frames.slice(from, to);
+  const audioSent = (socket: FakeSocket) =>
+    socket.sent.filter((item) => item instanceof ArrayBuffer);
+
+  // Speech from t=0: before the socket opens, and while the host loads its models.
+  await session.start();
+  said(0, 10).forEach((frame) => audio.capture?.frame(frame));
+  const socket = sockets[0];
+  socket.open();
+  socket.emit({ type: 'state', state: 'connecting', muted: false });
+  said(10, 800).forEach((frame) => audio.capture?.frame(frame));
+  expect(audioSent(socket)).toEqual([]);
+  expect(socket.sent).toEqual([expect.stringContaining('"hello"')]);
+
+  // The host listens: the last 15 s go first, in order, then live audio.
+  socket.emit({ type: 'ready', output_sample_rate: 24000 });
+  socket.emit({ type: 'state', state: 'listening', muted: false });
+  expect(audioSent(socket)).toEqual(said(50, 800));
+  socket.bufferedAmount = 400 * 1024; // the backlog still going out on a slow link
+  const live = new ArrayBuffer(640);
+  audio.capture?.frame(live);
+  expect(audioSent(socket).at(-1)).toBe(live);
+
+  // Once it has gone, a slow link drops live audio again rather than queue it.
+  socket.bufferedAmount = 0;
+  audio.capture?.frame(new ArrayBuffer(640));
+  socket.bufferedAmount = 100 * 1024;
+  audio.capture?.frame(new ArrayBuffer(640));
+  expect(audioSent(socket)).toHaveLength(750 + 2);
+});
+
+it('a cold start keeps nothing said while muted, and a paused host gets none of it', async () => {
+  const { session, sockets, audio } = setup();
+  await session.start();
+  const socket = sockets[0];
+  socket.open();
+  session.setMuted(true);
+  audio.capture?.frame(new ArrayBuffer(640));
+  session.setMuted(false);
+  const heard = new ArrayBuffer(640);
+  audio.capture?.frame(heard);
+  socket.emit({ type: 'state', state: 'listening', muted: false });
+  expect(socket.sent.filter((item) => item instanceof ArrayBuffer)).toEqual([
+    heard,
+  ]);
+
+  const paused = setup();
+  await paused.session.start();
+  paused.sockets[0].open();
+  paused.audio.capture?.frame(new ArrayBuffer(640));
+  paused.sockets[0].emit({ type: 'state', state: 'paused', muted: false });
+  paused.sockets[0].emit({ type: 'state', state: 'listening', muted: false });
+  expect(
+    paused.sockets[0].sent.some((item) => item instanceof ArrayBuffer),
+  ).toBe(false);
+});

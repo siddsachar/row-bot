@@ -58,7 +58,8 @@ class LauncherControlServer:
     the native launcher starts the active version again (an update switch).
     Opening the window (a second start of Row-Bot on the same data folder)
     needs its own token, published in the data folder's launcher state and
-    good for nothing else.
+    good for nothing else. Quitting (``row-bot --quit``, or Windows closing
+    Row-Bot.exe politely) has a token of its own the same way (VF8).
     """
 
     def __init__(
@@ -68,6 +69,7 @@ class LauncherControlServer:
         shutdown_launcher: Callable[[], None] | None = None,
         open_window: Callable[[], bool] | None = None,
         relaunch_launcher: Callable[[], None] | None = None,
+        quit_launcher: Callable[[], None] | None = None,
         secret: str | None = None,
         now: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -75,8 +77,10 @@ class LauncherControlServer:
         self.shutdown_launcher = shutdown_launcher
         self.open_window = open_window
         self.relaunch_launcher = relaunch_launcher
+        self.quit_launcher = quit_launcher
         self.secret = secret or secrets.token_urlsafe(32)
         self.open_token = secrets.token_urlsafe(32)
+        self.quit_token = secrets.token_urlsafe(32)
         self._now = now
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -145,6 +149,11 @@ class LauncherControlServer:
                 if not _is_loopback(self.client_address[0]):
                     self._respond(403, {"ok": False, "error": "loopback_required"})
                     return
+                # Only Row-Bot's own processes call this; a web page posting to loopback
+                # always carries an Origin, and is never let in (VF8).
+                if self.headers.get("Origin") is not None:
+                    self._respond(403, {"ok": False, "error": "browser_refused"})
+                    return
                 routes = {
                     "/v1/restart-child": (controller.restart_child, controller.secret),
                     "/v1/shutdown-launcher": (
@@ -153,6 +162,7 @@ class LauncherControlServer:
                     ),
                     "/v1/open-window": (controller.open_window, controller.open_token),
                     "/v1/relaunch": (controller.relaunch_launcher, controller.secret),
+                    "/v1/quit": (controller.quit_launcher, controller.quit_token),
                 }
                 callback, token = routes.get(self.path, (None, ""))
                 if callback is None:
@@ -192,6 +202,7 @@ class LauncherControlServer:
                     name={
                         "/v1/shutdown-launcher": "row-bot-launcher-shutdown",
                         "/v1/relaunch": "row-bot-launcher-relaunch",
+                        "/v1/quit": "row-bot-launcher-quit",
                     }.get(self.path, "row-bot-child-restart"),
                 ).start()
 
@@ -283,8 +294,19 @@ def request_open_window(
     port: int, token: str, *, timeout: float = 3.0
 ) -> LauncherControlStatus:
     """Ask the launcher that owns this data folder to show Row-Bot."""
+    return _request_with_token("/v1/open-window", port, token, timeout)
+
+
+def request_quit(port: int, token: str, *, timeout: float = 3.0) -> LauncherControlStatus:
+    """Ask the launcher that owns this data folder to quit, as the tray's Quit does (VF8)."""
+    return _request_with_token("/v1/quit", port, token, timeout)
+
+
+def _request_with_token(
+    path: str, port: int, token: str, timeout: float
+) -> LauncherControlStatus:
     request = urllib.request.Request(
-        f"http://127.0.0.1:{int(port)}/v1/open-window",
+        f"http://127.0.0.1:{int(port)}{path}",
         data=b"",
         method="POST",
         headers={
@@ -316,4 +338,5 @@ __all__ = [
     "request_launcher_relaunch",
     "request_launcher_restart",
     "request_open_window",
+    "request_quit",
 ]

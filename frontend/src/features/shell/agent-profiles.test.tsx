@@ -45,7 +45,11 @@ it('opens the reviewed profile library rather than a text summary (B10)', () => 
   const onStartProfileChat = vi.fn();
   openAgentProfiles({
     overlay,
-    controller: {} as ClientController,
+    controller: {
+      getSnapshot: () => ({
+        handshake: { sandbox: false, place: { kind: 'this_computer' } },
+      }),
+    } as unknown as ClientController,
     session,
     returnFocusTo: opener,
     onStartProfileChat,
@@ -61,5 +65,9 @@ it('opens the reviewed profile library rather than a text summary (B10)', () => 
   if (!isValidElement<{ profilesOnly?: boolean }>(content))
     throw new Error('Expected a rendered profile library');
   expect(content.type).toBe(GoalProfileSettings);
-  expect(content.props).toMatchObject({ profilesOnly: true, session });
+  expect(content.props).toMatchObject({
+    profilesOnly: true,
+    session,
+    sandboxesHere: true,
+  });
 });

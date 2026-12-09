@@ -962,6 +962,18 @@ def test_workspace_folder_uses_ephemeral_local_owner_grant_without_path_input(ap
     [
         ("tts.install", "Download and install Kokoro speech output locally"),
         ("sensevoice.install", "Download and install SenseVoice Small locally"),
+        (
+            "tts.remove",
+            "Delete Row-Bot's copy of the Kokoro read-aloud voices; you can download them again later",
+        ),
+        (
+            "whisper.remove",
+            "Delete Row-Bot's copies of the Whisper speech models; you can download one again later",
+        ),
+        (
+            "sensevoice.remove",
+            "Delete Row-Bot's copy of SenseVoice Small; you can download it again later",
+        ),
     ],
 )
 def test_voice_actions_are_passive_during_review_and_execute_once(

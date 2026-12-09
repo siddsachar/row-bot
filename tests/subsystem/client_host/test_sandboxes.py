@@ -1,7 +1,8 @@
-"""Sandboxes (5.3.1 B4): a second Row-Bot on its own data folder, port and workspace, on made-up data.
+"""Sandboxes (5.3.1 B4): a second Row-Bot on its own data folder, port and workspace, starting empty.
 
-Nothing of the real profile reaches one but the sign-ins the person lends it when it's made (SB4):
-its environment carries no keys, tokens or Row-Bot settings of this one, its data folder and
+Nothing of the real profile reaches one but the sign-ins the person lends it when it's made (SB4)
+and their preferences (SB2, never a secret): its environment carries no keys, tokens or Row-Bot
+settings of this one, its data folder and
 workspace are its own, and the real data folder is private to it. The deterministic tests run a
 fake process and an in-memory keychain; one slow test starts a real sandbox.
 """
@@ -198,6 +199,36 @@ def test_a_sandbox_starts_from_its_pack_runs_stops_resets_and_goes(fake_process,
         sandboxes.start(sandbox.sandbox_id)
 
 
+def test_an_unused_sandbox_gets_a_weeks_notice_then_goes_and_using_it_keeps_it(fake_process, home):
+    """S4: unused for 23 days, a sandbox is given notice; it's deleted once a week has passed since and it's still
+    unused (so a person away for two months still gets the week). Starting it keeps it; a running one is never
+    touched."""
+    import time
+
+    day = 86400.0
+    now = time.time()
+    gone, kept, busy = (sandboxes.create(name) for name in ("Gone", "Kept", "Busy"))
+    for sandbox, idle_days in ((gone, 60), (kept, 24), (busy, 40)):
+        sandboxes._set(sandbox.sandbox_id, created_at=now - idle_days * day)
+    sandboxes.start(busy.sandbox_id)
+    assert sandboxes.wait_running(busy.sandbox_id, 10).status == "running"
+
+    deleted, noticed = sandboxes.sweep_idle(now=now)
+
+    assert deleted == [] and sorted(name for name, _when in noticed) == ["Gone", "Kept"]
+    assert all(when == pytest.approx(now + 7 * day, abs=5) for _name, when in noticed)
+    assert sandboxes.view(sandboxes.get(gone.sandbox_id))["deletes_at"] == pytest.approx(now + 7 * day, abs=5)
+
+    sandboxes.start(kept.sandbox_id)
+    sandboxes.stop(kept.sandbox_id)
+    assert sandboxes.view(sandboxes.get(kept.sandbox_id))["deletes_at"] is None
+    assert sandboxes.sweep_idle(now=now + 6 * day) == ([], [])
+
+    assert sandboxes.sweep_idle(now=now + 7 * day + 60) == (["Gone"], [])
+    assert sandboxes.get(gone.sandbox_id) is None
+    assert {item.name for item in sandboxes.list_sandboxes()} == {"Kept", "Busy"}
+
+
 def test_only_known_packs_and_no_cap_on_how_many(home):
     with pytest.raises(sandboxes.SandboxError, match="one of"):
         sandboxes.create("x", "bank-accounts")
@@ -213,7 +244,12 @@ def test_settings_list_create_start_and_delete_sandboxes_but_a_sandbox_starts_no
         page = client.get("/api/v1/row-bot-sandboxes", headers=headers)
         assert page.status_code == 200, page.text
         assert page.json()["available"] and page.json()["items"] == []
-        assert [pack["pack"] for pack in page.json()["packs"]] == ["empty", "shop", "charity", "paperwork", "code"]
+        assert "packs" not in page.json(), "no screen offers a made-up pack"
+        # A new one starts empty, called a sandbox; the API still takes a pack (the sandbox tool's demos).
+        plain = client.post("/api/v1/row-bot-sandboxes", headers=headers, json={"sign_ins": []})
+        assert plain.status_code == 200, plain.text
+        assert (plain.json()["name"], plain.json()["pack"]) == ("Sandbox", "empty")
+        assert client.delete(f"/api/v1/row-bot-sandboxes/{plain.json()['sandbox_id']}", headers=headers).status_code == 200
         created = client.post("/api/v1/row-bot-sandboxes", headers=headers, json={"name": "Demo", "pack": "code"})
         assert created.status_code == 200, created.text
         box = created.json()["sandbox_id"]
@@ -452,6 +488,18 @@ def test_save_keeps_it_as_it_is_so_reset_goes_back_there_with_the_sign_in_it_has
     assert not (workspace / "notes.txt").exists() and not (data / "threads.db").exists()
     assert (workspace / "app" / "index.html").is_file() and sandboxes.model(box) == "model:openai:gpt-5.5"
     assert "starting point" not in browser_tool.sandbox("list")
+
+
+def test_an_unnamed_sandbox_is_the_sandbox_never_the_sandbox_sandbox(fake_process, home):
+    """An unnamed new one is called Sandbox. A line naming it says "the Sandbox", as it does for a name the person
+    gave that ends in sandbox; its list line doesn't call it empty, which is how it began, not what it holds."""
+    from row_bot.tools import browser_tool
+
+    box = sandboxes.create("")
+    assert (box.name, box.pack) == ("Sandbox", "empty")
+    assert f'Sandbox {box.sandbox_id}: "Sandbox", stopped' in browser_tool.sandbox("list")
+    assert [sandboxes.called(name) for name in ("Sandbox", "Test sandbox", "Invoice trial")] == [
+        "Sandbox", "Test sandbox", "Invoice trial sandbox"]
 
 
 def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_process, home, monkeypatch):
@@ -1185,3 +1233,192 @@ def test_row_bot_signs_in_to_a_sandbox_once_per_run_like_a_window(fake_process, 
     sandboxes.wait_running(box.sandbox_id, 5)
     assert sandbox_chat.client(box.sandbox_id, transport=transport) is not first, "a new run signs in again"
     assert asked == [box.sandbox_id, box.sandbox_id]
+
+
+def test_a_sandbox_starts_with_this_row_bots_preferences_and_none_of_its_secrets_or_data(fake_process, home):
+    """SB2: its look, voice, speech language, vision, context sizes and media models; never keys, chats or paths."""
+    host = home / "data"
+    host.mkdir(parents=True, exist_ok=True)
+    look = {"version": 1, "appearance": "dark", "accent": "teal", "density": "comfortable",
+            "reduce_transparency": True}
+    (host / "appearance.json").write_text(json.dumps(look), encoding="utf-8")
+    (host / "voice_runtime_settings.json").write_text(json.dumps({"speech_language": "fr"}), encoding="utf-8")
+    (host / "tts_settings.json").write_text(json.dumps({"voice": "bf_emma", "speed": 1.2}), encoding="utf-8")
+    (host / "model_settings.json").write_text(json.dumps({"model": "model:openai:gpt-6", "context_size": 65536}),
+                                              encoding="utf-8")
+    (host / "tools_config.json").write_text(json.dumps({
+        "tools": {"image_gen": True, "filesystem": True, "gmail": True},
+        "tool_configs": {"image_gen": {"model": "openai/gpt-image-2"}, "filesystem": {"workspace_root": str(home)},
+                         "gmail": {"credentials_path": str(home / "gmail.json")}}}), encoding="utf-8")
+    (host / "api_keys.json").write_text("{}", encoding="utf-8")
+    (host / "threads.db").write_bytes(b"chats")
+
+    box = sandboxes.create("Demo", "shop")
+    data = sandboxes._folder(box.sandbox_id) / "data"
+
+    assert json.loads((data / "appearance.json").read_text(encoding="utf-8")) == look
+    assert json.loads((data / "voice_runtime_settings.json").read_text(encoding="utf-8"))["speech_language"] == "fr"
+    assert json.loads((data / "tts_settings.json").read_text(encoding="utf-8"))["voice"] == "bf_emma"
+    assert json.loads((data / "model_settings.json").read_text(encoding="utf-8")) == {"context_size": 65536}, (
+        "its chat model comes from its own sign-ins")
+    assert json.loads((data / "tools_config.json").read_text(encoding="utf-8")) == {
+        "tools": {"image_gen": True}, "tool_configs": {"image_gen": {"model": "openai/gpt-image-2"}}}
+    assert not (data / "api_keys.json").exists() and not (data / "threads.db").exists()
+
+    (host / "appearance.json").write_text(json.dumps({**look, "accent": "amber"}), encoding="utf-8")
+    (data / "appearance.json").write_text(json.dumps({**look, "accent": "violet"}), encoding="utf-8")
+    sandboxes.reset(box.sandbox_id)
+    assert json.loads((data / "appearance.json").read_text(encoding="utf-8"))["accent"] == "amber", (
+        "back to its pack, it takes this Row-Bot's preferences as they are then")
+
+
+def test_a_sandbox_keeps_its_port_across_restarts_unless_something_else_took_it(fake_process, home):
+    """SB3: its sign-in tabs and bookmarks keep working."""
+    import socket
+
+    box = sandboxes.create("Demo", "shop")
+    first = sandboxes.start(box.sandbox_id).port
+    sandboxes.stop(box.sandbox_id)
+    assert sandboxes.start(box.sandbox_id).port == first
+    sandboxes.stop(box.sandbox_id)
+    sandboxes.reset(box.sandbox_id)
+    assert sandboxes.start(box.sandbox_id).port == first, "a reset keeps its address too"
+    sandboxes.stop(box.sandbox_id)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as other:
+        other.bind(("127.0.0.1", first))
+        other.listen()
+        moved = sandboxes.start(box.sandbox_id).port
+    assert moved and moved != first
+    sandboxes.stop(box.sandbox_id)
+    assert sandboxes.get(box.sandbox_id).home_port == moved, "and keeps the new one from then on"
+
+
+def test_deleting_a_sandbox_removes_the_keys_it_saved_itself_and_only_its_own(fake_process, lent, monkeypatch):
+    """Keys saved inside a sandbox (a channel's token, a plugin's key) used to stay in the keychain after Delete."""
+    from row_bot import secret_store
+
+    host_service = secret_store.service_name_for(Path(os.environ["ROW_BOT_DATA_DIR"]))
+    secret_store.set_secret("TELEGRAM_BOT_TOKEN", "host-token", namespace="channels:telegram", service=host_service)
+    box = sandboxes.create("Demo", "shop", sign_ins=["openrouter"])
+    data = sandboxes._folder(box.sandbox_id) / "data"
+    own = secret_store.service_name_for(data)
+
+    def inside(save) -> None:  # As the sandbox's own process saves: its own data folder, marked a sandbox.
+        with monkeypatch.context() as scope:
+            scope.setenv("ROW_BOT_DATA_DIR", str(data))
+            scope.setenv(sandboxes.SANDBOX_ENV, "1")
+            save()
+
+    inside(lambda: secret_store.set_secret("TELEGRAM_BOT_TOKEN", "box-token", namespace="channels:telegram",
+                                           service=own))
+    inside(lambda: secret_store.set_secret("acme:token", "box-plugin", namespace="plugin_secrets", service=own))
+    noted = (data / secret_store.SANDBOX_ENTRIES).read_text(encoding="utf-8")
+    assert "box-token" not in noted and "box-plugin" not in noted, "names only, never a value"
+
+    sandboxes.reset(box.sandbox_id)
+    assert (data / secret_store.SANDBOX_ENTRIES).is_file(), "a reset keeps its sign-ins, so their names too"
+    sandboxes.delete(box.sandbox_id)
+
+    assert lent.get_password(own, "channels:telegram:TELEGRAM_BOT_TOKEN") is None
+    assert lent.get_password(own, "plugin_secrets:acme:token") is None
+    assert _sandbox_key(lent, box.sandbox_id, "OPENROUTER_API_KEY") is None, "the copied key goes too"
+    assert lent.get_password(host_service, "channels:telegram:TELEGRAM_BOT_TOKEN") == "host-token"
+
+
+def test_settings_save_asks_before_restarting_a_sandbox_whose_chat_is_working(service, talking,  # noqa: F811
+                                                                              monkeypatch):
+    """Save restarts a running sandbox: while a chat there works or waits on the person, they are asked first."""
+    box, talk = talking
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        asked = client.post(f"/api/v1/row-bot-sandboxes/{box}/save", headers=headers)
+        assert (asked.status_code, asked.json()["code"]) == (409, "row_bot_sandbox_busy"), asked.text
+        assert sandboxes.get(box).status == "running" and not sandboxes.get(box).saved_at, "nothing stopped"
+
+        anyway = client.post(f"/api/v1/row-bot-sandboxes/{box}/save-restart", headers=headers)
+        assert anyway.status_code == 200, anyway.text
+        assert anyway.json()["saved_at"]
+
+        talk.waits = []
+        sandboxes.wait_running(box, 5)
+        idle = client.post(f"/api/v1/row-bot-sandboxes/{box}/save", headers=headers)
+        assert idle.status_code == 200, "an idle one is saved at once"
+
+
+def test_settings_brings_items_in_and_uses_one_only_as_its_card_showed(service, keeping, monkeypatch):  # noqa: F811
+    """X2 in Settings: Bring in copies the picked items into the running sandbox; Use in my Row-Bot shows the card
+    first and writes only that change, and nothing when it changed since."""
+    from row_bot import sandbox_items
+    from row_bot.sandbox_items import Offered
+
+    box, keep, written = keeping
+    monkeypatch.setattr(sandbox_items, "offered_here", lambda: [Offered("skill:order_notes", "skill", "Order notes")])
+    monkeypatch.setattr(sandbox_items, "offered_there",
+                        lambda _client: [Offered("workflow:Email replies", "workflow", "Email replies")])
+    brought: list = []
+    monkeypatch.setattr(sandbox_items, "bring", lambda _box, refs, _signed_in: brought.append(refs) or [
+        f"Brought {ref}." for ref in refs])
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        items = client.get(f"/api/v1/row-bot-sandboxes/{box}/items", headers=headers)
+        assert items.status_code == 200, items.text
+        assert items.json() == {"here": [{"ref": "skill:order_notes", "kind": "skill", "name": "Order notes"}],
+                                "there": [{"ref": "workflow:Email replies", "kind": "workflow",
+                                           "name": "Email replies"}]}
+
+        sent = client.post(f"/api/v1/row-bot-sandboxes/{box}/bring", headers=headers,
+                           json={"refs": ["skill:order_notes"]})
+        assert sent.json() == {"lines": ["Brought skill:order_notes."]} and brought == [["skill:order_notes"]]
+
+        card = client.post(f"/api/v1/row-bot-sandboxes/{box}/keep", headers=headers,
+                           json={"ref": "workflow:Email replies"}).json()
+        assert card["keep"]["changes"] == [{"label": "Added step 2", "before": "", "after": "Sign each reply."}]
+        assert card["keep"]["notes"] == ["Not copied: its approval level in the sandbox (Hands-off)."]
+        assert written == [], "the card alone writes nothing"
+
+        stale = client.post(f"/api/v1/row-bot-sandboxes/{box}/keep", headers=headers,
+                            json={"ref": "workflow:Email replies", "binding": "0" * 64}).json()
+        assert stale["said"].startswith("It changed since you looked") and written == []
+
+        kept = client.post(f"/api/v1/row-bot-sandboxes/{box}/keep", headers=headers,
+                           json={"ref": "workflow:Email replies", "binding": card["binding"]}).json()
+        assert kept["said"] == 'Kept workflow "Email replies" in your Row-Bot.' and written == [keep]
+
+        sandboxes.stop(box)
+        stopped = client.post(f"/api/v1/row-bot-sandboxes/{box}/bring", headers=headers,
+                              json={"refs": ["skill:order_notes"]})
+        assert (stopped.status_code, stopped.json()["code"]) == (409, "row_bot_sandbox_refused")
+        assert client.get(f"/api/v1/row-bot-sandboxes/{box}/items", headers=headers).json()["there"] == []
+
+def test_copy_diagnostics_gives_its_logs_and_settings_without_a_key_and_says_what(service, fake_process,  # noqa: F811
+                                                                                   home):
+    """X8: what the row's Copy diagnostics copies; never a key, a token or the person's user folder name."""
+    box = sandboxes.create("Demo", "shop")
+    folder = sandboxes._folder(box.sandbox_id)
+    secret = "sk-proj-" + "a1B2" * 10
+    (folder / "sandbox.log").write_text(
+        f"Started on 127.0.0.1\nOPENAI_API_KEY={secret}\nBad request with Bearer {secret}\n"
+        "Reading C:\\Users\\pat\\Documents\\notes.md\n", encoding="utf-8")
+    logs = folder / "data" / "logs"
+    logs.mkdir(parents=True)
+    (logs / "row_bot.log").write_text("".join(f"line {n}\n" for n in range(500)), encoding="utf-8")
+    (folder / "data" / "model_settings.json").write_text(
+        json.dumps({"context_size": 65536, "api_key": secret, "endpoints": [{"token": secret, "port": 11434}]}),
+        encoding="utf-8")
+
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        found = client.get(f"/api/v1/row-bot-sandboxes/{box.sandbox_id}/diagnostics", headers=headers)
+        assert found.status_code == 200, found.text
+        gone = client.get("/api/v1/row-bot-sandboxes/box-00000000/diagnostics", headers=headers)
+        assert gone.status_code == 404
+
+    body = found.json()
+    assert body["copied"] == ["its start-up log", "its Row-Bot log", "1 settings file"]
+    text = body["text"]
+    assert secret not in text and "a1B2a1B2" not in text and "pat" not in text
+    assert "Started on 127.0.0.1" in text and "notes.md" in text
+    assert "line 499" in text and "line 299" not in text, "the end of a long log only"
+    assert '"context_size": 65536' in text and '"port": 11434' in text
+

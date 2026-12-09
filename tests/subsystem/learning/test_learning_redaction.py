@@ -124,6 +124,22 @@ def test_a_tool_call_with_a_key_and_a_reply_echoing_a_token_leave_no_secret_anyw
     assert arguments["api_key"] == arguments["password"] == arguments["headers"] == redaction.REDACTED
 
 
+def test_an_unsaved_opencode_key_in_a_tool_result_is_stored_redacted(writer, chats, learning_on):
+    """An oc_sk_ key that is neither pasted nor saved (a file the model read, a tool's output) is caught by its
+    shape, as prose and as an env-style line."""
+    key = "_".join(("oc", "sk", "Ab3dEf0123456789GhIjKlMn"))
+    chats.chat("chat-oc")
+    turn = writer.begin_turn(thread_id="chat-oc", surface="normal_chat", person_message=True)
+    call = {"id": "c1", "name": "read_file", "args": {"path": ".env"}}
+    writer.tool_call(turn, call=call, result=ToolMessage(
+        content=f"here is my key {key}\nOPENCODE_API_KEY={key}\n", tool_call_id="c1"))
+    writer.end_turn(turn, "completed")
+    writer.drain()
+
+    blobs, records = all_blob_text(learning_on), all_record_text(learning_on)
+    assert blobs and key not in blobs and key not in records
+
+
 def test_nothing_redacted_is_exact(writer, chats, learning_on):
     chats.chat("chat-1")
     turn = writer.begin_turn(thread_id="chat-1", surface="normal_chat")

@@ -1,7 +1,7 @@
-"""Made-up data packs a Sandbox starts with (5.3.1 B4): files for its workspace, nothing real.
+"""Made-up data packs a Sandbox may start with (5.3.1 B4): files for its workspace, nothing real.
 
-Every name, address, number and document here is invented for trying Row-Bot out, filming demos
-and showing it to someone without anyone's own data.
+A new sandbox starts empty; no screen offers these. They stay for the API and the sandbox tool (filming
+demos), and every name, address, number and document here is invented.
 """
 
 from __future__ import annotations
@@ -12,14 +12,6 @@ PACKS: dict[str, str] = {
     "charity": "Charity documents",
     "paperwork": "Household paperwork",
     "code": "Sample code",
-}
-# What each one holds, under its name in Settings.
-ABOUT: dict[str, str] = {
-    "empty": "Nothing in its workspace yet.",
-    "shop": "A made-up tea shop, with its own web app, orders and an inbox.",
-    "charity": "A made-up charity's annual report draft, donations and volunteer rota.",
-    "paperwork": "Made-up energy bill, insurance renewal and council tax letters.",
-    "code": "A small to-do app in Python, with its tests.",
 }
 
 FILES: dict[str, dict[str, str]] = {
@@ -32,16 +24,16 @@ FILES: dict[str, dict[str, str]] = {
             "`outbox/`, named after the email it answers.\n"
         ),
         "app/index.html": (
-            "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
-            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-            "<title>Fernleaf Teas</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n"
-            "<header><h1>Fernleaf Teas</h1><a href=\"#basket\" id=\"basket-link\">Basket (0)</a></header>\n"
-            "<main>\n<h2>Our teas</h2>\n<ul id=\"products\"></ul>\n"
-            "<section id=\"basket\"><h2>Basket</h2><ul id=\"basket-items\"></ul>\n"
-            "<form id=\"checkout\"><label>Name <input name=\"name\" required></label>\n"
-            "<label>Email <input name=\"email\" type=\"email\" required></label>\n"
-            "<button type=\"submit\">Place order</button></form>\n<p id=\"thanks\" hidden>Thank you! "
-            "Your order is on its way.</p></section>\n</main>\n<script src=\"app.js\"></script>\n</body>\n</html>\n"
+            '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+            '<title>Fernleaf Teas</title>\n<link rel="stylesheet" href="style.css">\n</head>\n<body>\n'
+            '<header><h1>Fernleaf Teas</h1><a href="#basket" id="basket-link">Basket (0)</a></header>\n'
+            '<main>\n<h2>Our teas</h2>\n<ul id="products"></ul>\n'
+            '<section id="basket"><h2>Basket</h2><ul id="basket-items"></ul>\n'
+            '<form id="checkout"><label>Name <input name="name" required></label>\n'
+            '<label>Email <input name="email" type="email" required></label>\n'
+            '<button type="submit">Place order</button></form>\n<p id="thanks" hidden>Thank you! '
+            'Your order is on its way.</p></section>\n</main>\n<script src="app.js"></script>\n</body>\n</html>\n'
         ),
         "app/style.css": (
             "body { font-family: system-ui, sans-serif; margin: 0; color: #1f2937; }\n"
@@ -125,7 +117,7 @@ FILES: dict[str, dict[str, str]] = {
     "code": {
         "README.md": "# tiny-todo\n\nA made-up command-line to-do list for trying Row-Bot's Developer tools.\n",
         "todo.py": (
-            "\"\"\"A tiny to-do list kept in a JSON file.\"\"\"\n\nimport json\nimport sys\nfrom pathlib import Path\n\n"
+            '"""A tiny to-do list kept in a JSON file."""\n\nimport json\nimport sys\nfrom pathlib import Path\n\n'
             "STORE = Path('todos.json')\n\n\ndef load():\n    return json.loads(STORE.read_text()) if STORE.exists() "
             "else []\n\n\ndef add(text):\n    items = load()\n    items.append({'text': text, 'done': False})\n"
             "    STORE.write_text(json.dumps(items))\n    return len(items)\n\n\ndef done(number):\n"

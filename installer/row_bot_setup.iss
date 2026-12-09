@@ -187,7 +187,8 @@ Filename: "{app}\Row-Bot.exe"; StatusMsg: "Starting Row-Bot..."; Flags: nowait r
 
 [UninstallDelete]
 ; The whole install root: every version, state.json and Row-Bot.exe. Never the
-; user's data in %USERPROFILE%\.row-bot.
+; user's data in %USERPROFILE%\.row-bot, unless the person chooses to delete it
+; when uninstalling ([Code] AskAboutData).
 Type: filesandordirs; Name: "{app}\versions"
 ; Background updates keep their downloads and engine state here (src/row_bot/updates).
 Type: filesandordirs; Name: "{app}\.updates"
@@ -207,6 +208,8 @@ function MoveFileEx(ExistingFileName, NewFileName: string; Flags: Cardinal): Boo
 var
   FirstInstall: Boolean;
   LegacyInstallPending: Boolean;
+  { The person chose, when uninstalling, to delete Row-Bot's data folder too (S10). }
+  DeleteDataFolder: Boolean;
   { An earlier Row-Bot (this user's, or a 5.x install for all users) is being replaced. }
   Updating: Boolean;
 
@@ -380,6 +383,112 @@ begin
   end;
 end;
 
+{ Row-Bot's data folder: chats, memories, settings and what it downloads. }
+function DataFolder: string;
+begin
+  Result := '';
+  if GetEnv('USERPROFILE') <> '' then
+    Result := AddBackslash(GetEnv('USERPROFILE')) + '.row-bot';
+end;
+
+{ The bytes in a folder. A link or junction is not followed: what it points to isn't in the folder. }
+function FolderBytes(const Dir: string): Int64;
+var
+  Found: TFindRec;
+  High: Int64;
+begin
+  Result := 0;
+  if FindFirst(Dir + '\*', Found) then
+  try
+    repeat
+      if (Found.Name <> '.') and (Found.Name <> '..') then
+      begin
+        if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0 then
+        begin
+          if Found.Attributes and FILE_ATTRIBUTE_REPARSE_POINT = 0 then
+            Result := Result + FolderBytes(Dir + '\' + Found.Name);
+        end
+        else
+        begin
+          High := Found.SizeHigh;
+          Result := Result + High * 65536 * 65536 + Found.SizeLow;
+        end;
+      end;
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+function SizeWords(const Bytes: Int64): string;
+var
+  Tenths: Int64;
+begin
+  if Bytes >= 1073741824 then
+  begin
+    Tenths := (Bytes * 10) div 1073741824;
+    Result := IntToStr(Tenths div 10) + '.' + IntToStr(Tenths mod 10) + ' GB';
+  end
+  else if Bytes >= 1048576 then
+    Result := IntToStr(Bytes div 1048576) + ' MB'
+  else
+    Result := 'under 1 MB';
+end;
+
+{ The models-and-runtimes folder the person chose in Settings > Storage, or '' (it's in the data folder). }
+function ChosenModelsFolder(const Data: string): string;
+var
+  Text: AnsiString;
+  Start: Integer;
+begin
+  Result := '';
+  if not LoadStringFromFile(Data + '\downloads_location.json', Text) then
+    Exit;
+  Start := Pos('"path": "', Text);
+  if Start = 0 then
+    Exit;
+  Result := Copy(Text, Start + 9, Length(Text));
+  if Pos('"', Result) = 0 then
+  begin
+    Result := '';
+    Exit;
+  end;
+  Result := Copy(Result, 1, Pos('"', Result) - 1);
+  StringChangeEx(Result, '\\', '\', True);
+  if not DirExists(Result) then
+    Result := '';
+end;
+
+{ Says what stays (S10) and offers to delete the data folder too; keeping it is the default.
+  False cancels the uninstall. }
+function AskAboutData: Boolean;
+var
+  Data, Files, Models, Stays: string;
+begin
+  Result := True;
+  Data := DataFolder;
+  if (Data = '') or not DirExists(Data) then
+    Exit;
+  Stays := 'Chats, memories, settings and downloads: ' + Data + ' (' + SizeWords(FolderBytes(Data)) + ')';
+  Files := AddBackslash(GetEnv('USERPROFILE')) + 'Documents\Row-Bot';
+  if DirExists(Files) then
+    Stays := Stays + #13#10 + 'Your files: ' + Files + ' (' + SizeWords(FolderBytes(Files)) + ')';
+  Models := ChosenModelsFolder(Data);
+  if Models <> '' then
+    Stays := Stays + #13#10 + 'Models and runtimes: ' + Models;
+  case TaskDialogMsgBox('Keep Row-Bot''s data?',
+    'Uninstalling removes the app. These stay on this computer:' + #13#10#13#10 + Stays + #13#10#13#10 +
+    'Your files and models always stay.',
+    mbConfirmation, MB_YESNOCANCEL, ['Uninstall and keep my data',
+      'Uninstall and delete my data' + #10 + 'Deletes ' + Data + ' for good.'], 0) of
+    IDCANCEL:
+      Result := False;
+    IDNO:
+      DeleteDataFolder := MsgBox('Delete ' + Data + ' for good? Your chats, memories and settings can''t be brought back.',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+  end;
+end;
+
 function InitializeUninstall: Boolean;
 begin
   Result := True;
@@ -390,4 +499,16 @@ begin
       Result := False;
       Exit;
     end;
+  { A silent uninstall (the updater, CI) never asks and never deletes the data. }
+  if not UninstallSilent then
+    Result := AskAboutData;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  { DelTree removes a link or junction but never what it points to. }
+  if (CurUninstallStep = usPostUninstall) and DeleteDataFolder then
+    if not DelTree(DataFolder, True, True, True) then
+      MsgBox('Some of Row-Bot''s data couldn''t be deleted, perhaps because a file is open. You can delete what is left: ' +
+        DataFolder, mbInformation, MB_OK);
 end;

@@ -213,6 +213,7 @@ def _run_agent_sync(user_text: str, config: dict) -> tuple[str, dict | None, lis
     config = build_channel_runtime_config(config, "message")
     from row_bot.channels import runtime as orchestration_runtime
 
+    user_text = orchestration_runtime.inbound(user_text)  # Pasted keys kept out (V17b).
     config = orchestration_runtime.prepare_channel_turn_config(config, user_text)
     enabled = [t.name for t in tool_registry.get_enabled_tools()]
     full_answer: list[str] = []
@@ -548,8 +549,10 @@ async def _handle_inbound_sms(request) -> Any:
                     _send_reply(from_number,
                                 f"{action} — {task_approval['task_name']}")
                 else:
-                    _send_reply(from_number,
-                                "Could not process approval — it may have expired.")
+                    from row_bot.channels import approval as approval_helpers
+
+                    _send_reply(from_number, approval_helpers.not_taken_text(
+                        task_approval["resume_token"], "Could not process approval — it may have expired."))
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
                 _send_reply(from_number,

@@ -31,7 +31,7 @@ import {
   Tabs,
   type Tone,
 } from '../../ui/primitives';
-import { humanizeToken, maskedTail } from '../../ui/format';
+import { humanizeToken, savedKeyWords } from '../../ui/format';
 import { SettingsGroup, SettingsRefresh } from './anatomy';
 import { Drawer, ModalTask } from '../../ui/overlays';
 import ProviderSettingsPanel from './ProviderSettingsPanel';
@@ -159,7 +159,7 @@ function cardDetail(card: ProviderLiveCard, place: PlaceWords) {
   if (card.configured && card.key_refused)
     return [
       `${card.display_name} refused this key. Check it, or save a new one`,
-      card.fingerprint ? `key ${maskedTail(card.fingerprint)}` : '',
+      savedKeyWords(card),
     ]
       .filter(Boolean)
       .join(' · ');
@@ -188,8 +188,8 @@ function cardDetail(card: ProviderLiveCard, place: PlaceWords) {
     details.push(
       card.last_runtime_probe_ok ? 'last test worked' : 'last test failed',
     );
-  if (card.group === 'api' && card.configured && card.fingerprint)
-    details.push(`key ${maskedTail(card.fingerprint)}`);
+  if (card.group === 'api' && card.configured && savedKeyWords(card))
+    details.push(savedKeyWords(card));
   return details.join(' · ');
 }
 
@@ -633,8 +633,8 @@ export default function ProviderStatus({
                 className="settings-provider-key"
                 summary="API key"
                 meta={
-                  current.configured && current.fingerprint
-                    ? `key ${maskedTail(current.fingerprint)}`
+                  current.configured
+                    ? savedKeyWords(current) || 'Saved'
                     : 'Not saved'
                 }
                 defaultOpen={!current.configured}

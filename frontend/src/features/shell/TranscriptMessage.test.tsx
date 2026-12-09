@@ -328,10 +328,11 @@ it('says under the person’s message which pasted key or code was kept out, and
       />
     </MemoryRouter>,
   );
-  // The model reads where the key goes; the message shows it short.
-  expect(
-    screen.getByText('My key: [OpenRouter key removed]'),
-  ).toBeInTheDocument();
+  // The model reads where the key goes; the message shows a chip in its place.
+  const chip = screen.getByText('OpenRouter key removed');
+  expect(chip).toHaveAttribute('title', 'Row-Bot kept it out of this chat');
+  expect(chip.closest('p')).toHaveTextContent('My key: OpenRouter key removed');
+  expect(screen.queryByText(/\[OpenRouter key removed/)).toBeNull();
   expect(
     screen.getByText('OpenRouter key kept out of this chat'),
   ).toHaveAttribute(

@@ -743,6 +743,32 @@ export class HttpTransport implements ClientTransport {
   noteProactiveBoundary(boundary: wire.ProactiveBoundary) {
     return wire.noteProactiveBoundary(this.base, this.session(), boundary);
   }
+  payments(signal?: AbortSignal) {
+    return wire.getPayments(this.base, this.session(), signal);
+  }
+  changePaymentsSettings(change: wire.PaymentsSettingsChange) {
+    return wire.changePaymentsSettings(this.base, this.session(), change);
+  }
+  pausePayments(paused: boolean) {
+    return wire.pausePayments(this.base, this.session(), { paused });
+  }
+  addPaymentsAllowance(allowance: wire.PaymentsAllowanceWrite) {
+    return wire.addPaymentsAllowance(this.base, this.session(), allowance);
+  }
+  pausePaymentsAllowance(allowanceId: string, paused: boolean) {
+    return wire.pausePaymentsAllowance(this.base, this.session(), allowanceId, {
+      paused,
+    });
+  }
+  deletePaymentsAllowance(allowanceId: string) {
+    return wire.deletePaymentsAllowance(this.base, this.session(), allowanceId);
+  }
+  startPaymentsLinkSignIn() {
+    return wire.startPaymentsLinkSignIn(this.base, this.session());
+  }
+  signOutPaymentsLink() {
+    return wire.signOutPaymentsLink(this.base, this.session());
+  }
   downloadsLocation(signal?: AbortSignal) {
     return wire.getDownloadsLocation(this.base, this.session(), signal);
   }
@@ -755,6 +781,21 @@ export class HttpTransport implements ClientTransport {
   cancelDownloadsMove() {
     return wire.cancelDownloadsMove(this.base, this.session());
   }
+  storage(signal?: AbortSignal) {
+    return wire.getStorage(this.base, this.session(), signal);
+  }
+  planStorageFreeUp(area: string, signal?: AbortSignal) {
+    return wire.planStorageFreeUp(this.base, this.session(), area, signal);
+  }
+  freeUpStorage(area: string) {
+    return wire.freeUpStorage(this.base, this.session(), area);
+  }
+  openStorageFolder(area: string) {
+    return wire.openStorageFolder(this.base, this.session(), area);
+  }
+  removeProjectsPython() {
+    return wire.removeProjectsPython(this.base, this.session());
+  }
   rowBotSandboxes(signal?: AbortSignal) {
     return wire.getRowBotSandboxes(this.base, this.session(), signal);
   }
@@ -763,7 +804,8 @@ export class HttpTransport implements ClientTransport {
   }
   actOnRowBotSandbox(
     sandboxId: string,
-    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
+    action:
+      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
   ) {
     return wire.actOnRowBotSandbox(
       this.base,
@@ -778,11 +820,36 @@ export class HttpTransport implements ClientTransport {
   deleteRowBotSandbox(sandboxId: string) {
     return wire.deleteRowBotSandbox(this.base, this.session(), sandboxId);
   }
+  rowBotSandboxDiagnostics(sandboxId: string) {
+    return wire.rowBotSandboxDiagnostics(this.base, this.session(), sandboxId);
+  }
+  rowBotSandboxItems(sandboxId: string, signal?: AbortSignal) {
+    return wire.rowBotSandboxItems(
+      this.base,
+      this.session(),
+      sandboxId,
+      signal,
+    );
+  }
+  bringIntoRowBotSandbox(sandboxId: string, refs: string[]) {
+    return wire.bringIntoRowBotSandbox(this.base, this.session(), sandboxId, {
+      refs,
+    });
+  }
+  keepFromRowBotSandbox(sandboxId: string, ref: string, binding = '') {
+    return wire.keepFromRowBotSandbox(this.base, this.session(), sandboxId, {
+      ref,
+      binding,
+    });
+  }
   videoBrand(signal?: AbortSignal) {
     return wire.getVideoBrand(this.base, this.session(), signal);
   }
   saveVideoBrand(brand: VideoBrand) {
     return wire.saveVideoBrand(this.base, this.session(), brand);
+  }
+  saveAppearance(choice: wire.AppearancePreference) {
+    return wire.saveAppearance(this.base, this.session(), choice);
   }
   exportVideoProject(projectId: string, shape: VideoProjectExport['shape']) {
     return wire.exportVideoProject(this.base, this.session(), projectId, {
@@ -3978,6 +4045,14 @@ export class HttpTransport implements ClientTransport {
   }
   download(reference: string, signal?: AbortSignal) {
     return wire.readAttachment(this.base, this.session(), reference, signal);
+  }
+  attachmentWebm(reference: string, signal?: AbortSignal) {
+    return wire.readAttachmentWebm(
+      this.base,
+      this.session(),
+      reference,
+      signal,
+    );
   }
   attachmentThumbnail(reference: string, signal?: AbortSignal) {
     return wire.readAttachmentThumbnail(

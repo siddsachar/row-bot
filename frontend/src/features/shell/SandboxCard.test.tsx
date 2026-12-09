@@ -23,7 +23,7 @@ function box(patch: Partial<RowBotSandboxView> = {}): RowBotSandboxView {
 }
 
 function page(items: RowBotSandboxView[]): RowBotSandboxPage {
-  return { items, packs: [], sign_ins: [], available: true };
+  return { items, sign_ins: [], available: true };
 }
 
 function setup(...pages: RowBotSandboxPage[]) {
@@ -119,6 +119,12 @@ it('makes one card per sandbox from a sandbox step', () => {
     typeof tracedCards
   >[0];
   expect(tracedCards(groups)).toEqual([card]);
+});
+
+it('names a sandbox called Sandbox once: the Sandbox replied, never the Sandbox sandbox', () => {
+  render(<SandboxReplyCard name="Sandbox" reply="Done." />);
+  const reply = screen.getByRole('figure', { name: 'Sandbox replied' });
+  expect(reply.querySelector('strong')).toHaveTextContent(/^Sandbox$/);
 });
 
 it('reads a sandbox reply as Markdown: bold, and a quoted email as a quote, never raw marks', () => {

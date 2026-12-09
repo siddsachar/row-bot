@@ -646,6 +646,11 @@ const CATALOG: Record<string, Entry> = {
     "Row-Bot couldn't reach that endpoint. Check its address and that its server is running, then refresh it.",
     'review',
   ],
+  endpoint_slow: [
+    "The model server took too long to answer Row-Bot's check. Try again when it's less busy.",
+    'retry',
+    RETRY,
+  ],
   endpoint_key_rejected: [
     'The model server refused the API key. Check the key and try again.',
     'review',
@@ -1062,16 +1067,6 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
-  subscription_reference_changed: [
-    'The subscription account changed. Refresh them in Settings › Models, then try again.',
-    'retry',
-    PROVIDERS,
-  ],
-  subscription_reference_unavailable: [
-    'That subscription account is no longer connected.',
-    'review',
-    PROVIDERS,
-  ],
   subscription_response_invalid: [
     "The provider's answer wasn't understood. Try again later.",
     'retry',
@@ -1396,6 +1391,10 @@ const CATALOG: Record<string, Entry> = {
   ],
   backup_storage_full: [
     "The computer Row-Bot runs on doesn't have room for that backup. Free up space, then try again.",
+    'none',
+  ],
+  attachment_storage_full: [
+    "The computer Row-Bot runs on doesn't have room to make a playable copy of that video. Free up space, then try again.",
     'none',
   ],
   import_expired: ['This import was closed. Start it again.', 'review'],
@@ -1952,8 +1951,16 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   watch_paused: ['Resume the watch first.', 'none'],
+  projects_python_in_use: [
+    'Python couldn’t be removed: a program may still be using it. Close it and try again.',
+    'none',
+  ],
   row_bot_sandbox_refused: [
     'The sandbox can’t do that now: start it first, or delete one (five at most).',
+    'none',
+  ],
+  row_bot_sandbox_busy: [
+    'Saving restarts the sandbox, and a chat in it is still working. Save anyway?',
     'none',
   ],
   video_brand_invalid: [
@@ -2734,6 +2741,10 @@ const CATALOG: Record<string, Entry> = {
   ],
   skill_draft_private: [
     "This chat is or was incognito, so it can't be saved as a skill.",
+    'none',
+  ],
+  skill_draft_payment: [
+    "This chat asked about a payment, so it can't be saved as a skill.",
     'none',
   ],
   skill_draft_no_steps: ['This reply has no steps to save as a skill.', 'none'],

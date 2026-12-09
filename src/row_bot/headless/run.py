@@ -431,6 +431,9 @@ def _file_log(output_dir: Path | None) -> logging.Handler | None:
         return None
     output_dir.mkdir(parents=True, exist_ok=True)
     handler = logging.FileHandler(output_dir / "row-bot.log", encoding="utf-8")
+    from row_bot.log_redaction import protect
+
+    protect(handler)
     handler.setLevel(logging.INFO)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     logging.getLogger().addHandler(handler)
