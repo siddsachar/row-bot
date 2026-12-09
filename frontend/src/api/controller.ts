@@ -77,7 +77,22 @@ const INITIAL: ClientState = {
   suggestions: [],
   revision: 0,
 };
-const DELAYS = [1000, 2000, 3000, 5000, 5000, 5000];
+/**
+ * A lost conversation stream tries again after these, then every 30 s, and
+ * never gives up while the window is open (SB9): it used to stop after about
+ * 21 s and wait for the person to press Reconnect.
+ */
+const DELAYS = [1000, 2000, 5000, 10_000];
+export const RECONNECT_CEILING_MS = 30_000;
+/** The wait before the stream's `failures`-th retry: jittered, never over the ceiling. */
+export function reconnectDelay(failures: number, random: number): number {
+  const base =
+    failures >= 1 && failures <= DELAYS.length
+      ? DELAYS[failures - 1]
+      : RECONNECT_CEILING_MS;
+  const jitter = 0.8 + Math.max(0, Math.min(1, random || 0)) * 0.2;
+  return Math.min(RECONNECT_CEILING_MS, base * jitter);
+}
 /**
  * After a server restart or an expired session the client handshakes again
  * by itself (B110): a lost session gets a few quick tries, and an
@@ -1995,21 +2010,14 @@ export class ClientController {
           }
           failures += 1;
           streamFailures += 1;
-          if (failures > DELAYS.length) {
-            this.failed(networkFailure('Disconnected'));
-            return;
-          }
+          // Keeps trying (SB9): a server that is back after a restart or a sleep is picked up without a press.
           this.metrics.reconnects += 1;
           this.update({
             status: 'reconnecting',
             connection: 'none',
             error: safe,
           });
-          await wait(
-            DELAYS[failures - 1] *
-              (0.8 + Math.max(0, Math.min(1, this.random())) * 0.2),
-            signal,
-          );
+          await wait(reconnectDelay(failures, this.random()), signal);
         }
       }
     } catch (error) {
