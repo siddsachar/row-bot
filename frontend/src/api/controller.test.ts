@@ -2723,3 +2723,24 @@ describe('deleted conversations', () => {
     expect(state.handshake).not.toBeNull();
   });
 });
+
+describe('appearance handshake', () => {
+  it('keeps the look the server keeps, so a browser follows it instead of handing its own over (SB2)', async () => {
+    const transport = new FixtureTransport();
+    const connect = transport.connect.bind(transport);
+    const appearance = {
+      version: 1,
+      appearance: 'dark',
+      accent: 'teal',
+      density: 'comfortable',
+      reduce_transparency: false,
+    } as const;
+    transport.connect = async (signal) => ({
+      ...(await connect(signal)),
+      appearance,
+    });
+    const value = client(transport);
+    await value.start();
+    expect(value.getSnapshot().handshake?.appearance).toEqual(appearance);
+  });
+});

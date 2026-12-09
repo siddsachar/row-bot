@@ -953,6 +953,8 @@ export class ClientController {
         sandbox: result.sandbox ?? false,
         place: result.place,
         memory_limit_bytes: result.memory_limit_bytes ?? null,
+        // The look the server keeps (SB2): with it, a browser follows it rather than handing its own over.
+        appearance: result.appearance ?? null,
         native_adapter: result.native_adapter,
         limits: result.limits,
       };
