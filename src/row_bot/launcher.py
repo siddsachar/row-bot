@@ -151,6 +151,26 @@ def _row_bot_data_dir() -> Path:
     return get_row_bot_data_dir()
 
 
+# S4: launcher.log starts afresh once it passes this size, the last copies kept as launcher.log.1 (newest) on.
+LAUNCHER_LOG_BYTES = 5 * 1024 * 1024
+LAUNCHER_LOG_COPIES = 3
+
+
+def _rotate_launcher_log(path: Path) -> None:
+    """Turned over before this launch opens it, so no rename races a writer; one still held open (another launch
+    writing) stays as it is until a later launch."""
+    try:
+        if path.stat().st_size < LAUNCHER_LOG_BYTES:
+            return
+        for number in range(LAUNCHER_LOG_COPIES - 1, 0, -1):
+            older = path.with_name(f"{path.name}.{number}")
+            if older.exists():
+                os.replace(older, path.with_name(f"{path.name}.{number + 1}"))
+        os.replace(path, path.with_name(f"{path.name}.1"))
+    except OSError:
+        return
+
+
 def _ensure_launcher_file_logging() -> None:
     global _LAUNCH_FILE_LOGGING
     if _LAUNCH_FILE_LOGGING:
@@ -158,6 +178,7 @@ def _ensure_launcher_file_logging() -> None:
     try:
         log_dir = _row_bot_data_dir()
         log_dir.mkdir(parents=True, exist_ok=True)
+        _rotate_launcher_log(log_dir / "launcher.log")
         handler = logging.FileHandler(log_dir / "launcher.log", encoding="utf-8")
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         logger.addHandler(handler)

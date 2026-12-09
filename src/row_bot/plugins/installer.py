@@ -305,8 +305,10 @@ def prepare_plugin_environment(
             raise ValueError("plugin_changed")
         updated = copy.deepcopy(records)
         updated["operations"][operation_id] = dict(receipt, stage="ready")
+        before = records.get("active_operation_id")
         updated["active_operation_id"] = operation_id
         plugin_state.set_plugin_environment_state(plugin_id, updated, expected=records)
+        _prune_generations(plugin_id, updated, keep={operation_id, str(before or "")})
         return EnvironmentPreparation(True, plugin_id, revision, operation_id, environment_revision, True)
     except Exception as exc:
         code = _safe_preparation_code(exc)
@@ -320,6 +322,51 @@ def prepare_plugin_environment(
             except Exception:
                 logger.warning("Plugin environment failure receipt could not be persisted")
         return EnvironmentPreparation(False, plugin_id, expected_plugin_revision, operation_id, error_code=code)
+
+
+def _prune_generations(plugin_id: str, records: dict[str, Any], *, keep: set[str]) -> None:
+    """S3: a plugin keeps its current environment and the one before it. Older ones and failed tries are deleted
+    with their records; one still preparing or verified-but-unpublished stays, as it may yet be finished. A
+    failure here is logged and never undoes the publication."""
+    from row_bot.plugins import state as plugin_state
+
+    try:
+        gone = []
+        for operation, receipt in records.get("operations", {}).items():
+            if operation in keep or type(receipt) is not dict or receipt.get("stage") not in {"ready", "failed"}:
+                continue
+            generation = DATA_DIR.absolute() / "plugin_environments" / plugin_id / operation
+            if generation.exists():
+                _generation_path(plugin_id, operation)  # Checked: this plugin's own folder, no link on the way.
+                shutil.rmtree(generation)
+            gone.append(operation)
+        if gone:
+            updated = copy.deepcopy(records)
+            for operation in gone:
+                updated["operations"].pop(operation)
+            plugin_state.set_plugin_environment_state(plugin_id, updated, expected=records)
+            logger.info("Deleted %d old environment(s) of plugin %s", len(gone), plugin_id)
+    except Exception as exc:
+        logger.warning("Old environments of plugin %s couldn't all be deleted (%s)", plugin_id, type(exc).__name__)
+
+
+def _delete_environments(plugin_id: str) -> None:
+    """S3: an uninstalled plugin's environments go with it, and their records; its data and credentials don't."""
+    from row_bot.plugins import state as plugin_state
+    from row_bot.plugins.sandbox import _checked_path
+
+    _preparation_id(plugin_id)
+    owner = DATA_DIR.absolute()
+    folder = owner / "plugin_environments" / plugin_id
+    try:
+        if folder.exists():
+            _checked_path(owner, folder)
+            shutil.rmtree(folder)
+        records = plugin_state.get_plugin_environment_state(plugin_id)
+        if records:
+            plugin_state.set_plugin_environment_state(plugin_id, {}, expected=records)
+    except Exception as exc:
+        logger.warning("Environments of plugin %s couldn't all be deleted (%s)", plugin_id, type(exc).__name__)
 
 
 # ── Public API ───────────────────────────────────────────────────────────────
@@ -511,6 +558,7 @@ def uninstall_plugin(plugin_id: str, *, purge_data: bool = False, operation_id: 
         runtime.disconnect_plugin_servers(plugin_id)
         if dest.exists():
             shutil.rmtree(dest)
+        _delete_environments(plugin_id)
         package = state.get_plugin_package_state(plugin_id)
         if purge_data:
             # Only references in this parent's child overrides are owned here.
