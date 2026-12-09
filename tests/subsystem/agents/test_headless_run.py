@@ -29,7 +29,8 @@ from row_bot.tools import approval_gate
 from tests.helpers.atif_schema import problems
 from tests.helpers.learning_turns import AgentTurns, ScriptedModel, asks, call, says
 
-pytestmark = pytest.mark.subsystem
+# The run's command waits come from row_bot.tools.shell_tool (OS-sensitive), and SIGTERM differs by OS.
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 DELETED: list[str] = []
 QUESTION = {"header": "Which", "question": "Which file should go?", "multi_select": False,
