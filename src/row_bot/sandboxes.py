@@ -266,7 +266,7 @@ def _seed(sandbox: Sandbox, *, keep_sign_in: bool = False) -> None:
         target = folder / "workspace" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8", newline="\n")
-    _copy_preferences(folder / "data")
+    _copy_preferences(folder / "data", sandbox.sign_ins)
 
 
 # SB2: this Row-Bot's preferences that hold no secret, so a new sandbox looks and sounds the same. Whole files: its
@@ -289,8 +289,9 @@ def _read_object(path: Path) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-def _copy_preferences(data: Path) -> None:
-    """This Row-Bot's no-secret preferences as they are now (SB2), into a sandbox's data folder started afresh."""
+def _copy_preferences(data: Path, sign_ins: tuple[str, ...] = ()) -> None:
+    """This Row-Bot's no-secret preferences as they are now (SB2), into a sandbox's data folder started afresh, and
+    the models of its catalog the sandbox may use (those on this computer and of its *sign_ins*)."""
     from row_bot.data_paths import get_row_bot_data_dir
 
     host = get_row_bot_data_dir(create=False)
@@ -311,8 +312,28 @@ def _copy_preferences(data: Path) -> None:
                                   if isinstance(configs.get(name), dict)}}
         if media["tools"] or media["tool_configs"]:
             (data / "tools_config.json").write_text(json.dumps(media), encoding="utf-8", newline="\n")
+        _copy_catalog(host, data, sign_ins)
     except OSError:
         logger.warning("A sandbox couldn't take this Row-Bot's preferences; it starts with its own", exc_info=True)
+
+
+def _copy_catalog(host: Path, data: Path, sign_ins: tuple[str, ...]) -> None:
+    """This Row-Bot's catalog rows for the models a sandbox may use, so its model menu lists them from the start: those
+    on this computer (the same Ollama serves both) and those of the sign-ins it was given. A new data folder has no
+    catalog, and nothing fills one before its first refresh; no other provider's models are copied."""
+    from dataclasses import replace
+
+    from row_bot.providers.model_catalog_cache import (
+        empty_catalog_cache, read_model_catalog_cache, write_model_catalog_cache)
+    from row_bot.providers.selection import parse_model_ref
+
+    name = "model_catalog_cache.json"
+    found = read_model_catalog_cache(host / name, allow_runtime_bootstrap=False)
+    cloud = {ref: row for ref, row in found.cloud_cache.items()
+             if (parse_model_ref(ref) or ("",))[0] in sign_ins}
+    if found.ollama_rows or cloud:
+        write_model_catalog_cache(replace(empty_catalog_cache(), generated_at=found.generated_at, cloud_cache=cloud,
+                                          ollama_rows=found.ollama_rows, reason="sandbox"), data / name)
 
 
 # A model on this computer (Ollama) needs no sign-in: a sandbox can start with it chosen.

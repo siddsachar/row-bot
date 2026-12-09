@@ -1272,6 +1272,34 @@ def test_a_sandbox_starts_with_this_row_bots_preferences_and_none_of_its_secrets
         "back to its pack, it takes this Row-Bot's preferences as they are then")
 
 
+def test_a_sandbox_lists_the_models_it_may_use_and_no_others(fake_process, lent):
+    """Its model menu lists, from the start, this computer's Ollama models and those of the sign-ins it was given,
+    from this Row-Bot's catalog: nothing fills a new data folder's catalog before its first refresh."""
+    from dataclasses import replace
+
+    from row_bot.providers.model_catalog_cache import (
+        empty_catalog_cache, read_model_catalog_cache, write_model_catalog_cache)
+
+    local = [{"model_id": "qwen3:0.6b", "installed": True}, {"model_id": "qwen3.8:27b", "installed": True}]
+    cloud = {"model:openai:gpt-6": {"provider": "openai"}, "model:openrouter:qwen/qwen3.6-plus": {"provider": "openrouter"},
+             "model:codex:gpt-5.6-sol": {"provider": "codex"}}
+    write_model_catalog_cache(replace(empty_catalog_cache(), generated_at=1_000.0, ollama_rows=local, cloud_cache=cloud,
+                                      provider_status={"openai": {"configured": True}}),
+                              Path(os.environ["ROW_BOT_DATA_DIR"]) / "model_catalog_cache.json")
+
+    def listed(box):
+        return read_model_catalog_cache(sandboxes._folder(box.sandbox_id) / "data" / "model_catalog_cache.json",
+                                        allow_runtime_bootstrap=False)
+
+    alone = listed(sandboxes.create("Local", "empty"))
+    assert [row["model_id"] for row in alone.ollama_rows] == ["qwen3:0.6b", "qwen3.8:27b"]
+    assert alone.cloud_cache == {} and alone.provider_status == {}
+
+    with_openai = listed(sandboxes.create("OpenAI", "empty", sign_ins=["openai"]))
+    assert list(with_openai.cloud_cache) == ["model:openai:gpt-6"], "never a provider it wasn't given"
+    assert len(with_openai.ollama_rows) == 2
+
+
 def test_a_sandbox_keeps_its_port_across_restarts_unless_something_else_took_it(fake_process, home):
     """SB3: its sign-in tabs and bookmarks keep working."""
     import socket
