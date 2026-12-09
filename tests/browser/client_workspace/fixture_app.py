@@ -5654,6 +5654,11 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
         approval_mode='approve', seed_default_skills=False)
     threads.append_checkpoint_messages(identifier, [HumanMessage(content='Synthetic document processing conversation')])
     _processing_fixture['conversation'] = identifier
+    if knowledge_graph.memory_vector_status()['state'] == 'pending':
+        # An earlier run in this server (another project's) left knowledge its
+        # generation doesn't cover: bring it current with these fakes, uncounted.
+        knowledge_graph.repair_projections(max_entities=1000)
+        _processing_fixture.update(embeddings=0, source_embeddings=0, embedding_inputs=[])
     connection = knowledge_graph._get_conn()
     try:
         readiness = knowledge_graph.memory_vector_status()
@@ -6069,6 +6074,9 @@ def p4_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
     return {"state": state, "seeded_entities": count, "seeded_documents": count}
 
 
+_removal_seeds: list[str] = []
+
+
 @app.post("/__p4_fixture/document-removal")
 def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
     """Seed a synthetic searchable source and one controlled retirement failure."""
@@ -6081,7 +6089,11 @@ def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
     kg._skip_reindex = True
     jobs = document_jobs.DocumentJobService(predecessor.DATA)
     batch = jobs.create_batch()
-    job = jobs.create_staging_job(batch, 0, 'Synthetic removal document.txt')
+    # Each later seed in the same server gets its own name: the first one's row stays listed.
+    _removal_seeds.append(batch)
+    name = 'Synthetic removal document.txt' if len(_removal_seeds) == 1 else (
+        f'Synthetic removal document {len(_removal_seeds)}.txt')
+    job = jobs.create_staging_job(batch, 0, name)
     source = Path(job.staged_path)
     source.parent.mkdir(parents=True, exist_ok=True)
     content = b'Synthetic document retained after reviewed cleanup.'
