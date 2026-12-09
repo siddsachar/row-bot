@@ -83,7 +83,21 @@ for (const [size, viewport] of [
     await expect(
       page.getByRole('textbox', { name: 'A site Row-Bot never pays' }),
     ).toHaveAttribute('placeholder', 'e.g. casino.example');
-    await expect(page.getByText(/test mode/i).first()).toBeVisible();
+    const pill = page.getByText(/test mode/i).first();
+    await expect(pill).toBeVisible();
+    // The test-mode pill and the command chip stay inside Link's card, a phone's too.
+    const card = await page
+      .locator('.settings-group-surface', { has: pill })
+      .boundingBox();
+    for (const inside of [
+      pill,
+      page.getByRole('button', { name: 'Copy command' }),
+    ]) {
+      const box = await inside.boundingBox();
+      expect(box!.x + box!.width).toBeLessThanOrEqual(
+        card!.x + card!.width - 8,
+      );
+    }
     await shoot(page, info, 'payments-off');
 
     await page.getByRole('textbox', { name: 'Monthly limit' }).fill('200');

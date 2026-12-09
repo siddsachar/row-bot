@@ -56,6 +56,9 @@
 }
 .payments-link-detail {
   display: grid;
+  /* One column no wider than the card: the command scrolls in its chip. */
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   justify-items: start;
   gap: 6px;
   color: var(--text-secondary);
@@ -135,14 +138,15 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  max-width: 100%;
+  justify-self: stretch;
+  min-width: 0;
 }
 .payments-command code {
   flex: 1;
   min-width: 0;
   padding: 6px 10px;
-  overflow-x: auto;
-  white-space: nowrap;
+  /* A narrow card wraps it at its spaces (never a scroll box, which a keyboard can't reach). */
+  overflow-wrap: anywhere;
   user-select: all;
   background: var(--surface-sunken);
   border: 1px solid var(--border-subtle);
