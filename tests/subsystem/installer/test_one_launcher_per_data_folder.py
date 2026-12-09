@@ -235,3 +235,24 @@ def test_quit_fails_when_the_running_launcher_never_answers(data_dir) -> None:
         first.release()
     assert done.value.code == 1
     assert started == []
+
+
+def test_the_quit_token_stays_in_this_accounts_launcher_state(data_dir, caplog) -> None:
+    """VF8: the token is written for this account only, never logged, never given to the app's server."""
+    folder, _started = data_dir
+    control = LauncherControlServer(lambda: None, quit_launcher=lambda: None)
+    control.start()
+    try:
+        with caplog.at_level("DEBUG"):
+            launcher._write_launcher_state(port=8080, mode="native", owns_server=True, launcher_control=control)
+        state_file = folder / "launcher_state.json"
+        assert json.loads(state_file.read_text(encoding="utf-8"))["quit_token"] == control.quit_token
+        if os.name == "posix":
+            assert state_file.stat().st_mode & 0o777 == 0o600
+        logged = caplog.text + "".join(
+            path.read_text(encoding="utf-8", errors="replace") for path in folder.rglob("*.log")
+        )
+        assert control.quit_token not in logged
+        assert control.quit_token not in json.dumps(control.child_environment())
+    finally:
+        control.stop()

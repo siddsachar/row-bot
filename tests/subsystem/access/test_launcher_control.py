@@ -196,6 +196,34 @@ def test_quit_needs_its_own_token_which_does_nothing_else() -> None:
         server.stop()
 
 
+def test_quit_is_refused_without_its_token_or_from_a_web_page() -> None:
+    """VF8: no token, a wrong one, or a browser page's request (it carries an Origin) never quits."""
+    quit_asked = threading.Event()
+    server = LauncherControlServer(lambda: None, quit_launcher=quit_asked.set)
+    port = server.start()
+
+    def post(headers: dict[str, str]) -> int:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/quit", data=b"", method="POST", headers=headers
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=2) as response:
+                return int(response.status)
+        except urllib.error.HTTPError as error:
+            return error.code
+
+    try:
+        assert post({LAUNCHER_CONTROL_NONCE_HEADER: "n" * 24}) == 403
+        assert post({"Authorization": "Bearer " + "w" * 43, LAUNCHER_CONTROL_NONCE_HEADER: "o" * 24}) == 403
+        assert post({"Authorization": "Bearer " + server.quit_token, LAUNCHER_CONTROL_NONCE_HEADER: "p" * 24,
+                     "Origin": "https://example.com"}) == 403
+        assert post({"Authorization": "Bearer " + server.quit_token, LAUNCHER_CONTROL_NONCE_HEADER: "r" * 24,
+                     "Origin": "null"}) == 403
+        assert not quit_asked.is_set()
+    finally:
+        server.stop()
+
+
 def test_open_window_is_refused_while_the_launcher_quits() -> None:
     server = LauncherControlServer(lambda: None, open_window=lambda: False)
     port = server.start()

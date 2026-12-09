@@ -446,7 +446,11 @@ def _write_launcher_state(
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f"{path.name}.tmp")
-        tmp.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+        # It holds the open and quit tokens: readable by this account only.
+        handle = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(handle, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload, sort_keys=True))
+        os.chmod(tmp, 0o600)
         tmp.replace(path)
         _launch_event(
             "launcher_state_written",

@@ -149,6 +149,11 @@ class LauncherControlServer:
                 if not _is_loopback(self.client_address[0]):
                     self._respond(403, {"ok": False, "error": "loopback_required"})
                     return
+                # Only Row-Bot's own processes call this; a web page posting to loopback
+                # always carries an Origin, and is never let in (VF8).
+                if self.headers.get("Origin") is not None:
+                    self._respond(403, {"ok": False, "error": "browser_refused"})
+                    return
                 routes = {
                     "/v1/restart-child": (controller.restart_child, controller.secret),
                     "/v1/shutdown-launcher": (
