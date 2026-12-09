@@ -10,6 +10,7 @@ import {
   ArrowUpRight,
   BrushCleaning,
   CheckCircle2,
+  FileCode2,
   Files,
   FlaskConical,
   Folder,
@@ -18,6 +19,7 @@ import {
   HardDrive,
   MessagesSquare,
   ScrollText,
+  Trash2,
   Undo2,
   Video,
 } from 'lucide-react';
@@ -121,6 +123,7 @@ export function DownloadsLocation({
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [removing, setRemoving] = useState(false);
   const alive = useRef(true);
 
   const refresh = useCallback(async () => {
@@ -194,6 +197,13 @@ export function DownloadsLocation({
       if (next) setView(next);
     });
 
+  const removePython = () =>
+    work(async () => {
+      setRemoving(false);
+      const next = await controller.removeProjectsPython();
+      if (next) setView(next);
+    });
+
   if (!view)
     return error ? (
       <p role="alert" className="settings-error">
@@ -258,6 +268,51 @@ export function DownloadsLocation({
         <p className="settings-row-status-line">
           This sandbox uses your Row-Bot’s models and runtimes.
         </p>
+      )}
+      {view.projects_python && (
+        <SettingsItem
+          label="Python for your projects"
+          icon={<FileCode2 size={16} aria-hidden />}
+          tone="neutral"
+          bind={false}
+          help={`Python ${view.projects_python.version} · ${diskWords(view.projects_python.size_bytes)}. Installed when a command needed it; your own Python comes first when you have one.`}
+          control={
+            view.shared_from_host || removing ? undefined : (
+              <IconButton
+                label="Remove Python for your projects"
+                disabled={busy || moving}
+                onClick={() => setRemoving(true)}
+              >
+                <Trash2 size={16} aria-hidden />
+              </IconButton>
+            )
+          }
+        />
+      )}
+      {removing && view.projects_python && (
+        <div
+          className="downloads-location-plan"
+          role="group"
+          aria-label="Remove Python for your projects"
+        >
+          <p>
+            Remove Python {view.projects_python.version} and the packages
+            installed in it? Your projects stay. Row-Bot asks again the next
+            time a command needs Python.
+          </p>
+          <div className="downloads-location-plan-actions">
+            <Button variant="ghost" onClick={() => setRemoving(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={busy}
+              onClick={() => void removePython()}
+            >
+              Remove
+            </Button>
+          </div>
+        </div>
       )}
       {!view.shared_from_host && !view.move_available && !moving && (
         <p className="settings-row-status-line">

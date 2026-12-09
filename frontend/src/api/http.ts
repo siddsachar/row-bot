@@ -767,6 +767,9 @@ export class HttpTransport implements ClientTransport {
   openStorageFolder(area: string) {
     return wire.openStorageFolder(this.base, this.session(), area);
   }
+  removeProjectsPython() {
+    return wire.removeProjectsPython(this.base, this.session());
+  }
   rowBotSandboxes(signal?: AbortSignal) {
     return wire.getRowBotSandboxes(this.base, this.session(), signal);
   }

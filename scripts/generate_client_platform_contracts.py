@@ -75,7 +75,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "CustomToolLibrary", "CustomToolLibraryCommand", "CustomToolLibraryReceipt",
     "DataBackupState", "DataBackupCommand", "DataBackupReceipt", "DataRestoreReview",
     "DataBackupUploadRequest", "DataBackupUploadView",
-    "DownloadsMoveView", "DownloadsLocationView", "DownloadsMoveRequest", "DownloadsMovePlan",
+    "DownloadsMoveView", "ProjectsPythonView", "DownloadsLocationView", "DownloadsMoveRequest", "DownloadsMovePlan",
     "StorageAreaView", "StorageView", "StorageFreeUpItem", "StorageFreeUp", "StorageOpenResult",
     "MemoryImportModel", "MemoryImportSource", "MemoryImportReceipt", "MemoryImportWaiting", "MemoryImportSources",
     "MemoryImportRequest",
@@ -447,6 +447,7 @@ OPERATIONS = (
     ("get", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
     ("post", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
     ("post", "/storage/areas/{area_id}/open", None, "StorageOpenResult"),
+    ("post", "/storage/downloads/python/remove", None, "DownloadsLocationView"),
     ("get", "/knowledge/import/sources", None, "MemoryImportSources"),
     ("post", "/knowledge/import/batches", "MemoryImportRequest", "MemoryImportBatch"),
     ("get", "/knowledge/import/batches/{batch_id}", None, "MemoryImportBatch"),
@@ -1506,6 +1507,8 @@ export const freeUpStorage = (base: string, proof: SessionProof, area: string, s
   jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
 export const openStorageFolder = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageOpenResult> =>
   jsonRequest(base, `/storage/areas/${id(area)}/open`, 'StorageOpenResult', proof, 'POST', undefined, undefined, signal);
+export const removeProjectsPython = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>
+  jsonRequest(base, '/storage/downloads/python/remove', 'DownloadsLocationView', proof, 'POST', undefined, undefined, signal);
 export const getDataBackup = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DataBackupState> =>
   jsonRequest(base, '/data/backup', 'DataBackupState', proof, 'GET', undefined, undefined, signal);
 export const sendDataBackupCommand = (base: string, proof: SessionProof, command: DataBackupCommand, signal?: AbortSignal): Promise<DataBackupReceipt> =>

@@ -3194,6 +3194,9 @@ export class ClientController {
     this.query(() => this.transport.freeUpStorage?.(area));
   openStorageFolder = (area: string) =>
     this.query(() => this.transport.openStorageFolder?.(area));
+  /** The Python installed for the person's code (L3-5). */
+  removeProjectsPython = () =>
+    this.query(() => this.transport.removeProjectsPython?.());
   /** Sandboxes (5.3.1 B4): second Row-Bots on made-up data. */
   rowBotSandboxes = (signal?: AbortSignal) =>
     this.query(() => this.transport.rowBotSandboxes?.(signal));

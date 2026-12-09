@@ -1310,6 +1310,7 @@ export interface ClientTransport {
   ): Promise<Wire.StorageFreeUp>;
   freeUpStorage?(area: string): Promise<Wire.StorageFreeUp>;
   openStorageFolder?(area: string): Promise<Wire.StorageOpenResult>;
+  removeProjectsPython?(): Promise<Wire.DownloadsLocationView>;
   rowBotSandboxes?(signal?: AbortSignal): Promise<Wire.RowBotSandboxPage>;
   createRowBotSandbox?(
     body: Wire.RowBotSandboxCreate,

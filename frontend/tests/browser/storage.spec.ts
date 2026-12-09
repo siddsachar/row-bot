@@ -6,6 +6,7 @@ import {
   screenshot,
   test,
 } from './evidence';
+import { composer, newConversation } from './unified-helpers';
 
 // Settings › Storage › Models and runtimes (L3-1: SB1, S8): where Row-Bot
 // keeps what it downloads, and moving it, with the size and free space shown
@@ -180,4 +181,41 @@ test('a downloaded voice model is removed from Voice settings after a confirm', 
   } finally {
     await fixture(page, '/__v8_fixture/kokoro/fresh');
   }
+});
+
+test('a command needing Python asks once to install it, and Storage shows and removes it', async ({
+  page,
+}, info) => {
+  await newConversation(page);
+  await composer(page).fill('l35 python fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const card = page.getByRole('complementary', {
+    name: 'Approval required: Install Python for your projects?',
+  });
+  await expect(card).toContainText(
+    'Row-Bot downloads Python 3.13 (about 70 MB), checks it, and keeps it in its models folder.',
+  );
+  await expect(card).toContainText('This happens once.');
+  await card.scrollIntoViewIfNeeded();
+  await shoot(page, info, 'python-ask');
+
+  await fixture(page, '/__l31_fixture/downloads/python');
+  await page.goto('/app-v2/settings/storage');
+  const section = page.locator('[data-setting-anchor="downloads-location"]');
+  await expect(section.getByText('Python for your projects')).toBeVisible();
+  await expect(section).toContainText(
+    'Python 3.13.9 · 67 MB. Installed when a command',
+  );
+  await shoot(page, info, 'storage-python');
+
+  await section
+    .getByRole('button', { name: 'Remove Python for your projects' })
+    .click();
+  const ask = section.getByRole('group', {
+    name: 'Remove Python for your projects',
+  });
+  await expect(ask).toContainText('Your projects stay.');
+  await shoot(page, info, 'storage-python-remove');
+  await ask.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(section.getByText('Python for your projects')).toHaveCount(0);
 });
