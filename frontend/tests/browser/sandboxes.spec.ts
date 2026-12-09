@@ -573,3 +573,84 @@ test('Try in a sandbox on a workflow brings it into the running sandbox and open
   await row.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(row).toHaveCount(0);
 });
+
+test('Home and the Setup Center offer Row-Bot on sample data, and a sandbox’s new chat suggests its pack’s first messages (X7)', async ({
+  page,
+}, info) => {
+  await page.setViewportSize(DESKTOP);
+  await page.goto('/app-v2/');
+  const offer = page.getByRole('region', {
+    name: 'Try Row-Bot on sample data',
+  });
+  await expect(offer).toContainText(
+    'A second Row-Bot on a made-up shop, charity, paperwork or code.',
+  );
+  await views(page, info, 'home-sample-data', offer);
+  await offer.getByRole('button', { name: 'Try it' }).click();
+  const sheet = page.getByRole('dialog', {
+    name: 'Try Row-Bot on sample data',
+  });
+  await expect(sheet.getByRole('radio')).toHaveCount(4);
+  await expect(
+    sheet.getByRole('radio', { name: /Try Row-Bot on a small shop/ }),
+  ).toBeChecked();
+  await views(page, info, 'sample-data-sheet', sheet);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  // A narrow window on Row-Bot's own computer keeps the offer: it goes by place, not width.
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'home-sample-data-phone', offer);
+  await offer.getByRole('button', { name: 'Try it' }).click();
+  await views(page, info, 'sample-data-sheet-phone', sheet);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await page.setViewportSize(DESKTOP);
+
+  // Hidden on Home, it stays in the Setup Center.
+  await offer.getByRole('button', { name: 'Hide sample data' }).click();
+  await expect(offer).toHaveCount(0);
+  await page.goto('/app-v2/setup');
+  const setupOffer = page.getByRole('region', {
+    name: 'Try Row-Bot on sample data',
+  });
+  await expect(setupOffer).toBeVisible();
+  await expect(
+    setupOffer.getByRole('button', { name: 'Hide sample data' }),
+  ).toHaveCount(0);
+  await views(page, info, 'setup-sample-data', setupOffer);
+
+  // Inside a sandbox made from the shop pack: no offer, and a new chat suggests the shop's messages.
+  await fixture(page, '/__x7_fixture/inside-shop');
+  try {
+    await page.goto('/app-v2/');
+    await expect(
+      page.getByText('Sandbox · made-up data').first(),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('region', { name: 'Try Row-Bot on sample data' }),
+    ).toHaveCount(0);
+    await newConversation(page);
+    const tries = page.getByRole('group', { name: 'Example prompts' });
+    await expect(
+      page.getByRole('heading', { name: 'What would you like to try here?' }),
+    ).toBeVisible();
+    await expect(tries.getByRole('button')).toHaveText([
+      /Answer customer emails/,
+      /Try the shop's web app/,
+      /Sum up October/,
+    ]);
+    await views(page, info, 'sandbox-first-messages', tries);
+    await page.setViewportSize(PHONE);
+    await views(page, info, 'sandbox-first-messages-phone', tries);
+    await page.setViewportSize(DESKTOP);
+    await tries.getByRole('button', { name: 'Answer customer emails' }).click();
+    await expect(composer(page)).toHaveValue(
+      'Read the customer emails in inbox/ and draft a reply to each.',
+    );
+  } finally {
+    await fixture(page, '/__x7_fixture/inside-shop?on=0');
+    await page.evaluate(() =>
+      localStorage.removeItem('row-bot.home.sample-data-hidden.v1'),
+    );
+  }
+});

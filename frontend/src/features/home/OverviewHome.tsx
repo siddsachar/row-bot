@@ -1569,6 +1569,9 @@ export default function OverviewHome({
 
       {!needsModel && phone && learningIntro}
 
+      {/* Sample data shows by where Row-Bot runs, not by width: a narrow window on its own computer keeps it (X7). */}
+      {!needsModel && phone && sampleData}
+
       {/* Once a model works Row-Bot is set up; the rest is optional, never
           a "needs you" item or a count of what's left (U1, U2). */}
       {(showSetup || (sampleData && !needsModel)) && !phone && (

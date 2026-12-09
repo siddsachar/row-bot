@@ -33,7 +33,7 @@ TRY_ON: dict[str, str] = {
 FIRST_MESSAGES: dict[str, tuple[tuple[str, str], ...]] = {
     "shop": (
         ("Answer customer emails", "Read the customer emails in inbox/ and draft a reply to each."),
-        ("Try the shop's web app", "Open the shop's web app, put two teas in the basket and place an order."),
+        ("Try the shop's web app", "Open the shop's web app, put two teas in the basket and place an order as a made-up customer."),
         ("Sum up October", "Which tea sold best in October, and who ordered more than once?"),
     ),
     "charity": (
@@ -45,7 +45,7 @@ FIRST_MESSAGES: dict[str, tuple[tuple[str, str], ...]] = {
         ("What's due when", "List what each letter asks me to do, and by when."),
         ("Check the renewal",
          "How much more is the car insurance renewal than last year, and what can I do before it renews?"),
-        ("Plan the payments", "Make a monthly plan for the council tax and energy payments."),
+        ("Plan the bills", "Make a monthly plan for paying the council tax and energy bills."),
     ),
     "code": (
         ("Run the tests", "Run the tests and tell me what passes and what fails."),
