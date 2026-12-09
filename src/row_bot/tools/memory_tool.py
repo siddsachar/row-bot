@@ -200,24 +200,61 @@ def _incognito_hold(tool: str, arguments: dict, text: str) -> str | None:
 
 # ── Payment chats (PAY2) ─────────────────────────────────────────────────────
 
-PAYMENT_NOT_SAVED = ("Not saved: this names a payment from this chat (its shop or total). Row-Bot saves a payment's "
-                     "details to memory only when the person asks in their own words.")
+PAYMENT_NOT_SAVED = ("Not saved: this names a payment from this chat (its shop or total), and Row-Bot saves those only "
+                     "when the person asks in their own words. Don't save it in other words. If they asked you to keep "
+                     "it, tell them it wasn't saved.")
+# How far a chat's delegated agents are followed, up and down (as ``threads.mark_payment_asked`` walks up).
+_CHAIN_HOPS = 8
+_CHAIN_CHATS = 64
 # The person's own words asking to keep something; a model's paraphrase never counts.
 _ASKED_TO_REMEMBER = re.compile(
     r"\b(remember|memori[sz]e|save (?:it|this|that)|note (?:it|this|that)|make a note|keep (?:it|this|that) in mind|"
     r"don'?t forget|do not forget)\b", re.IGNORECASE)
 
 
+def _payment_chats(chat_id: str) -> list[str]:
+    """*chat_id* and every chat in its delegated-agent tree: the chats that started it, up to the person's own,
+    and every helper agent started from those. A helper's payment is kept with the helper's chat."""
+
+    from row_bot import agent_runs
+
+    root, seen = chat_id, {chat_id}
+    for _ in range(_CHAIN_HOPS):
+        # A helper agent's chat has its run, which names the chat that started it; the person's own has none.
+        parent = str((agent_runs.get_agent_run_for_thread(root) or {}).get("parent_thread_id") or "")
+        if not parent or parent in seen:
+            break
+        root = parent
+        seen.add(root)
+    chats, level = [root], [root]
+    for _ in range(_CHAIN_HOPS):
+        level = [str(run.get("thread_id") or "") for tid in level
+                 for run in agent_runs.list_agent_runs(parent_thread_id=tid, limit=_CHAIN_CHATS)]
+        level = [tid for tid in dict.fromkeys(level) if tid and tid not in chats]
+        if not level:
+            break
+        chats += level[:_CHAIN_CHATS - len(chats)]
+        if len(chats) >= _CHAIN_CHATS:
+            break
+    return list(dict.fromkeys([chat_id, *chats]))
+
+
 def _payment_terms(chat_id: str) -> list[str]:
-    """The shops and totals of the payments asked in *chat_id*, as a memory might name them."""
+    """The shops (host and the name the shop gives itself) and totals of the payments asked in *chat_id* or its
+    delegated agents' chats, as a memory might name them."""
 
     from row_bot.payments import store
+    from row_bot.threads import payment_asked
 
     terms: list[str] = []
-    for payment in store.in_chat(chat_id):
-        host = payment.payee.host.lower()
-        terms += [host, host.removeprefix("www."), payment.total.words(), f"{payment.total.amount}"]
-    return [term for term in dict.fromkeys(terms) if term]
+    for chat in _payment_chats(chat_id):
+        if not payment_asked(chat):
+            continue
+        for payment in store.in_chat(chat):
+            host = payment.payee.host.lower()
+            terms += [host, host.removeprefix("www."), payment.payee.name.strip().lower(), payment.total.words(),
+                      f"{payment.total.amount}"]
+    return [term for term in dict.fromkeys(terms) if len(term) >= 3]
 
 
 def _persons_own_words() -> str:
