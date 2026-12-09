@@ -1,0 +1,22 @@
+{
+  "additionalProperties": false,
+  "description": "The Python Row-Bot installed for the person's code (L3-5): its version and size.",
+  "properties": {
+    "size_bytes": {
+      "minimum": 0,
+      "title": "Size Bytes",
+      "type": "integer"
+    },
+    "version": {
+      "maxLength": 40,
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "size_bytes"
+  ],
+  "title": "ProjectsPythonView",
+  "type": "object"
+}

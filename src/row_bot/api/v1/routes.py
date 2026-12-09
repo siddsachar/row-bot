@@ -11540,6 +11540,23 @@ def create_router(
         await call(downloads_location.cancel)
         return await respond(request, dto.DownloadsLocationView, await downloads_location_view(request))
 
+    @router.post("/storage/downloads/python/remove")
+    async def storage_downloads_python_remove(request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        await call(dispatch_validation(request, current))
+        import os
+
+        from row_bot import python_runtime
+        from row_bot.data_paths import DOWNLOADS_DIR_ENV
+
+        if str(os.environ.get(DOWNLOADS_DIR_ENV) or "").strip():
+            raise ProtocolError("action_denied", 403)  # a sandbox's runtimes are its host's
+        try:
+            await call(python_runtime.remove)
+        except python_runtime.PythonRuntimeError as error:
+            raise ProtocolError("projects_python_in_use") from error
+        return await respond(request, dto.DownloadsLocationView, await downloads_location_view(request))
+
     @router.get("/data/backup/download")
     async def data_backup_download(request: Request, name: str | None = None) -> Response:
         """The last backup, for a device that can't open the Backups folder.

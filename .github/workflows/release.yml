@@ -121,7 +121,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.8"  # pinned: uv 0.13.9 writes requirements.txt markers differently
           python-version: ${{ steps.python.outputs.python-path }}
@@ -180,7 +180,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.8"  # pinned: uv 0.13.9 writes requirements.txt markers differently
           python-version: ${{ steps.python.outputs.python-path }}

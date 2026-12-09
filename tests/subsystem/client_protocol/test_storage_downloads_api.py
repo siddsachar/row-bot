@@ -82,3 +82,40 @@ def test_another_device_sees_where_they_are_but_cannot_move_them(data, tmp_path)
         back = client.post(f"{LOCATION}/plan", headers=headers, json={"folder_grant": None})
         assert back.status_code == 200 and back.json()["problem"] == "same_place"
     assert (data / "local_models" / "qwen.gguf").is_file()
+
+
+def _projects_python(data: Path) -> Path:
+    """The Python installed for the person's projects (L3-5), as python_runtime records it."""
+    home = data / "runtimes" / "python" / "cpython-3.13.9"
+    home.mkdir(parents=True)
+    (home / "python.exe").write_bytes(b"MZ")
+    (home.parent / "install.json").write_text('{"version": "3.13.9", "executable": "cpython-3.13.9/python.exe"}',
+                                             encoding="utf-8")
+    return home.parent
+
+
+def test_storage_shows_the_python_for_projects_and_removes_it(data):
+    folder = _projects_python(data)
+    client, _service, _active = client_app()
+    with client:
+        _proof, headers = _native_proof(client)
+        held = sum(file.stat().st_size for file in folder.rglob("*") if file.is_file())
+        view = client.get(LOCATION, headers=headers).json()
+        assert view["projects_python"] == {"version": "3.13.9", "size_bytes": held}
+        assert view["size_bytes"] >= 4096 + held, "the models and runtimes total includes it"
+
+        removed = client.post(f"{LOCATION}/python/remove", headers={**headers, "Idempotency-Key": str(uuid4())})
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["projects_python"] is None
+    assert not folder.exists()
+
+
+def test_a_sandbox_cannot_remove_its_hosts_python(data, monkeypatch):
+    folder = _projects_python(data)
+    monkeypatch.setenv(data_paths.DOWNLOADS_DIR_ENV, str(data))
+    client, _service, _active = client_app()
+    with client:
+        _proof, headers = _native_proof(client)
+        refused = client.post(f"{LOCATION}/python/remove", headers={**headers, "Idempotency-Key": str(uuid4())})
+        assert refused.status_code == 403
+    assert (folder / "install.json").is_file()

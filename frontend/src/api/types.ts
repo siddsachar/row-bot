@@ -1314,6 +1314,7 @@ export interface ClientTransport {
     body: Wire.DownloadsMoveRequest,
   ): Promise<Wire.DownloadsMovePlan>;
   cancelDownloadsMove?(): Promise<Wire.DownloadsLocationView>;
+  removeProjectsPython?(): Promise<Wire.DownloadsLocationView>;
   rowBotSandboxes?(signal?: AbortSignal): Promise<Wire.RowBotSandboxPage>;
   createRowBotSandbox?(
     body: Wire.RowBotSandboxCreate,

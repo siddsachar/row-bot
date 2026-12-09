@@ -781,6 +781,9 @@ export class HttpTransport implements ClientTransport {
   cancelDownloadsMove() {
     return wire.cancelDownloadsMove(this.base, this.session());
   }
+  removeProjectsPython() {
+    return wire.removeProjectsPython(this.base, this.session());
+  }
   rowBotSandboxes(signal?: AbortSignal) {
     return wire.getRowBotSandboxes(this.base, this.session(), signal);
   }
