@@ -928,6 +928,11 @@ def view(sandbox: Sandbox) -> dict[str, Any]:
                          for item in sandbox.sign_ins]}
 
 
+def called(name: str) -> str:
+    """How a sentence names it: "Invoice trial sandbox", but "Sandbox" or "Test sandbox" as they are."""
+    return name if name.casefold().endswith("sandbox") else f"{name} sandbox"
+
+
 def is_sandbox(environ: dict[str, str] | None = None) -> bool:
     """True in a sandbox's own process."""
     return str((os.environ if environ is None else environ).get(SANDBOX_ENV) or "") == "1"

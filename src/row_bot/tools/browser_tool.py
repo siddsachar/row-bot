@@ -1279,7 +1279,9 @@ def _sandbox_line(item: Any, *, using: bool = False) -> str:
         signed += (": its chats can't answer without one, and only create gives a sandbox one: it asks which of the "
                    "person's sign-ins the new sandbox may use")
     saved = "; reset goes back to its saved starting point" if item.saved_at else ""
-    return (f"Sandbox {item.sandbox_id}: \"{item.name}\", {view['pack_name'].lower()}, {item.status}{where}{why}"
+    # Only a made-up pack says what it began with; "empty" would read as what it holds now.
+    began = "" if item.pack == "empty" else f"{view['pack_name'].lower()}, "
+    return (f"Sandbox {item.sandbox_id}: \"{item.name}\", {began}{item.status}{where}{why}"
             f"{signed}{saved}.")
 
 
@@ -1354,12 +1356,14 @@ def _sandbox_bring(item: Any, refs: list[str], kept: str = "") -> str:
 
 def _keep_card(item: Any, keep: Any) -> dict[str, Any]:
     """Keeping one of a sandbox's items here, as the person's card: every change in full, and what isn't copied."""
+    from row_bot.sandboxes import called
+
     what = f'{keep.kind} "{keep.name}"'
     label = f"Use {what} in your Row-Bot"
     changes = [{"label": change.label, "before": change.before, "after": change.after} for change in keep.changes]
     return {"tool": "sandbox", "label": label[:120], "question": f"{label[:200]}?",
             "description": ("New in your Row-Bot" if keep.new else "What changes in your Row-Bot")
-            + f", from the {item.name} sandbox:",
+            + f", from the {called(item.name)}:",
             "args": {}, "sandbox_keep": {"name": item.name, "kind": keep.kind, "item": keep.name, "new": keep.new,
                                          "changes": changes, "notes": list(keep.notes)}}
 
@@ -1387,7 +1391,9 @@ def _sandbox_keep(item: Any, ref: str) -> str:
 
 
 def _sandbox_asks(item: Any, words: str, limit: int) -> str:
-    text = f"{item.name} sandbox asks: {words}"
+    from row_bot.sandboxes import called
+
+    text = f"{called(item.name)} asks: {words}"
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 

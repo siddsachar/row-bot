@@ -4,9 +4,8 @@ Paying, buying, booking with a charge, sending, posting, deleting and changing
 account settings ask first: under Ask the person decides; under Auto the
 reviewer may approve what clearly matches the person's request; Hands-off
 runs it. Everything else on a page just runs, as a person would click it.
-Sending on one of Row-Bot's own sandboxes runs too: it stays in that sandbox's
-made-up data on this computer, and the sandbox's own Row-Bot asks before
-anything real. Paying, deleting, account changes and uploads there still ask.
+Sending on one of Row-Bot's own sandboxes runs too: it stays in that sandbox
+on this computer, and the sandbox's own Row-Bot asks before anything real. Paying, deleting, account changes and uploads there still ask.
 
 An action is classified by the control's own words (its accessible name and
 role), the form around it (card fields, a search form) and the page (its
@@ -83,7 +82,7 @@ class Consequence:
     kind: Kind
     site: str
     control: str
-    # A sandbox's page (5.3.1 B4): its name. What happens there stays in its made-up data, on this computer.
+    # A sandbox's page (5.3.1 B4): its name. What happens there stays in the sandbox, on this computer.
     sandbox: str = ""
 
     @property
@@ -100,7 +99,9 @@ class Consequence:
         if self.sandbox:
             verb = {"pay": "Pay", "book": "Book", "send": "Send", "delete": "Delete",
                     "account": "Change the account", "upload": "Upload"}[self.kind]
-            return f"{verb} in the {self.sandbox} sandbox?"
+            from row_bot.sandboxes import called
+
+            return f"{verb} in the {called(self.sandbox)}?"
         return {
             "pay": f"Pay on {self.site}?",
             "book": f"Book on {self.site}?",
@@ -130,8 +131,10 @@ class Consequence:
             "upload": "The site gets a copy of the file.",
         }[self.kind]
         if self.sandbox:
-            what = "It stays in the sandbox's made-up data: nothing leaves this computer."
-            where = f"in the {self.sandbox} sandbox"
+            from row_bot.sandboxes import called
+
+            what = "It stays in the sandbox: nothing leaves this computer."
+            where = f"in the {called(self.sandbox)}"
         else:
             where = f"on {self.site}"
         if self.kind == "upload":

@@ -86,7 +86,12 @@ def test_a_send_in_a_sandbox_just_runs_and_its_other_asks_name_the_sandbox(monke
                             url=page.url)
     assert card["question"] == "Delete in the Fernleaf Teas sandbox?"
     assert card["description"] == ('Row-Bot will click "Delete order" in the Fernleaf Teas sandbox. It stays in '
-                                   "the sandbox's made-up data: nothing leaves this computer.")
+                                   "the sandbox: nothing leaves this computer.")
+    # One left unnamed is called Sandbox: "in the Sandbox", never "in the Sandbox sandbox".
+    monkeypatch.setattr(sandboxes, "name_at", lambda url: "Sandbox" if ":62293/" in url else "")
+    unnamed = classify(action="click", control="Delete order", page=page)
+    assert unnamed.question() == "Delete in the Sandbox?"
+    assert unnamed.description().startswith('Row-Bot will click "Delete order" in the Sandbox. It stays')
     elsewhere = PageFacts(url="http://127.0.0.1:8000/", title="Shop")
     assert classify(action="click", control="Send", page=elsewhere).question() == "Send on 127.0.0.1?"
 

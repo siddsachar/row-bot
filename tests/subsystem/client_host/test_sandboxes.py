@@ -490,6 +490,18 @@ def test_save_keeps_it_as_it_is_so_reset_goes_back_there_with_the_sign_in_it_has
     assert "starting point" not in browser_tool.sandbox("list")
 
 
+def test_an_unnamed_sandbox_is_the_sandbox_never_the_sandbox_sandbox(fake_process, home):
+    """An unnamed new one is called Sandbox. A line naming it says "the Sandbox", as it does for a name the person
+    gave that ends in sandbox; its list line doesn't call it empty, which is how it began, not what it holds."""
+    from row_bot.tools import browser_tool
+
+    box = sandboxes.create("")
+    assert (box.name, box.pack) == ("Sandbox", "empty")
+    assert f'Sandbox {box.sandbox_id}: "Sandbox", stopped' in browser_tool.sandbox("list")
+    assert [sandboxes.called(name) for name in ("Sandbox", "Test sandbox", "Invoice trial")] == [
+        "Sandbox", "Test sandbox", "Invoice trial sandbox"]
+
+
 def test_a_starting_point_holds_no_secret_and_needs_room_for_its_copy(fake_process, home, monkeypatch):
     """What a backup leaves out (keys, channel and app sign-ins, the browser's cookies) is never in it; a drive
     without room refuses before anything stops."""
