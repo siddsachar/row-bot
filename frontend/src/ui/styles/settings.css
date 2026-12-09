@@ -5583,11 +5583,16 @@ button.settings-mcp-server-name:hover {
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
 }
-/* "Try in a sandbox" (X1) on a phone-sized window: Try it fills the sheet's foot. */
-@media (max-width: 699px) {
+/* "Try in a sandbox" (X1) as a full-screen task: Try it fills the foot of the sheet. */
+@media (max-width: 1023px) {
+  .try-in-sandbox > .dialog-body {
+    display: flex;
+    flex-direction: column;
+  }
   .try-in-sandbox .app-dialog-actions {
     position: sticky;
     bottom: 0;
+    order: 1;
     margin-top: auto;
     padding-top: var(--space-3);
     background: inherit;
