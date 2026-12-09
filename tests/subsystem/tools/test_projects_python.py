@@ -240,7 +240,7 @@ def test_removing_uvs_link_never_follows_it_into_the_install(shell, monkeypatch)
 
     _fake_uv(monkeypatch, [])
     uv = python_runtime._run
-    written: list[Path] = []
+    written: dict[Path, str] = {}
 
     def run(args, env):
         said = uv(args, env)
@@ -249,7 +249,8 @@ def test_removing_uvs_link_never_follows_it_into_the_install(shell, monkeypatch)
             for name in ("Lib/os.py", "Lib/site-packages/pip/__init__.py", "DLLs/_ssl.pyd", "LICENSE.txt"):
                 (home / name).parent.mkdir(parents=True, exist_ok=True)
                 (home / name).write_text(name, encoding="utf-8")
-            written.extend(path for path in home.rglob("*") if path.is_file() and path.name != "EXTERNALLY-MANAGED")
+            written.update({path: path.read_text(encoding="utf-8") for path in home.rglob("*")
+                            if path.is_file() and path.name != "EXTERNALLY-MANAGED"})
         return said
 
     monkeypatch.setattr(python_runtime, "_run", run)
@@ -257,6 +258,6 @@ def test_removing_uvs_link_never_follows_it_into_the_install(shell, monkeypatch)
 
     root = python_runtime.install_root()
     assert not os.path.lexists(root / "cpython-3.13-test"), "the link itself is gone"
-    assert len(written) == 5 and all(path.is_file() for path in written), "everything it pointed at is still there"
-    assert all(path.read_text(encoding="utf-8") == path.relative_to(root / "cpython-3.13.9-test").as_posix()
-               for path in written if path.suffix != ".exe" and path.name != "python3")
+    assert len(written) == 5, written
+    assert all(path.is_file() and path.read_text(encoding="utf-8") == text for path, text in written.items()), (
+        "everything it pointed at is still there, unchanged")

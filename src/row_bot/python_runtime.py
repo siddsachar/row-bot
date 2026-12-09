@@ -80,7 +80,7 @@ def _ours(found: str) -> bool:
             return True
     except OSError:
         return True
-    return "windowsapps" in os.path.normcase(str(path)).split(os.sep)
+    return "windowsapps" in (part.lower() for part in path.parts)
 
 
 def on_path(path: str) -> str | None:
