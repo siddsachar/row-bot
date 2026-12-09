@@ -129,6 +129,9 @@ it('lends a new sandbox only the sign-ins left switched on, and shows what each 
   expect(lend).toHaveTextContent(
     'Copied keys are removed when the sandbox is deleted. Others sign in inside it.',
   );
+  expect(lend).toHaveTextContent(
+    'Models on this computer work without a sign-in.',
+  );
   expect(
     within(lend).getByText('ChatGPT / Codex').closest('label'),
   ).toHaveTextContent('Lent while it runs, never copied');

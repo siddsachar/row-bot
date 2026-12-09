@@ -31,6 +31,10 @@ export function useSandboxesOpenHere(): boolean {
   return useClientSelector((state) => sandboxesOpenHere(state.handshake));
 }
 
+/** Said under "Sign-ins it may use": a sandbox shares this computer's models (SB1). */
+export const LOCAL_MODELS_NOTE =
+  'Models on this computer work without a sign-in.';
+
 /** The sandbox it offers first: a running one, else the one used last. */
 function firstChoice(items: RowBotSandboxView[]): string {
   const running = items.find((item) => item.status === 'running');
@@ -147,7 +151,7 @@ export function TryInSandbox(props: {
       open={props.open}
       onOpenChange={(next) => !busy && props.onOpenChange(next)}
       title={`Try ${props.itemName} in a sandbox`}
-      description="A second Row-Bot, apart from this one. It gets a copy of this item, never your keys, chats or memory."
+      description="A second Row-Bot, apart from this one. It gets a copy of this item and the sign-ins you choose, never your chats, memory or files."
       className="try-in-sandbox"
     >
       {!page && !error && <Skeleton label="Reading your sandboxes" />}
@@ -185,6 +189,7 @@ export function TryInSandbox(props: {
               {page.sign_ins.length > 0 && (
                 <fieldset className="sandbox-sign-ins">
                   <legend>Sign-ins it may use</legend>
+                  <p>{LOCAL_MODELS_NOTE}</p>
                   {page.sign_ins.map((item) => (
                     <label key={item.provider_id} className="sandbox-sign-in">
                       <span>{item.name}</span>

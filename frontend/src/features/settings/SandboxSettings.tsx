@@ -5,6 +5,7 @@ import type { RowBotSandboxPage } from '../../api/types';
 import { useRuntime } from '../../runtime';
 import { Button, Field, Skeleton, Toggle } from '../../ui/primitives';
 import { SandboxRow } from './SandboxRow';
+import { LOCAL_MODELS_NOTE } from './TryInSandbox';
 
 /**
  * Sandboxes (5.3.1 B4) in Settings › Data: a second Row-Bot on its own data
@@ -138,6 +139,7 @@ export function SandboxSettings() {
           <fieldset className="sandbox-sign-ins">
             <legend>Sign-ins it may use</legend>
             <p>{signInNote(page.sign_ins)}</p>
+            <p>{LOCAL_MODELS_NOTE}</p>
             {page.sign_ins.map((item) => (
               <label key={item.provider_id} className="sandbox-sign-in">
                 <span>

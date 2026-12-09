@@ -111,6 +111,9 @@ it('with none to reuse, makes one with the sign-ins left on, starts it, then bri
   expect(
     within(dialog).queryByRole('combobox', { name: 'Starts with' }),
   ).toBeNull();
+  expect(
+    within(dialog).getByRole('group', { name: 'Sign-ins it may use' }),
+  ).toHaveTextContent('Models on this computer work without a sign-in.');
   await userEvent.click(
     within(dialog).getByRole('switch', { name: 'Lend OpenAI key' }),
   );
