@@ -1473,6 +1473,35 @@ body:has(.pwa-status:not([hidden])) .composer {
 .state-message .button {
   margin-top: 12px;
 }
+/* SB9: a reconnect fixes itself, so it reads as a calm warning, not an error. */
+.reconnecting-notice {
+  padding: 12px 16px;
+  background: var(--status-warning-background);
+  border: 1px solid var(--status-warning-border);
+  border-radius: var(--radius-card);
+  color: var(--status-warning-text);
+}
+.reconnecting-notice-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.reconnecting-notice-head .button {
+  margin-left: auto;
+}
+.reconnecting-notice p {
+  margin-top: 4px;
+  font-size: 0.875em;
+}
+@media (max-width: 699px) {
+  .reconnecting-notice {
+    padding: 8px 12px;
+  }
+  .reconnecting-notice p {
+    margin-top: 2px;
+    font-size: 0.8125em;
+  }
+}
 .skeleton-group {
   display: grid;
   gap: 12px;

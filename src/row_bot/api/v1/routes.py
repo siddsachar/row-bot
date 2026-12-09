@@ -12691,7 +12691,7 @@ def create_router(
             heartbeat = started = checked = security.clock()
             # How it ended, for the log (#568): a dropped window left no trace before.
             ended = "the window went away, or Row-Bot is stopping"
-            logger.debug("Event stream opened (session %s)", current.id[:8])
+            logger.info("Event stream opened (session %s)", current.id[:8])
             try:
                 # Flush the accepted stream even when replay is empty; an idle
                 # connection need not wait for the periodic heartbeat.
@@ -12756,8 +12756,8 @@ def create_router(
                 return
             finally:
                 security.leave_stream(sub)
-                logger.debug("Event stream ended after %.0f s: %s (session %s)",
-                             security.clock() - started, ended, current.id[:8])
+                logger.info("Event stream ended after %.0f s: %s (session %s)",
+                            security.clock() - started, ended, current.id[:8])
 
         return StreamingResponse(
             stream(), media_type="text/event-stream", headers=HEADERS
@@ -12777,7 +12777,7 @@ def create_router(
             sent: tuple[str, int] | None = None
             heartbeat = started = security.clock()
             ended = "the window went away, or Row-Bot is stopping"
-            logger.debug("Live stream opened (session %s)", current.id[:8])
+            logger.info("Live stream opened (session %s)", current.id[:8])
             try:
                 yield ": connected\n\n"
                 while not await request.is_disconnected():
@@ -12797,8 +12797,8 @@ def create_router(
                 return
             finally:
                 security.leave_live(current)
-                logger.debug("Live stream ended after %.0f s: %s (session %s)",
-                             security.clock() - started, ended, current.id[:8])
+                logger.info("Live stream ended after %.0f s: %s (session %s)",
+                            security.clock() - started, ended, current.id[:8])
 
         return StreamingResponse(
             stream(), media_type="text/event-stream", headers=HEADERS
