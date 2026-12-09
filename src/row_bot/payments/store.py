@@ -152,6 +152,15 @@ def with_status(statuses: Iterable[str]) -> list[Payment]:
     return [_payment(row) for row in rows]
 
 
+def recent(limit: int = 50) -> list[tuple[Payment, float]]:
+    """The latest payments, newest first, each with when it was asked (Settings › Payments)."""
+
+    with _db() as db:
+        rows = db.execute(f"SELECT {_COLUMNS}, created_at FROM payments ORDER BY created_at DESC LIMIT ?",
+                          (limit,)).fetchall()
+    return [(_payment(row), float(row[14])) for row in rows]
+
+
 def unsettled(payee_host: str, *, leaving_out: str = "") -> list[Payment]:
     """Payments to *payee_host* that were sent, or may have been, with no clear answer yet; oldest first."""
 
@@ -170,12 +179,15 @@ def events(payment_id: str) -> list[tuple[str, str]]:
                           (payment_id,)).fetchall()
 
 
-def spent(currency: str, since: float, *, allowance_id: str = "", leaving_out: str = "") -> int:
-    """Minor units approved or paid (or perhaps paid) since *since*, in one currency; for one allowance if given."""
+def spent(currency: str, since: float, *, allowance_id: str = "", leaving_out: str = "",
+          statuses: Iterable[str] = SPENDING) -> int:
+    """Minor units approved or paid (or perhaps paid) since *since*, in one currency; for one allowance if given.
+    *statuses* narrows it (``("unsure",)``: what may have gone through)."""
 
+    counted = tuple(statuses)
     query = ("SELECT COALESCE(SUM(total_minor), 0) FROM payments WHERE currency = ? AND created_at >= ? AND id != ? "
-             f"AND status IN ({', '.join('?' for _ in SPENDING)})")
-    values: list[object] = [currency, since, leaving_out, *SPENDING]
+             f"AND status IN ({', '.join('?' for _ in counted)})")
+    values: list[object] = [currency, since, leaving_out, *counted]
     if allowance_id:
         query += " AND allowance_id = ?"
         values.append(allowance_id)
@@ -202,6 +214,13 @@ def allowances() -> list[Allowance]:
     return [Allowance(payee_host=host, per_payment=Money(each, currency), per_month=Money(month, currency),
                       ends_at=ends_at, id=aid, paused=bool(paused), created_at=created)
             for aid, host, currency, each, month, ends_at, paused, created in rows]
+
+
+def pause_allowance(allowance_id: str, paused: bool) -> bool:
+    """Pause or resume one allowance; whether it exists."""
+
+    with _db() as db:
+        return db.execute("UPDATE allowances SET paused = ? WHERE id = ?", (int(paused), allowance_id)).rowcount > 0
 
 
 def remove_allowance(allowance_id: str) -> None:

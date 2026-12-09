@@ -1,0 +1,263 @@
+"""Python for the person's projects (L3-5): a command that needs Python on a computer without one asks once to
+install it, then runs; a computer with its own Python is never asked, and its Python comes first."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.platform
+
+EXE = "python.exe" if os.name == "nt" else "python3"
+
+
+@pytest.fixture
+def shell(tmp_path, reload_for_data_dir, monkeypatch):
+    approval_gate, shell_tool = reload_for_data_dir(
+        tmp_path / "data", "row_bot.tools.approval_gate", "row_bot.tools.shell_tool")
+    monkeypatch.delenv("ROW_BOT_DOWNLOADS_DIR", raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    return shell_tool
+
+
+def _program(folder: Path, name: str = EXE) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    program = folder / name
+    program.write_text("#!/bin/sh\n", encoding="utf-8")
+    program.chmod(0o755)
+    return program
+
+
+def _fake_uv(monkeypatch, calls: list[list[str]]):
+    """uv as it behaves: installs a CPython with its EXTERNALLY-MANAGED marker into UV_PYTHON_INSTALL_DIR, links
+    "cpython-3.13-test" to it (a junction on Windows) and finds it through that link."""
+    from row_bot import python_runtime
+
+    def run(args, env):
+        calls.append(list(args))
+        root = Path(env["UV_PYTHON_INSTALL_DIR"])
+        home, minor = root / "cpython-3.13.9-test", root / "cpython-3.13-test"
+        program = Path(EXE) if os.name == "nt" else Path("bin") / EXE
+        if args[1:3] == ["python", "install"]:
+            _program((home / program).parent, EXE)
+            marker = home / "Lib" if os.name == "nt" else home / "lib" / "python3.13"
+            marker.mkdir(parents=True, exist_ok=True)
+            (marker / "EXTERNALLY-MANAGED").write_text("[externally-managed]\n", encoding="utf-8")
+            if os.name == "nt":
+                import _winapi
+
+                _winapi.CreateJunction(str(home), str(minor))
+            else:
+                minor.symlink_to(home, target_is_directory=True)
+            return ""
+        if args[1:3] == ["python", "find"]:
+            return str(minor / program)
+        return "Python 3.13.9"
+
+    monkeypatch.setattr(python_runtime, "_uv", lambda: "uv")
+    monkeypatch.setattr(python_runtime, "_run", run)
+
+
+class _Session:
+    def __init__(self, cwd: str, ran: list[str]) -> None:
+        self.cwd, self.ran = cwd, ran
+
+    def run_command(self, command: str, **_kwargs) -> dict:
+        self.ran.append(command)
+        return {"output": "Python 3.13.9", "exit_code": 0, "duration": 0.0, "cwd": self.cwd}
+
+
+def _cards(shell, monkeypatch, answer: str) -> list[dict]:
+    """Every approval asked, answered *answer* ("allow" or "deny") as the person would."""
+    cards: list[dict] = []
+
+    def approval_check(request, *, risks=(), blocked_message="", cancelled_message=""):
+        cards.append(request)
+        return ("", "Approval: allowed by you") if answer == "allow" else (cancelled_message, "")
+
+    monkeypatch.setattr(shell.approval_gate, "approval_check", approval_check)
+    return cards
+
+
+def test_a_command_needing_python_asks_once_then_runs_with_the_one_installed(shell, monkeypatch, tmp_path):
+    from row_bot import python_runtime
+
+    cards, calls, ran = _cards(shell, monkeypatch, "allow"), [], []
+    _fake_uv(monkeypatch, calls)
+    monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
+
+    theirs = tmp_path / "their-python" / "Lib"
+    theirs.mkdir(parents=True)
+    (theirs / "EXTERNALLY-MANAGED").write_text("[externally-managed]\n", encoding="utf-8")
+
+    first = shell.ShellTool().execute("python --version")
+    second = shell.ShellTool().execute("pip --version")
+
+    assert [card["label"] for card in cards] == ["Install Python"], "asked once, then silent"
+    assert cards[0]["question"] == "Install Python for your projects?"
+    assert cards[0]["description"].startswith("This command needs Python, and this computer has none. Row-Bot "
+                                              "downloads Python 3.13 (about 70 MB), checks it,")
+    assert cards[0]["args"]["kept in"] and cards[0]["args"]["from"] == "github.com, by uv", "the rest under Details"
+    assert ran == ["python --version", "pip --version"] and "Python 3.13.9" in first and "Python 3.13.9" in second
+    install = next(call for call in calls if call[1:3] == ["python", "install"])
+    assert "--no-bin" in install and "--no-registry" in install, "nothing outside Row-Bot's folder"
+    find = next(call for call in calls if call[1:3] == ["python", "find"])
+    assert "--managed-python" in find and "--system" in find, "never the computer's or a project's Python"
+    found = python_runtime.installed()
+    assert found is not None and found["version"] == "3.13.9"
+    assert not list(python_runtime.install_root().rglob("EXTERNALLY-MANAGED")), "pip install works in it"
+    assert (theirs / "EXTERNALLY-MANAGED").is_file(), "a Python of the computer's own keeps its marker"
+    assert [child.name for child in python_runtime.install_root().iterdir() if child.is_dir()] == [
+        "cpython-3.13.9-test"], "uv's link is gone: it would count Python twice and dangle after a move"
+
+
+def test_declining_installs_nothing_and_the_command_does_not_run(shell, monkeypatch, tmp_path):
+    from row_bot import python_runtime
+
+    _cards(shell, monkeypatch, "deny")
+    calls, ran = [], []
+    _fake_uv(monkeypatch, calls)
+    monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
+
+    output = shell.ShellTool().execute("python3 --version")
+
+    assert ran == [] and calls == [] and python_runtime.installed() is None
+    assert output.endswith("$ python3 --version\nThe person said no: Row-Bot didn't install Python, and the command "
+                           "didn't run. Don't install Python another way unless they ask.")
+
+
+def test_on_block_nothing_is_installed_or_run(shell, monkeypatch, tmp_path):
+    from row_bot import python_runtime
+
+    monkeypatch.setattr(shell.approval_gate, "current_approval_mode", lambda: "block")
+    calls, ran = [], []
+    _fake_uv(monkeypatch, calls)
+    monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
+
+    output = shell.ShellTool().execute("python --version")
+
+    assert output.endswith("$ python --version\nBLOCKED: This command needs Python, which this computer doesn't "
+                           "have, and installing it needs approval, but this chat is on Block. Ask the person to "
+                           "install Python themselves or change the approval level.")
+    assert ran == [] and calls == [] and python_runtime.installed() is None
+
+
+def test_a_computer_with_its_own_python_is_never_asked(shell, monkeypatch, tmp_path):
+    cards, ran = _cards(shell, monkeypatch, "allow"), []
+    _program(tmp_path / "their-python")
+    monkeypatch.setenv("PATH", str(tmp_path / "their-python"))
+    monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
+
+    shell.ShellTool().execute("python --version")
+
+    assert cards == [] and ran == ["python --version"]
+
+
+def test_the_windows_store_stand_in_is_not_python(shell):
+    from row_bot import python_runtime
+
+    store = Path(os.environ["PATH"]).parent / "AppData" / "Local" / "Microsoft" / "WindowsApps"
+    _program(store)
+
+    assert python_runtime.on_path(str(store)) is None
+
+
+def test_its_python_comes_after_the_computers_own_and_before_the_store_stand_in(shell, monkeypatch, tmp_path):
+    from row_bot import python_runtime
+    from row_bot.developer.runtime import command_environment
+
+    _fake_uv(monkeypatch, [])
+    python_runtime.install()
+    folder = str(Path(python_runtime.installed()["executable"]).parent)
+    store = str(_program(tmp_path / "Microsoft" / "WindowsApps").parent)
+    theirs = str(_program(tmp_path / "their-python").parent)
+
+    monkeypatch.setenv("PATH", os.pathsep.join([store, theirs]))
+    assert command_environment()["PATH"].split(os.pathsep)[:3] == [store, theirs, folder]
+
+    monkeypatch.setenv("PATH", store)
+    assert command_environment()["PATH"].split(os.pathsep)[0] == folder
+
+
+def test_moving_the_models_and_runtimes_takes_it_along_and_remove_deletes_it(shell, monkeypatch, tmp_path):
+    from row_bot import python_runtime
+
+    _fake_uv(monkeypatch, [])
+    python_runtime.install()
+    record = json.loads((python_runtime.install_root() / "install.json").read_text(encoding="utf-8"))
+    assert not Path(record["executable"]).is_absolute()
+    moved = tmp_path / "Models"
+    python_runtime.install_root().parent.parent.rename(moved)
+    monkeypatch.setenv("ROW_BOT_DOWNLOADS_DIR", str(moved))
+
+    assert python_runtime.installed() is not None and python_runtime.install_root().is_relative_to(moved)
+    python_runtime.remove()
+    assert python_runtime.installed() is None and not python_runtime.install_root().exists()
+
+
+def test_a_full_disk_says_so_and_nothing_runs(shell, monkeypatch, tmp_path):
+    from row_bot import disk_space, python_runtime
+
+    _cards(shell, monkeypatch, "allow")
+    calls, ran = [], []
+    _fake_uv(monkeypatch, calls)
+    monkeypatch.setattr(disk_space, "free_bytes", lambda _path: 10_000_000)
+    monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
+
+    output = shell.ShellTool().execute("python --version")
+
+    assert "Python couldn't be installed: Needs" in output and "Don't delete files to make room." in output
+    assert ran == [] and calls == [] and python_runtime.installed() is None
+
+
+def test_a_failed_install_says_to_tell_the_person_never_to_try_again(shell, monkeypatch, tmp_path):
+    """uv couldn't be installed: its own message, cut short, and no "try again" (the next command would ask again)."""
+    from row_bot import python_runtime
+    from row_bot.mcp_client import requirements
+
+    _cards(shell, monkeypatch, "allow")
+    ran: list[str] = []
+    monkeypatch.setattr(requirements, "managed_command_path", lambda *_: None)
+    monkeypatch.setattr(requirements, "install_managed_runtime", lambda _runtime: requirements.RuntimeInstallResult(
+        False, "uv", "Failed to install uv: " + "the download stopped " * 40))
+    monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
+
+    output = shell.ShellTool().execute("pip --version")
+
+    said = output.split("$ pip --version\n", 1)[1]
+    assert said.startswith("Python couldn't be installed: Failed to install uv: the download stopped")
+    assert said.endswith(". Tell the person; don't install Python another way unless they ask.")
+    assert len(said) < 420 and "again" not in said.lower()
+    assert ran == [] and python_runtime.installed() is None
+
+
+def test_removing_uvs_link_never_follows_it_into_the_install(shell, monkeypatch):
+    """The link is removed as a link (a junction's own entry, a symlink's own file), never by deleting through it."""
+    from row_bot import python_runtime
+
+    _fake_uv(monkeypatch, [])
+    uv = python_runtime._run
+    written: dict[Path, str] = {}
+
+    def run(args, env):
+        said = uv(args, env)
+        if args[1:3] == ["python", "install"]:  # the rest of an install, beside the program
+            home = Path(env["UV_PYTHON_INSTALL_DIR"]) / "cpython-3.13.9-test"
+            for name in ("Lib/os.py", "Lib/site-packages/pip/__init__.py", "DLLs/_ssl.pyd", "LICENSE.txt"):
+                (home / name).parent.mkdir(parents=True, exist_ok=True)
+                (home / name).write_text(name, encoding="utf-8")
+            written.update({path: path.read_text(encoding="utf-8") for path in home.rglob("*")
+                            if path.is_file() and path.name != "EXTERNALLY-MANAGED"})
+        return said
+
+    monkeypatch.setattr(python_runtime, "_run", run)
+    python_runtime.install()
+
+    root = python_runtime.install_root()
+    assert not os.path.lexists(root / "cpython-3.13-test"), "the link itself is gone"
+    assert len(written) == 5, written
+    assert all(path.is_file() and path.read_text(encoding="utf-8") == text for path, text in written.items()), (
+        "everything it pointed at is still there, unchanged")

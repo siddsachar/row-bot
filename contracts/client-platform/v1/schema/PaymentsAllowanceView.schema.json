@@ -1,0 +1,55 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "allowance_id": {
+      "pattern": "^[0-9a-f]{32}$",
+      "title": "Allowance Id",
+      "type": "string"
+    },
+    "ended": {
+      "title": "Ended",
+      "type": "boolean"
+    },
+    "ends_at": {
+      "title": "Ends At",
+      "type": "number"
+    },
+    "paused": {
+      "title": "Paused",
+      "type": "boolean"
+    },
+    "payee_host": {
+      "maxLength": 253,
+      "minLength": 1,
+      "title": "Payee Host",
+      "type": "string"
+    },
+    "per_month": {
+      "maxLength": 40,
+      "title": "Per Month",
+      "type": "string"
+    },
+    "per_payment": {
+      "maxLength": 40,
+      "title": "Per Payment",
+      "type": "string"
+    },
+    "used_this_month": {
+      "maxLength": 40,
+      "title": "Used This Month",
+      "type": "string"
+    }
+  },
+  "required": [
+    "allowance_id",
+    "payee_host",
+    "per_payment",
+    "per_month",
+    "used_this_month",
+    "ends_at",
+    "paused",
+    "ended"
+  ],
+  "title": "PaymentsAllowanceView",
+  "type": "object"
+}

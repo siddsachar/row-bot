@@ -13,7 +13,7 @@ from row_bot.payments import flow, store
 from row_bot.payments.guards import payee_host
 from row_bot.payments.model import Allowance, Item, Money, MoneyError, Payee, Payment
 from row_bot.payments.providers.base import Outcome
-from tests.fixtures.payments import Crash
+from tests.fixtures.payments import Crash, FakeProvider
 
 pytestmark = pytest.mark.subsystem
 
@@ -94,6 +94,17 @@ def test_the_person_approves_a_payment_and_it_is_paid_once(on, shop):
 def test_a_payment_the_person_declines_never_reaches_the_provider(on, shop):
     result = _pay(_payment(), shop, Person(answer=False))
     assert result.status == "cancelled" and shop.calls == []
+
+
+def test_a_payment_the_provider_s_own_approval_didnt_come_for_keeps_the_provider_s_reason(on, shop):
+    """Link asks the person itself: when its approval doesn't come (Pause, too late, an error), the record says
+    why, not "You said no.", so the person's history never blames them for it."""
+    shop.refused = "The person didn't approve it in Link in time."
+
+    result = _pay(_payment(), shop, Person(answer=False))
+
+    assert (result.status, result.reason) == ("cancelled", "The person didn't approve it in Link in time.")
+    assert _pay(_payment(), FakeProvider(), Person(answer=False)).reason == "You said no."
 
 
 def test_what_the_person_approves_is_bound_to_payee_total_way_and_items():

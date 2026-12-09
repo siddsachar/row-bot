@@ -1,0 +1,36 @@
+{
+  "additionalProperties": false,
+  "description": "An allowance the person makes: one payee, a cap a payment and a month, for some days (a year at most).",
+  "properties": {
+    "days": {
+      "maximum": 366,
+      "minimum": 1,
+      "title": "Days",
+      "type": "integer"
+    },
+    "payee_host": {
+      "maxLength": 253,
+      "minLength": 1,
+      "title": "Payee Host",
+      "type": "string"
+    },
+    "per_month": {
+      "pattern": "^\\d{1,9}(\\.\\d{1,3})?$",
+      "title": "Per Month",
+      "type": "string"
+    },
+    "per_payment": {
+      "pattern": "^\\d{1,9}(\\.\\d{1,3})?$",
+      "title": "Per Payment",
+      "type": "string"
+    }
+  },
+  "required": [
+    "payee_host",
+    "per_payment",
+    "per_month",
+    "days"
+  ],
+  "title": "PaymentsAllowanceWrite",
+  "type": "object"
+}

@@ -295,6 +295,30 @@ function VoiceModelRow({
   );
 }
 
+/** Remove one downloaded voice model (S10): an icon, then a confirm, so its space comes back. */
+function RemoveVoiceModel({
+  mutation,
+  field,
+  name,
+}: {
+  mutation: SettingsMutationIO;
+  field: string;
+  name: string;
+}) {
+  return (
+    <ReviewedSettingsAction
+      mutation={mutation}
+      field={field}
+      label={`Remove ${name}`}
+      description=""
+      variant="danger"
+      presentation="icon"
+      icon={<Trash2 size={16} aria-hidden />}
+      confirm={`This deletes Row-Bot's copy of ${name}. You can download it again later.`}
+    />
+  );
+}
+
 function configuredLabel(value: boolean | null | undefined) {
   return value == null
     ? 'Saved state unavailable'
@@ -2725,6 +2749,15 @@ export function VoiceSnapshotPanel({
             title={`Whisper ${snapshot.local.whisper_model}`}
             description={`Dictation and local Talk transcription · on ${place.name}`}
             status={savedStateLabel(snapshot.local.runtime_state)}
+            action={
+              snapshot.local.whisper_installed ? (
+                <RemoveVoiceModel
+                  mutation={mutation}
+                  field="whisper.remove"
+                  name="the Whisper speech models"
+                />
+              ) : undefined
+            }
           />
           <VoiceModelRow
             title="SenseVoice"
@@ -2736,7 +2769,13 @@ export function VoiceSnapshotPanel({
             }
             ready={snapshot.local.sensevoice_path_configured}
             action={
-              snapshot.local.sensevoice_path_configured ? undefined : (
+              snapshot.local.sensevoice_path_configured ? (
+                <RemoveVoiceModel
+                  mutation={mutation}
+                  field="sensevoice.remove"
+                  name="SenseVoice Small"
+                />
+              ) : (
                 <ReviewedSettingsAction
                   mutation={mutation}
                   field="sensevoice.install"
@@ -2768,6 +2807,15 @@ export function VoiceSnapshotPanel({
             } · on ${place.name}`}
             status={snapshot.tts.installed ? 'Installed' : 'Not installed'}
             ready={snapshot.tts.installed}
+            action={
+              snapshot.tts.installed ? (
+                <RemoveVoiceModel
+                  mutation={mutation}
+                  field="tts.remove"
+                  name="the Kokoro voices"
+                />
+              ) : undefined
+            }
           />
         </SettingsGroup>
         <SettingsGroup title="Diagnostics">

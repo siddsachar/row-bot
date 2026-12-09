@@ -124,7 +124,9 @@ def pay(payment: Payment, provider: Provider, *, ask: AskPerson = ask_person,
         return store.get(recorded.id)  # type: ignore[return-value]
     if decision.kind == "ask":
         if not ask(recorded):
-            store.advance(recorded.id, ["quoted"], "cancelled", reason="You said no.")
+            # The person's no, or why the provider's own approval didn't come (Link: Pause, too late, an error).
+            reason = str(getattr(provider, "refused", "") or "You said no.")
+            store.advance(recorded.id, ["quoted"], "cancelled", reason=reason)
             return store.get(recorded.id)  # type: ignore[return-value]
         with store.lock:
             # Limits and the pause switch may have changed while the card waited.

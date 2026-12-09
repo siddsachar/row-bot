@@ -165,6 +165,9 @@ _ACTION_FIELDS = {
     ("voice", "tts.install"),
     ("voice", "whisper.install"),
     ("voice", "sensevoice.install"),
+    ("voice", "tts.remove"),
+    ("voice", "whisper.remove"),
+    ("voice", "sensevoice.remove"),
     ("voice", "elevenlabs.design_voice"),
     ("system", "browser.install"),
     ("system", "computer_use.install"),
@@ -192,6 +195,9 @@ _ACTION_FAILURES = {
     ("voice", "tts.install"): "The read-aloud voice couldn't be downloaded.",
     ("voice", "whisper.install"): "The speech model couldn't be downloaded.",
     ("voice", "sensevoice.install"): "The speech model couldn't be downloaded.",
+    ("voice", "tts.remove"): "Some of its files are in use. Restart Row-Bot, then remove it again.",
+    ("voice", "whisper.remove"): "Some of its files are in use. Restart Row-Bot, then remove it again.",
+    ("voice", "sensevoice.remove"): "Some of its files are in use. Restart Row-Bot, then remove it again.",
     ("voice", "elevenlabs.design_voice"): (
         "ElevenLabs couldn't make that voice. Describe it in at least 20 characters, and check your key."),
     ("documents", "local_model.download"): "The search model couldn't be downloaded.",
@@ -516,6 +522,12 @@ def review_settings_update(
         summary = "Download and install Kokoro speech output locally"
     elif (page, field) == ("voice", "sensevoice.install"):
         summary = "Download and install SenseVoice Small locally"
+    elif (page, field) == ("voice", "tts.remove"):
+        summary = "Delete Row-Bot's copy of the Kokoro read-aloud voices; you can download them again later"
+    elif (page, field) == ("voice", "whisper.remove"):
+        summary = "Delete Row-Bot's copies of the Whisper speech models; you can download one again later"
+    elif (page, field) == ("voice", "sensevoice.remove"):
+        summary = "Delete Row-Bot's copy of SenseVoice Small; you can download it again later"
     elif (page, field) == ("voice", "elevenlabs.design_voice"):
         summary = (
             "Send your voice description (words only) to ElevenLabs with your key, save the voice it makes "
@@ -894,6 +906,11 @@ def _run_voice_action(field: str) -> None:
         from row_bot.voice import VoiceService
 
         VoiceService().install_sensevoice_model()
+        return
+    if field in {"tts.remove", "whisper.remove", "sensevoice.remove"}:
+        from row_bot.voice import remove_voice_model
+
+        remove_voice_model(field.removesuffix(".remove"))
         return
     if field == "elevenlabs.design_voice":
         _design_elevenlabs_voice()
