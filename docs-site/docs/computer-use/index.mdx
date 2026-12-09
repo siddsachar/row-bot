@@ -23,14 +23,16 @@ Computer use is off by default. It works in Row-Bot on this computer: in a chat,
 
 - **The Stop bar.** While Row-Bot uses an app, a slim bar stays on top of your screen: "Row-Bot is using Microsoft Edge · Esc to stop · **Stop**". Press **Esc** or **Stop** to end the reply at once; the chat's own Stop does the same from any device.
 - **In the chat.** A step shows **Using Microsoft Edge**, the window, what Row-Bot just did ("Clicked "Leak"") and a live picture of the window, with **Stop**. The picture is only on this computer's Row-Bot app and is never saved.
-- **Your hand on the mouse.** If you move the mouse, click or type while Row-Bot works, it pauses before its next step and asks **"Carry on?"** in the chat. Choose **Carry on** and it looks at the screen again; **Stop** ends it. Nothing it was about to do happens without a fresh look.
+- **You can use your computer too.** If you move the mouse, click or type while Row-Bot works, it pauses, and the bar and the chat say "Paused while you use the computer". About two seconds after you stop, it looks at the screen again and carries on by itself; nothing it was about to do happens without that fresh look. Only **Esc** or **Stop** end it. If you keep using the computer for a minute, the step it was about to take isn't done, and Row-Bot says so.
+- **Steps it asks you for.** When Row-Bot asks you to do something yourself, such as signing in, typing a code or allowing a permission, your typing is expected and doesn't pause it. It carries on once you answer.
 
 ## What Asks First
 
 - **The first use of each app in a chat**: "Let Row-Bot use Microsoft Edge in this chat?". After you allow it, that app doesn't ask again in that chat.
-- **Paying, buying, booking with a charge, sending, posting, deleting files and changing system settings.** The card says what will happen ("Row-Bot will click "Confirm and pay £60" in Microsoft Edge. This can charge you.") and shows the window with a ring where Row-Bot will click.
+- **Paying, buying and booking with a charge always ask you**, whatever the approval level, and no **Always allow** rule covers them. The card says what will happen ("Row-Bot will click "Confirm and pay £60" in Microsoft Edge. This can charge you."), shows the window with a ring where Row-Bot will click, and says "Only you can approve payments."
+- **Sending, posting, deleting files and changing system settings.** The card says what will happen and shows the window the same way.
 
-How each is decided follows the chat's approval level: **Ask** asks you, **Auto**'s reviewer approves what clearly matches your request (otherwise it asks you), **Hands-off** goes ahead, and **Block** refuses.
+Everything except payments follows the chat's approval level: **Ask** asks you, **Auto**'s reviewer approves what clearly matches your request (otherwise it asks you), **Hands-off** goes ahead, and **Block** refuses.
 
 Row-Bot never types a password, one-time code or card number: it asks you to type it, then carries on. It doesn't control password managers, Row-Bot itself or protected system screens, and it doesn't press the keys that open other apps (the Windows key, Spotlight, Ctrl+Alt+Delete). In a terminal it types each command and never pastes, and every command is checked as its shell tool checks one: a read-only command such as `git status` just runs, anything else asks by the approval level on the same **Run shell command** card, and blocked commands and Row-Bot's private data never run. That lets it use a REPL or an interactive command-line tool.
 

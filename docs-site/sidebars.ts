@@ -95,6 +95,7 @@ const sidebars: SidebarsConfig = {
         'settings/payments',
         'settings/apps',
         'settings/system',
+        'settings/storage',
       ],
     },
     {

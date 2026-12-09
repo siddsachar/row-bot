@@ -1,0 +1,63 @@
+---
+title: "Settings: Storage"
+description: "See what Row-Bot keeps on this computer and how big it is, move the models and runtimes it downloads, free up space, and what Row-Bot cleans up by itself."
+---
+
+# Settings: Storage
+
+**Settings › Storage** shows what Row-Bot keeps on this computer and how much room each part takes. You can move the models and runtimes Row-Bot downloads to another drive, and free up Row-Bot's own leftovers.
+
+## Where To Find It
+
+Open **Settings**, then choose **Storage** in the **System** group, or search for it with **Find a setting**.
+
+## Models And Runtimes
+
+Everything Row-Bot downloads lives in one folder: local models, voices, ffmpeg, browsers, Python for your projects and the other tools it installs. The section shows that folder, its size and the drive it's on. Sandboxes use the same copy, so nothing is downloaded twice.
+
+- **Move…** picks a new folder, for example on a bigger drive. Row-Bot shows how much it will move and where ("Move 12 GB to D:\Row-Bot models?"), copies everything, then removes the old copies. If the disk fills up or a file can't be copied, the move stops and nothing changes. You can cancel until the old copies are deleted, and then nothing changes.
+- **Move back to the data folder** returns them to Row-Bot's data folder.
+- While a download is running, Row-Bot asks you to move them once it finishes. Choose a folder outside Row-Bot's data folder and outside where they are now. Moving is done in the Row-Bot app on the computer it runs on.
+- **Python for your projects**, once installed, shows its version and size here, and **Remove** deletes it with the packages installed in it. Your projects stay. See [Python for your projects](/docs/chat/tools-approvals-and-terminal).
+
+## What Row-Bot Keeps
+
+A list of each area, with its size and a line on what it holds:
+
+- **Chats and files**: your chats, memory, attachments and the files in your workspace. **Open folder** opens it.
+- **Learning**: what Learning keeps to learn from, and its model versions. The link opens Learning settings.
+- **Sandboxes**: each sandbox's own chats, data and workspace. **Manage sandboxes** opens Settings › Data › Sandboxes.
+- **Videos**: your video projects and their drafts. **Open folder** opens it.
+- **Backups**: backups, and copies Row-Bot kept before a restore or a memory change.
+- **Logs and caches**: logs, crash reports, catalogs Row-Bot keeps to start faster, and unfinished temporary files.
+- **Duplicate received files**, only while there are some: second copies of files sent to you in chat apps.
+
+Sizes are worked out in the background, so the page never waits for them. **Open folder** shows only on the computer Row-Bot runs on.
+
+### Free Up
+
+**Free up** (on Backups, Logs and caches, and Duplicate received files) first shows what would go and what stays, for example "Free up 4 MB? Row-Bot deletes 2 crash reports (4 MB). The newest 3 of each kind stay, and anything from the last 30 days." Nothing is deleted until you confirm. For duplicate received files, their copies in your workspace's Received Files stay. Afterwards it says what went, and **Settings › Activity** records it too.
+
+## What Row-Bot Cleans Up By Itself
+
+Row-Bot deletes its own old leftovers every day, while it's idle. Your chats, files, backups and models are never deleted on their own.
+
+- **Its leftovers**: copies a restore set aside, crash reports, copies of the memory database kept before a change, and unfinished temporary files. Of each kind, the newest 3 always stay, and only those older than 30 days go. Backups in your workspace's Backups folder stay until you clear old ones with **Free up** on Backups.
+- **Unused sandboxes**: a sandbox nobody has started for 30 days is deleted, after a week's notice in **Settings › Activity** ("It will be deleted on 18 Dec unless it's started before then"). Starting it keeps it.
+- **Databases** that have a lot of free space inside them give it back to the disk.
+- Each clean-up that deletes something, or gives a sandbox notice, says so in Activity.
+
+## Space Comes Back
+
+- Deleting a chat, a document or a plugin frees the space it used.
+- A file you attach is kept once, in its chat.
+- Every big download, install, update, backup or render checks for room first. When there isn't enough, it says so before it starts, for example "Needs 9.4 GB, 3.1 GB free on C:".
+
+## When You Uninstall
+
+Uninstalling removes the app and keeps your data. On Windows, the uninstaller lists what stays on this computer, with sizes: your chats, memories, settings and downloads, your files, and the models folder if you moved it. It offers **Uninstall and keep my data** (the default) or **Uninstall and delete my data**, which asks once more before it deletes the data folder for good. Your files and models always stay. On Linux, the uninstall script lists what stays. See [Installation](/docs/getting-started/installation#uninstall).
+
+## Related
+
+- [Settings: System](/docs/settings/system)
+- [Operations, Data, And Recovery](/docs/operations/)

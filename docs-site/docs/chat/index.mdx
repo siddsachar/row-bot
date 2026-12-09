@@ -116,6 +116,28 @@ Some apps can show a result as an interactive view, such as a chart, a form or a
 - Turn views off for every app with **Settings › Apps › Advanced › Show app views in chat**, or for one app with **Show views in chat** on its page. Both are on for apps whose setup included a view.
 - If a view doesn't open, **Open again** tries again. "Views from this app are off. Turn them on from its page in Apps." means a switch is off: the app's **Show views in chat**, the one in Apps › Advanced, or the app in this chat's **+ › Apps**.
 
+## Interfaces In Answers
+
+When the answer is something to look at or use, such as results, a plan, a comparison, a budget or your own figures, Row-Bot can draw a small interface right in its reply. It's built from Row-Bot's own controls: headline numbers, progress bars, charts, tables, breakdowns, timelines, inputs and buttons. It follows your light or dark theme and fits a phone. Plain answers stay plain.
+
+- **Use it in place.** Change an input, a slider or a choice, and the interface keeps your changes with the chat, even after a reload. A button sends its words to the chat as your message, marked "Pressed in an interface", with the values you chose. A press is never an approval: anything that needs approval still asks.
+- **Open bigger** (the expand icon) opens the same interface beside the chat, or full screen on a phone, with the same changes.
+- **Pin to Home** (the pin icon) puts it on Home's **Board**, where it stays current without asking a model. **Unpin from Home** takes it off.
+- **Keep this as a page** turns it into a [page](#pages) you can keep. It shows on the chat's newest interface, until you've kept one as a page in that chat.
+- **Your own figures stay here.** Values an interface fills in from your files, workflows or memory are read on this computer and marked **On this computer**: Row-Bot's model doesn't see them. **Read again** (the refresh icon) reads them afresh.
+- **Nothing from the internet.** An interface loads nothing from the web. Its pictures come from this computer, or through Row-Bot for [products](#products) it read.
+- **In chat apps.** Telegram, Slack and Discord get an interface's buttons, and a tap answers the chat as your press. A tap waits while an approval is pending. A spoken reply says the interface is on screen.
+
+### Products
+
+When Row-Bot reads a shop's product page, it takes the product's name, price, availability, rating and photos from the page's own data. A was-price appears only when the shop marks one. Ask Row-Bot to find something to buy, and it shows the products it read as cards, with a short pick in two or three sentences.
+
+- **A card** shows the photo, name, price, availability, rating, a fact or two, and when and where it was read, such as "Checked 8 Dec 09:05 at" the shop, so you know how fresh the price is. Tap the photo to see every photo. Choose a size where the shop lists them.
+- **Its buttons:** **Open at** the shop opens the product's page in your browser. **Select**, **More like this**, **Compare** and **Buy** send a sentence to the chat as your message, such as "Compare the … with the others." Where the shop lists sizes, **Buy** waits until you choose one. **Buy** never pays by itself: anything that moves money always asks you first.
+- **Compare** puts two to four products side by side. Rows that differ are marked. On a phone, swipe to see them all.
+- **Photos stay with the chat.** Product photos come through Row-Bot, never straight from the shop, and are kept only with that chat. A forked chat keeps them, and deleting the chat deletes them. In Telegram, Slack and Discord, the products' photos arrive as an album before the buttons.
+- **Shopping that fits you.** Row-Bot uses what it knows of your size and taste. If it doesn't know, it shows neutral results and asks you one question rather than guessing. It does a search or two, reads the best product pages, and skips a shop that refuses it.
+
 ## Tables, Charts And Choices In Answers
 
 When an answer is really data, Row-Bot can show it as a small part of the reply instead of a wall of text: a table, a bar or line chart, a checklist, a few headline numbers, or progress against a target. They follow your light or dark theme and fit a phone.
@@ -136,7 +158,7 @@ When a picture explains something better, Row-Bot can draw it right in the reply
 
 ## Pages
 
-Ask for something you'll use rather than read: a plan to approve step by step, a checklist, a dashboard, options to compare, a form or a small calculator. Row-Bot makes it as a **page**, and the chat shows a card such as "Launch plan · page" with **Open**. You don't have to ask for a page: when the answer is a plan, a checklist, a comparison or numbers to track, Row-Bot makes one by itself and keeps its reply short.
+Ask for a page when you want something to keep and come back to: a plan to approve step by step, a checklist, a dashboard, a form or a small calculator. Row-Bot makes it as a **page**, and the chat shows a card such as "Launch plan · page" with **Open**. Row-Bot makes a page only when you ask for one; otherwise results, plans and comparisons come as an [interface in the reply](#interfaces-in-answers). To keep an interface as a page, choose **Keep this as a page** (the page icon) on it.
 
 - On a computer the page opens beside the chat; on a phone it fills the screen, with **Back** to the chat.
 - Approve, change (with a note) or skip steps right in the page. Your decisions gather under it: "3 decisions · Send to Row-Bot". Click the count to see them in words. **Send to Row-Bot** posts them to the chat as one message, marked "Sent from a page". Nothing is sent until you click it, and a decision never approves a tool call: anything that needs approval still asks.
