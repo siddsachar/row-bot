@@ -1799,6 +1799,21 @@ def _finals_steps(thread: str):
     return steps, "Here's Sam's birthday montage, with the confetti clip at the start."
 
 
+def _l35_python_stream(config: dict):
+    from row_bot import python_runtime
+    from row_bot.threads import append_checkpoint_messages
+
+    call = predecessor._record("submit", config, "l35-python")
+    identity = f"l35:{call['generation_id']}"
+    tool_id = fixture_id(identity + ":tool")
+    args = {"command": "python tidy_photos.py"}
+    append_checkpoint_messages(call["conversation_id"], [AIMessage(id=fixture_id(identity + ":tool-call"),
+        content="", tool_calls=[{"id": tool_id, "name": "run_command", "args": args}])])
+    yield "tool_call", {"tool_call_id": tool_id, "name": "run_command", "args": args}
+    yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
+                         **python_runtime.consent_request("run_command")}]
+
+
 def _s4_stream(text: str, config: dict):
     from row_bot import ffmpeg_runtime
     from row_bot.application.attachments import register_attachment
@@ -4049,6 +4064,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
     if text.strip() == "turn steps fixture":
         # A turn of several steps that make videos and a picture (5.3.3): each in the order it happened.
         yield from _turn_steps_stream(text, config)
+        return
+    if text.strip() == "l35 python fixture":
+        # A command needing Python on a computer without one (L3-5): the card asking once to install it.
+        yield from _l35_python_stream(config)
         return
     if text.startswith("s4 ") and text.rstrip().endswith("fixture"):
         # Video editing and many images at once (F3, F5): the real tools, jobs and cards, with a
@@ -10873,7 +10892,8 @@ def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict
     downloads_location.wait(30)
     record = get_row_bot_data_dir() / DOWNLOADS_LOCATION_FILE
     folder = _l31_folder()
-    for leftover in (folder, get_row_bot_data_dir() / "local_models" / "l31-demo.gguf"):
+    python = get_row_bot_data_dir() / "runtimes" / "python"
+    for leftover in (folder, get_row_bot_data_dir() / "local_models" / "l31-demo.gguf", python):
         if leftover.is_dir():
             shutil.rmtree(leftover)
         else:
@@ -10885,6 +10905,13 @@ def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict
         (folder / "local_models" / "l31-demo.gguf").write_bytes(b"m" * 6_000_000)
         (folder / downloads_location.MARKER).write_text("", encoding="utf-8")
         record.write_text(json.dumps({"path": str(folder)}), encoding="utf-8")
+    elif state == "python":
+        # The Python installed for the person's projects (L3-5), as python_runtime records it.
+        (python / "cpython-3.13.9").mkdir(parents=True)
+        with (python / "cpython-3.13.9" / "python.exe").open("wb") as program:
+            program.truncate(67_000_000)  # its size as installed
+        (python / "install.json").write_text(json.dumps({"version": "3.13.9",
+                                                         "executable": "cpython-3.13.9/python.exe"}), encoding="utf-8")
     elif state != "restore":
         raise HTTPException(status_code=404, detail="Unknown state")
     return {"state": state}
