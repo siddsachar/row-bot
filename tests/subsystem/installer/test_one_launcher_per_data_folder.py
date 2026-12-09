@@ -194,3 +194,44 @@ def test_the_first_launcher_says_it_is_starting_then_how_to_reach_it(data_dir) -
     running = json.loads((folder / "launcher_state.json").read_text(encoding="utf-8"))
     assert running["phase"] == "running"
     assert (running["control_port"], running["open_token"]) == reach
+
+
+def test_quit_asks_the_running_launcher_to_quit_and_waits_until_it_has(data_dir) -> None:
+    """VF8: `row-bot --quit` (and Windows closing Row-Bot.exe) quits as the tray's Quit does."""
+    folder, started = data_dir
+    first = _hold(folder)
+    control = LauncherControlServer(lambda: None, quit_launcher=first.release)
+    control.start()
+    state = {"app": launcher.APP_PING_ID, "pid": os.getpid(), "port": 8080, "phase": "running",
+             "control_port": control.port, "quit_token": control.quit_token}
+    (folder / "launcher_state.json").write_text(json.dumps(state), encoding="utf-8")
+    try:
+        with pytest.raises(SystemExit) as done:
+            launcher.main(["--quit"])
+    finally:
+        control.stop()
+        first.release()
+    assert done.value.code == 0
+    assert started == [], "quitting starts nothing"
+
+
+def test_quit_with_nothing_running_says_so(data_dir, caplog) -> None:
+    folder, started = data_dir
+    with caplog.at_level("INFO", logger="row_bot.launcher"), pytest.raises(SystemExit) as done:
+        launcher.main(["--quit"])
+    assert done.value.code == 0
+    assert "isn't running" in caplog.text
+    assert started == []
+
+
+def test_quit_fails_when_the_running_launcher_never_answers(data_dir) -> None:
+    folder, started = data_dir
+    first = _hold(folder)
+    _state(folder, phase="running")
+    try:
+        with pytest.raises(SystemExit) as done:
+            launcher.main(["--quit"])
+    finally:
+        first.release()
+    assert done.value.code == 1
+    assert started == []

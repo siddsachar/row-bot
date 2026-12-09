@@ -16,6 +16,7 @@ from row_bot.access.launcher_control import (
     request_launcher_relaunch,
     request_launcher_restart,
     request_open_window,
+    request_quit,
 )
 
 
@@ -159,6 +160,38 @@ def test_open_window_needs_its_own_token_which_opens_nothing_else() -> None:
             _post(port, server.open_token, "b" * 24, "/v1/shutdown-launcher")
         assert widened.value.code == 403
         assert not shutdown.is_set()
+    finally:
+        server.stop()
+
+
+def test_quit_needs_its_own_token_which_does_nothing_else() -> None:
+    """VF8: the quit token, published in the data folder, quits and opens or restarts nothing."""
+    quit_asked = threading.Event()
+    opened = threading.Event()
+    shutdown = threading.Event()
+    restarted = threading.Event()
+    server = LauncherControlServer(
+        restarted.set,
+        shutdown_launcher=shutdown.set,
+        open_window=lambda: opened.set() or True,
+        quit_launcher=quit_asked.set,
+        secret="s" * 43,
+    )
+    port = server.start()
+    try:
+        assert len({server.quit_token, server.open_token, server.secret}) == 3
+        for index, path in enumerate(("/v1/open-window", "/v1/shutdown-launcher", "/v1/restart-child")):
+            with pytest.raises(urllib.error.HTTPError) as widened:
+                _post(port, server.quit_token, f"{index}" * 24, path)
+            assert widened.value.code == 403
+        for index, token in enumerate((server.open_token, server.secret)):
+            with pytest.raises(urllib.error.HTTPError) as other:
+                _post(port, token, f"q{index}" * 12, "/v1/quit")
+            assert other.value.code == 403
+        assert not quit_asked.is_set()
+        assert request_quit(port, server.quit_token) is LauncherControlStatus.ACCEPTED
+        assert quit_asked.wait(2)
+        assert not (opened.is_set() or shutdown.is_set() or restarted.is_set())
     finally:
         server.stop()
 
