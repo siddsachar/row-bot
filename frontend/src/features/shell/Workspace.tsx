@@ -388,12 +388,27 @@ function connectionTitle(status: ClientStatus) {
     ? 'Reload to continue'
     : status === 'unauthorized'
       ? 'Connect to continue'
-      : 'Connection interrupted';
+      : status === 'reconnecting'
+        ? 'Reconnecting…'
+        : 'Connection interrupted';
 }
-function connectionHint(status: ClientStatus) {
-  return status === 'reconnecting' || status === 'disconnected' ? (
-    <span> Sending and live updates resume when Row-Bot reconnects.</span>
-  ) : null;
+/** What happened, and what happens next. Reconnecting keeps trying by itself (SB9), maybe for minutes. */
+function connectionMessage(status: ClientStatus, message: string) {
+  if (status === 'reconnecting')
+    return (
+      <span>
+        Row-Bot isn’t answering yet. What you last saw is kept, and this picks
+        up by itself when it’s back. Reconnect tries now.
+      </span>
+    );
+  return (
+    <>
+      <span>{message}</span>
+      {status === 'disconnected' && (
+        <span> Sending and live updates resume when Row-Bot reconnects.</span>
+      )}
+    </>
+  );
 }
 
 export default function Workspace() {
@@ -2085,8 +2100,7 @@ export default function Workspace() {
             title={connectionTitle(state.status)}
             action={connectionAction}
           >
-            <span>{state.error.message}</span>
-            {connectionHint(state.status)}
+            {connectionMessage(state.status, state.error.message)}
           </ErrorState>
         )}
         <Group
@@ -2213,8 +2227,10 @@ export default function Workspace() {
                             title={connectionTitle(state.status)}
                             action={connectionAction}
                           >
-                            <span>{state.error.message}</span>
-                            {connectionHint(state.status)}
+                            {connectionMessage(
+                              state.status,
+                              state.error.message,
+                            )}
                           </ErrorState>
                         ) : null}
                         <Conversation
