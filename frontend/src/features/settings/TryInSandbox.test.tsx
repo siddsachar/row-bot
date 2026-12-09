@@ -1,0 +1,121 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it, vi } from 'vitest';
+import type { ClientController } from '../../api/controller';
+import type { RowBotSandboxPage, RowBotSandboxView } from '../../api/types';
+import type { ClientPlatform } from '../../platform';
+import { RuntimeContext } from '../../runtime';
+import { TryInSandbox } from './TryInSandbox';
+
+function sandbox(
+  sandbox_id: string,
+  name: string,
+  status: RowBotSandboxView['status'],
+): RowBotSandboxView {
+  return { sandbox_id, name, status } as RowBotSandboxView;
+}
+
+function setup(items: RowBotSandboxView[], afterStart = 1) {
+  let list = items;
+  let reads = 0;
+  const page = (): RowBotSandboxPage =>
+    ({
+      items: list,
+      packs: [{ pack: 'shop', name: 'Café shop', about: 'A made-up café.' }],
+      sign_ins: [{ provider_id: 'openai', name: 'OpenAI key' }],
+      available: true,
+    }) as unknown as RowBotSandboxPage;
+  const controller = {
+    rowBotSandboxes: vi.fn(async () => {
+      reads += 1;
+      // Started: running after a read or two.
+      if (reads > afterStart + 1)
+        list = list.map((item) =>
+          item.status === 'starting' ? { ...item, status: 'running' } : item,
+        );
+      return page();
+    }),
+    createRowBotSandbox: vi.fn(async (body: { name: string }) => {
+      const made = sandbox('box-new00001', body.name, 'stopped');
+      list = [made, ...list];
+      return made;
+    }),
+    actOnRowBotSandbox: vi.fn(async (id: string) => {
+      list = list.map((item) =>
+        item.sandbox_id === id ? { ...item, status: 'starting' } : item,
+      );
+      return list.find((item) => item.sandbox_id === id);
+    }),
+    bringIntoRowBotSandbox: vi.fn(async () => ({
+      lines: ['Brought in the workflow Morning digest.'],
+    })),
+    rowBotSandboxLink: vi.fn(async () => ({ url: 'http://127.0.0.1:8300/x' })),
+  } as unknown as ClientController & Record<string, ReturnType<typeof vi.fn>>;
+  const platform = { openExternal: vi.fn(async () => undefined) };
+  const closed = vi.fn();
+  render(
+    <RuntimeContext.Provider
+      value={{ controller, platform: platform as unknown as ClientPlatform }}
+    >
+      <TryInSandbox
+        itemRef="workflow:Morning digest"
+        itemName="Morning digest"
+        open
+        onOpenChange={closed}
+      />
+    </RuntimeContext.Provider>,
+  );
+  return { controller, platform, closed };
+}
+
+it('reuses a running sandbox: brings the item in and opens it', async () => {
+  const { controller, platform, closed } = setup([
+    sandbox('box-old00001', 'Café demo', 'stopped'),
+    sandbox('box-run00001', 'Recording', 'running'),
+  ]);
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Try Morning digest in a sandbox',
+  });
+  expect(within(dialog).getByRole('combobox', { name: 'Sandbox' })).toHaveValue(
+    'box-run00001',
+  );
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Try it' }));
+  await vi.waitFor(() => expect(closed).toHaveBeenCalledWith(false));
+  expect(controller.createRowBotSandbox).not.toHaveBeenCalled();
+  expect(controller.actOnRowBotSandbox).not.toHaveBeenCalled();
+  expect(controller.bringIntoRowBotSandbox).toHaveBeenCalledWith(
+    'box-run00001',
+    ['workflow:Morning digest'],
+  );
+  expect(platform.openExternal).toHaveBeenCalledWith('http://127.0.0.1:8300/x');
+});
+
+it('with none to reuse, makes one with the sign-ins left on, starts it, then brings the item in', async () => {
+  const { controller, platform } = setup([]);
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Try Morning digest in a sandbox',
+  });
+  expect(within(dialog).getByRole('combobox', { name: 'Sandbox' })).toHaveValue(
+    'new',
+  );
+  await userEvent.click(
+    within(dialog).getByRole('switch', { name: 'Lend OpenAI key' }),
+  );
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Try it' }));
+  await vi.waitFor(() => expect(platform.openExternal).toHaveBeenCalled(), {
+    timeout: 5000,
+  });
+  expect(controller.createRowBotSandbox).toHaveBeenCalledWith({
+    name: 'Try Morning digest',
+    pack: 'shop',
+    sign_ins: [],
+  });
+  expect(controller.actOnRowBotSandbox).toHaveBeenCalledWith(
+    'box-new00001',
+    'start',
+  );
+  expect(controller.bringIntoRowBotSandbox).toHaveBeenCalledWith(
+    'box-new00001',
+    ['workflow:Morning digest'],
+  );
+});

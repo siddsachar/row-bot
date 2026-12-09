@@ -74,6 +74,7 @@ import {
   isRunning,
   ranOnce,
 } from './workflow-status';
+import { TryInSandbox } from '../settings/TryInSandbox';
 
 type Filter = 'all' | 'enabled' | 'scheduled' | 'failed';
 const FILTERS: { value: Filter; label: string }[] = [
@@ -297,6 +298,8 @@ export function SavedTasks({
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [action, setAction] = useState('');
   const [actionError, setActionError] = useState('');
+  // "Try in a sandbox" (X1): the workflow whose sheet is open.
+  const [trying, setTrying] = useState('');
   const actionRef = useRef('');
   const epoch = useRef(0);
   const more = useRef<AbortController | null>(null);
@@ -769,6 +772,15 @@ export function SavedTasks({
                         } satisfies MenuAction,
                       ]
                     : []),
+                  // Where the full row actions are (the Workflows page), it can be tried in a sandbox (X1).
+                  ...(onSettings
+                    ? [
+                        {
+                          label: 'Try in a sandbox…',
+                          onSelect: () => setTrying(task.name),
+                        },
+                      ]
+                    : []),
                   ...(onDelete
                     ? [
                         {
@@ -1026,6 +1038,14 @@ export function SavedTasks({
             </Button>
           )}
         </>
+      )}
+      {trying && (
+        <TryInSandbox
+          itemRef={`workflow:${trying}`}
+          itemName={trying}
+          open
+          onOpenChange={(open) => !open && setTrying('')}
+        />
       )}
     </section>
   );

@@ -1120,6 +1120,7 @@ it('offers run history, settings and conversation actions in the row menu', asyn
     'Workflow settings',
     'Open conversation',
     'Duplicate workflow',
+    'Try in a sandbox…',
     'Delete workflow',
   ]);
   for (const [label, callback, args] of [
