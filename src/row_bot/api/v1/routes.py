@@ -1179,6 +1179,8 @@ _STATUS.update(
         "watch_lifetime_max": 409,
         "watch_paused": 409,
         "row_bot_sandbox_refused": 409,
+        # Save would restart a sandbox while one of its chats works: the person is asked first.
+        "row_bot_sandbox_busy": 409,
         "sent_file_unavailable": 404,
         "sent_file_expired": 410,
         "sent_files_gone": 409,
@@ -1728,6 +1730,7 @@ def create_router(
         # Where Row-Bot runs, from this browser's side (U7): "this computer" only when it is.
         from row_bot.hosting import hosted_by, request_place
         from row_bot.server_memory import limit_bytes
+        from row_bot import appearance
 
         kind = request_place(not local_owner)
         host = hosted_by() if kind == "hosted" else None
@@ -1774,6 +1777,7 @@ def create_router(
                 "sandbox": _is_sandbox(),
                 "place": place,
                 "memory_limit_bytes": limit_bytes(),
+                "appearance": appearance.load(),
                 "native_adapter": {
                     "available": native_window,
                     "proof_required": True,
@@ -6685,14 +6689,107 @@ def create_router(
         url = await _sandbox_call(sandboxes.sign_in_url, _row_bot_sandbox_id(sandbox_id))
         return await respond(request, dto.RowBotSandboxLink, {"url": url})
 
+    @router.get("/row-bot-sandboxes/{sandbox_id}/diagnostics")
+    async def row_bot_sandbox_diagnostics(request: Request, sandbox_id: str) -> JSONResponse:
+        """What Copy diagnostics copies (X8): its logs and settings, never a key."""
+        await session(request)
+        from row_bot import sandboxes
+
+        found = await _sandbox_call(sandboxes.diagnostics, _row_bot_sandbox_id(sandbox_id))
+        return await respond(request, dto.RowBotSandboxDiagnostics, found)
+
+    @router.get("/row-bot-sandboxes/{sandbox_id}/items")
+    async def row_bot_sandbox_items(request: Request, sandbox_id: str) -> JSONResponse:
+        """What Bring in and "Use in my Row-Bot" offer (X2); the sandbox's own only while it runs."""
+        await session(request)
+        from row_bot import sandbox_chat, sandbox_items, sandboxes
+
+        def offered(sandbox_id: str) -> dict[str, Any]:
+            item = sandboxes.get(sandbox_id)
+            if item is None:
+                raise sandboxes.SandboxError("That sandbox is no longer here.")
+            there: list[Any] = []
+            if item.status == "running":
+                try:
+                    there = sandbox_chat.signed_in(sandbox_id, sandbox_items.offered_there)
+                except sandbox_chat.SandboxChatError:
+                    logger.warning("A sandbox's items couldn't be read", exc_info=True)
+            return {"here": [asdict(found) for found in sandbox_items.offered_here()],
+                    "there": [asdict(found) for found in there]}
+
+        found = await _sandbox_call(offered, _row_bot_sandbox_id(sandbox_id))
+        return await respond(request, dto.RowBotSandboxItems, found)
+
+    @router.post("/row-bot-sandboxes/{sandbox_id}/bring")
+    async def bring_into_row_bot_sandbox(request: Request, sandbox_id: str) -> JSONResponse:
+        """This Row-Bot's items copied into the running sandbox (X2): never keys, chats or memory."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.RowBotSandboxBring, 16 * 1024)
+        from row_bot import sandbox_chat, sandbox_items, sandboxes
+
+        def brought(sandbox_id: str) -> dict[str, Any]:
+            item = sandboxes.get(sandbox_id)
+            if item is None:
+                raise sandboxes.SandboxError("That sandbox is no longer here.")
+            if item.status != "running":
+                raise sandboxes.SandboxError("Start the sandbox first.")
+            return {"lines": sandbox_items.bring(sandbox_id, body.refs, sandbox_chat.signed_in)}
+
+        return await respond(request, dto.RowBotSandboxBrought,
+                             await _sandbox_call(brought, _row_bot_sandbox_id(sandbox_id)))
+
+    @router.post("/row-bot-sandboxes/{sandbox_id}/keep")
+    async def keep_from_row_bot_sandbox(request: Request, sandbox_id: str) -> JSONResponse:
+        """One of the sandbox's workflows, skills or agents in this Row-Bot (X2). Without a binding, the card: what
+        would change here. With the binding of the card the person saw, Use it: written exactly so, or refused when
+        it changed since."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.RowBotSandboxKeepRequest, 4 * 1024)
+        from row_bot import sandbox_chat, sandbox_items, sandboxes
+
+        def kept(sandbox_id: str) -> dict[str, Any]:
+            item = sandboxes.get(sandbox_id)
+            if item is None:
+                raise sandboxes.SandboxError("That sandbox is no longer here.")
+            if item.status != "running":
+                raise sandboxes.SandboxError("Start the sandbox first.")
+            try:
+                keep = sandbox_items.keep_preview(sandbox_id, body.ref, sandbox_chat.signed_in)
+                what = f'{keep.kind} "{keep.name}"'
+                if not keep.changes:
+                    return {"said": f"Your Row-Bot's {what} is the same already."}
+                binding = keep.binding(sandbox_id)
+                if not body.binding:
+                    changes = [asdict(change) for change in keep.changes]
+                    return {"binding": binding, "keep": {
+                        "name": item.name, "kind": keep.kind, "item": keep.name, "new": keep.new,
+                        "changes": changes, "notes": list(keep.notes)}}
+                if not secrets.compare_digest(binding, body.binding):
+                    return {"said": "It changed since you looked, so nothing was kept. Look again."}
+                sandbox_items.write(keep)
+            except sandbox_chat.SandboxChatError as error:
+                return {"said": str(error)[:600]}
+            return {"said": f"Kept {what} in your Row-Bot."}
+
+        return await respond(request, dto.RowBotSandboxKeepView,
+                             await _sandbox_call(kept, _row_bot_sandbox_id(sandbox_id)))
+
     @router.post("/row-bot-sandboxes/{sandbox_id}/{action}")
     async def act_on_row_bot_sandbox(request: Request, sandbox_id: str, action: str) -> JSONResponse:
         await session(request, lane="mutation")
         from row_bot import sandboxes
 
+        def save_unless_busy(sandbox_id: str) -> Any:
+            from row_bot import sandbox_chat
+
+            item = sandboxes.get(sandbox_id)
+            if item is not None and item.status == "running" and sandbox_chat.busy(sandbox_id):
+                raise ProtocolError("row_bot_sandbox_busy", 409)
+            return sandboxes.save_starting_point(sandbox_id)
+
         run = {"start": sandboxes.start, "stop": sandboxes.stop, "reset": sandboxes.reset,
                "reset-to-pack": lambda sandbox_id: sandboxes.reset(sandbox_id, to_pack=True),
-               "save": sandboxes.save_starting_point}.get(action)
+               "save": save_unless_busy, "save-restart": sandboxes.save_starting_point}.get(action)
         if run is None:
             raise ProtocolError("row_bot_sandbox_unavailable", 404)
         result = await _sandbox_call(run, _row_bot_sandbox_id(sandbox_id))
@@ -6705,6 +6802,15 @@ def create_router(
 
         await _sandbox_call(sandboxes.delete, _row_bot_sandbox_id(sandbox_id))
         return await respond(request, dto.RowBotSandboxPage, await call(_sandbox_page))
+
+    @router.put("/appearance")
+    async def save_appearance(request: Request) -> JSONResponse:
+        """The person's appearance, kept here so every address and browser shows it (SB2)."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.AppearancePreference, 1024)
+        from row_bot import appearance
+
+        return await respond(request, dto.AppearancePreference, await call(appearance.save, body.model_dump()))
 
     @router.get("/video-brand")
     async def video_brand_route(request: Request) -> JSONResponse:

@@ -550,3 +550,51 @@ def test_a_brought_workflow_delivers_to_a_made_up_target_for_each_of_its_channel
                 "/api/v1/tasks/box-stock/editing": {"fields": fresh},
                 "/api/v1/tasks/box-stock/settings": {"fields": {"approval_mode": "", "model_override": None}}})
     assert _keep(box, "workflow:Stock check").fields["channels"] is None, "a new one arrives with no made-up target"
+
+
+class _Pages:
+    """The sandbox's lists, a page at a time: each path answers its pages in turn, following ``next_cursor``."""
+
+    def __init__(self, lists: dict[str, list[list[dict]]]) -> None:
+        self.lists, self.asked = lists, []
+
+    def get(self, path: str) -> dict:
+        self.asked.append(path)
+        base, _, query = path.partition("?")
+        pages = self.lists[base]
+        at = int(query.split("cursor=")[1]) if "cursor=" in query else 0
+        return {"items": pages[at], "next_cursor": str(at + 1) if at + 1 < len(pages) else None}
+
+
+def test_the_pickers_offer_the_persons_own_items_on_each_side_never_the_built_in_ones(
+        service, library, monkeypatch):  # noqa: F811
+    """Bring in lists this Row-Bot's workflows, skills, agents and MCP servers; "Use in my Row-Bot" the sandbox's
+    workflows, skills and agents, every page of them. Skills and agents every Row-Bot has are left out."""
+    from row_bot import agent_profiles, skills
+    from row_bot.application.task_controls import create_saved_task
+    from row_bot.mcp_client import config
+
+    create_saved_task(replace(_host_workflow().fields, channels=None), stable_task_id="host-email",
+                      validate=lambda: None)
+    for folder, text in ((library / "skills-data" / "skills" / "order_notes", SKILL),
+                         (library / "bundled" / "weather", SKILL.replace("order_notes", "weather"))):
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(agent_profiles, "list_agent_profiles", lambda enabled_only=True: [
+        _host_agent(), {"slug": "researcher", "display_name": "Researcher", "source": "builtin"}])
+    monkeypatch.setattr(config, "get_servers", lambda: {"github": {"label": "GitHub"}})
+
+    here = sandbox_items.offered_here()
+    assert [(item.ref, item.name) for item in here] == [
+        ("workflow:Email replies", "Email replies"), ("skill:order_notes", "Order notes"),
+        ("agent:shop_helper", "Shop helper"), ("mcp:github", "GitHub")]
+
+    box = _Pages({
+        "/api/v1/tasks": [[{"id": "t1", "name": "Weekly report"}], [{"id": "t2", "name": "Email replies"}]],
+        "/api/v1/settings/skills": [[{"id": "order_notes", "display_name": "Order notes", "source": "user"}]],
+        "/api/v1/settings/profiles": [[{"slug": "researcher", "display_name": "Researcher", "source": "builtin"},
+                                       {"slug": "shop_helper", "display_name": "Shop helper", "source": "user"}]]})
+    there = sandbox_items.offered_there(box)
+    assert [item.ref for item in there] == ["workflow:Email replies", "workflow:Weekly report", "skill:order_notes",
+                                             "agent:shop_helper"]
+    assert "/api/v1/settings/skills?source=user&limit=50" in box.asked, "the sandbox's own skills only"

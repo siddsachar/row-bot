@@ -789,7 +789,8 @@ export class HttpTransport implements ClientTransport {
   }
   actOnRowBotSandbox(
     sandboxId: string,
-    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
+    action:
+      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
   ) {
     return wire.actOnRowBotSandbox(
       this.base,
@@ -804,11 +805,36 @@ export class HttpTransport implements ClientTransport {
   deleteRowBotSandbox(sandboxId: string) {
     return wire.deleteRowBotSandbox(this.base, this.session(), sandboxId);
   }
+  rowBotSandboxDiagnostics(sandboxId: string) {
+    return wire.rowBotSandboxDiagnostics(this.base, this.session(), sandboxId);
+  }
+  rowBotSandboxItems(sandboxId: string, signal?: AbortSignal) {
+    return wire.rowBotSandboxItems(
+      this.base,
+      this.session(),
+      sandboxId,
+      signal,
+    );
+  }
+  bringIntoRowBotSandbox(sandboxId: string, refs: string[]) {
+    return wire.bringIntoRowBotSandbox(this.base, this.session(), sandboxId, {
+      refs,
+    });
+  }
+  keepFromRowBotSandbox(sandboxId: string, ref: string, binding = '') {
+    return wire.keepFromRowBotSandbox(this.base, this.session(), sandboxId, {
+      ref,
+      binding,
+    });
+  }
   videoBrand(signal?: AbortSignal) {
     return wire.getVideoBrand(this.base, this.session(), signal);
   }
   saveVideoBrand(brand: VideoBrand) {
     return wire.saveVideoBrand(this.base, this.session(), brand);
+  }
+  saveAppearance(choice: wire.AppearancePreference) {
+    return wire.saveAppearance(this.base, this.session(), choice);
   }
   exportVideoProject(projectId: string, shape: VideoProjectExport['shape']) {
     return wire.exportVideoProject(this.base, this.session(), projectId, {
