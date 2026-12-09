@@ -232,3 +232,31 @@ def test_a_failed_install_says_to_tell_the_person_never_to_try_again(shell, monk
     assert said.endswith(". Tell the person; don't install Python another way unless they ask.")
     assert len(said) < 420 and "again" not in said.lower()
     assert ran == [] and python_runtime.installed() is None
+
+
+def test_removing_uvs_link_never_follows_it_into_the_install(shell, monkeypatch):
+    """The link is removed as a link (a junction's own entry, a symlink's own file), never by deleting through it."""
+    from row_bot import python_runtime
+
+    _fake_uv(monkeypatch, [])
+    uv = python_runtime._run
+    written: list[Path] = []
+
+    def run(args, env):
+        said = uv(args, env)
+        if args[1:3] == ["python", "install"]:  # the rest of an install, beside the program
+            home = Path(env["UV_PYTHON_INSTALL_DIR"]) / "cpython-3.13.9-test"
+            for name in ("Lib/os.py", "Lib/site-packages/pip/__init__.py", "DLLs/_ssl.pyd", "LICENSE.txt"):
+                (home / name).parent.mkdir(parents=True, exist_ok=True)
+                (home / name).write_text(name, encoding="utf-8")
+            written.extend(path for path in home.rglob("*") if path.is_file() and path.name != "EXTERNALLY-MANAGED")
+        return said
+
+    monkeypatch.setattr(python_runtime, "_run", run)
+    python_runtime.install()
+
+    root = python_runtime.install_root()
+    assert not os.path.lexists(root / "cpython-3.13-test"), "the link itself is gone"
+    assert len(written) == 5 and all(path.is_file() for path in written), "everything it pointed at is still there"
+    assert all(path.read_text(encoding="utf-8") == path.relative_to(root / "cpython-3.13.9-test").as_posix()
+               for path in written if path.suffix != ".exe" and path.name != "python3")
