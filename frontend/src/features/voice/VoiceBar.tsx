@@ -398,6 +398,15 @@ export default function VoiceBar(props: {
             </span>
           </button>
         )}
+        {state.askingMic && (
+          <p className="voice-bar-notice" role="status">
+            <Mic size={16} aria-hidden />
+            <span>
+              Waiting for the microphone. Allow it in the prompt, which may be
+              near the top of this window.
+            </span>
+          </p>
+        )}
         {state.unspoken && (
           <p className="voice-bar-notice" role="status">
             <Languages size={16} aria-hidden />

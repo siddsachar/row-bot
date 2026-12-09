@@ -38,6 +38,7 @@ import {
 } from './share';
 import {
   microphoneError,
+  askingForMic,
   voiceError,
   type VoiceOrb,
   type VoiceSnapshot,
@@ -211,9 +212,11 @@ export class LiveVoiceSession {
   }
 
   async start() {
+    let ticket = this.firstTicket;
     if (this.relayed) {
       const audio = this.deps.audio ?? new BrowserVoiceAudio();
       this.audio = audio;
+      const asking = askingForMic((askingMic) => this.set({ askingMic }));
       try {
         await audio.startCapture({
           frame: (pcm) => this.sendAudio(pcm),
@@ -221,6 +224,7 @@ export class LiveVoiceSession {
           device: (device) => this.set({ device }),
         });
       } catch (error) {
+        asking.done();
         this.finish(microphoneError(error));
         return;
       }
@@ -229,9 +233,18 @@ export class LiveVoiceSession {
         idle: () => undefined,
         level: (level) => setBuddyVoiceLevel(level),
       });
+      if (asking.done() && !this.ended) {
+        try {
+          ticket = await this.deps.ticket();
+        } catch {
+          this.finish('realtime_disconnected');
+          return;
+        }
+      }
     }
+    if (this.ended) return;
     const opened = new Promise<void>((resolve) => (this.ready = resolve));
-    this.connect(this.firstTicket);
+    this.connect(ticket);
     await opened;
     if (this.ended) return;
     this.presence = new VoicePresence({

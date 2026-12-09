@@ -2947,6 +2947,8 @@ def l34_sandbox_row(on: int = 1, x_fixture_token: str = Header(default="")) -> d
             f"Brought {ref.split(':', 1)[0]} \u201c{ref.split(':', 1)[1]}\u201d." for ref in refs],
         (sandbox_items, "keep_preview"): lambda sandbox_id, ref, signed_in: keep,
         (sandbox_items, "write"): lambda kept: None,
+        # Its address with a one-time sign-in (X1 opens it); the spec answers that address.
+        (sandboxes, "sign_in_url"): lambda sandbox_id: "http://127.0.0.1:51234/#sign-in=fixture",
     }
     for (module, name), fake in fakes.items():
         _L34_SEAMS[(module, name)] = getattr(module, name)
@@ -2955,6 +2957,20 @@ def l34_sandbox_row(on: int = 1, x_fixture_token: str = Header(default="")) -> d
     sandboxes._PROCESSES[item.sandbox_id] = _Shown()
     sandboxes._set(item.sandbox_id, status="running", port=51234, home_port=51234)
     return {"sandbox_id": item.sandbox_id}
+
+
+# X7: this fixture Row-Bot as a sandbox made from the shop pack, so its new chats suggest the shop's messages.
+@app.post("/__x7_fixture/inside-shop")
+def x7_inside_shop(on: int = 1, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot import sandboxes
+
+    for name, value in ((sandboxes.SANDBOX_ENV, "1"), (sandboxes.SANDBOX_PACK_ENV, "shop")):
+        if on:
+            os.environ[name] = value
+        else:
+            os.environ.pop(name, None)
+    return {"inside": bool(on)}
 
 
 # Keep (X2): a workflow changed in the sandbox comes back only on the person's card, showing each change.

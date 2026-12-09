@@ -98,6 +98,11 @@ function Area() {
 
 it('says what Microsoft 365 needs before anyone starts, and points one mailbox to Outlook', async () => {
   const controller = {
+    // The client's store: Row-Bot on this computer, not a sandbox.
+    subscribe: () => () => undefined,
+    getSnapshot: () => ({
+      handshake: { sandbox: false, place: { kind: 'this_computer' } },
+    }),
     integrationIcons: vi.fn(async () => ({ schema_version: 1, items: [] })),
     integrationApps: vi.fn(async () => ({
       schema_version: 1,

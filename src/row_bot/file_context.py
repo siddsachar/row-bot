@@ -9,6 +9,7 @@ import base64 as _b64
 import io
 import logging
 import pathlib
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -52,9 +53,21 @@ def wrap_attachment_context(context: str) -> str:
         return ""
     return f"{ATTACHMENT_CONTEXT_START}\n{context}\n{ATTACHMENT_CONTEXT_END}"
 
+def _workspace_path(f: dict) -> str:
+    """The file_path workspace_read_file reads an attached file by: its name, as the chat keeps it (S2)."""
+    return str(f.get("name") or "").strip()
+
+
+def _read_on(path: str, what: str) -> str:
+    """The end of a cut's last line: how to read the rest (named here too: the head is far above), or to say so."""
+    if not path:
+        return "Say so; don't say the file doesn't hold something."
+    return f'Read {what} with workspace_read_file (file_path "{path}"'
+
+
 def _workspace_hint(f: dict) -> str:
     """Where the model reads an attached file in full: the chat keeps its one copy (S2), found by its name."""
-    name = str(f.get("name") or "").strip()
+    name = _workspace_path(f)
     if not name:
         return ""
     return (f'In this chat as {name}. For full file access, call workspace_read_file with file_path "{name}". '
@@ -66,6 +79,91 @@ def _with_workspace_hint(header: str, body: str, f: dict) -> str:
     if hint:
         return f"{header}\n{hint}\n{body}".rstrip()
     return f"{header}\n{body}".rstrip()
+
+@dataclass
+class _Pieces:
+    """A PDF's pages or a text file's lines, kept whole, so a cut (its own, or the total budget's) always ends
+    on one and says which are missing, and where workspace_read_file reads on from. A cut that said "showing
+    first 137,625 of 137,832 chars" of a part already cut once had the model believe it read the whole file."""
+
+    name: str
+    pdf: bool
+    pieces: list[tuple[int, str]]  # (page or line number, its text)
+    total: int  # pages in the PDF, or lines in the file
+    hint: str  # the workspace path and how to read it, or ""
+    path: str  # the workspace path, or "" when no copy was saved
+    shown: int = 0  # the last page or line shown, after render()
+    partial: bool = False  # only the start of the first one fitted
+
+    def render(self, limit: int) -> str:
+        joiner = "\n" if self.pdf else ""
+        whole = joiner.join(text for _, text in self.pieces)
+        head = f"[Attached PDF: {self.name}, {self.total} pages]" if self.pdf else f"[Attached file: {self.name}]"
+        if len(whole) + len(head) + len(self.hint) + 2 <= limit:
+            self.shown, self.partial = self.total, False
+            return _join(head, self.hint, whole)
+        room = max(200, limit - len(self.hint) - 2 * len(self.name) - 420)
+        taken: list[str] = []
+        size = 0
+        for number, text in self.pieces:
+            if size + len(text) + len(joiner) > room:
+                break
+            taken.append(text)
+            size += len(text) + len(joiner)
+            self.shown = number
+        self.partial = not taken
+        if self.partial:
+            self.shown = self.pieces[0][0] if self.pieces else 1
+            taken = [self.pieces[0][1][:room]] if self.pieces else []
+        first = self.shown if self.partial else self.shown + 1
+        return _join(self._head(first), self.hint, joiner.join(taken).rstrip("\n") + "\n" + self._end(first))
+
+    def _missing(self, first: int) -> tuple[str, bool]:
+        """What isn't shown, from *first* on ("pages 22–32", "the rest of line 1 and lines 2–9"), and if plural."""
+        unit = "page" if self.pdf else "line"
+        later = first + 1 if self.partial else first
+        span = (f"{unit} {later:,}" if later == self.total else f"{unit}s {later:,}–{self.total:,}"
+                ) if later <= self.total else ""
+        if not self.partial:
+            return span, later < self.total
+        return (f"the rest of {unit} {first:,}" + (f" and {span}" if span else "")), bool(span)
+
+    def _head(self, first: int) -> str:
+        unit = "page" if self.pdf else "line"
+        if self.partial:
+            shown = f"only the start of {unit} {first:,} is shown here"
+        else:
+            shown = f"{unit}s 1–{self.shown:,} are shown here" if self.shown > 1 else f"{unit} 1 is shown here"
+        missing, plural = self._missing(first)
+        kind = f"PDF: {self.name}, {self.total} pages" if self.pdf else f"file: {self.name}, {self.total:,} lines"
+        return f"[Attached {kind}; {shown}, {missing} {'are' if plural else 'is'} not]"
+
+    def _end(self, first: int) -> str:
+        missing, plural = self._missing(first)
+        missing = f"{missing[0].upper()}{missing[1:]} of {self.name} {'aren' if plural else 'isn'}'t shown."
+        if not self.path:
+            return f"[{missing} {_read_on('', '')}]"
+        return (f"[{missing} {_read_on(self.path, 'them' if plural else 'it')}, offset {self._offset(first)}) "
+                "before saying the file doesn't hold something.]")
+
+    def _offset(self, first: int) -> int:
+        """The line workspace_read_file starts *first* on: it reads a PDF as its pages' text, "\n\n" between."""
+        if not self.pdf:
+            return first
+        before = "\n\n".join(text for number, text in self.pieces if number < first)
+        return len((before + "\n\n").splitlines(keepends=True)) + 1 if before else 1
+
+    def warning(self) -> str:
+        if self.shown >= self.total and not self.partial:
+            return ""
+        if self.pdf:
+            return f"📎 {self.name}: {self.total} pages, only the first {self.shown} shown"
+        return f"📎 {self.name}: {self.total:,} lines, only the first {self.shown:,} shown"
+
+
+def _join(head: str, hint: str, body: str) -> str:
+    return f"{head}\n{hint}\n{body}".rstrip() if hint else f"{head}\n{body}".rstrip()
+
 
 def _vision_analysis_failed(text: str) -> bool:
     value = str(text or "").strip()
@@ -99,6 +197,7 @@ def process_attached_files(
     """
     budget = file_budget(model_name)
     context_parts: list[str] = []
+    pieces: dict[int, _Pieces] = {}  # context_parts' index -> its pages or lines
     images_b64: list[str] = []
     warnings: list[str] = []
 
@@ -141,20 +240,21 @@ def process_attached_files(
                 from pypdf import PdfReader
                 reader = PdfReader(io.BytesIO(data))
                 pages = []
-                for i, page in enumerate(reader.pages):
+                size = 0
+                for i, page in enumerate(reader.pages, 1):
+                    if size > budget:  # the rest isn't needed: what's shown ends before here anyway
+                        break
                     text = page.extract_text() or ""
                     if text.strip():
-                        pages.append(f"--- Page {i+1} ---\n{text}")
-                    if sum(len(p) for p in pages) > budget:
-                        pages.append(f"[Truncated — {len(reader.pages)} pages total, showing first {i+1}]")
-                        warnings.append(f"📎 {name}: truncated — {len(reader.pages)} pages total, only first {i+1} shown")
-                        break
-                content = "\n".join(pages) if pages else "(No extractable text found)"
-                context_parts.append(_with_workspace_hint(
-                    f"[Attached PDF: {name}, {len(reader.pages)} pages]",
-                    content,
-                    f,
-                ))
+                        pages.append((i, f"--- Page {i} ---\n{text}"))
+                        size += len(pages[-1][1]) + 1
+                if pages:
+                    pieces[len(context_parts)] = _Pieces(name, True, pages, len(reader.pages), _workspace_hint(f),
+                                                          _workspace_path(f))
+                    context_parts.append(pieces[len(context_parts)].render(budget))
+                else:
+                    context_parts.append(_with_workspace_hint(
+                        f"[Attached PDF: {name}, {len(reader.pages)} pages]", "(No extractable text found)", f))
             except Exception as exc:
                 context_parts.append(_with_workspace_hint(
                     f"[Attached PDF: {name} — failed to extract text: {exc}]",
@@ -183,14 +283,10 @@ def process_attached_files(
         elif suffix in TEXT_EXTENSIONS:
             try:
                 text = data.decode("utf-8", errors="replace")
-                if len(text) > budget:
-                    warnings.append(f"📎 {name}: truncated — showing first {budget:,} of {len(text):,} chars")
-                    text = text[:budget] + f"\n[Truncated — {len(data)} bytes total]"
-                context_parts.append(_with_workspace_hint(
-                    f"[Attached file: {name}]",
-                    text,
-                    f,
-                ))
+                lines = list(enumerate(text.splitlines(keepends=True), 1))
+                pieces[len(context_parts)] = _Pieces(name, False, lines, len(lines), _workspace_hint(f),
+                                                  _workspace_path(f))
+                context_parts.append(pieces[len(context_parts)].render(budget))
             except Exception as exc:
                 context_parts.append(_with_workspace_hint(
                     f"[Attached file: {name} — failed to read: {exc}]",
@@ -210,11 +306,16 @@ def process_attached_files(
         for idx, part in enumerate(context_parts):
             share = len(part) / total_chars
             cap = max(2_000, int(budget * share))
-            if len(part) > cap:
-                warnings.append(f"📎 Trimmed to fit context — showing first {cap:,} of {len(part):,} chars")
-                context_parts[idx] = (
-                    part[:cap]
-                    + f"\n[Trimmed to fit — showing first {cap:,} of {len(part):,} chars]"
-                )
+            if len(part) <= cap:
+                continue
+            if idx in pieces:
+                context_parts[idx] = pieces[idx].render(cap)
+            else:
+                warnings.append("📎 An attachment was cut to fit the model's context")
+                # Each file gave one part, in order.
+                path = _workspace_path(files[idx])
+                then = f"{_read_on(path, 'it')}) before saying it doesn't hold something." if path else _read_on("", "")
+                context_parts[idx] = part[:cap] + f"\n[Cut here to fit: the rest of this attachment isn't shown. {then}]"
+    warnings.extend(warning for warning in (item.warning() for item in pieces.values()) if warning)
 
     return "\n\n".join(context_parts), images_b64, warnings

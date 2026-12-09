@@ -2192,3 +2192,21 @@ it('the desktop Ask box says when this host can’t talk, and offers no dictatio
     screen.queryByRole('button', { name: 'Dictate in a new chat' }),
   ).toBeNull();
 });
+
+it('Explore offers sample data even once setup is done, never while a model is missing (X7)', () => {
+  const offer = <div role="region" aria-label="Try Row-Bot on sample data" />;
+  const done = setupSnapshot({
+    completed_steps: ['models', 'voice'],
+  });
+  const { unmount } = show({ setup: done, sampleData: offer });
+  expect(screen.getByRole('heading', { name: 'Explore' })).toBeVisible();
+  expect(
+    screen.getByRole('region', { name: 'Try Row-Bot on sample data' }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole('region', { name: 'More you can set up' }),
+  ).toBeNull();
+  unmount();
+  show({ setup: done });
+  expect(screen.queryByRole('heading', { name: 'Explore' })).toBeNull();
+});

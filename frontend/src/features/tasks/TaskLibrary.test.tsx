@@ -1106,6 +1106,7 @@ it('offers run history, settings and conversation actions in the row menu', asyn
     onOpenConversation: conversation,
     onDuplicate: vi.fn(),
     onDelete: vi.fn(),
+    tryInSandbox: true,
   });
   await screen.findByText('Digest');
   const more = screen.getByRole('button', { name: 'More actions for Digest' });
@@ -1120,6 +1121,7 @@ it('offers run history, settings and conversation actions in the row menu', asyn
     'Workflow settings',
     'Open conversation',
     'Duplicate workflow',
+    'Try in a sandbox…',
     'Delete workflow',
   ]);
   for (const [label, callback, args] of [
@@ -1474,4 +1476,21 @@ it('follows a running row until its run ends, then reads the list again (B254)',
   expect(load).toHaveBeenCalledTimes(1);
   await flush(2000);
   await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+});
+
+it('a workflow row offers Try in a sandbox only where sandboxes open, on Row-Bot’s own computer (X1)', async () => {
+  const user = userEvent.setup();
+  const load = vi.fn(async () => pageOf([task('Digest', { enabled: true })]));
+  show(load, { onSettings: vi.fn(), onDelete: vi.fn() });
+  await screen.findByText('Digest');
+  await user.click(
+    screen.getByRole('button', { name: 'More actions for Digest' }),
+  );
+  const menu = await screen.findByRole('menu');
+  expect(
+    within(menu).getByRole('menuitem', { name: 'Delete workflow' }),
+  ).toBeVisible();
+  expect(
+    within(menu).queryByRole('menuitem', { name: 'Try in a sandbox…' }),
+  ).toBeNull();
 });

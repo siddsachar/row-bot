@@ -160,6 +160,12 @@
           ],
           "title": "Pack",
           "type": "string"
+        },
+        "try_on": {
+          "default": "",
+          "maxLength": 80,
+          "title": "Try On",
+          "type": "string"
         }
       },
       "required": [

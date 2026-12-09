@@ -20,6 +20,9 @@
  *
  * python.exe runs with CREATE_NO_WINDOW: a hidden console, as the .vbs/.bat
  * pair gave it, so console programs it starts never open a window.
+ *
+ * A hidden window takes Windows' polite close (taskkill without /F, a sign-out)
+ * and asks Row-Bot to quit as the tray's Quit does, with launcher.py --quit (VF8).
  */
 #define WIN32_LEAN_AND_MEAN
 #define UNICODE
@@ -47,6 +50,7 @@
 static wchar_t g_root[MAX_PATH];        /* the install root R */
 static wchar_t g_log[MAX_PATH];         /* <data dir>\launcher-host.log */
 static wchar_t *g_original_path = NULL; /* PATH before any version was added */
+static char g_running[VERSION_MAX + 1];  /* the version this supervisor runs, for a polite close */
 
 /* -- Logging --------------------------------------------------------------- */
 
@@ -627,11 +631,10 @@ static HANDLE launch_job(void)
     return job;
 }
 
-/* Starts launcher.py of `version`; the process comes back in *process. */
-static int start_version(const char *version, PROCESS_INFORMATION *process)
+/* Starts launcher.py of `version` with `arguments`; the process comes back in *process. */
+static int start_version(const char *version, const wchar_t *arguments, PROCESS_INFORMATION *process)
 {
     wchar_t root[MAX_PATH], python[MAX_PATH], app[MAX_PATH];
-    const wchar_t *arguments = forwarded_arguments();
     size_t length;
     wchar_t *command;
     STARTUPINFOW startup;
@@ -685,14 +688,49 @@ static int start_version(const char *version, PROCESS_INFORMATION *process)
     return 1;
 }
 
-/* Waits for the launch to end. A slow start is left alone; the app may be migrating data. */
+/* Waits for the launch to end, answering the close window meanwhile. A slow start is left alone; the
+   app may be migrating data. */
 static DWORD wait_for_exit(PROCESS_INFORMATION *process)
 {
     DWORD code = 1;
-    WaitForSingleObject(process->hProcess, INFINITE);
+    MSG message;
+    while (MsgWaitForMultipleObjects(1, &process->hProcess, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0) {
+        while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
     GetExitCodeProcess(process->hProcess, &code);
     CloseHandle(process->hProcess);
     return code;
+}
+
+/* A polite close of Row-Bot.exe: Row-Bot quits as the tray's Quit does, and the supervisor then ends
+   with it (exit code 0 starts nothing again). */
+static LRESULT CALLBACK on_close(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    if (message == WM_CLOSE) {
+        PROCESS_INFORMATION quitting;
+        log_line("asked to close; quitting %s", g_running);
+        if (g_running[0] && start_version(g_running, L"--quit", &quitting))
+            CloseHandle(quitting.hProcess);
+        return 0;
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+/* The hidden window Windows sends its polite close to; never shown. */
+static void listen_for_close(HINSTANCE instance)
+{
+    WNDCLASSW window_class;
+    memset(&window_class, 0, sizeof window_class);
+    window_class.lpfnWndProc = on_close;
+    window_class.hInstance = instance;
+    window_class.lpszClassName = L"RowBotLauncherClose";
+    if (!RegisterClassW(&window_class) ||
+        !CreateWindowExW(WS_EX_TOOLWINDOW, window_class.lpszClassName, L"Row-Bot", WS_POPUP, 0, 0, 0, 0, NULL,
+                         NULL, instance, NULL))
+        log_line("could not listen for a polite close (error %lu)", GetLastError());
 }
 
 /* -- Main ----------------------------------------------------------------- */
@@ -746,7 +784,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous_instance, PWSTR comma
     HANDLE supervisor;
     wchar_t *slash;
 
-    (void)instance;
     (void)previous_instance;
     (void)command_line;
     (void)show;
@@ -784,10 +821,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous_instance, PWSTR comma
             free_state(&state);
         if (!ok && !newest_version(version, sizeof version))
             return 1;
-        if (!start_version(version, &process))
+        if (!start_version(version, forwarded_arguments(), &process))
             return 1;
         return (int)wait_for_exit(&process);
     }
+    listen_for_close(instance);
 
     for (;;) {
         PROCESS_INFORMATION process;
@@ -798,11 +836,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous_instance, PWSTR comma
                        L"https://row-bot.ai.");
             return 1;
         }
-        if (!start_version(version, &process)) {
+        if (!start_version(version, forwarded_arguments(), &process)) {
             show_error(L"Row-Bot could not start. Reinstall Row-Bot from https://row-bot.ai.");
             return 1;
         }
         started_at = GetTickCount();
+        strcpy_s(g_running, sizeof g_running, version);
         code = wait_for_exit(&process);
         log_line("%s exited with code %lu", version, code);
         if (!relaunch_after_exit(version, code))

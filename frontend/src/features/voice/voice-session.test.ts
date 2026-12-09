@@ -303,3 +303,35 @@ it('hears which chosen cloud speech parts run locally for now, and a cloud failu
     /voice service didn’t answer, so that stays on screen/,
   );
 });
+
+it('waiting on the microphone prompt says so, and the call starts with a fresh ticket (VF4)', async () => {
+  vi.useFakeTimers();
+  const { session, sockets, audio, deps } = setup();
+  let allow = () => {};
+  audio.startCapture.mockImplementationOnce(
+    (callbacks) =>
+      new Promise<void>((resolve) => {
+        audio.capture = callbacks;
+        allow = resolve;
+      }),
+  );
+  const started = session.start();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(session.getSnapshot().askingMic).toBeFalsy();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(session.getSnapshot()).toMatchObject({
+    orb: 'connecting',
+    askingMic: true,
+  });
+  expect(sockets).toHaveLength(0);
+
+  allow();
+  await started;
+  expect(session.getSnapshot().askingMic).toBe(false);
+  expect(deps.ticket).toHaveBeenCalledOnce();
+  sockets[0].open();
+  expect(sockets[0].json()[0]).toEqual({
+    type: 'hello',
+    ticket: 'second-ticket-xxxxxxxxxxxxxxxxxxxx',
+  });
+});
