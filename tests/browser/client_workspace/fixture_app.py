@@ -87,6 +87,22 @@ from row_bot.providers import model_catalog_cache as _catalog_cache  # noqa: E40
 
 _catalog_cache.provider_connection_changed = lambda _provider_id, **_how: None
 
+# Each spec sets its own look in its own browser. One server serves a whole shard of specs, so a look it kept
+# (SB2) would carry from one spec into the next: here it keeps none, and a look handed to it is checked and
+# returned, never kept. The theme vitests cover a browser following the look the server keeps.
+from row_bot import appearance as _appearance  # noqa: E402
+
+
+def _fixture_appearance_save(choice: dict) -> dict:
+    cleaned = _appearance._clean(choice)
+    if cleaned is None:
+        raise ValueError("Not an appearance Row-Bot knows.")
+    return cleaned
+
+
+_appearance.load = lambda: None
+_appearance.save = _fixture_appearance_save
+
 
 _capture_cards: list = []
 
