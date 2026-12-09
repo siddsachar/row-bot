@@ -216,7 +216,7 @@ export function TryInSandbox(props: {
               ))}
             </ul>
           )}
-          <div className="try-in-sandbox-actions">
+          <div className="app-dialog-actions">
             {ready ? (
               <Button
                 variant="primary"
