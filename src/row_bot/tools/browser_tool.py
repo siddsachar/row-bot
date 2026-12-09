@@ -182,9 +182,9 @@ class _SandboxInput(BaseModel):
     action: Literal["list", "create", "start", "stop", "reset", "save", "open", "send", "answer", "bring",
                     "keep", "help"] = Field(default="list", description="What to do; help says how each works")
     sandbox: str = Field(default="", description="Its id (box-…), for all but list, create and help")
-    name: str = Field(default="", description="For create, e.g. Invoice workflow trial")
+    name: str = Field(default="", description="For create, e.g. Bug repro")
     pack: Literal["empty", "shop", "charity", "paperwork", "code"] = Field(
-        default="empty", description="For create: empty unless the person asks for made-up sample files")
+        default="empty", description="For create: empty unless the person wants made-up files")
     open: bool = Field(default=False, description="For create and start: open it here, only to watch or film it")
     message: str = Field(default="", description="For send")
     chat: str = Field(default="", description="For send: a chat id; empty is the last one; new starts another")
@@ -1475,7 +1475,7 @@ def _chat_model() -> str:
 def sandbox(action: str = "list", sandbox: str = "", name: str = "", pack: str = "empty", open: bool = False,
             message: str = "", chat: str = "", approval: str = "", bring: list[str] | None = None,
             item: str = "") -> str:
-    """A sandbox: a second Row-Bot, kept apart from this one, to try things safely or film a demo in this chat's browser."""
+    """A sandbox: a separate Row-Bot, to try things safely or film a demo in this chat's browser."""
     from row_bot import sandbox_chat, sandboxes
     from row_bot.providers.selection import parse_model_ref
     from row_bot.tools.approval_gate import current_approval_mode
@@ -1606,7 +1606,7 @@ _TOOLS: tuple[tuple[Any, str, str, type[BaseModel] | None], ...] = (
      "done. To record the whole screen use computer_record.",
      _RecordInput),
     (sandbox, "sandbox",
-     "A sandbox: a second Row-Bot, kept apart from this one. Use one when the person wants something tried, tested or "
+     "A sandbox: a separate Row-Bot. Use one when the person wants something tried, tested or "
      "shown before it's real (\"try it somewhere safe\", \"test it properly\", \"make a demo\"), rather than "
      "running it here or building a stand-in in the workspace. Its replies aren't the person's: ask the person what "
      "it asks, and send only what they asked for. List first and reuse one that fits; save and reset only when the "
