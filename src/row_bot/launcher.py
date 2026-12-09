@@ -180,6 +180,9 @@ def _ensure_launcher_file_logging() -> None:
         log_dir.mkdir(parents=True, exist_ok=True)
         _rotate_launcher_log(log_dir / "launcher.log")
         handler = logging.FileHandler(log_dir / "launcher.log", encoding="utf-8")
+        from row_bot.log_redaction import protect
+
+        protect(handler)
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)

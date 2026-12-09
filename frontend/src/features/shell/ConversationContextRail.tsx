@@ -339,9 +339,11 @@ export default function ConversationContextRail({
             className="muted context-rail-status"
             data-first={firstMark('status')}
           >
-            {connectionStatus === 'loading' || connectionStatus === 'ready'
+            {connectionStatus === 'loading' ||
+            connectionStatus === 'ready' ||
+            connectionStatus === 'reconnecting'
               ? 'Loading details'
-              : `Details ${connectionStatus}`}
+              : 'Details unavailable'}
           </p>
         )}
         {writerShown && (

@@ -50,6 +50,8 @@ export type ActivityIO = {
   exportCsv(filters: ActivityExportRequest): Promise<SaveOffer>;
   save(reference: string, name: string): Promise<CapabilityResult<SavedFile>>;
   clear(): Promise<ActivityCleared>;
+  /** This Row-Bot has the Payments preview: a Payments chip shows its payments. */
+  payments?: boolean;
 };
 
 type Show = NonNullable<ActivityExportRequest['outcome']> | 'all';
@@ -80,6 +82,9 @@ function outcomeOf(entry: ActivityEntry) {
   // A card the turn left unanswered isn't waiting any more.
   if (entry.outcome === 'asked' && !entry.pending)
     return { label: 'Not answered', tone: 'neutral' as Tone };
+  // A payment one of the person's allowances made: theirs, but not a standing rule.
+  if (entry.decided_by === 'allowance')
+    return { label: 'Paid by your allowance', tone: 'success' as Tone };
   return OUTCOMES[entry.outcome];
 }
 
@@ -92,6 +97,7 @@ const DECIDED: Record<ActivityEntry['decided_by'], string> = {
   chat_grant: 'What you allowed in this chat',
   block: 'The Block level',
   policy: 'A safety policy',
+  allowance: 'Your allowance',
 };
 
 const LEVELS: Record<string, string> = {
@@ -153,6 +159,11 @@ function useDefaultIO(): ActivityIO | null {
             unavailable('operation_failed'),
           ),
       clear: () => controller.clearActivity(),
+      payments: Boolean(
+        controller
+          .getSnapshot()
+          .handshake?.application_capabilities?.includes('payments'),
+      ),
     };
   }, [runtime]);
 }
@@ -338,6 +349,9 @@ export default function ActivitySettings({ io: given }: { io?: ActivityIO }) {
             { value: 'all', label: 'All' },
             { value: 'denied', label: 'You said no' },
             { value: 'blocked', label: 'Blocked' },
+            ...(io?.payments
+              ? [{ value: 'payments' as const, label: 'Payments' }]
+              : []),
           ]}
         />
         <Select

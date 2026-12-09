@@ -11,10 +11,10 @@ import {
   searchSettings,
   searchSettingsRows,
   settingsGroups,
-  settingsLeaves,
   settingsRowHref,
   type SettingsLeaf,
 } from './model';
+import { useSettingsLeaves } from './use-settings-leaves';
 import {
   SettingsHeaderSlot,
   SettingsStatusSlot,
@@ -122,9 +122,11 @@ export default function SettingsShell({
     window.addEventListener('keydown', focusSearch);
     return () => window.removeEventListener('keydown', focusSearch);
   }, []);
-  const leaves = settingsLeaves;
+  const leaves = useSettingsLeaves();
   const searching = Boolean(query.trim());
-  const pages = searching ? searchSettings(query) : [];
+  const pages = searching
+    ? searchSettings(query).filter((page) => leaves.includes(page))
+    : [];
   // A hosted Row-Bot's host runs its network: Devices has no Network or
   // Public link section to find.
   const rows = (searching ? searchSettingsRows(query) : []).filter(

@@ -3020,9 +3020,10 @@ class ActivityEntry(WireModel):
     summary: str = Field(max_length=300)
     level: Literal["", "block", "approve", "auto", "full"]
     outcome: ActivityOutcome
-    decided_by: Literal["none", "person", "reviewer", "hands_off", "rule", "chat_grant", "block", "policy"]
+    decided_by: Literal["none", "person", "reviewer", "hands_off", "rule", "chat_grant", "block", "policy",
+                        "allowance"]
     reason: str = Field(max_length=180)
-    risk: Literal["low", "medium", "high", "critical", "unknown"]
+    risk: Literal["low", "medium", "high", "critical", "unknown", "payment"]
     # Still waiting for the person's answer (an "asked" row that isn't pending was never answered).
     pending: bool
     # The Always allow rule that allowed it ("" when none did).
@@ -3049,7 +3050,7 @@ class ActivityExportRequest(WireModel):
     """The filters the page shows, for the CSV the person saves."""
 
     surface: Literal["", "chat", "workflow", "agent", "goal", "channel", "proactive", "developer"] = ""
-    outcome: Literal["", "needed", "denied", "blocked"] = ""
+    outcome: Literal["", "needed", "denied", "blocked", "payments"] = ""
     q: str = Field(default="", max_length=200)
 
 
@@ -4629,6 +4630,12 @@ class DownloadsMoveView(WireModel):
     leftovers: list[Annotated[str, StringConstraints(max_length=4096)]] = Field(max_length=64)
 
 
+class ProjectsPythonView(WireModel):
+    """The Python Row-Bot installed for the person's code (L3-5): its version and size."""
+    version: str = Field(max_length=40)
+    size_bytes: int = Field(ge=0)
+
+
 class DownloadsLocationView(WireModel):
     """Settings › Storage: where Row-Bot keeps the models and runtimes it downloads (SB1, S8)."""
     path: str = Field(max_length=4096)
@@ -4642,6 +4649,7 @@ class DownloadsLocationView(WireModel):
     move: DownloadsMoveView
     # Choose… opens the desktop app's folder picker on this computer's screen.
     move_available: bool
+    projects_python: ProjectsPythonView | None = None
 
 
 class DownloadsMoveRequest(WireModel):
@@ -4657,6 +4665,45 @@ class DownloadsMovePlan(WireModel):
     drive: str = Field(max_length=300)
     problem: Literal["", "sandbox", "same_place", "inside", "not_writable", "not_enough_space", "busy", "downloading"]
     started: bool
+
+
+StorageAreaId = Literal["chats", "models", "learning", "sandboxes", "videos", "backups", "logs", "duplicates"]
+
+
+class StorageAreaView(WireModel):
+    """One area of Settings › Storage (S1); ``size_bytes`` is None until its first sum finishes."""
+    area_id: StorageAreaId
+    label: str = Field(max_length=80)
+    explanation: str = Field(max_length=300)
+    action: Literal["free_up", "move", "open", "learning", "sandboxes"]
+    size_bytes: int | None = Field(default=None, ge=0)
+    folder: str = Field(max_length=4096)
+
+
+class StorageView(WireModel):
+    """Settings › Storage: each area with its size, and the free space on the data folder's disk."""
+    areas: list[StorageAreaView] = Field(max_length=20)
+    summing: bool
+    free_bytes: int = Field(ge=0)
+    drive: str = Field(max_length=300)
+    # Open folder opens the file manager on this computer's screen.
+    open_available: bool
+
+
+class StorageFreeUpItem(WireModel):
+    words: str = Field(max_length=200)
+    size_bytes: int = Field(ge=0)
+
+
+class StorageFreeUp(WireModel):
+    """What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went)."""
+    area_id: StorageAreaId
+    goes: list[StorageFreeUpItem] = Field(max_length=20)
+    size_bytes: int = Field(ge=0)
+
+
+class StorageOpenResult(WireModel):
+    status: Literal["opened", "unavailable", "not_found"]
 
 
 class DataRestoreReview(WireModel):
@@ -12658,3 +12705,96 @@ class PlanReviewRequest(WireModel):
     revision: str = Field(default="", max_length=64)
     intent: PlanIntent | Literal[""] = ""
     cleanup: bool = False
+
+
+# ── Payments (preview): Settings › Payments ──────────────────────────────────
+
+PaymentStatus = Literal["quoted", "approved", "credential_requested", "submitting", "paid", "failed", "unsure",
+                        "blocked", "cancelled"]
+PaymentAmount = Annotated[str, StringConstraints(pattern=r"^\d{1,9}(\.\d{1,3})?$")]
+PaymentHost = Annotated[str, StringConstraints(min_length=1, max_length=253)]
+
+
+class PaymentsLinkView(WireModel):
+    """Link on this computer: "missing" (no link-cli), "signed_out" or "signed_in"; always test mode in 5.5."""
+
+    state: Literal["missing", "signed_out", "signed_in"]
+    words: str = Field(max_length=400)
+    install: str = Field(max_length=120)
+    regions: str = Field(max_length=120)
+    test_mode: str = Field(max_length=200)
+
+
+class PaymentsAllowanceView(WireModel):
+    allowance_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    payee_host: PaymentHost
+    per_payment: str = Field(max_length=40)
+    per_month: str = Field(max_length=40)
+    used_this_month: str = Field(max_length=40)
+    ends_at: float
+    paused: bool
+    ended: bool
+
+
+class PaymentsRecordView(WireModel):
+    """One payment and why it ended; the shop's order number, never a card."""
+
+    payment_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    payee_host: PaymentHost
+    total: str = Field(max_length=40)
+    status: PaymentStatus
+    reason: str = Field(max_length=300)
+    way: str = Field(max_length=40)
+    reference: str = Field(max_length=120)
+    at: float
+
+
+class PaymentsView(WireModel):
+    """Settings › Payments. ``available`` is false in a build without the Payments preview."""
+
+    schema_version: Literal[1]
+    available: bool
+    enabled: bool
+    paused: bool
+    # A decimal in ``currency`` ("" until the person sets one).
+    monthly_limit: str = Field(max_length=16)
+    currency: str = Field(pattern=r"^([A-Z]{3})?$")
+    spent_this_month: str = Field(max_length=40)
+    # The part of it Row-Bot can't tell went through ("" when none): counted, and said so.
+    unconfirmed_this_month: str = Field(max_length=40)
+    never_pay: list[PaymentHost] = Field(max_length=100)
+    link_on: bool
+    link: PaymentsLinkView | None
+    allowances: list[PaymentsAllowanceView] = Field(max_length=200)
+    recent: list[PaymentsRecordView] = Field(max_length=50)
+
+
+class PaymentsSettingsChange(WireModel):
+    """A change to some of the settings; what is left out stays as it is."""
+
+    enabled: bool | None = None
+    monthly_limit: PaymentAmount | None = None
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    never_pay: list[PaymentHost] | None = Field(default=None, max_length=100)
+    link: bool | None = None
+
+
+class PaymentsPause(WireModel):
+    paused: bool
+
+
+class PaymentsAllowanceWrite(WireModel):
+    """An allowance the person makes: one payee, a cap a payment and a month, for some days (a year at most)."""
+
+    payee_host: PaymentHost
+    per_payment: PaymentAmount
+    per_month: PaymentAmount
+    days: int = Field(ge=1, le=366)
+
+
+class PaymentsLinkSignIn(WireModel):
+    """Link's own sign-in page and the phrase to check there, or why it couldn't start."""
+
+    url: str = Field(max_length=500)
+    phrase: str = Field(max_length=64)
+    problem: str = Field(max_length=300)

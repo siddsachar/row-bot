@@ -315,6 +315,8 @@ def _write_report(
     try:
         _CRASH_DIR.mkdir(parents=True, exist_ok=True)
         now = datetime.now()
+        from row_bot.log_redaction import hide_cards
+
         report = {
             "ts": now.isoformat(timespec="milliseconds"),
             "kind": kind,
@@ -327,7 +329,8 @@ def _write_report(
             "extra": _json_safe(extra or {}),
         }
         path = _CRASH_DIR / f"{now.strftime('%Y%m%d-%H%M%S')}-{kind}-{time.time_ns()}.json"
-        path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        # No card number reaches a crash report (PAY2).
+        path.write_text(hide_cards(json.dumps(report, indent=2, ensure_ascii=False)), encoding="utf-8")
         return path
     except Exception:
         logger.debug("Could not write stability report", exc_info=True)

@@ -1951,6 +1951,10 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   watch_paused: ['Resume the watch first.', 'none'],
+  projects_python_in_use: [
+    'Python couldn’t be removed: a program may still be using it. Close it and try again.',
+    'none',
+  ],
   row_bot_sandbox_refused: [
     'The sandbox can’t do that now: start it first, or delete one (five at most).',
     'none',
@@ -2737,6 +2741,10 @@ const CATALOG: Record<string, Entry> = {
   ],
   skill_draft_private: [
     "This chat is or was incognito, so it can't be saved as a skill.",
+    'none',
+  ],
+  skill_draft_payment: [
+    "This chat asked about a payment, so it can't be saved as a skill.",
     'none',
   ],
   skill_draft_no_steps: ['This reply has no steps to save as a skill.', 'none'],

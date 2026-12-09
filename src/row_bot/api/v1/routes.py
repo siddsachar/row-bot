@@ -75,6 +75,12 @@ _LOCAL_APPLICATION_CAPABILITIES = (
 _PRESENTATION_FEATURES = frozenset({"panels", "responsive", "pwa", "compact"})
 
 
+def _payments_preview() -> bool:
+    from row_bot.payments import preview
+
+    return preview()
+
+
 def _hosted() -> bool:
     from row_bot.hosting import hosted_by
 
@@ -857,6 +863,7 @@ _STATUS.update(
         "skill_offer_changed": 409,
         "skill_draft_busy": 409,
         "skill_draft_private": 409,
+        "skill_draft_payment": 409,
         "skill_draft_no_steps": 409,
         "skill_draft_unavailable": 503,
         "skill_draft_failed": 422,
@@ -1753,6 +1760,8 @@ def create_router(
                     *(_LOCAL_APPLICATION_CAPABILITIES if local_owner else ()),
                     # A known host runs this Row-Bot (H13): its first chat and phone card (U3, U10).
                     *(("hosted",) if _hosted() else ()),
+                    # Settings › Payments, only in a build with the Payments preview.
+                    *(("payments",) if _payments_preview() else ()),
                 ],
                 "presentation_capabilities": sorted(
                     set(body.presentation_features) & _PRESENTATION_FEATURES
@@ -6314,7 +6323,7 @@ def create_router(
     # Read by the person's own app only; no tool reads, writes or clears it.
 
     _ACTIVITY_SURFACES = {"", "chat", "workflow", "agent", "goal", "channel", "proactive", "developer"}
-    _ACTIVITY_OUTCOMES = {"", "needed", "denied", "blocked"}
+    _ACTIVITY_OUTCOMES = {"", "needed", "denied", "blocked", "payments"}
 
     @router.get("/activity")
     async def activity_page(request: Request, before: int = 0, limit: int = 50, surface: str = "",
@@ -6446,6 +6455,75 @@ def create_router(
         if len(rule_id) != 12 or any(char not in "0123456789abcdef" for char in rule_id):
             raise ProtocolError("not_found", 404)
         return rule_id
+
+    def _allowance_id(allowance_id: str) -> str:
+        if len(allowance_id) != 32 or any(char not in "0123456789abcdef" for char in allowance_id):
+            raise ProtocolError("not_found", 404)
+        return allowance_id
+
+    @router.get("/payments")
+    async def payments_view(request: Request) -> JSONResponse:
+        """Settings › Payments (preview): the switch, limit, Link, allowances and the latest payments."""
+        await session(request)
+        from row_bot.application.client_payments import read_payments
+
+        return await respond(request, dto.PaymentsView, await call(read_payments))
+
+    @router.put("/payments/settings")
+    async def payments_settings(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.PaymentsSettingsChange, 8 * 1024)
+        from row_bot.application.client_payments import update_settings
+
+        return await respond(request, dto.PaymentsView, await call(update_settings, body.model_dump(exclude_none=True)))
+
+    @router.post("/payments/pause")
+    async def payments_pause(request: Request) -> JSONResponse:
+        """Pause (every payment not yet sent stops) or Resume."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.PaymentsPause, 256)
+        from row_bot.application.client_payments import set_paused
+
+        return await respond(request, dto.PaymentsView, await call(set_paused, body.paused))
+
+    @router.post("/payments/allowances")
+    async def payments_add_allowance(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.PaymentsAllowanceWrite, 1024)
+        from row_bot.application.client_payments import add_allowance
+
+        return await respond(request, dto.PaymentsView, await call(add_allowance, body.model_dump()))
+
+    @router.post("/payments/allowances/{allowance_id}/pause")
+    async def payments_pause_allowance(request: Request, allowance_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.PaymentsPause, 256)
+        from row_bot.application.client_payments import pause_allowance
+
+        return await respond(request, dto.PaymentsView,
+                             await call(pause_allowance, _allowance_id(allowance_id), body.paused))
+
+    @router.delete("/payments/allowances/{allowance_id}")
+    async def payments_delete_allowance(request: Request, allowance_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.client_payments import delete_allowance
+
+        return await respond(request, dto.PaymentsView, await call(delete_allowance, _allowance_id(allowance_id)))
+
+    @router.post("/payments/link/sign-in")
+    async def payments_link_sign_in(request: Request) -> JSONResponse:
+        """Start Link's own sign-in: the person opens its page and checks the phrase there."""
+        await session(request, lane="mutation")
+        from row_bot.application.client_payments import link_sign_in
+
+        return await respond(request, dto.PaymentsLinkSignIn, await call(link_sign_in))
+
+    @router.post("/payments/link/sign-out")
+    async def payments_link_sign_out(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.client_payments import link_sign_out
+
+        return await respond(request, dto.PaymentsView, await call(link_sign_out))
 
     @router.get("/proactive/moments")
     async def proactive_moments(request: Request) -> JSONResponse:
@@ -11463,6 +11541,68 @@ def create_router(
         await call(downloads_location.cancel)
         return await respond(request, dto.DownloadsLocationView, await downloads_location_view(request))
 
+    def storage_area(area_id: str, *, free_up: bool = False) -> str:
+        from row_bot import storage_areas
+
+        if storage_areas.area(area_id) is None or (free_up and area_id not in storage_areas.FREE_UP_AREAS):
+            raise ProtocolError("not_found", 404)
+        return area_id
+
+    @router.get("/storage")
+    async def storage_view(request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot import storage_areas
+
+        view = await call(storage_areas.view)
+        return await respond(request, dto.StorageView,
+                             {**view, "open_available": on_this_computer(await _context(request))})
+
+    @router.get("/storage/areas/{area_id}/free-up")
+    async def storage_free_up_plan(area_id: str, request: Request) -> JSONResponse:
+        await session(request)
+        from row_bot import storage_areas
+
+        plan = await call(storage_areas.free_up_plan, storage_area(area_id, free_up=True))
+        return await respond(request, dto.StorageFreeUp, plan)
+
+    @router.post("/storage/areas/{area_id}/free-up")
+    async def storage_free_up(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        chosen = storage_area(area_id, free_up=True)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+
+        return await respond(request, dto.StorageFreeUp, await call(storage_areas.free_up, chosen))
+
+    @router.post("/storage/areas/{area_id}/open")
+    async def storage_open(area_id: str, request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        # The file manager opens on this computer's screen.
+        require_this_computer(await _context(request))
+        chosen = storage_area(area_id)
+        await call(dispatch_validation(request, current))
+        from row_bot import storage_areas
+        from row_bot.application.wiki_commands import _open_directory
+
+        return await respond(request, dto.StorageOpenResult, await call(storage_areas.open_folder, chosen,
+                                                                         _open_directory))
+    @router.post("/storage/downloads/python/remove")
+    async def storage_downloads_python_remove(request: Request) -> JSONResponse:
+        current = await session(request, lane="mutation")
+        await call(dispatch_validation(request, current))
+        import os
+
+        from row_bot import python_runtime
+        from row_bot.data_paths import DOWNLOADS_DIR_ENV
+
+        if str(os.environ.get(DOWNLOADS_DIR_ENV) or "").strip():
+            raise ProtocolError("action_denied", 403)  # a sandbox's runtimes are its host's
+        try:
+            await call(python_runtime.remove)
+        except python_runtime.PythonRuntimeError as error:
+            raise ProtocolError("projects_python_in_use") from error
+        return await respond(request, dto.DownloadsLocationView, await downloads_location_view(request))
+
     @router.get("/data/backup/download")
     async def data_backup_download(request: Request, name: str | None = None) -> Response:
         """The last backup, for a device that can't open the Backups folder.
@@ -12674,7 +12814,7 @@ def create_router(
             heartbeat = started = checked = security.clock()
             # How it ended, for the log (#568): a dropped window left no trace before.
             ended = "the window went away, or Row-Bot is stopping"
-            logger.debug("Event stream opened (session %s)", current.id[:8])
+            logger.info("Event stream opened (session %s)", current.id[:8])
             try:
                 # Flush the accepted stream even when replay is empty; an idle
                 # connection need not wait for the periodic heartbeat.
@@ -12739,8 +12879,8 @@ def create_router(
                 return
             finally:
                 security.leave_stream(sub)
-                logger.debug("Event stream ended after %.0f s: %s (session %s)",
-                             security.clock() - started, ended, current.id[:8])
+                logger.info("Event stream ended after %.0f s: %s (session %s)",
+                            security.clock() - started, ended, current.id[:8])
 
         return StreamingResponse(
             stream(), media_type="text/event-stream", headers=HEADERS
@@ -12760,7 +12900,7 @@ def create_router(
             sent: tuple[str, int] | None = None
             heartbeat = started = security.clock()
             ended = "the window went away, or Row-Bot is stopping"
-            logger.debug("Live stream opened (session %s)", current.id[:8])
+            logger.info("Live stream opened (session %s)", current.id[:8])
             try:
                 yield ": connected\n\n"
                 while not await request.is_disconnected():
@@ -12780,8 +12920,8 @@ def create_router(
                 return
             finally:
                 security.leave_live(current)
-                logger.debug("Live stream ended after %.0f s: %s (session %s)",
-                             security.clock() - started, ended, current.id[:8])
+                logger.info("Live stream ended after %.0f s: %s (session %s)",
+                            security.clock() - started, ended, current.id[:8])
 
         return StreamingResponse(
             stream(), media_type="text/event-stream", headers=HEADERS

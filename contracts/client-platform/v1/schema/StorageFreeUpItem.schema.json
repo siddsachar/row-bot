@@ -1,0 +1,21 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "size_bytes": {
+      "minimum": 0,
+      "title": "Size Bytes",
+      "type": "integer"
+    },
+    "words": {
+      "maxLength": 200,
+      "title": "Words",
+      "type": "string"
+    }
+  },
+  "required": [
+    "words",
+    "size_bytes"
+  ],
+  "title": "StorageFreeUpItem",
+  "type": "object"
+}

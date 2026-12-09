@@ -1,0 +1,44 @@
+{
+  "additionalProperties": false,
+  "description": "Link on this computer: \"missing\" (no link-cli), \"signed_out\" or \"signed_in\"; always test mode in 5.5.",
+  "properties": {
+    "install": {
+      "maxLength": 120,
+      "title": "Install",
+      "type": "string"
+    },
+    "regions": {
+      "maxLength": 120,
+      "title": "Regions",
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "missing",
+        "signed_out",
+        "signed_in"
+      ],
+      "title": "State",
+      "type": "string"
+    },
+    "test_mode": {
+      "maxLength": 200,
+      "title": "Test Mode",
+      "type": "string"
+    },
+    "words": {
+      "maxLength": 400,
+      "title": "Words",
+      "type": "string"
+    }
+  },
+  "required": [
+    "state",
+    "words",
+    "install",
+    "regions",
+    "test_mode"
+  ],
+  "title": "PaymentsLinkView",
+  "type": "object"
+}

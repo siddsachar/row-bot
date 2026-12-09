@@ -348,3 +348,14 @@ def test_a_deleted_chat_takes_its_unsaved_draft_with_it(offer_stack) -> None:
     skill_offers.forget_conversation("c")
 
     assert evolution.get_proposal(proposal_id) is None
+
+
+def test_a_chat_with_a_payment_is_never_offered_or_drafted(offer_stack) -> None:
+    threads, model = offer_stack
+    turn = _chat(threads)
+    threads.mark_payment_asked("c")  # PAY2: a draft reads the whole chat, its payment too.
+
+    assert skill_offers.consider_turn("c", turn.messages).reason == "payment"
+    with pytest.raises(skill_offers.SkillOfferError, match="skill_draft_payment"):
+        skill_offers.draft("c", turn.reply_id)
+    assert model.calls == []

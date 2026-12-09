@@ -34,7 +34,7 @@ def _asked(shop, monkeypatch) -> dict:
     return card
 
 
-def _view(service, card: dict) -> dict:
+def _view(service, card: dict, *, listed: list | None = None) -> dict:
     fake = ScriptedAgentStream((("interrupt", [{"__interrupt_id": "payment-interrupt", **card}]),))
     service.stream_factory, service.resume_factory = fake.stream, fake.resume
     with _client(service) as client:
@@ -46,6 +46,10 @@ def _view(service, card: dict) -> dict:
         handle = service.registry.get(submitted.json()["execution_id"])
         assert handle.producer_done.wait(5)
         view = client.get(f"/api/v1/approvals/{handle.approval_id}", headers=headers)
+        if listed is not None:
+            page = client.get("/api/v1/monitor/approvals", headers=headers)
+            assert page.status_code == 200, page.text
+            listed += page.json()["items"]
     assert view.status_code == 200, view.text
     return view.json()
 
@@ -78,3 +82,21 @@ def test_a_card_that_isnt_the_persons_own_shows_no_payment_part(service):
                            "payment": {"total": "£35.99", "how": HOW}})
 
     assert view.get("payment") is None
+
+
+def test_a_waiting_payment_is_listed_by_its_cards_question(on, shop, monkeypatch, service):
+    listed: list = []
+    _view(service, _asked(shop, monkeypatch), listed=listed)
+
+    # Where every approval waits (the attention bar, a phone's Needs you): the card's own question, not its lines.
+    [item] = listed
+    assert item["what"] == "Pay £35.99 to leafandkettle.example?"
+
+
+def test_a_card_that_isnt_the_persons_own_is_listed_by_its_lines(service):
+    listed: list = []
+    _view(service, {"tool": "pay", "question": "Pay £35.99?", "description": "Total: £35.99",
+                    "payment": {"total": "£35.99", "how": HOW}}, listed=listed)
+
+    [item] = listed
+    assert item["what"] == "Total: £35.99"
