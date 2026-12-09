@@ -126,9 +126,12 @@ def test_the_log_says_when_a_window_s_stream_opened_and_why_it_ended(live, caplo
     app, _security = live_client()
     with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234)) as client:
         _, headers = bootstrap(client)
-        with caplog.at_level(logging.DEBUG, logger="row_bot.api.v1.routes"):
+        with caplog.at_level(logging.INFO, logger="row_bot.api.v1.routes"):
             read_stream(app, headers, frames=1)
-    lines = [record.getMessage() for record in caplog.records if "Live stream" in record.getMessage()]
+    records = [record for record in caplog.records if "Live stream" in record.getMessage()]
+    # At INFO, so a sandbox's log shows it (SB9); one line at open and one at the end, so it can't flood.
+    assert [record.levelno for record in records] == [logging.INFO, logging.INFO]
+    lines = [record.getMessage() for record in records]
     assert lines[0].startswith("Live stream opened (session ")
     assert lines[-1].startswith("Live stream ended after ") and ": the window went away" in lines[-1]
 

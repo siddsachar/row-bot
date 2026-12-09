@@ -396,6 +396,9 @@ def endpoint_configuration_revision(endpoint: dict) -> str:
     value.pop("models", None)
     value.pop("last_probe", None)
     value.pop("model_probes", None)
+    # Its name changes no connection: renamed, it keeps what its checks found (B204).
+    value.pop("name", None)
+    value.pop("display_name", None)
     if value.get("managed"):
         value.pop("base_url", None)  # the server's address now, which its owner gives at each request
     if value.get("managed") == "local":

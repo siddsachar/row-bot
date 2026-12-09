@@ -7240,43 +7240,6 @@
       "title": "ProviderSubscriptionProbeCommand",
       "type": "object"
     },
-    "ProviderSubscriptionReferenceCommand": {
-      "additionalProperties": false,
-      "properties": {
-        "client_session_id": {
-          "format": "uuid",
-          "title": "Client Session Id",
-          "type": "string"
-        },
-        "command_id": {
-          "format": "uuid",
-          "title": "Command Id",
-          "type": "string"
-        },
-        "expected_revision": {
-          "pattern": "^(0|[1-9][0-9]{0,19})$",
-          "title": "Expected Revision",
-          "type": "string"
-        },
-        "payload": {
-          "$ref": "#/$defs/SubscriptionOptionsPayload"
-        },
-        "type": {
-          "const": "provider.subscription.reference",
-          "title": "Type",
-          "type": "string"
-        }
-      },
-      "required": [
-        "command_id",
-        "client_session_id",
-        "expected_revision",
-        "type",
-        "payload"
-      ],
-      "title": "ProviderSubscriptionReferenceCommand",
-      "type": "object"
-    },
     "ProviderSubscriptionRestoreCommand": {
       "additionalProperties": false,
       "properties": {
@@ -11170,7 +11133,6 @@
       "provider.subscription.disconnect": "#/$defs/ProviderSubscriptionDisconnectCommand",
       "provider.subscription.import_token": "#/$defs/ProviderSubscriptionImportTokenCommand",
       "provider.subscription.probe": "#/$defs/ProviderSubscriptionProbeCommand",
-      "provider.subscription.reference": "#/$defs/ProviderSubscriptionReferenceCommand",
       "provider.subscription.restore": "#/$defs/ProviderSubscriptionRestoreCommand",
       "provider.subscription.start": "#/$defs/ProviderSubscriptionStartCommand",
       "provider.subscription.submit": "#/$defs/ProviderSubscriptionSubmitCommand",
@@ -11584,9 +11546,6 @@
     },
     {
       "$ref": "#/$defs/ProviderSubscriptionImportTokenCommand"
-    },
-    {
-      "$ref": "#/$defs/ProviderSubscriptionReferenceCommand"
     },
     {
       "$ref": "#/$defs/ProviderSubscriptionProbeCommand"

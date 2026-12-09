@@ -1377,27 +1377,29 @@ def _local_embedding_status(config: dict[str, Any]) -> dict[str, str]:
                 }
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             pass
+    from row_bot.data_paths import downloads_dir
+
     model, _dimension = _LOCAL_EMBEDDING_METADATA[str(config["local_model"])]
+    # Row-Bot's own copy (S10), else one downloaded before 5.5 into the shared Hugging Face cache.
+    cache_roots = [downloads_dir() / "cache" / "embeddings"]
     cache = os.environ.get("HF_HUB_CACHE")
     if cache:
-        cache_root = Path(cache)
+        cache_roots.append(Path(cache))
     elif os.environ.get("HF_HOME"):
-        cache_root = Path(os.environ["HF_HOME"]) / "hub"
+        cache_roots.append(Path(os.environ["HF_HOME"]) / "hub")
     elif os.environ.get("XDG_CACHE_HOME"):
-        cache_root = Path(os.environ["XDG_CACHE_HOME"]) / "huggingface" / "hub"
+        cache_roots.append(Path(os.environ["XDG_CACHE_HOME"]) / "huggingface" / "hub")
     elif os.environ.get("USERPROFILE"):
-        cache_root = Path(os.environ["USERPROFILE"]) / ".cache" / "huggingface" / "hub"
-    else:
-        return {
-            "state": "unavailable",
-            "detail": "The local model cache location is unavailable.",
-        }
-    snapshots = cache_root / ("models--" + model.replace("/", "--")) / "snapshots"
+        cache_roots.append(Path(os.environ["USERPROFILE"]) / ".cache" / "huggingface" / "hub")
     try:
-        cached = (
+        cached = any(
             snapshots.is_dir()
             and next((item for item in snapshots.iterdir() if item.is_dir()), None)
             is not None
+            for snapshots in (
+                root / ("models--" + model.replace("/", "--")) / "snapshots"
+                for root in cache_roots
+            )
         )
     except OSError:
         return {

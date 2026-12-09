@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from row_bot.application import subscription_controls, subscription_options as controls
+from row_bot.application import subscription_options as controls
 from row_bot.providers import auth_store, codex, config, xai_oauth
 from row_bot.runtime import admissions
 from tests.subsystem.providers.test_provider_settings_controls import store as store
@@ -16,18 +16,16 @@ from tests.subsystem.providers.test_provider_settings_controls import store as s
 pytestmark = pytest.mark.subsystem
 
 
-@pytest.fixture(params=["codex"])
-def reference(request, tmp_path, store, monkeypatch):
-    provider = request.param
+@pytest.fixture
+def cli_sign_in(tmp_path, monkeypatch):
+    """A Codex CLI sign-in on this computer, which the options never read."""
     folder = tmp_path / "synthetic-cli"
     folder.mkdir()
     primary = folder / "auth.json"
-    legacy = folder / "legacy.json"
     primary.write_text(json.dumps({"access_token": "private-synthetic-cli-token"}), encoding="utf-8")
     monkeypatch.setattr(codex, "codex_auth_path", lambda: primary)
     monkeypatch.setattr(codex, "codex_cli_info", lambda *_a: pytest.fail("No CLI lookup"))
-    monkeypatch.setattr("row_bot.application.provider_settings_commands.invalidate_provider_runtime", lambda: None)
-    return provider, primary, legacy
+    return primary
 
 
 def command(provider="xai_oauth", operation="client_id_save", value="synthetic-client"):
@@ -47,9 +45,8 @@ def execute(cmd, review, validate=lambda: None):
         validate=validate, validate_review=validate_review)
 
 
-def test_passive_options_does_not_read_cli_files_or_secrets(reference, store, monkeypatch):
+def test_passive_options_does_not_read_cli_files_or_secrets(cli_sign_in, store, monkeypatch):
     before = config.CONFIG_PATH.read_bytes()
-    monkeypatch.setattr(controls, "_capture_reference", lambda *_a: pytest.fail("No CLI file read"))
     monkeypatch.setattr(auth_store, "get_provider_secret", lambda *_a: pytest.fail("No secret read"))
     result = asdict(controls.read_options())
     assert result["runtime_state"] == "unknown"
@@ -57,104 +54,14 @@ def test_passive_options_does_not_read_cli_files_or_secrets(reference, store, mo
     assert "private-synthetic" not in json.dumps(result)
 
 
-def test_reference_is_metadata_only_and_keeps_external_bytes_and_recovery(reference, store):
-    provider, path, _ = reference
-    save = codex.save_codex_oauth_tokens
-    token = codex.CodexTokenSet
-    save(token(access_token="old-synthetic-owned-token", account_id="synthetic-account"))
-    old = dict(store.values)
-    before = path.read_bytes()
-    cmd, review = command(provider, "reference", None)
-    result = execute(cmd, review)
-    assert path.read_bytes() == before and store.values == old
-    assert result["options"]["references"][0 if provider == "codex" else 1]["metadata_saved"]
-    entry = config.load_provider_config()["providers"][provider]
-    assert entry["oauth_bundle_previous"]["metadata"]["source"] != "external_cli"
-    runtime = codex.codex_runtime_credentials
-    assert not runtime(refresh_if_needed=False).access_token
-    owner = subscription_controls.SubscriptionFlows()
-    cmd = {"command_id": str(uuid4()), "type": "provider.subscription.restore", "expected_revision": "0",
-        "payload": {"provider_id": provider, "provider_revision": subscription_controls.read_accounts().revision}}
-    try:
-        owner.execute(owner_id="synthetic-owner", key=cmd["command_id"], command=cmd,
-            validate=lambda: None, validate_review=lambda _: None)
-        assert auth_store.get_provider_secret(provider, "access_token") == "old-synthetic-owned-token"
-    finally:
-        assert owner.dispose()
-    assert "private-synthetic-cli-token" not in config.CONFIG_PATH.read_text(encoding="utf-8")
-    assert "synthetic-cli" not in json.dumps(review)
-
-
-def test_reference_retains_cleared_tombstone_and_original_recovery(reference, store):
-    provider, _, _ = reference
-    save = codex.save_codex_oauth_tokens
-    token = codex.CodexTokenSet
-    save(token(access_token="old-synthetic-owned-token", account_id="synthetic-account"))
-    disconnect = codex.disconnect_codex_metadata
-    disconnect()
-    old = config.load_provider_config()["providers"][provider]["oauth_bundle_previous"]
-    execute(*command(provider, "reference", None))
-    entry = config.load_provider_config()["providers"][provider]
-    assert entry["oauth_bundle_ref"] == {"cleared": True} and entry["oauth_bundle_previous"] == old
-    snapshot = next(item for item in subscription_controls.read_accounts().accounts if item.provider_id == provider)
-    assert snapshot.saved_state == "metadata_only"
-    assert not auth_store.get_provider_secret(provider, "access_token")
-    runtime = codex.codex_runtime_credentials
-    assert not runtime(refresh_if_needed=False).access_token
-
-
-@pytest.mark.parametrize("content", [None, b"not-json", b"[]", b"x" * (1024 * 1024 + 1)], ids=["missing", "invalid", "not-object", "oversized"])
-def test_invalid_reference_preserves_existing_config(reference, content):
-    provider, path, _ = reference
-    if content is None:
-        path.unlink()
-    else:
-        path.write_bytes(content)
+@pytest.mark.parametrize("provider", ["codex", "xai_oauth"])
+def test_another_apps_sign_in_is_never_referenced(cli_sign_in, store, provider):
+    # V3: Row-Bot's chats can't use the Codex CLI's sign-in, so it is not an option.
     before = config.CONFIG_PATH.read_bytes()
-    with pytest.raises(config.ProviderConfigError, match="subscription_reference_unavailable"):
-        command(provider, "reference", None)
-    assert config.CONFIG_PATH.read_bytes() == before
-
-
-def test_changed_same_size_reference_after_review_is_rejected(reference):
-    provider, path, _ = reference
-    cmd, review = command(provider, "reference", None)
-    before = config.CONFIG_PATH.read_bytes()
-    path.write_bytes(path.read_bytes().replace(b"token", b"other"))
-    with pytest.raises(config.ProviderConfigError, match="subscription_options_review_invalid"):
-        execute(cmd, review)
-    assert config.CONFIG_PATH.read_bytes() == before
-
-
-def test_reference_rechecked_at_canonical_publication(reference, monkeypatch):
-    provider, path, _ = reference
-    cmd, review = command(provider, "reference", None)
-    before = config.CONFIG_PATH.read_bytes()
-    module = codex
-    original = module.save_external_reference
-    def mutate(**kwargs):
-        path.write_text('{"different":"synthetic"}', encoding="utf-8")
-        return original(**kwargs)
-    monkeypatch.setattr(module, "save_external_reference", mutate)
-    with pytest.raises(config.ProviderConfigError, match="subscription_options_unconfirmed"):
-        execute(cmd, review)
-    assert config.CONFIG_PATH.read_bytes() == before
-
-
-def test_linked_reference_is_not_followed(reference):
-    provider, path, _ = reference
-    if os.name == "nt":
-        linked = path.parent.with_name("linked-cli")
-        result = subprocess.run(["cmd", "/c", "mklink", "/J", str(linked), str(path.parent)], capture_output=True, text=True, timeout=30)
-        assert result.returncode == 0, result.stderr
-        with pytest.raises(config.ProviderConfigError, match="subscription_reference_unavailable"):
-            controls._capture_file(linked / path.name)
-        return
-    retained = path.with_name("retained.json")
-    path.rename(retained)
-    path.symlink_to(retained)
-    with pytest.raises(config.ProviderConfigError, match="subscription_reference_unavailable"):
-        command(provider, "reference", None)
+    revision = controls.read_options().revision
+    with pytest.raises(config.ProviderConfigError, match="invalid_subscription_options"):
+        controls.review_options(provider, revision, "reference", None, validate=lambda: None)
+    assert config.CONFIG_PATH.read_bytes() == before and store.writes == []
 
 
 def test_xai_client_override_and_reset_preserve_unknown_fields_and_environment(store, monkeypatch):
@@ -244,7 +151,7 @@ def test_cold_options_read_creates_nothing(tmp_path):
 from pathlib import Path
 import os,sys
 from row_bot.application.subscription_options import read_options
-assert len(read_options().references) == 1
+assert read_options().runtime_state == 'unknown'
 assert 'row_bot.api_keys' not in sys.modules
 assert not Path(os.environ['ROW_BOT_DATA_DIR']).exists()
 """

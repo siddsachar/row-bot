@@ -160,6 +160,8 @@ export type OverviewHomeProps = {
   onOpenTab: (tab: 'knowledge' | 'monitor') => void;
   onHideSetup?: () => void;
   setupError?: string;
+  /** "Try Row-Bot on sample data" (X7), where sandboxes open on this computer. */
+  sampleData?: ReactNode;
   /** Re-read one listed conversation (approvals and runs change live). */
   refreshConversation?: (id: string, signal: AbortSignal) => Promise<void>;
   /** Run a conversation's interrupted agent work again (B220). */
@@ -600,6 +602,7 @@ export default function OverviewHome({
   onOpenTab,
   onHideSetup,
   setupError = '',
+  sampleData,
   refreshConversation,
   onResumeAgentWork,
   onDismissAgentWork,
@@ -1566,9 +1569,12 @@ export default function OverviewHome({
 
       {!needsModel && phone && learningIntro}
 
+      {/* Sample data shows by where Row-Bot runs, not by width: a narrow window on its own computer keeps it (X7). */}
+      {!needsModel && phone && sampleData}
+
       {/* Once a model works Row-Bot is set up; the rest is optional, never
           a "needs you" item or a count of what's left (U1, U2). */}
-      {showSetup && !phone && (
+      {(showSetup || (sampleData && !needsModel)) && !phone && (
         <Section id="overview-explore" title="Explore" order={4}>
           {showSetup && (
             <div
@@ -1603,6 +1609,7 @@ export default function OverviewHome({
               )}
             </div>
           )}
+          {!needsModel && sampleData}
         </Section>
       )}
 

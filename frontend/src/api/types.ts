@@ -43,6 +43,9 @@ export type ClientError = {
 export type ReadAloudSpeech = Wire.ReadAloudSpeech;
 export type DownloadsLocationView = Wire.DownloadsLocationView;
 export type DownloadsMovePlan = Wire.DownloadsMovePlan;
+export type StorageView = Wire.StorageView;
+export type StorageAreaView = Wire.StorageAreaView;
+export type StorageFreeUp = Wire.StorageFreeUp;
 /** What the outputs list shows (W3): one chat's or every chat's, made, uploads or working files. */
 export type OutputFilter = {
   conversation_id?: string;
@@ -1269,6 +1272,21 @@ export interface ClientTransport {
     rule: Wire.ProactiveRuleWrite,
   ): Promise<Wire.ProactiveSettingsView>;
   deleteProactiveRule?(ruleId: string): Promise<Wire.ProactiveSettingsView>;
+  payments?(signal?: AbortSignal): Promise<Wire.PaymentsView>;
+  changePaymentsSettings?(
+    change: Wire.PaymentsSettingsChange,
+  ): Promise<Wire.PaymentsView>;
+  pausePayments?(paused: boolean): Promise<Wire.PaymentsView>;
+  addPaymentsAllowance?(
+    allowance: Wire.PaymentsAllowanceWrite,
+  ): Promise<Wire.PaymentsView>;
+  pausePaymentsAllowance?(
+    allowanceId: string,
+    paused: boolean,
+  ): Promise<Wire.PaymentsView>;
+  deletePaymentsAllowance?(allowanceId: string): Promise<Wire.PaymentsView>;
+  startPaymentsLinkSignIn?(): Promise<Wire.PaymentsLinkSignIn>;
+  signOutPaymentsLink?(): Promise<Wire.PaymentsView>;
   proactiveDrafts?(signal?: AbortSignal): Promise<Wire.ProactiveDraftPage>;
   proactiveDraft?(
     draftId: string,
@@ -1299,17 +1317,46 @@ export interface ClientTransport {
     body: Wire.DownloadsMoveRequest,
   ): Promise<Wire.DownloadsMovePlan>;
   cancelDownloadsMove?(): Promise<Wire.DownloadsLocationView>;
+  /** Settings › Storage (S1): each area with its size, Free up and Open folder. */
+  storage?(signal?: AbortSignal): Promise<Wire.StorageView>;
+  planStorageFreeUp?(
+    area: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.StorageFreeUp>;
+  freeUpStorage?(area: string): Promise<Wire.StorageFreeUp>;
+  openStorageFolder?(area: string): Promise<Wire.StorageOpenResult>;
+  removeProjectsPython?(): Promise<Wire.DownloadsLocationView>;
   rowBotSandboxes?(signal?: AbortSignal): Promise<Wire.RowBotSandboxPage>;
   createRowBotSandbox?(
     body: Wire.RowBotSandboxCreate,
   ): Promise<Wire.RowBotSandboxView>;
   actOnRowBotSandbox?(
     sandboxId: string,
-    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
+    action:
+      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
   ): Promise<Wire.RowBotSandboxView>;
   rowBotSandboxLink?(sandboxId: string): Promise<Wire.RowBotSandboxLink>;
   deleteRowBotSandbox?(sandboxId: string): Promise<Wire.RowBotSandboxPage>;
+  rowBotSandboxDiagnostics?(
+    sandboxId: string,
+  ): Promise<Wire.RowBotSandboxDiagnostics>;
+  rowBotSandboxItems?(
+    sandboxId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.RowBotSandboxItems>;
+  bringIntoRowBotSandbox?(
+    sandboxId: string,
+    refs: string[],
+  ): Promise<Wire.RowBotSandboxBrought>;
+  keepFromRowBotSandbox?(
+    sandboxId: string,
+    ref: string,
+    binding?: string,
+  ): Promise<Wire.RowBotSandboxKeepView>;
   saveVideoBrand?(brand: Wire.VideoBrand): Promise<Wire.VideoBrand>;
+  saveAppearance?(
+    choice: Wire.AppearancePreference,
+  ): Promise<Wire.AppearancePreference>;
   exportVideoProject?(
     projectId: string,
     shape: Wire.VideoProjectExport['shape'],

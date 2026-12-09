@@ -93,7 +93,7 @@ def pay(payment: Payment, provider: Provider, *, ask: AskPerson = ask_person,
 
     from row_bot.tools.approval_gate import APP_ONLY_PAYMENTS, in_chat_app, note_payment_chat
 
-    note_payment_chat()  # An allowance's payment too, one refused without asking, and one while paused.
+    chat_id = note_payment_chat()  # An allowance's payment too, one refused without asking, and one while paused.
     if not payments.is_enabled():
         # Off or paused: nothing is recorded, and nothing pays.
         reason = "Payments are paused." if payments.is_paused() else "Payments are off."
@@ -101,7 +101,7 @@ def pay(payment: Payment, provider: Provider, *, ask: AskPerson = ask_person,
     if payment.origin == "channel" or in_chat_app():
         # Asked only in Row-Bot's own app (D3), and no allowance pays for a chat app's request.
         return replace(payment, status="blocked", reason=APP_ONLY_PAYMENTS)
-    recorded = store.quote(payment, now=clock())
+    recorded = store.quote(payment, now=clock(), chat_id=chat_id)
     if recorded.status == "unsure":
         # A retry after no clear answer: the provider says what became of it; it is never sent again.
         return _check_with(provider, recorded)
@@ -109,27 +109,43 @@ def pay(payment: Payment, provider: Provider, *, ask: AskPerson = ask_person,
         return recorded
     with store.lock:
         decision = _decide(recorded, clock())
-        if decision.kind == "allowance" and store.unsettled(recorded.payee.host, leaving_out=recorded.id):
-            # An earlier payment there may have gone through: the person decides, not the allowance.
+        if decision.kind == "allowance" and (store.unsettled(recorded.payee.host, leaving_out=recorded.id)
+                                             or getattr(provider, "asks_always", False)):
+            # An earlier payment there may have gone through, or the way to pay asks the person itself (Link):
+            # the person decides, not the allowance.
             decision = policy.Decision("ask", "")
         if decision.kind == "allowance":
             store.advance(recorded.id, ["quoted"], "approved", reason="Allowance",
                           allowance_id=decision.allowance_id)
+            _note(recorded, by="allowance", outcome="approve", reason="Your allowance for this shop.")
     if decision.kind == "refuse":
         store.advance(recorded.id, ["quoted"], "blocked", reason=decision.reason)
+        _note(recorded, by="policy", outcome="refuse", reason=decision.reason)
         return store.get(recorded.id)  # type: ignore[return-value]
     if decision.kind == "ask":
         if not ask(recorded):
-            store.advance(recorded.id, ["quoted"], "cancelled", reason="You said no.")
+            # The person's no, or why the provider's own approval didn't come (Link: Pause, too late, an error).
+            reason = str(getattr(provider, "refused", "") or "You said no.")
+            store.advance(recorded.id, ["quoted"], "cancelled", reason=reason)
             return store.get(recorded.id)  # type: ignore[return-value]
         with store.lock:
             # Limits and the pause switch may have changed while the card waited.
             again = _decide(recorded, clock()) if payments.is_enabled() else policy.Decision("refuse", PAUSED)
             if again.kind == "refuse":
                 store.advance(recorded.id, ["quoted"], "blocked", reason=again.reason)
+                _cancel_quietly(provider, recorded)  # What the approval set up (Link's request) goes too.
                 return store.get(recorded.id)  # type: ignore[return-value]
             store.advance(recorded.id, ["quoted"], "approved", reason="You approved.")
     return _carry_out(recorded.id, provider)
+
+
+def _note(payment: Payment, *, by: str, outcome: str, reason: str) -> None:
+    """Settings › Activity's row for a payment decided without a card: the payee and total only."""
+
+    from row_bot.tools.approval_gate import note_payment_decision
+
+    note_payment_decision({"total": payment.total.words(), "summary": f"{payment.total.words()} to "
+                           f"{payment.payee.host}"}, by=by, outcome=outcome, reason=reason)
 
 
 def _carry_out(payment_id: str, provider: Provider) -> Payment:

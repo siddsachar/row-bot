@@ -17,6 +17,8 @@ test.beforeEach(async ({ context, page }) => {
   await blockFixtureServiceWorkers(context);
   await page.addInitScript(() => {
     const mic = { level: 0, acquired: 0, stopped: 0 };
+    // Set by a test: the microphone waits on a permission prompt until allow().
+    let prompt: Promise<void> | null = null;
     Object.assign(window, {
       __voiceMic: {
         state: mic,
@@ -24,12 +26,18 @@ test.beforeEach(async ({ context, page }) => {
           mic.level = 0.6;
           setTimeout(() => (mic.level = 0), ms);
         },
+        ask() {
+          prompt = new Promise<void>((resolve) =>
+            Object.assign(window, { __allowMic: resolve }),
+          );
+        },
       },
     });
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,
       value: {
         getUserMedia: async () => {
+          if (prompt) await prompt;
           mic.acquired++;
           const context = new AudioContext();
           await context.resume();
@@ -134,6 +142,38 @@ test('a spoken turn reaches the chat, is answered aloud, and ending releases the
     )
     .toBe(0);
 });
+
+for (const [size, width, height, scheme] of [
+  ['desktop', 1440, 900, 'light'],
+  ['phone', 390, 844, 'dark'],
+] as const) {
+  test(`a first Talk waiting on the microphone prompt says so, then starts once it is allowed (VF4, ${size})`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme: scheme });
+    await newConversation(page);
+    await page.evaluate(() =>
+      (window as unknown as { __voiceMic: { ask(): void } }).__voiceMic.ask(),
+    );
+    const bar = await startVoice(page);
+    const notice = bar.getByRole('status').filter({
+      hasText: 'Waiting for the microphone.',
+    });
+    await expect(notice).toContainText(
+      'Allow it in the prompt, which may be near the top of this window.',
+    );
+    await expect(bar).toHaveAttribute('data-state', 'connecting');
+    await screenshot(page, info, `voice-mic-prompt-${size}-${scheme}`);
+    // Allowed after a wait: the call starts on a fresh ticket.
+    await page.waitForTimeout(2000);
+    await page.evaluate(() =>
+      (window as unknown as { __allowMic(): void }).__allowMic(),
+    );
+    await expect(bar).toHaveAttribute('data-state', 'listening');
+    await expect(notice).toHaveCount(0);
+  });
+}
 
 /** The bar's look in every state, from a scripted socket (no host engine). */
 const STATES = [

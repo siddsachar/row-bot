@@ -1,5 +1,56 @@
 {
   "$defs": {
+    "AppearancePreference": {
+      "additionalProperties": false,
+      "description": "The person's appearance (SB2), kept by the server so a new address or browser shows the same look.",
+      "properties": {
+        "accent": {
+          "enum": [
+            "blue",
+            "teal",
+            "violet",
+            "amber"
+          ],
+          "title": "Accent",
+          "type": "string"
+        },
+        "appearance": {
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ],
+          "title": "Appearance",
+          "type": "string"
+        },
+        "density": {
+          "enum": [
+            "comfortable",
+            "compact"
+          ],
+          "title": "Density",
+          "type": "string"
+        },
+        "reduce_transparency": {
+          "title": "Reduce Transparency",
+          "type": "boolean"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "appearance",
+        "accent",
+        "density",
+        "reduce_transparency"
+      ],
+      "title": "AppearancePreference",
+      "type": "object"
+    },
     "CapabilityChoice": {
       "additionalProperties": false,
       "properties": {
@@ -284,10 +335,45 @@
       ],
       "title": "Place",
       "type": "object"
+    },
+    "SandboxFirstMessage": {
+      "additionalProperties": false,
+      "description": "One of a sandbox's first messages to try (X7): a short label, and the message it fills in.",
+      "properties": {
+        "label": {
+          "maxLength": 40,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "prompt": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Prompt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "prompt"
+      ],
+      "title": "SandboxFirstMessage",
+      "type": "object"
     }
   },
   "additionalProperties": false,
   "properties": {
+    "appearance": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AppearancePreference"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "application_capabilities": {
       "items": {
         "maxLength": 128,
@@ -418,6 +504,14 @@
       "default": false,
       "title": "Sandbox",
       "type": "boolean"
+    },
+    "sandbox_first_messages": {
+      "items": {
+        "$ref": "#/$defs/SandboxFirstMessage"
+      },
+      "maxItems": 3,
+      "title": "Sandbox First Messages",
+      "type": "array"
     },
     "server_epoch": {
       "maxLength": 128,

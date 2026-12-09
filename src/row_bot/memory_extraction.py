@@ -301,13 +301,17 @@ def _get_thread_messages(thread_id: str) -> list[dict]:
 
     A message carries the ``date`` (ISO) its turn began, from the turn's context,
     when it has one.
+
+    Nothing from the turn in which a payment was first asked about, nor any
+    after it (``threads.readable_before_payment``).
     """
     try:
-        from row_bot.threads import get_latest_checkpoint_messages, incognito_state
+        from row_bot.threads import get_latest_checkpoint_messages, incognito_state, readable_before_payment
         from row_bot.turn_context import is_person_message, is_turn_context_message, turn_began
 
         messages = get_latest_checkpoint_messages(thread_id)
         readable_from = incognito_state(thread_id).readable_from(messages)
+        messages = messages[:readable_before_payment(thread_id, messages)]
         result = []
         outside = False  # something in this turn, so far, came from outside
         day = ""  # the date of the turn being read, from its context

@@ -237,6 +237,22 @@ def _shell_words(line: str) -> list[str] | None:
 
 # ffmpeg or ffprobe run as a command: first on a line, or after a pipe or a chaining operator.
 _FFMPEG_COMMAND = re.compile(r"(?:^|[|;&]\s*|\n\s*)(?:ffmpeg|ffprobe)(?:\.exe)?(?=\s|$)", re.IGNORECASE)
+# Python or pip run as a command, the same way (L3-5).
+_PYTHON_COMMAND = re.compile(r"(?:^|[|;&]\s*|\n\s*)(?:python3?|pip3?|py)(?:\.exe)?(?=\s|$)", re.IGNORECASE)
+
+
+def _python_missing(command: str, tool: str) -> str:
+    """Why *command* can't run when it uses Python, the computer has none and the person didn't let Row-Bot
+    install one for their projects (asked once, L3-5); "" when it can (there already, or installed now)."""
+    if not _PYTHON_COMMAND.search(command):
+        return ""
+    from row_bot import python_runtime
+    from row_bot.developer.runtime import command_environment
+
+    env = command_environment()
+    installed, line = python_runtime.ensure(tool, env.get(next((name for name in env if name.upper() == "PATH"),
+                                                               "PATH"), ""))
+    return line if installed is None else ""
 
 # What a read-only listing may be piped into: they only sort, pick, count or lay out what they're given. The
 # words of each part go through _shell_words, so no script block, variable or substitution reaches here.
@@ -1397,6 +1413,9 @@ class ShellTool(BaseTool):
                 found, line = ffmpeg_runtime.ensure("command", "run_command")
                 if found is None:
                     return with_approval(approval, f"$ {command}\n{line}")
+        missing = _python_missing(command, "run_command")
+        if missing:
+            return with_approval(approval, f"$ {command}\n{missing}")
 
         # ── Execute ──────────────────────────────────────────────────────
         try:
@@ -1500,6 +1519,9 @@ class ShellTool(BaseTool):
         )
         if refusal:
             return refusal
+        missing = _python_missing(command, "start_process")
+        if missing:
+            return with_approval(approval, missing)
         try:
             record = processes.start(
                 thread_id,

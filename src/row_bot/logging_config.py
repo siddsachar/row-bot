@@ -56,7 +56,8 @@ class JsonFormatter(logging.Formatter):
             "msg": record.getMessage(),
         }
         if record.exc_info and record.exc_info[0] is not None:
-            entry["exc"] = self.formatException(record.exc_info)
+            # The card filter's text when it ran (PAY2), as the standard formatter uses it.
+            entry["exc"] = record.exc_text or self.formatException(record.exc_info)
         # Extra structured fields (e.g. tool name, tokens, duration)
         for key in ("tool", "tokens", "duration_ms", "model", "thread_id",
                      "task_name", "step", "phase"):
@@ -92,6 +93,9 @@ def setup_file_logging() -> None:
     )
     _file_handler.suffix = "%Y-%m-%d"
     _file_handler.setFormatter(JsonFormatter())
+    from row_bot.log_redaction import protect
+
+    protect(_file_handler)  # No card number reaches the log file (PAY2).
 
     level = getattr(logging, _load_file_log_level(), logging.INFO)
     _file_handler.setLevel(level)

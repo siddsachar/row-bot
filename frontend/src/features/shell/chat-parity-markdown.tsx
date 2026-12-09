@@ -1,5 +1,5 @@
 import { Fragment, useState, type JSX, type ReactNode } from 'react';
-import { Settings } from 'lucide-react';
+import { KeyRound, Settings } from 'lucide-react';
 import { AppLink } from '../../ui/app-link';
 import { Hint } from '../../ui/primitives';
 import { settingsLink, type SettingsLink } from '../settings/model';
@@ -23,6 +23,8 @@ import {
 const INLINE =
   /(`[^`\n]+`|\$\$[^\n]+?\$\$|\\\([^\n]+?\\\)|\\\[[^\n]+?\\\]|(?<![\\$\p{L}\p{N}])\$(?![\s\d$])[^$\n]*?[^\s\\$]\$(?![\p{L}\p{N}$])|\[[^\]\n]+\]\([^\s)]+\)|\*\*[^*\n]+\*\*|(?<![\p{L}\p{N}_])__[^_\n]+__(?![\p{L}\p{N}_])|~~[^~\n]+~~|\*[^*\n]+\*|(?<![\p{L}\p{N}_])_[^_\n]+_(?![\p{L}\p{N}_])|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"\]])/gu;
 const CITATION = /^\[?\^?(\d{1,3})\]?$/;
+/** Where a kept-out key's short note points, so it shows as a chip (V17). */
+export const KEPT_OUT_TARGET = '#kept-out';
 
 function safeHref(value: string) {
   try {
@@ -98,6 +100,19 @@ function SettingsChip({ to, label }: SettingsLink) {
  * as its words. Null for any other link.
  */
 function inAppLink(label: string, target: string, key: number): ReactNode {
+  // A key Row-Bot kept out of the person's message (V17): a quiet chip in its
+  // place. It names nothing and opens nothing.
+  if (target === KEPT_OUT_TARGET)
+    return (
+      <span
+        key={key}
+        className="kept-out-inline"
+        title="Row-Bot kept it out of this chat"
+      >
+        <KeyRound size={12} aria-hidden />
+        {label.charAt(0).toUpperCase() + label.slice(1)}
+      </span>
+    );
   if (/^\/(app-v2\/)?settings\//.test(target)) {
     const place = settingsLink(target);
     return place ? (

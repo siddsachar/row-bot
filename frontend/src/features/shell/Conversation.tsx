@@ -623,6 +623,21 @@ export default function Conversation({
   }, [setError, steeringKey]);
   const pendingSteering =
     steeringClaim?.key === steeringKey ? steeringClaim.claim : null;
+  // A command settled by another composer, or by this one after the chat was
+  // selected again, leaves nothing to check here (B107).
+  useEffect(
+    () =>
+      commandReceipts.onClear((key, commandId) => {
+        type Held = { key: string; claim: PendingCommand } | null;
+        const drop = (now: Held) =>
+          now?.key === key && now.claim.commandId === commandId ? null : now;
+        setUnknown(drop);
+        setResumeClaim(drop);
+        setSteeringClaim(drop);
+        setSkillClaim(drop);
+      }),
+    [],
+  );
   const chatContentRef = useRef<HTMLDivElement>(null);
   const chatWorkspaceRef = useRef<HTMLDivElement>(null);
   const [narrowChat, setNarrowChat] = useState(false);
@@ -3960,6 +3975,7 @@ export default function Conversation({
                   }
                   recent={state.conversations}
                   onOpen={(target) => navigate(`/conversations/${target}`)}
+                  tries={state.handshake?.sandbox_first_messages}
                   design={resources.some(
                     (item) => item.binding.kind === 'artifact',
                   )}

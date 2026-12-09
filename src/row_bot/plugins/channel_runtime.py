@@ -384,9 +384,9 @@ def process_plugin_channel_attachment(
                 kind="image",
             )
 
-        saved_path = media.save_inbound_file(data, filename)
+        workspace_path, saved_path = media.keep_received_file(data, filename)
+        workspace_path = workspace_path or ""
         extracted = media.extract_document_text(data, filename, max_chars=max_chars)
-        workspace_path = media.copy_to_workspace(saved_path, filename) or ""
         prompt_parts = [f"File attachment '{filename}' was received."]
         if workspace_path:
             prompt_parts.append(f"Workspace path: {workspace_path}")
@@ -394,7 +394,7 @@ def process_plugin_channel_attachment(
             prompt_parts.append(f"Extracted content:\n{extracted}")
         return ChannelAttachmentResult(
             prompt_text="\n".join(prompt_parts),
-            saved_path=str(saved_path),
+            saved_path="" if workspace_path else str(saved_path),
             workspace_path=workspace_path,
             content_type=content_type,
             kind="file",
@@ -810,11 +810,22 @@ def _capture_generated_files(
     return files
 
 
+# S3: a file made for a channel reply is only the way it travels; a week later it has been delivered or never will be.
+CHANNEL_OUTPUT_DAYS = 7
+
+
 def _save_channel_output(data: bytes, filename: str) -> str:
     from row_bot.data_paths import get_row_bot_data_dir
 
     output_dir = get_row_bot_data_dir() / "channel_outputs"
     output_dir.mkdir(parents=True, exist_ok=True)
+    cutoff = time.time() - CHANNEL_OUTPUT_DAYS * 86400
+    for old in output_dir.iterdir():
+        try:
+            if old.is_file() and not old.is_symlink() and old.stat().st_mtime < cutoff:
+                old.unlink()
+        except OSError:
+            log.debug("An old channel output couldn't be deleted", exc_info=True)
     safe_name = pathlib.Path(filename).name or "output.bin"
     path = output_dir / f"{int(time.time() * 1000)}_{safe_name}"
     path.write_bytes(data)

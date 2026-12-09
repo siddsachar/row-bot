@@ -489,6 +489,8 @@ def _chat_filter(thread_id: str) -> str:
     state = threads.incognito_state(thread_id)
     if state.incognito or state.boundary is not None:
         return "incognito"
+    if threads.payment_asked(thread_id):
+        return "payment"  # Nothing from a payment's turn on, and an offer reads the turn just finished.
     thread_type = str(context.get("thread_type") or "")
     if thread_type == "agent_child":
         return "helper_chat"
@@ -1182,6 +1184,8 @@ def draft(
     state = threads.incognito_state(thread_id)
     if state.incognito or state.boundary is not None:
         raise SkillOfferError("skill_draft_private")
+    if threads.payment_asked(thread_id):
+        raise SkillOfferError("skill_draft_payment")  # A draft reads the whole chat, its payment too.
     with _LOCK:
         if thread_id in _DRAFTING:
             raise SkillOfferError("skill_draft_busy")
@@ -1442,6 +1446,8 @@ def draft_from_demo(
     state = threads.incognito_state(thread_id)
     if state.incognito or state.boundary is not None:
         raise SkillOfferError("skill_draft_private")
+    if threads.payment_asked(thread_id):
+        raise SkillOfferError("skill_draft_payment")  # A draft reads the whole chat, its payment too.
     try:
         recorded = demos.take(thread_id, demo_id)
     except demos.DemoError as error:

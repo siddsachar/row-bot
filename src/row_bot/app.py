@@ -32,6 +32,10 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
     stream=sys.stderr,
 )
+from row_bot.log_redaction import protect as _protect_log  # noqa: E402
+
+for _handler in logging.getLogger().handlers:
+    _protect_log(_handler)  # No card number reaches the console (PAY2).
 for _noisy in ("httpx", "httpcore", "urllib3", "asyncio", "multipart",
                "watchfiles", "uvicorn.error", "uvicorn.access",
                "sentence_transformers", "transformers", "huggingface_hub",

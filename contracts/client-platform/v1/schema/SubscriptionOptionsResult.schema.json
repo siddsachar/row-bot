@@ -3,15 +3,6 @@
     "SubscriptionOptionsSnapshot": {
       "additionalProperties": false,
       "properties": {
-        "references": {
-          "items": {
-            "$ref": "#/$defs/SubscriptionReferenceState"
-          },
-          "maxItems": 1,
-          "minItems": 1,
-          "title": "References",
-          "type": "array"
-        },
         "revision": {
           "pattern": "^[0-9a-f]{64}$",
           "title": "Revision",
@@ -57,33 +48,12 @@
       "required": [
         "schema_version",
         "revision",
-        "references",
         "xai_client_id_source",
         "xai_saved_client_id",
         "xai_default_available",
         "runtime_state"
       ],
       "title": "SubscriptionOptionsSnapshot",
-      "type": "object"
-    },
-    "SubscriptionReferenceState": {
-      "additionalProperties": false,
-      "properties": {
-        "metadata_saved": {
-          "title": "Metadata Saved",
-          "type": "boolean"
-        },
-        "provider_id": {
-          "const": "codex",
-          "title": "Provider Id",
-          "type": "string"
-        }
-      },
-      "required": [
-        "provider_id",
-        "metadata_saved"
-      ],
-      "title": "SubscriptionReferenceState",
       "type": "object"
     }
   },

@@ -395,11 +395,24 @@ def _image_block(
     return f"[Attached image: {name} — ALREADY ANALYZED, do NOT call analyze_image]\n{analysis}", True
 
 
+def keep_received_file(data: bytes, filename: str) -> tuple[str | None, pathlib.Path]:
+    """Keep a file received in a channel once (S2): in the workspace's "Received Files", where the agent reads it,
+    or in Row-Bot's inbox when there is no workspace to copy it to. (workspace path or None, where it is kept)"""
+    saved = save_inbound_file(data, filename)
+    workspace_path = copy_to_workspace(saved, filename)
+    if workspace_path:
+        try:
+            saved.unlink()
+        except OSError:
+            log.debug("A received file's inbox copy is still open; the clean-up removes it later", exc_info=True)
+        return workspace_path, saved
+    return None, saved
+
+
 def _document_block(attachment: InboundAttachment) -> str:
     filename = _safe_filename(attachment.filename or "file")
-    saved = save_inbound_file(attachment.data, filename)
+    workspace_path, saved = keep_received_file(attachment.data, filename)
     extracted = extract_document_text(attachment.data, filename)
-    workspace_path = copy_to_workspace(saved)
     lines = [f"[Attached file: {filename}]"]
     lines.append(f"Workspace path: {workspace_path}" if workspace_path else f"Saved to: {saved}")
     if extracted:

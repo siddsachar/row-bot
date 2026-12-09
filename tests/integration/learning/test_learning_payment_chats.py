@@ -172,3 +172,44 @@ def test_with_learning_off_the_mark_is_written_and_no_learning_file_appears(paym
 
     assert threads.payment_asked(turns.thread_id)
     assert not (payments_on / "learning").exists()
+
+
+class _PastChats:
+    """Two saved chats for the past-chat import, read as the app reads them."""
+
+    def __init__(self, now: float, chats: dict[str, list]) -> None:
+        self.now, self.chats = now, chats
+
+    def conversations(self, since: float) -> list[tuple[str, float]]:
+        return [(thread, self.now - 10 * 86_400) for thread in self.chats]
+
+    def messages(self, thread_id: str) -> list:
+        return list(self.chats[thread_id])
+
+    def fork_source(self, thread_id: str) -> str:
+        return ""
+
+    def window_start(self, thread_id: str, since: float, created_at: float) -> tuple[int, float]:
+        return 0, created_at
+
+
+def test_the_past_chat_import_skips_a_chat_where_a_payment_was_asked(learning_dir):
+    import time
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from row_bot.learning import past_chats
+
+    save_learning_settings(learning_dir, enabled=True, sources={"past_chats": True})
+    paid, plain = (threads.create_thread(name, seed_default_skills=False) for name in ("Tea", "Tea again"))
+    threads.mark_payment_asked(paid)
+    said = [HumanMessage(content="Buy the PAYMENT-tea from tea.example", id="h1"),
+            AIMessage(content="Ordered.", id="a1")]
+    store = LearningStore(learning_dir)
+
+    progress = past_chats.run_import(store=store, source=_PastChats(time.time(), {paid: said, plain: said}),
+                                     busy=lambda: False, wait=lambda _seconds: None)
+
+    assert progress is not None and progress.state == "ready"
+    # The same chat without the mark is imported: only the payment chat is skipped, all of it.
+    assert {item.thread_id for item in store.find("episode")} == {plain}
