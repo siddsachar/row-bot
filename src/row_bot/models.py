@@ -12,6 +12,7 @@ import urllib.request
 
 from row_bot.data_paths import get_row_bot_data_dir
 from row_bot.providers.minimax import ANTHROPIC_BASE_URL as MINIMAX_ANTHROPIC_BASE_URL
+from row_bot.providers.minimax import supports_multimodal_input
 from row_bot.providers.presets import PRESETS
 
 try:
@@ -2832,7 +2833,7 @@ def _minimax_input_modalities(model_id: str, metadata: dict | None = None) -> se
                 inputs.add("video")
     if metadata.get("vision") is True:
         inputs.add("image")
-    if model_id.lower().startswith("minimax-m3"):
+    if supports_multimodal_input(model_id):
         inputs.update({"image", "video"})
     return inputs
 
