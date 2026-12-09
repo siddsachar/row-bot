@@ -1,0 +1,263 @@
+{
+  "$defs": {
+    "PaymentsAllowanceView": {
+      "additionalProperties": false,
+      "properties": {
+        "allowance_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "title": "Allowance Id",
+          "type": "string"
+        },
+        "ended": {
+          "title": "Ended",
+          "type": "boolean"
+        },
+        "ends_at": {
+          "title": "Ends At",
+          "type": "number"
+        },
+        "paused": {
+          "title": "Paused",
+          "type": "boolean"
+        },
+        "payee_host": {
+          "maxLength": 253,
+          "minLength": 1,
+          "title": "Payee Host",
+          "type": "string"
+        },
+        "per_month": {
+          "maxLength": 40,
+          "title": "Per Month",
+          "type": "string"
+        },
+        "per_payment": {
+          "maxLength": 40,
+          "title": "Per Payment",
+          "type": "string"
+        },
+        "used_this_month": {
+          "maxLength": 40,
+          "title": "Used This Month",
+          "type": "string"
+        }
+      },
+      "required": [
+        "allowance_id",
+        "payee_host",
+        "per_payment",
+        "per_month",
+        "used_this_month",
+        "ends_at",
+        "paused",
+        "ended"
+      ],
+      "title": "PaymentsAllowanceView",
+      "type": "object"
+    },
+    "PaymentsLinkView": {
+      "additionalProperties": false,
+      "description": "Link on this computer: \"missing\" (no link-cli), \"signed_out\" or \"signed_in\"; always test mode in 5.5.",
+      "properties": {
+        "install": {
+          "maxLength": 120,
+          "title": "Install",
+          "type": "string"
+        },
+        "regions": {
+          "maxLength": 120,
+          "title": "Regions",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "missing",
+            "signed_out",
+            "signed_in"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "test_mode": {
+          "maxLength": 200,
+          "title": "Test Mode",
+          "type": "string"
+        },
+        "words": {
+          "maxLength": 400,
+          "title": "Words",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "words",
+        "install",
+        "regions",
+        "test_mode"
+      ],
+      "title": "PaymentsLinkView",
+      "type": "object"
+    },
+    "PaymentsRecordView": {
+      "additionalProperties": false,
+      "description": "One payment and why it ended; the shop's order number, never a card.",
+      "properties": {
+        "at": {
+          "title": "At",
+          "type": "number"
+        },
+        "payee_host": {
+          "maxLength": 253,
+          "minLength": 1,
+          "title": "Payee Host",
+          "type": "string"
+        },
+        "payment_id": {
+          "pattern": "^[0-9a-f]{32}$",
+          "title": "Payment Id",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 300,
+          "title": "Reason",
+          "type": "string"
+        },
+        "reference": {
+          "maxLength": 120,
+          "title": "Reference",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "quoted",
+            "approved",
+            "credential_requested",
+            "submitting",
+            "paid",
+            "failed",
+            "unsure",
+            "blocked",
+            "cancelled"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "total": {
+          "maxLength": 40,
+          "title": "Total",
+          "type": "string"
+        },
+        "way": {
+          "maxLength": 40,
+          "title": "Way",
+          "type": "string"
+        }
+      },
+      "required": [
+        "payment_id",
+        "payee_host",
+        "total",
+        "status",
+        "reason",
+        "way",
+        "reference",
+        "at"
+      ],
+      "title": "PaymentsRecordView",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Settings \u203a Payments. ``available`` is false in a build without the Payments preview.",
+  "properties": {
+    "allowances": {
+      "items": {
+        "$ref": "#/$defs/PaymentsAllowanceView"
+      },
+      "maxItems": 200,
+      "title": "Allowances",
+      "type": "array"
+    },
+    "available": {
+      "title": "Available",
+      "type": "boolean"
+    },
+    "currency": {
+      "pattern": "^([A-Z]{3})?$",
+      "title": "Currency",
+      "type": "string"
+    },
+    "enabled": {
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "link": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PaymentsLinkView"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "link_on": {
+      "title": "Link On",
+      "type": "boolean"
+    },
+    "monthly_limit": {
+      "maxLength": 16,
+      "title": "Monthly Limit",
+      "type": "string"
+    },
+    "never_pay": {
+      "items": {
+        "maxLength": 253,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 100,
+      "title": "Never Pay",
+      "type": "array"
+    },
+    "paused": {
+      "title": "Paused",
+      "type": "boolean"
+    },
+    "recent": {
+      "items": {
+        "$ref": "#/$defs/PaymentsRecordView"
+      },
+      "maxItems": 50,
+      "title": "Recent",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "spent_this_month": {
+      "maxLength": 40,
+      "title": "Spent This Month",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "available",
+    "enabled",
+    "paused",
+    "monthly_limit",
+    "currency",
+    "spent_this_month",
+    "never_pay",
+    "link_on",
+    "link",
+    "allowances",
+    "recent"
+  ],
+  "title": "PaymentsView",
+  "type": "object"
+}

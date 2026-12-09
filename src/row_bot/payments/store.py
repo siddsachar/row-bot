@@ -126,6 +126,15 @@ def with_status(statuses: Iterable[str]) -> list[Payment]:
     return [_payment(row) for row in rows]
 
 
+def recent(limit: int = 50) -> list[tuple[Payment, float]]:
+    """The latest payments, newest first, each with when it was asked (Settings › Payments)."""
+
+    with _db() as db:
+        rows = db.execute(f"SELECT {_COLUMNS}, created_at FROM payments ORDER BY created_at DESC LIMIT ?",
+                          (limit,)).fetchall()
+    return [(_payment(row), float(row[14])) for row in rows]
+
+
 def unsettled(payee_host: str, *, leaving_out: str = "") -> list[Payment]:
     """Payments to *payee_host* that were sent, or may have been, with no clear answer yet; oldest first."""
 
@@ -176,6 +185,13 @@ def allowances() -> list[Allowance]:
     return [Allowance(payee_host=host, per_payment=Money(each, currency), per_month=Money(month, currency),
                       ends_at=ends_at, id=aid, paused=bool(paused), created_at=created)
             for aid, host, currency, each, month, ends_at, paused, created in rows]
+
+
+def pause_allowance(allowance_id: str, paused: bool) -> bool:
+    """Pause or resume one allowance; whether it exists."""
+
+    with _db() as db:
+        return db.execute("UPDATE allowances SET paused = ? WHERE id = ?", (int(paused), allowance_id)).rowcount > 0
 
 
 def remove_allowance(allowance_id: str) -> None:

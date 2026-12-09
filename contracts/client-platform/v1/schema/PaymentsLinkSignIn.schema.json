@@ -1,0 +1,28 @@
+{
+  "additionalProperties": false,
+  "description": "Link's own sign-in page and the phrase to check there, or why it couldn't start.",
+  "properties": {
+    "phrase": {
+      "maxLength": 64,
+      "title": "Phrase",
+      "type": "string"
+    },
+    "problem": {
+      "maxLength": 300,
+      "title": "Problem",
+      "type": "string"
+    },
+    "url": {
+      "maxLength": 500,
+      "title": "Url",
+      "type": "string"
+    }
+  },
+  "required": [
+    "url",
+    "phrase",
+    "problem"
+  ],
+  "title": "PaymentsLinkSignIn",
+  "type": "object"
+}

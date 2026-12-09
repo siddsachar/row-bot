@@ -1,0 +1,68 @@
+{
+  "additionalProperties": false,
+  "description": "One payment and why it ended; the shop's order number, never a card.",
+  "properties": {
+    "at": {
+      "title": "At",
+      "type": "number"
+    },
+    "payee_host": {
+      "maxLength": 253,
+      "minLength": 1,
+      "title": "Payee Host",
+      "type": "string"
+    },
+    "payment_id": {
+      "pattern": "^[0-9a-f]{32}$",
+      "title": "Payment Id",
+      "type": "string"
+    },
+    "reason": {
+      "maxLength": 300,
+      "title": "Reason",
+      "type": "string"
+    },
+    "reference": {
+      "maxLength": 120,
+      "title": "Reference",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "quoted",
+        "approved",
+        "credential_requested",
+        "submitting",
+        "paid",
+        "failed",
+        "unsure",
+        "blocked",
+        "cancelled"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "total": {
+      "maxLength": 40,
+      "title": "Total",
+      "type": "string"
+    },
+    "way": {
+      "maxLength": 40,
+      "title": "Way",
+      "type": "string"
+    }
+  },
+  "required": [
+    "payment_id",
+    "payee_host",
+    "total",
+    "status",
+    "reason",
+    "way",
+    "reference",
+    "at"
+  ],
+  "title": "PaymentsRecordView",
+  "type": "object"
+}
