@@ -91,13 +91,16 @@ def pay(payment: Payment, provider: Provider, *, ask: AskPerson = ask_person,
     clear answer, as the provider now says it went.
     """
 
-    from row_bot.tools.approval_gate import note_payment_chat
+    from row_bot.tools.approval_gate import APP_ONLY_PAYMENTS, in_chat_app, note_payment_chat
 
     note_payment_chat()  # An allowance's payment too, one refused without asking, and one while paused.
     if not payments.is_enabled():
         # Off or paused: nothing is recorded, and nothing pays.
         reason = "Payments are paused." if payments.is_paused() else "Payments are off."
         return replace(payment, status="blocked", reason=reason)
+    if payment.origin == "channel" or in_chat_app():
+        # Asked only in Row-Bot's own app (D3), and no allowance pays for a chat app's request.
+        return replace(payment, status="blocked", reason=APP_ONLY_PAYMENTS)
     recorded = store.quote(payment, now=clock())
     if recorded.status == "unsure":
         # A retry after no clear answer: the provider says what became of it; it is never sent again.
@@ -106,8 +109,10 @@ def pay(payment: Payment, provider: Provider, *, ask: AskPerson = ask_person,
         return recorded
     with store.lock:
         decision = _decide(recorded, clock())
-        if decision.kind == "allowance" and store.unsettled(recorded.payee.host, leaving_out=recorded.id):
-            # An earlier payment there may have gone through: the person decides, not the allowance.
+        if decision.kind == "allowance" and (store.unsettled(recorded.payee.host, leaving_out=recorded.id)
+                                             or getattr(provider, "asks_always", False)):
+            # An earlier payment there may have gone through, or the way to pay asks the person itself (Link):
+            # the person decides, not the allowance.
             decision = policy.Decision("ask", "")
         if decision.kind == "allowance":
             store.advance(recorded.id, ["quoted"], "approved", reason="Allowance",

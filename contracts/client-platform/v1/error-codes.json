@@ -699,8 +699,6 @@
     "subscription_probe_review_invalid": 409,
     "subscription_probe_unconfirmed": 409,
     "subscription_recovery_unavailable": 409,
-    "subscription_reference_changed": 409,
-    "subscription_reference_unavailable": 409,
     "subscription_response_invalid": 503,
     "subscription_review_invalid": 409,
     "subscription_storage_unavailable": 409,

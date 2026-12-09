@@ -829,6 +829,31 @@ describe('connection and lifecycle ownership', () => {
     await flush();
     expect(value.getSnapshot().projection).toEqual(snapshot);
   });
+  it('shows a streamed reply once a frame, however many pieces arrive (A5)', async () => {
+    const transport = new FixtureTransport();
+    const value = client(transport);
+    await value.start();
+    await value.selectConversation('conversation-a');
+    await flush();
+    const listener = vi.fn();
+    value.subscribe(listener);
+    for (const piece of ['one ', 'two ', 'three']) {
+      transport.emitTextDelta(piece);
+      await flush();
+    }
+    const text = () => {
+      const block = value
+        .getSnapshot()
+        .projection!.rows.find((row) => row.id === 'fixture-live-row')
+        ?.blocks[0];
+      return block && 'text' in block ? block.text : '';
+    };
+    // Applied at once, shown with the next frame.
+    expect(text()).toBe('one two three');
+    expect(listener).not.toHaveBeenCalled();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(listener).toHaveBeenCalledOnce();
+  });
   it('drains the issued ACK and cancels trailing cuts before retiring a reset subscription', async () => {
     vi.useFakeTimers();
     const transport = new FixtureTransport();

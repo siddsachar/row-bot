@@ -984,7 +984,12 @@ def build_access_router(
             service, context, bucket="access_management", limit=_MANAGEMENT_RATE_LIMIT
         ):
             return _too_many_requests()
-        status = await asyncio.to_thread(selected_tailscale.detect, port=get_app_port())
+        try:
+            status = await asyncio.to_thread(selected_tailscale.detect, port=get_app_port())
+        except Exception:
+            # A check that could not look forgets what an earlier one saw (B205).
+            _remember_tailscale(None)
+            return _error(503, "dependency_unavailable", "Tailscale could not be checked.")
         _remember_tailscale(status)
         return _json({"ok": True, "status": status.to_public_dict()})
 

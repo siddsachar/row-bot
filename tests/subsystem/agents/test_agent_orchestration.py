@@ -1495,6 +1495,46 @@ def test_v2_stop_all_wakes_parent_for_natural_final(tmp_path, monkeypatch, reloa
     assert any("CHILD_TERMINAL" in context for context in calls)
 
 
+def test_stopping_the_chat_stops_its_helpers_and_wakes_nothing(tmp_path, monkeypatch, reload_for_data_dir):
+    """B202: Stop on the chat stopped its turn while a helper it started went on browsing."""
+    _tasks, agent_runs, orchestrator = _fresh_modules(tmp_path, reload_for_data_dir)
+    orchestration = _orchestration(orchestrator, version=2)
+    child = _run(agent_runs, "browsing-helper")
+    orchestrator.register_member(orchestration["id"], child["id"], required=True)
+    earlier = _orchestration(orchestrator, generation="generation-0", version=2)
+    earlier_child = _run(agent_runs, "earlier-helper")
+    orchestrator.register_member(earlier["id"], earlier_child["id"], required=False)
+    other = orchestrator.create_or_get_orchestration(
+        parent_thread_id="other-thread", parent_generation_id="generation-1", root_objective="Other chat",
+        model_ref="provider:model", approval_mode="block", runtime_surface="normal_chat", orchestration_version=2)
+    other_child = _run(agent_runs, "other-helper")
+    orchestrator.register_member(other["id"], other_child["id"], required=True)
+    orchestrator.set_test_executors(
+        parent=lambda *_args: pytest.fail("a stopped chat starts no turn"),
+        synthesis=lambda *_args: pytest.fail("v2 must not use synthesis"),
+        delivery=lambda *_args: True,
+    )
+    monkeypatch.setattr(
+        "row_bot.agent_runner.stop_agent_run",
+        lambda run_id: agent_runs.finish_agent_run(run_id, "stopped", status_message="Stop requested"),
+    )
+
+    # A Buddy click on one turn stops that turn's helpers only.
+    assert orchestrator.stop_thread_work("parent-thread", "generation-0") == [earlier["id"]]
+    assert agent_runs.get_agent_run(earlier_child["id"])["status"] == "stopped"
+    assert agent_runs.get_agent_run(child["id"])["status"] == "running"
+
+    assert orchestrator.stop_thread_work("parent-thread") == [orchestration["id"]]
+    assert agent_runs.get_agent_run(child["id"])["status"] == "stopped"
+    stopped = orchestrator.get_orchestration(orchestration["id"])
+    assert (stopped["status"], stopped["parent_state"]) == ("stopped", "completed")
+    # The helper's end wakes nothing: the chat stays stopped.
+    assert orchestrator.request_parent_wake(orchestration["id"]) is False
+    # Another chat's helpers go on.
+    assert agent_runs.get_agent_run(other_child["id"])["status"] == "running"
+    assert orchestrator.get_orchestration(other["id"])["status"] != "stopped"
+
+
 def test_v2_individual_stop_then_stop_all_wakes_parent_for_natural_final(
     tmp_path,
     monkeypatch,

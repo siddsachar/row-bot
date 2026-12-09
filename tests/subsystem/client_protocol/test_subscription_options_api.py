@@ -11,7 +11,7 @@ from row_bot.runtime import admissions
 from tests.subsystem.client_protocol.test_protocol_application import _client, service  # noqa: F401
 from tests.subsystem.client_protocol.test_protocol_security import bootstrap
 from tests.subsystem.client_protocol.test_subscription_accounts_api import send
-from tests.subsystem.providers.test_subscription_options import reference, store  # noqa: F401
+from tests.subsystem.providers.test_subscription_options import cli_sign_in, store  # noqa: F401
 
 pytestmark = pytest.mark.subsystem
 BASE = "/api/v1/settings/providers/subscriptions/options"
@@ -56,25 +56,21 @@ def test_save_reset_and_owner_bound_passive_receipts(service, store):
         assert result.status_code == 200 and result.json()["options"]["xai_saved_client_id"] is None, result.text
 
 
-def test_reference_review_binds_exact_private_cli_capture_before_admission(service, reference, store):
-    provider, primary, _ = reference
+def test_another_apps_sign_in_is_not_an_option(service, cli_sign_in, store):
+    # V3: the Codex CLI's sign-in is never referenced, through review or a command.
     with _client(service) as client:
         _, headers = bootstrap(client)
-        original = primary.read_bytes()
-        command = reviewed(client, headers, "reference", provider, None)
-        primary.write_bytes(original.replace(b"private-synthetic", b"changed-synthetic"))
+        original = config.CONFIG_PATH.read_bytes()
+        revision = client.get(BASE, headers=headers).json()["revision"]
+        intent = {"provider_id": "codex", "provider_revision": revision, "operation": "reference", "value": None}
+        assert client.post(BASE + "/review", headers=headers, json=intent).status_code == 422
+        command = {"command_id": str(uuid4()), "client_session_id": headers["X-Client-Session"],
+                   "expected_revision": "0", "type": "provider.subscription.reference",
+                   "payload": {"provider_id": "codex", "provider_revision": revision, "nonce": "synthetic"}}
         response = send(client, headers, command)
-        assert response.status_code == 409 and response.json()["code"] == "approval_expired", response.text
+        assert response.status_code == 422, response.text
         assert admissions.read_command_metadata(headers["X-Client-Session"], command["command_id"]) is None
-        primary.write_bytes(original)
-        # Restoring the bytes does not restore the reviewed filesystem identity.
-        assert send(client, headers, command).status_code == 409
-        command = reviewed(client, headers, "reference", provider, None)
-        result = send(client, headers, command)
-        assert result.status_code == 200, result.text
-        assert any(row["provider_id"] == provider and row["metadata_saved"] for row in result.json()["options"]["references"])
-        assert primary.read_bytes() == original and store.writes == []
-        assert "private-synthetic" not in result.text and str(primary) not in result.text
+        assert config.CONFIG_PATH.read_bytes() == original and store.writes == []
 
 
 def test_lost_publication_response_recovers_original_receipt_without_republishing(service, store, monkeypatch):

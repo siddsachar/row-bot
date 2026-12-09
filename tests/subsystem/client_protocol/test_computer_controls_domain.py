@@ -296,3 +296,13 @@ def test_reading_the_step_needs_no_computer_use_module(monkeypatch):
     monkeypatch.delitem(sys.modules, "row_bot.computer_use.service", raising=False)
     assert _read()["state"] == "stopped"
     assert "row_bot.computer_use.service" not in sys.modules
+
+
+def test_reading_the_step_while_another_thread_imports_computer_use_reads_it_stopped(monkeypatch):
+    """B218: the first read answered 503 while the first settings read was still importing the module."""
+    import sys
+    import types
+
+    name = "row_bot.computer_use.service"
+    monkeypatch.setitem(sys.modules, name, types.ModuleType(name))  # Half imported: nothing defined yet.
+    assert _read()["state"] == "stopped"

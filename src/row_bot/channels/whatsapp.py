@@ -858,8 +858,8 @@ def _run_text_turn(chat_id: str, body: str, msg_key: dict | None, *, voice_reply
                     _send_message_sync(chat_id,
                                        f"{action} — {task_approval['task_name']}")
                 else:
-                    _send_message_sync(chat_id,
-                                       "⚠️ Could not process approval — it may have expired.")
+                    _send_message_sync(chat_id, approval_helpers.not_taken_text(
+                        task_approval["resume_token"], "⚠️ Could not process approval — it may have expired."))
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
                 _send_message_sync(chat_id,
