@@ -486,6 +486,23 @@ def _retained(result: dict, kind: str, path: pathlib.Path) -> None:
         result["retained_copies"].append(item)
 
 
+def _delete_retired_index(document_id: str, result: dict) -> None:
+    """S3: a removed document's index goes once the removal is complete. It is derived data, rebuilt if the
+    document is added again; the document's own copies stay retained. A failure is logged, and the index stays
+    listed as retained."""
+    from row_bot.document_index import _safe_remove_tree
+
+    retired_root = DOCUMENT_INDEX_DIR / "retired"
+    retired = retired_root / f"{document_id}-{result['removal_id']}"
+    try:
+        _safe_remove_tree(retired, retired_root)
+    except (OSError, ValueError) as exc:
+        logger.warning("A removed document's index couldn't be deleted (%s)", type(exc).__name__)
+        return
+    result["retained_copies"] = [item for item in result["retained_copies"]
+                                 if item != {"kind": "document_index", "path": str(retired)}]
+
+
 def _contained_file(root: pathlib.Path, path: pathlib.Path) -> pathlib.Path:
     root, path = root.absolute(), path.absolute()
     if root == path or root not in path.parents:
@@ -816,6 +833,7 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, retire
                 service.save_removal_result(result["removal_id"], result)
             result["removed"] = True
             result["status"] = "complete"
+            _delete_retired_index(document_id, result)
             service.save_removal_result(result["removal_id"], result)
         except Exception as exc:
             result["status"] = "partial"

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from row_bot.file_context import IMAGE_EXTENSIONS, materialize_chat_attachments, process_attached_files, wrap_attachment_context
+from row_bot.file_context import IMAGE_EXTENSIONS, process_attached_files, wrap_attachment_context
 
 
 @dataclass
@@ -81,9 +81,6 @@ def prepared_attachments(conversation_id: str, files: list[dict], *,
         if not files:
             yield ""
             return
-        manifest = materialize_chat_attachments(files)
-        if any(item.get("error") for item in manifest):
-            raise ValueError("attachment_materialization_failed")
         vision = get_vision_service() if any(Path(item["name"]).suffix.lower() in IMAGE_EXTENSIONS
                                             for item in files) else None
         context, _, _warnings = process_attached_files(files, vision, caches.data, model_name=model_ref)

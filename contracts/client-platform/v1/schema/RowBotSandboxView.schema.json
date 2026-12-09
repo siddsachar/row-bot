@@ -2,6 +2,18 @@
   "additionalProperties": false,
   "description": "A sandbox (5.3.1 B4): a second Row-Bot on its own data folder, port and workspace, on made-up data.",
   "properties": {
+    "deletes_at": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Deletes At"
+    },
     "name": {
       "maxLength": 60,
       "minLength": 1,

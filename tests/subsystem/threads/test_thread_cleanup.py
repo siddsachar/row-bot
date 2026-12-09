@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -918,49 +919,42 @@ def test_idle_agent_child_repair_retains_everything_when_ownership_is_unavailabl
     assert threads._thread_exists(child_id) is True
 
 
-def test_sqlite_compaction_is_thresholded_and_reclaims_file_space(tmp_path, monkeypatch, reload_for_data_dir) -> None:
-    cleanup = _fresh_stack(tmp_path, reload_for_data_dir)["cleanup"]
-    db_path = tmp_path / "compact.db"
-    with sqlite3.connect(db_path) as conn:
+def _with_free_pages(path, kept: int, deleted: int) -> int:
+    with closing(sqlite3.connect(path)) as conn:
         conn.execute("CREATE TABLE payloads (value BLOB)")
-        conn.executemany(
-            "INSERT INTO payloads VALUES (?)",
-            [(b"x" * 8192,) for _ in range(512)],
-        )
+        conn.executemany("INSERT INTO payloads VALUES (?)", [(b"x" * 8192,) for _ in range(kept + deleted)])
         conn.commit()
-        conn.execute("DELETE FROM payloads")
+        conn.execute("DELETE FROM payloads WHERE rowid > ?", (kept,))
         conn.commit()
-    before = db_path.stat().st_size
-
-    skipped = cleanup.compact_sqlite_database(db_path)
-    assert skipped["compacted"] is False
-    assert skipped["reason"] == "below_free_bytes_threshold"
-
-    compacted = cleanup.compact_sqlite_database(
-        db_path,
-        min_free_bytes=1,
-        min_free_ratio=0.01,
-    )
-    assert compacted["compacted"] is True
-    assert db_path.stat().st_size < before
+    return path.stat().st_size
 
 
-def test_a_large_database_is_not_compacted_while_row_bot_runs(tmp_path, reload_for_data_dir) -> None:
-    """I29: compacting the owner's 3.5 GB threads.db held its write lock for ~85 s and stalled every chat."""
+def test_a_database_over_a_quarter_free_gives_its_space_back_whatever_its_size(tmp_path, reload_for_data_dir) -> None:
+    """S5: one rule, over 25% free pages and twice its size free on disk; no size limit either way."""
     cleanup = _fresh_stack(tmp_path, reload_for_data_dir)["cleanup"]
-    db_path = tmp_path / "large.db"
-    with closing(sqlite3.connect(db_path)) as conn:
-        conn.execute("CREATE TABLE payloads (value BLOB)")
-        conn.executemany("INSERT INTO payloads VALUES (?)", [(b"x" * 8192,) for _ in range(64)])
-        conn.commit()
-        conn.execute("DELETE FROM payloads")
-        conn.commit()
-    before = db_path.stat().st_size
+    mostly_full = tmp_path / "mostly-full.db"
+    before_full = _with_free_pages(mostly_full, kept=80, deleted=20)
+    emptied = tmp_path / "emptied.db"
+    before = _with_free_pages(emptied, kept=60, deleted=40)
 
-    result = cleanup.compact_sqlite_database(db_path, min_free_bytes=1, min_free_ratio=0.01, max_bytes=before - 1)
+    skipped = cleanup.compact_sqlite_database(mostly_full)
+    compacted = cleanup.compact_sqlite_database(emptied)
 
-    assert (result["compacted"], result["reason"]) == (False, "too_large_to_compact_while_running")
-    assert db_path.stat().st_size == before
+    assert (skipped["compacted"], skipped["reason"]) == (False, "below_free_ratio_threshold")
+    assert mostly_full.stat().st_size == before_full
+    assert compacted["compacted"] is True and emptied.stat().st_size < before
+
+
+def test_a_database_is_not_compacted_without_twice_its_size_free(tmp_path, monkeypatch, reload_for_data_dir) -> None:
+    cleanup = _fresh_stack(tmp_path, reload_for_data_dir)["cleanup"]
+    emptied = tmp_path / "emptied.db"
+    before = _with_free_pages(emptied, kept=10, deleted=90)
+    monkeypatch.setattr(cleanup.shutil, "disk_usage", lambda _path: SimpleNamespace(free=2 * before - 1))
+
+    result = cleanup.compact_sqlite_database(emptied)
+
+    assert (result["compacted"], result["reason"]) == (False, "insufficient_temporary_space")
+    assert emptied.stat().st_size == before
 
 
 def test_chats_can_be_read_while_another_connection_holds_the_write_lock(tmp_path, reload_for_data_dir) -> None:

@@ -786,6 +786,9 @@ def _generate_video_google(
             return f"Video generation polling failed: {e}"
 
     # Download the result
+    import tempfile
+
+    tmp_path = ""
     try:
         generated_video = operation.response.generated_videos[0]
         # Download to a temporary buffer
@@ -793,8 +796,6 @@ def _generate_video_google(
         client.files.download(file=generated_video.video)
 
         # The SDK saves video data into the file object — read it
-        import tempfile
-        import os
         with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
             tmp_path = tmp.name
         generated_video.video.save(tmp_path)
@@ -805,12 +806,14 @@ def _generate_video_google(
                 raise ValueError("generated_media_too_large")
         else:
             video_bytes = Path(tmp_path).read_bytes()
-        os.unlink(tmp_path)
     except Exception as e:
         if _strict_output.get() is not None:
             raise
         logger.error("Video download failed: %s", e, exc_info=True)
         return f"Video generated but download failed: {e}"
+    finally:
+        if tmp_path:  # S11: the temporary copy goes whether the download worked or not.
+            Path(tmp_path).unlink(missing_ok=True)
 
     if not video_bytes:
         return "Video generation returned no video data."

@@ -61,6 +61,10 @@ logger = logging.getLogger(__name__)
 SANDBOX_ID = re.compile(r"box-[0-9a-f]{8}")
 Status = Literal["stopped", "starting", "running", "failed"]
 START_SECONDS = 120
+# S4: a sandbox unused this long is deleted in the idle pass, after a notice this many days before.
+IDLE_DAYS = 30
+NOTICE_DAYS = 7
+_DAY = 86400.0
 SANDBOX_ENV = "ROW_BOT_SANDBOX"
 # The real data folder, private to the sandbox (its file tools never read or change it).
 SANDBOX_OF_ENV = "ROW_BOT_SANDBOX_OF"
@@ -102,6 +106,9 @@ class Sandbox:
     sign_ins: tuple[str, ...] = ()
     # When "Save as starting point" last kept it as it was (X3), or 0: Reset goes back there, else to its pack.
     saved_at: float = 0.0
+    # When it last started or stopped, and when the idle pass gave notice it will be deleted (S4), or 0.
+    used_at: float = 0.0
+    noticed_at: float = 0.0
     # The port it starts on each time (SB3), so its sign-in tabs and bookmarks keep working; a new one only when
     # something else has taken it.
     home_port: int = 0
@@ -150,7 +157,8 @@ def _load(path: Path) -> Sandbox | None:
                        problem=str(data.get("problem") or "")[:300], pid=int(data.get("pid") or 0),
                        pid_birth=float(data.get("pid_birth") or 0), approval=_level(data.get("approval")),
                        sign_ins=tuple(str(item) for item in data.get("sign_ins") or [] if isinstance(item, str)),
-                       saved_at=float(data.get("saved_at") or 0), home_port=int(data.get("home_port") or 0))
+                       saved_at=float(data.get("saved_at") or 0), used_at=float(data.get("used_at") or 0),
+                       noticed_at=float(data.get("noticed_at") or 0), home_port=int(data.get("home_port") or 0))
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
@@ -545,6 +553,7 @@ def start(sandbox_id: str) -> Sandbox:
         from row_bot.background_processes import _birth
 
         sandbox.status, sandbox.port, sandbox.home_port, sandbox.problem = "starting", port, port, ""
+        sandbox.used_at = time.time()
         sandbox.pid, sandbox.pid_birth = int(process.pid or 0), float(_birth(process.pid) or 0)
         _save(sandbox)
     threading.Thread(target=_follow, args=(sandbox_id, process, port, secret), daemon=True,
@@ -607,7 +616,7 @@ def stop(sandbox_id: str) -> Sandbox:
         if get(sandbox_id) is None:
             raise SandboxError("That sandbox is no longer here.")
         _end(sandbox_id)
-        _set(sandbox_id, status="stopped", port=0, problem="", pid=0, pid_birth=0.0)
+        _set(sandbox_id, status="stopped", port=0, problem="", pid=0, pid_birth=0.0, used_at=time.time())
     return get(sandbox_id)  # type: ignore[return-value]
 
 
@@ -700,6 +709,41 @@ def delete(sandbox_id: str) -> None:
         if left:
             logger.warning("%d of a deleted sandbox's keychain entries could not be removed", left)
         shutil.rmtree(_folder(sandbox_id), ignore_errors=True)
+
+
+def _last_used(sandbox: Sandbox) -> float:
+    return max(sandbox.used_at, sandbox.saved_at, sandbox.created_at)
+
+
+def deletes_at(sandbox: Sandbox) -> float | None:
+    """When the idle pass will delete it, once it has given notice (S4); None while it's in use or not noticed."""
+    used = _last_used(sandbox)
+    if not sandbox.noticed_at or sandbox.noticed_at < used:
+        return None  # Starting it again since the notice keeps it.
+    return max(used + IDLE_DAYS * _DAY, sandbox.noticed_at + NOTICE_DAYS * _DAY)
+
+
+def sweep_idle(*, now: float | None = None) -> tuple[list[str], list[tuple[str, float]]]:
+    """S4: a stopped sandbox unused for ``IDLE_DAYS - NOTICE_DAYS`` days is given notice; it's deleted once it has
+    been unused for ``IDLE_DAYS`` and the notice is a week old, so a person away for a month still gets the week.
+    Starting it cancels the notice. A running one is never touched. The names deleted, and those noticed with when
+    they will go."""
+    moment = time.time() if now is None else now
+    deleted: list[str] = []
+    noticed: list[tuple[str, float]] = []
+    for sandbox in list_sandboxes():
+        if sandbox.status in {"running", "starting"}:
+            continue
+        if moment - _last_used(sandbox) < (IDLE_DAYS - NOTICE_DAYS) * _DAY:
+            continue
+        when = deletes_at(sandbox)
+        if when is None:
+            _set(sandbox.sandbox_id, noticed_at=moment)
+            noticed.append((sandbox.name, max(_last_used(sandbox) + IDLE_DAYS * _DAY, moment + NOTICE_DAYS * _DAY)))
+        elif moment >= when:
+            delete(sandbox.sandbox_id)
+            deleted.append(sandbox.name)
+    return deleted, noticed
 
 
 def stop_all() -> int:
@@ -875,7 +919,7 @@ def view(sandbox: Sandbox) -> dict[str, Any]:
             "pack_name": PACKS.get(sandbox.pack, sandbox.pack), "status": sandbox.status,
             "url": sandbox.url if sandbox.status == "running" else "", "problem": sandbox.problem,
             "needs_model": not has_model(sandbox.sandbox_id),
-            "saved_at": sandbox.saved_at or None,
+            "saved_at": sandbox.saved_at or None, "deletes_at": deletes_at(sandbox),
             "sign_ins": ["Claude (your plan)" if item == CLAUDE_PLAN
                          else provider_display_label(item) + (" (lent)" if item in LENT else "")
                          for item in sandbox.sign_ins]}

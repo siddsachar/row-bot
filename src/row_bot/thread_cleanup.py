@@ -25,11 +25,10 @@ from row_bot.application.live_updates import publishes as _publishes_live
 
 logger = logging.getLogger(__name__)
 
-SQLITE_COMPACT_MIN_FREE_BYTES = 32 * 1024 * 1024
-SQLITE_COMPACT_MIN_FREE_RATIO = 0.20
-# VACUUM rewrites the whole file and holds the write lock throughout: 3.5 GB took ~85 s and stalled
-# every chat (I29). A live database larger than this is left as it is; SQLite reuses its free pages.
-SQLITE_COMPACT_MAX_BYTES = 128 * 1024 * 1024
+# S5, one rule: a database with over a quarter of its pages free, and twice its size free on its disk for
+# VACUUM's copy, gives that space back in the idle pass. VACUUM holds the write lock while it rewrites the file
+# (3.5 GB took ~85 s, I29), which is why it runs only while Row-Bot is idle.
+SQLITE_COMPACT_MIN_FREE_RATIO = 0.25
 STALE_TEMP_FILE_AGE = timedelta(days=1)
 AGENT_CHILD_ORPHAN_GRACE = timedelta(days=1)
 
@@ -677,29 +676,21 @@ def _sqlite_space_stats(db_path: pathlib.Path) -> dict[str, int | float]:
 def compact_sqlite_database(
     db_path: str | pathlib.Path,
     *,
-    min_free_bytes: int = SQLITE_COMPACT_MIN_FREE_BYTES,
     min_free_ratio: float = SQLITE_COMPACT_MIN_FREE_RATIO,
-    max_bytes: int = SQLITE_COMPACT_MAX_BYTES,
 ) -> dict[str, Any]:
-    """Threshold and compact one SQLite database at most once."""
+    """Compact one SQLite database by the S5 rule (``SQLITE_COMPACT_MIN_FREE_RATIO``), at most once."""
 
     path = pathlib.Path(db_path).expanduser().resolve(strict=False)
     result: dict[str, Any] = {"path": str(path), "compacted": False, "reason": "missing"}
     if not path.exists() or not path.is_file():
         return result
-    if path.stat().st_size > max_bytes:
-        result["reason"] = "too_large_to_compact_while_running"
-        return result
     stats = _sqlite_space_stats(path)
     result.update(stats)
-    if int(stats["free_bytes"]) < int(min_free_bytes):
-        result["reason"] = "below_free_bytes_threshold"
-        return result
-    if float(stats["free_ratio"]) < float(min_free_ratio):
+    if float(stats["free_ratio"]) <= float(min_free_ratio):
         result["reason"] = "below_free_ratio_threshold"
         return result
 
-    required_free = max(path.stat().st_size * 2, 64 * 1024 * 1024)
+    required_free = path.stat().st_size * 2
     if shutil.disk_usage(path.parent).free < required_free:
         result["reason"] = "insufficient_temporary_space"
         return result
@@ -1333,6 +1324,11 @@ def run_idle_maintenance() -> dict[str, Any]:
                 compaction.append(compact_sqlite_database(threads.DB_PATH))
                 trim_sqlite_wal(threads.DB_PATH)
         compaction.append(compact_sqlite_database(tasks._DB_PATH))  # noqa: SLF001
+        from row_bot.data_paths import get_activity_db_path, get_memory_db_path, get_usage_db_path
+
+        for path in (get_memory_db_path(create_parent=False), get_activity_db_path(create_parent=False),
+                     get_usage_db_path(create_parent=False)):
+            compaction.append(compact_sqlite_database(path))  # Busy: it waits for the next idle pass.
         usage_pruned = 0
         try:
             from row_bot.providers.usage_ledger import prune_usage
@@ -1347,6 +1343,13 @@ def run_idle_maintenance() -> dict[str, Any]:
             activity_pruned = prune()
         except Exception:
             logger.debug("Activity log pruning skipped", exc_info=True)
+        leftovers: dict[str, int] = {}
+        try:
+            from row_bot.storage_cleanup import clean_up
+
+            leftovers = clean_up()  # Row-Bot's own leftovers and idle sandboxes, by one rule (S4)
+        except Exception:
+            logger.warning("Cleaning up Row-Bot's leftovers skipped", exc_info=True)
         moved_leftovers = 0
         try:
             from row_bot.downloads_location import remove_leftovers
@@ -1370,6 +1373,7 @@ def run_idle_maintenance() -> dict[str, Any]:
             "usage_pruned": usage_pruned,
             "activity_pruned": activity_pruned,
             "moved_leftovers": moved_leftovers,
+            "leftovers": leftovers,
         }
     finally:
         _maintenance_lock.release()

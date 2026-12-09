@@ -282,6 +282,21 @@ it('saves a starting point at once, asks before replacing it, and resets to it o
   );
 });
 
+it('says when an unused sandbox will be deleted unless it is started', async () => {
+  setup({
+    items: [box({ status: 'stopped', url: '', deletes_at: 1_796_000_000 })],
+    packs: PACKS,
+    sign_ins: [],
+    available: true,
+  });
+  const row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  expect(row).toHaveTextContent(
+    /Unused for weeks: deleted on .+ unless you start it/,
+  );
+});
+
 it('asks before a Save restarts a sandbox whose chat is still working', async () => {
   const { controller } = setup({
     items: [box()],
