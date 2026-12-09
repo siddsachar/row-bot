@@ -3,7 +3,7 @@ import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { composer, dismissNotices, newConversation } from './unified-helpers';
 
 /*
- * 5.3.1 B4 · Sandboxes in Settings › Data: a second Row-Bot, kept apart, that starts empty.
+ * 5.3.1 B4 · Sandboxes in Settings › Data: a second Row-Bot, separate from your data, that starts empty.
  * Making one seeds its folder through the real server; starting one launches
  * a second app, which the deterministic suite leaves to its slow test.
  */
@@ -517,7 +517,7 @@ test('Try in a sandbox on a workflow brings it into the running sandbox and open
   const menu = page.getByRole('menu', { name: 'New chat options' });
   await expect(
     menu.getByRole('menuitem', { name: /Open Café demo/ }),
-  ).toContainText('Sandbox · kept apart');
+  ).toContainText('Sandbox · separate from your data');
   await views(page, info, 'new-chat-sandboxes', menu);
   await menu.getByRole('menuitem', { name: 'Sandboxes…' }).click();
   await expect(page.getByRole('region', { name: 'Sandboxes' })).toBeVisible();

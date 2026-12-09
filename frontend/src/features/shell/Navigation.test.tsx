@@ -1469,7 +1469,7 @@ it('the New chat menu opens a running sandbox, and Sandboxes… lists them all (
   const open = await within(menu).findByRole('menuitem', {
     name: /Open Café demo/,
   });
-  expect(open).toHaveTextContent('Sandbox · kept apart');
+  expect(open).toHaveTextContent('Sandbox · separate from your data');
   expect(
     within(menu).queryByRole('menuitem', { name: /Open Old test/ }),
   ).toBeNull();

@@ -55,9 +55,9 @@ async function asViewOnlySandbox(page: Page): Promise<void> {
   });
 }
 
-const SANDBOX = 'Sandbox · kept apart';
+const SANDBOX = 'Sandbox · separate from your data';
 const VIEW_ONLY = 'View only on this computer';
-const SANDBOX_STATUS = /^Sandbox\. This is a sandbox/;
+const SANDBOX_STATUS = /^Sandbox\. This sandbox has its own/;
 const VIEW_ONLY_STATUS = /^View only\. To make changes here/;
 const LONG_TITLE = 'Planning the quarterly supplier review with three vendors';
 
@@ -120,7 +120,7 @@ for (const phone of PHONES)
       let popover = await tapShows(
         page,
         SANDBOX,
-        /kept apart from your own, with its own chats/,
+        /its own chats, memory and files, and nothing in it changes/,
       );
       await screenshot(page, info, `r7-phone-${width}-home-tap-sandbox`);
       await page.keyboard.press('Escape');
@@ -163,7 +163,7 @@ for (const phone of PHONES)
       popover = await tapShows(
         page,
         both,
-        /kept apart from your own, with its own chats/,
+        /its own chats, memory and files, and nothing in it changes/,
       );
       await expect(popover).toContainText(/To make changes here/);
       await screenshot(page, info, `r7-phone-${width}-chat-tap`);

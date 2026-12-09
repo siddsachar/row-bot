@@ -2,9 +2,9 @@ import { FlaskConical } from 'lucide-react';
 import { useClientSelector } from '../../runtime';
 import { Hint } from '../../ui/primitives';
 
-export const SANDBOX_TITLE = 'Sandbox · kept apart';
+export const SANDBOX_TITLE = 'Sandbox · separate from your data';
 export const SANDBOX_DETAIL =
-  'This is a sandbox: a second Row-Bot, kept apart from your own, with its own chats, settings and sign-ins. It can’t see your own Row-Bot or its files.';
+  'This sandbox has its own chats, memory and files, and nothing in it changes your Row-Bot.';
 
 /**
  * A sandbox's mark (5.3.1 B4): every window of a sandbox says so where the
