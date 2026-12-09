@@ -757,7 +757,7 @@
 .genui-product {
   display: grid;
   grid-template-columns: 112px minmax(0, 1fr);
-  gap: var(--space-3);
+  gap: 4px var(--space-3);
   flex: 1 1 280px;
   min-width: 0;
   padding: var(--space-3);
@@ -862,6 +862,7 @@ button.genui-product-photo:focus-visible {
 .genui-product-actions {
   display: flex;
   flex-wrap: wrap;
+  grid-column: 2;
   gap: 2px;
   margin-left: -6px;
 }
@@ -968,6 +969,10 @@ button.genui-product-photo:focus-visible {
 @media (max-width: 640px) {
   .genui-product {
     grid-template-columns: 88px minmax(0, 1fr);
+  }
+  /* A phone's touch-size buttons take the card's whole width, so all five stay on one row. */
+  .genui-product-actions {
+    grid-column: 1 / -1;
   }
   .genui-compare thead th {
     min-width: 128px;
