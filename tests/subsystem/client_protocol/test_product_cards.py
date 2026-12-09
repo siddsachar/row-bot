@@ -143,3 +143,26 @@ def test_the_interface_names_products_by_id_and_compares_two_to_four():
                     {"id": "c", "component": "Compare", "products": ["prod-0123456789"]},
                     {"id": "d", "component": "Compare", "products": [f"prod-{n:010d}" for n in range(5)]})
     assert not {"a", "b", "c", "d"} & set(refused)
+
+
+def test_an_untitled_product_interface_is_named_by_the_product_not_its_link(monkeypatch):
+    from row_bot import product_reader
+    from row_bot.application import surfaces
+
+    monkeypatch.setattr(product_reader, "line", lambda product_id: (
+        "[Copper teapot](https://shop.example/teapot): 34.50 GBP (was 45.00), in stock, at Shop Example"))
+
+    def untitled(*components: dict) -> dict:
+        return surfaces.read_surface(json.dumps({"surfaceId": "s", "components": [
+            {"id": "root", "component": "Column", "children": [component["id"] for component in components]},
+            *components]}))
+
+    card = untitled({"id": "a", "component": "Product", "product": "prod-0123456789"})
+    assert card["title"] == "Copper teapot"
+    # Its words already start with its name, so they are not given the name twice.
+    assert surfaces.surface_text(card).startswith("1. [Copper teapot](https://shop.example/teapot)")
+
+    steps = untitled({"id": "a", "component": "Text", "text": "1. Preheat the oven"})
+    assert steps["title"] == "1. Preheat the oven"
+    linked = untitled({"id": "a", "component": "Text", "text": "See [the recipe](https://cook.example/r) first"})
+    assert linked["title"] == "See the recipe first"

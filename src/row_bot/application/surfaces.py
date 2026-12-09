@@ -911,7 +911,7 @@ def read_surface(source: str) -> dict[str, Any]:
     if not surface["title"]:
         # No title given: the surface's first words name it.
         first = next((line for line in surface_text(surface).splitlines() if line.strip()), "")
-        surface["title"] = " ".join(first.lstrip("#").replace("*", "").split())[:120] or "Interface"
+        surface["title"] = _title_from_line(first) or "Interface"
     return surface
 
 
@@ -1340,9 +1340,23 @@ def state_key(message_id: str, surface_id: str) -> str:
     return "block:" + hashlib.sha256(f"surface\0{message_id}\0{surface_id}".encode("utf-8")).hexdigest()[:24]
 
 
+_LEADING_LINK = re.compile(r"^(?:\d+\.\s+)?\[([^\]]+)\]\([^)]*\)")
+_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+
+
+def _title_from_line(line: str) -> str:
+    """A title from a surface's first line. A line that opens with a link (a product's "1. [Name](url): ...")
+    is named by the link's words; any other link keeps only its words, and a numbered line stays numbered."""
+
+    line = line.lstrip("#").replace("*", "").strip()
+    if leading := _LEADING_LINK.match(line):
+        line = leading.group(1)
+    return " ".join(_LINK.sub(r"\1", line).split())[:120]
+
+
 def _named_by_first_line(title: str, text: str) -> bool:
     first = next((line for line in text.splitlines() if line.strip()), "")
-    return " ".join(first.lstrip("#").replace("*", "").split())[:120] == title
+    return _title_from_line(first) == title
 
 
 def looks_like(value: Any) -> bool:
