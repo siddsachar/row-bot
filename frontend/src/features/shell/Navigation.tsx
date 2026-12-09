@@ -17,6 +17,7 @@ import {
   CircleAlert,
   Code2,
   FileText,
+  FlaskConical,
   HatGlasses,
   Home,
   Hourglass,
@@ -55,7 +56,11 @@ import {
   Skeleton,
 } from '../../ui/primitives';
 import { AgentAvatar, agentSeed } from '../../ui/AgentAvatar';
-import type { ConversationView, PanelDescriptor } from '../../api/types';
+import type {
+  ConversationView,
+  PanelDescriptor,
+  RowBotSandboxView,
+} from '../../api/types';
 import ConversationActions, {
   conversationActionsDialog,
   runConversationAction,
@@ -352,6 +357,27 @@ export default function Navigation({
     }
   };
   const [agentsOpen, setAgentsOpenState] = useState(readAgentsOpen);
+  // The sandboxes running now, read as the New chat menu opens (X1's switcher).
+  const [runningSandboxes, setRunningSandboxes] = useState<RowBotSandboxView[]>(
+    [],
+  );
+  const readRunningSandboxes = (open: boolean) => {
+    if (!open || !controller.rowBotSandboxes) return;
+    void controller.rowBotSandboxes().then(
+      (page) =>
+        setRunningSandboxes(
+          page?.available
+            ? page.items.filter((item) => item.status === 'running')
+            : [],
+        ),
+      // Unread, the menu shows no sandboxes; Settings › Data lists them.
+      () => setRunningSandboxes([]),
+    );
+  };
+  const openSandbox = async (sandbox: RowBotSandboxView) => {
+    const link = await controller.rowBotSandboxLink(sandbox.sandbox_id);
+    if (link) await platform.openExternal(link.url);
+  };
   const toggleAgents = () => {
     setAgentsOpenState(!agentsOpen);
     try {
@@ -869,6 +895,7 @@ export default function Navigation({
             iconOnly
             variant="ghost"
             className="nav-new-chat-more"
+            onOpenChange={readRunningSandboxes}
             actions={[
               ...(onNewIncognitoChat
                 ? [
@@ -910,6 +937,23 @@ export default function Navigation({
                     },
                   ]
                 : []),
+              // A sandbox switcher (X1): each running one opens; Sandboxes… lists them all.
+              ...runningSandboxes.map((sandbox, index) => ({
+                label: `Open ${sandbox.name}`,
+                description: 'Sandbox · made-up data',
+                icon: <FlaskConical size={16} />,
+                separatorBefore: index === 0,
+                onSelect: () => void openSandbox(sandbox),
+              })),
+              {
+                label: 'Sandboxes…',
+                icon: <FlaskConical size={16} />,
+                separatorBefore: runningSandboxes.length === 0,
+                onSelect: () => {
+                  overlay.close();
+                  navigate('/settings/data#sandboxes');
+                },
+              },
             ]}
           >
             <ChevronDown size={15} aria-hidden />

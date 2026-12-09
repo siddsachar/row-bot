@@ -413,6 +413,7 @@ it('makes New chat the one primary button, with a ▾ for a chat with an agent (
     'Ideas',
     'Knowledge',
     'All agents…',
+    'Sandboxes…',
   ]);
   // Each agent says what it is for, on one muted line under its name.
   expect(
@@ -425,6 +426,7 @@ it('makes New chat the one primary button, with a ▾ for a chat with an agent (
     'Writer profile.',
     'Ideas profile.',
     'Knowledge profile.',
+    null,
     null,
   ]);
   await user.click(within(menu).getByRole('menuitem', { name: /^Researcher/ }));
@@ -569,7 +571,12 @@ it('shows pinned profiles as the favourites once one is pinned in the library (B
     within(nav).getByRole('button', { name: 'New chat options' }),
   );
   const menu = await screen.findByRole('menu');
-  expect(menuNames(menu)).toEqual(['Analyst', 'Writer', 'All agents…']);
+  expect(menuNames(menu)).toEqual([
+    'Analyst',
+    'Writer',
+    'All agents…',
+    'Sandboxes…',
+  ]);
 });
 
 it('keeps the Agents section collapsed across a reload and lists no agent runs (B268)', async () => {
@@ -1439,4 +1446,36 @@ it('offers New design where the Designs filter has none, opening the New design 
     await screen.findByText('No workflow conversations yet.'),
   ).toBeVisible();
   expect(screen.queryByRole('button', { name: 'New design' })).toBeNull();
+});
+
+it('the New chat menu opens a running sandbox, and Sandboxes… lists them all (X1)', async () => {
+  const user = userEvent.setup();
+  const { controller, nav } = await setupAgents();
+  controller.rowBotSandboxes = vi.fn().mockResolvedValue({
+    items: [
+      { sandbox_id: 'box-cafe0001', name: 'Café demo', status: 'running' },
+      { sandbox_id: 'box-old00001', name: 'Old test', status: 'stopped' },
+    ],
+    packs: [],
+    sign_ins: [],
+    available: true,
+  });
+  controller.rowBotSandboxLink = vi
+    .fn()
+    .mockResolvedValue({ url: 'http://127.0.0.1:8301/open' });
+  await user.click(
+    within(nav).getByRole('button', { name: 'New chat options' }),
+  );
+  const menu = await screen.findByRole('menu', { name: 'New chat options' });
+  const open = await within(menu).findByRole('menuitem', {
+    name: /Open Café demo/,
+  });
+  expect(open).toHaveTextContent('Sandbox · made-up data');
+  expect(
+    within(menu).queryByRole('menuitem', { name: /Open Old test/ }),
+  ).toBeNull();
+  await user.click(open);
+  await vi.waitFor(() =>
+    expect(controller.rowBotSandboxLink).toHaveBeenCalledWith('box-cafe0001'),
+  );
 });
