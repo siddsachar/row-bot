@@ -73,11 +73,27 @@ def test_local_ollamas_count_only_ever_raises_the_factor_up_to_the_window() -> N
     # A full one: the request was at least that large.
     assert context_calibration.observe("ollama", qwen, estimated=48_000, reported=62_400,
                                        limit=65_536) == pytest.approx(1.3)
-    # A smaller count never lowers it, and two attempts summed count at most the window.
+    # A smaller count never lowers it.
     assert context_calibration.observe("ollama", qwen, estimated=48_000, reported=50_000, limit=65_536) is None
-    context_calibration.observe("ollama", qwen, estimated=40_000, reported=106_706, limit=65_536)
-    assert 1.3 < context_calibration.factor("ollama", qwen) <= 65_536 / 40_000
-    assert context_calibration.calibrated(40_000, "ollama", qwen) <= 65_536
+    assert context_calibration.factor("ollama", qwen) == pytest.approx(1.3)
+
+
+def test_a_bad_ollama_sample_cant_ratchet_the_factor_past_its_ceiling() -> None:
+    """The factor only rises and is kept: two attempts summed on a medium request (45K counted for a 20K estimate)
+    must not leave qwen compacting at half its room for good."""
+    qwen = "model:ollama:qwen3.8:27b"
+    ceiling = context_calibration.LOWER_BOUND_FACTOR_MAX
+    for _ in range(20):
+        context_calibration.observe("ollama", qwen, estimated=20_000, reported=45_000, limit=65_536)
+        context_calibration.observe("ollama", qwen, estimated=10_000, reported=79_000, limit=65_536)
+    assert context_calibration.factor("ollama", qwen) == pytest.approx(ceiling)
+    assert ceiling <= 1.5
+    # A cached count never brings it down either.
+    assert context_calibration.observe("ollama", qwen, estimated=40_000, reported=2_000, limit=65_536) is None
+    assert context_calibration.factor("ollama", qwen) == pytest.approx(ceiling)
+    # Providers that report the whole request keep their own bounds.
+    context_calibration.observe(PROVIDER, MODEL, estimated=10_000, reported=20_000)
+    assert context_calibration.factor(PROVIDER, MODEL) == pytest.approx(2.0)
 
 
 def test_the_factor_is_kept_in_usage_db_and_holds_no_conversation(usage_folder) -> None:

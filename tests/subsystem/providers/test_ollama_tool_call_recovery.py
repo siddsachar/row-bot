@@ -116,9 +116,12 @@ def test_an_empty_reply_with_tools_is_asked_again_pointing_to_tool_invoke(use_as
     assert second["messages"][:-1] == first["messages"]
     note = second["messages"][-1]
     assert note["role"] == "user" and "tool_invoke" in note["content"]
-    # Both attempts' tokens are counted.
+    # Both attempts' tokens are counted, and the reply says so: its count measures no one request (F3).
     assert reply.usage_metadata["input_tokens"] == 1850
     assert reply.usage_metadata["output_tokens"] == 77
+    from row_bot.agent import _summed_attempts
+
+    assert _summed_attempts(reply.response_metadata)
 
 
 def test_without_tool_invoke_the_note_asks_to_answer_or_use_a_listed_tool() -> None:

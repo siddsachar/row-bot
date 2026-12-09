@@ -283,6 +283,10 @@ def _counts(responses: list[Any]) -> tuple[int, int]:
     return prompt, generated
 
 
+# Set in the response metadata when its counts add up more than one attempt.
+SUMMED_ATTEMPTS_KEY = "row_bot_summed_attempts"
+
+
 def _with_counts(response: Any, carried: tuple[int, int]) -> Any:
     """``response`` with an earlier, discarded attempt's token counts added to its own."""
     if carried == (0, 0) or isinstance(response, str) or not response.get("done"):
@@ -290,7 +294,12 @@ def _with_counts(response: Any, carried: tuple[int, int]) -> Any:
     response = copy.deepcopy(response)
     response["prompt_eval_count"] = int(response.get("prompt_eval_count") or 0) + carried[0]
     response["eval_count"] = int(response.get("eval_count") or 0) + carried[1]
-    return response
+    # Its prompt count says nothing about one request's size (F3). ChatResponse has no field for it: a copy with
+    # the key set still reaches the reply's response_metadata, which langchain-ollama builds with dict().
+    if isinstance(response, dict):
+        response[SUMMED_ATTEMPTS_KEY] = True
+        return response
+    return response.model_copy(update={SUMMED_ATTEMPTS_KEY: True})
 
 
 def _bound_names(tools: Any) -> set[str]:

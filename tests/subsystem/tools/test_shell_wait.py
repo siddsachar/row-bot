@@ -45,7 +45,7 @@ def test_in_a_run_with_a_timeout_a_wait_ends_a_minute_before_the_run(waits, monk
 
     with shell_tool.waits_end_by(300):  # five minutes left
         text = _run(wait_minutes=10)
-        assert "still running after 4 minutes, when this run's time was nearly up" in text
+        assert "still running after 4 minutes; this run has under a minute left, so it carries on in the background" in text
         _run()  # two minutes fit
         clock[0] += 290  # ten seconds left: the shortest wait still runs the command
         _run(wait_minutes=10)

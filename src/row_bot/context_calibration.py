@@ -43,6 +43,9 @@ MIN_ESTIMATE_TOKENS = 1_000
 EMA_ALPHA = 0.2
 # Providers whose reported input is only a lower bound on the request's size (Ollama counts only uncached tokens).
 _LOWER_BOUND_PROVIDERS = ("ollama", "local")
+# Their factor only rises, so one bad sample would stay: it rises at most this far (tokenizer gaps are well under;
+# F3's qwen case was about 1.3).
+LOWER_BOUND_FACTOR_MAX = 1.5
 # After an overflow the factor puts the request this far past the window it overflowed.
 _OVERFLOW_MARGIN = 1.02
 
@@ -184,6 +187,8 @@ def observe(
     lower_bound = provider.startswith(_LOWER_BOUND_PROVIDERS)
     if lower_bound and window > 0:
         actual = min(actual, window)
+    if lower_bound and estimate > 0:
+        actual = min(actual, int(estimate * LOWER_BOUND_FACTOR_MAX))
     if estimate < MIN_ESTIMATE_TOKENS or actual <= 0:
         return None
     ratio = actual / estimate

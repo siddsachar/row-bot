@@ -1837,7 +1837,7 @@ def _carried_on_text(result: dict, *, started: bool, waited_seconds: float, run_
     if started:
         lead = "started in the background"
     elif run_nearly_over:  # A headless run's --timeout comes first.
-        lead = f"still running after {waited}, when this run's time was nearly up, so it carries on in the background"
+        lead = f"still running after {waited}; this run has under a minute left, so it carries on in the background"
     else:
         lead = f"still running after {waited}, so it carries on in the background"
     parts = [f"Background process {process_id}: {lead}.", f"$ {result['command']}"]
