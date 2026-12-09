@@ -58,6 +58,7 @@ import {
 } from './read-aloud';
 import TranscriptTrace from './TranscriptTrace';
 import { publicBlockText, TranscriptBlocks } from './TranscriptBlocks';
+import { KEPT_OUT_TARGET } from './chat-parity-markdown';
 import {
   TranscriptCards,
   WorkingFilesRow,
@@ -99,11 +100,16 @@ export type GeneratedMedia = {
 const KEPT_OUT_NOTE =
   /\[((?:[^[\]:]{1,80} )?key removed|sign-in code removed): Row-Bot kept it out of this chat[^\]]*\]/g;
 
-function keptOutShort(row: TranscriptRow): TranscriptRow['blocks'] {
+function keptOutShort(
+  row: TranscriptRow,
+  chip = false,
+): TranscriptRow['blocks'] {
   if (row.role !== 'user' || !row.kept_out?.length) return row.blocks;
+  // Shown, the short note is a chip in the bubble; copied or edited, its words.
+  const short = chip ? `[$1](${KEPT_OUT_TARGET})` : '[$1]';
   return row.blocks.map((block) =>
     'text' in block && typeof block.text === 'string'
-      ? { ...block, text: block.text.replace(KEPT_OUT_NOTE, '[$1]') }
+      ? { ...block, text: block.text.replace(KEPT_OUT_NOTE, short) }
       : block,
   );
 }
@@ -962,7 +968,11 @@ export const TranscriptMessage = memo(function TranscriptMessage({
                 can cut through Markdown, so it is shown exactly as sent. */}
             {expanded || (
               <TranscriptBlocks
-                blocks={shown}
+                blocks={
+                  row.kept_out?.length
+                    ? stoppedMarker(keptOutShort(row, true)).blocks
+                    : shown
+                }
                 copyText={copyCode}
                 conversationId={conversationId ?? undefined}
                 messageId={row.message_id ?? undefined}

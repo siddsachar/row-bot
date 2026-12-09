@@ -1,0 +1,25 @@
+{
+  "additionalProperties": false,
+  "description": "Copy diagnostics (X8): its logs and settings without a key, and what that is, for the toast.",
+  "properties": {
+    "copied": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 4,
+      "title": "Copied",
+      "type": "array"
+    },
+    "text": {
+      "maxLength": 2000000,
+      "title": "Text",
+      "type": "string"
+    }
+  },
+  "required": [
+    "text",
+    "copied"
+  ],
+  "title": "RowBotSandboxDiagnostics",
+  "type": "object"
+}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  leafShown,
   AGENT_PROFILE_SETTINGS,
   legacyIntegrationHref,
   resolveSetting,
@@ -43,6 +44,7 @@ describe('settings navigation metadata', () => {
       'Tracker',
       'Tools',
       'Skills',
+      'Payments',
       'Apps',
       'System',
       'Activity',
@@ -78,6 +80,13 @@ describe('settings navigation metadata', () => {
       'preferences',
     ])
       expect(resolveSetting(id)).toBeDefined();
+  });
+
+  it('shows the Payments page only where the server has the preview', () => {
+    expect(leafShown('payments')).toBe(false);
+    expect(leafShown('payments', ['client:conversations'])).toBe(false);
+    expect(leafShown('payments', ['payments'])).toBe(true);
+    expect(leafShown('skills')).toBe(true);
   });
 
   it('redirects legacy ids and moved pages to their new home and row', () => {

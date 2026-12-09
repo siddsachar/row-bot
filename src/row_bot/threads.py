@@ -76,6 +76,8 @@ _THREAD_META_COLUMNS = {
     "payment_asked_at": "TEXT NOT NULL DEFAULT ''",
     # The media tools this chat has called (agent.sticky_media_tools), so a turn needn't read its history; '' = not yet read.
     "media_tools_json": "TEXT NOT NULL DEFAULT ''",
+    # The products read in this chat (product_reader, J3) by id, so its product cards outlive a restart.
+    "products_json": "TEXT NOT NULL DEFAULT ''",
     # A fork (Edit and resend, Fork from here): the conversation it was copied from, and the message it was cut at.
     "forked_from_id": "TEXT NOT NULL DEFAULT ''",
     "forked_at_message_id": "TEXT NOT NULL DEFAULT ''",
@@ -852,13 +854,52 @@ def mark_payment_asked(thread_id: str) -> None:
 
 def payment_asked(thread_id: str) -> bool:
     """Whether a payment was ever asked about in *thread_id* (``mark_payment_asked``)."""
+    return _payment_asked_at(thread_id) != ""
+
+
+def _payment_asked_at(thread_id: str) -> str:
     tid = str(thread_id or "").strip()
     if not tid:
-        return False
+        return ""
     _ensure_thread_db()
     with closing(sqlite3.connect(DB_PATH)) as conn:
         row = conn.execute("SELECT payment_asked_at FROM thread_meta WHERE thread_id = ?", (tid,)).fetchone()
-    return bool(row and row[0])
+    return str(row[0] or "") if row else ""
+
+
+def _local(moment: datetime) -> datetime:
+    return moment.astimezone().replace(tzinfo=None) if moment.tzinfo else moment
+
+
+def readable_before_payment(thread_id: str, messages: Sequence[object]) -> int:
+    """How many of a checkpoint's *messages* memory may read: all of them unless a payment was asked about,
+    else those before the turn it was first asked in (that turn and every later one give nothing).
+
+    A turn starts at the person's message; its context, just after it, says when it began. A payment asked
+    before any turn that says so hides the whole chat.
+    """
+    asked_at = _payment_asked_at(thread_id)
+    if not asked_at:
+        return len(messages)
+    from row_bot.turn_context import is_person_message, is_turn_context_message, turn_began
+
+    try:
+        asked = _local(datetime.fromisoformat(asked_at))
+    except ValueError:
+        return 0
+    until, person = 0, None
+    for index, message in enumerate(messages):
+        if is_person_message(message):
+            person = index
+        elif is_turn_context_message(message):
+            began = turn_began(message)
+            if began is None:
+                continue
+            if _local(began) > asked:
+                break
+            if person is not None:
+                until = person
+    return until
 
 
 def list_developer_workspace_threads(workspace_id: str) -> list[tuple]:
@@ -1814,6 +1855,31 @@ def save_media_tools(thread_id: str, names: Iterable[str]) -> bool:
     with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
         updated = conn.execute("UPDATE thread_meta SET media_tools_json = ? WHERE thread_id = ?",
                                (json.dumps(sorted(set(names))), thread_id)).rowcount
+    return bool(updated)
+
+
+def load_products(thread_id: str) -> dict[str, dict]:
+    """The products read in this thread, by id (product_reader); {} when none or no thread row."""
+    if not thread_id:
+        return {}
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        row = conn.execute("SELECT products_json FROM thread_meta WHERE thread_id = ?", (thread_id,)).fetchone()
+    try:
+        products = json.loads(row[0]) if row and row[0] else {}
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return products if isinstance(products, dict) else {}
+
+
+def save_products(thread_id: str, products: dict[str, dict]) -> bool:
+    """Keep the products read in this thread; False when there is no thread row or it may not be written."""
+    if not thread_id or _thread_write_blocked(thread_id):
+        return False
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH, timeout=30)) as conn, conn:
+        updated = conn.execute("UPDATE thread_meta SET products_json = ? WHERE thread_id = ?",
+                               (json.dumps(products, ensure_ascii=False), thread_id)).rowcount
     return bool(updated)
 
 
@@ -2895,6 +2961,7 @@ def _write_fork(source: str, new_id: str, meta: dict, messages: list, cut: int, 
             logger.debug("Attachment %s of %s was not copied into its fork", attachment_id, source[:8])
     copy_saved_outputs(source, new_id, {handle for message in kept
                                         for handle in _SAVED_OUTPUT.findall(_searchable(message))})
+    save_products(new_id, load_products(source))  # The copied replies' product cards.
     if kept and not append_checkpoint_messages(new_id, kept):
         raise RuntimeError("The fork's history could not be saved.")
 

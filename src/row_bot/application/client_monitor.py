@@ -682,7 +682,9 @@ def read_pending_approvals() -> dict[str, Any]:
             # Row-Bot's question (N4) is answered on its card, not approved.
             "kind": "question" if stored_question(row.get("approval_payload_json")) is not None else "approval",
             "title": _bounded(title, 160),
-            "what": _bounded(str(row.get("message") or "").strip(), 512),
+            # A payment reads as its card's own question ("Pay £35.99 to anker.com?"), not the card's lines run on.
+            "what": _bounded(_payment_question(row.get("approval_payload_json"))
+                             or str(row.get("message") or "").strip(), 512),
             "requested_at": _bounded(row.get("requested_at"), 80),
             "expires_at": _bounded(row["timeout_at"], 80) if row.get("timeout_at") else None,
             "conversation_id": conversation_id,
@@ -710,6 +712,23 @@ def _goes_out(raw: Any) -> str:
     if tool == "x_post" and isinstance(items[0].get("x_post"), dict) and items[0]["x_post"].get("action") != "delete":
         return "post"
     return "email" if tool in _EMAIL_TOOLS else ""
+
+
+def _payment_question(raw: Any) -> str:
+    """A payment card's question when the approval is one, alone, that only the person answers (as the card shows
+    its payment part); else ""."""
+    try:
+        context = json.loads(str(raw or "{}"))
+    except (TypeError, ValueError):
+        return ""
+    interrupt = context.get("interrupt") if isinstance(context, dict) else None
+    items = interrupt if isinstance(interrupt, list) else [interrupt]
+    if len(items) != 1 or not isinstance(items[0], dict):
+        return ""
+    card = items[0]
+    if not (card.get("person_only") and isinstance(card.get("payment"), dict)):
+        return ""
+    return str(card.get("question") or "").strip()
 
 
 def _digest(value: Any) -> str:

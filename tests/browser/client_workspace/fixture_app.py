@@ -87,6 +87,22 @@ from row_bot.providers import model_catalog_cache as _catalog_cache  # noqa: E40
 
 _catalog_cache.provider_connection_changed = lambda _provider_id, **_how: None
 
+# Each spec sets its own look in its own browser. One server serves a whole shard of specs, so a look it kept
+# (SB2) would carry from one spec into the next: here it keeps none, and a look handed to it is checked and
+# returned, never kept. The theme vitests cover a browser following the look the server keeps.
+from row_bot import appearance as _appearance  # noqa: E402
+
+
+def _fixture_appearance_save(choice: dict) -> dict:
+    cleaned = _appearance._clean(choice)
+    if cleaned is None:
+        raise ValueError("Not an appearance Row-Bot knows.")
+    return cleaned
+
+
+_appearance.load = lambda: None
+_appearance.save = _fixture_appearance_save
+
 
 _capture_cards: list = []
 
@@ -392,6 +408,9 @@ def _n12_resume(enabled_tools: list[str], config: dict, approved: bool, *, inter
     from row_bot.threads import append_checkpoint_messages
 
     thread = str(config["configurable"]["thread_id"])
+    if thread in _PAY4_PENDING:
+        yield from _pay4_resume(config, approved)
+        return
     pending = _N12_PENDING.pop(thread, None)
     if pending is None:
         yield from _n4_resume(enabled_tools, config, approved, interrupt_ids=interrupt_ids,
@@ -411,6 +430,156 @@ def _n12_resume(enabled_tools: list[str], config: dict, approved: bool, *, inter
         final = ("Booked: a plumber comes tomorrow between 8am and 12pm (claim HC-1042). The £60 excess is paid."
                  if approved else "I didn't pay. The claim is ready at the payment step whenever you want to finish it.")
         yield from _natural_final(call, thread, final, "n12")
+    finally:
+        call["quiesced"] = True
+
+
+# ── PAY4: Payments (preview) ──
+# The preview is on only while a spec asks (the handshake then lists Settings › Payments); the cards are the
+# real ones flow.ask_person builds, asked as in a chat turn at the Ask level. No money, no shop, no Link account.
+_PAY4_PENDING: dict[str, str] = {}
+_PAY4_LINK: dict[str, str] = {}
+
+
+class _EnvironmentShim:
+    """tests/fixtures/link_cli.install's monkeypatch, for a server that keeps it until the spec turns it off."""
+
+    def setenv(self, name: str, value: str) -> None:
+        _PAY4_LINK.setdefault(name, os.environ.get(name, ""))
+        os.environ[name] = value
+
+
+@app.post("/__pay4_fixture/preview")
+def pay4_preview(body: dict, x_fixture_token: str = Header(default="")) -> dict:
+    """Turn the Payments preview on with a fresh payments folder, history and (optionally) Link; or off."""
+    import shutil as _shutil
+
+    import row_bot.payments as payments
+    from decimal import Decimal
+    from row_bot.payments import store
+    from row_bot.payments.model import Money, Payee, Payment
+    from row_bot.payments.providers.link import NOT_IN_TIME
+    from tests.fixtures import link_cli
+
+    predecessor._authorize(x_fixture_token)
+    folder = Path(os.environ["ROW_BOT_DATA_DIR"])
+    for name in (payments.SETTINGS_FILE, payments.STORE_FILE):
+        (folder / name).unlink(missing_ok=True)
+    for name, value in _PAY4_LINK.items():
+        if value:
+            os.environ[name] = value
+        else:
+            os.environ.pop(name, None)
+    _PAY4_LINK.clear()
+    from row_bot import activity_log
+
+    activity_log.delete_conversation(_PAY2_ACTIVITY_CHAT)  # Settings › Activity's payment rows go with the preview.
+    if not body.get("on"):
+        os.environ.pop(payments.PREVIEW_ENV, None)
+        return {"on": False}
+    os.environ[payments.PREVIEW_ENV] = "1"
+    if body.get("activity"):
+        _pay2_activity()
+    if body.get("link"):
+        bin_folder = folder / "pay4-link"
+        _shutil.rmtree(bin_folder, ignore_errors=True)
+        link_cli.install(bin_folder, _EnvironmentShim(), authenticated=body["link"] == "signed_in")
+    if body.get("history"):
+        payments.save_settings(payments.Settings(enabled=True, monthly_limit=Decimal("200"),
+                                                 currency="GBP"))
+        for host, total, status, reason, reference in (
+                ("tesco.com", "71.85", "paid", "You approved.", "A-1042"),
+                ("anker.com", "35.99", "cancelled", NOT_IN_TIME, ""),
+                ("shop.example", "12.00", "cancelled", "Payments were paused.", ""),
+                ("pizza.example", "24.50", "unsure", "The shop's page didn't say whether it went through.", "")):
+            payment = store.quote(Payment(payee=Payee(host), total=Money.parse(total, "GBP"), way="website",
+                                          origin="person"))
+            store.advance(payment.id, ["quoted"], status, reason=reason, reference=reference)
+    return {"on": True}
+
+
+_PAY2_ACTIVITY_CHAT = "pay2-activity"
+
+
+def _pay2_activity() -> None:
+    """PAY2: three payments in Settings › Activity, decided by the person on the card, by an allowance and by the
+    monthly limit; with one other row, which the Payments chip leaves out."""
+    from row_bot import activity_log, threads
+
+    threads.create_thread("Buy a charger", thread_id=_PAY2_ACTIVITY_CHAT, seed_default_skills=False)
+    now = time.time()
+
+    def pay(summary: str, outcome: str, by: str, reason: str = "") -> tuple[dict, ...]:
+        note = {"level": "approve", "tool": "pay", "label": "Pay", "description": summary, "risk": "payment",
+                "person_only": True}
+        asked = ({"stage": "asking", **note},) if by == "person" else ()
+        return (*asked, {"stage": "decided", **note, "outcome": outcome, "by": by, "reason": reason})
+
+    for call_id, tool, minutes_ago, decisions in (
+            ("pay2-read", "read_file", 2, ()),
+            ("pay2-person", "pay", 4, pay("£35.99 to anker.com", "approve", "person")),
+            ("pay2-allowance", "pay", 9, pay("£4.50 to coffee.example", "approve", "allowance",
+                                             "Your allowance for this shop.")),
+            ("pay2-limit", "pay", 15, pay("£250.00 to tvs.example", "refuse", "policy",
+                                          "Over your monthly limit of £200.00 (£128.15 left)."))):
+        activity_log.record(activity_log.ToolCall(call_id=call_id, tool=tool, thread_id=_PAY2_ACTIVITY_CHAT,
+                                                  surface="chat", at=now - minutes_ago * 60, level="approve",
+                                                  decisions=decisions))
+    activity_log.flush()
+
+
+def _pay4_stream(text: str, config: dict):
+    """A chat turn that asks to pay £35.99 to Anker; "warned" first leaves an earlier payment unsure."""
+    import row_bot.payments as payments
+    from decimal import Decimal
+    from row_bot.payments import flow, store
+    from row_bot.payments.model import Item, Money, Payee, Payment
+    from row_bot.threads import append_checkpoint_messages
+
+    call = predecessor._record("submit", config, "pay4")
+    thread = call["conversation_id"]
+    identity = f"pay4:{call['generation_id']}"
+    try:
+        payments.save_settings(payments.Settings(enabled=True, monthly_limit=Decimal("200"),
+                                                 currency="GBP"))
+        price = Money.parse("35.99", "GBP")
+        if "warned" in text:
+            earlier = store.quote(Payment(payee=Payee("anker.com", "Anker"), total=price, way="website",
+                                          origin="person"))
+            store.advance(earlier.id, ["quoted"], "unsure", reason="The shop's page didn't say.")
+        payment = store.quote(Payment(payee=Payee("anker.com", "Anker"), total=price, way="website",
+                                      origin="person", items=(Item("Nano 65W charger", price),)))
+        tool_id = fixture_id(identity + ":pay")
+        append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":pay-call"), content="",
+            tool_calls=[{"id": tool_id, "name": "pay_on_website", "args": {"payee": "anker.com"}}])])
+        yield "tool_call", {"tool_call_id": tool_id, "name": "Pay", "raw_name": "pay_on_website",
+                            "runtime_name": "pay_on_website", "args": {"payee": "anker.com"}}
+        try:
+            with _n12b_turn(thread, call["generation_id"], []):
+                flow.ask_person(payment, how="Row-Bot fills in the order; you enter your card on anker.com.")
+        except _N12bAsked as asked:
+            _PAY4_PENDING[thread] = tool_id
+            yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":card"), **asked.payload}]
+    finally:
+        call["quiesced"] = True
+
+
+def _pay4_resume(config: dict, approved: bool):
+    """After the card: the fixture pays nothing; it only says what the real turn would."""
+    from row_bot.threads import append_checkpoint_messages
+
+    thread = str(config["configurable"]["thread_id"])
+    tool_id = _PAY4_PENDING.pop(thread)
+    call = predecessor._record("resume", config, "pay4-answer")
+    try:
+        content = "Approval: asked; approved by you" if approved else "You said no; Row-Bot didn't pay."
+        result_id = fixture_id(f"pay4-resume:{call['generation_id']}:result")
+        append_checkpoint_messages(thread, [ToolMessage(id=result_id, tool_call_id=tool_id, name="pay_on_website",
+                                                        content=content)])
+        yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "Pay",
+                            "raw_name": "pay_on_website", "args": {}, "content": content}
+        final = "Paid £35.99 to anker.com (order 1042)." if approved else "I didn't pay."
+        yield from _natural_final(call, thread, final, "pay4")
     finally:
         call["quiesced"] = True
 
@@ -1799,6 +1968,21 @@ def _finals_steps(thread: str):
     return steps, "Here's Sam's birthday montage, with the confetti clip at the start."
 
 
+def _l35_python_stream(config: dict):
+    from row_bot import python_runtime
+    from row_bot.threads import append_checkpoint_messages
+
+    call = predecessor._record("submit", config, "l35-python")
+    identity = f"l35:{call['generation_id']}"
+    tool_id = fixture_id(identity + ":tool")
+    args = {"command": "python tidy_photos.py"}
+    append_checkpoint_messages(call["conversation_id"], [AIMessage(id=fixture_id(identity + ":tool-call"),
+        content="", tool_calls=[{"id": tool_id, "name": "run_command", "args": args}])])
+    yield "tool_call", {"tool_call_id": tool_id, "name": "run_command", "args": args}
+    yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
+                         **python_runtime.consent_request("run_command")}]
+
+
 def _s4_stream(text: str, config: dict):
     from row_bot import ffmpeg_runtime
     from row_bot.application.attachments import register_attachment
@@ -2734,6 +2918,61 @@ def _sb5_card() -> dict:
     # As person_approval asks it: only the person answers, bound to this card.
     return {**_sandbox_approval(SimpleNamespace(name="Caf\u00e9 demo"), view), "person_only": True,
             "binding": "box-0a1b2c3d:appr-1:" + "n" * 32}
+
+
+# The sandbox row's own Bring in and "Use in my Row-Bot" (X2) and a busy Save (L3-4): a sandbox shown running
+# without a second app (a process record that has already ended), its items read and written by fakes.
+_L34_SEAMS: dict = {}
+
+
+@app.post("/__l34_fixture/sandbox-row")
+def l34_sandbox_row(on: int = 1, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot import sandbox_chat, sandbox_items, sandboxes
+    from row_bot.sandbox_items import Change, Keep, Offered
+
+    for (module, name), value in _L34_SEAMS.items():
+        setattr(module, name, value)
+    _L34_SEAMS.clear()
+    if not on:
+        return {"ok": True}
+
+    class _Shown:
+        pid = 0
+
+        def poll(self) -> int:
+            return 0
+
+    keep = Keep("workflow", "Email replies", False, [
+        Change("Step 2", "Draft a reply to each.", "Draft a reply to each, signed by the shop."),
+        Change("Added step 3", "", "Flag any refund request.")], {}, "a" * 64,
+        ["Not copied: its approval level in the sandbox (Hands-off)."])
+    fakes = {
+        (sandbox_chat, "signed_in"): lambda sandbox_id, work: work(None),
+        (sandbox_chat, "busy"): lambda sandbox_id: True,
+        (sandbox_items, "offered_here"): lambda: [
+            Offered("workflow:Morning brief", "workflow", "Morning brief"),
+            Offered("workflow:Weekly invoices", "workflow", "Weekly invoices"),
+            Offered("skill:order-notes", "skill", "Order notes"),
+            Offered("agent:researcher", "agent", "Researcher"),
+            Offered("mcp:github", "mcp", "GitHub")],
+        (sandbox_items, "offered_there"): lambda client: [
+            Offered("workflow:Email replies", "workflow", "Email replies"),
+            Offered("skill:shop-voice", "skill", "Shop voice")],
+        (sandbox_items, "bring"): lambda sandbox_id, refs, signed_in: [
+            f"Brought {ref.split(':', 1)[0]} \u201c{ref.split(':', 1)[1]}\u201d." for ref in refs],
+        (sandbox_items, "keep_preview"): lambda sandbox_id, ref, signed_in: keep,
+        (sandbox_items, "write"): lambda kept: None,
+        # Its address with a one-time sign-in (X1 opens it); the spec answers that address.
+        (sandboxes, "sign_in_url"): lambda sandbox_id: "http://127.0.0.1:51234/#sign-in=fixture",
+    }
+    for (module, name), fake in fakes.items():
+        _L34_SEAMS[(module, name)] = getattr(module, name)
+        setattr(module, name, fake)
+    item = sandboxes.create("Caf\u00e9 demo", "shop")
+    sandboxes._PROCESSES[item.sandbox_id] = _Shown()
+    sandboxes._set(item.sandbox_id, status="running", port=51234, home_port=51234)
+    return {"sandbox_id": item.sandbox_id}
 
 
 # Keep (X2): a workflow changed in the sandbox comes back only on the person's card, showing each change.
@@ -3739,8 +3978,64 @@ _GENUI_TRIP = {
 _GENUI_REPLY = ("Here's a plan you can adjust.\n\n```rowbot-ui\n"
                 + json.dumps(_GENUI_TRIP, ensure_ascii=False) + "\n```")
 _GENUI_PRESSED = "Booked a hotel in Baixa for three nights, within £1,800."
+# Product cards (J-B): synthetic shop pages read into the chat as the reply is written, with plain photos.
+_GENUI_PRODUCTS = (
+    ("Stoneware Teapot, 1.2 litres", "34.50", "45.00", "InStock", "Pottery Lane", "4.6", 212, (176, 122, 92), 3,
+     "https://shop.example/stoneware-teapot"),
+    ("Glass Kettle", "29.00", "", "OutOfStock", "Kettle Corner", "4.2", 88, (120, 160, 190), 2,
+     "https://kettles.example/glass-kettle"),
+    ("Cast Iron Teapot", "42.00", "", "InStock", "Tea House", "4.8", 51, (70, 72, 84), 2,
+     "https://teahouse.example/cast-iron-teapot"),
+)
+
+
+def _png(rgb: tuple[int, ...], size: int = 240) -> bytes:
+    """A plain square photo of one colour, like _synthetic_image with no external image data."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    rows = b"".join(b"\x00" + bytes(rgb) * size for _ in range(size))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def _genui_products_reply(conversation_id: str) -> str:
+    from bs4 import BeautifulSoup
+
+    from row_bot import product_reader
+
+    ids = []
+    for name, price, was, stock, seller, rating, count, rgb, photos, url in _GENUI_PRODUCTS:
+        offer = {"price": price, "priceCurrency": "GBP", "availability": f"https://schema.org/{stock}",
+                 "seller": {"name": seller}}
+        if was:
+            offer["priceSpecification"] = {"priceType": "https://schema.org/StrikethroughPrice", "price": was}
+        page = {"@type": "Product", "name": name, "offers": offer,
+                "image": [f"{url}/photo-{number}.png" for number in range(1, photos + 1)],
+                "aggregateRating": {"ratingValue": rating, "reviewCount": count}}
+        soup = BeautifulSoup(f'<script type="application/ld+json">{json.dumps(page)}</script>', "html.parser")
+        found = product_reader.read(soup, b"", url, conversation_id)
+        for number in range(1, photos + 1):
+            shade = tuple(min(255, value + 30 * (number - 1)) for value in rgb)
+            product_reader._IMAGES.put((conversation_id, found.id, number), (_png(shade), "image/png"))
+        ids.append(found.id)
+    surface = {"title": "Teapots", "surfaceId": "teapots", "components": [
+        {"id": "root", "component": "Column", "children": ["cards", "compare"]},
+        {"id": "cards", "component": "Row", "children": ["first", "second"]},
+        {"id": "first", "component": "Product", "product": ids[0], "facts": ["Holds 1.2 litres", "Dishwasher safe"],
+         "sizes": ["0.8 l", "1.2 l"]},
+        {"id": "second", "component": "Product", "product": ids[2], "facts": ["Keeps tea hot for an hour"]},
+        {"id": "compare", "component": "Compare", "products": ids}]}
+    return ("Two stand out: the stoneware teapot is on sale at [Pottery Lane](https://shop.example/stoneware-teapot), "
+            "and the cast iron one keeps tea hot longest.\n\n```rowbot-ui\n" + json.dumps(surface) + "\n```")
+
+
 _F3_REPLIES = {
     "genui trip fixture": _GENUI_REPLY,
+    "genui products fixture": None,  # written for its chat (_genui_products_reply)
+    "Show me more like the Stoneware Teapot, 1.2 litres.": "Here are three more stoneware teapots.",
+    # "Keep this as a page" (J1): the person asks, and only then is a page made.
+    "Make this a page I can keep.": "I'll keep the Lisbon plan as a page.",
     "f3 components fixture": _F3_COMPONENTS,
     "f3 visuals fixture": _F3_VISUALS,
     "List my subscriptions": "You pay for three: music, cloud storage and a news site.",
@@ -3751,6 +4046,8 @@ def _f3_stream(text: str, config: dict):
     call = predecessor._record("submit", config, "f3-components")
     try:
         reply = _GENUI_PRESSED if text.startswith("[The person pressed") else _F3_REPLIES[text.strip()]
+        if reply is None:
+            reply = _genui_products_reply(call["conversation_id"])
         yield from _natural_final(call, call["conversation_id"], reply, "f3")
     finally:
         call["quiesced"] = True
@@ -3954,6 +4251,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         # Computer use, rebuilt (N12-B): the real computer tool on a fake desktop.
         yield from _n12b_stream(text, config)
         return
+    if text.startswith("pay4 ") and text.rstrip().endswith("fixture"):
+        # Payments (PAY4): the real payment card, and the warned one after an unsure payment.
+        yield from _pay4_stream(text, config)
+        return
     if text.startswith("n12 ") and text.rstrip().endswith("fixture"):
         # Row-Bot's browser in the app (N12-A): a turn that uses the browser, then asks to pay.
         yield from _n12_stream(text, config)
@@ -3996,6 +4297,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
     if text.strip() == "turn steps fixture":
         # A turn of several steps that make videos and a picture (5.3.3): each in the order it happened.
         yield from _turn_steps_stream(text, config)
+        return
+    if text.strip() == "l35 python fixture":
+        # A command needing Python on a computer without one (L3-5): the card asking once to install it.
+        yield from _l35_python_stream(config)
         return
     if text.startswith("s4 ") and text.rstrip().endswith("fixture"):
         # Video editing and many images at once (F3, F5): the real tools, jobs and cards, with a
@@ -5654,6 +5959,11 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
         approval_mode='approve', seed_default_skills=False)
     threads.append_checkpoint_messages(identifier, [HumanMessage(content='Synthetic document processing conversation')])
     _processing_fixture['conversation'] = identifier
+    if knowledge_graph.memory_vector_status()['state'] == 'pending':
+        # An earlier run in this server (another project's) left knowledge its
+        # generation doesn't cover: bring it current with these fakes, uncounted.
+        knowledge_graph.repair_projections(max_entities=1000)
+        _processing_fixture.update(embeddings=0, source_embeddings=0, embedding_inputs=[])
     connection = knowledge_graph._get_conn()
     try:
         readiness = knowledge_graph.memory_vector_status()
@@ -6069,6 +6379,9 @@ def p4_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
     return {"state": state, "seeded_entities": count, "seeded_documents": count}
 
 
+_removal_seeds: list[str] = []
+
+
 @app.post("/__p4_fixture/document-removal")
 def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
     """Seed a synthetic searchable source and one controlled retirement failure."""
@@ -6081,7 +6394,11 @@ def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
     kg._skip_reindex = True
     jobs = document_jobs.DocumentJobService(predecessor.DATA)
     batch = jobs.create_batch()
-    job = jobs.create_staging_job(batch, 0, 'Synthetic removal document.txt')
+    # Each later seed in the same server gets its own name: the first one's row stays listed.
+    _removal_seeds.append(batch)
+    name = 'Synthetic removal document.txt' if len(_removal_seeds) == 1 else (
+        f'Synthetic removal document {len(_removal_seeds)}.txt')
+    job = jobs.create_staging_job(batch, 0, name)
     source = Path(job.staged_path)
     source.parent.mkdir(parents=True, exist_ok=True)
     content = b'Synthetic document retained after reviewed cleanup.'
@@ -10781,6 +11098,53 @@ def _l31_folder() -> Path:
     return predecessor.DATA.parent / "l31-models"
 
 
+@app.post("/__l32_fixture/sandboxes-unused")
+def l32_sandboxes_unused(x_fixture_token: str = Header(default="")) -> dict:
+    """S4: every sandbox here last used 24 days ago, and the idle pass's sandbox rule run, so each gets notice."""
+    predecessor._authorize(x_fixture_token)
+    import time
+
+    from row_bot import sandboxes
+
+    for sandbox in sandboxes.list_sandboxes():
+        sandboxes._set(sandbox.sandbox_id, created_at=time.time() - 24 * 86400.0, used_at=0.0, noticed_at=0.0)
+    _deleted, noticed = sandboxes.sweep_idle()
+    return {"noticed": len(noticed)}
+
+
+@app.post("/__l33_fixture/leftovers/{state}")
+def l33_leftovers(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """S1: ``old``: five 2 MB crash reports from 40-60 days ago, so Free up has two to delete (the newest 3 stay),
+    and a 3 MB received file kept twice (S2's tidy). ``clear``: none of them. Either way the page's sizes are summed
+    again."""
+    predecessor._authorize(x_fixture_token)
+    import os
+    import time
+
+    from row_bot import storage_areas, storage_cleanup
+    from row_bot.data_paths import get_row_bot_data_dir
+
+    crashes = get_row_bot_data_dir() / "crashes"
+    received = storage_cleanup._workspace() / "Received Files" / "l33-report.pdf"
+    inbox = get_row_bot_data_dir() / "inbox" / "1700000000_0123456789abcdef0123456789abcdef_l33-report.pdf"
+    for leftover in [*crashes.glob("l33-crash-*.txt"), received, inbox]:
+        leftover.unlink(missing_ok=True)
+    if state == "old":
+        for copy in (received, inbox):
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes(b"r" * 3_000_000)
+        crashes.mkdir(parents=True, exist_ok=True)
+        for index, days in enumerate((40, 45, 50, 55, 60)):
+            report = crashes / f"l33-crash-{index}.txt"
+            report.write_bytes(b"c" * 2_000_000)
+            stamp = time.time() - days * 86400.0
+            os.utime(report, (stamp, stamp))
+    elif state != "clear":
+        raise HTTPException(status_code=404, detail="Unknown state")
+    storage_areas.forget_sizes()
+    return {"state": state}
+
+
 @app.post("/__l31_fixture/downloads/{state}")
 def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict:
     """``chosen``: the models and runtimes were moved to a folder of their own outside the data folder, with a
@@ -10794,7 +11158,12 @@ def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict
     downloads_location.wait(30)
     record = get_row_bot_data_dir() / DOWNLOADS_LOCATION_FILE
     folder = _l31_folder()
-    for leftover in (folder, get_row_bot_data_dir() / "local_models" / "l31-demo.gguf"):
+    from row_bot import python_runtime
+
+    # Where Row-Bot looks for it: settings.spec points the runtimes at a synthetic folder of its own and this
+    # server keeps that, so a fixed data-folder path would hold a Python that Storage never finds.
+    python = python_runtime.install_root()
+    for leftover in (folder, get_row_bot_data_dir() / "local_models" / "l31-demo.gguf", python):
         if leftover.is_dir():
             shutil.rmtree(leftover)
         else:
@@ -10806,6 +11175,13 @@ def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict
         (folder / "local_models" / "l31-demo.gguf").write_bytes(b"m" * 6_000_000)
         (folder / downloads_location.MARKER).write_text("", encoding="utf-8")
         record.write_text(json.dumps({"path": str(folder)}), encoding="utf-8")
+    elif state == "python":
+        # The Python installed for the person's projects (L3-5), as python_runtime records it.
+        (python / "cpython-3.13.9").mkdir(parents=True)
+        with (python / "cpython-3.13.9" / "python.exe").open("wb") as program:
+            program.truncate(67_000_000)  # its size as installed
+        (python / "install.json").write_text(json.dumps({"version": "3.13.9",
+                                                         "executable": "cpython-3.13.9/python.exe"}), encoding="utf-8")
     elif state != "restore":
         raise HTTPException(status_code=404, detail="Unknown state")
     return {"state": state}

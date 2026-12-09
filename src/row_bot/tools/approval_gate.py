@@ -38,8 +38,9 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import json
 import logging
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, Callable, Literal
 
 from row_bot.approval_policy import decision_for_action, normalize_approval_mode
@@ -203,9 +204,12 @@ def _activity_note(stage: str, payload: dict[str, Any], mode: object, **fields: 
             "tool": str(payload.get("tool") or ""),
             "label": str(payload.get("label") or "")[:300],
             "description": str(payload.get("description") or "")[:600],
-            "risk": str(payload.get("risk_class") or payload.get("risk") or "unknown"),
+            "risk": "payment" if payload.get("payment") else str(payload.get("risk_class") or payload.get("risk")
+                                                                 or "unknown"),
             "person_only": bool(payload.get("person_only")),
-            **(scope.note() if (scope := _scope_var.get()) is not None else {}),
+            # A payment is never a rule's: it takes no scope, not even one an earlier decision in this context
+            # left behind (an allowance pays with no card of its own).
+            **(scope.note() if not payload.get("payment") and (scope := _scope_var.get()) is not None else {}),
             **fields,
         })
     except Exception as exc:  # Noting never fails the action.
@@ -236,6 +240,16 @@ def _note_for_activity(payload: dict[str, Any], mode: object, outcome: str, *, b
     who, reason, rule_id = _decider_var.get()
     _activity_note("decided", payload, mode, outcome=str(outcome), by=by or who or "person", reason=reason,
                    **({"rule_id": rule_id} if rule_id else {}))
+
+
+def note_payment_decision(payment: dict[str, Any], *, by: str, outcome: str, reason: str) -> None:
+    """A payment decided without a card, for the activity log: an allowance paid it ("allowance", "approve") or
+    a limit refused it ("policy", "refuse"). *payment* is the card's own ``payment`` part (its total, never card
+    data); the row is the person's alone, so no standing rule learns from it."""
+
+    payload = {"tool": "pay", "label": "Pay", "description": str(payment.get("summary") or ""), "payment": payment,
+               "person_only": True}
+    _activity_note("decided", payload, current_approval_mode(), outcome=outcome, by=by, reason=str(reason or ""))
 
 
 def current_approval_mode() -> str:
@@ -361,14 +375,44 @@ def person_approval(
     return outcome == "allow", line
 
 
-def note_payment_chat() -> None:
+def note_payment_chat() -> str:
     """Mark the running chat (and the one a delegated Agent's thread was started from) as one where a payment
-    was asked about, before any card shows: Learning records nothing of it from then on."""
+    was asked about, before any card shows: Learning records nothing of it from then on. The running chat's id
+    ("" outside one)."""
 
     from row_bot import threads
     from row_bot.agent import get_current_thread_id
 
-    threads.mark_payment_asked(get_current_thread_id())
+    chat_id = str(get_current_thread_id() or "")
+    threads.mark_payment_asked(chat_id)
+    return chat_id
+
+
+def in_chat_app() -> bool:
+    """Whether the running conversation is one in a chat app (Telegram, WhatsApp, Slack …), not Row-Bot's own."""
+
+    from row_bot.agent import get_current_runtime_surface
+
+    return str(get_current_runtime_surface() or "") in {"channel", "approval"}
+
+
+def app_only_card(payload: Any) -> bool:
+    """Whether a card (or a stored approval request holding one) is a payment's, answered only in the app (D3)."""
+
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload or "{}")
+        except ValueError:
+            return False
+    if not isinstance(payload, Mapping):
+        return False
+    if payload.get("app_only"):
+        return True
+    items: list[Any] = []
+    for key in ("interrupt", "interrupts"):
+        value = payload.get(key)
+        items += value if isinstance(value, list) else [value]
+    return any(isinstance(item, Mapping) and item.get("app_only") for item in items)
 
 
 def payment_approval(
@@ -391,9 +435,13 @@ def payment_approval(
     if decision_for_action(normalize_approval_mode(mode)) == "block":
         resolve_approval_line(payload, approval_mode=mode)  # Noted as Block's decision.
         return blocked_message, ""
+    if in_chat_app():
+        return (f"Not paid: {APP_ONLY_PAYMENTS} Tell the person to open Row-Bot to pay; don't look for another way "
+                "to pay."), ""
     description = f"{str(payload.get('description') or '').rstrip()}\n{PAYMENT_REASON}".strip()
-    approved, line = person_approval({**payload, "description": description, "risk_class": "high"}, binding=binding,
-                                     reason=PAYMENT_REASON, approval_callback=approval_callback, learn=True)
+    card = {**payload, "description": description, "risk_class": "high", "app_only": True}
+    approved, line = person_approval(card, binding=binding, reason=PAYMENT_REASON,
+                                     approval_callback=approval_callback, learn=True)
     return (None, line) if approved else (with_approval(line, cancelled_message), line)
 
 
@@ -667,6 +715,11 @@ CALENDAR_GUESTS_RISK = ("invites other people to an event, or tells its guests o
                         "which only the person approves")
 PAYMENT_RISK = "pays, buys, books or moves money, which only the person approves"
 PAYMENT_REASON = "Only you can approve payments."
+# Payments are approved in Row-Bot's own app only (D3): a chat app's "yes" could come from whoever holds the phone
+# or the account, so no payment card is asked there and none is answered from there.
+APP_ONLY_PAYMENTS = "Row-Bot asks for payments only in its own app, never in a chat app like this one."
+# Who answers an approval request in Row-Bot's own app (``tasks.respond_to_approval``); a chat app names itself.
+APP_SOURCE = "web"
 # What the model is told when the person says no to a payment card.
 SAID_NO_TO_PAYING = "The person said no; Row-Bot didn't pay. Don't look for another way to pay unless they ask."
 # Risks the Auto reviewer never accepts for the person: they go straight to the person's card.

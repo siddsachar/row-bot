@@ -1,0 +1,173 @@
+"""Settings › Storage through the API (S1): each area's size, summed in the background, and Free up, which shows
+what goes before it deletes Row-Bot's own leftovers by the clean-up rule."""
+
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from row_bot import data_paths, storage_areas
+from tests.subsystem.client_protocol.test_protocol_security import _native_proof, client_app
+
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
+
+STORAGE = "/api/v1/storage"
+DAY = 86400.0
+
+
+@pytest.fixture
+def folders(tmp_path, monkeypatch):
+    data, workspace = tmp_path / "data", tmp_path / "workspace"
+    data.mkdir()
+    workspace.mkdir()
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(data))
+    monkeypatch.setenv("ROW_BOT_WORKSPACE", str(workspace))
+    monkeypatch.delenv(data_paths.DOWNLOADS_DIR_ENV, raising=False)
+    monkeypatch.setattr("row_bot.application.conversation_creation.configured_workspace_root", lambda: workspace)
+    monkeypatch.setattr(storage_areas, "_start_sum", storage_areas._sum_all)  # The background sum, at once.
+    monkeypatch.setattr(storage_areas, "_sizes", {})
+    monkeypatch.setattr(storage_areas, "_summed_at", 0.0)
+    monkeypatch.setattr(storage_areas, "_summing", False)
+    monkeypatch.setattr("row_bot.activity_log.record", lambda call: None)
+    return data, workspace
+
+
+def _file(path: Path, size: int, *, days_old: float = 0) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+    if days_old:
+        stamp = time.time() - days_old * DAY
+        os.utime(path, (stamp, stamp))
+    return path
+
+
+def _link(link: Path, target: Path) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+
+
+def test_each_area_has_its_size_summed_in_the_background_and_nothing_counted_twice(folders, tmp_path):
+    data, workspace = folders
+    _file(data / "media" / "chat" / "photo.jpg", 100)
+    _file(workspace / "notes.txt", 50)
+    _file(workspace / "Backups" / "Row-Bot backup 2026-01-01 1200.zip", 30)
+    _file(data / "memory.db.pre-review", 7)
+    _file(data / "local_models" / "qwen.gguf", 4096)
+    _file(data / "runtimes" / "learning" / "engine.bin", 200)
+    _file(data / "learning.db", 20)
+    _file(data / "crashes" / "crash.txt", 10)
+    _link(data / "media" / "elsewhere", _file(tmp_path / "big" / "movie.mp4", 9999).parent)
+    client, _service, _active = client_app()
+    with client:
+        _proof, headers = _native_proof(client)
+        first = client.get(STORAGE, headers=headers)
+        assert first.status_code == 200, first.text
+        assert first.json()["summing"] is True and all(area["size_bytes"] is None for area in first.json()["areas"])
+
+        sizes = {area["area_id"]: area["size_bytes"] for area in client.get(STORAGE, headers=headers).json()["areas"]}
+        databases = sum(path.stat().st_size for path in data.iterdir()
+                        if path.name.startswith(("threads.db", "memory.db")) and ".pre-" not in path.name)
+
+    # The chats and memory the app keeps count as chats; the backup and the copy before a change, as backups.
+    assert sizes == {"chats": 150 + databases, "models": 4096, "learning": 220, "sandboxes": 0, "videos": 0, "backups": 37,
+                     "logs": 10, "duplicates": 0}
+
+
+def test_free_up_shows_what_goes_then_deletes_only_that(folders):
+    _data, workspace = folders
+    backups = [_file(workspace / "Backups" / f"Row-Bot backup 2026-0{index + 1}-01 1200.zip", 10, days_old=age)
+               for index, age in enumerate((31, 32, 33, 34, 35))]
+    mine = _file(workspace / "Backups" / "my photos.zip", 10, days_old=400)
+    client, _service, _active = client_app()
+    with client:
+        _proof, headers = _native_proof(client)
+        plan = client.get(f"{STORAGE}/areas/backups/free-up", headers=headers)
+        assert plan.status_code == 200, plan.text
+        assert plan.json() == {"area_id": "backups", "goes": [{"words": "2 backups", "size_bytes": 20}],
+                               "size_bytes": 20}
+        assert all(path.exists() for path in backups), "showing what goes deletes nothing"
+
+        done = client.post(f"{STORAGE}/areas/backups/free-up", headers={**headers, "Idempotency-Key": str(uuid4())})
+        assert done.status_code == 200, done.text
+        assert done.json()["goes"] == [{"words": "2 backups", "size_bytes": 20}]
+
+        assert client.get(f"{STORAGE}/areas/chats/free-up", headers=headers).status_code == 404
+        assert client.get(f"{STORAGE}/areas/nowhere/free-up", headers=headers).status_code == 404
+    assert [path.exists() for path in backups] == [True, True, True, False, False] and mine.exists()
+
+
+def test_an_area_shows_its_smaller_size_at_once_after_a_free_up(folders, monkeypatch):
+    """The page asks again as soon as Free up finishes: the area's size has dropped by what went, without waiting
+    for the background sum."""
+    data, _workspace = folders
+    for index, age in enumerate((40, 45, 50, 55, 60)):
+        _file(data / "crashes" / f"crash-{index}.txt", 1000, days_old=age)
+    client, _service, _active = client_app()
+    with client:
+        _proof, headers = _native_proof(client)
+        client.get(STORAGE, headers=headers)  # The first sum, at once (the fixture).
+        before = {area["area_id"]: area["size_bytes"] for area in client.get(STORAGE, headers=headers).json()["areas"]}
+        monkeypatch.setattr(storage_areas, "_start_sum", lambda: None)  # The next sum hasn't finished.
+        done = client.post(f"{STORAGE}/areas/logs/free-up", headers={**headers, "Idempotency-Key": str(uuid4())})
+        assert done.json()["size_bytes"] == 2000
+        after = client.get(STORAGE, headers=headers).json()
+    assert after["summing"] is True
+    sizes = {area["area_id"]: area["size_bytes"] for area in after["areas"]}
+    assert sizes["logs"] == before["logs"] - 2000
+
+
+def test_duplicate_received_files_go_only_when_asked_and_only_the_inbox_copy(folders):
+    """S2's one-time tidy: an inbox copy byte for byte the same as a file in Received Files goes when the person frees
+    it up, never in the daily pass; the workspace's copy, and an inbox file that differs, stay."""
+    from row_bot import storage_cleanup
+
+    data, workspace = folders
+    kept = workspace / "Received Files" / "report.pdf"
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(b"%PDF same")
+    twin = data / "inbox" / "1700000000_0123456789abcdef0123456789abcdef_report.pdf"
+    twin.parent.mkdir()
+    twin.write_bytes(b"%PDF same")
+    other = data / "inbox" / "1700000001_0123456789abcdef0123456789abcdee_other.pdf"
+    other.write_bytes(b"%PDF diff")  # Same size, other bytes.
+    storage_cleanup.clean_up(now=time.time() + 400 * DAY)
+    assert twin.exists(), "the daily pass never takes them"
+
+    client, _service, _active = client_app()
+    with client:
+        _proof, headers = _native_proof(client)
+        client.get(STORAGE, headers=headers)
+        sizes = {area["area_id"]: area["size_bytes"] for area in client.get(STORAGE, headers=headers).json()["areas"]}
+        assert sizes["duplicates"] == 9
+        plan = client.get(f"{STORAGE}/areas/duplicates/free-up", headers=headers).json()
+        assert plan["goes"] == [{"words": "1 duplicate received file", "size_bytes": 9}]
+        done = client.post(f"{STORAGE}/areas/duplicates/free-up", headers={**headers, "Idempotency-Key": str(uuid4())})
+        assert done.status_code == 200, done.text
+    assert not twin.exists()
+    assert kept.read_bytes() == b"%PDF same" and other.exists()
+
+
+def test_open_folder_opens_only_the_areas_own_folder_in_the_file_manager(folders, monkeypatch):
+    _data, workspace = folders
+    opened: list[Path] = []
+    monkeypatch.setattr("row_bot.application.wiki_commands._open_directory", lambda path: opened.append(path) or True)
+    client, _service, _active = client_app()
+    with client:
+        _proof, headers = _native_proof(client)
+        result = client.post(f"{STORAGE}/areas/chats/open", headers={**headers, "Idempotency-Key": str(uuid4())})
+        assert result.status_code == 200, result.text
+        assert result.json() == {"status": "opened"}
+        missing = client.post(f"{STORAGE}/areas/videos/open", headers={**headers, "Idempotency-Key": str(uuid4())})
+        assert missing.json() == {"status": "not_found"}
+    assert opened == [workspace]

@@ -56,6 +56,8 @@ class RecordingFeed {
   private readonly wanted = new Map<string, number>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private reading: AbortController | undefined;
+  /** Asked to read while a read was in flight: read once more after it. */
+  private again = false;
   private readonly onVisibility = () => {
     if (pageVisible()) this.schedule(0);
   };
@@ -124,7 +126,12 @@ class RecordingFeed {
 
   private async read() {
     if (!this.listeners.size || !pageVisible()) return;
-    this.reading?.abort();
+    // Never cancel a read in flight for a newer one: a stream of live events
+    // would cancel every read before it answered. Read once more after it.
+    if (this.reading) {
+      this.again = true;
+      return;
+    }
     const abort = new AbortController();
     this.reading = abort;
     try {
@@ -141,6 +148,8 @@ class RecordingFeed {
     } catch {
       if (abort.signal.aborted) return;
       this.publish({ ...this.state, loaded: true, error: true });
+    } finally {
+      if (this.reading === abort) this.reading = undefined;
     }
     for (const [recordingId, tries] of this.wanted) {
       const listed = this.state.items.some(
@@ -149,6 +158,11 @@ class RecordingFeed {
       if (listed) continue;
       if (tries <= 1) this.wanted.delete(recordingId);
       else this.wanted.set(recordingId, tries - 1);
+    }
+    if (this.again) {
+      this.again = false;
+      this.schedule(0);
+      return;
     }
     const busy =
       this.state.items.some(recordingLive) ||
@@ -161,6 +175,8 @@ class RecordingFeed {
   private dispose() {
     clearTimeout(this.timer);
     this.reading?.abort();
+    this.reading = undefined;
+    this.again = false;
     document.removeEventListener('visibilitychange', this.onVisibility);
     if (feeds.get(this.scope ?? '*') === this) feeds.delete(this.scope ?? '*');
   }

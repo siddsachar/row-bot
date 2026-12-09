@@ -128,6 +128,43 @@ it('shows a recording in progress with its clock and Stop, and no limit for the 
   );
 });
 
+type Page = Awaited<ReturnType<RecordingIo['load']>>;
+
+it('answers from a read in flight however often it is asked again, then reads once more', async () => {
+  const reads: { signal: AbortSignal; answer: (page: Page) => void }[] = [];
+  const recordings: RecordingIo = {
+    ...io([view()]),
+    load: vi.fn<RecordingIo['load']>(
+      (_scope, signal) =>
+        new Promise<Page>((answer, fail) => {
+          reads.push({ signal, answer });
+          signal.addEventListener('abort', () =>
+            fail(new DOMException('Aborted', 'AbortError')),
+          );
+        }),
+    ),
+  };
+  renderCard(recordings);
+  await waitFor(() => expect(reads).toHaveLength(1));
+
+  // Asked again and again while the first read is out (as live events do).
+  for (let ask = 0; ask < 3; ask += 1)
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise((settle) => setTimeout(settle, 0));
+    });
+  expect(reads).toHaveLength(1);
+  expect(reads[0].signal.aborted).toBe(false);
+
+  await act(async () => reads[0].answer({ items: [view()], recording: 1 }));
+  expect(
+    await screen.findByRole('group', {
+      name: 'Browser recording: Recording · 0:42',
+    }),
+  ).toBeInTheDocument();
+  await waitFor(() => expect(reads).toHaveLength(2));
+});
+
 it("shows a screen recording's time limit", async () => {
   renderCard(io([view({ kind: 'screen', max_seconds: 300 })]));
 

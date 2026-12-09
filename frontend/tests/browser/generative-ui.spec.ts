@@ -57,6 +57,79 @@ test.afterEach(async ({ page }) => {
   expect(reset.ok(), await reset.text()).toBe(true);
 });
 
+test('Keep this as a page asks once, from the newest interface', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'chromium-desktop',
+    'One focused Chromium pass',
+  );
+  await newConversation(page);
+  await composer(page).fill('genui trip fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const log = page.getByRole('log', { name: 'Conversation' });
+  const trip = log.getByRole('region', { name: 'Lisbon trip' });
+  await expect(trip.getByText('Thursday')).toBeVisible();
+  await settled(page);
+
+  // A page is made only when the person asks: the interface offers it once.
+  const keep = trip.getByRole('button', { name: 'Keep this as a page' });
+  await keep.click();
+  await expect(
+    log.getByText('Make this a page I can keep.', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    log.getByText("I'll keep the Lisbon plan as a page."),
+  ).toBeVisible();
+  await settled(page);
+  await expect(keep).toHaveCount(0);
+});
+
+test('product cards show what Row-Bot read, and their buttons answer the chat', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'chromium-desktop',
+    'One focused Chromium pass',
+  );
+  await newConversation(page);
+  await composer(page).fill('genui products fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const log = page.getByRole('log', { name: 'Conversation' });
+  const card = log.getByRole('article', {
+    name: 'Stoneware Teapot, 1.2 litres',
+  });
+  await expect(card.getByText('£34.50')).toBeVisible();
+  await expect(card.getByText('£45.00')).toBeVisible();
+  await expect(card.getByRole('img')).toBeVisible(); // its photo, through Row-Bot
+  const compare = log.getByRole('table', { name: /compared with/ });
+  await expect(
+    compare.getByRole('row', { name: /^Availability/ }),
+  ).toHaveAttribute('data-differs', 'true');
+  await settled(page);
+
+  // A photo opens the gallery; Esc closes it.
+  await card
+    .getByRole('button', { name: /^Show the photos of Stoneware Teapot/ })
+    .click();
+  const gallery = page.getByRole('dialog');
+  await expect(gallery.getByText('1 of 3')).toBeVisible();
+  await gallery.getByRole('button', { name: 'Next photo' }).click();
+  await expect(gallery.getByText('2 of 3')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(gallery).toHaveCount(0);
+
+  await card.getByRole('button', { name: 'More like this' }).click();
+  await expect(
+    log.getByText('Show me more like the Stoneware Teapot, 1.2 litres.', {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    log.getByText('Here are three more stoneware teapots.'),
+  ).toBeVisible();
+});
+
 test('a reply draws an interface the person edits and presses', async ({
   page,
 }, info) => {

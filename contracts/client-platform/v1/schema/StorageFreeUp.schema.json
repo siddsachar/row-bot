@@ -1,0 +1,63 @@
+{
+  "$defs": {
+    "StorageFreeUpItem": {
+      "additionalProperties": false,
+      "properties": {
+        "size_bytes": {
+          "minimum": 0,
+          "title": "Size Bytes",
+          "type": "integer"
+        },
+        "words": {
+          "maxLength": 200,
+          "title": "Words",
+          "type": "string"
+        }
+      },
+      "required": [
+        "words",
+        "size_bytes"
+      ],
+      "title": "StorageFreeUpItem",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "What Free up deletes in an area by the clean-up rule: before (what will go) or after (what went).",
+  "properties": {
+    "area_id": {
+      "enum": [
+        "chats",
+        "models",
+        "learning",
+        "sandboxes",
+        "videos",
+        "backups",
+        "logs",
+        "duplicates"
+      ],
+      "title": "Area Id",
+      "type": "string"
+    },
+    "goes": {
+      "items": {
+        "$ref": "#/$defs/StorageFreeUpItem"
+      },
+      "maxItems": 20,
+      "title": "Goes",
+      "type": "array"
+    },
+    "size_bytes": {
+      "minimum": 0,
+      "title": "Size Bytes",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "area_id",
+    "goes",
+    "size_bytes"
+  ],
+  "title": "StorageFreeUp",
+  "type": "object"
+}

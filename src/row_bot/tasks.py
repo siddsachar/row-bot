@@ -58,6 +58,9 @@ _subtask_depth_var: ContextVar[int] = ContextVar("subtask_depth", default=0)
 # ── Persistence ──────────────────────────────────────────────────────────────
 _DATA_DIR = get_row_bot_data_dir()
 _DATA_DIR.mkdir(parents=True, exist_ok=True)
+# Two connections switching a new file to WAL at once: SQLite refuses one at once,
+# without waiting ("database is locked"), so connections switch one at a time.
+_WAL_SWITCH_LOCK = threading.Lock()
 _DB_PATH = str(get_tasks_db_path())
 _OLD_WF_DB = str(_DATA_DIR / "workflows.db")
 _TASK_CONFIG_PATH = str(_DATA_DIR / "task_config.json")
@@ -375,7 +378,8 @@ def _raw_conn() -> sqlite3.Connection:
     conn = sqlite3.connect(_DB_PATH, check_same_thread=False)
     try:
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
+        with _WAL_SWITCH_LOCK:
+            conn.execute("PRAGMA journal_mode=WAL")
         return conn
     except Exception:
         conn.close()
@@ -1376,13 +1380,15 @@ def get_task(task_id: str) -> dict | None:
 @_schema_retry
 def list_tasks() -> list[dict]:
     conn = _get_conn()
-    rows = conn.execute(
-        "SELECT t.*, "
-        "(SELECT r.status FROM task_runs r WHERE r.task_id = t.id "
-        " ORDER BY r.started_at DESC LIMIT 1) AS last_status "
-        "FROM tasks t ORDER BY t.sort_order, t.created_at"
-    ).fetchall()
-    conn.close()
+    try:
+        rows = conn.execute(
+            "SELECT t.*, "
+            "(SELECT r.status FROM task_runs r WHERE r.task_id = t.id "
+            " ORDER BY r.started_at DESC LIMIT 1) AS last_status "
+            "FROM tasks t ORDER BY t.sort_order, t.created_at"
+        ).fetchall()
+    finally:
+        conn.close()
     return [_row_to_dict(r) for r in rows]
 
 
@@ -4536,6 +4542,20 @@ def _person_payload_of(approval: Mapping[str, Any] | None) -> dict | None:
     return payload if isinstance(payload, dict) and payload.get("person_only") and payload.get("binding") else None
 
 
+def waits_for_app(resume_token: str) -> bool:
+    """Whether a pending approval request is a payment's card, which only Row-Bot's own app answers (D3)."""
+
+    from row_bot.tools.approval_gate import app_only_card
+
+    conn = _get_conn()
+    try:
+        row = conn.execute("SELECT approval_payload_json FROM approval_requests WHERE resume_token = ? "
+                           "AND status = 'pending'", (resume_token,)).fetchone()
+    finally:
+        conn.close()
+    return row is not None and app_only_card(row[0])
+
+
 @_publishes_live("approvals", "conversations")
 @_schema_retry
 def create_approval_request(
@@ -4726,9 +4746,13 @@ def cancel_agent_run_approvals(agent_run_id: str) -> int:
 @_schema_retry
 def respond_to_approval(resume_token: str, approved: bool,
                          note: str = "",
-                         source: str = "web",
+                         source: str = "",
                          answer: dict | None = None) -> bool:
     """Approve or deny a pending request. Returns True if found and processed.
+
+    *source* says who answered: ``approval_gate.APP_SOURCE`` for Row-Bot's own app, a chat app its own name. A
+    payment's card is answered only by the app (D3), so an answer that doesn't say it came from the app leaves it
+    waiting.
 
     Row-Bot's question (N4) takes ``answer`` instead (``questions.answer`` or ``questions.skipped``); a denial
     skips it. An approval never answers a question and an answer never approves an action: either is refused.
@@ -4744,7 +4768,13 @@ def respond_to_approval(resume_token: str, approved: bool,
 
     r = dict(row)
     from row_bot import questions
+    from row_bot.tools.approval_gate import APP_SOURCE, app_only_card
 
+    if source != APP_SOURCE and app_only_card(r.get("approval_payload_json")):
+        # A payment's card is answered only in Row-Bot's own app (D3): a chat app's yes or no leaves it waiting.
+        conn.close()
+        logger.info("Approval %s is a payment's: answered only in the app, not from %s", r["id"], source)
+        return False
     asked = questions.stored_question(r.get("approval_payload_json"))
     if asked is None and answer is not None:
         conn.close()

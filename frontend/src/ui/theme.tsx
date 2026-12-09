@@ -17,10 +17,43 @@ const ThemeContext = createContext<{
   preference: ThemePreference;
   update: (patch: Partial<ThemePreference>) => void;
 } | null>(null);
-export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [preference, setPreference] = useState(() => bootstrapTheme(TOKENS));
+function remember(preference: ThemePreference) {
+  try {
+    localStorage.setItem(THEME_KEY, JSON.stringify(preference));
+  } catch {
+    /* Session-only preference remains usable. */
+  }
+}
+
+/**
+ * The look, applied before the first paint from this browser's copy. With
+ * ``saved`` (the server's, SB2) it follows the server, which keeps the
+ * person's choice for every address and browser, and ``save`` keeps each
+ * change there; a choice made before the server kept one is handed to it once.
+ */
+export function ThemeProvider({
+  children,
+  saved,
+  save,
+}: {
+  children: ReactNode;
+  saved?: ThemePreference | null;
+  save?: (preference: ThemePreference) => Promise<unknown>;
+}) {
+  const [preference, setPreference] = useState(() =>
+    bootstrapTheme(TOKENS, saved ?? undefined),
+  );
   const preferenceRef = useRef(preference);
   preferenceRef.current = preference;
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    if (saved) remember(preferenceRef.current);
+    else if (save && localStorage.getItem(THEME_KEY) !== null)
+      void save(preferenceRef.current).catch(() => undefined);
+    // Once, at start: later changes go through update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     const scheme = matchMedia('(prefers-color-scheme: dark)');
     const transparency = matchMedia('(prefers-reduced-transparency: reduce)');
@@ -50,11 +83,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       version: 1,
     });
     preferenceRef.current = next;
-    try {
-      localStorage.setItem(THEME_KEY, JSON.stringify(next));
-    } catch {
-      /* Session-only preference remains usable. */
-    }
+    remember(next);
+    void saveRef.current?.(next).catch(() => undefined);
     setPreference(next);
   }
   return (

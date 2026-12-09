@@ -515,6 +515,7 @@ def test_download_is_explicit_and_status_probe_is_cache_only(monkeypatch, tmp_pa
     import huggingface_hub
     import row_bot.embedding_providers as embedding_providers
 
+    monkeypatch.setenv("ROW_BOT_DOWNLOADS_DIR", str(tmp_path / "models"))
     calls = []
 
     def _snapshot_download(**kwargs):
@@ -541,6 +542,32 @@ def test_download_is_explicit_and_status_probe_is_cache_only(monkeypatch, tmp_pa
     assert calls[1]["local_files_only"] is False
     assert calls[1]["force_download"] is True
     assert set(calls[1]["ignore_patterns"]) == {"gguf/*", "onnx/*", "openvino/*"}
+    # Both look in, and download into, Row-Bot's models folder (S10), which Storage counts and a move takes.
+    own = str(tmp_path / "models" / "cache" / "embeddings")
+    assert calls[0]["cache_dir"] == own and calls[1]["cache_dir"] == own
+
+
+def test_a_model_downloaded_before_5_5_is_still_found_where_it_is(monkeypatch, tmp_path):
+    """A model in the shared Hugging Face cache from before S10 is used there, not downloaded again or moved."""
+    import huggingface_hub
+    from huggingface_hub.errors import LocalEntryNotFoundError
+    import row_bot.embedding_providers as embedding_providers
+
+    monkeypatch.setenv("ROW_BOT_DOWNLOADS_DIR", str(tmp_path / "models"))
+    shared = tmp_path / "shared-hf-cache" / "snapshot"
+    calls = []
+
+    def _snapshot_download(**kwargs):
+        calls.append(kwargs)
+        if kwargs.get("cache_dir"):
+            raise LocalEntryNotFoundError("not in Row-Bot's folder")
+        return str(shared)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", _snapshot_download)
+
+    assert embedding_providers._cached_snapshot("mxbai-large-v1") == shared
+    assert [call.get("cache_dir") for call in calls] == [str(tmp_path / "models" / "cache" / "embeddings"), None]
+    assert all(call["local_files_only"] is True for call in calls)
 
 
 def test_download_reuses_cached_snapshot_without_network(monkeypatch, tmp_path):

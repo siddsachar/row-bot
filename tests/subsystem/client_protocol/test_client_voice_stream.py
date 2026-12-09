@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import struct
+import threading
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -137,6 +138,25 @@ def test_a_signed_out_device_loses_its_open_voice_socket(service):
                 while True:  # Nothing more arrives: the server closes the socket.
                     socket.receive_text()
     service.close_voice()
+
+
+def test_speech_sent_while_the_host_loads_its_models_is_heard_from_its_first_frame(voice):
+    # A cold start: the client sends what the person said from the microphone's opening, before the host
+    # has loaded its speech models and said it listens. All of it must reach speech to text.
+    warming = threading.Event()
+    voice.stt.warm = lambda: warming.wait(5)
+    voice.service.stream_factory = ScriptedAgentStream((("token", "Paris."), ("done", None))).stream
+    started = _start(voice.client, voice.headers, voice.conversation, voice.body)
+    speech = [VOICED] * 30
+    with voice.client.websocket_connect(STREAM, headers={"Origin": "http://localhost"}) as socket:
+        socket.send_text(json.dumps({"type": "hello", "ticket": started["ticket"]}))
+        for frame in speech + [SILENT] * 20:
+            socket.send_bytes(frame)
+        warming.set()
+        _until(socket, "ready")
+        assert _caption(socket, role="user", final=True)["text"] == "Synthetic spoken request"
+        socket.send_text(json.dumps({"type": "end"}))
+    assert bytes(voice.stt.streams[0].audio).startswith(b"".join(speech))
 
 
 @pytest.mark.slow

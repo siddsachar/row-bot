@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS payments (
     id TEXT PRIMARY KEY, payee_host TEXT NOT NULL, payee_name TEXT NOT NULL, currency TEXT NOT NULL,
     total_minor INTEGER NOT NULL, items TEXT NOT NULL, way TEXT NOT NULL, origin TEXT NOT NULL,
     allowance_id TEXT NOT NULL, from_content INTEGER NOT NULL, category TEXT NOT NULL, status TEXT NOT NULL,
-    reason TEXT NOT NULL, reference TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+    reason TEXT NOT NULL, reference TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL,
+    chat_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, payment_id TEXT NOT NULL, at REAL NOT NULL, status TEXT NOT NULL,
     detail TEXT NOT NULL);
@@ -38,6 +39,8 @@ CREATE TABLE IF NOT EXISTS allowances (
 
 # Held while a payment is decided and approved, so two can't both fit in what's left of a limit.
 lock = threading.RLock()
+# Stores already given the columns added since the preview began (PAY2's chat_id).
+_UPGRADED: set[Path] = set()
 
 
 def _path() -> Path:
@@ -53,10 +56,21 @@ def _db() -> Iterator[sqlite3.Connection]:
         try:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(_SCHEMA)
+            _upgrade(connection)
             with connection:
                 yield connection
         finally:
             connection.close()
+
+
+def _upgrade(connection: sqlite3.Connection) -> None:
+    path = _path()
+    if path in _UPGRADED:
+        return
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(payments)")}
+    if "chat_id" not in columns:
+        connection.execute("ALTER TABLE payments ADD COLUMN chat_id TEXT NOT NULL DEFAULT ''")
+    _UPGRADED.add(path)
 
 
 def _payment(row: sqlite3.Row | tuple) -> Payment:
@@ -72,8 +86,9 @@ _COLUMNS = ("id, payee_host, payee_name, currency, total_minor, items, way, orig
             "category, status, reason, reference")
 
 
-def quote(payment: Payment, *, now: float | None = None) -> Payment:
-    """Record a payment as quoted; one already recorded under its id comes back as it is (never quoted twice)."""
+def quote(payment: Payment, *, now: float | None = None, chat_id: str = "") -> Payment:
+    """Record a payment as quoted; one already recorded under its id comes back as it is (never quoted twice).
+    *chat_id* is the conversation it was asked in ("" outside one)."""
 
     at = time.time() if now is None else now
     items = json.dumps([[item.name, item.price.minor, item.price.currency] for item in payment.items],
@@ -82,14 +97,25 @@ def quote(payment: Payment, *, now: float | None = None) -> Payment:
         found = db.execute(f"SELECT {_COLUMNS} FROM payments WHERE id = ?", (payment.id,)).fetchone()
         if found is not None:
             return _payment(found)
-        db.execute(f"INSERT INTO payments ({_COLUMNS}, created_at, updated_at) VALUES "
-                   "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'quoted', '', '', ?, ?)",
+        db.execute(f"INSERT INTO payments ({_COLUMNS}, created_at, updated_at, chat_id) VALUES "
+                   "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'quoted', '', '', ?, ?, ?)",
                    (payment.id, payment.payee.host, payment.payee.name, payment.total.currency,
                     payment.total.minor, items, payment.way, payment.origin, payment.allowance_id,
-                    int(payment.from_content), payment.category, at, at))
+                    int(payment.from_content), payment.category, at, at, str(chat_id or "")))
         db.execute("INSERT INTO events (payment_id, at, status, detail) VALUES (?, ?, 'quoted', '')",
                    (payment.id, at))
     return get(payment.id)  # type: ignore[return-value]
+
+
+def in_chat(chat_id: str) -> list[Payment]:
+    """The payments asked in conversation *chat_id*, oldest first."""
+
+    if not chat_id:
+        return []
+    with _db() as db:
+        rows = db.execute(f"SELECT {_COLUMNS} FROM payments WHERE chat_id = ? ORDER BY created_at",
+                          (chat_id,)).fetchall()
+    return [_payment(row) for row in rows]
 
 
 def get(payment_id: str) -> Payment | None:
@@ -126,6 +152,15 @@ def with_status(statuses: Iterable[str]) -> list[Payment]:
     return [_payment(row) for row in rows]
 
 
+def recent(limit: int = 50) -> list[tuple[Payment, float]]:
+    """The latest payments, newest first, each with when it was asked (Settings › Payments)."""
+
+    with _db() as db:
+        rows = db.execute(f"SELECT {_COLUMNS}, created_at FROM payments ORDER BY created_at DESC LIMIT ?",
+                          (limit,)).fetchall()
+    return [(_payment(row), float(row[14])) for row in rows]
+
+
 def unsettled(payee_host: str, *, leaving_out: str = "") -> list[Payment]:
     """Payments to *payee_host* that were sent, or may have been, with no clear answer yet; oldest first."""
 
@@ -144,12 +179,15 @@ def events(payment_id: str) -> list[tuple[str, str]]:
                           (payment_id,)).fetchall()
 
 
-def spent(currency: str, since: float, *, allowance_id: str = "", leaving_out: str = "") -> int:
-    """Minor units approved or paid (or perhaps paid) since *since*, in one currency; for one allowance if given."""
+def spent(currency: str, since: float, *, allowance_id: str = "", leaving_out: str = "",
+          statuses: Iterable[str] = SPENDING) -> int:
+    """Minor units approved or paid (or perhaps paid) since *since*, in one currency; for one allowance if given.
+    *statuses* narrows it (``("unsure",)``: what may have gone through)."""
 
+    counted = tuple(statuses)
     query = ("SELECT COALESCE(SUM(total_minor), 0) FROM payments WHERE currency = ? AND created_at >= ? AND id != ? "
-             f"AND status IN ({', '.join('?' for _ in SPENDING)})")
-    values: list[object] = [currency, since, leaving_out, *SPENDING]
+             f"AND status IN ({', '.join('?' for _ in counted)})")
+    values: list[object] = [currency, since, leaving_out, *counted]
     if allowance_id:
         query += " AND allowance_id = ?"
         values.append(allowance_id)
@@ -176,6 +214,13 @@ def allowances() -> list[Allowance]:
     return [Allowance(payee_host=host, per_payment=Money(each, currency), per_month=Money(month, currency),
                       ends_at=ends_at, id=aid, paused=bool(paused), created_at=created)
             for aid, host, currency, each, month, ends_at, paused, created in rows]
+
+
+def pause_allowance(allowance_id: str, paused: bool) -> bool:
+    """Pause or resume one allowance; whether it exists."""
+
+    with _db() as db:
+        return db.execute("UPDATE allowances SET paused = ? WHERE id = ?", (int(paused), allowance_id)).rowcount > 0
 
 
 def remove_allowance(allowance_id: str) -> None:

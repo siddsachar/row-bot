@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -125,6 +126,49 @@ it('shows the download of ffmpeg the first time, with its progress and Stop', as
   ).toHaveAttribute('value', '0.4');
   expect(within(card).getByRole('button', { name: 'Stop' })).toBeEnabled();
   expect(within(card).queryByText('Details')).toBeNull();
+});
+
+type Page = Awaited<ReturnType<VideoEditIo['load']>>;
+
+it('answers from a read in flight however often it is asked again, then reads once more', async () => {
+  const reads: { signal: AbortSignal; answer: (page: Page) => void }[] = [];
+  const downloading = view({
+    status: 'getting_ffmpeg',
+    progress: 0.4,
+    download_received: 12 * 1024 * 1024,
+    download_total: 30 * 1024 * 1024,
+  });
+  const edits: VideoEditIo = {
+    ...io([downloading]),
+    load: vi.fn<VideoEditIo['load']>(
+      (_scope, signal) =>
+        new Promise<Page>((answer, fail) => {
+          reads.push({ signal, answer });
+          signal.addEventListener('abort', () =>
+            fail(new DOMException('Aborted', 'AbortError')),
+          );
+        }),
+    ),
+  };
+  renderCard(edits);
+  await waitFor(() => expect(reads).toHaveLength(1));
+
+  // Asked again and again while the first read is out (as live events do).
+  for (let ask = 0; ask < 3; ask += 1)
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise((settle) => setTimeout(settle, 0));
+    });
+  expect(reads).toHaveLength(1);
+  expect(reads[0].signal.aborted).toBe(false);
+
+  await act(async () => reads[0].answer({ items: [downloading], running: 0 }));
+  expect(
+    await screen.findByRole('group', {
+      name: 'Getting ffmpeg for video editing: Downloading · 12 MB of 30 MB',
+    }),
+  ).toBeInTheDocument();
+  await waitFor(() => expect(reads).toHaveLength(2));
 });
 
 it('keeps following the edit when the settled card replaces the live one', async () => {

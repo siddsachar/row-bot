@@ -125,6 +125,29 @@ _PASTE_SCRIPT = """(text) => {
 }"""
 _IDENTITY_FILE = "row-bot-identity.json"
 # Fields Row-Bot never types into; the person does, in the pane.
+# A shop's card fields (its own, or a payment provider's frame), by autocomplete first, then common names.
+_CARD_FIELDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("number", ('input[autocomplete="cc-number"]', 'input[name="cardnumber"]', 'input[name*="card-number" i]',
+                'input[name*="card_number" i]', 'input[id*="card-number" i]',
+                'input[data-elements-stable-field-name="cardNumber"]')),
+    ("expiry", ('input[autocomplete="cc-exp"]', 'input[name="exp-date"]', 'input[name*="expiry" i]',
+                'input[data-elements-stable-field-name="cardExpiry"]')),
+    ("exp_month", ('input[autocomplete="cc-exp-month"]',)),
+    ("exp_year", ('input[autocomplete="cc-exp-year"]',)),
+    ("cvc", ('input[autocomplete="cc-csc"]', 'input[name="cvc"]', 'input[name*="cvv" i]', 'input[name*="cvc" i]',
+             'input[data-elements-stable-field-name="cardCvc"]')),
+    ("name", ('input[autocomplete="cc-name"]',)),
+    ("postal_code", ('input[name="postal"]', 'input[autocomplete="billing postal-code"]')),
+)
+
+
+def _card_value(kind: str, card: dict[str, str]) -> str:
+    if kind == "expiry":
+        month, year = card.get("exp_month", ""), card.get("exp_year", "")
+        return f"{month} / {year[-2:]}" if month and year else ""
+    return card.get(kind, "")
+
+
 _SECRET_JS = r"""
 () => {
   const seen = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
@@ -1577,6 +1600,49 @@ class BrowserEngine:
                 return str(tab.page.url or ""), "\n\n".join(part.strip() for part in parts if part.strip())
 
         return self._run(run, timeout=60.0)
+
+    def asks_for_card(self, chat_id: str) -> bool:
+        """Whether the conversation's page (or one of its frames) shows card fields to fill."""
+
+        if not self.running:
+            self.ensure_started()
+        return self._run(lambda: self._check_secret(str(chat_id)), timeout=30.0) == "card"
+
+    def fill_card(self, chat_id: str, card: dict[str, str]) -> bool:
+        """Put a one-time card into the page's card fields (its payment frames too), from memory: whether the
+        number, expiry and security code all went in. The values go only into the fields; nothing is returned,
+        logged or kept (``payments/link.py``)."""
+
+        if not self.running:
+            self.ensure_started()
+
+        async def run() -> bool:
+            chat = self._chat(chat_id)
+            assert chat.lock is not None
+            async with chat.lock:
+                tab = await self._agent_tab(chat)
+                filled: set[str] = set()
+                for frame in list(tab.page.frames):
+                    for kind, selectors in _CARD_FIELDS:
+                        value = _card_value(kind, card)
+                        if not value or kind in filled:
+                            continue
+                        for selector in selectors:
+                            try:
+                                field = frame.locator(selector).first
+                                if await field.count() and await field.is_visible():
+                                    await field.fill(value, timeout=ACTION_TIMEOUT_MS)
+                                    filled.add(kind)
+                                    break
+                            except Exception:
+                                continue
+                expiry = "expiry" in filled or {"exp_month", "exp_year"} <= filled
+                return "number" in filled and "cvc" in filled and expiry
+
+        try:
+            return bool(self._run(run, timeout=60.0))
+        finally:
+            card.clear()
 
     def extract(self, chat_id: str, ref: str | None = None) -> str:
         """The text of the conversation's page (or one element), bounded."""

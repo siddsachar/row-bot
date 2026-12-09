@@ -28,6 +28,10 @@ export type Context = {
   title: string;
   /** The surface's sources: values filled in on this computer, never sent with a press. */
   sources: readonly string[];
+  /** The chat the surface belongs to ('' when none). */
+  conversationId: string;
+  /** Send words as the person's message in the chat (a product card's buttons); absent off the chat. */
+  say?: (words: string) => void;
 };
 
 /** A value of the surface, in words. */

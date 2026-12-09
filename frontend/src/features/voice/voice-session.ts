@@ -94,7 +94,42 @@ export type VoiceSnapshot = {
   fallbacks: VoiceFallback[];
   /** The chosen microphone or speaker isn't connected, so the default is used (or no microphone is left). */
   device: DeviceNotice | null;
+  /** The microphone is waiting on the person's permission prompt (VF4). */
+  askingMic?: boolean;
 };
+
+/** How long the microphone may take to open before the bar says it waits for permission (VF4). */
+const ASKING_AFTER_MS = 1000;
+
+/**
+ * Watch the microphone opening: when it takes long enough that the person is
+ * answering a permission prompt, `asking` says so until `done()`, and `done()`
+ * returns true. The first ticket lasts 30 s, so the caller then gets a fresh
+ * one (VF4).
+ */
+export function askingForMic(asking: (on: boolean) => void) {
+  let waited = false;
+  const timer = setTimeout(() => {
+    waited = true;
+    asking(true);
+  }, ASKING_AFTER_MS);
+  return {
+    done() {
+      clearTimeout(timer);
+      if (waited) asking(false);
+      return waited;
+    },
+  };
+}
+
+/**
+ * What the microphone hears before the host is ready (it loads its speech
+ * models first): up to 15 s of 20 ms frames, sent once it listens, so the
+ * first words of a cold start are not lost.
+ */
+const BACKLOG_FRAMES = 750;
+/** Unsent audio past which live frames are dropped rather than queued, to keep latency low. */
+const SEND_LIMIT = 64 * 1024;
 
 /** A chosen cloud service standing in for: "listen" (speech to text) or "speak" (its voice). */
 export type VoiceFallback = { part: 'listen' | 'speak'; company: string };
@@ -189,6 +224,10 @@ export class VoiceSession {
   private levelAt = 0;
   private share: VoiceShare;
   private presence: VoicePresence | null = null;
+  /** The microphone's frames from its opening until the host first listens; then null. */
+  private backlog: ArrayBuffer[] | null = [];
+  /** How much of that backlog may still sit unsent, so live audio behind it is not dropped. */
+  private draining = 0;
 
   constructor(
     private deps: VoiceSessionDeps,
@@ -216,6 +255,8 @@ export class VoiceSession {
   }
 
   async start() {
+    let ticket = this.firstTicket;
+    const asking = askingForMic((askingMic) => this.set({ askingMic }));
     try {
       await this.audio.startCapture({
         frame: (pcm) => this.sendAudio(pcm),
@@ -223,8 +264,17 @@ export class VoiceSession {
         device: (device) => this.set({ device }),
       });
     } catch (error) {
+      asking.done();
       this.finish(microphoneError(error));
       return;
+    }
+    if (asking.done() && !this.ended) {
+      try {
+        ticket = await this.deps.ticket();
+      } catch {
+        this.finish('disconnected');
+        return;
+      }
     }
     if (this.ended) return;
     this.presence = new VoicePresence({
@@ -237,7 +287,7 @@ export class VoiceSession {
       idle: () => this.send({ type: 'playback', state: 'idle' }),
       level: (level) => setBuddyVoiceLevel(level),
     });
-    this.connect(this.firstTicket);
+    this.connect(ticket);
     void this.holdWakeLock();
   }
 
@@ -307,6 +357,7 @@ export class VoiceSession {
         const orb = String(event.state) as VoiceOrb;
         this.set({ orb, muted: Boolean(event.muted) });
         if (orb === 'paused') this.audio.pauseCapture();
+        if (orb !== 'connecting') this.sendBacklog();
         break;
       }
       case 'caption':
@@ -417,6 +468,13 @@ export class VoiceSession {
   }
 
   private sendAudio(pcm: ArrayBuffer) {
+    if (this.backlog) {
+      // Still connecting: keep what the person says until the host can hear it.
+      if (this.snapshot.muted) return;
+      this.backlog.push(pcm);
+      if (this.backlog.length > BACKLOG_FRAMES) this.backlog.shift();
+      return;
+    }
     const socket = this.socket;
     if (
       socket?.readyState !== OPEN ||
@@ -426,8 +484,24 @@ export class VoiceSession {
     )
       return;
     // Keep latency low on a slow link: drop audio rather than queue it.
-    if (socket.bufferedAmount > 64 * 1024) return;
+    if (socket.bufferedAmount > SEND_LIMIT + this.draining) return;
+    if (socket.bufferedAmount <= SEND_LIMIT) this.draining = 0;
     socket.send(pcm);
+  }
+
+  /** The host listens for the first time: what was said meanwhile goes first, all of it, in order. */
+  private sendBacklog() {
+    const frames = this.backlog;
+    this.backlog = null;
+    const socket = this.socket;
+    if (
+      !frames ||
+      socket?.readyState !== OPEN ||
+      this.snapshot.orb !== 'listening'
+    )
+      return;
+    frames.forEach((pcm) => socket.send(pcm));
+    this.draining = frames.length * (frames[0]?.byteLength ?? 0);
   }
 
   private send(message: Record<string, unknown>) {
@@ -477,6 +551,7 @@ export class VoiceSession {
   private finish(code: string) {
     if (this.ended) return;
     this.ended = true;
+    this.backlog = null;
     // However it ends, the host's lease goes too, so voice can start again.
     this.stopped = this.deps.stop().catch(() => undefined);
     const socket = this.socket;

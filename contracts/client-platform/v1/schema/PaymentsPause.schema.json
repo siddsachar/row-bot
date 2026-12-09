@@ -1,0 +1,14 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "paused": {
+      "title": "Paused",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "paused"
+  ],
+  "title": "PaymentsPause",
+  "type": "object"
+}

@@ -1323,8 +1323,11 @@ async def _handle_dm(
                         await say(f"{action} — {task_approval['task_name']}",
                                   **reply_kwargs)
                 else:
-                    await say("⚠️ Could not process approval — it may have expired.",
-                              **reply_kwargs)
+                    from row_bot.channels import approval as approval_helpers
+
+                    await say(approval_helpers.not_taken_text(
+                        task_approval["resume_token"], "⚠️ Could not process approval — it may have expired."),
+                        **reply_kwargs)
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
                 await say(f"⚠️ Error processing approval: {exc}",
@@ -1610,7 +1613,20 @@ def _surface_button_messages(thread_id: str) -> list[dict[str, Any]]:
 
 async def _send_slack_surface_buttons(client, channel_id: str, thread_id: str, *,
                                       thread_ts: str | None = None) -> None:
-    """After a reply that drew an interface, its buttons; nothing when it has none."""
+    """After a reply that drew an interface, the photos of the products it showed (one upload, numbered as the
+    words number them), then its buttons; nothing when it has neither."""
+    from row_bot.channels import surface_buttons
+
+    for album in await asyncio.to_thread(surface_buttons.albums, thread_id):
+        try:
+            await client.files_upload_v2(
+                channel=channel_id,
+                file_uploads=[{"content": photo.data, "filename": photo.filename, "title": photo.caption}
+                              for photo in album],
+                **({"thread_ts": thread_ts} if thread_ts else {}),
+            )
+        except Exception:
+            log.warning("A reply's product photos could not be sent to Slack", exc_info=True)
     for message in _surface_button_messages(thread_id):
         try:
             await client.chat_postMessage(channel=channel_id, **message,
@@ -1711,17 +1727,22 @@ async def _handle_approval_button(body: dict, client, *, approved: bool) -> None
             pass
         return
 
-    task_name = info.get("task_name", "Task")
-    status_text = f"{'Approved ✅' if approved else 'Denied ❌'} — {task_name}"
+    from row_bot.channels import approval as approval_helpers
 
-    # Edit the message to show resolution (remove buttons)
-    try:
-        await client.chat_update(
-            channel=channel_id, ts=msg_ts,
-            text=status_text, blocks=[],
-        )
-    except Exception as exc:
-        log.warning("Failed to update Slack approval message: %s", exc)
+    # A payment's card is answered only in the app (D3): it is never marked answered here.
+    in_app = approval_helpers.waits_for_app(info["resume_token"])
+    if not in_app:
+        task_name = info.get("task_name", "Task")
+        status_text = f"{'Approved ✅' if approved else 'Denied ❌'} — {task_name}"
+
+        # Edit the message to show resolution (remove buttons)
+        try:
+            await client.chat_update(
+                channel=channel_id, ts=msg_ts,
+                text=status_text, blocks=[],
+            )
+        except Exception as exc:
+            log.warning("Failed to update Slack approval message: %s", exc)
 
     # Run respond_to_approval in executor to avoid blocking
     try:
@@ -1736,10 +1757,18 @@ async def _handle_approval_button(body: dict, client, *, approved: bool) -> None
             ),
         )
         if not result:
+            reply = approval_helpers.not_taken_text(
+                info["resume_token"], "⚠️ Could not process approval — it may have expired.")
+            if in_app and reply == approval_helpers.PAYMENT_IN_APP:
+                try:
+                    await client.chat_update(channel=channel_id, ts=msg_ts,
+                                             text=approval_helpers.PAYMENT_CARD_WAITS, blocks=[])
+                except Exception:
+                    log.debug("Could not edit a Slack payment card", exc_info=True)
             try:
                 await client.chat_postMessage(
                     channel=channel_id,
-                    text="⚠️ Could not process approval — it may have expired.",
+                    text=reply,
                     **({"thread_ts": info["thread_ts"]} if info.get("thread_ts") else {}),
                 )
             except Exception:

@@ -305,9 +305,10 @@ def test_the_server_start_restores_first_and_listens_on_loopback(tmp_path):
     report = json.loads(result.stdout.strip().splitlines()[-1])
     assert report["host"] == "127.0.0.1"
     assert report["proxy_headers"] is False
-    # Nothing that opens the profile was loaded when the restore ran.
+    # Nothing that opens the profile was loaded when the restore ran. log_redaction (PAY2) protects the console's
+    # handler first: it imports only logging and re, and opens nothing.
     assert report["loaded"] == ["row_bot", "row_bot.brand", "row_bot.data_folder_lock", "row_bot.data_paths",
-                                "row_bot.profile_restore", "row_bot.version"]
+                                "row_bot.log_redaction", "row_bot.profile_restore", "row_bot.version"]
     assert _rows(target / "threads.db", "SELECT title FROM threads") == [("Kept conversation",)]
 
 

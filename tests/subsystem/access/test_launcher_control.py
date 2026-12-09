@@ -16,6 +16,7 @@ from row_bot.access.launcher_control import (
     request_launcher_relaunch,
     request_launcher_restart,
     request_open_window,
+    request_quit,
 )
 
 
@@ -159,6 +160,66 @@ def test_open_window_needs_its_own_token_which_opens_nothing_else() -> None:
             _post(port, server.open_token, "b" * 24, "/v1/shutdown-launcher")
         assert widened.value.code == 403
         assert not shutdown.is_set()
+    finally:
+        server.stop()
+
+
+def test_quit_needs_its_own_token_which_does_nothing_else() -> None:
+    """VF8: the quit token, published in the data folder, quits and opens or restarts nothing."""
+    quit_asked = threading.Event()
+    opened = threading.Event()
+    shutdown = threading.Event()
+    restarted = threading.Event()
+    server = LauncherControlServer(
+        restarted.set,
+        shutdown_launcher=shutdown.set,
+        open_window=lambda: opened.set() or True,
+        quit_launcher=quit_asked.set,
+        secret="s" * 43,
+    )
+    port = server.start()
+    try:
+        assert len({server.quit_token, server.open_token, server.secret}) == 3
+        for index, path in enumerate(("/v1/open-window", "/v1/shutdown-launcher", "/v1/restart-child")):
+            with pytest.raises(urllib.error.HTTPError) as widened:
+                _post(port, server.quit_token, f"{index}" * 24, path)
+            assert widened.value.code == 403
+        for index, token in enumerate((server.open_token, server.secret)):
+            with pytest.raises(urllib.error.HTTPError) as other:
+                _post(port, token, f"q{index}" * 12, "/v1/quit")
+            assert other.value.code == 403
+        assert not quit_asked.is_set()
+        assert request_quit(port, server.quit_token) is LauncherControlStatus.ACCEPTED
+        assert quit_asked.wait(2)
+        assert not (opened.is_set() or shutdown.is_set() or restarted.is_set())
+    finally:
+        server.stop()
+
+
+def test_quit_is_refused_without_its_token_or_from_a_web_page() -> None:
+    """VF8: no token, a wrong one, or a browser page's request (it carries an Origin) never quits."""
+    quit_asked = threading.Event()
+    server = LauncherControlServer(lambda: None, quit_launcher=quit_asked.set)
+    port = server.start()
+
+    def post(headers: dict[str, str]) -> int:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/quit", data=b"", method="POST", headers=headers
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=2) as response:
+                return int(response.status)
+        except urllib.error.HTTPError as error:
+            return error.code
+
+    try:
+        assert post({LAUNCHER_CONTROL_NONCE_HEADER: "n" * 24}) == 403
+        assert post({"Authorization": "Bearer " + "w" * 43, LAUNCHER_CONTROL_NONCE_HEADER: "o" * 24}) == 403
+        assert post({"Authorization": "Bearer " + server.quit_token, LAUNCHER_CONTROL_NONCE_HEADER: "p" * 24,
+                     "Origin": "https://example.com"}) == 403
+        assert post({"Authorization": "Bearer " + server.quit_token, LAUNCHER_CONTROL_NONCE_HEADER: "r" * 24,
+                     "Origin": "null"}) == 403
+        assert not quit_asked.is_set()
     finally:
         server.stop()
 

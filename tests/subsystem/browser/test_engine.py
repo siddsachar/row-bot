@@ -411,6 +411,11 @@ def test_a_size_the_agent_chose_wins_over_the_pane_until_it_goes_back_to_desktop
     sizes = [params for method, params in tab.session.sent if method == "Emulation.setDeviceMetricsOverride"]
     assert sizes[-1] == {"width": 1280, "height": 800, "deviceScaleFactor": 1.0, "mobile": False}
     assert words.startswith("The page now shows at desktop size: 1280×800 at 1× scale.")
+    # Later steps, with the narrow pane still watching, keep it (V7).
+    engine.act("chat-a", "Open", open_tab, settle=False)
+    engine._run(lambda: engine._follow_live("chat-a"))
+    sizes = [params for method, params in tab.session.sent if method == "Emulation.setDeviceMetricsOverride"]
+    assert sizes[-1]["width"] == 1280
 
     words = engine.set_viewport("desktop", 2, "chat-a")
     sizes = [params for method, params in tab.session.sent if method == "Emulation.setDeviceMetricsOverride"]

@@ -3,6 +3,7 @@ import { FlaskConical } from 'lucide-react';
 import type { SandboxKeep, SandboxKeepChange } from '../../api/types';
 import { Button, Kbd } from '../../ui/primitives';
 import { scheduleWords } from '../home/home-format';
+import { sandboxCalled } from './SandboxNotice';
 
 // Rows shown before "Show the whole change", and a row's length past which it is shortened until then.
 const SHOWN_ROWS = 6;
@@ -67,12 +68,7 @@ function Row({ change, whole }: { change: SandboxKeepChange; whole: boolean }) {
       <dd className="approval-card-change">
         {before && (
           <>
-            <span
-              className="approval-card-before"
-              data-removed={!after || undefined}
-            >
-              {before}
-            </span>
+            <span className="approval-card-before">{before}</span>
             {after && (
               <span className="approval-card-arrow" aria-label="becomes">
                 {' '}
@@ -146,7 +142,7 @@ export default function SandboxKeepCard({
         <strong>Use {what} in your Row-Bot?</strong>
         <small className="approval-card-meta">
           {keep.new ? 'New in your Row-Bot' : 'What changes in your Row-Bot'},
-          from the {keep.name} sandbox:
+          from the {sandboxCalled(keep.name)}:
         </small>
         <dl
           className="approval-card-keep"

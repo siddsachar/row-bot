@@ -29,7 +29,14 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, BotCommand, ReactionTypeEmoji
+from telegram import (
+    BotCommand,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InputMediaPhoto,
+    ReactionTypeEmoji,
+    Update,
+)
 from telegram.error import InvalidToken, NetworkError
 from telegram.ext import (
     Application,
@@ -1458,8 +1465,20 @@ def _surface_keyboards(thread_id: str) -> list[tuple[str, InlineKeyboardMarkup]]
 
 
 async def _send_surface_buttons(chat, thread_id: str, *, message_thread_id: int | None = None) -> None:
-    """After a reply that drew an interface, its buttons; nothing when it has none."""
+    """After a reply that drew an interface, the photos of the products it showed (an album, numbered as the
+    words number them), then its buttons; nothing when it has neither."""
+    from row_bot.channels import surface_buttons
+
     kwargs = {"message_thread_id": message_thread_id} if message_thread_id else {}
+    for album in await asyncio.to_thread(surface_buttons.albums, thread_id):
+        try:
+            if len(album) == 1:
+                await chat.send_photo(photo=album[0].data, caption=album[0].caption, **kwargs)
+            else:
+                await chat.send_media_group([InputMediaPhoto(media=photo.data, caption=photo.caption)
+                                             for photo in album], **kwargs)
+        except Exception:
+            log.warning("A reply's product photos could not be sent to Telegram", exc_info=True)
     for text, keyboard in _surface_keyboards(thread_id):
         try:
             await chat.send_message(text, parse_mode="HTML", reply_markup=keyboard, **kwargs)
@@ -1996,10 +2015,15 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if info is None:
             await query.edit_message_text("ℹ️ This approval is no longer pending.")
             return
-        action = "Approved ✅" if approved else "Denied ❌"
-        await query.edit_message_text(
-            f"{action} — {_escape_html(info['task_name'])}"
-        )
+        from row_bot.channels import approval as approval_helpers
+
+        # A payment's card is answered only in the app (D3): it is never marked answered here.
+        in_app = approval_helpers.waits_for_app(info["resume_token"])
+        if not in_app:
+            action = "Approved ✅" if approved else "Denied ❌"
+            await query.edit_message_text(
+                f"{action} — {_escape_html(info['task_name'])}"
+            )
         # Respond to approval in a thread pool — respond_to_approval
         # calls _resolve_approval_on_channels which may block on
         # other channels' send_outbound (e.g. Slack's fut.result()).
@@ -2015,9 +2039,14 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 ),
             )
             if not result:
-                await update.effective_chat.send_message(
-                    "⚠️ Could not process approval — request may have expired."
-                )
+                reply = approval_helpers.not_taken_text(
+                    info["resume_token"], "⚠️ Could not process approval — request may have expired.")
+                if in_app and reply == approval_helpers.PAYMENT_IN_APP:
+                    try:
+                        await query.edit_message_text(approval_helpers.PAYMENT_CARD_WAITS)
+                    except Exception:
+                        log.debug("Could not edit a Telegram payment card", exc_info=True)
+                await update.effective_chat.send_message(reply)
         except Exception as exc:
             log.error("Task approval error: %s", exc)
             await update.effective_chat.send_message(f"⚠️ Error: {exc}")

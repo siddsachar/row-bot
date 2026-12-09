@@ -1,4 +1,4 @@
-import type { Page, Request, TestInfo } from '@playwright/test';
+import type { Page, Request, Response, TestInfo } from '@playwright/test';
 import {
   accessibility,
   assertNoOverflow,
@@ -132,10 +132,31 @@ async function waitForSettings(page: Page, label: string): Promise<void> {
 function observeConsequentialRequests(page: Page): {
   requests: { method: string; path: string }[];
   appOpenNotes: () => number;
+  appearanceHandovers: () => number;
+  serverAppearance: () => 'unknown' | 'none' | 'kept';
   stop: () => void;
 } {
   const requests: { method: string; path: string }[] = [];
   let appOpenNotes = 0;
+  let appearanceHandovers = 0;
+  // What the server's handshake said it keeps: the handover is allowed only
+  // while it keeps no appearance.
+  let serverAppearance: 'unknown' | 'none' | 'kept' = 'unknown';
+  const handshake = (response: Response) => {
+    const url = new URL(response.url());
+    if (
+      response.request().method() !== 'POST' ||
+      url.pathname !== '/api/v1/handshake' ||
+      !response.ok()
+    )
+      return;
+    void response
+      .json()
+      .then((body: { appearance?: unknown }) => {
+        serverAppearance = body.appearance ? 'kept' : 'none';
+      })
+      .catch(() => undefined);
+  };
   const observe = (request: Request) => {
     const url = new URL(request.url());
     const method = request.method();
@@ -151,13 +172,25 @@ function observeConsequentialRequests(page: Page): {
       JSON.stringify(request.postDataJSON()) === '{"kind":"app_open"}'
     )
       appOpenNotes += 1;
+    // The look this browser chose before the server kept one is handed to it
+    // once at start (SB2): start-up, not the route. The test seeds exactly
+    // that state (a local look, none on the server); the check below allows
+    // it only when the handshake said the server keeps none.
+    else if (method === 'PUT' && url.pathname === '/api/v1/appearance')
+      appearanceHandovers += 1;
     else requests.push({ method, path: url.pathname });
   };
+  page.on('response', handshake);
   page.on('request', observe);
   return {
     requests,
     appOpenNotes: () => appOpenNotes,
-    stop: () => page.off('request', observe),
+    appearanceHandovers: () => appearanceHandovers,
+    serverAppearance: () => serverAppearance,
+    stop: () => {
+      page.off('request', observe);
+      page.off('response', handshake);
+    },
   };
 }
 
@@ -495,8 +528,10 @@ for (const [id, label] of settingsRoutes) {
       await writeEvidence(info, `settings-${id}-request-boundary`, {
         consequential_requests: observation.requests,
         app_open_notes: observation.appOpenNotes(),
+        appearance_handovers: observation.appearanceHandovers(),
+        server_appearance: observation.serverAppearance(),
         allowed_render_requests:
-          'GET/HEAD/OPTIONS, the session handshake and one app-open note',
+          'GET/HEAD/OPTIONS, the session handshake, one app-open note and one appearance handover',
       });
     }
     expect(
@@ -507,6 +542,10 @@ for (const [id, label] of settingsRoutes) {
       observation.appOpenNotes(),
       'A window notes that it opened once',
     ).toBeLessThanOrEqual(1);
+    expect(
+      observation.appearanceHandovers(),
+      'A local look is handed over once, and only to a server that keeps none',
+    ).toBeLessThanOrEqual(observation.serverAppearance() === 'none' ? 1 : 0);
   });
 }
 

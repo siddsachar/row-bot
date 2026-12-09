@@ -777,9 +777,23 @@ def _make_discord_surface_view(buttons: list[tuple[str, str]]):
 
 
 async def _send_discord_surface_buttons(channel, thread_id: str) -> None:
-    """After a reply that drew an interface, its buttons; nothing when it has none."""
+    """After a reply that drew an interface, the photos of the products it showed (one message, numbered as the
+    words number them), then its buttons; nothing when it has neither."""
+    import io
+
     from row_bot.channels import surface_buttons
 
+    try:
+        import discord
+    except Exception:
+        discord = None
+    for album in await asyncio.to_thread(surface_buttons.albums, thread_id) if discord is not None else []:
+        try:
+            await channel.send(" · ".join(photo.caption for photo in album), files=[
+                discord.File(io.BytesIO(photo.data), filename=photo.filename, description=photo.caption)
+                for photo in album])
+        except Exception:
+            log.warning("A reply's product photos could not be sent to Discord", exc_info=True)
     for offer in surface_buttons.offers("discord", thread_id):
         view = _make_discord_surface_view(offer.buttons)
         if view is None:
@@ -961,12 +975,17 @@ async def _handle_discord_task_approval_button(channel, message, *, approved: bo
             pass
         return
 
-    task_name = info.get("task_name", "Task")
-    action = "Approved" if approved else "Denied"
-    try:
-        await message.edit(content=f"{action} - {task_name}", view=None)
-    except Exception:
-        log.debug("Failed to update Discord task approval message", exc_info=True)
+    from row_bot.channels import approval as approval_helpers
+
+    # A payment's card is answered only in the app (D3): it is never marked answered here.
+    in_app = approval_helpers.waits_for_app(info["resume_token"])
+    if not in_app:
+        task_name = info.get("task_name", "Task")
+        action = "Approved" if approved else "Denied"
+        try:
+            await message.edit(content=f"{action} - {task_name}", view=None)
+        except Exception:
+            log.debug("Failed to update Discord task approval message", exc_info=True)
     try:
         from row_bot.tasks import respond_to_approval
 
@@ -980,7 +999,14 @@ async def _handle_discord_task_approval_button(channel, message, *, approved: bo
             ),
         )
         if not result:
-            await channel.send("Could not process approval - it may have expired.")
+            reply = approval_helpers.not_taken_text(
+                info["resume_token"], "Could not process approval - it may have expired.")
+            if in_app and reply == approval_helpers.PAYMENT_IN_APP:
+                try:
+                    await message.edit(content=approval_helpers.PAYMENT_CARD_WAITS, view=None)
+                except Exception:
+                    log.debug("Could not edit a Discord payment card", exc_info=True)
+            await channel.send(reply)
     except Exception as exc:
         log.error("Task approval error (button): %s", exc)
         await channel.send(f"Error processing approval: {exc}")
@@ -1439,8 +1465,10 @@ async def _process_message(client, message, is_mention: bool = False) -> None:
                     await message.channel.send(
                         f"{action} — {task_approval['task_name']}")
                 else:
-                    await message.channel.send(
-                        "⚠️ Could not process approval — it may have expired.")
+                    from row_bot.channels import approval as approval_helpers
+
+                    await message.channel.send(approval_helpers.not_taken_text(
+                        task_approval["resume_token"], "⚠️ Could not process approval — it may have expired."))
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
                 await message.channel.send(

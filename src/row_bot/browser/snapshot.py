@@ -29,6 +29,26 @@ _LINE = re.compile(r"^(?P<indent>\s*)- (?P<body>.*)$")
 _HEAD = re.compile(r'^(?P<role>[A-Za-z][\w-]*)(?: "(?P<name>(?:[^"\\]|\\.)*)")?(?P<rest>.*)$')
 _REF = re.compile(r" \[ref=(?P<ref>(?:f\d+)?e\d+)\]")
 _POINTER = " [cursor=pointer]"
+# A card field's value never reaches the model: a filled one-time card (Link) or the person's own typing.
+_CARD_FIELD = re.compile(r"card|cvc|cvv|csc|security code|expir|mm ?/ ?yy", re.IGNORECASE)
+_DIGIT_RUN = re.compile(r"\d(?:[ -]?\d){12,18}")
+HIDDEN = "[hidden]"
+
+
+def _luhn(digits: str) -> bool:
+    total = 0
+    for index, char in enumerate(reversed(digits)):
+        value = int(char)
+        if index % 2:
+            value = value * 2 - 9 if value > 4 else value * 2
+        total += value
+    return total % 10 == 0
+
+
+def hide_card_numbers(text: str) -> str:
+    """Every run of 13-19 digits that passes the card checksum, hidden."""
+
+    return _DIGIT_RUN.sub(lambda run: HIDDEN if _luhn(re.sub(r"\D", "", run[0])) else run[0], text)
 
 
 @dataclass(frozen=True)
@@ -159,8 +179,10 @@ def compact(raw: str, refs: RefMap, *, max_chars: int = MAX_CHARS) -> tuple[str,
         quoted = f' "{_quote(name)}"' if name else ""
         ref = f" [ref={ours[page_ref]}]" if page_ref else ""
         attributes, suffix = _split_suffix(rest)
+        if role in {"textbox", "spinbutton", "combobox"} and _CARD_FIELD.search(name) and suffix.strip(": "):
+            suffix = f": {HIDDEN}"
         out.append(f"{' ' * depth}- {role}{quoted}{attributes}{ref}{suffix}")
-    text = "\n".join(_strip_empty_containers(out))
+    text = hide_card_numbers("\n".join(_strip_empty_containers(out)))
     if len(text) > max_chars:
         cut = text.rfind("\n", 0, max_chars)
         shown = text[: cut if cut > 0 else max_chars]

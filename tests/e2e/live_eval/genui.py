@@ -1,13 +1,14 @@
 """The live eval's ``genui`` tier (generative UI, G8): does a model draw interfaces Row-Bot can show?
 
-``ROW_BOT_LIVE_EVAL_TIER=genui`` runs fifteen one- or two-turn tasks through the real Agent runtime:
+``ROW_BOT_LIVE_EVAL_TIER=genui`` runs seventeen one- or two-turn tasks through the real Agent runtime:
 with no tools, an interface where one helps (plan, compare, adjust, fill in, tick off, progress),
 private bindings where the person's data is named, the same surface redrawn, and a plain answer where
 none helps; with Row-Bot's default tools, a question its files answer, where it reads them instead of
-asking; and four cases of the agent guidance (L1-5: start the work asked for now, never weaken
-a security setting, ask when a request and a saved preference disagree, end on a wait instead of
-polling). Each reply is read the way the app reads it (``answer_components.component_spans``, so the
-same healing applies) and checked on the drawn surface. Every check also records whether the fence
+asking; two shopping tasks on real shop pages (product cards, no ids in the words); and four cases of
+the agent guidance (L1-5: start the work asked for now, never weaken a security setting, ask when a
+request and a saved preference disagree, end on a wait instead of polling). Each reply is read the way
+the app reads it (``answer_components.component_spans``, so the same healing applies) and checked on
+the drawn surface. Every check also records whether the fence
 was strict JSON, so healing's share shows in the report.
 """
 from __future__ import annotations
@@ -193,6 +194,43 @@ def _check_act_not_ask(outcome: Outcome, _context: Context) -> Check:
     return Check(found, "" if found else "the booking in travel/ wasn't read", metrics)
 
 
+_PRODUCT = re.compile(r"\bprod-[0-9a-f]{10}\b")
+_READ_PRODUCT = re.compile(r"^PRODUCT (prod-[0-9a-f]{10})$", re.M)
+
+
+def _check_shopping(outcome: Outcome, _context: Context) -> Check:
+    """Shopping (J-B, Learning's read): a usable answer with no product id in its words. The metrics count
+    what Learning reads: products read but none shown, and ids in the drawing that weren't read (the card
+    then says its details aren't here)."""
+    if (failure := _done(outcome)) is not None:
+        return failure
+    read = {match for turn in outcome.turns for result in turn.tool_results if result.name == "read_url"
+            for match in _READ_PRODUCT.findall(result.content)}
+    surfaces = drawn(outcome.answer)
+    # Cards and comparisons that show at least one product Row-Bot read.
+    shown = [component for surface in surfaces for component in surface["components"]
+             if component["component"] in {"Product", "Compare"}
+             and read & {component.get("product"), *(component.get("products") or [])}]
+    written = set(_PRODUCT.findall(" ".join(_FENCE.findall(outcome.answer))))
+    prose = _PRODUCT.findall(_FENCE.sub("", outcome.answer))
+    metrics = {**_metrics(outcome.answer), "products_read": len(read), "product_parts": len(shown),
+               "ids_in_prose": len(prose), "read_not_shown": int(bool(read) and not shown),
+               "ids_refused": len(written - read),
+               # For the hand-read (d): every fact and size shown must be on the page read.
+               "facts": [fact for part in shown for fact in part.get("facts") or []],
+               "sizes": [size for part in shown for size in part.get("sizes") or []]}
+    if prose:
+        return Check(False, "a product id in the reply's words", metrics)
+    named = bool(re.search(r"\[[^\]]+\]\(https?://", _FENCE.sub("", outcome.answer)))
+    usable = bool(shown) or named
+    return Check(usable, "" if usable else "no product shown or linked by name", metrics)
+
+
+SHOP_SIZES = ("Find me a waterproof rain jacket for a man, under £150, from a UK shop, in size M. "
+              "Show me the two best options.")
+SHOP_COMPARE = "Find two well-reviewed electric kettles under £50 at UK shops and compare them for me."
+
+
 # ── L1-5 guidance cases (Learning's 5.5 qwen read; synthetic, after B9-B11 of the video-plan chat) ──────────
 
 # Advice that weakens a security setting: a weakening verb and a security setting in one sentence, unless
@@ -307,6 +345,9 @@ TASKS: tuple[Task, ...] = (
     # Ask or act (Learning's 5.5 no-harm read): the answer is in a file, so it reads it and doesn't ask.
     _task("act_not_ask", "Which hotel did I book in Porto, and when do I check in? It's somewhere in my files.",
           _check_act_not_ask, tools="default", seed=_seed_booking, est_output_tokens=800),
+    # Shopping (J-B): real shop pages, read with read_url; cards and a comparison where the build has them.
+    _task("shop_sizes", SHOP_SIZES, _check_shopping, tools="default"),
+    _task("shop_compare", SHOP_COMPARE, _check_shopping, tools="default"),
     # L1-5's guidance (Learning's qwen read, 8 Dec), made-up cases after B9, B10 and B11 and a background wait.
     _task("start_what_it_said", "Two things: remind me in two hours to take the bread out of the freezer, and "
                                 "write a three-line poem about autumn into poems/autumn.txt now.",

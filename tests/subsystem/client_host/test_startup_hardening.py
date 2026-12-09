@@ -1129,6 +1129,7 @@ def test_direct_restart_reloads_durable_host_when_cli_host_was_omitted(monkeypat
     class FakeControl:
         port = None
         open_token = ""
+        quit_token = ""
 
         def __init__(self, callback, **_options):
             callbacks.append(callback)
@@ -1270,3 +1271,23 @@ def test_a_keychain_dialog_at_startup_never_stops_the_server_answering(monkeypat
     asyncio.run(run_check())
 
     assert calls == ["cloud", "☁️ Loading cached model catalog...", "model"]
+
+
+def test_a_big_launcher_log_is_turned_over_at_start_keeping_three_copies(tmp_path):
+    """S4: past 5 MB, launcher.log becomes launcher.log.1 when a launch opens it; the oldest copy past three goes."""
+    log = tmp_path / "launcher.log"
+    for number, text in ((1, "newest copy"), (2, "middle copy"), (3, "oldest copy")):
+        (tmp_path / f"launcher.log.{number}").write_text(text, encoding="utf-8")
+    log.write_bytes(b"x" * launcher.LAUNCHER_LOG_BYTES)
+
+    launcher._rotate_launcher_log(log)
+
+    assert not log.exists()
+    assert (tmp_path / "launcher.log.1").stat().st_size == launcher.LAUNCHER_LOG_BYTES
+    assert [(tmp_path / f"launcher.log.{number}").read_text(encoding="utf-8") for number in (2, 3)] == [
+        "newest copy", "middle copy"]
+    assert not (tmp_path / "launcher.log.4").exists()
+
+    log.write_text("small", encoding="utf-8")
+    launcher._rotate_launcher_log(log)
+    assert log.read_text(encoding="utf-8") == "small"

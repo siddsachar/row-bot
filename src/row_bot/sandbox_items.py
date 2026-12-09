@@ -855,3 +855,60 @@ def _changes(labels: tuple[tuple[str, str], ...], before: dict[str, Any] | None,
             continue
         changes.append(Change(label, _words(old) if before is not None else "", _words(new)))
     return changes
+
+
+@dataclass(frozen=True)
+class Offered:
+    """One item a picker offers: its ref for ``bring`` or ``keep_preview``, and its name as a list shows it."""
+
+    ref: str
+    kind: str
+    name: str
+
+
+def _by_kind(found: list[Offered]) -> list[Offered]:
+    order = {kind: index for index, kind in enumerate(KINDS)}
+    return sorted(found, key=lambda item: (order[item.kind], item.name.casefold()))
+
+
+def offered_here() -> list[Offered]:
+    """This Row-Bot's own workflows, skills, agents and MCP servers that Bring in offers (X2); never the skills and
+    agents every Row-Bot has."""
+    from row_bot import agent_profiles, skills, tasks
+    from row_bot.mcp_client import config
+
+    skills.load_skills()
+    found = [Offered(f"workflow:{task['name']}", "workflow", str(task["name"]))
+             for task in tasks.list_tasks() if task.get("name")]
+    found += [Offered(f"skill:{skill.name}", "skill", skill.display_name or skill.name)
+              for skill in skills.get_all_skills() if skill.source == "user"]
+    found += [Offered(f"agent:{profile['slug']}", "agent", str(profile.get("display_name") or profile["slug"]))
+              for profile in agent_profiles.list_agent_profiles(enabled_only=False)
+              if profile.get("slug") and profile.get("source") != "builtin"]
+    found += [Offered(f"mcp:{key}", "mcp", str(cfg.get("label") or key)) for key, cfg in config.get_servers().items()]
+    return _by_kind(found)
+
+
+def _pages(client: SandboxClient, path: str, pages: int = 4) -> list[dict[str, Any]]:
+    """Every item of one of the sandbox's lists, a page (50) at a time, up to *pages* pages."""
+    items: list[dict[str, Any]] = []
+    cursor = ""
+    for _page in range(pages):
+        page = client.get(path + (f"&cursor={quote(cursor)}" if cursor else ""))
+        items += [item for item in page.get("items") or [] if isinstance(item, dict)]
+        cursor = str(page.get("next_cursor") or "")
+        if not cursor:
+            break
+    return items
+
+
+def offered_there(client: SandboxClient) -> list[Offered]:
+    """The running sandbox's own workflows, skills and agents that "Use in my Row-Bot" offers (X2)."""
+    found = [Offered(f"workflow:{item['name']}", "workflow", str(item["name"]))
+             for item in _pages(client, "/api/v1/tasks?limit=50") if item.get("name")]
+    found += [Offered(f"skill:{item['id']}", "skill", str(item.get("display_name") or item["id"]))
+              for item in _pages(client, "/api/v1/settings/skills?source=user&limit=50") if item.get("id")]
+    found += [Offered(f"agent:{item['slug']}", "agent", str(item.get("display_name") or item["slug"]))
+              for item in _pages(client, "/api/v1/settings/profiles?limit=50")
+              if item.get("slug") and item.get("source") != "builtin"]
+    return _by_kind(found)

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useClientState, useRuntime } from '../../runtime';
+import { useClientSelector, useClientState, useRuntime } from '../../runtime';
 import { useBackgroundReady } from '../../shell-settled';
 import { Button, EmptyState, StatusDot } from '../../ui/primitives';
 import { useOverlay } from '../../ui/overlays';
@@ -330,6 +330,9 @@ function OwnedBuddy({
   const overlay = useOverlay();
   const { platform } = useRuntime();
   const buddyPlacement = useBuddyPlacement(platform);
+  const reconnecting = useClientSelector(
+    (state) => state.status === 'reconnecting',
+  );
   const view = useSyncExternalStore(session.subscribe, session.getSnapshot);
   useEffect(() => session.observe(), [session]);
   return (
@@ -342,6 +345,7 @@ function OwnedBuddy({
         session={session}
         settingsOpen={settings}
         initialPrompt={initialPrompt}
+        reconnecting={reconnecting}
         companionVisible={!settings && buddyPlacement.placement === 'docked'}
         desktopPet={buddyPlacement.supported}
         onSettings={() => {

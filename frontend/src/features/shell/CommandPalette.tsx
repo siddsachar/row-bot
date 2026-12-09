@@ -47,6 +47,7 @@ const KIND_WORDS: Record<ConversationKind, string> = {
 };
 import {
   agentProfileLibrary,
+  leafShown,
   settingsKeywords,
   settingsLeaves,
   settingsRows,
@@ -447,6 +448,10 @@ export default function CommandPalette({
           });
       }
       for (const leaf of settingsLeaves) {
+        if (
+          !leafShown(leaf.id, state.handshake?.application_capabilities ?? [])
+        )
+          continue;
         const legacy = LEGACY_SETTING_NAMES[leaf.id];
         const aliases = Object.entries(settingsRedirects)
           .filter(([, target]) => target.leaf === leaf.id)
@@ -544,10 +549,23 @@ export default function CommandPalette({
       // sent again) show once: their rows would look identical, since a row
       // shows only the start of its snippet.
       const shown = new Set<string>();
+      const loaded = new Set(state.conversations.map((row) => row.id));
       search?.items.forEach((hit, index) => {
-        // A phone lists a chat once: its title found again adds nothing.
+        // Only the newest chats are loaded: an older one found by its title
+        // is listed with the chats as well.
+        if (!hit.message_id && !loaded.has(hit.conversation_id)) {
+          const label = hit.title || 'Untitled conversation';
+          results.push({
+            id: `conversation:${hit.conversation_id}`,
+            group: 'Conversations',
+            label,
+            icon: <MessageSquare size={16} />,
+            score: (fuzzyScore(trimmed, label) ?? -index) - 5,
+            run: () => onOpenSearchHit(hit),
+          });
+        }
+        // A chat is listed once: its title found again adds nothing.
         if (
-          phone &&
           !hit.message_id &&
           results.some(
             (item) => item.id === `conversation:${hit.conversation_id}`,
@@ -627,6 +645,7 @@ export default function CommandPalette({
     onOpenWorkflow,
     phone,
     state.conversations,
+    state.handshake?.application_capabilities,
     state.search,
     switches,
     trimmed,
