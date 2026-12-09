@@ -1,0 +1,22 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "binding": {
+      "default": "",
+      "pattern": "^([0-9a-f]{64})?$",
+      "title": "Binding",
+      "type": "string"
+    },
+    "ref": {
+      "maxLength": 300,
+      "minLength": 3,
+      "title": "Ref",
+      "type": "string"
+    }
+  },
+  "required": [
+    "ref"
+  ],
+  "title": "RowBotSandboxKeepRequest",
+  "type": "object"
+}

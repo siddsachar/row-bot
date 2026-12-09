@@ -1,7 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import {
+  ClipboardList,
   ExternalLink,
   Flag,
+  Import,
+  MoreHorizontal,
+  PackagePlus,
   Play,
   RotateCcw,
   Square,
@@ -10,8 +14,11 @@ import {
 } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type { RowBotSandboxView } from '../../api/types';
+import { copyText } from '../../platform/clipboard';
 import { useRuntime } from '../../runtime';
-import { Button, Hint, IconButton, StatusDot } from '../../ui/primitives';
+import { useNotify } from '../../ui/overlays';
+import { Button, Hint, IconButton, Menu, StatusDot } from '../../ui/primitives';
+import { SandboxItems } from './SandboxItems';
 
 const STATUS: Record<
   RowBotSandboxView['status'],
@@ -33,10 +40,19 @@ function savedWhen(seconds: number): string {
   });
 }
 
+function deleteWhen(seconds: number): string {
+  return `on ${new Date(seconds * 1000).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+  })}`;
+}
+
 const CONFIRM = {
   reset: 'Back to its pack? Its chats and changes go.',
   save: 'Replace its starting point with how it is now?',
   delete: 'Delete this sandbox and everything in it?',
+  restart:
+    'Saving restarts the sandbox, and a chat in it is still working. Save anyway?',
 } as const;
 
 /**
@@ -45,7 +61,10 @@ const CONFIRM = {
  * stopped, and icon actions. Open signs the person's browser in with a
  * one-time link; Save keeps it as it is as its starting point (X3), Reset goes back
  * there (else to its pack, or to the pack when the person picks that), and Reset, Delete
- * and replacing a starting point ask first. After each
+ * and replacing a starting point ask first. Saving a running sandbox restarts it, so
+ * while one of its chats works the person is asked first. Its More menu brings
+ * items in, uses one of its own here (X2), and copies its logs and settings
+ * without a key (X8), the notice saying what. After each
  * action ``onChanged`` reads the sandboxes again.
  */
 export function SandboxRow({
@@ -66,28 +85,48 @@ export function SandboxRow({
   label?: string;
 }) {
   const { controller, platform } = useRuntime();
+  const notify = useNotify();
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<
-    '' | 'reset' | 'save' | 'delete'
+    '' | 'reset' | 'save' | 'delete' | 'restart'
   >('');
   const [error, setError] = useState('');
+  const [items, setItems] = useState<'' | 'bring' | 'use'>('');
   const status = STATUS[sandbox.status];
   const id = sandbox.sandbox_id;
   const saved = sandbox.saved_at ?? 0;
-  const act = (action: 'reset' | 'reset-to-pack' | 'save') => () =>
-    controller.actOnRowBotSandbox(id, action);
+  const act =
+    (action: 'reset' | 'reset-to-pack' | 'save' | 'save-restart') => () =>
+      controller.actOnRowBotSandbox(id, action);
+
+  async function copyDiagnostics() {
+    const found = await controller.rowBotSandboxDiagnostics(id);
+    if (!found) return;
+    if (!(await copyText(found.text)))
+      notify("Couldn't copy: the clipboard isn't available.", 'warning');
+    else
+      notify(
+        found.copied.length
+          ? `Copied diagnostics for ${sandbox.name}: ${found.copied.join(', ')}. No keys.`
+          : `Copied diagnostics for ${sandbox.name}: its state only, as it has no logs or settings yet.`,
+      );
+  }
 
   async function run(work: () => Promise<unknown>) {
     setBusy(true);
     setError('');
+    let next: typeof confirming = '';
     try {
       await work();
       await onChanged();
     } catch (cause) {
-      setError(clientError(cause).message);
+      const failure = clientError(cause);
+      // Save would restart it while a chat there works: asked first.
+      if (failure.code === 'row_bot_sandbox_busy') next = 'restart';
+      else setError(failure.message);
     } finally {
       setBusy(false);
-      setConfirming('');
+      setConfirming(next);
     }
   }
 
@@ -110,6 +149,12 @@ export function SandboxRow({
           </small>
         )}
         {saved > 0 && <small>Starting point saved {savedWhen(saved)}</small>}
+        {sandbox.deletes_at ? (
+          <small className="sandbox-row-notice">
+            Unused for weeks: deleted {deleteWhen(sandbox.deletes_at)} unless
+            you start it
+          </small>
+        ) : null}
       </span>
       <StatusDot
         tone={status.tone}
@@ -153,7 +198,9 @@ export function SandboxRow({
                 void run(
                   confirming === 'delete'
                     ? () => controller.deleteRowBotSandbox(id)
-                    : act(confirming),
+                    : act(
+                        confirming === 'restart' ? 'save-restart' : confirming,
+                      ),
                 )
               }
             >
@@ -161,9 +208,11 @@ export function SandboxRow({
                 ? 'Delete'
                 : confirming === 'save'
                   ? 'Save'
-                  : saved
-                    ? 'Reset to starting point'
-                    : 'Reset'}
+                  : confirming === 'restart'
+                    ? 'Save and restart'
+                    : saved
+                      ? 'Reset to starting point'
+                      : 'Reset'}
             </Button>
           </span>
         </span>
@@ -233,6 +282,39 @@ export function SandboxRow({
           >
             <RotateCcw size={16} aria-hidden />
           </IconButton>
+          <Menu
+            label={`More actions for ${sandbox.name}`}
+            iconOnly
+            variant="ghost"
+            className="icon-action icon-action-sm"
+            disabled={busy}
+            actions={[
+              ...(sandbox.status === 'running'
+                ? [
+                    {
+                      label: 'Bring items in…',
+                      description: 'Your workflows, skills, agents and apps',
+                      icon: <PackagePlus size={16} />,
+                      onSelect: () => setItems('bring'),
+                    },
+                    {
+                      label: 'Use an item in your Row-Bot…',
+                      description: 'See what changes before it’s kept',
+                      icon: <Import size={16} />,
+                      onSelect: () => setItems('use'),
+                    },
+                  ]
+                : []),
+              {
+                label: 'Copy diagnostics',
+                description: 'Its logs and settings, without keys',
+                icon: <ClipboardList size={16} />,
+                onSelect: () => void run(copyDiagnostics),
+              },
+            ]}
+          >
+            <MoreHorizontal size={16} aria-hidden />
+          </Menu>
           <IconButton
             size="sm"
             label={`Delete ${sandbox.name}`}
@@ -258,6 +340,11 @@ export function SandboxRow({
             can answer.
           </small>
         )}
+      <SandboxItems
+        sandbox={sandbox}
+        mode={sandbox.status === 'running' ? items : ''}
+        onClose={() => setItems('')}
+      />
     </Tag>
   );
 }

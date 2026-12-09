@@ -38,14 +38,13 @@ def readers(monkeypatch):
         calls["transcribe"].append(data)
         return f"spoken {data.decode()}"
 
-    def save(data: bytes, filename: str):
+    def keep(data: bytes, filename: str):
         calls["saved"].append(filename)
-        return f"/inbox/{filename}"
+        return f"Received Files/{filename}", None
 
     monkeypatch.setattr(media, "analyze_image", analyze)
     monkeypatch.setattr(media, "transcribe_audio", transcribe)
-    monkeypatch.setattr(media, "save_inbound_file", save)
-    monkeypatch.setattr(media, "copy_to_workspace", lambda saved: f"Received Files/{saved.rsplit('/', 1)[-1]}")
+    monkeypatch.setattr(media, "keep_received_file", keep)
     return calls
 
 

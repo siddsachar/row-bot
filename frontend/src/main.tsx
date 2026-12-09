@@ -330,7 +330,10 @@ async function start() {
     });
   }
   createRoot(document.getElementById('root')!).render(
-    <ThemeProvider>
+    <ThemeProvider
+      saved={controller.getSnapshot().handshake?.appearance}
+      save={(choice) => controller.saveAppearance(choice)}
+    >
       <PwaStatus />
       <RenderBoundary>
         <RuntimeContext.Provider

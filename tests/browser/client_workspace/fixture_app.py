@@ -2736,6 +2736,59 @@ def _sb5_card() -> dict:
             "binding": "box-0a1b2c3d:appr-1:" + "n" * 32}
 
 
+# The sandbox row's own Bring in and "Use in my Row-Bot" (X2) and a busy Save (L3-4): a sandbox shown running
+# without a second app (a process record that has already ended), its items read and written by fakes.
+_L34_SEAMS: dict = {}
+
+
+@app.post("/__l34_fixture/sandbox-row")
+def l34_sandbox_row(on: int = 1, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot import sandbox_chat, sandbox_items, sandboxes
+    from row_bot.sandbox_items import Change, Keep, Offered
+
+    for (module, name), value in _L34_SEAMS.items():
+        setattr(module, name, value)
+    _L34_SEAMS.clear()
+    if not on:
+        return {"ok": True}
+
+    class _Shown:
+        pid = 0
+
+        def poll(self) -> int:
+            return 0
+
+    keep = Keep("workflow", "Email replies", False, [
+        Change("Step 2", "Draft a reply to each.", "Draft a reply to each, signed by the shop."),
+        Change("Added step 3", "", "Flag any refund request.")], {}, "a" * 64,
+        ["Not copied: its approval level in the sandbox (Hands-off)."])
+    fakes = {
+        (sandbox_chat, "signed_in"): lambda sandbox_id, work: work(None),
+        (sandbox_chat, "busy"): lambda sandbox_id: True,
+        (sandbox_items, "offered_here"): lambda: [
+            Offered("workflow:Morning brief", "workflow", "Morning brief"),
+            Offered("workflow:Weekly invoices", "workflow", "Weekly invoices"),
+            Offered("skill:order-notes", "skill", "Order notes"),
+            Offered("agent:researcher", "agent", "Researcher"),
+            Offered("mcp:github", "mcp", "GitHub")],
+        (sandbox_items, "offered_there"): lambda client: [
+            Offered("workflow:Email replies", "workflow", "Email replies"),
+            Offered("skill:shop-voice", "skill", "Shop voice")],
+        (sandbox_items, "bring"): lambda sandbox_id, refs, signed_in: [
+            f"Brought {ref.split(':', 1)[0]} \u201c{ref.split(':', 1)[1]}\u201d." for ref in refs],
+        (sandbox_items, "keep_preview"): lambda sandbox_id, ref, signed_in: keep,
+        (sandbox_items, "write"): lambda kept: None,
+    }
+    for (module, name), fake in fakes.items():
+        _L34_SEAMS[(module, name)] = getattr(module, name)
+        setattr(module, name, fake)
+    item = sandboxes.create("Caf\u00e9 demo", "shop")
+    sandboxes._PROCESSES[item.sandbox_id] = _Shown()
+    sandboxes._set(item.sandbox_id, status="running", port=51234, home_port=51234)
+    return {"sandbox_id": item.sandbox_id}
+
+
 # Keep (X2): a workflow changed in the sandbox comes back only on the person's card, showing each change.
 _X2_ARGS = {"action": "keep", "sandbox": "box-0a1b2c3d", "item": "workflow:Email replies"}
 
@@ -5654,6 +5707,11 @@ def p4_document_processing(x_fixture_token: str = Header(default="")) -> dict:
         approval_mode='approve', seed_default_skills=False)
     threads.append_checkpoint_messages(identifier, [HumanMessage(content='Synthetic document processing conversation')])
     _processing_fixture['conversation'] = identifier
+    if knowledge_graph.memory_vector_status()['state'] == 'pending':
+        # An earlier run in this server (another project's) left knowledge its
+        # generation doesn't cover: bring it current with these fakes, uncounted.
+        knowledge_graph.repair_projections(max_entities=1000)
+        _processing_fixture.update(embeddings=0, source_embeddings=0, embedding_inputs=[])
     connection = knowledge_graph._get_conn()
     try:
         readiness = knowledge_graph.memory_vector_status()
@@ -6069,6 +6127,9 @@ def p4_knowledge(state: str, x_fixture_token: str = Header(default="")) -> dict:
     return {"state": state, "seeded_entities": count, "seeded_documents": count}
 
 
+_removal_seeds: list[str] = []
+
+
 @app.post("/__p4_fixture/document-removal")
 def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
     """Seed a synthetic searchable source and one controlled retirement failure."""
@@ -6081,7 +6142,11 @@ def p4_document_removal(x_fixture_token: str = Header(default="")) -> dict:
     kg._skip_reindex = True
     jobs = document_jobs.DocumentJobService(predecessor.DATA)
     batch = jobs.create_batch()
-    job = jobs.create_staging_job(batch, 0, 'Synthetic removal document.txt')
+    # Each later seed in the same server gets its own name: the first one's row stays listed.
+    _removal_seeds.append(batch)
+    name = 'Synthetic removal document.txt' if len(_removal_seeds) == 1 else (
+        f'Synthetic removal document {len(_removal_seeds)}.txt')
+    job = jobs.create_staging_job(batch, 0, name)
     source = Path(job.staged_path)
     source.parent.mkdir(parents=True, exist_ok=True)
     content = b'Synthetic document retained after reviewed cleanup.'
@@ -10779,6 +10844,20 @@ def d1_rules(state: str, x_fixture_token: str = Header(default="")) -> dict:
 
 def _l31_folder() -> Path:
     return predecessor.DATA.parent / "l31-models"
+
+
+@app.post("/__l32_fixture/sandboxes-unused")
+def l32_sandboxes_unused(x_fixture_token: str = Header(default="")) -> dict:
+    """S4: every sandbox here last used 24 days ago, and the idle pass's sandbox rule run, so each gets notice."""
+    predecessor._authorize(x_fixture_token)
+    import time
+
+    from row_bot import sandboxes
+
+    for sandbox in sandboxes.list_sandboxes():
+        sandboxes._set(sandbox.sandbox_id, created_at=time.time() - 24 * 86400.0, used_at=0.0, noticed_at=0.0)
+    _deleted, noticed = sandboxes.sweep_idle()
+    return {"noticed": len(noticed)}
 
 
 @app.post("/__l31_fixture/downloads/{state}")

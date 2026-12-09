@@ -6861,6 +6861,8 @@ class RowBotSandboxView(WireModel):
     sign_ins: list[str] = Field(max_length=64)
     # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to its pack.
     saved_at: float | None = None
+    # When the idle pass will delete it, unused for 30 days (S4); set a week before, and none once it's started.
+    deletes_at: float | None = None
 
 
 class SandboxPackView(WireModel):
@@ -10000,6 +10002,48 @@ class SandboxKeep(WireModel):
     notes: list[str] = Field(default_factory=list, max_length=8)
 
 
+class RowBotSandboxDiagnostics(WireModel):
+    """Copy diagnostics (X8): its logs and settings without a key, and what that is, for the toast."""
+    text: str = Field(max_length=2_000_000)
+    copied: list[str] = Field(max_length=4)
+
+
+class RowBotSandboxItem(WireModel):
+    """One workflow, skill, agent or MCP server a sandbox's pickers offer (X2): its ref and its name."""
+    ref: str = Field(min_length=3, max_length=300)
+    kind: Literal["workflow", "skill", "agent", "mcp"]
+    name: str = Field(min_length=1, max_length=200)
+
+
+class RowBotSandboxItems(WireModel):
+    """What Bring in offers (this Row-Bot's own items) and what "Use in my Row-Bot" offers (the running sandbox's)."""
+    here: list[RowBotSandboxItem] = Field(max_length=800)
+    there: list[RowBotSandboxItem] = Field(max_length=800)
+
+
+class RowBotSandboxBring(WireModel):
+    refs: list[str] = Field(min_length=1, max_length=20)
+
+
+class RowBotSandboxBrought(WireModel):
+    """One line for each item: brought, or why not."""
+    lines: list[str] = Field(max_length=20)
+
+
+class RowBotSandboxKeepRequest(WireModel):
+    ref: str = Field(min_length=3, max_length=300)
+    # The card the person saw: "Use it" writes only that change.
+    binding: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+
+
+class RowBotSandboxKeepView(WireModel):
+    """What keeping it here would change (its card), with the binding Use it sends back; or, in words, why it can't
+    be kept, or that it was kept."""
+    keep: SandboxKeep | None = None
+    binding: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+    said: str = Field(default="", max_length=600)
+
+
 class ApprovalRequired(WireModel):
     status: Literal["waiting_approval"]
     approval_id: OpaqueId | None = None
@@ -11263,6 +11307,15 @@ class Limits(WireModel):
     upload_ttl_seconds: Literal[1800] = 1800
 
 
+class AppearancePreference(WireModel):
+    """The person's appearance (SB2), kept by the server so a new address or browser shows the same look."""
+    version: Literal[1]
+    appearance: Literal["system", "light", "dark"]
+    accent: Literal["blue", "teal", "violet", "amber"]
+    density: Literal["comfortable", "compact"]
+    reduce_transparency: bool
+
+
 class HandshakeView(Choices):
     protocol_version: Literal["1.0"]
     minimum_client_version: Literal["1.0"]
@@ -11295,6 +11348,8 @@ class HandshakeView(Choices):
     # The server's memory limit when it has one (a container's, H12), so Voice and Documents say what
     # fits (U8); null on the desktop.
     memory_limit_bytes: int | None = Field(default=None, ge=1)
+    # The appearance saved here (SB2), or null until the person chooses one.
+    appearance: AppearancePreference | None = None
     native_adapter: NativeAdapter
     limits: Limits
 
