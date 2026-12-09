@@ -15,7 +15,11 @@ function sandbox(
   return { sandbox_id, name, status } as RowBotSandboxView;
 }
 
-function setup(items: RowBotSandboxView[], afterStart = 1) {
+function setup(
+  items: RowBotSandboxView[],
+  afterStart = 1,
+  opens: Array<'ok' | 'unavailable'> = ['ok'],
+) {
   let list = items;
   let reads = 0;
   const page = (): RowBotSandboxPage =>
@@ -51,7 +55,13 @@ function setup(items: RowBotSandboxView[], afterStart = 1) {
     })),
     rowBotSandboxLink: vi.fn(async () => ({ url: 'http://127.0.0.1:8300/x' })),
   } as unknown as ClientController & Record<string, ReturnType<typeof vi.fn>>;
-  const platform = { openExternal: vi.fn(async () => undefined) };
+  const platform = {
+    openExternal: vi.fn(async () =>
+      opens.shift() === 'unavailable'
+        ? { status: 'unavailable', reason: 'user_gesture_required' }
+        : { status: 'ok', value: null },
+    ),
+  };
   const closed = vi.fn();
   render(
     <RuntimeContext.Provider
@@ -118,4 +128,24 @@ it('with none to reuse, makes one with the sign-ins left on, starts it, then bri
     'box-new00001',
     ['workflow:Morning digest'],
   );
+});
+
+it('when the browser tab will not open it without a fresh click, it says it is ready and opens on Open it', async () => {
+  const { platform, closed } = setup(
+    [sandbox('box-run00001', 'Recording', 'running')],
+    1,
+    ['unavailable', 'ok'],
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Try Morning digest in a sandbox',
+  });
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Try it' }));
+  const open = await within(dialog).findByRole('button', { name: 'Open it' });
+  expect(within(dialog).getByRole('status')).toHaveTextContent(
+    'Brought in the workflow Morning digest.',
+  );
+  expect(closed).not.toHaveBeenCalled();
+  await userEvent.click(open);
+  await vi.waitFor(() => expect(closed).toHaveBeenCalledWith(false));
+  expect(platform.openExternal).toHaveBeenCalledTimes(2);
 });

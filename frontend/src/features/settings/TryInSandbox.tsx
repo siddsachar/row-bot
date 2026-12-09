@@ -36,6 +36,8 @@ export function TryInSandbox(props: {
   const [step, setStep] = useState('');
   const [lines, setLines] = useState<string[]>([]);
   const [error, setError] = useState('');
+  // Brought in, but a browser tab refused to open it without a fresh click.
+  const [ready, setReady] = useState('');
 
   useEffect(() => {
     if (!props.open) return;
@@ -43,6 +45,7 @@ export function TryInSandbox(props: {
     setStep('');
     setLines([]);
     setError('');
+    setReady('');
     controller.rowBotSandboxes(abort.signal).then(
       (next) => {
         if (!next) return;
@@ -108,14 +111,19 @@ export function TryInSandbox(props: {
       ]);
       setLines(brought?.lines ?? []);
       setStep('Opening it…');
-      const link = await controller.rowBotSandboxLink(id);
-      if (link) await platform.openExternal(link.url);
-      setStep('');
-      props.onOpenChange(false);
+      await openIt(id);
     } catch (cause) {
       setStep('');
       setError(clientError(cause).message);
     }
+  }
+
+  async function openIt(id: string) {
+    const link = await controller.rowBotSandboxLink(id);
+    const opened = link ? await platform.openExternal(link.url) : null;
+    setStep('');
+    if (opened?.status === 'unavailable') setReady(id);
+    else props.onOpenChange(false);
   }
 
   const busy = Boolean(step);
@@ -209,13 +217,26 @@ export function TryInSandbox(props: {
             </ul>
           )}
           <div className="try-in-sandbox-actions">
-            <Button
-              variant="primary"
-              disabled={busy}
-              onClick={() => void tryIt()}
-            >
-              Try it
-            </Button>
+            {ready ? (
+              <Button
+                variant="primary"
+                onClick={() =>
+                  void openIt(ready).catch((cause) =>
+                    setError(clientError(cause).message),
+                  )
+                }
+              >
+                Open it
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                disabled={busy}
+                onClick={() => void tryIt()}
+              >
+                Try it
+              </Button>
+            )}
           </div>
         </>
       )}
