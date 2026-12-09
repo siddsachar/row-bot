@@ -179,8 +179,8 @@ class PagesTool(BaseTool):
                 func=_page_create,
                 name="page_create",
                 description=(
-                    "Make an interactive page beside the chat: a plan with Approve / Change / Skip, a checklist, "
-                    "a dashboard, a comparison, a form or a small tool; unasked, whenever your answer is one. "
+                    "Make an interactive page beside the chat when the person asks for one: a plan with "
+                    "Approve / Change / Skip, a checklist, a dashboard, a comparison, a form or a small tool. "
                     "skill_load('making_pages') first."
                 ),
                 args_schema=_CreateInput,

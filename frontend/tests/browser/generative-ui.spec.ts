@@ -57,6 +57,34 @@ test.afterEach(async ({ page }) => {
   expect(reset.ok(), await reset.text()).toBe(true);
 });
 
+test('Keep this as a page asks once, from the newest interface', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'chromium-desktop',
+    'One focused Chromium pass',
+  );
+  await newConversation(page);
+  await composer(page).fill('genui trip fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const log = page.getByRole('log', { name: 'Conversation' });
+  const trip = log.getByRole('region', { name: 'Lisbon trip' });
+  await expect(trip.getByText('Thursday')).toBeVisible();
+  await settled(page);
+
+  // A page is made only when the person asks: the interface offers it once.
+  const keep = trip.getByRole('button', { name: 'Keep this as a page' });
+  await keep.click();
+  await expect(
+    log.getByText('Make this a page I can keep.', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    log.getByText("I'll keep the Lisbon plan as a page."),
+  ).toBeVisible();
+  await settled(page);
+  await expect(keep).toHaveCount(0);
+});
+
 test('a reply draws an interface the person edits and presses', async ({
   page,
 }, info) => {
