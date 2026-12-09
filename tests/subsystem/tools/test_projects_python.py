@@ -32,22 +32,29 @@ def _program(folder: Path, name: str = EXE) -> Path:
 
 
 def _fake_uv(monkeypatch, calls: list[list[str]]):
-    """uv as it behaves: installs a CPython with its EXTERNALLY-MANAGED marker into UV_PYTHON_INSTALL_DIR."""
+    """uv as it behaves: installs a CPython with its EXTERNALLY-MANAGED marker into UV_PYTHON_INSTALL_DIR, links
+    "cpython-3.13-test" to it (a junction on Windows) and finds it through that link."""
     from row_bot import python_runtime
 
     def run(args, env):
         calls.append(list(args))
         root = Path(env["UV_PYTHON_INSTALL_DIR"])
-        home = root / "cpython-3.13.9-test"
-        executable = home / EXE if os.name == "nt" else home / "bin" / EXE
+        home, minor = root / "cpython-3.13.9-test", root / "cpython-3.13-test"
+        program = Path(EXE) if os.name == "nt" else Path("bin") / EXE
         if args[1:3] == ["python", "install"]:
-            _program(executable.parent, executable.name)
+            _program((home / program).parent, EXE)
             marker = home / "Lib" if os.name == "nt" else home / "lib" / "python3.13"
             marker.mkdir(parents=True, exist_ok=True)
             (marker / "EXTERNALLY-MANAGED").write_text("[externally-managed]\n", encoding="utf-8")
+            if os.name == "nt":
+                import _winapi
+
+                _winapi.CreateJunction(str(home), str(minor))
+            else:
+                minor.symlink_to(home, target_is_directory=True)
             return ""
         if args[1:3] == ["python", "find"]:
-            return str(executable)
+            return str(minor / program)
         return "Python 3.13.9"
 
     monkeypatch.setattr(python_runtime, "_uv", lambda: "uv")
@@ -82,12 +89,18 @@ def test_a_command_needing_python_asks_once_then_runs_with_the_one_installed(she
     _fake_uv(monkeypatch, calls)
     monkeypatch.setattr(shell._session_manager, "get_session", lambda *_: _Session(str(tmp_path), ran))
 
+    theirs = tmp_path / "their-python" / "Lib"
+    theirs.mkdir(parents=True)
+    (theirs / "EXTERNALLY-MANAGED").write_text("[externally-managed]\n", encoding="utf-8")
+
     first = shell.ShellTool().execute("python --version")
     second = shell.ShellTool().execute("pip --version")
 
     assert [card["label"] for card in cards] == ["Install Python"], "asked once, then silent"
-    assert cards[0]["question"] == "Install Python for your projects? (about 70 MB, kept in Row-Bot's models folder)"
-    assert "keep it in Row-Bot's models folder (" in cards[0]["description"], "the folder itself, once"
+    assert cards[0]["question"] == "Install Python for your projects?"
+    assert cards[0]["description"].startswith("This command needs Python, and this computer has none. Row-Bot "
+                                              "downloads Python 3.13 (about 70 MB), checks it,")
+    assert cards[0]["args"]["kept in"] and cards[0]["args"]["from"] == "github.com, by uv", "the rest under Details"
     assert ran == ["python --version", "pip --version"] and "Python 3.13.9" in first and "Python 3.13.9" in second
     install = next(call for call in calls if call[1:3] == ["python", "install"])
     assert "--no-bin" in install and "--no-registry" in install, "nothing outside Row-Bot's folder"
@@ -96,6 +109,9 @@ def test_a_command_needing_python_asks_once_then_runs_with_the_one_installed(she
     found = python_runtime.installed()
     assert found is not None and found["version"] == "3.13.9"
     assert not list(python_runtime.install_root().rglob("EXTERNALLY-MANAGED")), "pip install works in it"
+    assert (theirs / "EXTERNALLY-MANAGED").is_file(), "a Python of the computer's own keeps its marker"
+    assert [child.name for child in python_runtime.install_root().iterdir() if child.is_dir()] == [
+        "cpython-3.13.9-test"], "uv's link is gone: it would count Python twice and dangle after a move"
 
 
 def test_declining_installs_nothing_and_the_command_does_not_run(shell, monkeypatch, tmp_path):

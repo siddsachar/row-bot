@@ -4637,8 +4637,9 @@ class DownloadsMoveView(WireModel):
 
 
 class ProjectsPythonView(WireModel):
-    """The Python Row-Bot installed for the person's code (L3-5): its version."""
+    """The Python Row-Bot installed for the person's code (L3-5): its version and size."""
     version: str = Field(max_length=40)
+    size_bytes: int = Field(ge=0)
 
 
 class DownloadsLocationView(WireModel):

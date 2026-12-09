@@ -10829,7 +10829,8 @@ def l31_downloads(state: str, x_fixture_token: str = Header(default="")) -> dict
     elif state == "python":
         # The Python installed for the person's projects (L3-5), as python_runtime records it.
         (python / "cpython-3.13.9").mkdir(parents=True)
-        (python / "cpython-3.13.9" / "python.exe").write_bytes(b"MZ")
+        with (python / "cpython-3.13.9" / "python.exe").open("wb") as program:
+            program.truncate(67_000_000)  # its size as installed
         (python / "install.json").write_text(json.dumps({"version": "3.13.9",
                                                          "executable": "cpython-3.13.9/python.exe"}), encoding="utf-8")
     elif state != "restore":

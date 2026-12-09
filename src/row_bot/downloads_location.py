@@ -488,8 +488,10 @@ def view() -> dict[str, Any]:
 
 
 def _projects_python() -> dict[str, str] | None:
-    """The Python installed for the person's code (L3-5), by its version."""
+    """The Python installed for the person's code (L3-5): its version and size."""
     from row_bot import python_runtime
 
     found = python_runtime.installed()
-    return {"version": found["version"]} if found else None
+    if found is None:
+        return None
+    return {"version": found["version"], "size_bytes": sum(_size(file) for file in _files(python_runtime.install_root()))}

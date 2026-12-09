@@ -91,9 +91,11 @@ test('a command needing Python asks once to install it, and Storage shows and re
   await composer(page).fill('l35 python fixture');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   const card = page.getByRole('complementary', {
-    name: /^Approval required: Install Python for your projects\? \(about 70 MB, kept in /,
+    name: 'Approval required: Install Python for your projects?',
   });
-  await expect(card).toContainText('from GitHub');
+  await expect(card).toContainText(
+    'Row-Bot downloads Python 3.13 (about 70 MB), checks it, and keeps it in its models folder.',
+  );
   await expect(card).toContainText('This happens once.');
   await card.scrollIntoViewIfNeeded();
   await shoot(page, info, 'python-ask');
@@ -103,7 +105,7 @@ test('a command needing Python asks once to install it, and Storage shows and re
   const section = page.locator('[data-setting-anchor="downloads-location"]');
   await expect(section.getByText('Python for your projects')).toBeVisible();
   await expect(section).toContainText(
-    'Python 3.13.9, installed when a command',
+    'Python 3.13.9 · 67 MB. Installed when a command',
   );
   await shoot(page, info, 'storage-python');
 

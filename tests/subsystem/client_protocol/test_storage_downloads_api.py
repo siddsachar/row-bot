@@ -99,7 +99,10 @@ def test_storage_shows_the_python_for_projects_and_removes_it(data):
     client, _service, _active = client_app()
     with client:
         _proof, headers = _native_proof(client)
-        assert client.get(LOCATION, headers=headers).json()["projects_python"] == {"version": "3.13.9"}
+        held = sum(file.stat().st_size for file in folder.rglob("*") if file.is_file())
+        view = client.get(LOCATION, headers=headers).json()
+        assert view["projects_python"] == {"version": "3.13.9", "size_bytes": held}
+        assert view["size_bytes"] >= 4096 + held, "the models and runtimes total includes it"
 
         removed = client.post(f"{LOCATION}/python/remove", headers={**headers, "Idempotency-Key": str(uuid4())})
         assert removed.status_code == 200, removed.text

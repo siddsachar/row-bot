@@ -252,7 +252,7 @@ export function DownloadsLocation({
           icon={<FileCode2 size={16} aria-hidden />}
           tone="neutral"
           bind={false}
-          help={`Python ${view.projects_python.version}, installed when a command needed it. Your own Python comes first when you have one.`}
+          help={`Python ${view.projects_python.version} · ${diskWords(view.projects_python.size_bytes)}. Installed when a command needed it; your own Python comes first when you have one.`}
           control={
             view.shared_from_host || removing ? undefined : (
               <IconButton

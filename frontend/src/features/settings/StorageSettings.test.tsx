@@ -27,7 +27,7 @@ function location(
       leftovers: [],
     },
     move_available: true,
-    projects_python: { version: '3.13.9' },
+    projects_python: { version: '3.13.9', size_bytes: 67_000_000 },
     ...patch,
   };
 }
@@ -53,7 +53,7 @@ it('shows the Python for projects and removes it only after asking', async () =>
   const controller = setup(location());
   expect(await screen.findByText('Python for your projects')).toBeVisible();
   expect(
-    screen.getByText(/Python 3\.13\.9, installed when a command/),
+    screen.getByText(/Python 3\.13\.9 · 67 MB\. Installed when a command/),
   ).toBeVisible();
 
   await userEvent.click(

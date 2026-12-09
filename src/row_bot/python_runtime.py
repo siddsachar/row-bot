@@ -95,20 +95,21 @@ def on_path(path: str) -> str | None:
 
 
 def consent_request(tool: str) -> dict[str, Any]:
-    """The card: what, from where, how big and where it's kept."""
-    from row_bot.data_paths import models_folder_words
+    """The card: short, with where from, how it's checked and the folder under Details."""
+    from row_bot.data_paths import display_path, downloads_dir
 
-    size, where = size_words(), models_folder_words()
+    size = size_words()
     return {
         "tool": tool,
         "label": "Install Python",
-        "question": f"Install Python for your projects? ({size}, kept in Row-Bot's models folder)",
+        "question": "Install Python for your projects?",
         "description": (
-            f"This command needs Python, and this computer has none. Row-Bot will have uv download Python "
-            f"{VERSION} ({size}) from GitHub, check it against the fingerprint uv ships with, and keep it in "
-            f"{where} for your own code. Settings › Storage shows it and removes it. This happens once."),
+            f"This command needs Python, and this computer has none. Row-Bot downloads Python {VERSION} ({size}), "
+            "checks it, and keeps it in its models folder. You can remove it in Settings › Storage. "
+            "This happens once."),
         "risk_class": "medium",
-        "args": {"download": f"Python {VERSION} ({size})", "from": HOST},
+        "args": {"download": f"Python {VERSION} ({size})", "from": f"{HOST}, by uv",
+                 "checked": "against the fingerprint uv ships with", "kept in": display_path(downloads_dir())},
     }
 
 
@@ -204,12 +205,20 @@ def install() -> dict[str, str]:
             shutil.rmtree(cache, ignore_errors=True)
         if not executable.is_file() or not executable.resolve().is_relative_to(root.resolve()):
             raise PythonRuntimeError("Python couldn't be installed: uv didn't put it in Row-Bot's folder.")
+        # uv also links "cpython-3.13-…" to the patch's folder by its full path: Row-Bot never uses it, a sizing
+        # walk would count Python twice through it, and moving the models and runtimes would leave it dangling.
+        executable = executable.resolve()
+        for child in root.iterdir():
+            if child.is_junction():
+                os.rmdir(child)
+            elif child.is_symlink():
+                child.unlink()
         version = _VERSION_WORDS.search(_run([str(executable), "--version"], env))
         home = executable.parent if os.name == "nt" else executable.parent.parent
         for marker in (*home.glob("Lib/EXTERNALLY-MANAGED"), *home.glob("lib/python3*/EXTERNALLY-MANAGED")):
             marker.unlink()
         record = {"version": version.group(1) if version else VERSION,
-                  "executable": executable.resolve().relative_to(root.resolve()).as_posix()}
+                  "executable": executable.relative_to(root.resolve()).as_posix()}
         (root / _RECORD).write_text(json.dumps(record), encoding="utf-8")
         logger.info("Installed Python %s for the person's code", record["version"])
         return {**record, "executable": str(executable)}
