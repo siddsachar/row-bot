@@ -252,13 +252,38 @@ for (const [size, viewport] of [
     page,
   }, info) => {
     await page.setViewportSize(viewport);
-    await preview(page, { on: true, activity: true });
-    await page.goto('/app-v2/settings/activity');
     const region = page.getByRole('region', {
       name: 'Every action',
       exact: true,
     });
+    const shows = region.getByRole('radiogroup', { name: 'Show' });
+    /** Every chip on one row, each on one line. */
+    async function oneRow() {
+      const boxes = await shows
+        .getByRole('radio')
+        .evaluateAll((radios) =>
+          radios.map((radio) => radio.getBoundingClientRect()),
+        );
+      expect(new Set(boxes.map((box) => Math.round(box.top))).size).toBe(1);
+      expect(new Set(boxes.map((box) => Math.round(box.height))).size).toBe(1);
+    }
+
+    // Without the Payments preview the filters are as they always were.
+    await page.goto('/app-v2/settings/activity');
     await expect(region).toBeVisible({ timeout: 15_000 });
+    await expect(shows.getByRole('radio')).toHaveText([
+      'Needed approval',
+      'All',
+      'You said no',
+      'Blocked',
+    ]);
+    await oneRow();
+    await shoot(page, info, 'activity-filters-preview-off');
+
+    await preview(page, { on: true, activity: true });
+    await page.goto('/app-v2/settings/activity');
+    await expect(region).toBeVisible({ timeout: 15_000 });
+    await oneRow();
     await region.getByRole('radio', { name: 'Payments' }).click();
     await expect(region.getByText('£35.99 to anker.com')).toBeVisible();
     for (const outcome of ['You approved', 'Paid by your allowance', 'Blocked'])
