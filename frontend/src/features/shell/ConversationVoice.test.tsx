@@ -246,8 +246,8 @@ it('the Talk menu offers each Live voice provider with its price, or why it can�
   const items = await openMenu();
   expect(items.map((item) => item.textContent)).toEqual([
     'Talk with Row-BotRow-Bot Voice, with this chat’s model',
-    'Live voice · OpenAI RealtimeAbout $0.10 a minute · audio goes to OpenAI',
-    'Live voice · Gemini LiveAbout $0.02 a minute · audio goes to Google',
+    'Live voice · OpenAI RealtimeAbout $0.10 a minute (prices checked 22 Nov 2026) · audio goes to OpenAI',
+    'Live voice · Gemini LiveAbout $0.02 a minute (prices checked 22 Nov 2026) · audio goes to Google',
     'Live voice · Grok VoiceNeeds your xAI API key',
   ]);
   fireEvent.click(items[3]);

@@ -94,7 +94,33 @@ export type VoiceSnapshot = {
   fallbacks: VoiceFallback[];
   /** The chosen microphone or speaker isn't connected, so the default is used (or no microphone is left). */
   device: DeviceNotice | null;
+  /** The microphone is waiting on the person's permission prompt (VF4). */
+  askingMic?: boolean;
 };
+
+/** How long the microphone may take to open before the bar says it waits for permission (VF4). */
+const ASKING_AFTER_MS = 1000;
+
+/**
+ * Watch the microphone opening: when it takes long enough that the person is
+ * answering a permission prompt, `asking` says so until `done()`, and `done()`
+ * returns true. The first ticket lasts 30 s, so the caller then gets a fresh
+ * one (VF4).
+ */
+export function askingForMic(asking: (on: boolean) => void) {
+  let waited = false;
+  const timer = setTimeout(() => {
+    waited = true;
+    asking(true);
+  }, ASKING_AFTER_MS);
+  return {
+    done() {
+      clearTimeout(timer);
+      if (waited) asking(false);
+      return waited;
+    },
+  };
+}
 
 /** A chosen cloud service standing in for: "listen" (speech to text) or "speak" (its voice). */
 export type VoiceFallback = { part: 'listen' | 'speak'; company: string };
@@ -216,6 +242,8 @@ export class VoiceSession {
   }
 
   async start() {
+    let ticket = this.firstTicket;
+    const asking = askingForMic((askingMic) => this.set({ askingMic }));
     try {
       await this.audio.startCapture({
         frame: (pcm) => this.sendAudio(pcm),
@@ -223,8 +251,17 @@ export class VoiceSession {
         device: (device) => this.set({ device }),
       });
     } catch (error) {
+      asking.done();
       this.finish(microphoneError(error));
       return;
+    }
+    if (asking.done() && !this.ended) {
+      try {
+        ticket = await this.deps.ticket();
+      } catch {
+        this.finish('disconnected');
+        return;
+      }
     }
     if (this.ended) return;
     this.presence = new VoicePresence({
@@ -237,7 +274,7 @@ export class VoiceSession {
       idle: () => this.send({ type: 'playback', state: 'idle' }),
       level: (level) => setBuddyVoiceLevel(level),
     });
-    this.connect(this.firstTicket);
+    this.connect(ticket);
     void this.holdWakeLock();
   }
 

@@ -71,6 +71,7 @@ def _run_direct_with_a_second_start(tmp_path, monkeypatch, *, windows, native=Tr
     class FakeControl:
         port = 4567
         open_token = "token"
+        quit_token = "quit"
 
         def __init__(self, _restart, **options):
             controls.append(options)
