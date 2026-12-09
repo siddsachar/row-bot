@@ -91,3 +91,26 @@ def test_a_payment_the_person_approves_on_its_card_is_a_payment_row(logged, monk
         "b1", "approved_by_you", "person", "payment")
     # Only payments: the note it read is in the log, not under Payments.
     assert {item["call_id"] for item in _rows()} == {"b1", "r1"}
+
+
+def test_an_allowances_payment_never_takes_the_rule_scope_of_an_approval_before_it(logged, monkeypatch, tmp_path):
+    from row_bot.tools.approval_gate import resolve_approval_line
+    from row_bot.approval_rules import COMMAND_RISK
+
+    # Earlier in this thread the person approved a command, a decision a standing rule could cover (the nightly
+    # met this from a test before it in the same worker).
+    folder = tmp_path / "project"
+    folder.mkdir()
+    outcome, _line = resolve_approval_line(
+        {"tool": "run_command", "label": "Run shell command", "description": "Run shell command: npm test",
+         "args": {"command": "npm test"}, "folder": folder.name, "folder_path": str(folder)},
+        approval_mode="approve", risks=(COMMAND_RISK,), approval_callback=lambda card: True)
+    assert outcome == "allow"
+    store.add_allowance(Allowance(payee_host="anker.com", per_payment=Money.parse("40", "GBP"),
+                                  per_month=Money.parse("60", "GBP"), ends_at=time.time() + 86400))
+    _turns(monkeypatch, asks(call("buy", "b1", total="35.99")), says("Paid.")).send("Buy the charger")
+
+    row = _payment_row()
+    assert (row["decided_by"], row["risk"]) == ("allowance", "payment")
+    # A payment row is never a rule's: it takes no rule scope from a decision before it.
+    assert (row["kind"], row["person_only"]) == ("", 1)
