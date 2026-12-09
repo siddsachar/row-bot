@@ -26,6 +26,10 @@ def test_the_appearance_saved_here_comes_with_every_new_sign_in(service, tmp_pat
 
         again, _ = bootstrap(client)
         assert again["appearance"] == _LOOK
+    # Another browser, signing in on its own, gets the same look.
+    with _client(service) as other:
+        elsewhere, _ = bootstrap(other)
+        assert elsewhere["appearance"] == _LOOK
 
 
 @pytest.mark.parametrize("change", [{"accent": "pink"}, {"version": 2}, {"density": None}])
