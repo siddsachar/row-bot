@@ -89,8 +89,9 @@ def test_pressing_a_look_alike_approve_answers_no_payment_card(service, held):
     from row_bot import approval_review, threads
 
     conversation, payment_id, token = held
-    service.stream_factory = ScriptedAgentStream(
-        (CheckpointCommit((AIMessage(id="answer", content="It waits in the app."),), "answer"), ("done", None))).stream
+    stream = ScriptedAgentStream(
+        (CheckpointCommit((AIMessage(id="answer", content="It waits in the app."),), "answer"), ("done", None)))
+    service.stream_factory = stream.stream
     with _client(service) as client:
         _, headers = bootstrap(client)
         sent = _press(client, headers, service, conversation)
@@ -99,6 +100,10 @@ def test_pressing_a_look_alike_approve_answers_no_payment_card(service, held):
 
     human = [message for message in threads.get_latest_checkpoint_messages(conversation) if message.type == "human"][-1]
     assert approval_review.person_messages([human]) == ()  # never the person's OK, even for the Auto reviewer
+    # The agent's next turn is a new one, never the paused payment resumed, and it's told the press approves
+    # nothing; after it the payment still waits for the person, so nothing there can say it was paid.
+    assert [call["kind"] for call in stream.calls] == ["submit"]
+    assert "not approval of any tool call" in str(human.content)
     assert _card(token) == "pending" and store.get(payment_id).status == "quoted"
 
 

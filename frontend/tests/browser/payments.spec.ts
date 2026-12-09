@@ -77,6 +77,12 @@ for (const [size, viewport] of [
     await expect(
       page.getByText('npm install -g @stripe/link-cli'),
     ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Copy command' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('textbox', { name: 'A site Row-Bot never pays' }),
+    ).toHaveAttribute('placeholder', 'e.g. casino.example');
     await expect(page.getByText(/test mode/i).first()).toBeVisible();
     await shoot(page, info, 'payments-off');
 
@@ -134,6 +140,16 @@ for (const [size, viewport] of [
     ).toBeVisible();
     await expect(recent.getByText('Payments were paused.')).toBeVisible();
     await expect(recent.getByText('Not sure it went through')).toBeVisible();
+    // It may have gone through, so it counts, and the page says so.
+    await expect(
+      page.getByText(
+        'Spent this month: £96.35, including £24.50 not confirmed',
+      ),
+    ).toBeVisible();
+    await page
+      .getByText('Spent this month: £96.35, including £24.50 not confirmed')
+      .scrollIntoViewIfNeeded();
+    await shoot(page, info, 'payments-spent-unconfirmed');
     await recent.scrollIntoViewIfNeeded();
     await shoot(page, info, 'payments-history');
 
@@ -170,6 +186,31 @@ for (const [size, viewport] of [
         await expect(card).toContainText('check before you pay again');
       await card.scrollIntoViewIfNeeded();
       await shoot(page, info, name);
+      // The real card stays reachable from where every approval waits (the
+      // attention bar; Home's Needs you on a phone): a look-alike drawn in
+      // the chat is never the only thing on screen.
+      if (size === 'desktop') {
+        const waiting = page.getByRole('button', {
+          name: /approval is waiting\. Review/,
+        });
+        await waiting.click();
+        const list = page.getByRole('list', {
+          name: 'Waiting for your approval',
+        });
+        await expect(list).toContainText('anker.com');
+        if (!warned) await shoot(page, info, 'payment-card-waiting');
+        await page.keyboard.press('Escape');
+        await expect(list).toBeHidden();
+      } else {
+        const chat = page.url();
+        await page.goto('/app-v2/');
+        await expect(
+          page.getByRole('list', { name: 'Needs you' }),
+        ).toContainText('anker.com');
+        if (!warned) await shoot(page, info, 'payment-card-waiting');
+        await page.goto(chat);
+        await expect(card).toBeVisible();
+      }
       await card
         .getByRole('button', {
           name: warned ? 'I’ve checked, pay again' : 'Pay £35.99',

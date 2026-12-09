@@ -153,12 +153,15 @@ def events(payment_id: str) -> list[tuple[str, str]]:
                           (payment_id,)).fetchall()
 
 
-def spent(currency: str, since: float, *, allowance_id: str = "", leaving_out: str = "") -> int:
-    """Minor units approved or paid (or perhaps paid) since *since*, in one currency; for one allowance if given."""
+def spent(currency: str, since: float, *, allowance_id: str = "", leaving_out: str = "",
+          statuses: Iterable[str] = SPENDING) -> int:
+    """Minor units approved or paid (or perhaps paid) since *since*, in one currency; for one allowance if given.
+    *statuses* narrows it (``("unsure",)``: what may have gone through)."""
 
+    counted = tuple(statuses)
     query = ("SELECT COALESCE(SUM(total_minor), 0) FROM payments WHERE currency = ? AND created_at >= ? AND id != ? "
-             f"AND status IN ({', '.join('?' for _ in SPENDING)})")
-    values: list[object] = [currency, since, leaving_out, *SPENDING]
+             f"AND status IN ({', '.join('?' for _ in counted)})")
+    values: list[object] = [currency, since, leaving_out, *counted]
     if allowance_id:
         query += " AND allowance_id = ?"
         values.append(allowance_id)

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Ban,
+  Check,
+  Copy,
   CreditCard,
   Globe,
   LogOut,
@@ -31,7 +33,9 @@ import {
   Select,
   Skeleton,
   Toggle,
+  useCopyFeedback,
 } from '../../ui/primitives';
+import { copyText } from '../../platform/clipboard';
 import { When } from '../../ui/When';
 import { SettingsGroup, SettingsItem, StatusLine } from './anatomy';
 import './payments.css';
@@ -162,6 +166,10 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
   const hasLimit = Boolean(view.monthly_limit && view.currency);
   const limitChanged =
     limit.trim() !== view.monthly_limit || currency !== view.currency;
+  // Counted against the limit, as it may have gone through; said so (PAY4).
+  const unconfirmed = view.unconfirmed_this_month
+    ? `, including ${view.unconfirmed_this_month} not confirmed`
+    : '';
   const validLimit = /^\d{1,9}(\.\d{1,2})?$/.test(limit.trim());
 
   return (
@@ -193,6 +201,7 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
               <StatusLine tone="success">
                 On · {view.spent_this_month} of{' '}
                 {money(view.monthly_limit, view.currency)} this month
+                {unconfirmed}
               </StatusLine>
             ) : (
               <StatusLine>Off</StatusLine>
@@ -275,7 +284,10 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
           bind={false}
           status={
             hasLimit ? (
-              <StatusLine>Spent this month: {view.spent_this_month}</StatusLine>
+              <StatusLine>
+                Spent this month: {view.spent_this_month}
+                {unconfirmed}
+              </StatusLine>
             ) : undefined
           }
           control={
@@ -404,7 +416,7 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
         >
           <Input
             aria-label="A site Row-Bot never pays"
-            placeholder="example-casino.com"
+            placeholder="e.g. casino.example"
             value={never}
             onChange={(event) => setNever(event.target.value)}
           />
@@ -515,13 +527,18 @@ function LinkRow({
       <div className="payments-link-detail">
         {testMode}
         {link.state === 'missing' && (
-          <p>
-            Install Stripe’s Link tool, then come back:{' '}
-            <code>{link.install}</code>{' '}
-            <Button variant="ghost" onClick={onRefresh}>
-              Check again
-            </Button>
-          </p>
+          <>
+            <p>Install Stripe’s Link tool, then come back:</p>
+            <div className="payments-command">
+              <code>{link.install}</code>
+              <CopyCommand command={link.install} />
+            </div>
+            <p>
+              <Button variant="ghost" onClick={onRefresh}>
+                Check again
+              </Button>
+            </p>
+          </>
         )}
         {signIn?.problem && <p role="alert">{signIn.problem}</p>}
         {signIn?.url && link.state === 'signed_out' && (
@@ -727,5 +744,26 @@ function AllowanceSheet({
         </div>
       </form>
     </ModalTask>
+  );
+}
+
+/** A command to copy, with a copy button that says when it's done. */
+function CopyCommand({ command }: { command: string }) {
+  const [copied, setCopied] = useCopyFeedback();
+  return (
+    <IconButton
+      label={copied ? 'Copied' : 'Copy command'}
+      onClick={() =>
+        void copyText(command).then((done) => {
+          if (done) setCopied(true);
+        })
+      }
+    >
+      {copied ? (
+        <Check size={16} aria-hidden />
+      ) : (
+        <Copy size={16} aria-hidden />
+      )}
+    </IconButton>
   );
 }

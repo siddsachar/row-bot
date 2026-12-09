@@ -16,6 +16,7 @@ function view(overrides: Partial<PaymentsView> = {}): PaymentsView {
     monthly_limit: '200',
     currency: 'GBP',
     spent_this_month: '£71.85',
+    unconfirmed_this_month: '',
     never_pay: [],
     link_on: false,
     link: {
@@ -89,6 +90,24 @@ describe('Settings › Payments', () => {
 
     expect(
       await screen.findByText(/On · £71.85 of £200.00 this month/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/not confirmed/)).toBeNull();
+  });
+
+  it('says how much of this month’s spending isn’t confirmed', async () => {
+    setup(
+      view({ spent_this_month: '£96.35', unconfirmed_this_month: '£24.50' }),
+    );
+
+    expect(
+      await screen.findByText(
+        'On · £96.35 of £200.00 this month, including £24.50 not confirmed',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Spent this month: £96.35, including £24.50 not confirmed',
+      ),
     ).toBeInTheDocument();
   });
 

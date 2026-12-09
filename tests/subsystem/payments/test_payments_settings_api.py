@@ -207,3 +207,16 @@ def test_the_history_says_link_s_reasons_to_the_person(api):
     store.advance(payment.id, ["quoted"], "cancelled", reason=NOT_IN_TIME)
 
     assert api.get()["recent"][0]["reason"] == "You didn't approve it in Link in time."
+
+
+def test_this_month_says_how_much_of_it_isnt_confirmed(api):
+    _on(api)
+    for total, status in (("71.85", "paid"), ("24.50", "unsure")):
+        payment = store.quote(Payment(payee=Payee("shop.example"), total=Money.parse(total, "GBP"), way="website",
+                                      origin="person"))
+        store.advance(payment.id, ["quoted"], status)
+
+    view = api.get()
+
+    # It may have gone through, so it counts against the limit, and the page says so.
+    assert (view["spent_this_month"], view["unconfirmed_this_month"]) == ("£96.35", "£24.50")

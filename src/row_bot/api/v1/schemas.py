@@ -12711,6 +12711,8 @@ class PaymentsView(WireModel):
     monthly_limit: str = Field(max_length=16)
     currency: str = Field(pattern=r"^([A-Z]{3})?$")
     spent_this_month: str = Field(max_length=40)
+    # The part of it Row-Bot can't tell went through ("" when none): counted, and said so.
+    unconfirmed_this_month: str = Field(max_length=40)
     never_pay: list[PaymentHost] = Field(max_length=100)
     link_on: bool
     link: PaymentsLinkView | None

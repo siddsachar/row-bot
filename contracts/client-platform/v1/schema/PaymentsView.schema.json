@@ -242,6 +242,11 @@
       "maxLength": 40,
       "title": "Spent This Month",
       "type": "string"
+    },
+    "unconfirmed_this_month": {
+      "maxLength": 40,
+      "title": "Unconfirmed This Month",
+      "type": "string"
     }
   },
   "required": [
@@ -252,6 +257,7 @@
     "monthly_limit",
     "currency",
     "spent_this_month",
+    "unconfirmed_this_month",
     "never_pay",
     "link_on",
     "link",

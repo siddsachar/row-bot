@@ -46,6 +46,13 @@
   color: var(--status-warning-text);
   font-size: var(--text-12);
   font-weight: 500;
+  /* On a phone it wraps inside its card, never past it. */
+  box-sizing: border-box;
+  max-width: 100%;
+  justify-self: start;
+}
+.payments-test-mode > svg {
+  flex: none;
 }
 .payments-link-detail {
   display: grid;
@@ -122,4 +129,22 @@
 .payments-sheet {
   display: grid;
   gap: 14px;
+}
+
+.payments-command {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+.payments-command code {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  overflow-x: auto;
+  white-space: nowrap;
+  user-select: all;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
 }

@@ -67,7 +67,8 @@ def read_payments() -> dict[str, Any]:
 
     if not payments.preview():
         return {"schema_version": 1, "available": False, "enabled": False, "paused": False, "monthly_limit": "",
-                "currency": "", "spent_this_month": "", "never_pay": [], "link_on": False, "link": None,
+                "currency": "", "spent_this_month": "", "unconfirmed_this_month": "", "never_pay": [], "link_on": False,
+                "link": None,
                 "allowances": [], "recent": []}
     from row_bot.payments import store
     from row_bot.payments.flow import _month_start
@@ -77,9 +78,12 @@ def read_payments() -> dict[str, Any]:
     now = time.time()
     month = _month_start(now)
     stored = _has_store()
-    spent = ""
+    spent = unconfirmed = ""
     if saved.currency:
         spent = Money(store.spent(saved.currency, month) if stored else 0, saved.currency).words()
+        unsure = store.spent(saved.currency, month, statuses=("unsure",)) if stored else 0
+        # Counted against the limit (it may have gone through), and said so.
+        unconfirmed = Money(unsure, saved.currency).words() if unsure else ""
     allowances = []
     for allowance in store.allowances() if stored else []:
         used = store.spent(allowance.per_month.currency, month, allowance_id=allowance.id)
@@ -94,7 +98,8 @@ def read_payments() -> dict[str, Any]:
               for payment, at in (store.recent(RECENT) if stored else [])]
     return {"schema_version": 1, "available": True, "enabled": saved.enabled, "paused": saved.paused,
             "monthly_limit": "" if saved.monthly_limit is None else f"{saved.monthly_limit:f}",
-            "currency": saved.currency, "spent_this_month": spent, "never_pay": list(saved.never_pay),
+            "currency": saved.currency, "spent_this_month": spent, "unconfirmed_this_month": unconfirmed,
+            "never_pay": list(saved.never_pay),
             "link_on": saved.link, "link": _link_view(), "allowances": allowances, "recent": recent}
 
 
