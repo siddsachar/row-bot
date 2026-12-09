@@ -1,21 +1,20 @@
 import { useEffect, useState } from 'react';
 import { FlaskConical, Plus } from 'lucide-react';
 import { clientError } from '../../api/errors';
-import type { RowBotSandboxPage, RowBotSandboxView } from '../../api/types';
+import type { RowBotSandboxPage } from '../../api/types';
 import { useRuntime } from '../../runtime';
-import { Button, Field, Select, Skeleton, Toggle } from '../../ui/primitives';
+import { Button, Field, Skeleton, Toggle } from '../../ui/primitives';
 import { SandboxRow } from './SandboxRow';
-
-type SandboxPack = RowBotSandboxView['pack'];
+import { LOCAL_MODELS_NOTE } from './TryInSandbox';
 
 /**
  * Sandboxes (5.3.1 B4) in Settings › Data: a second Row-Bot on its own data
- * folder, port and workspace, empty or with a made-up data pack, for trying a
- * workflow or skill before it touches real accounts, filming demos, or showing
- * Row-Bot without your data. A new one may use the sign-ins the person ticks
- * (SB4: copied to its own keychain entry, kept by Reset, removed on Delete).
- * Open signs the person's browser in with a one-time link; Reset brings it
- * back to its pack.
+ * folder, port and workspace, starting empty, for trying the person's own
+ * workflow, skill, plugin, MCP server or agent safely, or reproducing a
+ * problem. A new one may use the sign-ins the person ticks (SB4: copied to its
+ * own keychain entry, kept by Reset, removed on Delete). Open signs the
+ * person's browser in with a one-time link; Reset brings it back to its saved
+ * starting point, else to empty.
  */
 /**
  * The sign-ins section's line (SB4): copied keys go on Delete; each switch
@@ -39,7 +38,6 @@ export function SandboxSettings() {
   const { controller } = useRuntime();
   const [page, setPage] = useState<RowBotSandboxPage | null>(null);
   const [name, setName] = useState('');
-  const [pack, setPack] = useState<SandboxPack>('shop');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   // Sign-ins the person unticked for the next one: every one is ticked at first.
@@ -107,10 +105,11 @@ export function SandboxSettings() {
         <div>
           <h3 id="settings-snapshot-sandboxes">Sandboxes</h3>
           <p>
-            A second Row-Bot on made-up data, with its own chats and settings:
-            try a workflow before it touches real accounts, film a demo, or show
-            Row-Bot to someone. It can’t see your own Row-Bot or its files, uses
-            only the sign-ins you choose, and stops when Row-Bot quits.
+            A second Row-Bot that starts empty, with its own chats and settings.
+            Try a workflow, skill, plugin, MCP server or agent there before it
+            touches real accounts, or reproduce a problem. It can’t see your own
+            Row-Bot or its files, uses only the sign-ins you choose, and stops
+            when Row-Bot quits.
           </p>
         </div>
       </header>
@@ -130,37 +129,17 @@ export function SandboxSettings() {
           <input
             className="input"
             aria-label="Name"
-            placeholder={
-              page.packs.find((item) => item.pack === pack)?.name ?? ''
-            }
+            placeholder="Sandbox"
             maxLength={60}
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </Field>
-        <Field
-          label="Starts with"
-          layout="row"
-          hint={
-            page.packs.find((item) => item.pack === pack)?.about || undefined
-          }
-        >
-          <Select
-            aria-label="Starts with"
-            value={pack}
-            onChange={(event) => setPack(event.target.value as SandboxPack)}
-          >
-            {page.packs.map((item) => (
-              <option key={item.pack} value={item.pack}>
-                {item.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
         {page.sign_ins.length > 0 && (
           <fieldset className="sandbox-sign-ins">
             <legend>Sign-ins it may use</legend>
             <p>{signInNote(page.sign_ins)}</p>
+            <p>{LOCAL_MODELS_NOTE}</p>
             {page.sign_ins.map((item) => (
               <label key={item.provider_id} className="sandbox-sign-in">
                 <span>
@@ -187,7 +166,6 @@ export function SandboxSettings() {
             void run('create', async () => {
               await controller.createRowBotSandbox({
                 name,
-                pack,
                 sign_ins: page.sign_ins
                   .map((item) => item.provider_id)
                   .filter((id) => !withheld.has(id)),

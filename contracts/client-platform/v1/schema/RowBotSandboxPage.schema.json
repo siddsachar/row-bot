@@ -135,45 +135,6 @@
       ],
       "title": "RowBotSignInView",
       "type": "object"
-    },
-    "SandboxPackView": {
-      "additionalProperties": false,
-      "properties": {
-        "about": {
-          "default": "",
-          "maxLength": 200,
-          "title": "About",
-          "type": "string"
-        },
-        "name": {
-          "maxLength": 80,
-          "title": "Name",
-          "type": "string"
-        },
-        "pack": {
-          "enum": [
-            "empty",
-            "shop",
-            "charity",
-            "paperwork",
-            "code"
-          ],
-          "title": "Pack",
-          "type": "string"
-        },
-        "try_on": {
-          "default": "",
-          "maxLength": 80,
-          "title": "Try On",
-          "type": "string"
-        }
-      },
-      "required": [
-        "pack",
-        "name"
-      ],
-      "title": "SandboxPackView",
-      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -190,14 +151,6 @@
       "title": "Items",
       "type": "array"
     },
-    "packs": {
-      "items": {
-        "$ref": "#/$defs/SandboxPackView"
-      },
-      "maxItems": 8,
-      "title": "Packs",
-      "type": "array"
-    },
     "sign_ins": {
       "items": {
         "$ref": "#/$defs/RowBotSignInView"
@@ -209,7 +162,6 @@
   },
   "required": [
     "items",
-    "packs",
     "sign_ins",
     "available"
   ],

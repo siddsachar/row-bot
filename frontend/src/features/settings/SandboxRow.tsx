@@ -48,7 +48,7 @@ function deleteWhen(seconds: number): string {
 }
 
 const CONFIRM = {
-  reset: 'Back to its pack? Its chats and changes go.',
+  reset: 'Reset it? Its chats and changes go.',
   save: 'Replace its starting point with how it is now?',
   delete: 'Delete this sandbox and everything in it?',
   restart:
@@ -57,10 +57,10 @@ const CONFIRM = {
 
 /**
  * One sandbox (5.3.1 B4), as Settings › Data lists it and as its card in a
- * chat shows it (§5): its name, pack and the sign-ins it uses, running or
- * stopped, and icon actions. Open signs the person's browser in with a
- * one-time link; Save keeps it as it is as its starting point (X3), Reset goes back
- * there (else to its pack, or to the pack when the person picks that), and Reset, Delete
+ * chat shows it (§5): its name, the sign-ins it uses, running or stopped,
+ * and icon actions. Open signs the person's browser in with a one-time link;
+ * Save keeps it as it is as its starting point (X3), Reset goes back there
+ * (else to how it began, or there when the person picks that), and Reset, Delete
  * and replacing a starting point ask first. Saving a running sandbox restarts it, so
  * while one of its chats works the person is asked first. Its More menu brings
  * items in, uses one of its own here (X2), and copies its logs and settings
@@ -139,7 +139,8 @@ export function SandboxRow({
       {leading}
       <span className="sandbox-name">
         <strong>{sandbox.name}</strong>
-        {sandbox.pack_name !== sandbox.name && (
+        {/* Only one the sandbox tool made from a made-up pack names it. */}
+        {sandbox.pack !== 'empty' && sandbox.pack_name !== sandbox.name && (
           <small>{sandbox.pack_name}</small>
         )}
         {sandbox.sign_ins.length > 0 && (
@@ -181,7 +182,7 @@ export function SandboxRow({
                   disabled={busy}
                   onClick={() => void run(act('reset-to-pack'))}
                 >
-                  Start from the pack
+                  Start afresh
                 </Button>
               </Hint>
             )}

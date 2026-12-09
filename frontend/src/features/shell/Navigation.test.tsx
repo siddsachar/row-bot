@@ -1456,7 +1456,6 @@ it('the New chat menu opens a running sandbox, and Sandboxes… lists them all (
       { sandbox_id: 'box-cafe0001', name: 'Café demo', status: 'running' },
       { sandbox_id: 'box-old00001', name: 'Old test', status: 'stopped' },
     ],
-    packs: [],
     sign_ins: [],
     available: true,
   });
@@ -1470,7 +1469,7 @@ it('the New chat menu opens a running sandbox, and Sandboxes… lists them all (
   const open = await within(menu).findByRole('menuitem', {
     name: /Open Café demo/,
   });
-  expect(open).toHaveTextContent('Sandbox · made-up data');
+  expect(open).toHaveTextContent('Sandbox · separate from your data');
   expect(
     within(menu).queryByRole('menuitem', { name: /Open Old test/ }),
   ).toBeNull();

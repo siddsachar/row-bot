@@ -2604,7 +2604,6 @@ it.each<SettingsLeafId>([
       // Data › Sandboxes reads its own list.
       rowBotSandboxes: async () => ({
         items: [],
-        packs: [],
         sign_ins: [],
         available: true,
       }),

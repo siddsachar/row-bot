@@ -1,7 +1,7 @@
-"""Made-up data packs a Sandbox starts with (5.3.1 B4): files for its workspace, nothing real.
+"""Made-up data packs a Sandbox may start with (5.3.1 B4): files for its workspace, nothing real.
 
-Every name, address, number and document here is invented for trying Row-Bot out, filming demos
-and showing it to someone without anyone's own data.
+A new sandbox starts empty; no screen offers these. They stay for the API and the sandbox tool (filming
+demos), and every name, address, number and document here is invented.
 """
 
 from __future__ import annotations
@@ -12,69 +12,6 @@ PACKS: dict[str, str] = {
     "charity": "Charity documents",
     "paperwork": "Household paperwork",
     "code": "Sample code",
-}
-# What each one holds, under its name in Settings.
-ABOUT: dict[str, str] = {
-    "empty": "Nothing in its workspace yet.",
-    "shop": "A made-up tea shop, with its own web app, orders and an inbox.",
-    "charity": "A made-up charity's annual report draft, donations and volunteer rota.",
-    "paperwork": "Made-up energy bill, insurance renewal and council tax letters.",
-    "code": "A small to-do app in Python, with its tests.",
-}
-
-# Each pack's title in "Try Row-Bot on sample data" (X7); the empty pack is not offered.
-TRY_ON: dict[str, str] = {
-    "shop": "A small shop",
-    "charity": "A charity's documents",
-    "paperwork": "Household paperwork",
-    "code": "A small code project",
-}
-# Three first messages to try in each pack's sandbox (X7), shown in its new chats as (label, message).
-FIRST_MESSAGES: dict[str, tuple[tuple[str, str], ...]] = {
-    "shop": (
-        (
-            "Answer customer emails",
-            "Read the customer emails in inbox/ and draft a reply to each.",
-        ),
-        (
-            "Try the shop's web app",
-            "Open the shop's web app, put two teas in the basket and place an order as a made-up customer.",
-        ),
-        (
-            "Sum up October",
-            "Which tea sold best in October, and who ordered more than once?",
-        ),
-    ),
-    "charity": (
-        (
-            "Tighten the report",
-            "Read the annual report draft and suggest three changes that make it clearer.",
-        ),
-        (
-            "Find rota gaps",
-            "Which volunteer shifts are empty, and who could cover them?",
-        ),
-        (
-            "Chart donations",
-            "Make a chart of donations by month and say what stands out.",
-        ),
-    ),
-    "paperwork": (
-        ("What's due when", "List what each letter asks me to do, and by when."),
-        (
-            "Check the renewal",
-            "How much more is the car insurance renewal than last year, and what can I do before it renews?",
-        ),
-        (
-            "Plan the bills",
-            "Make a monthly plan for paying the council tax and energy bills.",
-        ),
-    ),
-    "code": (
-        ("Run the tests", "Run the tests and tell me what passes and what fails."),
-        ("Add a feature", "Add a due date to each to-do, with a test for it."),
-        ("Explain the code", "Explain how this to-do app is put together."),
-    ),
 }
 
 FILES: dict[str, dict[str, str]] = {

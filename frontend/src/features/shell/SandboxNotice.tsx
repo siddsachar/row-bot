@@ -2,9 +2,14 @@ import { FlaskConical } from 'lucide-react';
 import { useClientSelector } from '../../runtime';
 import { Hint } from '../../ui/primitives';
 
-export const SANDBOX_TITLE = 'Sandbox · made-up data';
+export const SANDBOX_TITLE = 'Sandbox · separate from your data';
 export const SANDBOX_DETAIL =
-  'This is a sandbox: a second Row-Bot on made-up data, with its own chats, settings and sign-ins. It can’t see your own Row-Bot or its files.';
+  'This sandbox has its own chats, memory and files, and nothing in it changes your Row-Bot.';
+
+/** How a sentence names one: "Invoice trial sandbox", but "Sandbox" or "Test sandbox" as they are. */
+export function sandboxCalled(name: string): string {
+  return /sandbox$/i.test(name.trim()) ? name : `${name} sandbox`;
+}
 
 /**
  * A sandbox's mark (5.3.1 B4): every window of a sandbox says so where the
