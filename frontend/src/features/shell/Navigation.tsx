@@ -88,6 +88,7 @@ import {
 } from './conversation-groups';
 import { absoluteTime, ariaKeyShortcut } from '../../ui/format';
 import { useLearningChatMenu } from '../learning/chat-learning';
+import { sandboxesOpenHere } from '../settings/TryInSandbox';
 
 const PREVIEW_COUNT = 10;
 const PINNED_PREVIEW_COUNT = 5;
@@ -361,8 +362,10 @@ export default function Navigation({
   const [runningSandboxes, setRunningSandboxes] = useState<RowBotSandboxView[]>(
     [],
   );
+  // Sandboxes open on Row-Bot's own computer only: never offered over remote access or on a phone.
+  const sandboxesHere = sandboxesOpenHere(state.handshake);
   const readRunningSandboxes = (open: boolean) => {
-    if (!open || !controller.rowBotSandboxes) return;
+    if (!open || !sandboxesHere || !controller.rowBotSandboxes) return;
     void controller.rowBotSandboxes().then(
       (page) =>
         setRunningSandboxes(
@@ -938,22 +941,28 @@ export default function Navigation({
                   ]
                 : []),
               // A sandbox switcher (X1): each running one opens; Sandboxes… lists them all.
-              ...runningSandboxes.map((sandbox, index) => ({
-                label: `Open ${sandbox.name}`,
-                description: 'Sandbox · made-up data',
-                icon: <FlaskConical size={16} />,
-                separatorBefore: index === 0,
-                onSelect: () => void openSandbox(sandbox),
-              })),
-              {
-                label: 'Sandboxes…',
-                icon: <FlaskConical size={16} />,
-                separatorBefore: runningSandboxes.length === 0,
-                onSelect: () => {
-                  overlay.close();
-                  navigate('/settings/data#sandboxes');
-                },
-              },
+              ...(sandboxesHere ? runningSandboxes : []).map(
+                (sandbox, index) => ({
+                  label: `Open ${sandbox.name}`,
+                  description: 'Sandbox · made-up data',
+                  icon: <FlaskConical size={16} />,
+                  separatorBefore: index === 0,
+                  onSelect: () => void openSandbox(sandbox),
+                }),
+              ),
+              ...(sandboxesHere
+                ? [
+                    {
+                      label: 'Sandboxes…',
+                      icon: <FlaskConical size={16} />,
+                      separatorBefore: runningSandboxes.length === 0,
+                      onSelect: () => {
+                        overlay.close();
+                        navigate('/settings/data#sandboxes');
+                      },
+                    },
+                  ]
+                : []),
             ]}
           >
             <ChevronDown size={15} aria-hidden />

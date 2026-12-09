@@ -7,13 +7,30 @@
 import { useEffect, useState } from 'react';
 import { clientError } from '../../api/errors';
 import type { RowBotSandboxPage, RowBotSandboxView } from '../../api/types';
-import { useRuntime } from '../../runtime';
+import { useClientSelector, useRuntime } from '../../runtime';
 import { ModalTask } from '../../ui/overlays';
 import { Button, Field, Select, Skeleton, Toggle } from '../../ui/primitives';
 
 type SandboxPack = RowBotSandboxView['pack'];
 const NEW = 'new';
 const START_WAIT_MS = 90_000;
+
+/**
+ * A sandbox opens at an address on Row-Bot's own computer, so its entries show
+ * only to a client on that computer (never over remote access or on a paired
+ * phone), and never inside a sandbox, which starts none of its own.
+ */
+export function sandboxesOpenHere(
+  handshake: { sandbox?: boolean; place?: { kind: string } } | null | undefined,
+): boolean {
+  return (
+    handshake?.sandbox === false && handshake.place?.kind === 'this_computer'
+  );
+}
+
+export function useSandboxesOpenHere(): boolean {
+  return useClientSelector((state) => sandboxesOpenHere(state.handshake));
+}
 
 /** The sandbox it offers first: a running one, else the one used last. */
 function firstChoice(items: RowBotSandboxView[]): string {
@@ -147,6 +164,8 @@ export function TryInSandbox(props: {
               aria-label="Sandbox"
               value={choice}
               disabled={busy}
+              // It appears once the sandboxes are read, after the sheet opened: first focus goes here.
+              autoFocus
               onChange={(event) => setChoice(event.target.value)}
             >
               {items.map((item) => (
@@ -184,6 +203,11 @@ export function TryInSandbox(props: {
                   ))}
                 </Select>
               </Field>
+              {page.sign_ins.length === 0 && (
+                <p className="settings-help">
+                  It needs a model: sign in inside it once it opens.
+                </p>
+              )}
               {page.sign_ins.length > 0 && (
                 <fieldset className="sandbox-sign-ins">
                   <legend>Sign-ins it may use</legend>

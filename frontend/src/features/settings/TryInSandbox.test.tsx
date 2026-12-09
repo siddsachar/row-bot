@@ -19,6 +19,7 @@ function setup(
   items: RowBotSandboxView[],
   afterStart = 1,
   opens: Array<'ok' | 'unavailable'> = ['ok'],
+  signIns = [{ provider_id: 'openai', name: 'OpenAI key' }],
 ) {
   let list = items;
   let reads = 0;
@@ -26,7 +27,7 @@ function setup(
     ({
       items: list,
       packs: [{ pack: 'shop', name: 'Café shop', about: 'A made-up café.' }],
-      sign_ins: [{ provider_id: 'openai', name: 'OpenAI key' }],
+      sign_ins: signIns,
       available: true,
     }) as unknown as RowBotSandboxPage;
   const controller = {
@@ -148,4 +149,19 @@ it('when the browser tab will not open it without a fresh click, it says it is r
   await userEvent.click(open);
   await vi.waitFor(() => expect(closed).toHaveBeenCalledWith(false));
   expect(platform.openExternal).toHaveBeenCalledTimes(2);
+});
+
+it('starts focused on the Sandbox choice, and a new sandbox with no sign-ins to lend says it needs a model', async () => {
+  setup([sandbox('box-run00001', 'Recording', 'running')], 1, ['ok'], []);
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Try Morning digest in a sandbox',
+  });
+  const choice = within(dialog).getByRole('combobox', { name: 'Sandbox' });
+  await vi.waitFor(() => expect(choice).toHaveFocus());
+  expect(dialog).not.toHaveTextContent('It needs a model');
+  await userEvent.selectOptions(choice, 'new');
+  expect(dialog).toHaveTextContent(
+    'It needs a model: sign in inside it once it opens.',
+  );
+  expect(within(dialog).queryByRole('switch')).toBeNull();
 });

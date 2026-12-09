@@ -465,6 +465,8 @@ const INSTRUCTION_TEMPLATES: { label: string; text: string }[] = [
 export type GoalProfileSettingsProps = {
   conversationId?: string;
   profilesOnly?: boolean;
+  /** "Try in a sandbox" on the person's own agents (X1): only on Row-Bot's own computer. */
+  sandboxesHere?: boolean;
   onStartProfileChat?: (profile: ProfileSummary) => void;
   session: GoalProfileSettingsSession;
   loadGoals?: (
@@ -1678,11 +1680,12 @@ export default function GoalProfileSettings(props: GoalProfileSettingsProps) {
                   void beginProfile(profile, 'edit');
                 },
               })}
-              {rowAction({
-                label: `Try ${profile.display_name} in a sandbox`,
-                icon: <FlaskConical size={14} aria-hidden />,
-                onClick: () => setTrying(profile),
-              })}
+              {props.sandboxesHere &&
+                rowAction({
+                  label: `Try ${profile.display_name} in a sandbox`,
+                  icon: <FlaskConical size={14} aria-hidden />,
+                  onClick: () => setTrying(profile),
+                })}
               {rowAction({
                 label: `${profile.enabled ? 'Disable' : 'Enable'} ${profile.display_name}`,
                 icon: <Power size={14} aria-hidden />,
