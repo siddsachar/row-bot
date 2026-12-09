@@ -81,11 +81,11 @@ beforeEach(() => {
   intent.mockResolvedValue({ status: 'completed' });
 });
 
-async function renderCard() {
+async function renderCard(approve = 'Approve') {
   render(<ApprovalCard id="approval-a" />);
   // The buttons show at once, disabled until the approval has loaded.
   await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled(),
+    expect(screen.getByRole('button', { name: approve })).toBeEnabled(),
   );
 }
 
@@ -261,6 +261,48 @@ it('names a calendar change as what it does, never "Check the calendar" (R1)', a
   );
   expect(action?.nextElementSibling?.textContent).toBe('Create an event');
   expect(screen.queryByText(/Check the calendar/)).toBeNull();
+});
+
+const teaPayment = {
+  ...view,
+  action_label: 'browser_click',
+  question: 'Pay £60.00 to leafandkettle.example?',
+  reason:
+    'Total: £60.00\nRow-Bot will click "Place order" on leafandkettle.example. You pay there with your own card or wallet.\nOnly you can approve payments.',
+  risk_class: 'high',
+  safe_argument_summary: '',
+  payment: {
+    total: '£60.00',
+    how: 'Row-Bot will click "Place order" on leafandkettle.example. You pay there with your own card or wallet.',
+    warning: '',
+    items: [],
+  },
+};
+
+it('puts a payment’s total first and names the payment on its button (PAY3)', async () => {
+  approval.mockResolvedValue(teaPayment);
+  await renderCard('Pay £60.00');
+  const total = document.querySelector('.approval-card-payment-total strong');
+  expect(total).toHaveTextContent(/^£60\.00$/);
+  expect(
+    screen.getByText(/You pay there with your own card or wallet\.$/),
+  ).toBeVisible();
+  expect(screen.getByText('Only you can approve payments.')).toBeVisible();
+  expect(screen.queryByRole('note')).toBeNull();
+  expect(screen.queryByText('High risk')).toBeNull();
+});
+
+it('warns on a payment card only when an earlier payment may have gone through', async () => {
+  const warning =
+    'Row-Bot can’t tell whether an earlier £60.00 payment to leafandkettle.example went through: check before you pay again.';
+  approval.mockResolvedValue({
+    ...teaPayment,
+    payment: { ...teaPayment.payment, warning },
+  });
+  // The person says they checked before paying again.
+  await renderCard('I’ve checked, pay again');
+  expect(screen.getByRole('note')).toHaveTextContent(warning);
+  expect(screen.queryByRole('button', { name: 'Pay £60.00' })).toBeNull();
 });
 
 const picture = {

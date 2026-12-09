@@ -214,28 +214,46 @@ test('Your own server is added from Add a provider, or from an old link', async 
   ).toBeVisible();
 });
 
-test('ChatGPT sign-in runs from its sheet and connects by itself, with nothing to press', async ({
-  page,
-}) => {
-  await fixture(page, 'subscriptions');
-  await page.goto('/app-v2/settings/models');
-  const sheet = await openProvider(page, 'ChatGPT / Codex');
-  await sheet.getByRole('button', { name: 'Connect ChatGPT / Codex' }).click();
-  const dialog = page.getByRole('dialog', {
-    name: 'Manage subscription account',
+test.describe('ChatGPT sign-in page', () => {
+  // Connect opens the provider's sign-in page in a new tab (V3). The fixture's
+  // page is on a reserved name: expected here, and still aborted by the runner.
+  test.use({ localSinks: ['https://example.invalid'] });
+
+  test('ChatGPT sign-in runs from its sheet and connects by itself, with nothing to press', async ({
+    page,
+  }) => {
+    await fixture(page, 'subscriptions');
+    await page.goto('/app-v2/settings/models');
+    const sheet = await openProvider(page, 'ChatGPT / Codex');
+    await sheet
+      .getByRole('button', { name: 'Connect ChatGPT / Codex' })
+      .click();
+    const dialog = page.getByRole('dialog', {
+      name: 'Manage subscription account',
+    });
+    const signIn = page
+      .context()
+      .waitForEvent('request', (request) =>
+        request.url().startsWith('https://example.invalid/'),
+      );
+    await dialog.getByRole('button', { name: 'Connect' }).click();
+    // The sheet opened the sign-in page; the page itself never loaded.
+    expect((await signIn).url()).toBe('https://example.invalid/device');
+    expect(await (await signIn).response()).toBeNull();
+    // The code is shown large with a Copy button; the sign-in is checked by
+    // itself, so there is no Check now and one status line at a time (U4, U7).
+    await expect(dialog.getByText('SYNTHETIC', { exact: true })).toBeVisible();
+    await expect(
+      dialog.getByRole('button', { name: 'Copy device code' }),
+    ).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Check now' })).toHaveCount(
+      0,
+    );
+    await expect(dialog.getByText('Not connected')).toHaveCount(0);
+    await expect(dialog.getByText('Connected')).toBeVisible({
+      timeout: 15_000,
+    });
   });
-  await dialog.getByRole('button', { name: 'Connect' }).click();
-  // The code is shown large with a Copy button; the sign-in is checked by
-  // itself, so there is no Check now and one status line at a time (U4, U7).
-  await expect(dialog.getByText('SYNTHETIC', { exact: true })).toBeVisible();
-  await expect(
-    dialog.getByRole('button', { name: 'Copy device code' }),
-  ).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Check now' })).toHaveCount(
-    0,
-  );
-  await expect(dialog.getByText('Not connected')).toHaveCount(0);
-  await expect(dialog.getByText('Connected')).toBeVisible({ timeout: 15_000 });
 });
 
 test('A ChatGPT sign-in that can’t be read here says Not connected in Manage, as Home does (R1)', async ({

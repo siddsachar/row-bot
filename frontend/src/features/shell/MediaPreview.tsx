@@ -39,6 +39,8 @@ const video = new Set([
   'video/ogg',
   'video/quicktime',
 ]);
+/** Videos the server also offers as WebM, for a browser without H.264 (G1). */
+const WEBM_SOURCES = new Set(['video/mp4', 'video/quicktime']);
 const textTypes = new Set([
   'application/json',
   'application/xml',
@@ -267,6 +269,12 @@ export const MediaPreview = memo(function MediaPreview({
   } | null>(null);
   const [failedUrl, setFailedUrl] = useState('');
   const [attempt, setAttempt] = useState(0);
+  // A browser that can't play a video's H.264 plays its WebM copy (G1).
+  const [webm, setWebm] = useState<{
+    key: string;
+    url: string | null;
+  } | null>(null);
+  const webmFetch = useRef<AbortController | null>(null);
   const player = useRef<HTMLMediaElement | null>(null);
   // A file with no inline preview and a known size shows its card at once and
   // is fetched only when it is downloaded: a 150 MB CSV is never pulled in
@@ -338,6 +346,14 @@ export const MediaPreview = memo(function MediaPreview({
       if (owned) URL.revokeObjectURL(owned);
     };
   }, [controller, reference, mime, attempt, onDemand]);
+  // The WebM copy's address lives as long as it is shown.
+  useEffect(() => {
+    const url = webm?.url;
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [webm]);
+  useEffect(() => () => webmFetch.current?.abort(), []);
 
   if (onDemand)
     return (
@@ -380,6 +396,27 @@ export const MediaPreview = memo(function MediaPreview({
 
   const decodeFailed = failedUrl === current.url;
   const onError = () => setFailedUrl(current.url);
+  const webmKey = `${attempt} ${current.url}`;
+  const copy = webm?.key === webmKey ? webm : null;
+  const onVideoError = () => {
+    if (copy || !WEBM_SOURCES.has(current.mime)) {
+      onError();
+      return;
+    }
+    setWebm({ key: webmKey, url: null });
+    webmFetch.current?.abort();
+    const abort = new AbortController();
+    webmFetch.current = abort;
+    controller.attachmentWebm(reference, abort.signal).then(
+      (blob) => {
+        if (!abort.signal.aborted)
+          setWebm({ key: webmKey, url: URL.createObjectURL(blob) });
+      },
+      () => {
+        if (!abort.signal.aborted) onError();
+      },
+    );
+  };
   // The desktop window ignores a link's download: it saves through its own
   // Save dialog instead; a browser keeps the link (U46).
   const save = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -482,16 +519,26 @@ export const MediaPreview = memo(function MediaPreview({
           Your browser cannot play this audio. Use the download below.
         </audio>
       )}
-      {!decodeFailed && current.kind === 'video' && (
+      {!decodeFailed && current.kind === 'video' && copy && !copy.url && (
+        <p
+          role="status"
+          className="media-preview-status"
+          data-kind="video"
+          data-media-ref={reference}
+        >
+          Loading {displayLabel}…
+        </p>
+      )}
+      {!decodeFailed && current.kind === 'video' && (!copy || copy.url) && (
         <video
           ref={setPlayer}
           className="message-media"
-          src={current.url}
+          src={copy?.url ?? current.url}
           controls
           preload="metadata"
           playsInline
           aria-label="Generated video result"
-          onError={onError}
+          onError={onVideoError}
         >
           Your browser cannot play this video. Use the download below.
         </video>

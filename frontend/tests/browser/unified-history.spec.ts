@@ -8,6 +8,7 @@ import {
 } from './evidence';
 import {
   composer,
+  openCommands,
   openConversation,
   seedLargeLibrary,
 } from './unified-helpers';
@@ -278,4 +279,56 @@ test('history continuation reaches a hit after many bounded scan pages', async (
       .getByText('History row 09999 archival needle', { exact: true }),
   ).toBeVisible();
   await writeEvidence(testInfo, 'history-search-continuation', pages);
+});
+
+test('Search finds an older chat by its title, beyond the newest loaded page, and opens it', async ({
+  page,
+}, info) => {
+  test.setTimeout(180_000);
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'row-bot.appearance.v1',
+      JSON.stringify({ version: 1, appearance: 'system' }),
+    );
+  });
+  await openConversation(page);
+  const fixture = await seedLargeLibrary(page);
+  expect(fixture.conversation_count).toBeGreaterThan(1000);
+  // The oldest chats of the thousand: far past the 50 the sidebar loads.
+  const title = 'Library conversation 0003';
+  for (const size of [
+    { width: 1440, height: 900, name: '', group: 'Conversations' },
+    { width: 390, height: 844, name: '-phone', group: 'Chats' },
+  ]) {
+    await page.setViewportSize(size);
+    await openConversation(page, fixture.conversation_id);
+    const { dialog, field } = await openCommands(page);
+    await field.fill(title);
+    const chat = dialog
+      .getByRole('group', { name: size.group, exact: true })
+      .getByRole('option', { name: title });
+    await expect(chat).toBeVisible();
+    // Listed once: its title isn't found again among the messages.
+    await expect(dialog.getByRole('option', { name: title })).toHaveCount(1);
+    for (const appearance of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: appearance });
+      await expect(page.locator('html')).toHaveAttribute(
+        'data-theme',
+        appearance,
+      );
+      await assertNoOverflow(page);
+      await screenshot(
+        page,
+        info,
+        `search-older-chat${size.name}-${appearance}`,
+      );
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+    await chat.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page).not.toHaveURL(
+      new RegExp(`/conversations/${fixture.conversation_id}$`),
+    );
+    await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  }
 });

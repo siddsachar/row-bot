@@ -3,7 +3,6 @@
   "properties": {
     "operation": {
       "enum": [
-        "reference",
         "client_id_save",
         "client_id_reset"
       ],

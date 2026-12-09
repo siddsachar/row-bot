@@ -264,6 +264,32 @@ def test_an_incognito_source_makes_an_incognito_fork(threads):
     assert threads.incognito_state(fork).incognito is True
 
 
+def test_a_fork_of_a_chat_where_a_payment_was_asked_about_keeps_the_mark(threads):
+    """Learning records nothing of the fork either: it holds the same messages."""
+    source = _source(threads)
+    threads.mark_payment_asked(source)
+
+    fork = threads.fork_conversation(source, at_message_id="a2", include_message=True).conversation_id
+
+    assert threads.payment_asked(fork) is True
+
+
+def test_a_chat_saved_by_an_older_version_gets_the_payment_mark_column(tmp_path, reload_for_data_dir):
+    data = tmp_path / "old"
+    data.mkdir()
+    with closing(sqlite3.connect(data / "threads.db")) as conn, conn:
+        conn.execute("CREATE TABLE thread_meta (thread_id TEXT PRIMARY KEY, name TEXT, created_at TEXT,"
+                     " updated_at TEXT)")
+        conn.execute("INSERT INTO thread_meta VALUES ('old-chat', 'Rent', '2026-11-01', '2026-11-01')")
+    threads = reload_for_data_dir(data, "row_bot.threads")[0]
+
+    assert threads.payment_asked("old-chat") is False
+    threads.mark_payment_asked("old-chat")
+    assert threads.payment_asked("old-chat") is True
+    with closing(sqlite3.connect(data / "threads.db")) as conn:
+        assert conn.execute("SELECT name FROM thread_meta WHERE thread_id = 'old-chat'").fetchone() == ("Rent",)
+
+
 def test_what_was_said_incognito_stays_unread_in_the_fork(threads):
     source = _source(threads, messages=_history()[:2], incognito=True)
     threads.set_thread_incognito(source, False)  # turned off after a1: h1 and a1 are never read for memory

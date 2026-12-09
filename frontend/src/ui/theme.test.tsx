@@ -118,3 +118,50 @@ it('does not let a delayed system-scheme event overwrite a stored appearance', a
   await waitFor(() => expect(screen.getByText('dark')).toBeVisible());
   expect(document.documentElement.dataset.theme).toBe('dark');
 });
+
+const LOOK = {
+  version: 1,
+  appearance: 'dark',
+  accent: 'teal',
+  density: 'comfortable',
+  reduce_transparency: false,
+} as const;
+
+function Change() {
+  const { preference, update } = useTheme();
+  return (
+    <button onClick={() => update({ appearance: 'light' })}>
+      {preference.appearance} {preference.accent}
+    </button>
+  );
+}
+
+it('follows the appearance the server keeps, so a new address shows it, and saves each change there', async () => {
+  localStorage.setItem(THEME_KEY, JSON.stringify({ ...LOOK, accent: 'amber' }));
+  const save = vi.fn(async () => undefined);
+  render(
+    <ThemeProvider saved={LOOK} save={save}>
+      <Change />
+    </ThemeProvider>,
+  );
+  const button = screen.getByRole('button', { name: 'dark teal' });
+  expect(document.documentElement.dataset.accent).toBe('teal');
+  expect(JSON.parse(localStorage.getItem(THEME_KEY)!).accent).toBe('teal');
+  expect(save).not.toHaveBeenCalled();
+
+  act(() => button.click());
+  expect(save).toHaveBeenCalledWith({ ...LOOK, appearance: 'light' });
+  expect(document.documentElement.dataset.theme).toBe('light');
+});
+
+it('hands a choice made before the server kept one to the server once', async () => {
+  localStorage.setItem(THEME_KEY, JSON.stringify(LOOK));
+  const save = vi.fn(async () => undefined);
+  render(
+    <ThemeProvider saved={null} save={save}>
+      <Change />
+    </ThemeProvider>,
+  );
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect(save).toHaveBeenCalledWith(LOOK);
+});

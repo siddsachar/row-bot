@@ -1067,16 +1067,6 @@ const CATALOG: Record<string, Entry> = {
     'retry',
     RETRY,
   ],
-  subscription_reference_changed: [
-    'The subscription account changed. Refresh them in Settings › Models, then try again.',
-    'retry',
-    PROVIDERS,
-  ],
-  subscription_reference_unavailable: [
-    'That subscription account is no longer connected.',
-    'review',
-    PROVIDERS,
-  ],
   subscription_response_invalid: [
     "The provider's answer wasn't understood. Try again later.",
     'retry',
@@ -1401,6 +1391,10 @@ const CATALOG: Record<string, Entry> = {
   ],
   backup_storage_full: [
     "The computer Row-Bot runs on doesn't have room for that backup. Free up space, then try again.",
+    'none',
+  ],
+  attachment_storage_full: [
+    "The computer Row-Bot runs on doesn't have room to make a playable copy of that video. Free up space, then try again.",
     'none',
   ],
   import_expired: ['This import was closed. Start it again.', 'review'],
@@ -1959,6 +1953,10 @@ const CATALOG: Record<string, Entry> = {
   watch_paused: ['Resume the watch first.', 'none'],
   row_bot_sandbox_refused: [
     'The sandbox can’t do that now: start it first, or delete one (five at most).',
+    'none',
+  ],
+  row_bot_sandbox_busy: [
+    'Saving restarts the sandbox, and a chat in it is still working. Save anyway?',
     'none',
   ],
   video_brand_invalid: [

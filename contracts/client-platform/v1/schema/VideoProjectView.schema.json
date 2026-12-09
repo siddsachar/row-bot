@@ -517,6 +517,19 @@
           "title": "Scene Id",
           "type": "string"
         },
+        "shot": {
+          "default": "",
+          "enum": [
+            "",
+            "wide",
+            "medium",
+            "close",
+            "pan",
+            "push"
+          ],
+          "title": "Shot",
+          "type": "string"
+        },
         "shows": {
           "default": "",
           "maxLength": 200,

@@ -2043,15 +2043,9 @@ class DocumentRemovalReceipt(WireModel):
     removal: DocumentRemovalOutcome | None = None
 
 
-class SubscriptionReferenceState(WireModel):
-    provider_id: Literal["codex"]
-    metadata_saved: bool
-
-
 class SubscriptionOptionsSnapshot(WireModel):
     schema_version: Literal[1]
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    references: list[SubscriptionReferenceState] = Field(min_length=1, max_length=1)
     xai_client_id_source: Literal["environment", "override", "default", "missing"]
     xai_saved_client_id: str | None = Field(max_length=512)
     xai_default_available: bool
@@ -2061,7 +2055,7 @@ class SubscriptionOptionsSnapshot(WireModel):
 class SubscriptionOptionsRequest(WireModel):
     provider_id: SubscriptionProvider
     provider_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    operation: Literal["reference", "client_id_save", "client_id_reset"]
+    operation: Literal["client_id_save", "client_id_reset"]
     value: str | None = Field(max_length=512)
 
 
@@ -2086,7 +2080,6 @@ class SubscriptionOptionsReceipt(WireModel):
 
 
 class SubscriptionOptionsReview(SubscriptionOptionsRequest):
-    reference_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     action_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     nonce: str = Field(min_length=1, max_length=128)
 
@@ -6649,6 +6642,8 @@ class VideoEditPage(WireModel):
 VideoProjectId = Annotated[str, StringConstraints(pattern=r"^vid-[0-9a-f]{8}$")]
 VideoSceneId = Annotated[str, StringConstraints(pattern=r"^s[0-9a-f]{6}$")]
 VideoFootage = Literal["clip", "picture", "ai", "card", "screen"]
+# A scene's shot (V15, ``video_studio.SHOTS``); "" none: the camera follows what was done.
+VideoShot = Literal["", "wide", "medium", "close", "pan", "push"]
 VideoRecipe = Literal["", "film", "youtube", "vlog", "montage", "explainer", "demo", "short"]
 VideoGrade = Literal["natural", "warm", "cinematic", "vivid", "bw"]
 VideoTransitions = Literal["cut", "crossfade"]
@@ -6673,6 +6668,7 @@ class VideoScene(WireModel):
     speed: float = Field(ge=0.25, le=4)
     # [x, y, width, height], each 0 to 1: the region the scene punches in on.
     zoom: list[float] | None = Field(min_length=4, max_length=4)
+    shot: VideoShot = ""
     card: str = Field(max_length=120)
     line: str = Field(max_length=300)
     # Its voice says the line as it is now (else it's voiced again when the video is made).
@@ -6706,6 +6702,8 @@ class VideoSceneWrite(WireModel):
     end: float | None = Field(default=None, ge=0)
     speed: float = Field(default=1, ge=0.25, le=4)
     zoom: list[float] | None = Field(default=None, min_length=4, max_length=4)
+    # Its shot (V15): "" none, the camera follows what was done; left out, a scene keeps its own.
+    shot: VideoShot | None = None
     card: str = Field(default="", max_length=120)
     line: str = Field(default="", max_length=300)
     # Its storyboard card: left out, a scene keeps its own.
@@ -6851,6 +6849,10 @@ class VideoProjectChange(WireModel):
     base: int = Field(ge=1)
     scenes: list[VideoSceneWrite] = Field(min_length=1, max_length=200)
     title: str = Field(default="", max_length=80)
+    # Its music (V12): a sound file of the chat by name, "fit" (made to fit the cut) or "" none; left out, unchanged.
+    music: str | None = Field(default=None, max_length=200)
+    # One of the person's own tracks from any chat (an upload's reference), copied into this one as its music (V15).
+    music_from: str | None = Field(default=None, max_length=200)
     music_volume: float | None = Field(default=None, ge=0, le=1)
     captions: bool | None = None
     brand: bool | None = None
@@ -9629,7 +9631,6 @@ class Command(WireModel):
         "provider.subscription.disconnect",
         "provider.subscription.restore",
         "provider.subscription.import_token",
-        "provider.subscription.reference",
         "provider.subscription.client_id.save",
         "provider.subscription.client_id.reset",
         "provider.subscription.probe",
@@ -9817,7 +9818,6 @@ COMMAND_PAYLOADS = {
     "provider.subscription.disconnect": SubscriptionActionPayload,
     "provider.subscription.restore": SubscriptionActionPayload,
     "provider.subscription.import_token": SubscriptionActionPayload,
-    "provider.subscription.reference": SubscriptionOptionsPayload,
     "provider.subscription.probe": SubscriptionProbePayload,
     "document.remove": DocumentRemovalPayload,
     "document.removal.retry": DocumentRemovalRetryPayload,
@@ -9947,6 +9947,23 @@ class ApprovalPrice(WireModel):
     basis: str = Field(default="", max_length=160)
 
 
+class ApprovalPaymentItem(WireModel):
+    """One thing a payment pays for, with its price in words."""
+
+    name: str = Field(min_length=1, max_length=120)
+    price: str = Field(min_length=1, max_length=64)
+
+
+class ApprovalPayment(WireModel):
+    """The payment card (PAY0): the total in words ("£60.00"), how Row-Bot pays once the person says yes, and a
+    warning only when one applies (an earlier payment to the same payee may have gone through)."""
+
+    total: str = Field(min_length=1, max_length=64)
+    how: str = Field(default="", max_length=320)
+    warning: str = Field(default="", max_length=320)
+    items: list[ApprovalPaymentItem] = Field(default_factory=list, max_length=20)
+
+
 class ApprovalQuestionOption(WireModel):
     """One option of a question card; the recommended one carries its own tag."""
 
@@ -10024,6 +10041,48 @@ class SandboxKeep(WireModel):
     notes: list[str] = Field(default_factory=list, max_length=8)
 
 
+class RowBotSandboxDiagnostics(WireModel):
+    """Copy diagnostics (X8): its logs and settings without a key, and what that is, for the toast."""
+    text: str = Field(max_length=2_000_000)
+    copied: list[str] = Field(max_length=4)
+
+
+class RowBotSandboxItem(WireModel):
+    """One workflow, skill, agent or MCP server a sandbox's pickers offer (X2): its ref and its name."""
+    ref: str = Field(min_length=3, max_length=300)
+    kind: Literal["workflow", "skill", "agent", "mcp"]
+    name: str = Field(min_length=1, max_length=200)
+
+
+class RowBotSandboxItems(WireModel):
+    """What Bring in offers (this Row-Bot's own items) and what "Use in my Row-Bot" offers (the running sandbox's)."""
+    here: list[RowBotSandboxItem] = Field(max_length=800)
+    there: list[RowBotSandboxItem] = Field(max_length=800)
+
+
+class RowBotSandboxBring(WireModel):
+    refs: list[str] = Field(min_length=1, max_length=20)
+
+
+class RowBotSandboxBrought(WireModel):
+    """One line for each item: brought, or why not."""
+    lines: list[str] = Field(max_length=20)
+
+
+class RowBotSandboxKeepRequest(WireModel):
+    ref: str = Field(min_length=3, max_length=300)
+    # The card the person saw: "Use it" writes only that change.
+    binding: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+
+
+class RowBotSandboxKeepView(WireModel):
+    """What keeping it here would change (its card), with the binding Use it sends back; or, in words, why it can't
+    be kept, or that it was kept."""
+    keep: SandboxKeep | None = None
+    binding: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+    said: str = Field(default="", max_length=600)
+
+
 class ApprovalRequired(WireModel):
     status: Literal["waiting_approval"]
     approval_id: OpaqueId | None = None
@@ -10051,6 +10110,8 @@ class ApprovalRequired(WireModel):
     setting_change: SettingChange | None = None
     # A paid picture or video: what it costs, roughly (D4).
     price: ApprovalPrice | None = None
+    # A payment (PAY0): its card shows the total first.
+    payment: ApprovalPayment | None = None
     # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
     sandbox: SandboxAsking | None = None
     sandbox_keep: SandboxKeep | None = None
@@ -11285,6 +11346,15 @@ class Limits(WireModel):
     upload_ttl_seconds: Literal[1800] = 1800
 
 
+class AppearancePreference(WireModel):
+    """The person's appearance (SB2), kept by the server so a new address or browser shows the same look."""
+    version: Literal[1]
+    appearance: Literal["system", "light", "dark"]
+    accent: Literal["blue", "teal", "violet", "amber"]
+    density: Literal["comfortable", "compact"]
+    reduce_transparency: bool
+
+
 class HandshakeView(Choices):
     protocol_version: Literal["1.0"]
     minimum_client_version: Literal["1.0"]
@@ -11317,6 +11387,8 @@ class HandshakeView(Choices):
     # The server's memory limit when it has one (a container's, H12), so Voice and Documents say what
     # fits (U8); null on the desktop.
     memory_limit_bytes: int | None = Field(default=None, ge=1)
+    # The appearance saved here (SB2), or null until the person chooses one.
+    appearance: AppearancePreference | None = None
     native_adapter: NativeAdapter
     limits: Limits
 
@@ -11436,6 +11508,8 @@ class ApprovalView(WireModel):
     setting_change: SettingChange | None = None
     # A paid picture or video: what it costs, roughly (D4).
     price: ApprovalPrice | None = None
+    # A payment (PAY0): its card shows the total first.
+    payment: ApprovalPayment | None = None
     # What one of the person's sandboxes waits on (SB5): its name and the card's hint line.
     sandbox: SandboxAsking | None = None
     sandbox_keep: SandboxKeep | None = None

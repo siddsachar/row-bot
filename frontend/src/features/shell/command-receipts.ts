@@ -19,7 +19,15 @@ export class ReceiptStorageError extends Error {
 }
 
 export class CommandReceipts {
+  private readonly cleared = new Set<
+    (key: string, commandId: string) => void
+  >();
   constructor(private readonly storage: () => Storage) {}
+  /** Hears each receipt this tab clears, so every composer showing it can drop it. */
+  onClear(listener: (key: string, commandId: string) => void): () => void {
+    this.cleared.add(listener);
+    return () => void this.cleared.delete(listener);
+  }
   scope(
     instance: string,
     conversation: string | null = null,
@@ -119,6 +127,7 @@ export class CommandReceipts {
     } catch {
       throw new ReceiptStorageError();
     }
+    this.cleared.forEach((listener) => listener(key, commandId));
   }
 }
 

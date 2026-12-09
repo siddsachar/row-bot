@@ -113,6 +113,9 @@ def project_approval_context(value: Any, *, fallback_reason: str = "") -> dict[s
     price = _price_card(item.get("price")) if len(items) == 1 else None
     if price:  # A paid picture or video: what it costs, roughly (D4).
         projected["price"] = price
+    payment = _payment_card(item.get("payment")) if len(items) == 1 and item.get("person_only") else None
+    if payment:  # The payment card (PAY0): its total, how Row-Bot pays, and a warning when one applies.
+        projected["payment"] = payment
     setup = item.get("setup")
     if isinstance(setup, Mapping) and len(items) == 1:
         projected_setup = _setup_card(setup)
@@ -228,6 +231,19 @@ def _price_card(price: Any) -> dict[str, Any] | None:
         return None
     return {"status": "known", "low_usd": float(low), "high_usd": float(high),
             "basis": _text(price.get("basis"), 160)}
+
+
+def _payment_card(payment: Any) -> dict[str, Any] | None:
+    """A payment card's parts, checked; None when it has no total to show."""
+    if not isinstance(payment, Mapping):
+        return None
+    total = _text(payment.get("total"), 64)
+    if not total:
+        return None
+    items = [{"name": _text(entry.get("name"), 120), "price": _text(entry.get("price"), 64)}
+             for entry in payment.get("items") or [] if isinstance(entry, Mapping)][:20]
+    return {"total": total, "how": _text(payment.get("how"), 320), "warning": _text(payment.get("warning"), 320),
+            "items": [entry for entry in items if entry["name"] and entry["price"]]}
 
 
 def _setup_card(setup: Mapping[str, Any]) -> dict[str, Any] | None:

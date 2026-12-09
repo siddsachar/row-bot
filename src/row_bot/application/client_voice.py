@@ -334,14 +334,16 @@ class ClientVoiceAdmission:
         return context_block(profile_name=profile, history=history, memories=memories)
 
     def save_front(self, owner: DictationOwner, turns: list[tuple[str, str]], validate: Callable[[], None]) -> None:
-        """Save the front's own turns: the person's words, then its reply marked ``voice_front``."""
+        """Save the front's own turns: the person's words, then its reply marked ``voice_front``. A key said or
+        repeated in them is kept out of the saved chat as a typed one is (V17b, ``pasted_keys.scrub``)."""
         from langchain_core.messages import AIMessage, HumanMessage
         from row_bot import threads
+        from row_bot.pasted_keys import scrub
         messages: list = []
         for person, reply in turns:
             if person.strip():
-                messages.append(HumanMessage(content=person.strip()))
-            messages.append(AIMessage(content=reply.strip(), additional_kwargs={"voice_front": True}))
+                messages.append(HumanMessage(content=scrub(person.strip()).text))
+            messages.append(AIMessage(content=scrub(reply.strip()).text, additional_kwargs={"voice_front": True}))
         with _COMMAND_LOCK:
             validate()
             if admissions.deletion_state(owner.conversation_id) != "active":
