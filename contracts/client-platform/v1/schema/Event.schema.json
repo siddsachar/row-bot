@@ -175,6 +175,67 @@
       "title": "ApprovalFolderChoice",
       "type": "object"
     },
+    "ApprovalPayment": {
+      "additionalProperties": false,
+      "description": "The payment card (PAY0): the total in words (\"\u00a360.00\"), how Row-Bot pays once the person says yes, and a\nwarning only when one applies (an earlier payment to the same payee may have gone through).",
+      "properties": {
+        "how": {
+          "default": "",
+          "maxLength": 320,
+          "title": "How",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ApprovalPaymentItem"
+          },
+          "maxItems": 20,
+          "title": "Items",
+          "type": "array"
+        },
+        "total": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Total",
+          "type": "string"
+        },
+        "warning": {
+          "default": "",
+          "maxLength": 320,
+          "title": "Warning",
+          "type": "string"
+        }
+      },
+      "required": [
+        "total"
+      ],
+      "title": "ApprovalPayment",
+      "type": "object"
+    },
+    "ApprovalPaymentItem": {
+      "additionalProperties": false,
+      "description": "One thing a payment pays for, with its price in words.",
+      "properties": {
+        "name": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "price": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Price",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "price"
+      ],
+      "title": "ApprovalPaymentItem",
+      "type": "object"
+    },
     "ApprovalPrice": {
       "additionalProperties": false,
       "description": "What a paid picture or video costs, roughly (D4): \"About $0.40\", or \"Price unknown\" when Row-Bot has no price.",
@@ -341,6 +402,17 @@
           "maxLength": 4096,
           "title": "Memory Text",
           "type": "string"
+        },
+        "payment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalPayment"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "price": {
           "anyOf": [

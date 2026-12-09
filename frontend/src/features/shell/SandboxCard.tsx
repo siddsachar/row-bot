@@ -6,6 +6,7 @@ import { useRuntime } from '../../runtime';
 import { Skeleton } from '../../ui/primitives';
 import { SandboxRow } from '../settings/SandboxRow';
 import SafeMarkdown from './chat-parity-markdown';
+import { sandboxCalled } from './SandboxNotice';
 
 /**
  * A sandbox a step made or changed (§5), as one card: the same as its row in
@@ -104,13 +105,13 @@ export function SandboxReplyCard({
   return (
     <figure
       className="transcript-card sandbox-reply"
-      aria-label={`${name} sandbox replied`}
+      aria-label={`${sandboxCalled(name)} replied`}
     >
       <FlaskConical className="transcript-card-icon" aria-hidden />
       <div className="transcript-card-text">
         <figcaption>
           <span className="question-card-chip">Sandbox</span>
-          <strong>{name} sandbox</strong>
+          <strong>{sandboxCalled(name)}</strong>
         </figcaption>
         <blockquote>
           <SafeMarkdown text={reply.split(' / ').join('\n')} />

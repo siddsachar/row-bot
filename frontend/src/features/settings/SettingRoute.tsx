@@ -37,6 +37,7 @@ import {
 import Preferences from './Preferences';
 import LearningSettings from '../learning/LearningSettings';
 import ProactiveSettings from './ProactiveSettings';
+import PaymentsSettings from './PaymentsSettings';
 import ActivitySettings from './ActivitySettings';
 import ApprovalRulesSettings from './ApprovalRulesSettings';
 import { useLearning } from '../learning/learning-state';
@@ -574,6 +575,8 @@ export default function SettingRoute() {
           )
         ) : leaf.id === 'proactive' ? (
           <ProactiveSettings />
+        ) : leaf.id === 'payments' ? (
+          <PaymentsSettings />
         ) : leaf.id === 'activity' ? (
           <>
             <ApprovalRulesSettings />
@@ -764,9 +767,6 @@ export default function SettingRoute() {
                 <div className="settings-provider-dialog-content">
                   <SubscriptionOptions
                     compact
-                    initialProvider={
-                      selectedSubscriptionOption as 'codex' | 'xai_oauth'
-                    }
                     onClose={() => setSelectedSubscriptionOption('')}
                     session={subscriptionOptionsOwner.get()}
                     load={controller.subscriptionOptions}

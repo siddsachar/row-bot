@@ -5,11 +5,11 @@ import { ThemeChoice } from './Appearance';
 import DeviceNotifications from './DeviceNotifications';
 import {
   settingsGroups,
-  settingsLeaves,
   type SettingsLeaf,
   type SettingsLeafId,
 } from './model';
 import { SettingIcon } from './settings-icons';
+import { useSettingsLeaves } from './use-settings-leaves';
 import '../../ui/styles/phone-settings.css';
 
 /**
@@ -132,7 +132,7 @@ export default function PhoneSettingsList({
   /** The second list: every page outside This phone and Row-Bot. */
   more?: boolean;
 }) {
-  const leaves = settingsLeaves;
+  const leaves = useSettingsLeaves();
   if (more)
     return (
       <div className="phone-settings">

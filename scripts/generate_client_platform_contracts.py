@@ -75,7 +75,8 @@ MODELS = {name: getattr(schemas, name) for name in (
     "CustomToolLibrary", "CustomToolLibraryCommand", "CustomToolLibraryReceipt",
     "DataBackupState", "DataBackupCommand", "DataBackupReceipt", "DataRestoreReview",
     "DataBackupUploadRequest", "DataBackupUploadView",
-    "DownloadsMoveView", "DownloadsLocationView", "DownloadsMoveRequest", "DownloadsMovePlan",
+    "DownloadsMoveView", "ProjectsPythonView", "DownloadsLocationView", "DownloadsMoveRequest", "DownloadsMovePlan",
+    "StorageAreaView", "StorageView", "StorageFreeUpItem", "StorageFreeUp", "StorageOpenResult",
     "MemoryImportModel", "MemoryImportSource", "MemoryImportReceipt", "MemoryImportWaiting", "MemoryImportSources",
     "MemoryImportRequest",
     "MemoryImportFileRequest", "MemoryImportFileView", "MemoryImportText", "MemoryImportJob", "MemoryImportBatch",
@@ -86,7 +87,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "InsightsSnapshot", "InsightCommand", "InsightReceipt",
     "LearningSnapshot", "LearningTraining", "LearningDownload", "LearningHardware", "LearningModelSearch", "LearningConversation", "LearningLessonPage", "LearningCommand", "LearningReceipt", "LearningVersionDetails",
     "KnowledgeEditorState", "KnowledgeReviewRequest", "KnowledgeReview", "KnowledgeReceipt",
-    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "VideoExportView", "RowBotSandboxView", "SandboxPackView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "PageTheme", "PageFrameRequest", "PageFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt",
+    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "PageTheme", "PageFrameRequest", "PageFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
     "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt",
     "KnowledgeRelationPage", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview", "KnowledgeRelationReceipt",
     "SubscriptionAccountsSnapshot", "SubscriptionFlowSnapshot", "SubscriptionActionReview",
@@ -294,12 +295,25 @@ OPERATIONS = (
     ("post", "/proactive/drafts/{draft_id}/send/answer", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome"),
     ("get", "/proactive/preview", None, "ProactivePreview"),
     ("post", "/proactive/boundaries", "ProactiveBoundary", "ProactiveBoundaryNoted"),
+    ("get", "/payments", None, "PaymentsView"),
+    ("put", "/payments/settings", "PaymentsSettingsChange", "PaymentsView"),
+    ("post", "/payments/pause", "PaymentsPause", "PaymentsView"),
+    ("post", "/payments/allowances", "PaymentsAllowanceWrite", "PaymentsView"),
+    ("post", "/payments/allowances/{allowance_id}/pause", "PaymentsPause", "PaymentsView"),
+    ("delete", "/payments/allowances/{allowance_id}", None, "PaymentsView"),
+    ("post", "/payments/link/sign-in", None, "PaymentsLinkSignIn"),
+    ("post", "/payments/link/sign-out", None, "PaymentsView"),
     ("get", "/row-bot-sandboxes", None, "RowBotSandboxPage"),
     ("post", "/row-bot-sandboxes", "RowBotSandboxCreate", "RowBotSandboxView"),
     ("post", "/row-bot-sandboxes/{sandbox_id}/link", None, "RowBotSandboxLink"),
+    ("get", "/row-bot-sandboxes/{sandbox_id}/diagnostics", None, "RowBotSandboxDiagnostics"),
+    ("get", "/row-bot-sandboxes/{sandbox_id}/items", None, "RowBotSandboxItems"),
+    ("post", "/row-bot-sandboxes/{sandbox_id}/bring", "RowBotSandboxBring", "RowBotSandboxBrought"),
+    ("post", "/row-bot-sandboxes/{sandbox_id}/keep", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView"),
     ("post", "/row-bot-sandboxes/{sandbox_id}/{action}", None, "RowBotSandboxView"),
     ("delete", "/row-bot-sandboxes/{sandbox_id}", None, "RowBotSandboxPage"),
     ("put", "/video-brand", "VideoBrand", "VideoBrand"),
+    ("put", "/appearance", "AppearancePreference", "AppearancePreference"),
     ("get", "/deliveries", None, "DeliveryPage"),
     ("get", "/deliveries/{delivery_id}", None, "DeliveryView"),
     ("post", "/deliveries/{delivery_id}/to-devices", None, "DeliveryView"),
@@ -437,6 +451,11 @@ OPERATIONS = (
     ("post", "/storage/downloads/plan", "DownloadsMoveRequest", "DownloadsMovePlan"),
     ("post", "/storage/downloads/move", "DownloadsMoveRequest", "DownloadsMovePlan"),
     ("post", "/storage/downloads/move/cancel", None, "DownloadsLocationView"),
+    ("get", "/storage", None, "StorageView"),
+    ("get", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
+    ("post", "/storage/areas/{area_id}/free-up", None, "StorageFreeUp"),
+    ("post", "/storage/areas/{area_id}/open", None, "StorageOpenResult"),
+    ("post", "/storage/downloads/python/remove", None, "DownloadsLocationView"),
     ("get", "/knowledge/import/sources", None, "MemoryImportSources"),
     ("post", "/knowledge/import/batches", "MemoryImportRequest", "MemoryImportBatch"),
     ("get", "/knowledge/import/batches/{batch_id}", None, "MemoryImportBatch"),
@@ -1085,6 +1104,22 @@ export const answerProactiveDraftSend = (base: string, proof: SessionProof, draf
   jsonRequest(base, `/proactive/drafts/${id(draft)}/send/answer`, 'ProactiveDraftSendOutcome', proof, 'POST', validateWire('ProactiveDraftSendAnswer', body), undefined, signal);
 export const getProactivePreview = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<ProactivePreview> =>
   jsonRequest(base, '/proactive/preview', 'ProactivePreview', proof, 'GET', undefined, undefined, signal);
+export const getPayments = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<PaymentsView> =>
+  jsonRequest(base, '/payments', 'PaymentsView', proof, 'GET', undefined, undefined, signal);
+export const changePaymentsSettings = (base: string, proof: SessionProof, body: PaymentsSettingsChange, signal?: AbortSignal): Promise<PaymentsView> =>
+  jsonRequest(base, '/payments/settings', 'PaymentsView', proof, 'PUT', validateWire('PaymentsSettingsChange', body), undefined, signal);
+export const pausePayments = (base: string, proof: SessionProof, body: PaymentsPause, signal?: AbortSignal): Promise<PaymentsView> =>
+  jsonRequest(base, '/payments/pause', 'PaymentsView', proof, 'POST', validateWire('PaymentsPause', body), undefined, signal);
+export const addPaymentsAllowance = (base: string, proof: SessionProof, body: PaymentsAllowanceWrite, signal?: AbortSignal): Promise<PaymentsView> =>
+  jsonRequest(base, '/payments/allowances', 'PaymentsView', proof, 'POST', validateWire('PaymentsAllowanceWrite', body), undefined, signal);
+export const pausePaymentsAllowance = (base: string, proof: SessionProof, allowance: string, body: PaymentsPause, signal?: AbortSignal): Promise<PaymentsView> =>
+  jsonRequest(base, `/payments/allowances/${id(allowance)}/pause`, 'PaymentsView', proof, 'POST', validateWire('PaymentsPause', body), undefined, signal);
+export const deletePaymentsAllowance = (base: string, proof: SessionProof, allowance: string, signal?: AbortSignal): Promise<PaymentsView> =>
+  jsonRequest(base, `/payments/allowances/${id(allowance)}`, 'PaymentsView', proof, 'DELETE', undefined, undefined, signal);
+export const startPaymentsLinkSignIn = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<PaymentsLinkSignIn> =>
+  jsonRequest(base, '/payments/link/sign-in', 'PaymentsLinkSignIn', proof, 'POST', undefined, undefined, signal);
+export const signOutPaymentsLink = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<PaymentsView> =>
+  jsonRequest(base, '/payments/link/sign-out', 'PaymentsView', proof, 'POST', undefined, undefined, signal);
 export const noteProactiveBoundary = (base: string, proof: SessionProof, body: ProactiveBoundary, signal?: AbortSignal): Promise<ProactiveBoundaryNoted> =>
   jsonRequest(base, '/proactive/boundaries', 'ProactiveBoundaryNoted', proof, 'POST', validateWire('ProactiveBoundary', body), undefined, signal);
 /** Sandboxes (5.3.1 B4): second Row-Bots on made-up data. */
@@ -1093,8 +1128,19 @@ export const getRowBotSandboxes = (base: string, proof: SessionProof, signal?: A
 export const createRowBotSandbox = (base: string, proof: SessionProof, body: RowBotSandboxCreate, signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, '/row-bot-sandboxes', 'RowBotSandboxView', proof, 'POST', validateWire('RowBotSandboxCreate', body), undefined, signal);
 /** Start, stop, reset (to its saved starting point, else its pack), back to its pack, or save its starting point. */
-export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save', signal?: AbortSignal): Promise<RowBotSandboxView> =>
+export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart', signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/${action}`, 'RowBotSandboxView', proof, 'POST', undefined, undefined, signal);
+/** Copy diagnostics (X8): its logs and settings without a key, and what that is. */
+export const rowBotSandboxDiagnostics = (base: string, proof: SessionProof, sandbox: string, signal?: AbortSignal): Promise<RowBotSandboxDiagnostics> =>
+  jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/diagnostics`, 'RowBotSandboxDiagnostics', proof, 'GET', undefined, undefined, signal);
+/** What Bring in offers from this Row-Bot, and what "Use in my Row-Bot" offers from the running sandbox (X2). */
+export const rowBotSandboxItems = (base: string, proof: SessionProof, sandbox: string, signal?: AbortSignal): Promise<RowBotSandboxItems> =>
+  jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/items`, 'RowBotSandboxItems', proof, 'GET', undefined, undefined, signal);
+export const bringIntoRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, body: RowBotSandboxBring, signal?: AbortSignal): Promise<RowBotSandboxBrought> =>
+  jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/bring`, 'RowBotSandboxBrought', proof, 'POST', validateWire('RowBotSandboxBring', body), undefined, signal);
+/** Without a binding, what keeping it here would change; with the shown card's binding, keep it. */
+export const keepFromRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, body: RowBotSandboxKeepRequest, signal?: AbortSignal): Promise<RowBotSandboxKeepView> =>
+  jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/keep`, 'RowBotSandboxKeepView', proof, 'POST', validateWire('RowBotSandboxKeepRequest', body), undefined, signal);
 /** Its address with a one-time sign-in, for the person's own window or browser. */
 export const rowBotSandboxLink = (base: string, proof: SessionProof, sandbox: string, signal?: AbortSignal): Promise<RowBotSandboxLink> =>
   jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/link`, 'RowBotSandboxLink', proof, 'POST', undefined, undefined, signal);
@@ -1105,6 +1151,9 @@ export const getVideoBrand = (base: string, proof: SessionProof, signal?: AbortS
   jsonRequest(base, '/video-brand', 'VideoBrand', proof, 'GET', undefined, undefined, signal);
 export const saveVideoBrand = (base: string, proof: SessionProof, body: VideoBrand, signal?: AbortSignal): Promise<VideoBrand> =>
   jsonRequest(base, '/video-brand', 'VideoBrand', proof, 'PUT', validateWire('VideoBrand', body), undefined, signal);
+/** The person's appearance, kept by the server so every address and browser shows it. */
+export const saveAppearance = (base: string, proof: SessionProof, body: AppearancePreference, signal?: AbortSignal): Promise<AppearancePreference> =>
+  jsonRequest(base, '/appearance', 'AppearancePreference', proof, 'PUT', validateWire('AppearancePreference', body), undefined, signal);
 /** The latest version in another shape, or as a GIF. */
 export const exportVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectExport, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/export`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectExport', body), undefined, signal);
@@ -1490,6 +1539,16 @@ export const startDownloadsMove = (base: string, proof: SessionProof, body: Down
   jsonRequest(base, '/storage/downloads/move', 'DownloadsMovePlan', proof, 'POST', validateWire('DownloadsMoveRequest', body), undefined, signal);
 export const cancelDownloadsMove = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>
   jsonRequest(base, '/storage/downloads/move/cancel', 'DownloadsLocationView', proof, 'POST', undefined, undefined, signal);
+export const getStorage = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<StorageView> =>
+  jsonRequest(base, '/storage', 'StorageView', proof, 'GET', undefined, undefined, signal);
+export const planStorageFreeUp = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'GET', undefined, undefined, signal);
+export const freeUpStorage = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageFreeUp> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/free-up`, 'StorageFreeUp', proof, 'POST', undefined, undefined, signal);
+export const openStorageFolder = (base: string, proof: SessionProof, area: string, signal?: AbortSignal): Promise<StorageOpenResult> =>
+  jsonRequest(base, `/storage/areas/${id(area)}/open`, 'StorageOpenResult', proof, 'POST', undefined, undefined, signal);
+export const removeProjectsPython = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DownloadsLocationView> =>
+  jsonRequest(base, '/storage/downloads/python/remove', 'DownloadsLocationView', proof, 'POST', undefined, undefined, signal);
 export const getDataBackup = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<DataBackupState> =>
   jsonRequest(base, '/data/backup', 'DataBackupState', proof, 'GET', undefined, undefined, signal);
 export const sendDataBackupCommand = (base: string, proof: SessionProof, command: DataBackupCommand, signal?: AbortSignal): Promise<DataBackupReceipt> =>

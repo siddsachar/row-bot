@@ -2,6 +2,7 @@ import {
   isCommand,
   isEvent,
   validateWire,
+  type AppearancePreference,
 } from '../../../contracts/client-platform/v1/typescript/client';
 import { aborted, clientError, failureStatus } from './errors';
 import { LiveUpdates } from './live-updates';
@@ -77,7 +78,22 @@ const INITIAL: ClientState = {
   suggestions: [],
   revision: 0,
 };
-const DELAYS = [1000, 2000, 3000, 5000, 5000, 5000];
+/**
+ * A lost conversation stream tries again after these, then every 30 s, and
+ * never gives up while the window is open (SB9): it used to stop after about
+ * 21 s and wait for the person to press Reconnect.
+ */
+const DELAYS = [1000, 2000, 5000, 10_000];
+export const RECONNECT_CEILING_MS = 30_000;
+/** The wait before the stream's `failures`-th retry: jittered, never over the ceiling. */
+export function reconnectDelay(failures: number, random: number): number {
+  const base =
+    failures >= 1 && failures <= DELAYS.length
+      ? DELAYS[failures - 1]
+      : RECONNECT_CEILING_MS;
+  const jitter = 0.8 + Math.max(0, Math.min(1, random || 0)) * 0.2;
+  return Math.min(RECONNECT_CEILING_MS, base * jitter);
+}
 /**
  * After a server restart or an expired session the client handshakes again
  * by itself (B110): a lost session gets a few quick tries, and an
@@ -230,6 +246,8 @@ export class ClientController {
   private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
   private online = true;
   private disposed = false;
+  /** A frame that will show the streamed text applied since the last notice (A5). */
+  private streamFrame: number | null = null;
   private retiredSubscriptions = new Set<string>();
   private selectionNumber = 0;
   private dictationStartNumber = 0;
@@ -614,7 +632,7 @@ export class ClientController {
       this.listeners.delete(listener);
     };
   };
-  private update(patch: Partial<ClientState>): void {
+  private update(patch: Partial<ClientState>, streamed = false): void {
     if (this.disposed) return;
     if (
       patch.projection &&
@@ -625,6 +643,22 @@ export class ClientController {
       throw new Error('protocol_incompatible');
     }
     this.state = { ...this.state, ...patch, revision: this.state.revision + 1 };
+    // A long reply streams in thousands of pieces. Each re-rendered and laid
+    // out the whole chat, so it showed slower and slower (A5): its text is
+    // shown once a frame instead. Anything else shows at once, with it.
+    if (streamed) {
+      this.streamFrame ??= requestAnimationFrame(() => {
+        this.streamFrame = null;
+        this.notify();
+      });
+      return;
+    }
+    if (this.streamFrame !== null) cancelAnimationFrame(this.streamFrame);
+    this.streamFrame = null;
+    this.notify();
+  }
+  private notify(): void {
+    if (this.disposed) return;
     this.metrics.notifications += 1;
     this.noteFirstScreen();
     this.listeners.forEach((listener) => listener());
@@ -919,6 +953,8 @@ export class ClientController {
         sandbox: result.sandbox ?? false,
         place: result.place,
         memory_limit_bytes: result.memory_limit_bytes ?? null,
+        // The look the server keeps (SB2): with it, a browser follows it rather than handing its own over.
+        appearance: result.appearance ?? null,
         native_adapter: result.native_adapter,
         limits: result.limits,
       };
@@ -1726,7 +1762,10 @@ export class ClientController {
             ),
           }
         : this.state.workspace;
-    this.update({ projection: next, activity, workspace });
+    this.update(
+      { projection: next, activity, workspace },
+      event.type === 'transcript.delta',
+    );
     if (
       event.type === 'tool.activity' &&
       [
@@ -1974,21 +2013,14 @@ export class ClientController {
           }
           failures += 1;
           streamFailures += 1;
-          if (failures > DELAYS.length) {
-            this.failed(networkFailure('Disconnected'));
-            return;
-          }
+          // Keeps trying (SB9): a server that is back after a restart or a sleep is picked up without a press.
           this.metrics.reconnects += 1;
           this.update({
             status: 'reconnecting',
             connection: 'none',
             error: safe,
           });
-          await wait(
-            DELAYS[failures - 1] *
-              (0.8 + Math.max(0, Math.min(1, this.random())) * 0.2),
-            signal,
-          );
+          await wait(reconnectDelay(failures, this.random()), signal);
         }
       }
     } catch (error) {
@@ -3164,6 +3196,26 @@ export class ClientController {
     this.query(() => this.transport.proactivePreview?.(signal));
   noteProactiveBoundary = (boundary: import('./types').ProactiveBoundary) =>
     this.query(() => this.transport.noteProactiveBoundary?.(boundary));
+  /** Settings › Payments (preview). */
+  payments = (signal?: AbortSignal) =>
+    this.query(() => this.transport.payments?.(signal));
+  changePaymentsSettings = (change: import('./types').PaymentsSettingsChange) =>
+    this.query(() => this.transport.changePaymentsSettings?.(change));
+  pausePayments = (paused: boolean) =>
+    this.query(() => this.transport.pausePayments?.(paused));
+  addPaymentsAllowance = (
+    allowance: import('./types').PaymentsAllowanceWrite,
+  ) => this.query(() => this.transport.addPaymentsAllowance?.(allowance));
+  pausePaymentsAllowance = (allowanceId: string, paused: boolean) =>
+    this.query(() =>
+      this.transport.pausePaymentsAllowance?.(allowanceId, paused),
+    );
+  deletePaymentsAllowance = (allowanceId: string) =>
+    this.query(() => this.transport.deletePaymentsAllowance?.(allowanceId));
+  startPaymentsLinkSignIn = () =>
+    this.query(() => this.transport.startPaymentsLinkSignIn?.());
+  signOutPaymentsLink = () =>
+    this.query(() => this.transport.signOutPaymentsLink?.());
   /** Settings › Storage: the models-and-runtimes location (SB1, S8). */
   downloadsLocation = (signal?: AbortSignal) =>
     this.query(() => this.transport.downloadsLocation?.(signal));
@@ -3177,24 +3229,53 @@ export class ClientController {
     );
   cancelDownloadsMove = () =>
     this.query(() => this.transport.cancelDownloadsMove?.());
-  /** Sandboxes (5.3.1 B4): second Row-Bots on made-up data. */
+  /** Settings › Storage (S1): each area with its size, Free up and Open folder. */
+  storage = (signal?: AbortSignal) =>
+    this.query(() => this.transport.storage?.(signal));
+  planStorageFreeUp = (area: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.planStorageFreeUp?.(area, signal));
+  freeUpStorage = (area: string) =>
+    this.query(() => this.transport.freeUpStorage?.(area));
+  openStorageFolder = (area: string) =>
+    this.query(() => this.transport.openStorageFolder?.(area));
+  /** The Python installed for the person's code (L3-5). */
+  removeProjectsPython = () =>
+    this.query(() => this.transport.removeProjectsPython?.());
+  /** Sandboxes (5.3.1 B4): second Row-Bots, kept apart from this one. */
   rowBotSandboxes = (signal?: AbortSignal) =>
     this.query(() => this.transport.rowBotSandboxes?.(signal));
   createRowBotSandbox = (body: RowBotSandboxCreate) =>
     this.query(() => this.transport.createRowBotSandbox?.(body));
   actOnRowBotSandbox = (
     sandboxId: string,
-    action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save',
+    action:
+      'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart',
   ) => this.query(() => this.transport.actOnRowBotSandbox?.(sandboxId, action));
   rowBotSandboxLink = (sandboxId: string) =>
     this.query(() => this.transport.rowBotSandboxLink?.(sandboxId));
   deleteRowBotSandbox = (sandboxId: string) =>
     this.query(() => this.transport.deleteRowBotSandbox?.(sandboxId));
+  /** Copy diagnostics (X8): its logs and settings, never a key. */
+  rowBotSandboxDiagnostics = (sandboxId: string) =>
+    this.query(() => this.transport.rowBotSandboxDiagnostics?.(sandboxId));
+  /** What Bring in and "Use in my Row-Bot" offer (X2). */
+  rowBotSandboxItems = (sandboxId: string, signal?: AbortSignal) =>
+    this.query(() => this.transport.rowBotSandboxItems?.(sandboxId, signal));
+  bringIntoRowBotSandbox = (sandboxId: string, refs: string[]) =>
+    this.query(() => this.transport.bringIntoRowBotSandbox?.(sandboxId, refs));
+  /** Without a binding, the card; with the shown card's binding, keep it. */
+  keepFromRowBotSandbox = (sandboxId: string, ref: string, binding = '') =>
+    this.query(() =>
+      this.transport.keepFromRowBotSandbox?.(sandboxId, ref, binding),
+    );
   /** The brand kit (5.3.1 B3). */
   videoBrand = (signal?: AbortSignal) =>
     this.query(() => this.transport.videoBrand?.(signal));
   saveVideoBrand = (brand: VideoBrand) =>
     this.query(() => this.transport.saveVideoBrand?.(brand));
+  /** The person's appearance, kept by the server (SB2). */
+  saveAppearance = (choice: AppearancePreference) =>
+    this.query(() => this.transport.saveAppearance?.(choice));
   exportVideoProject = (
     projectId: string,
     shape: VideoProjectExport['shape'],
@@ -4522,7 +4603,6 @@ export class ClientController {
     const handshake = this.state.handshake;
     if (!handshake) throw clientError({ code: 'session_expired' });
     const kinds = {
-      reference: 'provider.subscription.reference',
       client_id_save: 'provider.subscription.client_id.save',
       client_id_reset: 'provider.subscription.client_id.reset',
     } as const;
@@ -6431,6 +6511,8 @@ export class ClientController {
     this.stopObservation(true);
     this.live.stop();
     this.disposed = true;
+    if (this.streamFrame !== null) cancelAnimationFrame(this.streamFrame);
+    this.streamFrame = null;
     this.cancelRecovery();
     this.unsavedDrafts.clear();
     if (this.noticeTimer) clearInterval(this.noticeTimer);

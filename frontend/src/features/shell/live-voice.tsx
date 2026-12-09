@@ -48,7 +48,7 @@ export function liveVoiceDisclosure(
   return `${what} to ${provider.company} while you talk. ${capital(provider.price)}, from ${provider.company}’s published prices (${provider.price_checked}), billed to your ${provider.company} key.`;
 }
 
-/** One mode-menu row per provider: its price, or why it can't be used yet. */
+/** One mode-menu row per provider: its price and the date it was checked (VF5), or why it can't be used yet. */
 export function liveVoiceActions(
   providers: LiveVoiceProvider[],
   choose: (provider: LiveVoiceProvider) => void,
@@ -57,7 +57,7 @@ export function liveVoiceActions(
   return providers.map((provider, index) => ({
     label: `Live voice · ${provider.label}`,
     description: provider.available
-      ? `${capital(provider.price)} · audio goes to ${provider.company}`
+      ? `${capital(provider.price)} (prices checked ${provider.price_checked}) · audio goes to ${provider.company}`
       : `Needs your ${provider.company} API key`,
     // A provider without a key still opens, to say where the key goes.
     disabled: disabled && provider.available,

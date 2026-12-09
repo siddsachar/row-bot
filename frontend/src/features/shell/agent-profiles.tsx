@@ -4,6 +4,7 @@ import GoalProfileSettings, {
   type GoalProfileSettingsSession,
   type ProfileSummary,
 } from '../settings/GoalProfileSettings';
+import { sandboxesOpenHere } from '../settings/TryInSandbox';
 
 /** The built-in profile a conversation uses when it names none. */
 export const DEFAULT_PROFILE_ID = 'builtin:row_bot_default';
@@ -59,6 +60,7 @@ export function openAgentProfiles({
     content: (
       <GoalProfileSettings
         profilesOnly
+        sandboxesHere={sandboxesOpenHere(controller.getSnapshot().handshake)}
         session={session}
         loadProfiles={({ query, scope, cursor }, signal) =>
           controller.profiles(query, scope, cursor, signal)

@@ -74,6 +74,7 @@ import {
   isRunning,
   ranOnce,
 } from './workflow-status';
+import { TryInSandbox, sandboxesOpenHere } from '../settings/TryInSandbox';
 
 type Filter = 'all' | 'enabled' | 'scheduled' | 'failed';
 const FILTERS: { value: Filter; label: string }[] = [
@@ -229,6 +230,7 @@ export function SavedTasks({
   onCreate,
   onRuns,
   onSettings,
+  tryInSandbox = false,
   onOpenConversation,
   deliveryDefaults = [],
   deliveryOptions = [],
@@ -249,6 +251,8 @@ export function SavedTasks({
   /** Open the run drawer: review, Run now, history and approvals. */
   onRuns?: (id: string, name: string) => void;
   onSettings?: (id: string, name: string) => void;
+  /** "Try in a sandbox…" on each row (X1): only on Row-Bot's own computer. */
+  tryInSandbox?: boolean;
   onOpenConversation?: (id: string) => void;
   deliveryDefaults?: ReadonlyArray<{ id: string; label: string }>;
   deliveryOptions?: ReadonlyArray<{ id: string; label: string }>;
@@ -297,6 +301,8 @@ export function SavedTasks({
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [action, setAction] = useState('');
   const [actionError, setActionError] = useState('');
+  // "Try in a sandbox" (X1): the workflow whose sheet is open.
+  const [trying, setTrying] = useState('');
   const actionRef = useRef('');
   const epoch = useRef(0);
   const more = useRef<AbortController | null>(null);
@@ -769,6 +775,15 @@ export function SavedTasks({
                         } satisfies MenuAction,
                       ]
                     : []),
+                  // On Row-Bot's own computer, it can be tried in a sandbox (X1).
+                  ...(tryInSandbox
+                    ? [
+                        {
+                          label: 'Try in a sandbox…',
+                          onSelect: () => setTrying(task.name),
+                        },
+                      ]
+                    : []),
                   ...(onDelete
                     ? [
                         {
@@ -1026,6 +1041,14 @@ export function SavedTasks({
             </Button>
           )}
         </>
+      )}
+      {trying && (
+        <TryInSandbox
+          itemRef={`workflow:${trying}`}
+          itemName={trying}
+          open
+          onOpenChange={(open) => !open && setTrying('')}
+        />
       )}
     </section>
   );
@@ -1566,6 +1589,7 @@ export default function TaskLibrary() {
         deliveryOptions={delivery?.channels ?? []}
         onSetDeliveryDefaults={saveDeliveryDefaults}
         onSettings={(id, name) => taskEditSessions.open('settings', id, name)}
+        tryInSandbox={sandboxesOpenHere(state.handshake)}
       />
       <AppTemplates
         load={controller.workflowTemplates}

@@ -85,3 +85,21 @@ def test_a_long_page_is_cut_with_a_way_to_read_the_rest():
 
     assert len(text) < 2200
     assert text.endswith("more lines not shown: scroll, or use browser_extract for the page's text.")
+
+
+def test_a_card_fields_value_never_reaches_the_model():
+    raw = "\n".join([
+        '- textbox "Card number" [ref=e1]: 4242 4242 4242 4242',
+        '- iframe [ref=e2]:',
+        '  - textbox "CVC" [ref=f1e1]: "314"',
+        '  - textbox "Expiry (MM / YY)" [ref=f1e2]: 12 / 30',
+        '- textbox "Name on card" [ref=e3]: Sam Doe',
+        '- text: Paying with 4242424242424242',
+        '- textbox "Order note" [ref=e4]: Leave at the door',
+        '- text: "Order 1234567890123"',
+    ])
+    text, _ = compact(raw, RefMap())
+
+    assert "4242" not in text and "314" not in text and "12 / 30" not in text and "Sam Doe" not in text
+    assert '- textbox "Card number" [ref=e1]: [hidden]' in text
+    assert "Leave at the door" in text and "1234567890123" in text  # not card numbers

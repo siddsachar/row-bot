@@ -62,7 +62,7 @@ def document(stack, name="notes.txt", *, active=False):
     return {"job": service.get_job(job.id), "raw": raw, "content": content, "entity": entity, "article": article, "live": live.parent}
 
 
-def test_complete_removal_and_duplicate_calls_preserve_retired_copies(stack):
+def test_complete_removal_deletes_its_index_and_keeps_the_document_copies(stack):
     doc = document(stack)
     docs, service, kg = (stack[key] for key in ("docs", "service", "kg"))
     result = docs.remove_document_details(doc["job"].id)
@@ -72,7 +72,9 @@ def test_complete_removal_and_duplicate_calls_preserve_retired_copies(stack):
     assert not service.list_document_records()
     assert kg.get_entity(doc["entity"]["id"]) is None
     copies = result["retained_copies"]
-    assert {row["kind"] for row in copies} >= {"document_source", "document_index", "raw_copy"}
+    assert {row["kind"] for row in copies} >= {"document_source", "raw_copy"}
+    assert "document_index" not in {row["kind"] for row in copies}, "S3: the removed document's index is deleted"
+    assert not (docs.DOCUMENT_INDEX_DIR / "retired" / f"{doc['job'].id}-{result['removal_id']}").exists()
     assert all(Path(row["path"]).exists() for row in copies)
     assert any(Path(row["path"]).read_bytes() == doc["content"] for row in copies if row["kind"] == "document_source")
     assert docs.remove_document_details(doc["job"].id) == result

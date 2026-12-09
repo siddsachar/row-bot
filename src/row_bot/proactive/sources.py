@@ -334,12 +334,13 @@ class ChatSource:
         return [(str(row[0]), str(row[1] or "")) for row in rows if row[0] not in workflows]
 
     def lines(self, conversation_id: str, title: str = "") -> list[ChatLine]:
-        """The person's own messages in one chat, oldest first."""
+        """The person's own messages in one chat, oldest first: none from a payment's turn on."""
         from row_bot import threads
         from row_bot.approval_review import person_messages
 
-        return [ChatLine(conversation_id, title, text)
-                for text in person_messages(threads.get_latest_checkpoint_messages(conversation_id), limit=200)]
+        messages = threads.get_latest_checkpoint_messages(conversation_id)
+        messages = messages[:threads.readable_before_payment(conversation_id, messages)]
+        return [ChatLine(conversation_id, title, text) for text in person_messages(messages, limit=200)]
 
     def still_there(self, conversation_id: str, line_id: str) -> bool | None:
         """Whether the chat is still there and still holds that message."""

@@ -143,6 +143,101 @@ it('offers agents by name and searches history after a pause', async () => {
   expect(screen.getByText(/No results for/)).toBeVisible();
 });
 
+it.each([
+  ['an older chat', false],
+  ['a loaded chat', true],
+])(
+  'lists %s whose title and messages match once with the chats, and other chats’ hits under Messages',
+  async (_kind, isLoaded) => {
+    const { controller, transport } = await setup();
+    const id = isLoaded ? transport.conversations[2].id : 'conversation-older';
+    const title = isLoaded ? 'Landing page review' : 'Landing page notes';
+    const hit = (
+      conversation_id: string,
+      chatTitle: string,
+      message_id: string | null,
+      excerpt: string,
+    ) => ({
+      conversation_id,
+      title: chatTitle,
+      message_id,
+      excerpt,
+      checkpoint_revision: 'r1',
+    });
+    Object.assign(transport, {
+      search: vi.fn(async () => ({
+        items: [
+          hit(id, title, null, title),
+          hit(
+            id,
+            title,
+            'message-own',
+            'The landing page hero needs a shorter line.',
+          ),
+          hit(
+            'conversation-other',
+            'Weekly plan',
+            'message-other',
+            'Ship the landing page on Friday.',
+          ),
+        ],
+        has_more: false,
+        scanned_messages: 3,
+        revision: 'r1',
+      })),
+    });
+    vi.useFakeTimers();
+    fireEvent.change(field(), { target: { value: 'landing page' } });
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(controller.getSnapshot().search?.items).toHaveLength(3);
+    const chats = screen.getByRole('group', { name: 'Conversations' });
+    expect(
+      within(chats).getAllByRole('option', { name: new RegExp(title) }),
+    ).toHaveLength(1);
+    const messages = screen.getByRole('group', { name: 'Messages' });
+    expect(
+      within(messages).getByRole('option', { name: /Weekly plan/ }),
+    ).toBeTruthy();
+    // Its own message hit opens at that message, so it stays; its title isn't listed again.
+    expect(
+      within(messages).getAllByRole('option', { name: new RegExp(title) }),
+    ).toHaveLength(1);
+    expect(
+      within(messages).getByText(/hero needs a shorter line/),
+    ).toBeTruthy();
+  },
+);
+
+it('lists an older chat found by its title with the chats, beyond the loaded page', async () => {
+  const { controller, transport, onOpenSearchHit } = await setup();
+  const older = {
+    conversation_id: 'conversation-older',
+    title: 'Quarterly tax notes',
+    message_id: null,
+    excerpt: 'Quarterly tax notes',
+    checkpoint_revision: 'r1',
+  };
+  // The server matches every chat's title, not only the loaded page's.
+  Object.assign(transport, {
+    search: vi.fn(async () => ({
+      items: [older],
+      has_more: false,
+      scanned_messages: 0,
+      revision: 'r1',
+    })),
+  });
+  vi.useFakeTimers();
+  fireEvent.change(field(), { target: { value: 'quarterly tax' } });
+  await act(async () => vi.advanceTimersByTimeAsync(250));
+  expect(controller.getSnapshot().search?.items).toHaveLength(1);
+  const chats = screen.getByRole('group', { name: 'Conversations' });
+  const option = within(chats).getByRole('option', {
+    name: /Quarterly tax notes/,
+  });
+  fireEvent.click(option);
+  expect(onOpenSearchHit).toHaveBeenCalledWith(older);
+});
+
 it('shows message snippets as one line of plain text', () => {
   expect(
     plainSnippet(

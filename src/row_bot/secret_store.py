@@ -17,6 +17,7 @@ keeps its secrets.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import pathlib
@@ -60,6 +61,9 @@ _PERSISTENT_SERVER_SECRET_NONCE_BYTES = 12
 MAX_PERSISTENT_SERVER_SECRET_BYTES = MAX_SERVER_SECRET_BYTES + 1024
 
 _backend_override: Any | None = None
+# A sandbox's own keychain entries, by name only, never a value: a keychain can't list them, so the Row-Bot that
+# made the sandbox reads this to remove them when it is deleted. In its data folder.
+SANDBOX_ENTRIES = "keychain-entries.jsonl"
 # The host's key, once taken out of the environment: it lives in this process's memory only.
 _environment_key: bytes | None = None
 _change_listeners: list[Callable[[str], None]] = []
@@ -804,6 +808,7 @@ def set_secret(name: str, value: str, *, namespace: str = "api_keys", service: s
         return ""
     resolved_service = service or SERVICE_NAME
     account = _account(name, namespace=namespace)
+    _note_sandbox_entry(resolved_service, name, namespace)
     try:
         _backend().set_password(resolved_service, account, str(value))
     except Exception as exc:
@@ -821,6 +826,21 @@ def set_secret(name: str, value: str, *, namespace: str = "api_keys", service: s
     _delete_windows_user_secret(resolved_service, account)
     notify_change(namespace)
     return "keyring"
+
+
+def _note_sandbox_entry(service: str, name: str, namespace: str) -> None:
+    """In a sandbox's own process, the name of an entry it saves under its own service, before it is saved."""
+    if os.environ.get("ROW_BOT_SANDBOX") != "1":
+        return
+    data_dir = _persistent_server_secret_directory().parent
+    if service != service_name_for(data_dir):
+        return
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        with open(data_dir / SANDBOX_ENTRIES, "a", encoding="utf-8", newline="\n") as ledger:
+            ledger.write(json.dumps([namespace, str(name)]) + "\n")
+    except OSError:
+        logger.warning("A sandbox couldn't note a keychain entry it saves; it may stay after the sandbox is deleted")
 
 
 def delete_secret(name: str, *, namespace: str = "api_keys", service: str | None = None) -> None:

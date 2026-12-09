@@ -186,6 +186,11 @@ function show(
       })),
     })),
     integrationApps: vi.fn(async () => ({ schema_version: 1, items: [] })),
+    // The client's store: Row-Bot on this computer, not a sandbox.
+    subscribe: () => () => undefined,
+    getSnapshot: () => ({
+      handshake: { sandbox: false, place: { kind: 'this_computer' } },
+    }),
     ...controller,
   } as unknown as ClientController;
   render(
@@ -2256,3 +2261,37 @@ it("lists on an app's page the skills made for it, and which of its ways are you
   expect(within(ways).queryAllByText('Ready')).toHaveLength(0);
   expect(within(ways).getByText('This one')).toBeVisible();
 });
+
+it.each([
+  ['this computer', 'this_computer', true],
+  ['remote access or a paired phone', 'server', false],
+] as const)(
+  'an installed MCP server offers Try in a sandbox only on Row-Bot’s own computer: %s (X1)',
+  async (_where, kind, offered) => {
+    const installed = entry({
+      id: 'mcp:abc',
+      kind: 'mcp',
+      installed: true,
+      lifecycle: 'installed',
+      readiness: 'ready',
+    });
+    show('/settings/apps/item?id=mcp%3Aabc', {
+      getSnapshot: () => ({ handshake: { sandbox: false, place: { kind } } }),
+      integrationDetail: vi.fn(async () =>
+        detail({
+          entry: installed,
+          plan: null,
+          about: { ...detail().about, actions: ['turn_off', 'remove'] },
+        }),
+      ),
+    });
+    fireEvent.pointerDown(
+      await screen.findByRole('button', { name: 'More for Notion' }),
+      { button: 0 },
+    );
+    await screen.findByRole('menuitem', { name: 'Remove…' });
+    expect(
+      screen.queryAllByRole('menuitem', { name: 'Try in a sandbox…' }),
+    ).toHaveLength(offered ? 1 : 0);
+  },
+);

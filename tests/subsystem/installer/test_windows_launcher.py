@@ -268,3 +268,35 @@ def test_ending_row_bot_exe_ends_the_launcher_it_started(install):
             launched.kill()
             pytest.fail("launcher.py outlived Row-Bot.exe")
 
+
+
+def test_a_polite_close_quits_row_bot_as_the_tray_does(install):
+    """VF8: taskkill without /F (a sign-out too) runs launcher.py --quit, and Row-Bot.exe ends with it."""
+    folder = install.version("5.2.0")
+    (folder / "app" / "launcher.py").write_text(
+        "import json, os, sys, time\n"
+        "from pathlib import Path\n"
+        "flag = Path(__file__).resolve().parent / 'quit.flag'\n"
+        "with open(os.environ['FAKE_RUNS'], 'a', encoding='utf-8') as runs:\n"
+        "    runs.write(json.dumps({'args': sys.argv[1:]}) + '\\n')\n"
+        "if '--quit' in sys.argv:\n"
+        "    flag.write_text('1')\n"
+        "    sys.exit(0)\n"
+        "while not flag.exists():\n"
+        "    time.sleep(0.1)\n",
+        encoding="utf-8",
+    )
+    layout.write_state(install.root, layout.InstallState(active="5.2.0"))
+    env = {**os.environ, "FAKE_RUNS": str(install.runs), "ROW_BOT_DATA_DIR": str(install.data)}
+    exe = subprocess.Popen([str(install.root / "Row-Bot.exe")], env=env)
+    try:
+        deadline = time.monotonic() + 30
+        while not install.launches() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        polite = subprocess.run(["taskkill", "/PID", str(exe.pid)], capture_output=True, text=True, check=False)
+        assert polite.returncode == 0, polite.stdout + polite.stderr
+        assert exe.wait(timeout=60) == 0
+    finally:
+        if exe.poll() is None:
+            exe.kill()
+    assert [run["args"] for run in install.launches()] == [[], ["--quit"]]

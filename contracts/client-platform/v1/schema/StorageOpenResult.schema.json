@@ -1,0 +1,19 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "status": {
+      "enum": [
+        "opened",
+        "unavailable",
+        "not_found"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "title": "StorageOpenResult",
+  "type": "object"
+}

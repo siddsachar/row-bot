@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react';
 import {
   Activity,
+  CreditCard,
   AppWindow,
   ArrowUpCircle,
   Bot,
@@ -31,6 +32,7 @@ const icons: Record<string, Icon> = {
   buddy: Bot,
   proactive: Lightbulb,
   learning: GraduationCap,
+  payments: CreditCard,
   providers: Cloud,
   models: Cpu,
   voice: Mic,

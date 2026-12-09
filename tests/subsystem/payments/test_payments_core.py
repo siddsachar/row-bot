@@ -13,7 +13,7 @@ from row_bot.payments import flow, store
 from row_bot.payments.guards import payee_host
 from row_bot.payments.model import Allowance, Item, Money, MoneyError, Payee, Payment
 from row_bot.payments.providers.base import Outcome
-from tests.fixtures.payments import Crash
+from tests.fixtures.payments import Crash, FakeProvider
 
 pytestmark = pytest.mark.subsystem
 
@@ -96,6 +96,17 @@ def test_a_payment_the_person_declines_never_reaches_the_provider(on, shop):
     assert result.status == "cancelled" and shop.calls == []
 
 
+def test_a_payment_the_provider_s_own_approval_didnt_come_for_keeps_the_provider_s_reason(on, shop):
+    """Link asks the person itself: when its approval doesn't come (Pause, too late, an error), the record says
+    why, not "You said no.", so the person's history never blames them for it."""
+    shop.refused = "The person didn't approve it in Link in time."
+
+    result = _pay(_payment(), shop, Person(answer=False))
+
+    assert (result.status, result.reason) == ("cancelled", "The person didn't approve it in Link in time.")
+    assert _pay(_payment(), FakeProvider(), Person(answer=False)).reason == "You said no."
+
+
 def test_what_the_person_approves_is_bound_to_payee_total_way_and_items():
     payment = _payment()
     assert payment.binding() == replace(payment).binding()
@@ -173,12 +184,15 @@ def test_what_row_bot_never_pays_is_refused_without_asking(data, shop, settings,
 def test_limits_and_the_pause_switch_are_checked_again_after_the_card_waited(on, shop):
     lowered = Person(meanwhile=lambda: payments.save_settings(
         replace(payments.settings(), monthly_limit=Decimal("10"))))
-    assert _pay(_payment(), shop, lowered).status == "blocked" and shop.calls == []
+    blocked = _pay(_payment(), shop, lowered)
+    # Nothing is sent, and what the approval set up at the provider (Link's request) is dropped.
+    assert blocked.status == "blocked" and shop.calls == [("cancel", blocked.id)]
 
     payments.save_settings(replace(payments.settings(), monthly_limit=Decimal("200")))
     paused = Person(meanwhile=flow.pause)
     result = _pay(_payment(), shop, paused)
-    assert (result.status, result.reason) == ("cancelled", flow.PAUSED) and shop.calls == []
+    assert (result.status, result.reason) == ("cancelled", flow.PAUSED)
+    assert shop.calls == [("cancel", blocked.id), ("cancel", result.id)]  # Sent nothing; dropped what was set up.
 
 
 # ── Allowances ───────────────────────────────────────────────────────────────
@@ -389,3 +403,20 @@ def test_what_isnt_money_is_refused(amount, currency):
 ])
 def test_a_payee_is_the_host_it_is_paid_at(url, host):
     assert payee_host(url) == host
+
+
+def test_a_payment_is_kept_with_the_chat_it_was_asked_in(on, shop, monkeypatch):
+    import sqlite3
+
+    from row_bot.payments import STORE_FILE
+
+    monkeypatch.setattr("row_bot.tools.approval_gate.note_payment_chat", lambda: "bought")
+    paid = _pay(_payment(), shop)
+
+    assert [payment.id for payment in store.in_chat("bought")] == [paid.id]
+    assert store.in_chat("everyday") == [] and store.in_chat("") == []
+    # A store from before chats were kept gains the column, its payments in no chat.
+    with sqlite3.connect(on / STORE_FILE) as db:
+        db.execute("ALTER TABLE payments DROP COLUMN chat_id")
+    store._UPGRADED.clear()
+    assert store.in_chat("bought") == [] and store.get(paid.id).status == "paid"

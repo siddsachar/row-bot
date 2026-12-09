@@ -91,7 +91,7 @@ export type TranscriptCard =
   | { kind: 'sandbox_job'; jobId: string }
   /** A sandbox test run that couldn't start for want of its tools: Prepare sandbox (F18). */
   | { kind: 'sandbox_offer'; reason: string }
-  /** A sandbox (a second Row-Bot on made-up data) a step made or changed: its Settings row (§5). */
+  /** A sandbox (a second Row-Bot, kept apart) a step made or changed: its Settings row (§5). */
   | { kind: 'row_bot_sandbox'; sandboxId: string }
   /** What a sandbox said back to a send or answer, quoted under its name (§5). */
   | { kind: 'sandbox_reply'; callId: string; name: string; reply: string }

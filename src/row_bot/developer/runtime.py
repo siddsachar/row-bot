@@ -669,6 +669,20 @@ def command_environment() -> dict[str, str]:
     shims = _no_python_shims(env.get(key, ""))
     if shims:
         env[key] = os.pathsep.join(part for part in (shims, env.get(key, "")) if part)
+    return _with_projects_python(env, key)
+
+
+def _with_projects_python(env: dict[str, str], key: str) -> dict[str, str]:
+    """The Python Row-Bot installed for the person's code (L3-5), on the PATH: after a Python the computer has,
+    and ahead of the Windows Store's stand-in or the no-Python note when it has none."""
+    from row_bot import python_runtime
+
+    folders = python_runtime.path_folders()
+    if not folders:
+        return env
+    current = env.get(key, "")
+    parts = [current, *folders] if python_runtime.on_path(current) else [*folders, current]
+    env[key] = os.pathsep.join(part for part in parts if part)
     return env
 
 

@@ -2,15 +2,16 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type { ClientController } from '../../api/controller';
-import type { RowBotSandboxPage, RowBotSandboxView } from '../../api/types';
+import type {
+  RowBotSandboxItems,
+  RowBotSandboxKeepView,
+  RowBotSandboxPage,
+  RowBotSandboxView,
+} from '../../api/types';
 import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
+import { OverlayProvider } from '../../ui/overlays';
 import { SandboxSettings } from './SandboxSettings';
-
-const PACKS: RowBotSandboxPage['packs'] = [
-  { pack: 'empty', name: 'Empty' },
-  { pack: 'shop', name: 'A small shop, with its own web app' },
-];
 
 function box(patch: Partial<RowBotSandboxView> = {}): RowBotSandboxView {
   return {
@@ -41,7 +42,9 @@ function setup(page: RowBotSandboxPage) {
   } as unknown as ClientPlatform & Record<string, ReturnType<typeof vi.fn>>;
   render(
     <RuntimeContext.Provider value={{ controller, platform }}>
-      <SandboxSettings />
+      <OverlayProvider>
+        <SandboxSettings />
+      </OverlayProvider>
     </RuntimeContext.Provider>,
   );
   return { controller, platform };
@@ -50,7 +53,6 @@ function setup(page: RowBotSandboxPage) {
 it('lists sandboxes with their state, opens a running one signed in, and confirms before deleting', async () => {
   const { controller, platform } = setup({
     items: [box()],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });
@@ -75,10 +77,9 @@ it('lists sandboxes with their state, opens a running one signed in, and confirm
   expect(controller.deleteRowBotSandbox).toHaveBeenCalledWith('box-0a0b0c0d');
 });
 
-it('makes a new sandbox from a pack', async () => {
+it('makes a new sandbox, empty: there is no pack to choose', async () => {
   const { controller } = setup({
     items: [],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });
@@ -86,17 +87,17 @@ it('makes a new sandbox from a pack', async () => {
   expect(
     within(form).queryByRole('group', { name: 'Sign-ins it may use' }),
   ).not.toBeInTheDocument();
-  await userEvent.type(within(form).getByLabelText('Name'), 'Shop demo');
-  await userEvent.selectOptions(
-    within(form).getByLabelText('Starts with'),
-    'A small shop, with its own web app',
+  expect(within(form).queryByLabelText('Starts with')).not.toBeInTheDocument();
+  expect(within(form).getByLabelText('Name')).toHaveAttribute(
+    'placeholder',
+    'Sandbox',
   );
+  await userEvent.type(within(form).getByLabelText('Name'), 'Invoice trial');
   await userEvent.click(
     within(form).getByRole('button', { name: 'New sandbox' }),
   );
   expect(controller.createRowBotSandbox).toHaveBeenCalledWith({
-    name: 'Shop demo',
-    pack: 'shop',
+    name: 'Invoice trial',
     sign_ins: [],
   });
 });
@@ -104,7 +105,6 @@ it('makes a new sandbox from a pack', async () => {
 it('lends a new sandbox only the sign-ins left switched on, and shows what each one uses', async () => {
   const { controller } = setup({
     items: [box({ sign_ins: ['OpenRouter'] })],
-    packs: PACKS,
     sign_ins: [
       { provider_id: 'openai', name: 'OpenAI API', how: 'copied' },
       { provider_id: 'openrouter', name: 'OpenRouter', how: 'copied' },
@@ -129,6 +129,9 @@ it('lends a new sandbox only the sign-ins left switched on, and shows what each 
   expect(lend).toHaveTextContent(
     'Copied keys are removed when the sandbox is deleted. Others sign in inside it.',
   );
+  expect(lend).toHaveTextContent(
+    'Models on this computer work without a sign-in.',
+  );
   expect(
     within(lend).getByText('ChatGPT / Codex').closest('label'),
   ).toHaveTextContent('Lent while it runs, never copied');
@@ -149,47 +152,35 @@ it('lends a new sandbox only the sign-ins left switched on, and shows what each 
   );
   expect(controller.createRowBotSandbox).toHaveBeenCalledWith({
     name: '',
-    pack: 'shop',
     sign_ins: ['openrouter', 'codex', 'claude_subscription'],
   });
 });
 
-it('names an unnamed sandbox after its pack, once, and suggests that name', async () => {
+it('names the pack only of a sandbox Row-Bot made from one, never of an empty one', async () => {
   setup({
     items: [
+      box({ sandbox_id: 'box-00000001', status: 'stopped', url: '' }),
       box({
-        name: 'A small shop, with its own web app',
+        sandbox_id: 'box-00000002',
+        name: 'Invoice trial',
+        pack: 'empty',
+        pack_name: 'Empty',
         status: 'stopped',
         url: '',
       }),
     ],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });
-  const row = (await screen.findAllByRole('listitem'))[0];
-  expect(
-    within(row).getAllByText('A small shop, with its own web app'),
-  ).toHaveLength(1);
-  const form = screen.getByRole('group', { name: 'New sandbox' });
-  expect(within(form).getByLabelText('Name')).toHaveAttribute(
-    'placeholder',
-    'A small shop, with its own web app',
-  );
-  await userEvent.selectOptions(
-    within(form).getByLabelText('Starts with'),
-    'Empty',
-  );
-  expect(within(form).getByLabelText('Name')).toHaveAttribute(
-    'placeholder',
-    'Empty',
-  );
+  const [made, empty] = await screen.findAllByRole('listitem');
+  expect(made).toHaveTextContent('A small shop, with its own web app');
+  expect(empty).toHaveTextContent('Invoice trial');
+  expect(empty).not.toHaveTextContent('Empty');
 });
 
 it('shows nothing inside a sandbox, which starts none of its own', async () => {
   const { controller } = setup({
     items: [],
-    packs: PACKS,
     sign_ins: [],
     available: false,
   });
@@ -199,10 +190,9 @@ it('shows nothing inside a sandbox, which starts none of its own', async () => {
   ).not.toBeInTheDocument();
 });
 
-it('saves a starting point at once, asks before replacing it, and resets to it or back to the pack', async () => {
+it('saves a starting point at once, asks before replacing it, and resets to it or afresh', async () => {
   const { controller } = setup({
     items: [box({ status: 'stopped', url: '' })],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });
@@ -222,17 +212,16 @@ it('saves a starting point at once, asks before replacing it, and resets to it o
     within(row).getByRole('button', { name: 'Reset Demo shop' }),
   );
   expect(within(row).getByRole('group', { name: 'Confirm' })).toHaveTextContent(
-    'Back to its pack? Its chats and changes go.',
+    'Reset it? Its chats and changes go.',
   );
   expect(
-    within(row).queryByRole('button', { name: 'Start from the pack' }),
+    within(row).queryByRole('button', { name: 'Start afresh' }),
   ).not.toBeInTheDocument();
   await userEvent.click(within(row).getByRole('button', { name: 'Cancel' }));
 
-  // Saved: the row says when, and Reset goes back there unless the person picks the pack.
+  // Saved: the row says when, and Reset goes back there unless the person starts afresh.
   vi.mocked(controller.rowBotSandboxes).mockResolvedValue({
     items: [box({ status: 'stopped', url: '', saved_at: 1_796_000_000 })],
-    packs: PACKS,
     sign_ins: [],
     available: true,
   });
@@ -266,10 +255,208 @@ it('saves a starting point at once, asks before replacing it, and resets to it o
     'Reset Demo shop? Chats and changes since the starting point go.',
   );
   await userEvent.click(
-    within(row).getByRole('button', { name: 'Start from the pack' }),
+    within(row).getByRole('button', { name: 'Start afresh' }),
   );
   expect(controller.actOnRowBotSandbox).toHaveBeenLastCalledWith(
     'box-0a0b0c0d',
     'reset-to-pack',
   );
+});
+
+it('says when an unused sandbox will be deleted unless it is started', async () => {
+  setup({
+    items: [box({ status: 'stopped', url: '', deletes_at: 1_796_000_000 })],
+    sign_ins: [],
+    available: true,
+  });
+  const row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  expect(row).toHaveTextContent(
+    /Unused for weeks: deleted on .+ unless you start it/,
+  );
+});
+
+it('asks before a Save restarts a sandbox whose chat is still working', async () => {
+  const { controller } = setup({
+    items: [box()],
+    sign_ins: [],
+    available: true,
+  });
+  vi.mocked(controller.actOnRowBotSandbox).mockRejectedValueOnce({
+    code: 'row_bot_sandbox_busy',
+    status: 409,
+  });
+  const row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  await userEvent.click(
+    within(row).getByRole('button', {
+      name: 'Save Demo shop as its starting point. Restarts the sandbox.',
+    }),
+  );
+  const ask = await within(row).findByRole('group', { name: 'Confirm' });
+  expect(ask).toHaveTextContent(
+    'Saving restarts the sandbox, and a chat in it is still working. Save anyway?',
+  );
+  expect(within(row).queryByRole('alert')).not.toBeInTheDocument();
+  await userEvent.click(
+    within(ask).getByRole('button', { name: 'Save and restart' }),
+  );
+  expect(controller.actOnRowBotSandbox).toHaveBeenLastCalledWith(
+    'box-0a0b0c0d',
+    'save-restart',
+  );
+  expect(
+    within(row).queryByRole('group', { name: 'Confirm' }),
+  ).not.toBeInTheDocument();
+});
+
+const ITEMS: RowBotSandboxItems = {
+  here: [
+    { ref: 'workflow:Morning brief', kind: 'workflow', name: 'Morning brief' },
+    { ref: 'skill:order-notes', kind: 'skill', name: 'Order notes' },
+  ],
+  there: [{ ref: 'workflow:Replies', kind: 'workflow', name: 'Replies' }],
+};
+
+it('brings the ticked items into a running sandbox and says what came', async () => {
+  const { controller } = setup({
+    items: [box()],
+    sign_ins: [],
+    available: true,
+  });
+  controller.rowBotSandboxItems = vi.fn(async () => ITEMS);
+  controller.bringIntoRowBotSandbox = vi.fn(async () => ({
+    lines: ['Brought workflow "Morning brief".'],
+  }));
+  const row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'More actions for Demo shop' }),
+  );
+  await userEvent.click(
+    await screen.findByRole('menuitem', { name: /Bring items in/ }),
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Bring items into Demo shop',
+  });
+  expect(
+    within(dialog).getByRole('group', { name: 'Skills' }),
+  ).toHaveTextContent('Order notes');
+  expect(within(dialog).queryByText('Replies')).not.toBeInTheDocument();
+  const bring = within(dialog).getByRole('button', { name: 'Bring in' });
+  expect(bring).toBeDisabled();
+  await userEvent.click(within(dialog).getByLabelText('Morning brief'));
+  await userEvent.click(bring);
+  expect(controller.bringIntoRowBotSandbox).toHaveBeenCalledWith(
+    'box-0a0b0c0d',
+    ['workflow:Morning brief'],
+  );
+  expect(await within(dialog).findByRole('status')).toHaveTextContent(
+    'Brought workflow "Morning brief".',
+  );
+});
+
+it('keeps a sandbox item only after its card, sending back the binding it showed', async () => {
+  const { controller } = setup({
+    items: [box()],
+    sign_ins: [],
+    available: true,
+  });
+  const binding = 'a'.repeat(64);
+  controller.rowBotSandboxItems = vi.fn(async () => ITEMS);
+  controller.keepFromRowBotSandbox = vi.fn(
+    async (
+      _id: string,
+      _ref: string,
+      sent = '',
+    ): Promise<RowBotSandboxKeepView> =>
+      sent
+        ? { binding: '', said: 'Kept workflow "Replies" in your Row-Bot.' }
+        : {
+            binding,
+            said: '',
+            keep: {
+              name: 'Demo shop',
+              kind: 'workflow',
+              item: 'Replies',
+              new: true,
+              changes: [
+                {
+                  label: 'Added step 1',
+                  before: '',
+                  after: 'Sign each reply.',
+                },
+              ],
+              notes: [],
+            },
+          },
+  );
+  const row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'More actions for Demo shop' }),
+  );
+  await userEvent.click(
+    await screen.findByRole('menuitem', {
+      name: /Use an item in your Row-Bot/,
+    }),
+  );
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Use an item from Demo shop',
+  });
+  expect(within(dialog).queryByText('Morning brief')).not.toBeInTheDocument();
+  await userEvent.click(
+    within(dialog).getByRole('button', { name: 'Replies' }),
+  );
+  const card = await within(dialog).findByRole('complementary', {
+    name: 'Use workflow “Replies” in your Row-Bot',
+  });
+  expect(card).toHaveTextContent('Sign each reply.');
+  expect(controller.keepFromRowBotSandbox).toHaveBeenCalledTimes(1);
+  await userEvent.click(within(card).getByRole('button', { name: 'Use it' }));
+  expect(controller.keepFromRowBotSandbox).toHaveBeenLastCalledWith(
+    'box-0a0b0c0d',
+    'workflow:Replies',
+    binding,
+  );
+  expect(await within(dialog).findByRole('status')).toHaveTextContent(
+    'Kept workflow "Replies" in your Row-Bot.',
+  );
+});
+
+it('copies a sandbox’s diagnostics and says what was copied', async () => {
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  const { controller } = setup({
+    items: [box({ status: 'failed' })],
+    sign_ins: [],
+    available: true,
+  });
+  controller.rowBotSandboxDiagnostics = vi.fn(async () => ({
+    text: 'Sandbox Demo shop (shop): failed',
+    copied: ['its start-up log', '2 settings files'],
+  }));
+  const row = within(
+    await screen.findByRole('list', { name: 'Sandboxes' }),
+  ).getByRole('listitem');
+  await userEvent.click(
+    within(row).getByRole('button', { name: 'More actions for Demo shop' }),
+  );
+  expect(
+    screen.queryByRole('menuitem', { name: /Bring items in/ }),
+  ).not.toBeInTheDocument();
+  await userEvent.click(
+    await screen.findByRole('menuitem', { name: /Copy diagnostics/ }),
+  );
+  expect(writeText).toHaveBeenCalledWith('Sandbox Demo shop (shop): failed');
+  expect(
+    await screen.findByText(
+      'Copied diagnostics for Demo shop: its start-up log, 2 settings files. No keys.',
+    ),
+  ).toBeInTheDocument();
+  vi.unstubAllGlobals();
 });

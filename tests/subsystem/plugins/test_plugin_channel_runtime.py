@@ -533,3 +533,24 @@ def test_process_channel_attachment_rejects_url_only() -> None:
     )
 
     assert "URL-only attachments" in result.error
+
+
+def test_a_channel_reply_file_is_kept_a_week(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S3: files made for channel replies older than a week are deleted when the next one is saved."""
+    import os
+    import time
+
+    from row_bot.plugins import channel_runtime
+
+    monkeypatch.setattr("row_bot.data_paths.get_row_bot_data_dir", lambda *a, **k: tmp_path)
+    folder = tmp_path / "channel_outputs"
+    folder.mkdir()
+    old, recent = folder / "1_old.png", folder / "2_recent.png"
+    for path, days in ((old, 8), (recent, 6)):
+        path.write_bytes(b"png")
+        stamp = time.time() - days * 86400
+        os.utime(path, (stamp, stamp))
+
+    saved = channel_runtime._save_channel_output(b"new", "reply.png")
+
+    assert sorted(path.name for path in folder.iterdir()) == sorted([recent.name, os.path.basename(saved)])

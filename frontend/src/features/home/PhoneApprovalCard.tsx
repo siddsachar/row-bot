@@ -31,7 +31,8 @@ function answersInline(view: ApprovalView): boolean {
     view.setup?.kind !== 'folder' &&
     view.setup?.kind !== 'clone' &&
     !view.x_post &&
-    !view.price
+    !view.price &&
+    !view.payment
   );
 }
 
@@ -74,7 +75,10 @@ export default function PhoneApprovalCard({
       ? actionWords(view)
       : 'Approval needed';
   const inline = Boolean(view && answersInline(view));
-  const reason = view?.reason?.trim() || item.what;
+  // A payment's question is the heading and says it all: its card's lines stay on the card.
+  const reason = view?.payment
+    ? ''
+    : view?.reason?.trim() || (item.what === action ? '' : item.what);
 
   async function decide(decision: 'approve' | 'reject') {
     if (!view || busy || answered) return;

@@ -577,6 +577,8 @@ export type BuddyPanelProps = Pick<
   session: BuddyPanelSession;
   settingsOpen: boolean;
   initialPrompt?: string;
+  /** Row-Bot is reconnecting (SB9): a failed refresh says that, not "Couldn't refresh". */
+  reconnecting?: boolean;
   onSettings(): void;
 };
 
@@ -693,7 +695,9 @@ export default function BuddyPanel(props: BuddyPanelProps) {
         // it in place of Buddy's status, and the poll tries again (G3).
         statusNotice={
           state.statusError && !props.settingsOpen
-            ? "Couldn't refresh"
+            ? props.reconnecting
+              ? 'Reconnecting…'
+              : "Couldn't refresh"
             : undefined
         }
       />
