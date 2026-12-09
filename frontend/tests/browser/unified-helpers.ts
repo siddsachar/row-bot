@@ -1,4 +1,10 @@
-import type { BrowserContext, Locator, Page, TestInfo } from '@playwright/test';
+import type {
+  BrowserContext,
+  Dialog,
+  Locator,
+  Page,
+  TestInfo,
+} from '@playwright/test';
 import { expect, screenshot, writeEvidence } from './evidence';
 
 export type FixtureCall = {
@@ -287,22 +293,44 @@ export async function retireDocument(page: Page): Promise<void> {
   // closing event stream long enough that networkidle is not a valid signal.
 }
 
-export async function reloadDocument(page: Page): Promise<void> {
+/**
+ * Retires the page, then makes the test's intentional navigation. Retiring
+ * disposes the client first, which aborts work still in flight (a draft that
+ * was saving), so the page's leave guard may ask to stay; the browser's own
+ * order asks before disposing. Playwright dismisses that prompt by default,
+ * which cancels the navigation and waits out the test: this one leaves.
+ */
+export async function leaveDocument(
+  page: Page,
+  navigate: () => Promise<unknown>,
+): Promise<void> {
   await retireDocument(page);
-  await page.reload();
+  const leave = (dialog: Dialog) =>
+    void (dialog.type() === 'beforeunload'
+      ? dialog.accept()
+      : dialog.dismiss());
+  page.on('dialog', leave);
+  try {
+    await navigate();
+  } finally {
+    page.off('dialog', leave);
+  }
+}
+
+export async function reloadDocument(page: Page): Promise<void> {
+  await leaveDocument(page, () => page.reload());
 }
 
 export async function openConversation(
   page: Page,
   id = 'p1-browser-a',
 ): Promise<void> {
-  await retireDocument(page);
   const opened = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === `/api/v1/conversations/${id}/open` &&
       response.ok(),
   );
-  await page.goto(`/app-v2/conversations/${id}`);
+  await leaveDocument(page, () => page.goto(`/app-v2/conversations/${id}`));
   await opened;
   await expect(
     page.getByLabel('Opening conversation', { exact: true }),
@@ -319,10 +347,11 @@ export async function openConversation(
 }
 
 export async function newConversation(page: Page): Promise<string> {
-  await retireDocument(page);
   // A phone has no drawer (D1): it opens the installed app's New chat link.
   const phone = page.viewportSize()!.width < 768;
-  await page.goto(phone ? '/app-v2/?new=chat' : '/app-v2/');
+  await leaveDocument(page, () =>
+    page.goto(phone ? '/app-v2/?new=chat' : '/app-v2/'),
+  );
   // Home no longer shows a connected label (parity slice 1); the shell's
   // announced connection status is the stable readiness signal.
   await expect(page.locator('.connection-status.connected')).toHaveText(

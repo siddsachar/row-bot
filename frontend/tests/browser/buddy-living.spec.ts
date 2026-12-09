@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, screenshot, test } from './evidence';
-import { retireDocument } from './unified-helpers';
+import { leaveDocument } from './unified-helpers';
 
 // 5.3.4: Buddy is a living illustration. It draws itself (WebGL2) with real
 // transparency: no frame, no disc, whatever is behind it showing through
@@ -74,8 +74,7 @@ for (const appearance of ['light', 'dark'] as const) {
     page,
   }, info) => {
     await page.emulateMedia({ colorScheme: appearance });
-    await retireDocument(page);
-    await page.goto('/app-v2/');
+    await leaveDocument(page, () => page.goto('/app-v2/'));
     await expect(page.locator('.connection-status.connected')).toHaveText(
       'Connected',
     );
