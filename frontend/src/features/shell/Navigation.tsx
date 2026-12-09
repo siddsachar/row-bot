@@ -40,7 +40,7 @@ import { useLive } from '../../live';
 import { fallbackDue } from '../../api/live-updates';
 import AttentionIndicator from './AttentionIndicator';
 import { WakeWordIndicator } from '../voice/WakeWord';
-import SandboxNotice from './SandboxNotice';
+import SandboxNotice, { SANDBOX_TITLE } from './SandboxNotice';
 import ViewOnlyNotice from './ViewOnlyNotice';
 import { useWaits } from './Waits';
 import { useBackgroundReady } from '../../shell-settled';
@@ -944,7 +944,7 @@ export default function Navigation({
               ...(sandboxesHere ? runningSandboxes : []).map(
                 (sandbox, index) => ({
                   label: `Open ${sandbox.name}`,
-                  description: 'Sandbox · made-up data',
+                  description: SANDBOX_TITLE,
                   icon: <FlaskConical size={16} />,
                   separatorBefore: index === 0,
                   onSelect: () => void openSandbox(sandbox),

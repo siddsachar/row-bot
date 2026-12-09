@@ -1114,6 +1114,18 @@ export interface ClientTransport {
     body: Wire.SurfaceDataRequest,
     signal?: AbortSignal,
   ): Promise<Wire.SurfaceData>;
+  /** A product Row-Bot read in this chat (J3) and its photos, for product cards. */
+  product?(
+    conversationId: string,
+    productId: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.ProductView>;
+  productImage?(
+    conversationId: string,
+    productId: string,
+    number: number,
+    signal?: AbortSignal,
+  ): Promise<Blob>;
   /** The Home Board (generative UI): pinned surfaces; pin one; unpin one. */
   board?(signal?: AbortSignal): Promise<Wire.BoardView>;
   pinToBoard?(
@@ -1306,7 +1318,7 @@ export interface ClientTransport {
   noteProactiveBoundary?(
     boundary: Wire.ProactiveBoundary,
   ): Promise<Wire.ProactiveBoundaryNoted>;
-  /** Sandboxes (5.3.1 B4): second Row-Bots on made-up data. */
+  /** Sandboxes (5.3.1 B4): second Row-Bots, kept apart from this one. */
   /** Settings › Storage: the models-and-runtimes location and moving it (SB1, S8). */
   downloadsLocation?(signal?: AbortSignal): Promise<Wire.DownloadsLocationView>;
   planDownloadsMove?(

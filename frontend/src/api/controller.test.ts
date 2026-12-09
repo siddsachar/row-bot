@@ -2744,26 +2744,3 @@ describe('appearance handshake', () => {
     expect(value.getSnapshot().handshake?.appearance).toEqual(appearance);
   });
 });
-
-describe('sandbox handshake', () => {
-  it('keeps a sandbox’s first messages from the handshake for its new chats (X7)', async () => {
-    const transport = new FixtureTransport();
-    const connect = transport.connect.bind(transport);
-    const tries = [
-      {
-        label: 'Run the tests',
-        prompt: 'Run the tests and tell me what passes and what fails.',
-      },
-    ];
-    transport.connect = async (signal) => ({
-      ...(await connect(signal)),
-      sandbox: true,
-      sandbox_first_messages: tries,
-    });
-    const value = client(transport);
-    await value.start();
-    expect(value.getSnapshot().handshake?.sandbox_first_messages).toEqual(
-      tries,
-    );
-  });
-});

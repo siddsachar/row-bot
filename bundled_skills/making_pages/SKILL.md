@@ -12,15 +12,10 @@ tags:
 activation:
   phrases:
     - make a page
-    - plan i can approve
-    - launch tracker
+    - make this a page
+    - as a page
     - build a dashboard
-    - make a form
     - interactive page
-  keywords:
-    - tracker
-    - dashboard
-    - interactive
   negative_phrases:
     - landing page
     - website
@@ -28,7 +23,7 @@ activation:
     - slides
     - presentation
   examples:
-    - Make me a launch plan I can approve step by step
+    - Make this a page I can keep
 author: Row-Bot
 ---
 
@@ -39,7 +34,7 @@ A page is one HTML document the person uses beside the chat. Make one with
 `page_update(page, data=…)`; see what they ticked or decided with
 `page_read(page)`.
 
-A page is for something long or kept: a document, a tool, a tracker over weeks. A comparison, a budget, a checklist or
+Make a page only when the person asks for one, for something they keep: a document, a tool, a tracker over weeks. A comparison, a budget, a checklist or
 the person's own figures is an interface in the reply (when your guidelines have INTERFACES), not a page;
 never make both for the same thing.
 

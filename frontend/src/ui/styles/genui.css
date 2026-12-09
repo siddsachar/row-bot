@@ -752,3 +752,229 @@
   color: var(--text-muted);
   font-size: var(--text-13);
 }
+
+/* Products (J2/J8): a card and a comparison drawn from the page's own facts. */
+.genui-product {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 4px var(--space-3);
+  flex: 1 1 280px;
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-card);
+  background: var(--surface-raised);
+}
+.genui-product[data-state='loading'] {
+  min-height: 136px;
+  background: var(--surface-hover);
+}
+.genui-product[data-state='missing'] {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+.genui-product[data-state='missing'] p {
+  margin: 0;
+}
+.genui-product-photo {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: calc(var(--radius-card) - 2px);
+  background: var(--surface-hover);
+  color: var(--text-muted);
+}
+button.genui-product-photo {
+  cursor: zoom-in;
+}
+button.genui-product-photo:focus-visible {
+  outline: 2px solid var(--accent-solid);
+  outline-offset: 2px;
+}
+.genui-product-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.genui-product-body {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+}
+.genui-product-name {
+  color: var(--text-primary);
+  font-size: var(--text-14);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-14);
+  overflow-wrap: anywhere;
+}
+.genui-product-price {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.genui-product-price strong {
+  color: var(--text-primary);
+  font-size: var(--text-15);
+}
+.genui-product-price s {
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+.genui-product-stock {
+  font-size: var(--text-12);
+}
+.genui-product-stock[data-tone='good'] {
+  color: var(--status-success-text);
+}
+.genui-product-stock[data-tone='bad'] {
+  color: var(--status-danger-text);
+}
+.genui-product-rating,
+.genui-product-checked {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+}
+.genui-product-facts {
+  margin: 0;
+  padding-left: 1.1em;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+.genui-product-sizes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+.genui-product-actions {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 2;
+  gap: 2px;
+  margin-left: -6px;
+}
+/* Cards side by side line up at the same height, whatever the Row's alignment. */
+.genui-row > .genui-product {
+  align-self: stretch;
+}
+.genui-gallery {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  gap: var(--space-3);
+  justify-items: center;
+  min-width: 0;
+}
+.genui-gallery .genui-product-photo {
+  width: min(100%, 72vh);
+  aspect-ratio: auto;
+  background: transparent;
+}
+.genui-gallery .genui-product-photo img {
+  max-height: 72vh;
+  object-fit: contain;
+}
+.genui-gallery-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--text-13);
+  font-variant-numeric: tabular-nums;
+}
+.genui-compare {
+  min-width: 0;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+}
+.genui-compare table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-13);
+}
+.genui-compare th,
+.genui-compare td {
+  padding: 6px var(--space-2);
+  border-bottom: 1px solid var(--border-hairline);
+  text-align: left;
+  vertical-align: top;
+  scroll-snap-align: start;
+}
+.genui-compare thead th {
+  min-width: 140px;
+  font-weight: var(--weight-semibold);
+}
+.genui-compare thead th > span {
+  display: block;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.genui-compare thead .genui-product-photo {
+  width: 72px;
+}
+.genui-compare tbody th {
+  color: var(--text-muted);
+  font-weight: normal;
+  white-space: nowrap;
+}
+/* Rows that differ: tinted, and a dot by the label, so they read in light and dark alike. */
+.genui-compare tr[data-differs] > * {
+  background: color-mix(in srgb, var(--accent-solid) 9%, transparent);
+}
+.genui-compare tr[data-differs] th::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--accent-solid);
+  vertical-align: middle;
+}
+.genui-compare-wrap {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.genui-compare[data-more] {
+  mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent);
+}
+.genui-compare-hint {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+.genui-compare-wait {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+}
+@media (max-width: 640px) {
+  .genui-product {
+    grid-template-columns: 88px minmax(0, 1fr);
+  }
+  /* A phone's touch-size buttons take the card's whole width, so all five stay on one row. */
+  .genui-product-actions {
+    grid-column: 1 / -1;
+  }
+  .genui-compare thead th {
+    min-width: 128px;
+  }
+}

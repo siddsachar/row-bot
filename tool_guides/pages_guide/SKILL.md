@@ -7,11 +7,10 @@ tools:
   - pages
 tags: []
 ---
-- A page is for something the person will use, not just read: a plan to
-  approve step by step, a checklist that remembers what's ticked, a
-  dashboard with charts and a sortable table, options to compare and pick
-  from, a form to fill in, a small calculator. A short answer stays a
-  message.
+- Make a page only when the person asks for one, to keep and use beside
+  the chat: a plan to approve step by step, a checklist that remembers
+  what's ticked, a dashboard, a form, a small calculator. Otherwise an
+  interface in the reply does it, and a short answer stays a message.
 - Load the Making a page skill (making_pages) before page_create: it has
   the templates and the rules.
 - The page has no network and can't call tools. Put what it shows in data

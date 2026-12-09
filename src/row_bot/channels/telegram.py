@@ -29,7 +29,14 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, BotCommand, ReactionTypeEmoji
+from telegram import (
+    BotCommand,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InputMediaPhoto,
+    ReactionTypeEmoji,
+    Update,
+)
 from telegram.error import InvalidToken, NetworkError
 from telegram.ext import (
     Application,
@@ -1458,8 +1465,20 @@ def _surface_keyboards(thread_id: str) -> list[tuple[str, InlineKeyboardMarkup]]
 
 
 async def _send_surface_buttons(chat, thread_id: str, *, message_thread_id: int | None = None) -> None:
-    """After a reply that drew an interface, its buttons; nothing when it has none."""
+    """After a reply that drew an interface, the photos of the products it showed (an album, numbered as the
+    words number them), then its buttons; nothing when it has neither."""
+    from row_bot.channels import surface_buttons
+
     kwargs = {"message_thread_id": message_thread_id} if message_thread_id else {}
+    for album in await asyncio.to_thread(surface_buttons.albums, thread_id):
+        try:
+            if len(album) == 1:
+                await chat.send_photo(photo=album[0].data, caption=album[0].caption, **kwargs)
+            else:
+                await chat.send_media_group([InputMediaPhoto(media=photo.data, caption=photo.caption)
+                                             for photo in album], **kwargs)
+        except Exception:
+            log.warning("A reply's product photos could not be sent to Telegram", exc_info=True)
     for text, keyboard in _surface_keyboards(thread_id):
         try:
             await chat.send_message(text, parse_mode="HTML", reply_markup=keyboard, **kwargs)

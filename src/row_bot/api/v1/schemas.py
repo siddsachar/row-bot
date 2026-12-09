@@ -6906,25 +6906,10 @@ class RowBotSandboxView(WireModel):
     needs_model: bool = False
     # The person's sign-ins it may use, by name (SB4): copied into its own keychain entry when it was made.
     sign_ins: list[str] = Field(max_length=64)
-    # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to its pack.
+    # When it was saved as its starting point (X3), where Reset goes back to; none: Reset goes back to how it began.
     saved_at: float | None = None
     # When the idle pass will delete it, unused for 30 days (S4); set a week before, and none once it's started.
     deletes_at: float | None = None
-
-
-class SandboxPackView(WireModel):
-    pack: SandboxPack
-    name: str = Field(max_length=80)
-    about: str = Field(default="", max_length=200)
-    # Its title in "Try Row-Bot on sample data" (X7); empty for the empty pack.
-    try_on: str = Field(default="", max_length=80)
-
-
-class SandboxFirstMessage(WireModel):
-    """One of a sandbox's first messages to try (X7): a short label, and the message it fills in."""
-
-    label: str = Field(min_length=1, max_length=40)
-    prompt: str = Field(min_length=1, max_length=200)
 
 
 class RowBotSignInView(WireModel):
@@ -6938,7 +6923,6 @@ class RowBotSignInView(WireModel):
 
 class RowBotSandboxPage(WireModel):
     items: list[RowBotSandboxView] = Field(max_length=500)
-    packs: list[SandboxPackView] = Field(max_length=8)
     # The person's sign-ins a new one may use: keys copied, ChatGPT or Grok lent, the Claude plan through their own
     # Claude app (no Claude credential is ever read or copied).
     sign_ins: list[RowBotSignInView] = Field(max_length=64)
@@ -10736,6 +10720,24 @@ class SurfaceData(WireModel):
     read_at: str = Field(max_length=64)
 
 
+class ProductView(WireModel):
+    """A product Row-Bot read in this chat (J3), as its card shows it: the page's own facts, and how many photos
+    it has (they load one by one through Row-Bot, never from their address)."""
+    id: str = Field(pattern=r"^prod-[0-9a-f]{10}$")
+    url: str = Field(max_length=2048)
+    name: str = Field(max_length=200)
+    brand: str = Field(max_length=200)
+    price: str = Field(max_length=32)
+    currency: str = Field(max_length=3)
+    was_price: str = Field(max_length=32)
+    availability: str = Field(max_length=40)
+    rating: str = Field(max_length=8)
+    rating_count: int = Field(ge=0)
+    retailer: str = Field(max_length=200)
+    checked: str = Field(max_length=32)
+    images: int = Field(ge=0, le=8)
+
+
 class BoardPinRequest(WireModel):
     """Pin a surface one reply of this chat drew to the Home Board (generative UI)."""
     conversation_id: OpaqueId
@@ -11399,8 +11401,6 @@ class HandshakeView(Choices):
     server_timezone: str | None = Field(default=None, max_length=64)
     # A sandbox (5.3.1 B4): a second Row-Bot on made-up data; the client shows its mark.
     sandbox: bool = False
-    # In a sandbox, its pack's first messages to try (X7), in place of a new chat's usual examples.
-    sandbox_first_messages: list[SandboxFirstMessage] = Field(default_factory=list, max_length=3)
     # Where Row-Bot runs, from this browser's side (U7): the client says "this computer" only when it is.
     place: Place
     # The server's memory limit when it has one (a container's, H12), so Voice and Documents say what

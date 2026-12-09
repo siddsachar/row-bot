@@ -15,8 +15,11 @@ A surface that can't be read stays an ordinary code block: nothing is lost.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 CATALOG_ID = "https://row-bot.ai/a2ui/catalogs/rowbot/v1"
 # The A2UI basic catalog: Row-Bot's extends it, so a surface written for it is drawn the same way.
@@ -101,6 +104,10 @@ CATALOG: dict[str, tuple[dict[str, Any], frozenset[str], bool]] = {
                   frozenset({"items"}), False),
     "Timeline": ({"items": "any"}, frozenset({"items"}), False),
     "Code": ({"code": "str", "language": "lstr"}, frozenset({"code"}), False),
+    # A product Row-Bot read in this chat (J2/J8): the card draws the page's own facts and photos by its id, so
+    # the price shown is the one read, never one written here. Compare puts two to four side by side.
+    "Product": ({"product": "product", "facts": "strlist", "sizes": "strlist"}, frozenset({"product"}), False),
+    "Compare": ({"products": "products"}, frozenset({"products"}), False),
 }
 
 # Basic-catalog functions. ``openUrl`` needs the person's click, so it is allowed only as a Button's action.
@@ -492,6 +499,17 @@ def _property(kind: Any, value: Any) -> Any:
                 raise SurfaceError("an option has no label or value")
             options.append({"label": _value(option["label"], "str"), "value": _text(option["value"])})
         return options
+    if kind in {"product", "products"}:
+        from row_bot.product_reader import PRODUCT_ID
+    if kind == "product":
+        if not isinstance(value, str) or not PRODUCT_ID.fullmatch(value):
+            raise SurfaceError("not a product Row-Bot read")
+        return value
+    if kind == "products":
+        ids = list(dict.fromkeys(value)) if isinstance(value, list) else []
+        if not 2 <= len(ids) <= 4 or not all(isinstance(item, str) and PRODUCT_ID.fullmatch(item) for item in ids):
+            raise SurfaceError("not two to four products Row-Bot read")
+        return ids
     if kind == "lbool":
         if not isinstance(value, bool):
             raise SurfaceError("not true or false")
@@ -650,7 +668,47 @@ def _settle(components: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
             visit(child, depth + 1, path | {key})
 
     visit("root", 0, frozenset())
+    _wire_unwired_cards(settled, reachable)
     return reachable
+
+
+# The cards a surface draws though the model wired them to nothing: their content is only what Row-Bot read.
+_WIRED_WHEN_UNWIRED = frozenset({"Product", "Compare"})
+
+
+def _wire_unwired_cards(settled: dict[str, dict[str, Any]], reachable: dict[str, dict[str, Any]]) -> None:
+    """Healed: a Product or Compare card written but left out of the tree joins the root's children.
+
+    A local model may write its product cards and forget to list them, and the person would see the words
+    around them with no products. A card's id is checked and its price, photos and facts come from the page
+    Row-Bot read, so a card wired in this way can't show anything made up. One whose products are already
+    shown stays out. Text, pictures, tables and inputs the model left unwired stay out too: one may be a draft.
+    """
+
+    root = reachable["root"]
+    if CATALOG[root["component"]][0].get("children") != "children" or not isinstance(root.get("children"), list):
+        return
+    shown: set[str] = set()
+    for component in reachable.values():
+        if component["component"] in _WIRED_WHEN_UNWIRED:
+            shown.update(_card_products(component))
+    wired: list[str] = []
+    for key, component in settled.items():
+        if key in reachable or component["component"] not in _WIRED_WHEN_UNWIRED:
+            continue
+        products = _card_products(component)
+        if set(products) <= shown:
+            continue
+        shown.update(products)
+        reachable[key] = component
+        wired.append(key)
+    if wired:
+        reachable["root"] = {**root, "children": [*root["children"], *wired]}
+        logger.info("surfaces.unwired_cards_wired count=%d", len(wired))
+
+
+def _card_products(component: dict[str, Any]) -> list[str]:
+    return [component["product"]] if component["component"] == "Product" else list(component["products"])
 
 
 # An input written without its value starts empty (and _bound_inputs gives it its place).
@@ -896,7 +954,7 @@ def read_surface(source: str) -> dict[str, Any]:
     if not surface["title"]:
         # No title given: the surface's first words name it.
         first = next((line for line in surface_text(surface).splitlines() if line.strip()), "")
-        surface["title"] = " ".join(first.lstrip("#").replace("*", "").split())[:120] or "Interface"
+        surface["title"] = _title_from_line(first) or "Interface"
     return surface
 
 
@@ -1000,9 +1058,20 @@ def chart_points(component: dict[str, Any], data: Any, scope: Any) -> tuple[list
 def surface_text(surface: dict[str, Any]) -> str:
     """The surface in plain words, for copying, search and places that show only text (chat apps)."""
 
+    return _words(surface)[0]
+
+
+def shown_products(surface: dict[str, Any]) -> list[str]:
+    """The products the surface shows, each once, in the order its words number them (a chat app's album)."""
+
+    return _words(surface)[1]
+
+
+def _words(surface: dict[str, Any]) -> tuple[str, list[str]]:
     by_id = {component["id"]: component for component in surface["components"]}
     data = surface.get("dataModel") or {}
     lines: list[str] = []
+    shown: list[str] = []  # products, in the order the words number them
 
     def say(value: Any, scope: Any) -> str:
         return _shown(_resolve(value, data, scope))
@@ -1070,6 +1139,15 @@ def surface_text(surface: dict[str, Any]) -> str:
                     lines.append(line + (f": {_shown(item.get('detail'))}" if item.get("detail") else ""))
         elif kind == "Code":
             lines.append(say(component.get("code"), scope))
+        elif kind in {"Product", "Compare"}:
+            # Numbered, so the person can answer a chat app with the number.
+            from row_bot.product_reader import line
+
+            for product_id in [component["product"]] if kind == "Product" else component["products"]:
+                if product_id in shown:  # a card's product in a comparison keeps its number
+                    continue
+                shown.append(product_id)
+                lines.append(f"{len(shown)}. {line(product_id) or 'A product Row-Bot read earlier'}")
         elif kind == "Tabs":
             for tab in component["tabs"]:
                 lines.append(say(tab["title"], scope))
@@ -1099,7 +1177,7 @@ def surface_text(surface: dict[str, Any]) -> str:
 
     walk("root", None, 0)
     text = "\n".join(line for line in lines if line)
-    return text[:MAX_TEXT_CHARS]
+    return text[:MAX_TEXT_CHARS], shown
 
 
 def _label(button: dict[str, Any], by_id: dict[str, dict[str, Any]], data: Any, scope: Any) -> str:
@@ -1305,9 +1383,23 @@ def state_key(message_id: str, surface_id: str) -> str:
     return "block:" + hashlib.sha256(f"surface\0{message_id}\0{surface_id}".encode("utf-8")).hexdigest()[:24]
 
 
+_LEADING_LINK = re.compile(r"^(?:\d+\.\s+)?\[([^\]]+)\]\([^)]*\)")
+_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+
+
+def _title_from_line(line: str) -> str:
+    """A title from a surface's first line. A line that opens with a link (a product's "1. [Name](url): ...")
+    is named by the link's words; any other link keeps only its words, and a numbered line stays numbered."""
+
+    line = line.lstrip("#").replace("*", "").strip()
+    if leading := _LEADING_LINK.match(line):
+        line = leading.group(1)
+    return " ".join(_LINK.sub(r"\1", line).split())[:120]
+
+
 def _named_by_first_line(title: str, text: str) -> bool:
     first = next((line for line in text.splitlines() if line.strip()), "")
-    return " ".join(first.lstrip("#").replace("*", "").split())[:120] == title
+    return _title_from_line(first) == title
 
 
 def looks_like(value: Any) -> bool:

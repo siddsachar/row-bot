@@ -3,7 +3,6 @@ import {
   Brain,
   CalendarDays,
   FileText,
-  FlaskConical,
   Globe,
   LayoutTemplate,
   ListChecks,
@@ -89,7 +88,6 @@ export default function ChatEmpty({
   onOpen,
   design = false,
   first,
-  tries = [],
 }: {
   conversationId: string | null;
   disabled: boolean;
@@ -100,8 +98,6 @@ export default function ChatEmpty({
   design?: boolean;
   /** The first chat on a hosted Row-Bot: one message to send with a tap. */
   first?: { prompt: string; onSend: (prompt: string) => void };
-  /** In a sandbox, its pack's first messages to try (X7), in place of the usual examples. */
-  tries?: ReadonlyArray<{ label: string; prompt: string }>;
 }) {
   const [more, setMore] = useState(false);
   if (!conversationId)
@@ -147,19 +143,11 @@ export default function ChatEmpty({
         !neverUsed(item),
     )
     .slice(0, 3);
-  const suggestions: Suggestion[] = design
-    ? DESIGN
-    : tries.length
-      ? tries.map((item) => ({ ...item, Icon: FlaskConical }))
-      : GENERAL;
+  const suggestions = design ? DESIGN : GENERAL;
   return (
     <div className="chat-empty">
       <p className="chat-empty-eyebrow">{greeting()}</p>
-      <h2 className="chat-empty-title">
-        {tries.length && !design
-          ? 'What would you like to try here?'
-          : 'What would you like to work on?'}
-      </h2>
+      <h2 className="chat-empty-title">What would you like to work on?</h2>
       <div
         className="chat-empty-prompts"
         role="group"

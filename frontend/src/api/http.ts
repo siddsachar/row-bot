@@ -442,6 +442,30 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  product(conversationId: string, productId: string, signal?: AbortSignal) {
+    return wire.getProduct(
+      this.base,
+      this.session(),
+      conversationId,
+      productId,
+      signal,
+    );
+  }
+  productImage(
+    conversationId: string,
+    productId: string,
+    number: number,
+    signal?: AbortSignal,
+  ) {
+    return wire.readProductImage(
+      this.base,
+      this.session(),
+      conversationId,
+      productId,
+      number,
+      signal,
+    );
+  }
   saveAnswerState(
     conversationId: string,
     change: wire.AnswerStateChange,

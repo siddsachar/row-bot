@@ -76,7 +76,7 @@ make_music: 657
 media_bring: 305
 media_find: 690
 media_tag: 590
-page_create: 788
+page_create: 779
 page_read: 495
 page_update: 612
 present: 893
@@ -97,7 +97,7 @@ row_bot_status: 737
 row_bot_update_setting: 1079
 row_bot_verify_proposal: 459
 run_command: 669
-sandbox: 1848
+sandbox: 1854
 save_memory: 646
 search_conversations: 768
 search_memory: 506
@@ -134,4 +134,4 @@ workspace_read_file: 626
 workspace_write_file: 556
 youtube_search: 660
 youtube_transcript: 725
-TOTAL (136 tools): 98567
+TOTAL (136 tools): 98564

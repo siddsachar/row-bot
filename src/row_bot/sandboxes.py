@@ -68,9 +68,9 @@ _DAY = 86400.0
 SANDBOX_ENV = "ROW_BOT_SANDBOX"
 # The real data folder, private to the sandbox (its file tools never read or change it).
 SANDBOX_OF_ENV = "ROW_BOT_SANDBOX_OF"
-# The pack it started from: its new chats suggest that pack's first messages (X7).
-SANDBOX_PACK_ENV = "ROW_BOT_SANDBOX_PACK"
 _FOLDER = "sandboxes"
+# An unnamed empty sandbox is just a sandbox; one made from a pack is named after it.
+_DEFAULT_NAME = {"empty": "Sandbox"}
 # Never passed on: anything that looks like a key, token, password or credential, and Row-Bot's own settings
 # (the sandbox gets its own below).
 _SECRET_NAME = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|SESSION)", re.IGNORECASE)
@@ -266,7 +266,7 @@ def _seed(sandbox: Sandbox, *, keep_sign_in: bool = False) -> None:
         target = folder / "workspace" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8", newline="\n")
-    _copy_preferences(folder / "data")
+    _copy_preferences(folder / "data", sandbox.sign_ins)
 
 
 # SB2: this Row-Bot's preferences that hold no secret, so a new sandbox looks and sounds the same. Whole files: its
@@ -289,8 +289,9 @@ def _read_object(path: Path) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
-def _copy_preferences(data: Path) -> None:
-    """This Row-Bot's no-secret preferences as they are now (SB2), into a sandbox's data folder started afresh."""
+def _copy_preferences(data: Path, sign_ins: tuple[str, ...] = ()) -> None:
+    """This Row-Bot's no-secret preferences as they are now (SB2), into a sandbox's data folder started afresh, and
+    the models of its catalog the sandbox may use (those on this computer and of its *sign_ins*)."""
     from row_bot.data_paths import get_row_bot_data_dir
 
     host = get_row_bot_data_dir(create=False)
@@ -311,8 +312,28 @@ def _copy_preferences(data: Path) -> None:
                                   if isinstance(configs.get(name), dict)}}
         if media["tools"] or media["tool_configs"]:
             (data / "tools_config.json").write_text(json.dumps(media), encoding="utf-8", newline="\n")
+        _copy_catalog(host, data, sign_ins)
     except OSError:
         logger.warning("A sandbox couldn't take this Row-Bot's preferences; it starts with its own", exc_info=True)
+
+
+def _copy_catalog(host: Path, data: Path, sign_ins: tuple[str, ...]) -> None:
+    """This Row-Bot's catalog rows for the models a sandbox may use, so its model menu lists them from the start: those
+    on this computer (the same Ollama serves both) and those of the sign-ins it was given. A new data folder has no
+    catalog, and nothing fills one before its first refresh; no other provider's models are copied."""
+    from dataclasses import replace
+
+    from row_bot.providers.model_catalog_cache import (
+        empty_catalog_cache, read_model_catalog_cache, write_model_catalog_cache)
+    from row_bot.providers.selection import parse_model_ref
+
+    name = "model_catalog_cache.json"
+    found = read_model_catalog_cache(host / name, allow_runtime_bootstrap=False)
+    cloud = {ref: row for ref, row in found.cloud_cache.items()
+             if (parse_model_ref(ref) or ("",))[0] in sign_ins}
+    if found.ollama_rows or cloud:
+        write_model_catalog_cache(replace(empty_catalog_cache(), generated_at=found.generated_at, cloud_cache=cloud,
+                                          ollama_rows=found.ollama_rows, reason="sandbox"), data / name)
 
 
 # A model on this computer (Ollama) needs no sign-in: a sandbox can start with it chosen.
@@ -410,7 +431,8 @@ def create(name: str, pack: str = "empty", *, approval: str = "", model: str = "
     if not set(chosen) <= offered:
         raise SandboxError("A sandbox can use only your sign-ins listed here.")
     sandbox = Sandbox(sandbox_id=f"box-{uuid.uuid4().hex[:8]}",
-                      name=re.sub(r"\s+", " ", str(name or "")).strip()[:60] or PACKS[pack], pack=pack,
+                      name=re.sub(r"\s+", " ", str(name or "")).strip()[:60] or _DEFAULT_NAME.get(pack, PACKS[pack]),
+                      pack=pack,
                       created_at=time.time(), approval=_level(approval), sign_ins=tuple(chosen))
     _seed(sandbox)
     _save(sandbox)
@@ -488,7 +510,6 @@ def environment(sandbox: Sandbox, port: int, secret: str, base: dict[str, str] |
         "ROW_BOT_DISABLE_SPLASH": "1",
         SANDBOX_ENV: "1",
         SANDBOX_OF_ENV: str(get_row_bot_data_dir(create=False)),
-        SANDBOX_PACK_ENV: sandbox.pack,
         # This Row-Bot's models and runtimes (SB1): nothing is downloaded twice, and no download stops it.
         DOWNLOADS_DIR_ENV: str(downloads_dir().absolute()),
     })
@@ -928,17 +949,11 @@ def view(sandbox: Sandbox) -> dict[str, Any]:
                          for item in sandbox.sign_ins]}
 
 
+def called(name: str) -> str:
+    """How a sentence names it: "Invoice trial sandbox", but "Sandbox" or "Test sandbox" as they are."""
+    return name if name.casefold().endswith("sandbox") else f"{name} sandbox"
+
+
 def is_sandbox(environ: dict[str, str] | None = None) -> bool:
     """True in a sandbox's own process."""
     return str((os.environ if environ is None else environ).get(SANDBOX_ENV) or "") == "1"
-
-
-def first_messages(environ: dict[str, str] | None = None) -> list[dict[str, str]]:
-    """In a sandbox, its pack's three first messages to try (X7); elsewhere none."""
-    from row_bot.sandbox_packs import FIRST_MESSAGES
-
-    environ = os.environ if environ is None else environ
-    if not is_sandbox(environ):
-        return []
-    pack = str(environ.get(SANDBOX_PACK_ENV) or "")
-    return [{"label": label, "prompt": prompt} for label, prompt in FIRST_MESSAGES.get(pack, ())]

@@ -9,8 +9,8 @@
     "files": {
       "src/row_bot/api/v1/__init__.py": "f54ba3b1c9555e65c5e715ba99685ae3c795ced6c6c15c9bac2bc3f18a1498a8",
       "src/row_bot/api/v1/document_upload_stream.py": "9d7f480472630d5aa7298503af7b9451607b1856406caa115cb6578bbe700494",
-      "src/row_bot/api/v1/routes.py": "7fcf76300e1e8a0a0d03175037f21039232f5492c710ff7c0d0f58c4805bd4e7",
-      "src/row_bot/api/v1/schemas.py": "c18e43824bd0585d1d48be33291046ae06d4c1fb37d4225924bdfd6ee1e7be82",
+      "src/row_bot/api/v1/routes.py": "feb0cfd2e52f8df31a2e0a33a4d6d3fb87f105914e4ab399d3cc8789ffd00a2b",
+      "src/row_bot/api/v1/schemas.py": "13d328d87afc1ff29cbe20ea0209b1172468f21b6ab880b33bce27d4a3607c6d",
       "src/row_bot/api/v1/security.py": "d94a1f82917863bd2a6bd7996b268557d742c3a5f0c564dd18c2673c16a63ea3",
       "src/row_bot/application/__init__.py": "139fbb6a5592b9bf600f82c1623c05a4f0b90b793e4d7183cac03951984fff51",
       "src/row_bot/application/answer_components.py": "795d97c3adb8f190ea76946760c1012b33e459645cdcdeaea02e3a4d7470be26",
@@ -23,7 +23,7 @@
       "src/row_bot/application/artifact_exports.py": "6d9c956a0ebf9f923543364da82bb245682ebabe96511ce5c9f29115a195d637",
       "src/row_bot/application/artifact_lifecycle_commands.py": "163d45391fd3e499d4f6ab6c706ee26d49d98e5f2e0c7327b9e75cb7d88e1d2b",
       "src/row_bot/application/artifact_sharing.py": "48ebf9e785573186b63194b3733293abb926aa98e4af25b3453b78e381d301dc",
-      "src/row_bot/application/attachment_context.py": "3f901d75920fe3e8a680fb5c162ead032416c1b1207c221d5b20c0a2a178e934",
+      "src/row_bot/application/attachment_context.py": "43c4893b148443d751425029610613c53f5d52b549d007076b32ea863a984589",
       "src/row_bot/application/attachments.py": "d9aa872d6b1f6ccbffb5e225bf4b6c79d7c83144c427770bb41ec6d464428efe",
       "src/row_bot/application/background_process_views.py": "98e7a8bb090f4d3366cb831694b869d7daf23db01dfab1937f55adca7de8f559",
       "src/row_bot/application/boards.py": "cc1a8f4d79539c9e8d37c29390048d7dd3f30110b263a484abe99fc82286ce1e",
@@ -39,8 +39,8 @@
       "src/row_bot/application/client_activity.py": "fd2e1118a512d818f72066eaa6ea3b33b5ac52f203830f446f721bd1a562ae14",
       "src/row_bot/application/client_approval_rules.py": "1f86c6f159e1c4862ad982771b670c4b5e36c7c6751cad11976b38a5a1e946bb",
       "src/row_bot/application/client_browser.py": "7ecb21e89b8b2986d19e6d4e974525aac8d4e9d364814edb03113d80dda7adf6",
-      "src/row_bot/application/client_computer_controls.py": "d439b1e2049327dddcedcf75235340ed3d9ff327f9c690a49bd4f58dd3af05b7",
-      "src/row_bot/application/client_data_backup.py": "7f93c1567bb1524fbaba200535148adfe8d614cf4bd3da7f8947e64484790d99",
+      "src/row_bot/application/client_computer_controls.py": "4f661a96ef8aeabd9e858fd27fd2d4284cb9190f69c1a867fda47acb59f37d10",
+      "src/row_bot/application/client_data_backup.py": "7b9ac582bec8421083eaa39f2804bc5199a4412faace8b4370abf64ccb34317e",
       "src/row_bot/application/client_diagnosis.py": "9afa75a185c02dbb71a9c72b2082ab93880e03c48621e5fe67343c98b0becbe3",
       "src/row_bot/application/client_first_run.py": "87d0c9c063f3206a3e8a234bf90eb2aac5290d98cfc0ef77b6c00880860adf45",
       "src/row_bot/application/client_goal_profile_commands.py": "70a357b70859daae577f300e760d62998562e05737bc604b45b25d6e3867020d",
@@ -55,12 +55,11 @@
       "src/row_bot/application/client_models_settings.py": "b6bc144c228969eb79fb05476a840bb7796671ebfa11dfd4a6394a4e65b5ede1",
       "src/row_bot/application/client_monitor.py": "289282339064108bfa24082ef252656337652a177232e923132712d27a212aab",
       "src/row_bot/application/client_onboarding.py": "80d3a4a2ce57d17be071e4a75efce3f96c72969dad87ab95ad4409a64f4b2ddd",
-      "src/row_bot/application/client_payments.py": "85cabd146591edc4dd2cc99b6a94c313aa7e07957694522fe9334d167a2d8b5a",
-      "src/row_bot/application/client_platform.py": "bf4d6592c7595d8702a265f6c7a3bee63d885103545e050632609e5b352332d1",
+      "src/row_bot/application/client_platform.py": "33bb43df3c2c5b537eecc57aa41ad5c95ff036cfb82a0d73949012cbf5a34f7d",
       "src/row_bot/application/client_plugin_lifecycle.py": "ca5325542cfff090276fd8eb48aa873cfe53a53bf45938edbc570dc03df1f6d0",
       "src/row_bot/application/client_proactive.py": "e65f55b80b5fae1acbec3986b27b8e4e1d411cec8358eee53f0b0c6de4ee673d",
       "src/row_bot/application/client_queue.py": "27a9cc9ab673d5b05df09ceab655546a84ff8bc7ea6876b043e1b59038f6758d",
-      "src/row_bot/application/client_self.py": "e7edcaa1cab05d3839bc3b298baf87fbb2a7de544cd3e2e99c9fff5acdbf96ea",
+      "src/row_bot/application/client_self.py": "03a66fa0073c3e0efa5ba84c2639143cd6151c78e27c0bf17b8c5ced187400b6",
       "src/row_bot/application/client_skill_hub.py": "7a0e72a5010438b78cedf22c527d604d5479688ce98bb1a45b6c676b4c388678",
       "src/row_bot/application/client_speech_models.py": "9b68b02273a63639fb382bf54eb99e5e330fedbb8720a975351a59e877bf6862",
       "src/row_bot/application/client_updates.py": "18850a37faa98c05e9c88a5ca1a1497434139d8755d3a9fd10266dc8e47db76a",
@@ -118,13 +117,13 @@
       "src/row_bot/application/recording_views.py": "8b3a696d24642d32ee3d46a0a57ebafec16e198ae48918e7bf1d15b05389242f",
       "src/row_bot/application/sandbox_views.py": "9a3738dff8bd369045af516152a239504a76b8661d5e577a9fbaebfecd228ebd",
       "src/row_bot/application/save_offers.py": "5f53f018482fcc2059b7923d2bd7aa8be500f5791e8bca5de74b2bef7efc4533",
-      "src/row_bot/application/settings_commands.py": "c4597ff5525f617bed535715b0009fcaf4e1525c3f8d15b23a63209f7fc92d66",
-      "src/row_bot/application/settings_snapshot.py": "798a02f74109a96c5a4a405d52f4786ad1ff59289022379bb2e5d428e6d087f4",
+      "src/row_bot/application/settings_commands.py": "15e42dcd6a5b0b7004a16fd56b21a7d7b0f1286d9b0a1e063de91ba5b9af5d06",
+      "src/row_bot/application/settings_snapshot.py": "6ab4de11b4a89501f47b41b69fbca5dc8e28efedc8ed19cd97e6b737688b7c30",
       "src/row_bot/application/skill_commands.py": "4c088621362c3c3f4428e75b50febe7f43431cac4e70bfd8fcc782fdd677d229",
       "src/row_bot/application/skill_offer_views.py": "416e5db63c696cc3355e99f9c2959812952b11974b2ae6499a655aba9e6d67ec",
       "src/row_bot/application/startup_state.py": "5743e19c166a454929675ef960f090852a34901098e28023a69644a97bd33959",
       "src/row_bot/application/subscription_controls.py": "41b6c34a9f1a920f212304dde906555ec2a54d4ff42955503d5c967aab5330a8",
-      "src/row_bot/application/subscription_options.py": "038341f2ec406f99b8d34b383d8fab19a152684d730f09e14acb6c9737aacbd0",
+      "src/row_bot/application/subscription_options.py": "1678a9ff2c023ff33643d58a4df1ca413dee89afae3c9e018cdcd250f2620616",
       "src/row_bot/application/subscription_probes.py": "11495f24d69edb1168f97a7906c2f2b7362f64ba85a5beb28b68414a6553c1db",
       "src/row_bot/application/surface_sources.py": "481efb2233f7306126e764d1b21ccafb24ec40a96fa7b49c34317ea12b017402",
       "src/row_bot/application/surfaces.py": "4884517445fe27a270a21002514aa07eb9f751a1da0cb94eff211c49f2e15926",
@@ -152,11 +151,11 @@
       "src/row_bot/runtime/admissions.py": "690c5887f283ee942609fd9b96487cd917bf09c116dfaa484e4def3a62d9ba2c",
       "src/row_bot/runtime/checkpoint_reader.py": "9099331d5098859c40fc7b9f9954da8d5d3b75dfbef013f6f84976c71649b331",
       "src/row_bot/runtime/executions.py": "717a690de03cbd442ed11e9e5d864b3dd95b3164987d6de66d51b23280cb1a44",
-      "src/row_bot/tasks.py": "bf3dfc5e8d0c88f0886c15b5ef2cb1c666e74e635b790f9838a507643ceff00d",
+      "src/row_bot/tasks.py": "9a5fcef378a89f50e5f4c203c465f35f5310835a7a00a73c0857238d5dc6173d",
       "src/row_bot/threads.py": "b629a6c5a5364edaf9cde8c90b688aa2bf0224a0985bd655869b2044d98b4a5f",
       "tests/helpers/client_platform_fakes.py": "d42f99a12400aa20b34994a0dbb01904a160f0dd918258e5a3930a0054df898d"
     },
-    "sha256": "988ae4856fb96ede04ce82efd91ac76ef65da83669bf0daf511bbc751f4f24fa"
+    "sha256": "38237212580f4f6a4f57862e02bedf48e92ff13e03c5d5e53421ca491bd83088"
   },
   "records": [
     {
@@ -197,7 +196,6 @@
         "server_utc_offset_minutes": 0,
         "server_timezone": "UTC",
         "sandbox": false,
-        "sandbox_first_messages": [],
         "place": {
           "kind": "this_computer",
           "host_name": null
@@ -262,7 +260,6 @@
         "server_utc_offset_minutes": 0,
         "server_timezone": "UTC",
         "sandbox": false,
-        "sandbox_first_messages": [],
         "place": {
           "kind": "this_computer",
           "host_name": null

@@ -22,6 +22,8 @@ from typing import Any, Iterator
 log = logging.getLogger(__name__)
 
 MAX_BUTTONS = 8
+MAX_PHOTOS = 10  # a Telegram album's most; Slack and Discord take as many in one message
+_EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}
 TOKEN_SECONDS = 24 * 60 * 60
 MAX_TOKENS = 512
 
@@ -47,6 +49,20 @@ class Press:
     label: str
 
 
+@dataclass(frozen=True)
+class Photo:
+    """A product's first photo in a chat app's album, captioned with the number the reply's words give it."""
+
+    data: bytes
+    mime: str
+    caption: str
+    number: int
+
+    @property
+    def filename(self) -> str:
+        return f"product-{self.number}.{_EXTENSIONS.get(self.mime, 'png')}"
+
+
 class Refused(Exception):
     """A tap that can't be a press; its message says why, in words for the chat."""
 
@@ -58,10 +74,10 @@ def _forget_old(now: float) -> None:
         _tokens.pop(next(iter(_tokens)))
 
 
-def offers(channel: str, thread_id: str) -> list[Offer]:
-    """The buttons of each interface the latest reply drew in this conversation, ready to send.
+def _drawn(thread_id: str) -> dict[str, tuple[str, dict[str, Any]]]:
+    """Each interface the latest reply drew, by surface id: the message that drew it last, and that drawing.
 
-    The reply is everything after the person's latest message; a redrawn surface offers its latest drawing.
+    The reply is everything after the person's latest message; a redrawn surface counts as its latest drawing.
     """
 
     from langchain_core.messages import AIMessage, HumanMessage
@@ -70,12 +86,12 @@ def offers(channel: str, thread_id: str) -> list[Offer]:
     from row_bot.application import surfaces
 
     if not thread_id:
-        return []
+        return {}
     try:
         messages = threads.get_latest_checkpoint_messages(thread_id)
     except Exception:
-        log.debug("A chat app's interface buttons could not read the conversation", exc_info=True)
-        return []
+        log.debug("A chat app's interfaces could not read the conversation", exc_info=True)
+        return {}
     reply: list[Any] = []
     for message in reversed(messages):
         if isinstance(message, HumanMessage):
@@ -86,6 +102,42 @@ def offers(channel: str, thread_id: str) -> list[Offer]:
         if isinstance(message, AIMessage) and message.id:
             for surface in surfaces.surfaces_in(message):
                 drawn[surface["surfaceId"]] = (str(message.id), surface)
+    return drawn
+
+
+def albums(thread_id: str) -> list[list[Photo]]:
+    """The products the latest reply showed, as photo albums: one per interface, each photo captioned with the
+    number the reply's words give that product, so the person can answer with it.
+
+    The photos come through the product reader (kept, or fetched from the page's own addresses), so call it off
+    the event loop. A product without a photo is left out of the album; its words still carry its number.
+    """
+
+    from row_bot import product_reader
+    from row_bot.application import surfaces
+
+    found: list[list[Photo]] = []
+    for _message_id, surface in _drawn(thread_id).values():
+        photos: list[Photo] = []
+        for number, product_id in enumerate(surfaces.shown_products(surface), start=1):
+            if len(photos) >= MAX_PHOTOS:
+                break
+            product = product_reader.product(thread_id, product_id)
+            image = product_reader.image(thread_id, product_id, 1) if product is not None else None
+            if image is not None:
+                photos.append(Photo(data=image[0], mime=image[1], caption=f"{number}. {product.name}",
+                                    number=number))
+        if photos:
+            found.append(photos)
+    return found
+
+
+def offers(channel: str, thread_id: str) -> list[Offer]:
+    """The buttons of each interface the latest reply drew in this conversation, ready to send."""
+
+    from row_bot.application import surfaces
+
+    drawn = _drawn(thread_id)
     found: list[Offer] = []
     now = time.time()
     with _lock:

@@ -951,7 +951,6 @@ export class ClientController {
         server_utc_offset_minutes: result.server_utc_offset_minutes ?? null,
         server_timezone: result.server_timezone ?? null,
         sandbox: result.sandbox ?? false,
-        sandbox_first_messages: result.sandbox_first_messages ?? [],
         place: result.place,
         memory_limit_bytes: result.memory_limit_bytes ?? null,
         // The look the server keeps (SB2): with it, a browser follows it rather than handing its own over.
@@ -2958,6 +2957,20 @@ export class ClientController {
         signal,
       ),
     );
+  /** A product Row-Bot read in this chat (J3), for its card, and its photos. */
+  product = (conversationId: string, productId: string, signal?: AbortSignal) =>
+    this.query(() =>
+      this.transport.product?.(conversationId, productId, signal),
+    );
+  productImage = (
+    conversationId: string,
+    productId: string,
+    number: number,
+    signal?: AbortSignal,
+  ) =>
+    this.query(() =>
+      this.transport.productImage?.(conversationId, productId, number, signal),
+    );
   /** The Home Board (generative UI): the surfaces the person pinned. */
   board = (signal?: AbortSignal) =>
     this.query(() => this.transport.board?.(signal));
@@ -3228,7 +3241,7 @@ export class ClientController {
   /** The Python installed for the person's code (L3-5). */
   removeProjectsPython = () =>
     this.query(() => this.transport.removeProjectsPython?.());
-  /** Sandboxes (5.3.1 B4): second Row-Bots on made-up data. */
+  /** Sandboxes (5.3.1 B4): second Row-Bots, kept apart from this one. */
   rowBotSandboxes = (signal?: AbortSignal) =>
     this.query(() => this.transport.rowBotSandboxes?.(signal));
   createRowBotSandbox = (body: RowBotSandboxCreate) =>

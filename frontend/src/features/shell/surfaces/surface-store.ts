@@ -70,6 +70,47 @@ export function useLatestSurfaceBlock(surfaceId: string): string {
   );
 }
 
+/** What "Keep this as a page" asks for (J1): a page is made only when the person asks. */
+export const KEEP_AS_PAGE = 'Make this a page I can keep.';
+
+/**
+ * Whether this surface offers "Keep this as a page": only the chat's newest
+ * interface does, and only until the person has asked for it once in this chat.
+ */
+export function offersKeepAsPage(
+  rows: readonly TranscriptRow[],
+  blockId: string,
+): boolean {
+  let newest = '';
+  for (let row = rows.length - 1; row >= 0 && !newest; row--)
+    newest =
+      [...rows[row].blocks].reverse().find((block) => block.type === 'surface')
+        ?.id ?? '';
+  return (
+    newest === blockId &&
+    !rows.some(
+      (row) =>
+        row.role === 'user' &&
+        row.blocks.some(
+          // Saved as markdown; text only while it is still arriving.
+          (block) =>
+            (block.type === 'markdown' || block.type === 'text') &&
+            block.text.trim() === KEEP_AS_PAGE,
+        ),
+    )
+  );
+}
+
+/** Whether this surface, in the open chat, offers "Keep this as a page". */
+export function useOffersKeepAsPage(blockId: string): boolean {
+  const controller = useOptionalRuntime()?.controller;
+  return useSyncExternalStore(controller?.subscribe ?? (() => () => {}), () =>
+    controller
+      ? offersKeepAsPage(loadedRows(controller.getSnapshot()), blockId)
+      : false,
+  );
+}
+
 /** The latest surface with this id in the open chat, for the side panel. */
 export function useLatestSurface(surfaceId: string) {
   const controller = useOptionalRuntime()?.controller;

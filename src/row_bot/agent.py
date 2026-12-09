@@ -6501,6 +6501,22 @@ def _sticky_media_for_this_chat(*, small: bool) -> StickyMedia:
     return sticky_media_for(used, small=small)
 
 
+# J6: while a helper this chat started can still be stopped, agent_stop is bound rather than offered on
+# demand, so "stop it" is one call. The tool list changes when the first starts and after the last ends.
+HELPER_STOP_TOOLS = frozenset({"agent_stop"})
+
+
+def _helper_running_here() -> bool:
+    """Whether this chat has a helper (delegate_work) that is queued, working or waiting, not yet stopping."""
+    thread_id = _current_thread_id_var.get("")
+    if not thread_id:
+        return False
+    from row_bot import agent_runs
+
+    live = agent_runs.AGENT_RUN_STATUSES - agent_runs.TERMINAL_STATUSES - {"stopping"}
+    return bool(agent_runs.list_agent_runs(parent_thread_id=thread_id, statuses=live, limit=1))
+
+
 def _note_media_tool_call(call: Any) -> None:
     """Add the media tool a call runs to the chat's recorded list, as its saved call would add it to the
     history: the tool list built next (the next turn, or a resume) binds it."""
@@ -6985,8 +7001,11 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
     # 32K or less: core tools bound, the rest through tool search (WP A5, F43).
     small_profile = _small_context_profile(effective_context)
     defer_to_core = small_profile and normalized_allowlist is None
-    # Once this chat makes media its media tools stay bound (M7): one tool-list change, then stable.
-    sticky_media = _sticky_media_for_this_chat(small=small_window) if defer_rarely_used else StickyMedia()
+    # Once this chat makes media its media tools stay bound (M7): one tool-list change, then stable. While
+    # one of its helpers runs, agent_stop is bound too (J6).
+    kept_bound = _sticky_media_for_this_chat(small=small_window) if defer_rarely_used else StickyMedia()
+    if defer_rarely_used and _helper_running_here():
+        kept_bound = StickyMedia(groups=kept_bound.groups, tools=kept_bound.tools | HELPER_STOP_TOOLS)
     has_code_folder = _has_code_folder()
     if not has_code_folder and "developer" in enabled_tool_names:
         # Developer tools work only on a code folder (F34); one bound mid-turn is used by the turn after,
@@ -7125,7 +7144,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
         f"apps_off:{sorted(app_scope.get('off_servers') or [])}:{sorted(app_scope.get('off_tools') or [])}",
         f"small_window:{small_window}:{small_profile}:{defer_to_core}:{has_code_folder}",
         f"low_latency:{low_latency}",
-        f"sticky_media:{sorted(sticky_media.groups)}:{sorted(sticky_media.tools)}",
+        f"kept_bound:{sorted(kept_bound.groups)}:{sorted(kept_bound.tools)}",
     })
     # Designer tool schemas are scoped to the captured project, not whichever
     # project a client currently shows.
@@ -7250,7 +7269,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
             # Wrapped already (approvals, profile limits, repeat guard), so tool search keeps every boundary.
             on_demand_entries = [
                 entry for entry in eager_core_entries
-                if not sticky_media.binds(str(entry["parent"]), str(getattr(entry["tool"], "name", "")))
+                if not kept_bound.binds(str(entry["parent"]), str(getattr(entry["tool"], "name", "")))
                 and ((small_window and entry["parent"] in ON_DEMAND_TOOL_GROUPS)
                      or (low_latency and entry["parent"] not in LOW_LATENCY_CORE_GROUPS
                          and str(getattr(entry["tool"], "name", "")) not in LOW_LATENCY_CORE_TOOLS)
@@ -7285,7 +7304,7 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                             ExternalToolRecord.from_tool(entry["tool"], source=entry["source"],
                                                          parent=entry["parent"])
                             for entry in eager_core_entries
-                            if sticky_media.binds(str(entry["parent"]), str(getattr(entry["tool"], "name", "")))
+                            if kept_bound.binds(str(entry["parent"]), str(getattr(entry["tool"], "name", "")))
                         ],
                         context_tokens=effective_context,
                         in_turn=lambda record: _turn_scope_refusal(

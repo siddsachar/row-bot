@@ -3,7 +3,7 @@ import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { composer, dismissNotices, newConversation } from './unified-helpers';
 
 /*
- * 5.3.1 B4 · Sandboxes in Settings › Data: a second Row-Bot on made-up data.
+ * 5.3.1 B4 · Sandboxes in Settings › Data: a second Row-Bot, separate from your data, that starts empty.
  * Making one seeds its folder through the real server; starting one launches
  * a second app, which the deterministic suite leaves to its slow test.
  */
@@ -36,7 +36,7 @@ async function fixture(page: Page, path: string) {
   expect(response.ok(), await response.text()).toBe(true);
 }
 
-test('Settings › Data makes a sandbox from a made-up pack, and deletes it after asking', async ({
+test('Settings › Data makes an empty sandbox, with no pack to choose, and deletes it after asking', async ({
   page,
 }, info) => {
   // A synthetic OpenAI key, in memory only: the person's sign-in a new one may use (SB4).
@@ -44,13 +44,10 @@ test('Settings › Data makes a sandbox from a made-up pack, and deletes it afte
   await page.setViewportSize(DESKTOP);
   await page.goto('/app-v2/settings/data');
   const section = page.getByRole('region', { name: 'Sandboxes' });
-  await expect(section).toContainText('A second Row-Bot on made-up data');
+  await expect(section).toContainText('A second Row-Bot that starts empty');
   const form = section.getByRole('group', { name: 'New sandbox' });
+  await expect(form.getByLabel('Starts with')).toHaveCount(0);
   await form.getByLabel('Name').fill('Demo shop');
-  await form.getByLabel('Starts with').selectOption({ label: 'Small shop' });
-  await expect(form).toContainText(
-    'A made-up tea shop, with its own web app, orders and an inbox.',
-  );
   const lend = form.getByRole('group', { name: 'Sign-ins it may use' });
   await expect(
     lend.getByRole('switch', { name: 'Lend OpenAI API' }),
@@ -82,7 +79,7 @@ test('Settings › Data makes a sandbox from a made-up pack, and deletes it afte
   await views(page, info, 'sandboxes-unused-phone', section);
   await page.setViewportSize(DESKTOP);
 
-  // X3: saved as its starting point, Reset goes back there, or to the pack when picked.
+  // X3: saved as its starting point, Reset goes back there, or afresh when picked.
   await row
     .getByRole('button', { name: 'Save Demo shop as its starting point' })
     .click();
@@ -96,7 +93,7 @@ test('Settings › Data makes a sandbox from a made-up pack, and deletes it afte
     'Reset Demo shop? Chats and changes since the starting point go.',
   );
   await expect(
-    confirm.getByRole('button', { name: 'Start from the pack' }),
+    confirm.getByRole('button', { name: 'Start afresh' }),
   ).toBeVisible();
   await expect(
     confirm.getByRole('button', { name: 'Reset to starting point' }),
@@ -105,7 +102,7 @@ test('Settings › Data makes a sandbox from a made-up pack, and deletes it afte
   await page.setViewportSize(PHONE);
   await views(page, info, 'sandboxes-saved-reset-phone', section);
   await page.setViewportSize(DESKTOP);
-  await confirm.getByRole('button', { name: 'Start from the pack' }).click();
+  await confirm.getByRole('button', { name: 'Start afresh' }).click();
   await expect(row).not.toContainText('Starting point saved');
 
   await row.getByRole('button', { name: 'Delete Demo shop' }).click();
@@ -497,9 +494,13 @@ test('Try in a sandbox on a workflow brings it into the running sandbox and open
   ).toHaveText('Café demo (running)');
   await views(page, info, 'try-in-sandbox', sheet);
   await sheet.getByRole('combobox', { name: 'Sandbox' }).selectOption('new');
+  // A new one starts empty: only the sign-ins it may use are asked.
+  await expect(
+    sheet.getByRole('group', { name: 'Sign-ins it may use' }),
+  ).toBeVisible();
   await expect(
     sheet.getByRole('combobox', { name: 'Starts with' }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await views(page, info, 'try-in-sandbox-new', sheet);
   await sheet
     .getByRole('combobox', { name: 'Sandbox' })
@@ -516,7 +517,7 @@ test('Try in a sandbox on a workflow brings it into the running sandbox and open
   const menu = page.getByRole('menu', { name: 'New chat options' });
   await expect(
     menu.getByRole('menuitem', { name: /Open Café demo/ }),
-  ).toContainText('Sandbox · made-up data');
+  ).toContainText('Sandbox · separate from your data');
   await views(page, info, 'new-chat-sandboxes', menu);
   await menu.getByRole('menuitem', { name: 'Sandboxes…' }).click();
   await expect(page.getByRole('region', { name: 'Sandboxes' })).toBeVisible();
@@ -572,87 +573,4 @@ test('Try in a sandbox on a workflow brings it into the running sandbox and open
   await row.getByRole('button', { name: 'Delete Café demo' }).click();
   await row.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(row).toHaveCount(0);
-});
-
-test('Home and the Setup Center offer Row-Bot on sample data, and a sandbox’s new chat suggests its pack’s first messages (X7)', async ({
-  page,
-}, info) => {
-  await page.setViewportSize(DESKTOP);
-  await page.goto('/app-v2/');
-  const offer = page.getByRole('region', {
-    name: 'Try Row-Bot on sample data',
-  });
-  await expect(offer).toContainText(
-    'A second Row-Bot on a made-up shop, charity, paperwork or code.',
-  );
-  await views(page, info, 'home-sample-data', offer);
-  await offer.getByRole('button', { name: 'Try it' }).click();
-  const sheet = page.getByRole('dialog', {
-    name: 'Try Row-Bot on sample data',
-  });
-  await expect(sheet.getByRole('radio')).toHaveCount(4);
-  await expect(
-    sheet.getByRole('radio', { name: /^A small shop/ }),
-  ).toBeChecked();
-  await views(page, info, 'sample-data-sheet', sheet);
-  await page.keyboard.press('Escape');
-  await expect(sheet).toHaveCount(0);
-  // A narrow window on Row-Bot's own computer keeps the offer: it goes by place, not width.
-  await page.setViewportSize(PHONE);
-  await expect(offer).toBeVisible();
-  await expect(offer.getByRole('button', { name: 'Try it' })).toBeEnabled();
-  await views(page, info, 'home-sample-data-phone', offer);
-  await offer.getByRole('button', { name: 'Try it' }).click();
-  await views(page, info, 'sample-data-sheet-phone', sheet);
-  await page.keyboard.press('Escape');
-  await expect(sheet).toHaveCount(0);
-  await page.setViewportSize(DESKTOP);
-
-  // Hidden on Home, it stays in the Setup Center.
-  await offer.getByRole('button', { name: 'Hide sample data' }).click();
-  await expect(offer).toHaveCount(0);
-  await page.goto('/app-v2/setup');
-  const setupOffer = page.getByRole('region', {
-    name: 'Try Row-Bot on sample data',
-  });
-  await expect(setupOffer).toBeVisible();
-  await expect(
-    setupOffer.getByRole('button', { name: 'Hide sample data' }),
-  ).toHaveCount(0);
-  await views(page, info, 'setup-sample-data', setupOffer);
-
-  // Inside a sandbox made from the shop pack: no offer, and a new chat suggests the shop's messages.
-  await fixture(page, '/__x7_fixture/inside-shop');
-  try {
-    await page.goto('/app-v2/');
-    await expect(
-      page.getByText('Sandbox · made-up data').first(),
-    ).toBeVisible();
-    await expect(
-      page.getByRole('region', { name: 'Try Row-Bot on sample data' }),
-    ).toHaveCount(0);
-    await newConversation(page);
-    const tries = page.getByRole('group', { name: 'Example prompts' });
-    await expect(
-      page.getByRole('heading', { name: 'What would you like to try here?' }),
-    ).toBeVisible();
-    await expect(tries.getByRole('button')).toHaveText([
-      /Answer customer emails/,
-      /Try the shop's web app/,
-      /Sum up October/,
-    ]);
-    await views(page, info, 'sandbox-first-messages', tries);
-    await page.setViewportSize(PHONE);
-    await views(page, info, 'sandbox-first-messages-phone', tries);
-    await page.setViewportSize(DESKTOP);
-    await tries.getByRole('button', { name: 'Answer customer emails' }).click();
-    await expect(composer(page)).toHaveValue(
-      'Read the customer emails in inbox/ and draft a reply to each.',
-    );
-  } finally {
-    await fixture(page, '/__x7_fixture/inside-shop?on=0');
-    await page.evaluate(() =>
-      localStorage.removeItem('row-bot.home.sample-data-hidden.v1'),
-    );
-  }
 });

@@ -1320,12 +1320,6 @@ def _is_sandbox() -> bool:
     return is_sandbox()
 
 
-def _sandbox_first_messages() -> list[dict[str, str]]:
-    from row_bot.sandboxes import first_messages
-
-    return first_messages()
-
-
 def problem(exc: Exception) -> JSONResponse:
     code = getattr(exc, "code", "dependency_unavailable")
     # Retained readers use exact ValueError codes; never expose arbitrary messages.
@@ -1782,7 +1776,6 @@ def create_router(
                 # A new schedule keeps its times in this zone unless another is chosen (N9).
                 "server_timezone": _schedule_zone_name(),
                 "sandbox": _is_sandbox(),
-                "sandbox_first_messages": _sandbox_first_messages(),
                 "place": place,
                 "memory_limit_bytes": limit_bytes(),
                 "appearance": appearance.load(),
@@ -6230,12 +6223,10 @@ def create_router(
 
     def _sandbox_page() -> dict[str, Any]:
         from row_bot import sandboxes
-        from row_bot.sandbox_packs import ABOUT, PACKS, TRY_ON
 
         inside = sandboxes.is_sandbox()
         return {"items": [] if inside else [sandboxes.view(item) for item in sandboxes.list_sandboxes()],
-                "packs": [{"pack": pack, "name": name, "about": ABOUT.get(pack, ""), "try_on": TRY_ON.get(pack, "")}
-                          for pack, name in PACKS.items()], "available": not inside,
+                "available": not inside,
                 "sign_ins": [] if inside else sandboxes.offered_sign_ins()}
 
     def _wait_page() -> dict:
@@ -7030,6 +7021,18 @@ def create_router(
 
         result = await call(read, service, conversation_id, body.message_id, body.surface_id, body.refresh)
         return await respond(request, dto.SurfaceData, result)
+
+    @router.get("/conversations/{conversation_id}/products/{product_id}")
+    async def product_view(conversation_id: str, product_id: str, request: Request) -> JSONResponse:
+        """A product Row-Bot read in this chat (J3), for its card: the facts and how many photos it has."""
+        await session(request, lane="view")
+        await readable_conversation(conversation_id)
+        from row_bot import product_reader
+
+        found = await call(product_reader.view, conversation_id, product_id)
+        if found is None:
+            raise ProtocolError("resource_unavailable", 404)
+        return await respond(request, dto.ProductView, found)
 
     @router.get("/conversations/{conversation_id}/products/{product_id}/images/{number}")
     async def product_image(conversation_id: str, product_id: str, number: int, request: Request) -> Response:
