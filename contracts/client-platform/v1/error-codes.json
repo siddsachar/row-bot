@@ -657,6 +657,7 @@
     "skill_draft_busy": 409,
     "skill_draft_failed": 422,
     "skill_draft_no_steps": 409,
+    "skill_draft_payment": 409,
     "skill_draft_private": 409,
     "skill_draft_refused": 422,
     "skill_draft_secret": 422,

@@ -44,6 +44,7 @@ from row_bot.access.launcher_control import (
     LauncherControlServer,
     LauncherControlStatus,
     request_open_window,
+    request_quit,
 )
 from row_bot.access.access_routes import (
     AccessRouteConfigStore,
@@ -180,6 +181,9 @@ def _ensure_launcher_file_logging() -> None:
         log_dir.mkdir(parents=True, exist_ok=True)
         _rotate_launcher_log(log_dir / "launcher.log")
         handler = logging.FileHandler(log_dir / "launcher.log", encoding="utf-8")
+        from row_bot.log_redaction import protect
+
+        protect(handler)
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)
@@ -359,6 +363,38 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
     return 1
 
 
+def _quit_from_control() -> None:
+    """Quit as the tray's Quit does: `row-bot --quit`, or Windows closing Row-Bot.exe (VF8)."""
+    _EXIT_REQUESTED.set()
+    tray = _ACTIVE_TRAY
+    if tray is not None:
+        tray._on_quit()
+
+
+def _quit_running_instance() -> int:
+    """`--quit`: ask the launcher holding this data folder to quit, and wait until it has."""
+    if _claim_instance():
+        logger.info("%s isn't running on this data folder.", APP_DISPLAY_NAME)
+        return 0
+    state = _read_json_file(_launcher_state_path()) or {}
+    try:
+        answer = request_quit(int(state["control_port"]), str(state["quit_token"]))
+    except (KeyError, TypeError, ValueError):
+        answer = LauncherControlStatus.ERROR
+    if answer is not LauncherControlStatus.ACCEPTED:
+        logger.error("%s is running but didn't answer; quit it from the tray.", APP_DISPLAY_NAME)
+        return 1
+    # The tray's Quit is forced after its watchdog; wait a little past that.
+    deadline = time.monotonic() + _QUIT_WATCHDOG_TIMEOUT + 5.0
+    while time.monotonic() < deadline:
+        if _claim_instance():
+            logger.info("%s has quit.", APP_DISPLAY_NAME)
+            return 0
+        time.sleep(0.25)
+    logger.error("%s is still quitting.", APP_DISPLAY_NAME)
+    return 1
+
+
 def _pid_alive(pid: int) -> bool:
     try:
         import psutil
@@ -407,11 +443,17 @@ def _write_launcher_state(
         # How a second start of Row-Bot asks this launcher to show itself.
         payload["control_port"] = int(launcher_control.port)
         payload["open_token"] = launcher_control.open_token
+        # How `row-bot --quit` (or Windows closing Row-Bot.exe) asks it to quit (VF8).
+        payload["quit_token"] = launcher_control.quit_token
 
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f"{path.name}.tmp")
-        tmp.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+        # It holds the open and quit tokens: readable by this account only.
+        handle = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(handle, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload, sort_keys=True))
+        os.chmod(tmp, 0o600)
         tmp.replace(path)
         _launch_event(
             "launcher_state_written",
@@ -2916,6 +2958,7 @@ class RowBotTray:
             shutdown_launcher=self._on_quit,
             open_window=self._open_for_second_start,
             relaunch_launcher=quit_for_relaunch,
+            quit_launcher=_quit_from_control,
         )
         control.start()
         self._launcher_control = control
@@ -3612,6 +3655,7 @@ def _run_direct(args: argparse.Namespace) -> None:
             _restart_direct_child,
             open_window=None if (args.server or args.no_open) else _show_again,
             relaunch_launcher=quit_for_relaunch,
+            quit_launcher=_quit_from_control,
         )
         launcher_control.start()
         _set_process_launch_environment(server, launcher_control.child_environment())
@@ -4061,6 +4105,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--no-ollama", action="store_true", help="Do not try to auto-start Ollama"
     )
     parser.add_argument(
+        "--quit",
+        action="store_true",
+        help=f"Quit the {APP_DISPLAY_NAME} running on this data folder, as the tray's Quit does",
+    )
+    parser.add_argument(
         "--reset-tasks-db",
         action="store_true",
         help="Back up and recreate tasks.db before launch",
@@ -4215,6 +4264,8 @@ def main(argv: list[str] | None = None) -> None:
 
         raise SystemExit(plugin_devtools.run_cli(args))
     _warn_deprecated_client_flags(args)
+    if getattr(args, "quit", False):
+        raise SystemExit(_quit_running_instance())
     if getattr(args, "command", "") == "serve":
         # The container's main process: its console is the host's log, so INFO goes to stdout there (F2).
         route_console_by_level()

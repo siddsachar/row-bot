@@ -233,6 +233,11 @@
   .alog-show::-webkit-scrollbar {
     display: none;
   }
+  /* Each chip keeps its words on one line; the row scrolls instead. */
+  .alog-show .segmented-option {
+    flex: none;
+    white-space: nowrap;
+  }
   .alog-where.input {
     flex: 0 0 auto;
     min-width: 0;

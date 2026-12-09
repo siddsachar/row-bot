@@ -23,7 +23,12 @@ const PHONE = { width: 390, height: 844 };
 
 async function preview(
   page: Page,
-  state: { on: boolean; history?: boolean; link?: 'signed_out' | 'signed_in' },
+  state: {
+    on: boolean;
+    history?: boolean;
+    activity?: boolean;
+    link?: 'signed_out' | 'signed_in';
+  },
 ) {
   const response = await page.request.post('/__pay4_fixture/preview', {
     headers: fixtureHeaders(),
@@ -211,16 +216,23 @@ for (const [size, viewport] of [
         const list = page.getByRole('list', {
           name: 'Waiting for your approval',
         });
-        await expect(list).toContainText('anker.com');
+        // Listed by the card's own question, not its lines run on (PAY2).
+        await expect(
+          list.getByText('Pay £35.99 to anker.com?', { exact: true }),
+        ).toBeVisible();
+        await expect(list).not.toContainText('Total:');
         if (!warned) await shoot(page, info, 'payment-card-waiting');
         await page.keyboard.press('Escape');
         await expect(list).toBeHidden();
       } else {
         const chat = page.url();
         await page.goto('/app-v2/');
+        // The question is the heading, said once; the card's lines aren't run on under it (PAY2).
+        const needs = page.getByRole('list', { name: 'Needs you' });
         await expect(
-          page.getByRole('list', { name: 'Needs you' }),
-        ).toContainText('anker.com');
+          needs.getByText('Pay £35.99 to anker.com?', { exact: true }),
+        ).toHaveCount(1);
+        await expect(needs).not.toContainText('Total:');
         if (!warned) await shoot(page, info, 'payment-card-waiting');
         await page.goto(chat);
         await expect(card).toBeVisible();
@@ -234,5 +246,54 @@ for (const [size, viewport] of [
         page.getByText('Paid £35.99 to anker.com (order 1042).'),
       ).toBeVisible();
     }
+  });
+
+  test(`Settings › Activity's Payments chip shows who paid each (${size})`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize(viewport);
+    const region = page.getByRole('region', {
+      name: 'Every action',
+      exact: true,
+    });
+    const shows = region.getByRole('radiogroup', { name: 'Show' });
+    /** Every chip on one row, each on one line. */
+    async function oneRow() {
+      const boxes = await shows
+        .getByRole('radio')
+        .evaluateAll((radios) =>
+          radios.map((radio) => radio.getBoundingClientRect()),
+        );
+      expect(new Set(boxes.map((box) => Math.round(box.top))).size).toBe(1);
+      expect(new Set(boxes.map((box) => Math.round(box.height))).size).toBe(1);
+    }
+
+    // Without the Payments preview the filters are as they always were.
+    await page.goto('/app-v2/settings/activity');
+    await expect(region).toBeVisible({ timeout: 15_000 });
+    await expect(shows.getByRole('radio')).toHaveText([
+      'Needed approval',
+      'All',
+      'You said no',
+      'Blocked',
+    ]);
+    await oneRow();
+    await shoot(page, info, 'activity-filters-preview-off');
+
+    await preview(page, { on: true, activity: true });
+    await page.goto('/app-v2/settings/activity');
+    await expect(region).toBeVisible({ timeout: 15_000 });
+    await oneRow();
+    await region.getByRole('radio', { name: 'Payments' }).click();
+    await expect(region.getByText('£35.99 to anker.com')).toBeVisible();
+    for (const outcome of ['You approved', 'Paid by your allowance', 'Blocked'])
+      await expect(
+        region.locator('.alog-outcome', { hasText: outcome }).first(),
+      ).toBeVisible();
+    await expect(region.getByText('£4.50 to coffee.example')).toBeVisible();
+    await expect(region.getByText('£250.00 to tvs.example')).toBeVisible();
+    // Only payments: the read that needed no approval isn't under Payments.
+    await expect(region.getByText(/read_file|Read a file/i)).toHaveCount(0);
+    await shoot(page, info, 'activity-payments');
   });
 }

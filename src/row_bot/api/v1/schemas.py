@@ -3020,9 +3020,10 @@ class ActivityEntry(WireModel):
     summary: str = Field(max_length=300)
     level: Literal["", "block", "approve", "auto", "full"]
     outcome: ActivityOutcome
-    decided_by: Literal["none", "person", "reviewer", "hands_off", "rule", "chat_grant", "block", "policy"]
+    decided_by: Literal["none", "person", "reviewer", "hands_off", "rule", "chat_grant", "block", "policy",
+                        "allowance"]
     reason: str = Field(max_length=180)
-    risk: Literal["low", "medium", "high", "critical", "unknown"]
+    risk: Literal["low", "medium", "high", "critical", "unknown", "payment"]
     # Still waiting for the person's answer (an "asked" row that isn't pending was never answered).
     pending: bool
     # The Always allow rule that allowed it ("" when none did).
@@ -3049,7 +3050,7 @@ class ActivityExportRequest(WireModel):
     """The filters the page shows, for the CSV the person saves."""
 
     surface: Literal["", "chat", "workflow", "agent", "goal", "channel", "proactive", "developer"] = ""
-    outcome: Literal["", "needed", "denied", "blocked"] = ""
+    outcome: Literal["", "needed", "denied", "blocked", "payments"] = ""
     q: str = Field(default="", max_length=200)
 
 

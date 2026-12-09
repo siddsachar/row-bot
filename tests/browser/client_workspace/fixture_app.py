@@ -455,10 +455,15 @@ def pay4_preview(body: dict, x_fixture_token: str = Header(default="")) -> dict:
         else:
             os.environ.pop(name, None)
     _PAY4_LINK.clear()
+    from row_bot import activity_log
+
+    activity_log.delete_conversation(_PAY2_ACTIVITY_CHAT)  # Settings › Activity's payment rows go with the preview.
     if not body.get("on"):
         os.environ.pop(payments.PREVIEW_ENV, None)
         return {"on": False}
     os.environ[payments.PREVIEW_ENV] = "1"
+    if body.get("activity"):
+        _pay2_activity()
     if body.get("link"):
         bin_folder = folder / "pay4-link"
         _shutil.rmtree(bin_folder, ignore_errors=True)
@@ -475,6 +480,36 @@ def pay4_preview(body: dict, x_fixture_token: str = Header(default="")) -> dict:
                                           origin="person"))
             store.advance(payment.id, ["quoted"], status, reason=reason, reference=reference)
     return {"on": True}
+
+
+_PAY2_ACTIVITY_CHAT = "pay2-activity"
+
+
+def _pay2_activity() -> None:
+    """PAY2: three payments in Settings › Activity, decided by the person on the card, by an allowance and by the
+    monthly limit; with one other row, which the Payments chip leaves out."""
+    from row_bot import activity_log, threads
+
+    threads.create_thread("Buy a charger", thread_id=_PAY2_ACTIVITY_CHAT, seed_default_skills=False)
+    now = time.time()
+
+    def pay(summary: str, outcome: str, by: str, reason: str = "") -> tuple[dict, ...]:
+        note = {"level": "approve", "tool": "pay", "label": "Pay", "description": summary, "risk": "payment",
+                "person_only": True}
+        asked = ({"stage": "asking", **note},) if by == "person" else ()
+        return (*asked, {"stage": "decided", **note, "outcome": outcome, "by": by, "reason": reason})
+
+    for call_id, tool, minutes_ago, decisions in (
+            ("pay2-read", "read_file", 2, ()),
+            ("pay2-person", "pay", 4, pay("£35.99 to anker.com", "approve", "person")),
+            ("pay2-allowance", "pay", 9, pay("£4.50 to coffee.example", "approve", "allowance",
+                                             "Your allowance for this shop.")),
+            ("pay2-limit", "pay", 15, pay("£250.00 to tvs.example", "refuse", "policy",
+                                          "Over your monthly limit of £200.00 (£128.15 left)."))):
+        activity_log.record(activity_log.ToolCall(call_id=call_id, tool=tool, thread_id=_PAY2_ACTIVITY_CHAT,
+                                                  surface="chat", at=now - minutes_ago * 60, level="approve",
+                                                  decisions=decisions))
+    activity_log.flush()
 
 
 def _pay4_stream(text: str, config: dict):

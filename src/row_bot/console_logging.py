@@ -25,13 +25,15 @@ def console_handlers(environ: Mapping[str, str] | None = None) -> list[logging.H
 
     Each handler writes to the stream as it is now, so make them where the console is wanted.
     """
+    from row_bot.log_redaction import protect
+
     if not is_containerized_runtime(environ):
-        return [logging.StreamHandler(sys.stderr)]
+        return [protect(logging.StreamHandler(sys.stderr))]
     quiet = logging.StreamHandler(sys.stdout)
     quiet.addFilter(_below_warning)
     loud = logging.StreamHandler(sys.stderr)
     loud.setLevel(logging.WARNING)
-    return [quiet, loud]
+    return [protect(quiet), protect(loud)]
 
 
 def route_console_by_level(target: logging.Logger | None = None, environ: Mapping[str, str] | None = None) -> None:
