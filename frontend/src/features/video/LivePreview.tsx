@@ -107,6 +107,24 @@ export function LivePreview({
       refs.forEach(release);
     };
   }, [controller, wanted]);
+  // A clip whose H.264 this browser can't play comes again as its WebM copy (G1).
+  const [webms, setWebms] = useState<string[]>([]);
+  const webmWanted = webms.join('|');
+  useEffect(() => {
+    if (!webmWanted) return;
+    const refs = webmWanted.split('|');
+    let live = true;
+    for (const ref of refs)
+      void acquire(`${ref} webm`, (signal) =>
+        controller.attachmentWebm(ref, signal),
+      ).then((url) => {
+        if (live && url) setUrls((current) => ({ ...current, [ref]: url }));
+      });
+    return () => {
+      live = false;
+      refs.forEach((ref) => release(`${ref} webm`));
+    };
+  }, [controller, webmWanted]);
 
   const piece = list[Math.min(index, list.length - 1)];
   const source = piece?.ref ? urls[piece.ref] : '';
@@ -163,6 +181,10 @@ export function LivePreview({
               if (element.currentTime >= piece.end - 0.02) next();
             }}
             onEnded={next}
+            onError={() => {
+              const ref = piece.ref;
+              if (ref && !webms.includes(ref)) setWebms([...webms, ref]);
+            }}
             aria-label={`Scene ${index + 1}`}
           />
         ) : (

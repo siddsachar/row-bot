@@ -7,6 +7,9 @@ import threading
 import pytest
 from langchain_core.messages import ToolMessage
 
+from tests.contracts.client_platform.test_headless_lifecycle import command, platform  # noqa: F401
+from tests.helpers.client_platform_fakes import fixture_id
+
 
 pytestmark = pytest.mark.subsystem
 
@@ -681,3 +684,24 @@ def test_second_foreground_wave_group_waits_without_reviving_first_wave(
     assert result.waiting is False
     assert orchestrator.get_orchestration(orchestration["id"])["parent_attempt"] == 0
     assert orchestrator.pending_thread_events(orchestration["id"]) == []
+
+
+def test_stop_on_the_chat_stops_the_helpers_it_started(platform, monkeypatch):  # noqa: F811
+    """B202: the person's Stop ended the turn while a helper it started went on browsing for a minute."""
+    from row_bot import agent_orchestrator, agent_runs
+
+    orchestration = agent_orchestrator.create_or_get_orchestration(
+        parent_thread_id="conversation-a", parent_generation_id="generation-a", root_objective="Look it up",
+        model_ref="provider:model", approval_mode="block", runtime_surface="normal_chat", orchestration_version=2)
+    helper = agent_runs.create_agent_run(
+        run_id="browsing-helper", status="running", parent_thread_id="conversation-a",
+        thread_id="child-browsing-helper", prompt="Browse", model_override="provider:model")
+    agent_orchestrator.register_member(orchestration["id"], helper["id"], required=True)
+    monkeypatch.setattr("row_bot.agent_runner.stop_agent_run", lambda run_id: agent_runs.finish_agent_run(
+        run_id, "stopped", status_message="Stop requested"))
+
+    platform.execute(owner_id="fixture-owner", idempotency_key=fixture_id("stop-a:key"), target="conversation-a",
+                     command=command("conversation.stop", "stop-a", {}))
+
+    assert agent_runs.get_agent_run(helper["id"])["status"] == "stopped"
+    assert agent_orchestrator.get_orchestration(orchestration["id"])["status"] == "stopped"

@@ -71,6 +71,16 @@ export function clockWords(seconds: number): string {
 /** The speeds a scene offers; 2× and up show a badge on the video. */
 export const SPEEDS = [0.5, 1, 1.5, 2, 3, 4] as const;
 
+/** How the camera frames a scene's picture (V15); none follows what was done. */
+export const SHOTS = {
+  '': 'Camera follows',
+  wide: 'Wide',
+  medium: 'Medium',
+  close: 'Close',
+  pan: 'Pan',
+  push: 'Push in',
+} as const;
+
 /** The sound effects and ambience a scene can carry (C6), all made by Row-Bot. */
 export const EFFECTS = {
   whoosh: 'Whoosh',
@@ -184,6 +194,10 @@ export type VideoDraft = {
   captions: boolean;
   brand: boolean;
   voice: string;
+  /** Its music: a sound file by name, `FIT`, or '' none. */
+  music: string;
+  /** The person's track from another chat, by reference: copied into this one when saved. */
+  musicFrom?: string;
   /** Each character's voice: name -> voice. */
   cast: Record<string, string>;
   look: VideoLook;
@@ -220,6 +234,7 @@ export function draftOf(view: VideoProjectView): VideoDraft {
     brand: view.brand,
     look: lookOf(view),
     voice: view.voice ?? '',
+    music: view.music,
     cast: Object.fromEntries(
       (view.cast ?? []).map((member) => [member.name, member.voice]),
     ),
@@ -230,6 +245,7 @@ export function draftOf(view: VideoProjectView): VideoDraft {
       end: scene.end,
       speed: scene.speed,
       zoom: scene.zoom,
+      shot: scene.shot ?? '',
       card: scene.card,
       line: scene.line,
       speaker: scene.speaker ?? '',

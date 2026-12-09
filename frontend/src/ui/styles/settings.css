@@ -5574,6 +5574,50 @@ button.settings-mcp-server-name:hover {
   color: var(--text-secondary);
   font-size: var(--type-size-metadata);
 }
+/* Bring in and Use in my Row-Bot (X2): the person's own items, a group each. */
+.sandbox-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.sandbox-items-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sandbox-items-group > legend {
+  margin: 0 0 var(--space-1);
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: var(--type-size-metadata);
+  font-weight: var(--weight-semibold);
+}
+label.sandbox-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+}
+.button.sandbox-item {
+  justify-content: flex-start;
+  text-align: left;
+}
+.sandbox-items-empty,
+.sandbox-items-said {
+  margin: 0;
+  color: var(--text-secondary);
+}
+ul.sandbox-items-said {
+  padding-left: var(--space-4);
+}
+.sandbox-items-most {
+  margin-right: auto;
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+}
 /* The same row as a chat card (§5): the card's icon first. */
 .transcript-card.sandbox-card {
   grid-template-columns: 20px minmax(0, 1fr) auto auto;
@@ -5674,12 +5718,12 @@ button.settings-mcp-server-name:hover {
   background: var(--accent-subtle);
   border-radius: 3px;
 }
-/* The old value muted, so before and after tell apart at a glance. */
+/* The old value muted and struck through, so it never reads as a step of its own. */
 .approval-card-keep .approval-card-before,
 .approval-card-keep .approval-card-arrow {
   color: var(--text-secondary);
 }
-.approval-card-keep .approval-card-before[data-removed] {
+.approval-card-keep .approval-card-before {
   text-decoration: line-through;
 }
 .approval-card-whole {
@@ -5710,7 +5754,7 @@ button.settings-mcp-server-name:hover {
   > .button {
   flex: 1;
 }
-/* On a phone: the old value, muted, above the new one, with no arrow. */
+/* On a phone: the old value above the new one; the arrow is only announced. */
 .approval-card[data-kind='sandbox-keep'][data-layout='phone']
   .approval-card-keep {
   grid-template-columns: minmax(0, 1fr);
@@ -5729,7 +5773,12 @@ button.settings-mcp-server-name:hover {
 .approval-card[data-kind='sandbox-keep'][data-layout='phone']
   .approval-card-keep
   .approval-card-arrow {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 @media (max-width: 767px) {
   .sandbox-row {

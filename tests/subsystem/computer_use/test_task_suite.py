@@ -502,11 +502,12 @@ def test_under_auto_the_reviewer_may_allow_an_app_but_ask_still_asks_the_person(
     assert questions_asked(turn) == ["Let Row-Bot use Notepad in this chat?"]
 
 
-@pytest.mark.parametrize(("app", "label", "question", "doing"), [
-    ("Microsoft Edge", "Confirm and pay £60", "Pay in Microsoft Edge?", 'click "Confirm and pay £60"'),
-    ("Mail", "Send", "Send from Mail?", 'click "Send"'),
+@pytest.mark.parametrize(("app", "label", "question", "said_no"), [
+    ("Microsoft Edge", "Confirm and pay £60", "Pay in Microsoft Edge?",
+     "The person said no; Row-Bot didn't pay. Don't look for another way to pay unless they ask."),
+    ("Mail", "Send", "Send from Mail?", 'The person said no; Row-Bot didn\'t click "Send".'),
 ])
-def test_paying_and_sending_ask_first_and_a_no_means_no_click(turn, desktop, app, label, question, doing):
+def test_paying_and_sending_ask_first_and_a_no_means_no_click(turn, desktop, app, label, question, said_no):
     turn.mode = "full"
     result = turn.call("screenshot", app=app)
     if app == "Microsoft Edge":
@@ -517,7 +518,7 @@ def test_paying_and_sending_ask_first_and_a_no_means_no_click(turn, desktop, app
     refused = click(turn, result, label)
 
     assert questions_asked(turn) == [question]
-    assert refused == f"Approval: asked; denied by you — did not run\nThe person said no; Row-Bot didn't {doing}."
+    assert refused == f"Approval: asked; denied by you — did not run\n{said_no}"
     assert len(desktop.inputs) == clicks
 
 

@@ -86,7 +86,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "InsightsSnapshot", "InsightCommand", "InsightReceipt",
     "LearningSnapshot", "LearningTraining", "LearningDownload", "LearningHardware", "LearningModelSearch", "LearningConversation", "LearningLessonPage", "LearningCommand", "LearningReceipt", "LearningVersionDetails",
     "KnowledgeEditorState", "KnowledgeReviewRequest", "KnowledgeReview", "KnowledgeReceipt",
-    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "VideoExportView", "RowBotSandboxView", "SandboxPackView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "PageTheme", "PageFrameRequest", "PageFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt",
+    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "SandboxPackView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "PageTheme", "PageFrameRequest", "PageFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt",
     "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt",
     "KnowledgeRelationPage", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview", "KnowledgeRelationReceipt",
     "SubscriptionAccountsSnapshot", "SubscriptionFlowSnapshot", "SubscriptionActionReview",
@@ -297,9 +297,14 @@ OPERATIONS = (
     ("get", "/row-bot-sandboxes", None, "RowBotSandboxPage"),
     ("post", "/row-bot-sandboxes", "RowBotSandboxCreate", "RowBotSandboxView"),
     ("post", "/row-bot-sandboxes/{sandbox_id}/link", None, "RowBotSandboxLink"),
+    ("get", "/row-bot-sandboxes/{sandbox_id}/diagnostics", None, "RowBotSandboxDiagnostics"),
+    ("get", "/row-bot-sandboxes/{sandbox_id}/items", None, "RowBotSandboxItems"),
+    ("post", "/row-bot-sandboxes/{sandbox_id}/bring", "RowBotSandboxBring", "RowBotSandboxBrought"),
+    ("post", "/row-bot-sandboxes/{sandbox_id}/keep", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView"),
     ("post", "/row-bot-sandboxes/{sandbox_id}/{action}", None, "RowBotSandboxView"),
     ("delete", "/row-bot-sandboxes/{sandbox_id}", None, "RowBotSandboxPage"),
     ("put", "/video-brand", "VideoBrand", "VideoBrand"),
+    ("put", "/appearance", "AppearancePreference", "AppearancePreference"),
     ("get", "/deliveries", None, "DeliveryPage"),
     ("get", "/deliveries/{delivery_id}", None, "DeliveryView"),
     ("post", "/deliveries/{delivery_id}/to-devices", None, "DeliveryView"),
@@ -528,6 +533,7 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/lifecycle", None, "ArtifactLifecycleState"),
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/design-controls", None, "DesignControlsState"),
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/assets/{asset_id}/thumbnail", None, "bytes"),
+    ("get", "/conversations/{conversation_id}/products/{product_id}/images/{number}", None, "bytes"),
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/design-review", None, "DesignReviewState"),
     ("get", "/conversations/{conversation_id}/artifacts/{binding_id}/presentation", None, "DesignPresentationState"),
     ("post", "/conversations/{conversation_id}/artifacts/{binding_id}/preset-review", "ArtifactPresetReviewRequest", "ArtifactPresetReview"),
@@ -597,6 +603,7 @@ OPERATIONS = (
     ("delete", "/uploads/{upload_id}", None, "UploadCancelled"),
     ("get", "/attachments/{reference}/metadata", None, "AttachmentView"),
     ("get", "/attachments/{reference}/thumbnail", None, "bytes"),
+    ("get", "/attachments/{reference}/webm", None, "bytes"),
     ("get", "/attachments/{reference}", None, "bytes"),
     ("post", "/attachments/{reference}/save", None, "ExportSaved"),
     ("post", "/saves", "SaveOfferRequest", "SaveOffer"),
@@ -1088,8 +1095,19 @@ export const getRowBotSandboxes = (base: string, proof: SessionProof, signal?: A
 export const createRowBotSandbox = (base: string, proof: SessionProof, body: RowBotSandboxCreate, signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, '/row-bot-sandboxes', 'RowBotSandboxView', proof, 'POST', validateWire('RowBotSandboxCreate', body), undefined, signal);
 /** Start, stop, reset (to its saved starting point, else its pack), back to its pack, or save its starting point. */
-export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save', signal?: AbortSignal): Promise<RowBotSandboxView> =>
+export const actOnRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, action: 'start' | 'stop' | 'reset' | 'reset-to-pack' | 'save' | 'save-restart', signal?: AbortSignal): Promise<RowBotSandboxView> =>
   jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/${action}`, 'RowBotSandboxView', proof, 'POST', undefined, undefined, signal);
+/** Copy diagnostics (X8): its logs and settings without a key, and what that is. */
+export const rowBotSandboxDiagnostics = (base: string, proof: SessionProof, sandbox: string, signal?: AbortSignal): Promise<RowBotSandboxDiagnostics> =>
+  jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/diagnostics`, 'RowBotSandboxDiagnostics', proof, 'GET', undefined, undefined, signal);
+/** What Bring in offers from this Row-Bot, and what "Use in my Row-Bot" offers from the running sandbox (X2). */
+export const rowBotSandboxItems = (base: string, proof: SessionProof, sandbox: string, signal?: AbortSignal): Promise<RowBotSandboxItems> =>
+  jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/items`, 'RowBotSandboxItems', proof, 'GET', undefined, undefined, signal);
+export const bringIntoRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, body: RowBotSandboxBring, signal?: AbortSignal): Promise<RowBotSandboxBrought> =>
+  jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/bring`, 'RowBotSandboxBrought', proof, 'POST', validateWire('RowBotSandboxBring', body), undefined, signal);
+/** Without a binding, what keeping it here would change; with the shown card's binding, keep it. */
+export const keepFromRowBotSandbox = (base: string, proof: SessionProof, sandbox: string, body: RowBotSandboxKeepRequest, signal?: AbortSignal): Promise<RowBotSandboxKeepView> =>
+  jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/keep`, 'RowBotSandboxKeepView', proof, 'POST', validateWire('RowBotSandboxKeepRequest', body), undefined, signal);
 /** Its address with a one-time sign-in, for the person's own window or browser. */
 export const rowBotSandboxLink = (base: string, proof: SessionProof, sandbox: string, signal?: AbortSignal): Promise<RowBotSandboxLink> =>
   jsonRequest(base, `/row-bot-sandboxes/${id(sandbox)}/link`, 'RowBotSandboxLink', proof, 'POST', undefined, undefined, signal);
@@ -1100,6 +1118,9 @@ export const getVideoBrand = (base: string, proof: SessionProof, signal?: AbortS
   jsonRequest(base, '/video-brand', 'VideoBrand', proof, 'GET', undefined, undefined, signal);
 export const saveVideoBrand = (base: string, proof: SessionProof, body: VideoBrand, signal?: AbortSignal): Promise<VideoBrand> =>
   jsonRequest(base, '/video-brand', 'VideoBrand', proof, 'PUT', validateWire('VideoBrand', body), undefined, signal);
+/** The person's appearance, kept by the server so every address and browser shows it. */
+export const saveAppearance = (base: string, proof: SessionProof, body: AppearancePreference, signal?: AbortSignal): Promise<AppearancePreference> =>
+  jsonRequest(base, '/appearance', 'AppearancePreference', proof, 'PUT', validateWire('AppearancePreference', body), undefined, signal);
 /** The latest version in another shape, or as a GIF. */
 export const exportVideoProject = (base: string, proof: SessionProof, project: string, body: VideoProjectExport, signal?: AbortSignal): Promise<VideoProjectView> =>
   jsonRequest(base, `/video-projects/${id(project)}/export`, 'VideoProjectView', proof, 'POST', validateWire('VideoProjectExport', body), undefined, signal);
@@ -2055,6 +2076,16 @@ export async function readAttachmentThumbnail(base: string, proof: SessionProof,
   if (data.size > 262144) throw new Error('protocol_incompatible');
   return data;
 }
+/** A video attachment as WebM, for a player that can't play its H.264 (G1). */
+export async function readAttachmentWebm(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
+  const response = await fetch(`${base}/api/v1/attachments/${id(reference)}/webm`, {
+    credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
+  });
+  if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
+  const data = await response.blob();
+  if (data.size > 209715200) throw new Error('protocol_incompatible');
+  return data;
+}
 export const getAttachmentMetadata = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<AttachmentView> =>
   jsonRequest(base, `/attachments/${id(reference)}/metadata`, 'AttachmentView', proof, 'GET', undefined, undefined, signal);
 export const saveAttachmentExport = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<ExportSaved> =>
@@ -2401,7 +2432,7 @@ def outputs() -> dict[Path, str]:
             parameters.append({"name": "Idempotency-Key", "in": "header", "required": True,
                                "schema": {"type": "string", "format": "uuid"}})
         response_schema = ({"type": "string", "format": "binary", "maxLength":
-                            209715200 if suffix.endswith("/attachments/{reference}") else
+                            209715200 if suffix.endswith(("/attachments/{reference}", "/attachments/{reference}/webm")) else
                             65536 if suffix.endswith("/webhook-configuration") else
                             8388608 if suffix.endswith(SPEECH_OUTPUTS) else
                             1048576 if suffix.endswith("/voice/realtime/{lease_id}/exchange") else 26214400} if response == "bytes"

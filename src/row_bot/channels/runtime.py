@@ -44,6 +44,15 @@ class ChannelGoalRunResult:
     interrupt_data: Any | None = None
 
 
+def inbound(text: str) -> str:
+    """A channel message as Row-Bot keeps it (V17b): each API key of a known shape, and a sign-in code sent while a
+    sign-in waits for one, replaced by the note the model reads (``pasted_keys.scrub``), before the model, the
+    chat's history, its memory or its name see it."""
+    from row_bot.pasted_keys import scrub
+
+    return scrub(text).text
+
+
 def prepare_channel_goal_start(text: str, thread_id: str | None) -> ChannelGoalStart | None:
     """Start a channel ``/goal <objective>`` and return the initial agent prompt.
 
@@ -51,7 +60,7 @@ def prepare_channel_goal_start(text: str, thread_id: str | None) -> ChannelGoalS
     handling ``/goal``, ``/goal status``, ``/goal pause``, and friends.
     """
 
-    message = str(text or "").strip()
+    message = inbound(str(text or "")).strip()
     parts = message.split(maxsplit=1)
     if not parts or parts[0].lower() != "/goal" or not thread_id:
         return None

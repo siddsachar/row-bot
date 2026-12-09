@@ -234,3 +234,204 @@ def test_voice_note_channels_offer_the_voice_reply_switch_on_by_default(module_n
         "Reply to voice notes with a voice note", "toggle", "config", True,
     )
     assert "Kokoro" in field.help_text
+
+
+# ── A payment's card waits for Row-Bot's own app (D3) ──────────────────────────
+# Each chat app's approve or deny (a button, or a YES/NO reply where there are no buttons) on a workflow's held
+# payment card is refused by the approvals store; the chat app then says where the card waits, and a card it can
+# edit reads "Approve in the Row-Bot app", never "Approved" or "Denied". Each helper returns (replies, card edits).
+
+_PAYMENT_CARD = {"__interrupt_id": "pay", "tool": "send_payment", "person_only": True, "app_only": True,
+                 "binding": "send_payment:20", "args": {"amount": "20"}}
+
+
+@pytest.fixture
+def held_payment(tmp_path, monkeypatch, reload_for_data_dir):
+    """A workflow's payment card held in a fresh approvals store; *answered* resolves it in the app first."""
+    data = tmp_path / "data"
+    data.mkdir()
+    [tasks] = reload_for_data_dir(data, "row_bot.tasks")
+    monkeypatch.setattr("row_bot.agent_runner.resume_agent_run", lambda *_args, **_kwargs: None)
+
+    def hold(*, answered: bool = False) -> str:
+        from row_bot.tools.approval_gate import APP_SOURCE
+
+        token, _approval_id = tasks.create_approval_request(
+            run_id="run-1", task_id="", step_id="agent_interrupt", message="Pay £20 to Pat?", agent_run_id="run-1",
+            resume_kind="agent_run", source_label="Weekly shop",
+            approval_payload_json={"kind": "agent_run", "interrupts": [_PAYMENT_CARD], "person_only": True,
+                                   "binding": _PAYMENT_CARD["binding"]})
+        if answered:
+            assert tasks.respond_to_approval(token, True, source=APP_SOURCE) is True
+        return token
+
+    def status(token: str) -> str:
+        conn = tasks._get_conn()
+        try:
+            return conn.execute("SELECT status FROM approval_requests WHERE resume_token = ?", (token,)).fetchone()[0]
+        finally:
+            conn.close()
+
+    return hold, status
+
+
+def _telegram_answers(monkeypatch, token: str, approved: bool) -> tuple[list[str], list[str]]:
+    from types import SimpleNamespace
+
+    from row_bot.channels import telegram
+
+    sent: list[str] = []
+    card: list[str] = []
+
+    class _Query:
+        data = f"{'task_approve' if approved else 'task_deny'}:{token[:8]}"
+        message = SimpleNamespace(message_id=10, message_thread_id=None)
+
+        async def answer(self) -> None:
+            return None
+
+        async def edit_message_text(self, text: str, **_kwargs) -> None:
+            card.append(text)
+
+    async def send_message(text: str, **_kwargs) -> None:
+        sent.append(text)
+
+    monkeypatch.setattr(telegram, "_is_authorised", lambda _update: True)
+    monkeypatch.setattr(telegram, "_pending_task_approvals", {10: {"resume_token": token, "task_name": "Weekly shop"}})
+    update = SimpleNamespace(callback_query=_Query(), effective_chat=SimpleNamespace(id=55, send_message=send_message),
+                             effective_user=SimpleNamespace(id=1))
+    asyncio.run(telegram._handle_callback(update, SimpleNamespace(chat_data={})))
+    return sent, card
+
+
+def _slack_answers(monkeypatch, token: str, approved: bool) -> tuple[list[str], list[str]]:
+    from row_bot.channels import slack
+
+    sent: list[str] = []
+    card: list[str] = []
+
+    class _Client:
+        async def chat_update(self, **kwargs) -> dict:
+            card.append(kwargs["text"])
+            return {"ok": True}
+
+        async def chat_postMessage(self, **kwargs) -> dict:
+            sent.append(kwargs["text"])
+            return {"ok": True}
+
+    monkeypatch.setattr(slack, "_is_authorised", lambda user: user == "U_OWNER")
+    monkeypatch.setattr(slack, "_pending_task_approvals",
+                        {"approval-ts": {"resume_token": token, "task_name": "Weekly shop", "dm_channel_id": "D1"}})
+    monkeypatch.setattr(slack, "_approval_by_channel", {})
+    body = {"channel": {"id": "D1"}, "message": {"ts": "approval-ts"}, "user": {"id": "U_OWNER"}}
+    asyncio.run(slack._handle_approval_button(body, _Client(), approved=approved))
+    return sent, card
+
+
+def _discord_answers(monkeypatch, token: str, approved: bool) -> tuple[list[str], list[str]]:
+    from row_bot.channels import discord_channel
+
+    sent: list[str] = []
+    card: list[str] = []
+
+    class _Channel:
+        id = 42
+
+        async def send(self, text: str, **_kwargs) -> None:
+            sent.append(text)
+
+    class _Message:
+        id = 77
+
+        async def edit(self, *, content: str, **_kwargs) -> None:
+            card.append(content)
+
+    monkeypatch.setattr(discord_channel, "_pressed_by_owner", lambda user: user == 1001)
+    monkeypatch.setattr(discord_channel, "_pending_task_approvals",
+                        {77: {"resume_token": token, "task_name": "Weekly shop", "dm_channel_id": 42}})
+    monkeypatch.setattr(discord_channel, "_task_approval_by_channel", {})
+    asyncio.run(discord_channel._handle_discord_task_approval_button(_Channel(), _Message(),
+                                                                     approved=approved, user_id=1001))
+    return sent, card
+
+
+def _whatsapp_answers(monkeypatch, token: str, approved: bool) -> tuple[list[str], list[str]]:
+    from row_bot.channels import whatsapp
+
+    sent: list[str] = []
+    chat = "chat@s.whatsapp.net"
+    monkeypatch.setattr(whatsapp, "_send_message_sync", lambda _chat, text, **_kwargs: sent.append(text))
+    monkeypatch.setattr(whatsapp, "_pending_task_approvals", {chat: {"resume_token": token, "task_name": "Weekly shop"}})
+    whatsapp._run_text_turn(chat, "yes" if approved else "no", None)
+    return sent, []
+
+
+def _sms_answers(monkeypatch, token: str, approved: bool) -> tuple[list[str], list[str]]:
+    from types import SimpleNamespace
+
+    from row_bot.channels import sms
+
+    sent: list[str] = []
+    phone = "+15551234567"
+
+    class _Request:
+        headers = {"content-length": "0"}
+        client = SimpleNamespace(host="127.0.0.1")
+        url = "https://example.invalid/sms"
+
+        async def form(self) -> dict:
+            return {"From": phone, "Body": "YES" if approved else "NO", "MessageSid": f"sid-{approved}"}
+
+    async def signed(_request, _client_ip):
+        return None
+
+    monkeypatch.setattr(sms, "_running", True)
+    monkeypatch.setattr(sms, "_refuse_unsigned", signed)
+    monkeypatch.setattr(sms, "_is_authorised", lambda number: number == phone)
+    monkeypatch.setattr(sms, "_send_reply", lambda _number, text: sent.append(text))
+    monkeypatch.setattr(sms, "_rate_limits", {})
+    monkeypatch.setattr(sms, "_seen_sids", {})
+    monkeypatch.setattr(sms, "_pending_interrupts", {})
+    monkeypatch.setattr(sms, "_pending_task_approvals", {phone: {"resume_token": token, "task_name": "Weekly shop"}})
+    asyncio.run(sms._handle_inbound_sms(_Request()))
+    return sent, []
+
+
+CHAT_APP_ANSWERS = {
+    # channel: its approve/deny on a workflow's held card, the words it said before this change when the store
+    # refused that answer, and whether it shows the card with buttons it edits
+    "telegram": (_telegram_answers, "⚠️ Could not process approval — request may have expired.", True),
+    "slack": (_slack_answers, "⚠️ Could not process approval — it may have expired.", True),
+    "discord": (_discord_answers, "Could not process approval - it may have expired.", True),
+    "whatsapp": (_whatsapp_answers, "⚠️ Could not process approval — it may have expired.", False),
+    "sms": (_sms_answers, "Could not process approval — it may have expired.", False),
+}
+
+
+@pytest.mark.parametrize("approved", [True, False])
+@pytest.mark.parametrize("channel_name", sorted(CHAT_APP_ANSWERS))
+def test_a_chat_apps_answer_to_a_payment_card_is_told_the_card_waits_in_the_app(
+        monkeypatch, held_payment, channel_name, approved):
+    hold, status = held_payment
+    answers, _expired, buttons = CHAT_APP_ANSWERS[channel_name]
+    token = hold()
+
+    sent, card = answers(monkeypatch, token, approved)
+
+    assert sent == ["Payments are approved only in the Row-Bot app. Open Row-Bot to approve or decline this one."]
+    # The card is edited only after the store refused the answer, and never reads as answered.
+    assert card == (["Approve in the Row-Bot app"] if buttons else [])
+    assert status(token) == "pending"
+
+
+@pytest.mark.parametrize("channel_name", sorted(CHAT_APP_ANSWERS))
+def test_a_payment_card_already_answered_in_the_app_reads_as_expired_as_before(
+        monkeypatch, held_payment, channel_name):
+    hold, status = held_payment
+    answers, expired, _buttons = CHAT_APP_ANSWERS[channel_name]
+    token = hold(answered=True)
+
+    sent, _card = answers(monkeypatch, token, True)
+
+    assert sent == [expired]
+    assert status(token) == "approved"

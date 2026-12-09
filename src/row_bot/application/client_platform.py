@@ -1637,6 +1637,10 @@ class ClientPlatformService:
                 self.registry.stop(conversation_id)
                 from row_bot.application.client_queue import pause_pending
                 pause_pending(self, conversation_id)
+            # The helpers the chat's turns started stop with it (B202), the stopped turn's only for a
+            # Buddy click on that turn.
+            from row_bot.agent_orchestrator import stop_thread_work
+            stop_thread_work(conversation_id, generation_id)
             for handle in self.registry.active(conversation_id):
                 self.projection.publish(conversation_id, "generation.state", handle.view())
             if (waiting and waiting.get("approval_id") in withdrawn
@@ -2452,6 +2456,7 @@ class ClientPlatformService:
     def _resolve_approval_locked(self, approval_id: str, payload: dict, *,
                                  runtime_surface: str = "normal_chat") -> dict:
         from row_bot.tasks import _get_conn, respond_to_approval
+        from row_bot.tools.approval_gate import APP_SOURCE
         with _get_conn() as conn:
             row = conn.execute("SELECT * FROM approval_requests WHERE id=?", (approval_id,)).fetchone()
         if not row or row["status"] != "pending":
@@ -2508,7 +2513,8 @@ class ClientPlatformService:
                                                        isinstance(item, dict) and isinstance(item.get("memory_save"), dict)
                                                        for item in (interrupt if isinstance(interrupt, list) else [interrupt]))})
             return {**result, "approval_id": approval_id}
-        if not respond_to_approval(row["resume_token"], payload.get("decision") == "approve", answer=answer):
+        if not respond_to_approval(row["resume_token"], payload.get("decision") == "approve", answer=answer,
+                                   source=APP_SOURCE):
             raise ClientPlatformError("approval_already_resolved")
         return {"approval_id": approval_id, "status": "completed"}
 

@@ -619,6 +619,7 @@ async def _collect_agent_turn(
     from row_bot.channels import runtime as channel_runtime
 
     enabled = _enabled_tools(enabled_tool_names)
+    prompt = channel_runtime.inbound(prompt)  # Pasted keys kept out (V17b).
     config = channel_runtime.prepare_channel_turn_config(config, prompt)
 
     if resume_approved is None:

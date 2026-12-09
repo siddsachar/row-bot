@@ -494,6 +494,7 @@ def _run_agent_sync(user_text: str, config: dict,
     config = build_channel_runtime_config(config, "message")
     from row_bot.channels import runtime as orchestration_runtime
 
+    user_text = orchestration_runtime.inbound(user_text)  # Pasted keys kept out (V17b).
     config = orchestration_runtime.prepare_channel_turn_config(config, user_text)
     enabled = [t.name for t in tool_registry.get_enabled_tools()]
     full_answer: list[str] = []
@@ -857,8 +858,8 @@ def _run_text_turn(chat_id: str, body: str, msg_key: dict | None, *, voice_reply
                     _send_message_sync(chat_id,
                                        f"{action} — {task_approval['task_name']}")
                 else:
-                    _send_message_sync(chat_id,
-                                       "⚠️ Could not process approval — it may have expired.")
+                    _send_message_sync(chat_id, approval_helpers.not_taken_text(
+                        task_approval["resume_token"], "⚠️ Could not process approval — it may have expired."))
             except Exception as exc:
                 log.error("Task approval error: %s", exc)
                 _send_message_sync(chat_id,

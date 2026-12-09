@@ -67,12 +67,7 @@ function Row({ change, whole }: { change: SandboxKeepChange; whole: boolean }) {
       <dd className="approval-card-change">
         {before && (
           <>
-            <span
-              className="approval-card-before"
-              data-removed={!after || undefined}
-            >
-              {before}
-            </span>
+            <span className="approval-card-before">{before}</span>
             {after && (
               <span className="approval-card-arrow" aria-label="becomes">
                 {' '}

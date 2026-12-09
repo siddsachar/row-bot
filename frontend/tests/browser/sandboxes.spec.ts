@@ -349,3 +349,117 @@ test('a workflow changed in a sandbox comes back only on the person’s card, sh
   ).toBeVisible();
   await expect(card).toHaveCount(0);
 });
+
+test('a running sandbox’s row brings items in, uses one of its own here after its card, copies diagnostics, and asks before a busy Save', async ({
+  page,
+  context,
+}, info) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  // The busy Save is refused once (409) before the person is asked.
+  test.info().annotations.push({
+    type: 'expected-console-error',
+    description: JSON.stringify({
+      owner: 'sandboxes',
+      fixture: 'a Save while a chat in the sandbox works',
+      signature:
+        'Failed to load resource: the server responded with a status of 409 (Conflict)',
+      count: 1,
+    }),
+  });
+  await fixture(page, '/__l34_fixture/sandbox-row');
+  await page.setViewportSize(DESKTOP);
+  await page.goto('/app-v2/settings/data');
+  const section = page.getByRole('region', { name: 'Sandboxes' });
+  const row = section
+    .getByRole('list', { name: 'Sandboxes' })
+    .getByRole('listitem')
+    .filter({ hasText: 'Café demo' });
+  await expect(row).toContainText('Running');
+  await views(page, info, 'sandbox-row-running', section);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'sandbox-row-running-phone', section);
+  for (const button of await row.getByRole('button').all()) {
+    const box = await button.boundingBox();
+    expect(box?.width ?? 0).toBeGreaterThanOrEqual(40);
+  }
+  await page.setViewportSize(DESKTOP);
+
+  // X2: Bring in lists the person's own items by kind, and says a line each what came.
+  const more = row.getByRole('button', { name: 'More actions for Café demo' });
+  await more.click();
+  await views(page, info, 'sandbox-row-more', page.getByRole('menu'));
+  await page.getByRole('menuitem', { name: /Bring items in/ }).click();
+  const bring = page.getByRole('dialog', {
+    name: 'Bring items into Café demo',
+  });
+  await expect(
+    bring.getByRole('group', { name: 'App connections' }),
+  ).toContainText('GitHub');
+  await bring.getByLabel('Morning brief').check();
+  await bring.getByLabel('Order notes').check();
+  await expect(bring.getByRole('button', { name: 'Bring in 2' })).toBeEnabled();
+  await views(page, info, 'sandbox-bring', bring);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'sandbox-bring-phone', bring);
+  await page.setViewportSize(DESKTOP);
+  await bring.getByRole('button', { name: 'Bring in 2' }).click();
+  await expect(bring.getByRole('status')).toContainText(
+    'Brought workflow “Morning brief”.',
+  );
+  await views(page, info, 'sandbox-brought', bring);
+  await page.keyboard.press('Escape');
+  await expect(bring).toHaveCount(0);
+
+  // "Use in my Row-Bot": the sandbox's own items; one picked shows its card before anything is kept.
+  await more.click();
+  await page
+    .getByRole('menuitem', { name: /Use an item in your Row-Bot/ })
+    .click();
+  const use = page.getByRole('dialog', { name: 'Use an item from Café demo' });
+  await use.getByRole('button', { name: 'Email replies' }).click();
+  const card = use.getByRole('complementary', {
+    name: 'Use workflow “Email replies” in your Row-Bot',
+  });
+  await expect(card).toContainText('Flag any refund request.');
+  await views(page, info, 'sandbox-use-card', use);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'sandbox-use-card-phone', use);
+  await page.setViewportSize(DESKTOP);
+  await card.getByRole('button', { name: /Use it/ }).click();
+  await expect(use.getByRole('status')).toHaveText(
+    'Kept workflow "Email replies" in your Row-Bot.',
+  );
+  await views(page, info, 'sandbox-used', use);
+  await page.keyboard.press('Escape');
+  await expect(use).toHaveCount(0);
+
+  // X8: Copy diagnostics, and the notice says what was copied.
+  await more.click();
+  await page.getByRole('menuitem', { name: /Copy diagnostics/ }).click();
+  const notice = page.getByText(
+    /^Copied diagnostics for Café demo: .+\. No keys\.$/,
+  );
+  await expect(notice).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain('Sandbox Café demo (shop): running');
+  await screenshot(page, info, 'sandbox-diagnostics-copied-light');
+
+  // Save would restart it while one of its chats works: asked first.
+  await row
+    .getByRole('button', { name: /^Save Café demo as its starting point/ })
+    .click();
+  const ask = row.getByRole('group', { name: 'Confirm' });
+  await expect(ask).toContainText(
+    'Saving restarts the sandbox, and a chat in it is still working. Save anyway?',
+  );
+  await views(page, info, 'sandbox-busy-save', section);
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'sandbox-busy-save-phone', section);
+  await page.setViewportSize(DESKTOP);
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+
+  await fixture(page, '/__l34_fixture/sandbox-row?on=0');
+  await row.getByRole('button', { name: 'Delete Café demo' }).click();
+  await row.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(row).toHaveCount(0);
+});

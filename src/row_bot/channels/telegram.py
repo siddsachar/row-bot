@@ -367,6 +367,7 @@ def _run_agent_sync(user_text: str, config: dict,
     config = build_channel_runtime_config(config, "message")
     from row_bot.channels import runtime as orchestration_runtime
 
+    user_text = orchestration_runtime.inbound(user_text)  # Pasted keys kept out (V17b).
     config = orchestration_runtime.prepare_channel_turn_config(config, user_text)
 
     tool_registry = _tool_registry()
@@ -1995,10 +1996,15 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         if info is None:
             await query.edit_message_text("ℹ️ This approval is no longer pending.")
             return
-        action = "Approved ✅" if approved else "Denied ❌"
-        await query.edit_message_text(
-            f"{action} — {_escape_html(info['task_name'])}"
-        )
+        from row_bot.channels import approval as approval_helpers
+
+        # A payment's card is answered only in the app (D3): it is never marked answered here.
+        in_app = approval_helpers.waits_for_app(info["resume_token"])
+        if not in_app:
+            action = "Approved ✅" if approved else "Denied ❌"
+            await query.edit_message_text(
+                f"{action} — {_escape_html(info['task_name'])}"
+            )
         # Respond to approval in a thread pool — respond_to_approval
         # calls _resolve_approval_on_channels which may block on
         # other channels' send_outbound (e.g. Slack's fut.result()).
@@ -2014,9 +2020,14 @@ async def _handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 ),
             )
             if not result:
-                await update.effective_chat.send_message(
-                    "⚠️ Could not process approval — request may have expired."
-                )
+                reply = approval_helpers.not_taken_text(
+                    info["resume_token"], "⚠️ Could not process approval — request may have expired.")
+                if in_app and reply == approval_helpers.PAYMENT_IN_APP:
+                    try:
+                        await query.edit_message_text(approval_helpers.PAYMENT_CARD_WAITS)
+                    except Exception:
+                        log.debug("Could not edit a Telegram payment card", exc_info=True)
+                await update.effective_chat.send_message(reply)
         except Exception as exc:
             log.error("Task approval error: %s", exc)
             await update.effective_chat.send_message(f"⚠️ Error: {exc}")

@@ -47,6 +47,7 @@ import { acquire, release } from './media-urls';
 import { PublishKit } from './PublishKit';
 import { StoryboardCard } from './StoryboardCard';
 import { useVoiceChoices, VideoBrandEditor } from './VideoBrandEditor';
+import { VideoMusic } from './VideoMusic';
 import { VideoTimeline } from './VideoTimeline';
 import {
   CAPTION_STYLES,
@@ -193,22 +194,28 @@ export default function VideoPanel({
   }, [controller, projectId, shown, visible, attempt]);
 
   const reference = status === 'made' ? (view?.edit?.media_ref ?? '') : '';
+  // A browser that can't play the video's H.264 plays its WebM copy (G1).
+  const [webmFor, setWebmFor] = useState('');
+  const webm = Boolean(reference) && webmFor === reference;
   useEffect(() => {
     if (!reference) {
       setUrl('');
       return;
     }
     let live = true;
-    void acquire(reference, (signal) =>
-      controller.download(reference, signal),
+    const key = webm ? `${reference} webm` : reference;
+    void acquire(key, (signal) =>
+      webm
+        ? controller.attachmentWebm(reference, signal)
+        : controller.download(reference, signal),
     ).then((next) => {
       if (live) setUrl(next);
     });
     return () => {
       live = false;
-      release(reference);
+      release(key);
     };
-  }, [controller, reference]);
+  }, [controller, reference, webm]);
 
   const scenes = view?.scenes ?? [];
   const edited = draft ?? (view ? draftOf(view) : null);
@@ -287,6 +294,11 @@ export default function VideoPanel({
         captions: edited.captions,
         brand: edited.brand,
         voice: edited.voice,
+        ...(edited.musicFrom
+          ? { music_from: edited.musicFrom }
+          : edited.music !== view.music
+            ? { music: edited.music }
+            : {}),
         ...(cast.length ? { cast } : {}),
         ...lookChanges(view, edited.look),
         note: 'Edited in the panel',
@@ -521,6 +533,7 @@ export default function VideoPanel({
             <video
               ref={player}
               src={url}
+              onError={() => setWebmFor(reference)}
               onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
               onSeeked={(event) => setTime(event.currentTarget.currentTime)}
               controls
@@ -714,6 +727,14 @@ export default function VideoPanel({
           <Blend size={16} aria-hidden />
         </IconButton>
       </div>
+      <VideoMusic
+        conversationId={conversationId}
+        value={edited.music}
+        from={edited.musicFrom}
+        disabled={!latest}
+        onChange={(music, from) => edit({ ...edited, music, musicFrom: from })}
+        onError={setError}
+      />
       {speakers.length > 0 && (
         <div className="video-cast" role="group" aria-label="Voices">
           <span className="video-cast-name">Voices</span>

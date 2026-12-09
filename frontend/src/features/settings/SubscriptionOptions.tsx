@@ -15,6 +15,14 @@ export type {
   SubscriptionOptionsReview,
 } from '../../api/types';
 type Pending = { commandId: string; review: SubscriptionOptionsReview };
+
+/** Which client ID sign-ins use, in words rather than its raw state. */
+const SOURCE_WORDS: Record<string, string> = {
+  default: 'Using the built-in client ID.',
+  override: 'Using your override.',
+  environment: 'Using the client ID set in this computer’s environment.',
+  missing: 'No client ID is set.',
+};
 export class SubscriptionOptionsSession extends ProviderSettingsSession {
   constructor() {
     super('subscription_options');
@@ -30,15 +38,11 @@ export class SubscriptionOptionsSession extends ProviderSettingsSession {
 export type SubscriptionOptionsProps = {
   collapsedAtRest?: boolean;
   compact?: boolean;
-  initialProvider?: SubscriptionOptionsReview['provider_id'];
   onClose?: () => void;
   session?: SubscriptionOptionsSession;
   load: (signal?: AbortSignal) => Promise<SubscriptionOptionsSnapshot>;
   review: (
-    intent: Omit<
-      SubscriptionOptionsReview,
-      'action_digest' | 'reference_digest' | 'nonce'
-    >,
+    intent: Omit<SubscriptionOptionsReview, 'action_digest' | 'nonce'>,
     signal?: AbortSignal,
   ) => Promise<SubscriptionOptionsReview>;
   apply: (
@@ -182,9 +186,7 @@ export default function SubscriptionOptions(props: SubscriptionOptionsProps) {
       setPending(null);
       session.resolved();
       setNotice(
-        original.review.operation === 'reference'
-          ? 'CLI reference saved as metadata only. No credentials were imported.'
-          : 'OAuth client settings saved. Existing sign-in flows may need to be restarted.',
+        'OAuth client settings saved. Existing sign-in flows may need to be restarted.',
       );
       if (generation === epoch.current) props.onSaved(value);
     } catch (cause) {
@@ -275,11 +277,9 @@ export default function SubscriptionOptions(props: SubscriptionOptionsProps) {
       setPending(null);
       session.resolved();
       setNotice(
-        operation === 'reference'
-          ? 'CLI login referenced.'
-          : operation === 'client_id_reset'
-            ? 'Using the default OAuth client ID.'
-            : 'OAuth client ID saved.',
+        operation === 'client_id_reset'
+          ? 'Using the default OAuth client ID.'
+          : 'OAuth client ID saved.',
       );
       props.onSaved(result);
     } catch (cause) {
@@ -292,75 +292,51 @@ export default function SubscriptionOptions(props: SubscriptionOptionsProps) {
     }
   }
   if (props.compact) {
-    const provider = props.initialProvider ?? 'xai_oauth';
-    const reference = snapshot?.references.find(
-      (item) => item.provider_id === provider,
-    );
+    const provider = 'xai_oauth';
     return (
       <section
         className="stack settings-provider-option-dialog"
         aria-label="Subscription account options"
         aria-busy={!!busy}
       >
-        <h2>
-          {provider === 'xai_oauth' ? 'xAI OAuth Client ID' : 'Codex CLI login'}
-        </h2>
+        <h2>xAI OAuth Client ID</h2>
         {busy === 'load' && <Skeleton label="Loading account options" />}
         {error && <p role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
-        {provider === 'xai_oauth' ? (
-          <>
-            <p>
-              Most users can use the built-in client ID. Enter an override only
-              for your own xAI OAuth app.
-            </p>
-            {snapshot && <p>Current source: {snapshot.xai_client_id_source}</p>}
-            <Field
-              label="OAuth client ID override"
-              hint="Saves when you leave the field or press Enter."
-            >
-              <Input
-                value={client}
-                maxLength={512}
-                disabled={locked}
-                onChange={(event) => {
-                  setClient(event.target.value);
-                  setDirty(true);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.currentTarget.blur();
-                }}
-                onBlur={() => {
-                  if (dirty && client.trim())
-                    void performDirect(provider, 'client_id_save');
-                }}
-              />
-            </Field>
-            <div className="actions">
-              <Button
-                disabled={locked}
-                onClick={() => void performDirect(provider, 'client_id_reset')}
-              >
-                Reset to default
-              </Button>
-            </div>
-          </>
-        ) : (
-          <>
-            <p>
-              {reference?.metadata_saved
-                ? 'CLI login reference saved.'
-                : 'No CLI login is referenced.'}
-            </p>
-            <p>Reference an existing CLI login for account metadata.</p>
-            <Button
-              disabled={locked || !snapshot}
-              onClick={() => void performDirect(provider, 'reference')}
-            >
-              Reference login
-            </Button>
-          </>
-        )}
+        <p>
+          Most users can use the built-in client ID. Enter an override only for
+          your own xAI OAuth app.
+        </p>
+        {snapshot && <p>{SOURCE_WORDS[snapshot.xai_client_id_source]}</p>}
+        <Field
+          label="OAuth client ID override"
+          hint="Saves when you leave the field or press Enter."
+        >
+          <Input
+            value={client}
+            maxLength={512}
+            disabled={locked}
+            onChange={(event) => {
+              setClient(event.target.value);
+              setDirty(true);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur();
+            }}
+            onBlur={() => {
+              if (dirty && client.trim())
+                void performDirect(provider, 'client_id_save');
+            }}
+          />
+        </Field>
+        <div className="actions">
+          <Button
+            disabled={locked}
+            onClick={() => void performDirect(provider, 'client_id_reset')}
+          >
+            Reset to default
+          </Button>
+        </div>
         <div className="actions">
           {pending && (
             <Button disabled={!!busy} onClick={() => void receipt()}>
@@ -382,7 +358,7 @@ export default function SubscriptionOptions(props: SubscriptionOptionsProps) {
       <summary>
         <span>
           <strong>Subscription account options</strong>
-          <small>CLI references and OAuth client settings</small>
+          <small>OAuth client settings</small>
         </span>
       </summary>
       <section
@@ -390,41 +366,12 @@ export default function SubscriptionOptions(props: SubscriptionOptionsProps) {
         aria-label="Subscription account options"
         aria-busy={!!busy}
       >
-        <p>
-          Reference an existing CLI login as metadata only. This does not import
-          its credentials or enable the subscription runtime.
-        </p>
         {busy === 'load' && (
           <Skeleton label="Loading saved subscription options" />
         )}
         {error && <p role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
-        {snapshot && (
-          <>
-            <ul>
-              {snapshot.references.map((reference) => (
-                <li key={reference.provider_id}>
-                  Codex CLI:{' '}
-                  {reference.metadata_saved
-                    ? 'metadata reference saved'
-                    : 'no saved metadata reference'}
-                </li>
-              ))}
-            </ul>
-            <p>
-              xAI OAuth client source: {snapshot.xai_client_id_source}. Runtime
-              readiness: unknown.
-            </p>
-          </>
-        )}
-        <div className="actions">
-          <Button
-            disabled={locked || !snapshot || dirty}
-            onClick={() => void review('codex', 'reference')}
-          >
-            Reference Codex CLI login
-          </Button>
-        </div>
+        {snapshot && <p>{SOURCE_WORDS[snapshot.xai_client_id_source]}</p>}
         <Field
           label="xAI OAuth client ID override"
           hint="Saves when you leave the field or press Enter."

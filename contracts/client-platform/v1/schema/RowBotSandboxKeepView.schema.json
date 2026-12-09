@@ -1,0 +1,118 @@
+{
+  "$defs": {
+    "SandboxKeep": {
+      "additionalProperties": false,
+      "description": "Keeping one of a sandbox's workflows, skills or agents here (X2): what would change, field by field.",
+      "properties": {
+        "changes": {
+          "items": {
+            "$ref": "#/$defs/SandboxKeepChange"
+          },
+          "maxItems": 200,
+          "title": "Changes",
+          "type": "array"
+        },
+        "item": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Item",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "workflow",
+            "skill",
+            "agent"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "new": {
+          "title": "New",
+          "type": "boolean"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8,
+          "title": "Notes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "item",
+        "new",
+        "changes"
+      ],
+      "title": "SandboxKeep",
+      "type": "object"
+    },
+    "SandboxKeepChange": {
+      "additionalProperties": false,
+      "description": "One row of a keep card, in full: a field, or one step or line of one.",
+      "properties": {
+        "after": {
+          "default": "",
+          "maxLength": 16000,
+          "title": "After",
+          "type": "string"
+        },
+        "before": {
+          "default": "",
+          "maxLength": 16000,
+          "title": "Before",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 60,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "SandboxKeepChange",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "What keeping it here would change (its card), with the binding Use it sends back; or, in words, why it can't\nbe kept, or that it was kept.",
+  "properties": {
+    "binding": {
+      "default": "",
+      "pattern": "^([0-9a-f]{64})?$",
+      "title": "Binding",
+      "type": "string"
+    },
+    "keep": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SandboxKeep"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "said": {
+      "default": "",
+      "maxLength": 600,
+      "title": "Said",
+      "type": "string"
+    }
+  },
+  "title": "RowBotSandboxKeepView",
+  "type": "object"
+}
