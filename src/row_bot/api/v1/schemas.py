@@ -4629,6 +4629,12 @@ class DownloadsMoveView(WireModel):
     leftovers: list[Annotated[str, StringConstraints(max_length=4096)]] = Field(max_length=64)
 
 
+class ProjectsPythonView(WireModel):
+    """The Python Row-Bot installed for the person's code (L3-5): its version and size."""
+    version: str = Field(max_length=40)
+    size_bytes: int = Field(ge=0)
+
+
 class DownloadsLocationView(WireModel):
     """Settings › Storage: where Row-Bot keeps the models and runtimes it downloads (SB1, S8)."""
     path: str = Field(max_length=4096)
@@ -4642,6 +4648,7 @@ class DownloadsLocationView(WireModel):
     move: DownloadsMoveView
     # Choose… opens the desktop app's folder picker on this computer's screen.
     move_available: bool
+    projects_python: ProjectsPythonView | None = None
 
 
 class DownloadsMoveRequest(WireModel):

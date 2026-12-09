@@ -3193,6 +3193,9 @@ export class ClientController {
     );
   cancelDownloadsMove = () =>
     this.query(() => this.transport.cancelDownloadsMove?.());
+  /** The Python installed for the person's code (L3-5). */
+  removeProjectsPython = () =>
+    this.query(() => this.transport.removeProjectsPython?.());
   /** Sandboxes (5.3.1 B4): second Row-Bots on made-up data. */
   rowBotSandboxes = (signal?: AbortSignal) =>
     this.query(() => this.transport.rowBotSandboxes?.(signal));

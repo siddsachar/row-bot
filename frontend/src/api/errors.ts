@@ -1951,6 +1951,10 @@ const CATALOG: Record<string, Entry> = {
     'none',
   ],
   watch_paused: ['Resume the watch first.', 'none'],
+  projects_python_in_use: [
+    'Python couldn’t be removed: a program may still be using it. Close it and try again.',
+    'none',
+  ],
   row_bot_sandbox_refused: [
     'The sandbox can’t do that now: start it first, or delete one (five at most).',
     'none',
