@@ -29,6 +29,15 @@ import { SIGNED_IN_STATE } from './signed-in';
 // Playwright routing globally disables the HTTP cache, even for a URL predicate.
 test.use({ nativeNetwork: true });
 
+/** Opens Settings › Appearance from the sidebar, as a person chooses the look. */
+async function openAppearance(page: Page): Promise<void> {
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('link', { name: 'Appearance', exact: true }).click();
+  await expect(
+    page.getByRole('region', { name: 'Appearance', exact: true }),
+  ).toBeVisible();
+}
+
 test('actual HTTP startup has five cold and ten warm usable conversation samples', async ({
   page,
   browser,
@@ -717,12 +726,7 @@ test('cold and warm usable shell samples', async ({
     await assertLocalContentPolicy(fresh);
     const started = performance.now();
     await openFixture(fresh);
-    await fresh
-      .getByRole('button', { name: 'Preferences', exact: true })
-      .click();
-    await expect(
-      fresh.getByRole('dialog', { name: 'Preferences', exact: true }),
-    ).toBeVisible();
+    await openAppearance(fresh);
     await expect(
       fresh.getByRole('button', { name: 'Dark', exact: true }),
     ).toBeVisible();
@@ -735,12 +739,7 @@ test('cold and warm usable shell samples', async ({
   for (let sample = 0; sample < 10; sample += 1) {
     const started = performance.now();
     await openFixture(page);
-    await page
-      .getByRole('button', { name: 'Preferences', exact: true })
-      .click();
-    await expect(
-      page.getByRole('dialog', { name: 'Preferences', exact: true }),
-    ).toBeVisible();
+    await openAppearance(page);
     await expect(
       page.getByRole('button', { name: 'Dark', exact: true }),
     ).toBeVisible();
@@ -750,7 +749,7 @@ test('cold and warm usable shell samples', async ({
     cold: { samples: cold, ...distribution(cold) },
     warm: { samples: warm, ...distribution(warm) },
     method:
-      'Cold = five fresh isolated contexts (empty HTTP cache/storage) in same browser process. Warm = ten repeated navigations in one context. Timer spans bootstrap and navigation through actual Preferences interaction and its loaded Appearance control; server readiness is separately attributed by runner.',
+      'Cold = five fresh isolated contexts (empty HTTP cache/storage) in same browser process. Warm = ten repeated navigations in one context. Timer spans bootstrap and navigation through Settings › Appearance and its loaded look choices; server readiness is separately attributed by runner.',
     browserVersion: browser.version(),
     fixture: 'F-P01 settled with three synthetic conversation summaries',
     excludedSamples: [],
@@ -781,8 +780,7 @@ test('theme commits and reconnect complete within measured foreground budgets', 
       ),
     )
     .toBe(1);
-  await stableConversationMarker(page);
-  await page.getByRole('button', { name: 'Preferences', exact: true }).click();
+  await openAppearance(page);
   const samples: number[] = [];
   for (let sample = 0; sample < 20; sample += 1) {
     // The look is chosen from its card (U37): time the click to the next frame.
@@ -818,9 +816,11 @@ test('theme commits and reconnect complete within measured foreground budgets', 
             .__QA_THEME_COMMIT__,
       ),
     );
-    await assertConversationMarker(page);
   }
-  await page.keyboard.press('Escape');
+  await page
+    .getByRole('button', { name: 'A place for your ideas', exact: true })
+    .click();
+  await stableConversationMarker(page);
   const reconnect: number[] = [];
   const expiredReplay: number[] = [];
   for (const expired of [false, true]) {
@@ -845,7 +845,7 @@ test('theme commits and reconnect complete within measured foreground budgets', 
         transport.scenario = 'normal';
       }, expired);
       await page
-        .getByRole('button', { name: 'Reconnect', exact: true })
+        .getByRole('button', { name: /^(Try now|Reconnect)$/ })
         .evaluate((element, expire) => {
           element.addEventListener(
             'click',
@@ -875,9 +875,7 @@ test('theme commits and reconnect complete within measured foreground budgets', 
           );
           Object.assign(window, { __QA_RECONNECT_COMMIT__: null });
         }, expired);
-      await page
-        .getByRole('button', { name: 'Reconnect', exact: true })
-        .click();
+      await page.getByRole('button', { name: /^(Try now|Reconnect)$/ }).click();
       await page.waitForFunction(
         () =>
           typeof (window as unknown as { __QA_RECONNECT_COMMIT__: unknown })

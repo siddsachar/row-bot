@@ -57,6 +57,51 @@ export function recorded<T>(id: string, schema: string): T[] {
 }
 
 /** A fake monotonic clock retains the accepted Windows fixture-clock correction. */
+const BUDDY_PACK = 'fixture';
+
+function buddyAtRest(conversation: string | null): wire.BuddySnapshot {
+  return {
+    schema_version: 1,
+    revision: 'fixture-buddy',
+    placement: 'docked',
+    native_placement_retained: true,
+    conversation_id: conversation,
+    activity: 'idle',
+    preferences: {
+      visible: true,
+      collapsed: false,
+      display_name: 'Buddy',
+      personality: 'warm_mystical',
+      personality_description: 'Warm and curious',
+      bubble_verbosity: 'normal',
+      animation_intensity: 'normal',
+      pack_id: BUDDY_PACK,
+    },
+    status: {
+      mood: 'calm',
+      animation: 'idle',
+      energy: 60,
+      focus: 40,
+      alert: 0,
+      event_id: 0,
+      label: 'Ready',
+    },
+  };
+}
+
+function buddyPack(id: string): wire.BuddyPack {
+  return {
+    id,
+    name: 'Fixture',
+    revision: 'fixture-pack',
+    runtime: 'generated_still',
+    available: true,
+    generated: false,
+    assets: [],
+    animation_map: {},
+  };
+}
+
 export class FixtureClock {
   private ticks = 1000;
   now = (): number => this.ticks;
@@ -800,6 +845,46 @@ export class FixtureTransport implements ClientTransport {
   ): Promise<wire.NativeTerminalClosed> {
     this.available(signal);
     return { disconnected: true };
+  }
+  /** Buddy at rest: its pack has no pictures here, so it shows its glyph and "Ready". */
+  async buddy(
+    conversation: string,
+    signal?: AbortSignal,
+  ): Promise<wire.BuddySnapshot> {
+    this.available(signal);
+    return buddyAtRest(conversation);
+  }
+  async globalBuddy(signal?: AbortSignal): Promise<wire.BuddySnapshot> {
+    this.available(signal);
+    return buddyAtRest(null);
+  }
+  async buddyPacks(
+    _conversation: string,
+    _cursor?: string,
+    signal?: AbortSignal,
+  ): Promise<wire.BuddyPackPage> {
+    this.available(signal);
+    return {
+      revision: 'fixture-packs',
+      total: 1,
+      packs: [buddyPack(BUDDY_PACK)],
+      next_cursor: null,
+    };
+  }
+  async buddyPack(
+    _conversation: string,
+    pack: string,
+    signal?: AbortSignal,
+  ): Promise<wire.BuddyPack> {
+    this.available(signal);
+    return buddyPack(pack);
+  }
+  async globalBuddyPack(
+    pack: string,
+    signal?: AbortSignal,
+  ): Promise<wire.BuddyPack> {
+    this.available(signal);
+    return buddyPack(pack);
   }
   clearSession(_preserveResumeIdentity = false): void {
     /* No credential or durable data is retained by fixtures. */
