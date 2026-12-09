@@ -75,6 +75,12 @@ _LOCAL_APPLICATION_CAPABILITIES = (
 _PRESENTATION_FEATURES = frozenset({"panels", "responsive", "pwa", "compact"})
 
 
+def _payments_preview() -> bool:
+    from row_bot.payments import preview
+
+    return preview()
+
+
 def _hosted() -> bool:
     from row_bot.hosting import hosted_by
 
@@ -1753,6 +1759,8 @@ def create_router(
                     *(_LOCAL_APPLICATION_CAPABILITIES if local_owner else ()),
                     # A known host runs this Row-Bot (H13): its first chat and phone card (U3, U10).
                     *(("hosted",) if _hosted() else ()),
+                    # Settings › Payments, only in a build with the Payments preview.
+                    *(("payments",) if _payments_preview() else ()),
                 ],
                 "presentation_capabilities": sorted(
                     set(body.presentation_features) & _PRESENTATION_FEATURES
@@ -6446,6 +6454,75 @@ def create_router(
         if len(rule_id) != 12 or any(char not in "0123456789abcdef" for char in rule_id):
             raise ProtocolError("not_found", 404)
         return rule_id
+
+    def _allowance_id(allowance_id: str) -> str:
+        if len(allowance_id) != 32 or any(char not in "0123456789abcdef" for char in allowance_id):
+            raise ProtocolError("not_found", 404)
+        return allowance_id
+
+    @router.get("/payments")
+    async def payments_view(request: Request) -> JSONResponse:
+        """Settings › Payments (preview): the switch, limit, Link, allowances and the latest payments."""
+        await session(request)
+        from row_bot.application.client_payments import read_payments
+
+        return await respond(request, dto.PaymentsView, await call(read_payments))
+
+    @router.put("/payments/settings")
+    async def payments_settings(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.PaymentsSettingsChange, 8 * 1024)
+        from row_bot.application.client_payments import update_settings
+
+        return await respond(request, dto.PaymentsView, await call(update_settings, body.model_dump(exclude_none=True)))
+
+    @router.post("/payments/pause")
+    async def payments_pause(request: Request) -> JSONResponse:
+        """Pause (every payment not yet sent stops) or Resume."""
+        await session(request, lane="mutation")
+        body = await _body(request, dto.PaymentsPause, 256)
+        from row_bot.application.client_payments import set_paused
+
+        return await respond(request, dto.PaymentsView, await call(set_paused, body.paused))
+
+    @router.post("/payments/allowances")
+    async def payments_add_allowance(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.PaymentsAllowanceWrite, 1024)
+        from row_bot.application.client_payments import add_allowance
+
+        return await respond(request, dto.PaymentsView, await call(add_allowance, body.model_dump()))
+
+    @router.post("/payments/allowances/{allowance_id}/pause")
+    async def payments_pause_allowance(request: Request, allowance_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        body = await _body(request, dto.PaymentsPause, 256)
+        from row_bot.application.client_payments import pause_allowance
+
+        return await respond(request, dto.PaymentsView,
+                             await call(pause_allowance, _allowance_id(allowance_id), body.paused))
+
+    @router.delete("/payments/allowances/{allowance_id}")
+    async def payments_delete_allowance(request: Request, allowance_id: str) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.client_payments import delete_allowance
+
+        return await respond(request, dto.PaymentsView, await call(delete_allowance, _allowance_id(allowance_id)))
+
+    @router.post("/payments/link/sign-in")
+    async def payments_link_sign_in(request: Request) -> JSONResponse:
+        """Start Link's own sign-in: the person opens its page and checks the phrase there."""
+        await session(request, lane="mutation")
+        from row_bot.application.client_payments import link_sign_in
+
+        return await respond(request, dto.PaymentsLinkSignIn, await call(link_sign_in))
+
+    @router.post("/payments/link/sign-out")
+    async def payments_link_sign_out(request: Request) -> JSONResponse:
+        await session(request, lane="mutation")
+        from row_bot.application.client_payments import link_sign_out
+
+        return await respond(request, dto.PaymentsView, await call(link_sign_out))
 
     @router.get("/proactive/moments")
     async def proactive_moments(request: Request) -> JSONResponse:

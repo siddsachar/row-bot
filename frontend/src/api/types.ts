@@ -1272,6 +1272,21 @@ export interface ClientTransport {
     rule: Wire.ProactiveRuleWrite,
   ): Promise<Wire.ProactiveSettingsView>;
   deleteProactiveRule?(ruleId: string): Promise<Wire.ProactiveSettingsView>;
+  payments?(signal?: AbortSignal): Promise<Wire.PaymentsView>;
+  changePaymentsSettings?(
+    change: Wire.PaymentsSettingsChange,
+  ): Promise<Wire.PaymentsView>;
+  pausePayments?(paused: boolean): Promise<Wire.PaymentsView>;
+  addPaymentsAllowance?(
+    allowance: Wire.PaymentsAllowanceWrite,
+  ): Promise<Wire.PaymentsView>;
+  pausePaymentsAllowance?(
+    allowanceId: string,
+    paused: boolean,
+  ): Promise<Wire.PaymentsView>;
+  deletePaymentsAllowance?(allowanceId: string): Promise<Wire.PaymentsView>;
+  startPaymentsLinkSignIn?(): Promise<Wire.PaymentsLinkSignIn>;
+  signOutPaymentsLink?(): Promise<Wire.PaymentsView>;
   proactiveDrafts?(signal?: AbortSignal): Promise<Wire.ProactiveDraftPage>;
   proactiveDraft?(
     draftId: string,

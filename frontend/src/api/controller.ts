@@ -3180,6 +3180,26 @@ export class ClientController {
     this.query(() => this.transport.proactivePreview?.(signal));
   noteProactiveBoundary = (boundary: import('./types').ProactiveBoundary) =>
     this.query(() => this.transport.noteProactiveBoundary?.(boundary));
+  /** Settings › Payments (preview). */
+  payments = (signal?: AbortSignal) =>
+    this.query(() => this.transport.payments?.(signal));
+  changePaymentsSettings = (change: import('./types').PaymentsSettingsChange) =>
+    this.query(() => this.transport.changePaymentsSettings?.(change));
+  pausePayments = (paused: boolean) =>
+    this.query(() => this.transport.pausePayments?.(paused));
+  addPaymentsAllowance = (
+    allowance: import('./types').PaymentsAllowanceWrite,
+  ) => this.query(() => this.transport.addPaymentsAllowance?.(allowance));
+  pausePaymentsAllowance = (allowanceId: string, paused: boolean) =>
+    this.query(() =>
+      this.transport.pausePaymentsAllowance?.(allowanceId, paused),
+    );
+  deletePaymentsAllowance = (allowanceId: string) =>
+    this.query(() => this.transport.deletePaymentsAllowance?.(allowanceId));
+  startPaymentsLinkSignIn = () =>
+    this.query(() => this.transport.startPaymentsLinkSignIn?.());
+  signOutPaymentsLink = () =>
+    this.query(() => this.transport.signOutPaymentsLink?.());
   /** Settings › Storage: the models-and-runtimes location (SB1, S8). */
   downloadsLocation = (signal?: AbortSignal) =>
     this.query(() => this.transport.downloadsLocation?.(signal));
