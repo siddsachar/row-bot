@@ -17,6 +17,7 @@ import {
   CircleAlert,
   Code2,
   FileText,
+  FlaskConical,
   HatGlasses,
   Home,
   Hourglass,
@@ -55,7 +56,11 @@ import {
   Skeleton,
 } from '../../ui/primitives';
 import { AgentAvatar, agentSeed } from '../../ui/AgentAvatar';
-import type { ConversationView, PanelDescriptor } from '../../api/types';
+import type {
+  ConversationView,
+  PanelDescriptor,
+  RowBotSandboxView,
+} from '../../api/types';
 import ConversationActions, {
   conversationActionsDialog,
   runConversationAction,
@@ -83,6 +88,7 @@ import {
 } from './conversation-groups';
 import { absoluteTime, ariaKeyShortcut } from '../../ui/format';
 import { useLearningChatMenu } from '../learning/chat-learning';
+import { sandboxesOpenHere } from '../settings/TryInSandbox';
 
 const PREVIEW_COUNT = 10;
 const PINNED_PREVIEW_COUNT = 5;
@@ -352,6 +358,29 @@ export default function Navigation({
     }
   };
   const [agentsOpen, setAgentsOpenState] = useState(readAgentsOpen);
+  // The sandboxes running now, read as the New chat menu opens (X1's switcher).
+  const [runningSandboxes, setRunningSandboxes] = useState<RowBotSandboxView[]>(
+    [],
+  );
+  // Sandboxes open on Row-Bot's own computer only: never offered over remote access or on a phone.
+  const sandboxesHere = sandboxesOpenHere(state.handshake);
+  const readRunningSandboxes = (open: boolean) => {
+    if (!open || !sandboxesHere || !controller.rowBotSandboxes) return;
+    void controller.rowBotSandboxes().then(
+      (page) =>
+        setRunningSandboxes(
+          page?.available
+            ? page.items.filter((item) => item.status === 'running')
+            : [],
+        ),
+      // Unread, the menu shows no sandboxes; Settings › Data lists them.
+      () => setRunningSandboxes([]),
+    );
+  };
+  const openSandbox = async (sandbox: RowBotSandboxView) => {
+    const link = await controller.rowBotSandboxLink(sandbox.sandbox_id);
+    if (link) await platform.openExternal(link.url);
+  };
   const toggleAgents = () => {
     setAgentsOpenState(!agentsOpen);
     try {
@@ -869,6 +898,7 @@ export default function Navigation({
             iconOnly
             variant="ghost"
             className="nav-new-chat-more"
+            onOpenChange={readRunningSandboxes}
             actions={[
               ...(onNewIncognitoChat
                 ? [
@@ -907,6 +937,29 @@ export default function Navigation({
                       icon: <Bot size={16} />,
                       separatorBefore: true,
                       onSelect: openLibrary,
+                    },
+                  ]
+                : []),
+              // A sandbox switcher (X1): each running one opens; Sandboxes… lists them all.
+              ...(sandboxesHere ? runningSandboxes : []).map(
+                (sandbox, index) => ({
+                  label: `Open ${sandbox.name}`,
+                  description: 'Sandbox · made-up data',
+                  icon: <FlaskConical size={16} />,
+                  separatorBefore: index === 0,
+                  onSelect: () => void openSandbox(sandbox),
+                }),
+              ),
+              ...(sandboxesHere
+                ? [
+                    {
+                      label: 'Sandboxes…',
+                      icon: <FlaskConical size={16} />,
+                      separatorBefore: runningSandboxes.length === 0,
+                      onSelect: () => {
+                        overlay.close();
+                        navigate('/settings/data#sandboxes');
+                      },
                     },
                   ]
                 : []),

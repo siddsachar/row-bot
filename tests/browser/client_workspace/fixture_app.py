@@ -2947,6 +2947,8 @@ def l34_sandbox_row(on: int = 1, x_fixture_token: str = Header(default="")) -> d
             f"Brought {ref.split(':', 1)[0]} \u201c{ref.split(':', 1)[1]}\u201d." for ref in refs],
         (sandbox_items, "keep_preview"): lambda sandbox_id, ref, signed_in: keep,
         (sandbox_items, "write"): lambda kept: None,
+        # Its address with a one-time sign-in (X1 opens it); the spec answers that address.
+        (sandboxes, "sign_in_url"): lambda sandbox_id: "http://127.0.0.1:51234/#sign-in=fixture",
     }
     for (module, name), fake in fakes.items():
         _L34_SEAMS[(module, name)] = getattr(module, name)

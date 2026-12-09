@@ -463,3 +463,113 @@ test('a running sandbox’s row brings items in, uses one of its own here after 
   await row.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(row).toHaveCount(0);
 });
+
+test('Try in a sandbox on a workflow brings it into the running sandbox and opens it, and New chat ▾ opens a running sandbox (X1)', async ({
+  page,
+  context,
+}, info) => {
+  await fixture(page, '/__p4_fixture/tasks/populated');
+  await fixture(page, '/__l34_fixture/sandbox-row');
+  // The sandbox's own address answers here; nothing leaves this machine.
+  const opened: string[] = [];
+  await context.route('http://127.0.0.1:51234/**', (route) => {
+    opened.push(route.request().url());
+    return route.fulfill({
+      contentType: 'text/html',
+      body: '<title>Café demo</title>',
+    });
+  });
+  await page.setViewportSize(DESKTOP);
+  await page.goto('/app-v2/?tab=workflows');
+  const name = 'Phase 4 saved task 000';
+  const card = page.locator('.workflow-grid > li').filter({ hasText: name });
+  await card
+    .getByRole('button', { name: `More actions for ${name}`, exact: true })
+    .click();
+  await page.getByRole('menuitem', { name: 'Try in a sandbox…' }).click();
+  const sheet = page.getByRole('dialog', { name: `Try ${name} in a sandbox` });
+  // The running sandbox is offered first; a new one stays one choice away.
+  await expect(sheet.getByRole('combobox', { name: 'Sandbox' })).toHaveValue(
+    /^box-/,
+  );
+  await expect(
+    sheet.getByRole('combobox', { name: 'Sandbox' }).locator('option:checked'),
+  ).toHaveText('Café demo (running)');
+  await views(page, info, 'try-in-sandbox', sheet);
+  await sheet.getByRole('combobox', { name: 'Sandbox' }).selectOption('new');
+  await expect(
+    sheet.getByRole('combobox', { name: 'Starts with' }),
+  ).toBeVisible();
+  await views(page, info, 'try-in-sandbox-new', sheet);
+  await sheet
+    .getByRole('combobox', { name: 'Sandbox' })
+    .selectOption({ label: 'Café demo (running)' });
+  const popup = context.waitForEvent('page');
+  await sheet.getByRole('button', { name: 'Try it' }).click();
+  await (await popup).waitForLoadState();
+  await expect(sheet).toHaveCount(0);
+  expect(opened).toEqual(['http://127.0.0.1:51234/']);
+
+  // The New chat menu lists the running sandbox, and Sandboxes… leads to them all.
+  await page.goto('/app-v2/');
+  await page.getByRole('button', { name: 'New chat options' }).click();
+  const menu = page.getByRole('menu', { name: 'New chat options' });
+  await expect(
+    menu.getByRole('menuitem', { name: /Open Café demo/ }),
+  ).toContainText('Sandbox · made-up data');
+  await views(page, info, 'new-chat-sandboxes', menu);
+  await menu.getByRole('menuitem', { name: 'Sandboxes…' }).click();
+  await expect(page.getByRole('region', { name: 'Sandboxes' })).toBeVisible();
+
+  // The person's own agent offers it too, and the sheet fits a phone.
+  await page.goto('/app-v2/');
+  await page.getByRole('button', { name: /^All agents/ }).click();
+  const library = page.getByRole('dialog', { name: 'Agents' });
+  await library.getByRole('button', { name: 'Duplicate Plan' }).click();
+  await library
+    .getByRole('button', { name: 'Duplicate profile', exact: true })
+    .click();
+  const copy = 'Plan Copy';
+  await expect(
+    library.getByRole('button', { name: `Try ${copy} in a sandbox` }),
+  ).toHaveCount(1);
+  await expect(
+    library.getByRole('button', {
+      name: 'Try Plan in a sandbox',
+    }),
+  ).toHaveCount(0);
+  await page.setViewportSize(PHONE);
+  await library
+    .getByRole('button', { name: `Try ${copy} in a sandbox` })
+    .click();
+  const agentSheet = page.getByRole('dialog', {
+    name: `Try ${copy} in a sandbox`,
+  });
+  await views(page, info, 'try-in-sandbox-phone', agentSheet);
+  await agentSheet
+    .getByRole('combobox', { name: 'Sandbox' })
+    .selectOption('new');
+  await views(page, info, 'try-in-sandbox-new-phone', agentSheet);
+  await page.keyboard.press('Escape');
+  await expect(agentSheet).toHaveCount(0);
+  await library.getByRole('button', { name: `Delete ${copy}` }).click();
+  await library
+    .getByRole('region', { name: 'Goal or profile change review' })
+    .getByRole('button', { name: 'Confirm removal' })
+    .click();
+  await expect(
+    library.getByRole('button', { name: `View ${copy}` }),
+  ).toHaveCount(0);
+  await page.setViewportSize(DESKTOP);
+  await page.goto('/app-v2/settings/data');
+
+  await fixture(page, '/__l34_fixture/sandbox-row?on=0');
+  await fixture(page, '/__p4_fixture/tasks/empty');
+  const row = page
+    .getByRole('region', { name: 'Sandboxes' })
+    .getByRole('listitem')
+    .filter({ hasText: 'Café demo' });
+  await row.getByRole('button', { name: 'Delete Café demo' }).click();
+  await row.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(row).toHaveCount(0);
+});
