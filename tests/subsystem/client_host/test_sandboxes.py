@@ -794,6 +794,8 @@ def test_a_sandbox_made_through_the_api_without_naming_sign_ins_is_lent_none(ser
         box = made.json()["sandbox_id"]
         assert client.post(f"/api/v1/row-bot-sandboxes/{box}/start", headers=headers).status_code == 200
 
+    # Its start-up thread saves "running" last: read its folder only once that write is done.
+    assert sandboxes.wait_running(box, 10).status == "running"
     [sandbox] = sandboxes.list_sandboxes()
     assert sandbox.sign_ins == ()
     for env_var in ("OPENAI_API_KEY", "OPENROUTER_API_KEY"):
