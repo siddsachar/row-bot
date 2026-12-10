@@ -1005,6 +1005,7 @@ def test_minimax_model_facade_fetches_live_catalog_and_capabilities(monkeypatch)
         if len(calls) == 1:
             return _Response({
                 "data": [
+                    {"id": "MiniMax-M4"},
                     {"id": "MiniMax-M3", "display_name": "MiniMax-M3"},
                     {"id": "MiniMax-M2.7", "display_name": "MiniMax-M2.7"},
                 ],
@@ -1027,8 +1028,8 @@ def test_minimax_model_facade_fetches_live_catalog_and_capabilities(monkeypatch)
         }
         count = models.fetch_cloud_models("minimax")
 
-        # Its three listed models, three image models and four video models.
-        assert count == 10
+        # Its four listed models, three image models and four video models.
+        assert count == 11
         assert calls[0]["url"] == "https://api.minimax.io/anthropic/v1/models"
         assert calls[0]["params"] == {"limit": 100}
         assert calls[1]["params"] == {"limit": 100, "after_id": "MiniMax-M2.7"}
@@ -1036,6 +1037,11 @@ def test_minimax_model_facade_fetches_live_catalog_and_capabilities(monkeypatch)
         assert models.is_cloud_model("MiniMax-M3") is True
         assert models.get_cloud_provider("MiniMax-M3") == "minimax"
         assert models.get_cloud_model_context("MiniMax-M3") == 1_000_000
+        m4_snapshot = models._cloud_model_cache["MiniMax-M4"]["capabilities_snapshot"]
+        assert models.get_cloud_model_context("MiniMax-M4") == 1_000_000
+        assert "video" in m4_snapshot["input_modalities"]
+        assert snapshot_supports_surface(m4_snapshot, "vision") is True
+        assert snapshot_supports_surface(m4_snapshot, "video") is False
         m3_snapshot = models._cloud_model_cache["MiniMax-M3"]["capabilities_snapshot"]
         assert "chat" in m3_snapshot["tasks"]
         assert "image" in m3_snapshot["input_modalities"]

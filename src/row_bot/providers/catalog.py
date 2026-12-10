@@ -7,6 +7,7 @@ from row_bot.providers.capabilities import endpoint_values
 from row_bot.providers.models import (
     AuthMethod, ModelInfo, ModelModality, ModelTask, ProviderDefinition, TransportMode, gpt_generation)
 from row_bot.providers.minimax import ANTHROPIC_BASE_URL as MINIMAX_ANTHROPIC_BASE_URL
+from row_bot.providers.minimax import supports_multimodal_input
 from row_bot.providers.presets import PRESETS, preset_definition
 
 PROVIDER_DEFINITIONS: dict[str, ProviderDefinition] = {
@@ -598,7 +599,7 @@ def classify_model_capabilities(
                 if "video" in normalized:
                     input_modalities.add(ModelModality.VIDEO.value)
                     capabilities.add("video_input")
-        if lower.startswith("minimax-m3"):
+        if supports_multimodal_input(model_id):
             input_modalities.add(ModelModality.IMAGE.value)
             input_modalities.add(ModelModality.VIDEO.value)
             capabilities.add("vision")

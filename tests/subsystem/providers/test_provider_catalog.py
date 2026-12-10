@@ -1,7 +1,7 @@
-from row_bot.providers.capabilities import model_supports_surface
-from row_bot.providers.catalog import classify_model_capabilities, get_provider_definition, infer_provider_id, legacy_cache_to_model_infos, model_info_to_cache_entry
 import pytest
 
+from row_bot.providers.capabilities import model_supports_surface
+from row_bot.providers.catalog import classify_model_capabilities, get_provider_definition, infer_provider_id, legacy_cache_to_model_infos, model_info_to_cache_entry
 from row_bot.providers.models import ModelInfo, TransportMode
 from row_bot.providers.ollama import (
     is_ollama_cloud_offload_model,
@@ -86,15 +86,16 @@ def test_minimax_model_capabilities_classified_as_chat():
     assert classified["streaming"] is True
 
 
-def test_minimax_m3_capabilities_classified_as_vision_chat_not_video_generation():
+@pytest.mark.parametrize("model_id", ["MiniMax-M3", "MiniMax-M4"])
+def test_minimax_multimodal_models_support_vision_chat_not_video_generation(model_id):
     from row_bot.providers.capabilities import snapshot_supports_surface
     from row_bot.providers.models import ModelInfo
 
-    classified = classify_model_capabilities("minimax", "MiniMax-M3")
+    classified = classify_model_capabilities("minimax", model_id)
     info = ModelInfo(
         provider_id="minimax",
-        model_id="MiniMax-M3",
-        display_name="MiniMax-M3",
+        model_id=model_id,
+        display_name=model_id,
         context_window=1_000_000,
         transport=classified["transport"],
         capabilities=frozenset(classified["capabilities"]),
