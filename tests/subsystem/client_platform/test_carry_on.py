@@ -159,6 +159,9 @@ def test_a_repeat_carry_on_needs_a_clear_yes_from_the_stop_check(chat, stop_chec
     "The film is ready. Let me know if you'd like a shorter cut.",
     "The order allows only one change, so I'll hold off until you pick the exchange or the return.",
     "Here is the finished film, with the vertical cut beside it.",
+    # A server left running is the finished work, and a promise to tell the person is theirs to wait on (R8).
+    "The shop's server is running in the background at localhost:3000.",
+    "The render is running in the background. I'll let you know when it finishes.",
 ])
 def test_a_reply_that_hands_over_or_is_done_does_not_carry_on(chat, reply):
     fake = Recording(replied(reply, "only"), replied("unused", "extra"))
@@ -281,6 +284,9 @@ def test_the_persons_message_replaces_a_pending_carry_on(chat):
     # Stops from PawBench and Terminal-Bench (5 Dec): "Let me …" as the last words.
     "Now I have all the data needed. Let me generate the complete inline SVG score:",
     "The core issue is that the setup purges the database and its log. Let me fix the recovery flow properly.",
+    # R8 (6 Dec): work promised for when a background job ends, with nothing set to wake the chat.
+    "I've started the build in the background and will write done.txt after it finishes.",
+    "The export is running in the background; the report will be saved once the export has finished.",
 ])
 def test_a_reply_that_stops_mid_work_in_other_words_carries_on_when_the_model_agrees(chat, stop_check, reply):
     """S1 (18 Nov): the owner's real stops, which the narrower rule never caught; the chat's own model is asked
