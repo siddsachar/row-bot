@@ -78,3 +78,21 @@ def test_a_workflow_with_no_schedule_says_it_has_not_run(tool):
     assert "hasn't run yet" in reply
     scheduled = task_tool._task_create(name="Daily", prompts=["Say hi."], schedule="daily:09:00")
     assert "Task created successfully." in scheduled and "hasn't run" not in scheduled
+
+
+@pytest.mark.parametrize("target", ["", "default"])
+def test_a_channel_that_isnt_here_is_named_with_the_ones_that_are(tool, monkeypatch, target):
+    """F5′ (PawBench 227/233): "console" with no target was refused for its missing target, and the retry
+    guessed again; the reply names the channels set up here and the empty choice, and nothing is made."""
+    from row_bot.channels import registry
+    from tests.fixtures.channels import FakeChannel
+
+    tasks, task_tool = tool
+    monkeypatch.setattr(registry, "_channels", {"telegram": FakeChannel(name="telegram")})
+
+    reply = task_tool._task_create(name="Morning brief", prompts=["Brief me."], schedule="daily:08:00",
+                                   delivery_channel="console", delivery_target=target)
+
+    assert reply == ("Error creating task: There is no 'console' channel. Channels set up here: telegram. "
+                     "Leave delivery_channel empty to show results in Row-Bot only.")
+    assert tasks.list_tasks() == []

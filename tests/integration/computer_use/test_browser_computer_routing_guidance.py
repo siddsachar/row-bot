@@ -32,7 +32,9 @@ def test_computer_static_guidance_is_tool_bound_deduplicated_and_within_budget()
     # agreed 2,376 on 8 Dec; with T1's 42, 2,418). J-B's Product and Compare line adds 42 (Learning agreed
     # 2,460 on 8 Dec). Its "asked for pictures, draw it" words add 10 (the jacket acceptance test; Learning's
     # wording, 2,470 on 9 Dec).
-    assert len(_AGENT_GUIDELINES.split()) <= 2_470
+    # V9's wait, security-setting and saved-preference lines add 41 (Learning agreed 2,398 on 8 Dec; with J-A
+    # and J-B, 2,511 on 9 Dec).
+    assert len(_AGENT_GUIDELINES.split()) <= 2_511
     assert len((routing_line + " " + description + " " + guide.instructions).split()) <= 550
     assert description not in guide.instructions
     assert routing_line not in guide.instructions

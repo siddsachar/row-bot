@@ -93,7 +93,12 @@ _NEXT_STEP = re.compile(
     r"|\bI(?:'|’)m\s+now\s+[a-z]+ing\b|\bnext,?\s+I(?:'|’)m\s+[a-z]+ing\b"
     # "Let me …" at the reply's end (PawBench and Terminal-Bench runs, 5 Dec: "Let me generate the complete
     # inline SVG score:" and "Let me fix the recovery flow properly." ended runs with nothing written).
-    r"|\blet me\s+(?!know\b)[a-z]+",
+    r"|\blet me\s+(?!know\b)[a-z]+"
+    # Work promised for when a background job ends, with nothing set to wake the chat (R8, 6 Dec: "I've started
+    # the build in the background and will write done.txt after it finishes" ended a headless run as done).
+    r"|\bwill\s+(?!let you know\b|notify\b|tell you\b|report back\b)[a-z]+\b(?:[^.?!]|\.(?=\S)){0,80}?"
+    r"\b(?:after|once|when)\s+(?:it|that|this|they|the\s+\w+)\s+(?:(?:has|have)\s+)?"
+    r"(?:finishes|finished|finish|completes|completed|complete|ends|ended|is done|are done|(?:'|’)s done)\b",
     re.IGNORECASE)
 # The narrower R1 rule: what carries on when the check can't be asked (no model, a provider error), as before.
 _SURE_NEXT_STEP = re.compile(
