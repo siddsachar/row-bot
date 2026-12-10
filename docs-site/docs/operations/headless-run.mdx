@@ -68,7 +68,7 @@ The trajectory and `summary.json` list each refused action.
 
 ### The text a run adds
 
-The model reads Row-Bot's normal prompts. A headless run changes only four lines, the ones that would otherwise send it to a person:
+The model reads Row-Bot's normal prompts. A headless run adds one line to its tool-use rules: it doesn't look up a published benchmark task's hidden tests or reference solution; ordinary docs and library lookups, and the tests already in its workspace, are unaffected. It changes four more lines, the ones that would otherwise send it to a person:
 
 - the result of a refused action;
 - the answer to a question;

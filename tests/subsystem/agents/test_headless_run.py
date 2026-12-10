@@ -8,7 +8,8 @@ tools, driven by the headless run's own turn loop (``headless.run.drive``):
 - under Hands-off, it runs;
 - a question to the person goes on with its recommended option;
 - a provider error and the round ceiling end the run with their own exit codes;
-- the model reads the headless lines (``harness_text``) in a run, and the app's own lines in the app.
+- the model reads the headless lines (``harness_text``) in a run, and the app's own lines in the app;
+- only a run tells the model to solve a published benchmark task rather than look up its answers.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import pytest
 from langchain_core.tools import tool
 
 import row_bot.agent as agent_module
-from row_bot import agent_settings, approval_review, questions, threads
+from row_bot import agent_settings, approval_review, prompts, questions, threads
 from row_bot.application import conversation_followups
 from row_bot.approval_review import ReviewVerdict
 from row_bot.headless import atif
@@ -393,6 +394,29 @@ def test_a_run_with_nothing_to_wait_for_ends_at_once(monkeypatch, tmp_path, poll
     result, _, _ = _run(monkeypatch, tmp_path, says("Nothing to delete: old.txt isn't there."))
 
     assert (result.status, result.prompts, polls) == ("done", ["Delete old.txt"], [])
+
+
+def test_only_a_run_tells_the_model_to_solve_a_benchmark_task_rather_than_look_up_its_answers(monkeypatch,
+                                                                                              tmp_path):
+    """L1-7 (the owner, 10 Dec): scored harnesses fail a trial that reads hidden tests or the reference solution.
+    Chats never get the line, so a person automating their own coursework is untouched."""
+    _, run_model, _ = _run(monkeypatch, tmp_path, says("Done."))
+    turns, app_model = _turns(monkeypatch, says("Done."))
+    list(turns.send("Delete old.txt"))
+
+    assert prompts.COMMAND_LINE_RUN_GUIDELINE in str(run_model.seen[0][0].content)
+    assert app_model.seen and prompts.COMMAND_LINE_RUN_GUIDELINE not in str(app_model.seen[0][0].content)
+    assert harness_text()["lines"]["benchmark_task"] == prompts.COMMAND_LINE_RUN_GUIDELINE
+
+
+@pytest.mark.parametrize("small_context", [False, True])
+def test_a_runs_benchmark_line_reaches_both_prompt_sizes_and_ends_the_tool_use_rules(small_context):
+    with prompts.for_a_command_line_run():
+        prompt = prompts.get_agent_system_prompt(small_context=small_context)
+
+    rules = prompt[prompt.index("TOOL USE GUIDELINES:"):]
+    assert rules.index(prompts.COMMAND_LINE_RUN_GUIDELINE) > rules.index("look up information")
+    assert prompts.COMMAND_LINE_RUN_GUIDELINE not in prompts.get_agent_system_prompt(small_context=small_context)
 
 
 def test_the_conversation_is_a_valid_atif_trajectory_that_names_its_harness_text(monkeypatch, tmp_path):
