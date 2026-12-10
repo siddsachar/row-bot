@@ -130,19 +130,22 @@ def validate_delivery(channel_name: str | None, target: str | None) -> None:
     if not channel_name and not target:
         return
 
+    # A channel that isn't here is named first, with the ones set up (F5′, PawBench 5 Dec: "console" was
+    # refused, and the retry guessed again): results always show in Row-Bot, so empty is a real choice.
+    if channel_name and channel_name not in _channels:
+        names = ", ".join(channel.name for channel in configured_channels())
+        raise ValueError(
+            (f"There is no '{channel_name}' channel. Channels set up here: {names}. " if names
+             else f"There is no '{channel_name}' channel, and no channels are set up here. ")
+            + "Leave delivery_channel empty to show results in Row-Bot only."
+        )
+
     if channel_name and not target and channel_name != "telegram":
         raise ValueError(
             f"delivery_channel is '{channel_name}' but delivery_target is empty."
         )
     if target and not channel_name:
         raise ValueError("delivery_target is set but delivery_channel is empty.")
-
-    channel = _channels.get(channel_name)
-    if channel is None:
-        known = list(_channels.keys())
-        raise ValueError(
-            f"Unknown delivery channel '{channel_name}'. Registered: {known}"
-        )
 
     if channel_name == "telegram":
         return

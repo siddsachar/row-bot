@@ -211,6 +211,26 @@ PRIVATE_DATA_PATH_REFUSAL = (
     "can't read or change."
 )
 
+# The workspace itself is never deleted or moved away, at any approval level: not by ".", "", its own path or a
+# folder holding it. Its files and folders, named, are.
+_WHOLE_WORKSPACE_REFUSALS = {
+    "file_delete": ("file_path", "Error: You can't delete the whole workspace; delete the files you mean by name."),
+    "move_file": ("source_path", "Error: You can't move the whole workspace; move the files you mean by name."),
+}
+
+
+def _whole_workspace_refusal(operation: str, kwargs: dict, root_dir: str) -> str:
+    """The refusal when *operation* would delete or move the workspace folder itself, else ''."""
+
+    key, refusal = _WHOLE_WORKSPACE_REFUSALS.get(operation, ("", ""))
+    value = kwargs.get(key)
+    if not isinstance(value, str):
+        return ""
+    try:
+        return refusal if _within(Path(root_dir), _absolute(value, root_dir)) else ""
+    except (OSError, ValueError):
+        return ""
+
 
 # File operations that only read: outside the workspace they still ask, since they reach the person's
 # other files, but the card says reading.
@@ -406,6 +426,9 @@ def _wrap_tool_with_path_fix(tool, root_dir: str, *, card_tool: str = ""):
 
     def _wrapped(**kwargs):
         given_source = kwargs.get("source_path")
+        whole = _whole_workspace_refusal(operation, kwargs, root_dir)
+        if whole:
+            return whole
         # A path outside the workspace asks first (5.3.1 B1); inside it, paths are normalised.
         if any(isinstance(kwargs.get(key), str) and _is_outside_workspace(kwargs[key], root_dir)
                for key in _path_params):
