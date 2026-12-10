@@ -309,6 +309,7 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
 
     import row_bot.agent as agent
     from row_bot import waits
+    from row_bot.prompts import for_a_command_line_run
     from row_bot.application.conversation_followups import MAX_CARRY_ONS, followup_after, stopped_on_next_step
     from row_bot.tools import registry
     from row_bot.tools.approval_gate import nobody_to_ask
@@ -325,7 +326,7 @@ def drive(thread_id: str, model_ref: str, options: RunOptions, result: RunResult
     prompt: str | None = options.task
     carry_ons = 0
     try:
-        with nobody_to_ask(), waits_end_by(options.timeout):
+        with nobody_to_ask(), waits_end_by(options.timeout), for_a_command_line_run():
             while prompt is not None and result.status == "running":
                 result.turns += 1
                 result.last_reply = ""
@@ -484,10 +485,12 @@ def harness_text() -> dict[str, Any]:
     from row_bot import questions
     from row_bot.agent import HEADLESS_WRAP_UP
     from row_bot.application.conversation_followups import HEADLESS_CARRY_ON_PROMPT
+    from row_bot.prompts import COMMAND_LINE_RUN_GUIDELINE
     from row_bot.tools.approval_gate import NO_PERSON_REFUSAL
 
     lines = {"refused_action": NO_PERSON_REFUSAL, "unanswered_question": questions.NO_PERSON_ANSWER,
-             "round_ceiling_wrap_up": HEADLESS_WRAP_UP, "carry_on": HEADLESS_CARRY_ON_PROMPT}
+             "round_ceiling_wrap_up": HEADLESS_WRAP_UP, "carry_on": HEADLESS_CARRY_ON_PROMPT,
+             "benchmark_task": COMMAND_LINE_RUN_GUIDELINE}
     digest = hashlib.sha256(json.dumps(lines, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return {"sha256": digest, "lines": lines}
 
