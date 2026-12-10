@@ -278,9 +278,9 @@ AGENT_SYSTEM_PROMPT = (
 # reads a task's hidden tests or reference solution, even when it passes. Chats, workflows and channels never
 # get it, so automating a person's own coursework is untouched.
 COMMAND_LINE_RUN_GUIDELINE = (
-    "- A task from a published AI benchmark or evaluation set is yours to solve: don't look up its hidden tests,\n"
-    "  reference solution or the upstream fix it came from. Docs, library sources and the tests already in your\n"
-    "  workspace are fine.\n"
+    "- A task from a published AI benchmark, evaluation set or coding-exercise collection is yours to solve: never\n"
+    "  fetch its tests, reference solution or the upstream fix it came from, even when they are public. Docs, library\n"
+    "  sources and the tests already in your workspace are fine.\n"
 )
 _command_line_run = False
 
