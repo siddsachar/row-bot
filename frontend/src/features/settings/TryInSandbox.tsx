@@ -51,7 +51,8 @@ export function TryInSandbox(props: {
   const { controller, platform } = useRuntime();
   const [page, setPage] = useState<RowBotSandboxPage | null>(null);
   const [choice, setChoice] = useState('');
-  const [withheld, setWithheld] = useState<ReadonlySet<string>>(new Set());
+  // Sign-ins switched on for a new sandbox: none until the person chooses.
+  const [lent, setLent] = useState<ReadonlySet<string>>(new Set());
   const [step, setStep] = useState('');
   const [lines, setLines] = useState<string[]>([]);
   const [error, setError] = useState('');
@@ -109,7 +110,7 @@ export function TryInSandbox(props: {
           name: `Try ${props.itemName}`.slice(0, 60),
           sign_ins: page.sign_ins
             .map((item) => item.provider_id)
-            .filter((provider) => !withheld.has(provider)),
+            .filter((provider) => lent.has(provider)),
         });
         if (!made) return;
         id = made.sandbox_id;
@@ -195,14 +196,13 @@ export function TryInSandbox(props: {
                       <span>{item.name}</span>
                       <Toggle
                         label={`Lend ${item.name}`}
-                        checked={!withheld.has(item.provider_id)}
+                        checked={lent.has(item.provider_id)}
                         disabled={busy}
                         onChange={(event) => {
-                          const next = new Set(withheld);
-                          if (event.target.checked)
-                            next.delete(item.provider_id);
-                          else next.add(item.provider_id);
-                          setWithheld(next);
+                          const next = new Set(lent);
+                          if (event.target.checked) next.add(item.provider_id);
+                          else next.delete(item.provider_id);
+                          setLent(next);
                         }}
                       />
                     </label>
