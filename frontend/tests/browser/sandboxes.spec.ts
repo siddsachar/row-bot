@@ -49,10 +49,12 @@ test('Settings › Data makes an empty sandbox, with no pack to choose, and dele
   await expect(form.getByLabel('Starts with')).toHaveCount(0);
   await form.getByLabel('Name').fill('Demo shop');
   const lend = form.getByRole('group', { name: 'Sign-ins it may use' });
-  await expect(
-    lend.getByRole('switch', { name: 'Lend OpenAI API' }),
-  ).toBeChecked();
+  // Nothing is lent until the person switches it on.
+  const openai = lend.getByRole('switch', { name: 'Lend OpenAI API' });
+  await expect(openai).not.toBeChecked();
   await views(page, info, 'sandboxes-new', lend);
+  await openai.click();
+  await expect(openai).toBeChecked();
   await form.getByRole('button', { name: 'New sandbox' }).click();
   const row = section
     .getByRole('list', { name: 'Sandboxes' })
@@ -113,7 +115,7 @@ test('Settings › Data makes an empty sandbox, with no pack to choose, and dele
   await expect(row).toHaveCount(0);
 });
 
-test('a new sandbox copies the API keys it may use, borrows a ChatGPT sign-in and may use the Claude plan, copying neither', async ({
+test('a new sandbox lends no sign-in until the person switches it on, and says how each would reach it', async ({
   page,
 }, info) => {
   // A synthetic OpenAI key and ChatGPT sign-in, in memory only, and a Claude
@@ -137,15 +139,12 @@ test('a new sandbox copies the API keys it may use, borrows a ChatGPT sign-in an
         .getByText('Claude (your Claude plan)')
         .locator('xpath=ancestor::label'),
     ).toContainText('Your Claude app’s own sign-in, never copied');
-    await expect(
-      lend.getByRole('switch', { name: 'Lend Claude (your Claude plan)' }),
-    ).toBeChecked();
-    await expect(
-      lend.getByRole('switch', { name: 'Lend OpenAI API' }),
-    ).toBeChecked();
-    await expect(
-      lend.getByRole('switch', { name: 'Lend ChatGPT / Codex' }),
-    ).toBeChecked();
+    for (const name of [
+      'Lend Claude (your Claude plan)',
+      'Lend OpenAI API',
+      'Lend ChatGPT / Codex',
+    ])
+      await expect(lend.getByRole('switch', { name })).not.toBeChecked();
     await views(page, info, 'sandboxes-lent', lend);
     await page.setViewportSize(PHONE);
     await views(page, info, 'sandboxes-lent-phone', lend);

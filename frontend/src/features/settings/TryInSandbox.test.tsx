@@ -100,7 +100,7 @@ it('reuses a running sandbox: brings the item in and opens it', async () => {
   expect(platform.openExternal).toHaveBeenCalledWith('http://127.0.0.1:8300/x');
 });
 
-it('with none to reuse, makes one with the sign-ins left on, starts it, then brings the item in', async () => {
+it('with none to reuse, makes one lending only what the person switches on, starts it, then brings the item in', async () => {
   const { controller, platform } = setup([]);
   const dialog = await screen.findByRole('dialog', {
     name: 'Try Morning digest in a sandbox',
@@ -114,9 +114,9 @@ it('with none to reuse, makes one with the sign-ins left on, starts it, then bri
   expect(
     within(dialog).getByRole('group', { name: 'Sign-ins it may use' }),
   ).toHaveTextContent('Models on this computer work without a sign-in.');
-  await userEvent.click(
+  expect(
     within(dialog).getByRole('switch', { name: 'Lend OpenAI key' }),
-  );
+  ).not.toBeChecked();
   await userEvent.click(within(dialog).getByRole('button', { name: 'Try it' }));
   await vi.waitFor(() => expect(platform.openExternal).toHaveBeenCalled(), {
     timeout: 5000,

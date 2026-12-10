@@ -11,7 +11,8 @@ import { LOCAL_MODELS_NOTE } from './TryInSandbox';
  * Sandboxes (5.3.1 B4) in Settings › Data: a second Row-Bot on its own data
  * folder, port and workspace, starting empty, for trying the person's own
  * workflow, skill, plugin, MCP server or agent safely, or reproducing a
- * problem. A new one may use the sign-ins the person ticks (SB4: copied to its
+ * problem. A new one may use only the sign-ins the person switches on, none at
+ * first (SB4: copied to its
  * own keychain entry, kept by Reset, removed on Delete). Open signs the
  * person's browser in with a one-time link; Reset brings it back to its saved
  * starting point, else to empty.
@@ -40,8 +41,9 @@ export function SandboxSettings() {
   const [name, setName] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  // Sign-ins the person unticked for the next one: every one is ticked at first.
-  const [withheld, setWithheld] = useState<ReadonlySet<string>>(new Set());
+  // Sign-ins the person switched on for the next one: none at first, so
+  // nothing is lent or copied unless they choose it.
+  const [lent, setLent] = useState<ReadonlySet<string>>(new Set());
 
   const starting = page?.items.some((item) => item.status === 'starting');
   useEffect(() => {
@@ -148,12 +150,12 @@ export function SandboxSettings() {
                 </span>
                 <Toggle
                   label={`Lend ${item.name}`}
-                  checked={!withheld.has(item.provider_id)}
+                  checked={lent.has(item.provider_id)}
                   onChange={(event) => {
-                    const next = new Set(withheld);
-                    if (event.target.checked) next.delete(item.provider_id);
-                    else next.add(item.provider_id);
-                    setWithheld(next);
+                    const next = new Set(lent);
+                    if (event.target.checked) next.add(item.provider_id);
+                    else next.delete(item.provider_id);
+                    setLent(next);
                   }}
                 />
               </label>
@@ -168,9 +170,10 @@ export function SandboxSettings() {
                 name,
                 sign_ins: page.sign_ins
                   .map((item) => item.provider_id)
-                  .filter((id) => !withheld.has(id)),
+                  .filter((id) => lent.has(id)),
               });
               setName('');
+              setLent(new Set());
             })
           }
         >

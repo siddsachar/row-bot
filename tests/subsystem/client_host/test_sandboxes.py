@@ -776,6 +776,39 @@ def test_a_sandbox_made_without_the_claude_plan_never_runs_claude(fake_process, 
     assert claude_update.update_claude_code() == "no_plan"
 
 
+def test_a_sandbox_made_through_the_api_without_naming_sign_ins_is_lent_none(service, fake_process, lent, chatgpt,  # noqa: F811
+                                                                             monkeypatch):
+    """Every sign-in is the person's to lend: with keys, ChatGPT and the Claude plan all ready here, a new sandbox
+    asked for without naming any gets no copied key, no lent sign-in and no Claude plan."""
+    from row_bot.providers.lent_sign_ins import LENT_ENV
+
+    monkeypatch.setattr(claude_subscription, "check_claude_code", lambda: _READY)
+    claude_subscription.forget_claude_plan_status()
+    assert {item["provider_id"] for item in sandboxes.offered_sign_ins()} == {
+        "openai", "openrouter", "codex", "claude_subscription"}
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        made = client.post("/api/v1/row-bot-sandboxes", headers=headers, json={"name": "Trial"})
+        assert made.status_code == 200, made.text
+        assert made.json()["sign_ins"] == []
+        box = made.json()["sandbox_id"]
+        assert client.post(f"/api/v1/row-bot-sandboxes/{box}/start", headers=headers).status_code == 200
+
+    [sandbox] = sandboxes.list_sandboxes()
+    assert sandbox.sign_ins == ()
+    for env_var in ("OPENAI_API_KEY", "OPENROUTER_API_KEY"):
+        assert _sandbox_key(lent, box, env_var) is None, "no key copied in"
+    [process] = fake_process
+    assert LENT_ENV not in process.env and box not in sandboxes._LENDS, "nothing lent"
+    assert process.env[claude_subscription.NOT_OFFERED_ENV] == "1", "nor the Claude plan"
+    assert sandboxes.model(box) == "", "it starts with no model until the person signs in inside it"
+    written = json.dumps(process.env) + "".join(
+        path.read_text(encoding="utf-8", errors="ignore")
+        for path in sandboxes._folder(box).rglob("*") if path.is_file())
+    for secret in ("sk-proj-host", "sk-or-v1-host", "at-host", "rt-host"):
+        assert secret not in written
+
+
 # ── SB4: ChatGPT and Grok are lent while a sandbox runs, never copied ────────
 
 

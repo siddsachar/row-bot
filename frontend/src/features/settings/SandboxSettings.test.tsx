@@ -102,7 +102,7 @@ it('makes a new sandbox, empty: there is no pack to choose', async () => {
   });
 });
 
-it('lends a new sandbox only the sign-ins left switched on, and shows what each one uses', async () => {
+it('lends a new sandbox only the sign-ins the person switches on, none by default, and shows what each one uses', async () => {
   const { controller } = setup({
     items: [box({ sign_ins: ['OpenRouter'] })],
     sign_ins: [
@@ -141,18 +141,28 @@ it('lends a new sandbox only the sign-ins left switched on, and shows what each 
   expect(
     within(lend).getByText('Claude (your Claude plan)').closest('label'),
   ).toHaveTextContent('Your Claude app’s own sign-in, never copied');
-  expect(
-    within(lend).getByRole('switch', { name: 'Lend OpenAI API' }),
-  ).toBeChecked();
+  // Nothing is lent or copied until the person switches it on.
+  for (const toggle of within(lend).getAllByRole('switch'))
+    expect(toggle).not.toBeChecked();
   await userEvent.click(
-    within(lend).getByRole('switch', { name: 'Lend OpenAI API' }),
+    within(form).getByRole('button', { name: 'New sandbox' }),
+  );
+  expect(controller.createRowBotSandbox).toHaveBeenLastCalledWith({
+    name: '',
+    sign_ins: [],
+  });
+  await userEvent.click(
+    within(lend).getByRole('switch', { name: 'Lend OpenRouter' }),
+  );
+  await userEvent.click(
+    within(lend).getByRole('switch', { name: 'Lend ChatGPT / Codex' }),
   );
   await userEvent.click(
     within(form).getByRole('button', { name: 'New sandbox' }),
   );
-  expect(controller.createRowBotSandbox).toHaveBeenCalledWith({
+  expect(controller.createRowBotSandbox).toHaveBeenLastCalledWith({
     name: '',
-    sign_ins: ['openrouter', 'codex', 'claude_subscription'],
+    sign_ins: ['openrouter', 'codex'],
   });
 });
 
