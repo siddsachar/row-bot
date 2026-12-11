@@ -68,7 +68,14 @@ test('Hands-off is turned on once, on purpose, and reads in words while on', asy
   await expect(dialog).toContainText(
     'Conversations shared with other people stay on Auto',
   );
+  await expect(dialog).toContainText(
+    'Payments: only you can approve them, apart from an allowance you set yourself',
+  );
   await views(page, info, 'hands-off-dialog');
+  const size = page.viewportSize();
+  await page.setViewportSize(PHONE);
+  await views(page, info, 'hands-off-dialog-phone');
+  if (size) await page.setViewportSize(size);
   await dialog.getByRole('button', { name: 'Turn on', exact: true }).click();
   // Focus returns to the control; its hint is not part of the evidence.
   await page.evaluate(() =>

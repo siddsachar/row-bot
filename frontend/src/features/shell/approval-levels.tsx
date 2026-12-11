@@ -34,7 +34,7 @@ export const APPROVAL_LABELS: Record<ApprovalLevel, string> = {
 export const APPROVAL_DESCRIPTIONS: Record<ApprovalLevel, string> = {
   approve: 'Asks before anything that makes changes',
   auto: 'A reviewer approves what you asked for; the rest asks',
-  full: 'Nothing asks; every action runs and is recorded',
+  full: 'Only payments ask; every action runs and is recorded',
   block: 'Nothing that makes changes runs',
 };
 
@@ -74,8 +74,8 @@ export function FullAutonomyNotice() {
       <p>What it skips:</p>
       <ul>
         <li>
-          Every approval card: commands, file changes, messages and emails,
-          purchases and app actions
+          Every approval card: commands, file changes, messages and emails, and
+          app actions
         </li>
         <li>
           Actions an app&rsquo;s access says to ask about, even high-impact ones
@@ -88,6 +88,10 @@ export function FullAutonomyNotice() {
       </ul>
       <p>What stays in place:</p>
       <ul>
+        <li>
+          Payments: only you can approve them, apart from an allowance you set
+          yourself
+        </li>
         <li>
           Blocked commands, settings you&rsquo;ve switched off and apps you
           turned off in a chat
@@ -125,7 +129,7 @@ export function useConfirmFullAutonomy() {
       returnFocusTo,
       title: 'Turn on Hands-off?',
       description:
-        'With Hands-off on, every action runs without asking you. Only choose it for work you trust Row-Bot to do unattended.',
+        'With Hands-off on, every action but a payment runs without asking you. Only choose it for work you trust Row-Bot to do unattended.',
       content: <FullAutonomyNotice />,
       confirmLabel: 'Turn on',
       onConfirm,

@@ -1126,7 +1126,7 @@ export default function ComposerControls({
           label={`Approvals: ${approval}`}
           hint={
             mode === 'full'
-              ? 'Hands-off is on: nothing asks before it runs'
+              ? 'Hands-off is on: only payments ask before they run'
               : `Approvals: ${approval}`
           }
           variant="ghost"
