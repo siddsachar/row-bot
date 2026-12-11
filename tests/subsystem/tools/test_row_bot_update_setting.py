@@ -622,3 +622,17 @@ def test_memory_is_turned_off_from_its_own_page(profile, level, person, monkeypa
 
     [card] = person["cards"]
     assert card["change"]["where"] == "Settings › Memory" and card["change"]["href"] == "/settings/knowledge"
+
+
+def test_turning_memory_off_says_what_that_means_on_its_card(profile, level, person, monkeypatch):
+    from row_bot.tools import registry
+
+    monkeypatch.setattr(registry, "is_enabled", lambda name: True)
+    monkeypatch.setattr(registry, "set_enabled", lambda name, on: None)
+    person["answer"] = False
+
+    self_settings.change("tool_toggle", "memory:off")
+
+    [card] = person["cards"]
+    assert card["description"] == ("Memory: On → Off. Row-Bot stops remembering what it learns and recalling it; "
+                                   "what it remembers now is kept.")
