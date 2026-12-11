@@ -177,9 +177,30 @@ def _set_pending_image(value: str, name: str = "", role: str = "final") -> None:
             raise ValueError("generated_media_too_large")
     caches = current_caches()
     if caches is None:
+        if role == "working" and _keep_working_file(value, name):
+            return
         _last_generated_images.put(value)
     else:
         caches.pending_image, caches.pending_image_name, caches.pending_image_role = value, name, role
+
+
+def _keep_working_file(value: str, name: str) -> bool:
+    """A working file (a screenshot, a contact sheet) made outside a client turn's caches (a chat app's turn): kept
+    in its conversation's files by its name, as a client turn keeps it, so a later step finds it there. False with
+    no conversation, or when it couldn't be kept."""
+    from row_bot.tool_outputs import current_thread_id
+
+    thread_id = current_thread_id()
+    if not thread_id:
+        return False
+    try:
+        from row_bot.application.generated_media import _image
+
+        _image(thread_id, value, name, "working")
+        return True
+    except Exception as exc:
+        logger.info("A working picture couldn't be kept in its chat's files (%s)", type(exc).__name__)
+        return False
 
 
 def get_and_clear_last_image(thread_id: str | None = None) -> str | None:
