@@ -178,11 +178,11 @@ _WORKSPACE_SKILLS_SHOWN = 20
 _WORKSPACE_SKILL_BYTES = 256 * 1024
 
 
-def workspace_skills(root: pathlib.Path) -> list[tuple[str, str, str]]:
-    """The skills *root* keeps in ``WORKSPACE_SKILL_FOLDERS``: each one's name, description and SKILL.md path
-    relative to *root*, at most ``_WORKSPACE_SKILLS_SHOWN``. A linked, oversized or unreadable file, or one
-    without a name in its frontmatter, is left out."""
-    found: list[tuple[str, str, str]] = []
+def workspace_skills(root: pathlib.Path) -> list[tuple[str, str, str, str]]:
+    """The skills *root* keeps in ``WORKSPACE_SKILL_FOLDERS``: each one's name, description, SKILL.md path
+    relative to *root* and its text after the frontmatter, at most ``_WORKSPACE_SKILLS_SHOWN``. A linked,
+    oversized or unreadable file, or one without a name in its frontmatter, is left out."""
+    found: list[tuple[str, str, str, str]] = []
     for folder in WORKSPACE_SKILL_FOLDERS:
         base = root / folder
         if not base.is_dir() or base.is_symlink():
@@ -191,14 +191,16 @@ def workspace_skills(root: pathlib.Path) -> list[tuple[str, str, str]]:
             try:
                 if path.is_symlink() or not path.is_file() or path.stat().st_size > _WORKSPACE_SKILL_BYTES:
                     continue
-                match = _FRONTMATTER_RE.match(path.read_text(encoding="utf-8-sig"))
+                text = path.read_text(encoding="utf-8-sig")
+                match = _FRONTMATTER_RE.match(text)
                 meta = yaml.safe_load(match.group(1)) if match else None
             except (OSError, UnicodeDecodeError, yaml.YAMLError):
                 continue
             if not isinstance(meta, dict) or not meta.get("name"):
                 continue
             description = " ".join(str(meta.get("description") or "").split())
-            found.append((str(meta["name"]), description, path.relative_to(root).as_posix()))
+            found.append((str(meta["name"]), description, path.relative_to(root).as_posix(),
+                          text[match.end():].strip()))
             if len(found) >= _WORKSPACE_SKILLS_SHOWN:
                 return found
     return found
