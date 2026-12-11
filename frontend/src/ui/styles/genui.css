@@ -896,15 +896,12 @@ button.genui-product-photo:focus-visible {
 }
 .genui-gallery .genui-product-photo {
   width: min(100%, 72vh);
+}
+/* A photo shown takes its own shape; one still loading, or that couldn't be fetched, keeps the card's
+   square and its fill instead of an empty line. */
+.genui-gallery .genui-product-photo:not([data-state]) {
   aspect-ratio: auto;
   background: transparent;
-}
-/* One still loading, or that couldn't be fetched, keeps the gallery's square instead of an empty line. */
-.genui-gallery .genui-product-photo[data-state] {
-  aspect-ratio: 1;
-}
-.genui-gallery .genui-product-photo[data-state='missing'] {
-  background: var(--surface-hover);
 }
 .genui-gallery .genui-product-photo img {
   max-height: 72vh;
