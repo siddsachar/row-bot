@@ -164,6 +164,8 @@ const ERRORS: Record<string, string> = {
     'The voice service didn’t answer, so that stays on screen. Check your key in Settings › Voice.',
   cloud_key_missing:
     'A speech service key is missing. Add it in Settings › Voice.',
+  whisper_model_missing:
+    'Row-Bot needs a speech model to hear you. Set one up in Voice settings.',
 };
 
 /** Why the microphone could not start, as one of the codes above. */

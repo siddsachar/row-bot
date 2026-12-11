@@ -5,11 +5,13 @@ import {
   render,
   screen,
 } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import ConversationVoice from './ConversationVoice';
 import { startVoiceOnOpen } from './new-chat';
 import type { ClientController } from '../../api/controller';
+import type { ClientPlatform } from '../../platform';
+import { RuntimeContext } from '../../runtime';
 import { FakeAudio, FakeSocket, audioFrame } from '../voice/voice-test-fakes';
 import {
   setWakeListener,
@@ -64,7 +66,10 @@ const liveProviders = [
   live('grok', 'Grok Voice', 'xAI', 'about $0.08 a minute', false),
 ];
 
-function setup(extra: Record<string, unknown> = {}) {
+function setup(
+  extra: Record<string, unknown> = {},
+  wrapper: typeof MemoryRouter = MemoryRouter,
+) {
   audio.current = new FakeAudio();
   const sockets: FakeSocket[] = [];
   const controller = {
@@ -141,9 +146,7 @@ function setup(extra: Record<string, unknown> = {}) {
     focusComposer: vi.fn(),
     ...extra,
   };
-  const view = render(<ConversationVoice {...props} />, {
-    wrapper: MemoryRouter,
-  });
+  const view = render(<ConversationVoice {...props} />, { wrapper });
   return { controller, props, view, sockets };
 }
 
@@ -322,4 +325,61 @@ it('a chat opened from Home’s Talk starts voice once, when it can (D3)', async
   const third = setup();
   await act(async () => undefined);
   expect(third.controller.startTalk).not.toHaveBeenCalled();
+});
+
+function Place() {
+  const place = useLocation();
+  return <output aria-label="Place">{place.pathname + place.hash}</output>;
+}
+
+it('Talk before a speech model is set up says what to set up and opens Voice settings (R26)', async () => {
+  const runtime = {
+    controller: {} as ClientController,
+    platform: {} as ClientPlatform,
+  };
+  const { controller } = setup({}, ({ children }) => (
+    <RuntimeContext.Provider value={runtime}>
+      <MemoryRouter>
+        <Routes>
+          <Route
+            path="*"
+            element={
+              <>
+                {children}
+                <Place />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    </RuntimeContext.Provider>
+  ));
+  controller.startTalk.mockRejectedValueOnce(
+    Object.assign(new Error('conflict'), {
+      status: 409,
+      code: 'whisper_model_missing',
+    }),
+  );
+  await tapTalk();
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveTextContent(
+    'Row-Bot needs a speech model to hear you. Set one up in Voice settings.',
+  );
+  expect(alert).not.toHaveTextContent('Voice stopped working');
+  fireEvent.click(screen.getByRole('button', { name: 'Open Voice settings' }));
+  expect(screen.getByRole('status', { name: 'Place' })).toHaveTextContent(
+    '/settings/voice#dictation',
+  );
+});
+
+it('a voice failure with no setting to fix it offers no button', async () => {
+  const { controller } = setup();
+  controller.startTalk.mockRejectedValueOnce(
+    Object.assign(new Error('gone'), { status: 500, code: 'internal_error' }),
+  );
+  await tapTalk();
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Voice stopped working. End it and start again.',
+  );
+  expect(screen.queryByRole('button', { name: /^Open / })).toBeNull();
 });

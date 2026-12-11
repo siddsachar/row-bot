@@ -299,6 +299,24 @@
   background: var(--surface);
   box-shadow: var(--shadow-overlay);
 }
+/* With the setting that fixes it (R26): the words, then the button under them. */
+.conversation-voice-error:has(.error-fix) {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.conversation-voice-error .error-fix.button {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: var(--text-12);
+}
+@media (pointer: coarse) {
+  .conversation-voice-error .error-fix.button {
+    min-height: 44px;
+    height: 44px;
+  }
+}
 /* Live voice: what goes to the provider, said before its first use. */
 .voice-live-disclosure {
   position: absolute;
