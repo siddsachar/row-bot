@@ -173,8 +173,8 @@ test('using the computer yourself pauses Row-Bot, which goes on by itself once y
     .last();
   await trace.locator('summary.activity-summary').click();
   const paused = trace.getByText(
-    // The pause in your words, then what the step did after it.
-    /^Paused \d+ s while you used the computer · Nothing was done for this call/,
+    // The pause in your words; this step did nothing after it, and the model's words about that stay out.
+    /^Paused \d+ s while you used the computer$/,
   );
   await expect(paused).toHaveCount(1);
   await everywhere(page, info, 'computer-paused-after', () =>

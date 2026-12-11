@@ -492,9 +492,11 @@ export function computerPause(
     body,
   );
   if (!paused) return null;
+  const rest = body.slice(paused[0].length).trim();
   return {
     said: `Paused ${paused[1]} s while you used the computer`,
-    rest: body.slice(paused[0].length).trim(),
+    // A step that only looked again after the pause did nothing: its words are the model's, not the person's.
+    rest: /^Nothing was done for this call;/.test(rest) ? '' : rest,
   };
 }
 
