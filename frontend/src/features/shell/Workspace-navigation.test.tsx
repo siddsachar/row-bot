@@ -632,3 +632,78 @@ it('closes phone Search with its back arrow', async () => {
   expect(route()).toBe('/');
   await waitFor(() => expect(opener).toHaveFocus());
 });
+
+function renderChat(controller: ClientController) {
+  return render(
+    <MemoryRouter initialEntries={['/conversations/conversation-a']}>
+      <RuntimeContext.Provider
+        value={{ controller, platform: createFakePlatform() }}
+      >
+        <OverlayProvider>
+          <Workspace />
+        </OverlayProvider>
+      </RuntimeContext.Provider>
+    </MemoryRouter>,
+  );
+}
+
+it('a chat opened while Row-Bot isn’t answering shows the calm Reconnecting notice, and Try now picks it up (R12)', async () => {
+  vi.stubGlobal('innerWidth', 1440);
+  vi.stubGlobal('innerHeight', 900);
+  const transport = new FixtureTransport({ conversationCount: 2 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  transport.scenario = 'disconnected';
+  await controller.selectConversation('conversation-a');
+  renderChat(controller);
+  const notice = (await screen.findByText('Reconnecting…')).closest(
+    '[role="status"]',
+  ) as HTMLElement;
+  expect(notice).toHaveTextContent(
+    'Row-Bot isn’t answering yet. What you last saw is kept, and the chat picks up by itself when it’s back.',
+  );
+  expect(screen.queryByText('Connection interrupted')).toBeNull();
+  transport.scenario = 'normal';
+  await act(async () =>
+    fireEvent.click(within(notice).getByRole('button', { name: 'Try now' })),
+  );
+  await waitFor(() => expect(screen.queryByText('Reconnecting…')).toBeNull());
+  expect(controller.getSnapshot().status).toBe('ready');
+});
+
+it('a chat that keeps loading because Row-Bot stopped answering says so after ten seconds (R32a)', async () => {
+  vi.stubGlobal('innerWidth', 1440);
+  vi.stubGlobal('innerHeight', 900);
+  const waiting: (() => void)[] = [];
+  class FrozenTransport extends FixtureTransport {
+    frozen = false;
+    override async getConversation(id: string, signal?: AbortSignal) {
+      if (this.frozen)
+        await new Promise<void>((resolve) => waiting.push(resolve));
+      return super.getConversation(id, signal);
+    }
+  }
+  const transport = new FrozenTransport({ conversationCount: 2 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  transport.frozen = true;
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    void controller.selectConversation('conversation-a');
+    renderChat(controller);
+    expect(
+      (await screen.findAllByLabelText('Opening conversation')).length,
+    ).toBeGreaterThan(0);
+    await act(async () => vi.advanceTimersByTimeAsync(9000));
+    expect(screen.queryByText('Reconnecting…')).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(screen.getByText('Reconnecting…')).toBeVisible();
+    transport.frozen = false;
+    await act(async () => waiting.forEach((resolve) => resolve()));
+    await waitFor(() => expect(screen.queryByText('Reconnecting…')).toBeNull());
+  } finally {
+    vi.useRealTimers();
+  }
+});
