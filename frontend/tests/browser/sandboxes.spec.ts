@@ -460,7 +460,7 @@ test('a running sandbox’s row brings items in, uses one of its own here after 
   await expect(row).toHaveCount(0);
 });
 
-test('Try in a sandbox on a workflow brings it into the running sandbox and opens it, and New chat ▾ opens a running sandbox (X1)', async ({
+test('Try in a sandbox on a workflow says it opens in a new tab, brings it into the running sandbox, opens it and stays to show what it said, and New chat ▾ opens a running sandbox (X1, R3)', async ({
   page,
   context,
 }, info) => {
@@ -491,6 +491,9 @@ test('Try in a sandbox on a workflow brings it into the running sandbox and open
   await expect(
     sheet.getByRole('combobox', { name: 'Sandbox' }).locator('option:checked'),
   ).toHaveText('Café demo (running)');
+  await expect(sheet).toContainText(
+    'It opens in a new browser tab, signed in.',
+  );
   await views(page, info, 'try-in-sandbox', sheet);
   await sheet.getByRole('combobox', { name: 'Sandbox' }).selectOption('new');
   // A new one starts empty: only the sign-ins it may use are asked.
@@ -507,8 +510,15 @@ test('Try in a sandbox on a workflow brings it into the running sandbox and open
   const popup = context.waitForEvent('page');
   await sheet.getByRole('button', { name: 'Try it' }).click();
   await (await popup).waitForLoadState();
-  await expect(sheet).toHaveCount(0);
+  // R3: the sheet stays, saying where it opened and what Bring in said.
+  await expect(sheet).toContainText('Opened in a new browser tab.');
+  await expect(sheet).toContainText(`Brought workflow “${name}”.`);
+  await expect(sheet.getByRole('button', { name: 'Done' })).toBeFocused();
+  await expect(sheet.locator('.sandbox-items-said li').first()).toBeVisible();
   expect(opened).toEqual(['http://127.0.0.1:51234/']);
+  await views(page, info, 'try-in-sandbox-opened', sheet);
+  await sheet.getByRole('button', { name: 'Done' }).click();
+  await expect(sheet).toHaveCount(0);
 
   // The New chat menu lists the running sandbox, and Sandboxes… leads to them all.
   await page.goto('/app-v2/');
@@ -550,7 +560,17 @@ test('Try in a sandbox on a workflow brings it into the running sandbox and open
     .getByRole('combobox', { name: 'Sandbox' })
     .selectOption('new');
   await views(page, info, 'try-in-sandbox-new-phone', agentSheet);
-  await page.keyboard.press('Escape');
+  await agentSheet
+    .getByRole('combobox', { name: 'Sandbox' })
+    .selectOption({ label: 'Café demo (running)' });
+  const agentPopup = context.waitForEvent('page');
+  await agentSheet.getByRole('button', { name: 'Try it' }).click();
+  await (await agentPopup).waitForLoadState();
+  await expect(agentSheet).toContainText('Opened in a new browser tab.');
+  // By its name, as the sheet's title says it, never its slug.
+  await expect(agentSheet).toContainText(`Brought agent “${copy}”.`);
+  await views(page, info, 'try-in-sandbox-opened-phone', agentSheet);
+  await agentSheet.getByRole('button', { name: 'Done' }).click();
   await expect(agentSheet).toHaveCount(0);
   await library.getByRole('button', { name: `Delete ${copy}` }).click();
   await library

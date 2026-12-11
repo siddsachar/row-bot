@@ -2947,6 +2947,18 @@ def l34_sandbox_row(on: int = 1, x_fixture_token: str = Header(default="")) -> d
         Change("Step 2", "Draft a reply to each.", "Draft a reply to each, signed by the shop."),
         Change("Added step 3", "", "Flag any refund request.")], {}, "a" * 64,
         ["Not copied: its approval level in the sandbox (Hands-off)."])
+
+    def brought(ref: str) -> str:
+        # As the real Bring in says it: by the item's name, never its slug (R3).
+        kind, name = ref.split(":", 1)
+        if kind == "agent":
+            found = sandbox_items._host_agent(name)
+            name = found["display_name"] if found else name
+        elif kind == "skill":
+            found = sandbox_items._host_skill(name)
+            name = found.display_name if found else name
+        return f"Brought {kind} \u201c{name}\u201d."
+
     fakes = {
         (sandbox_chat, "signed_in"): lambda sandbox_id, work: work(None),
         (sandbox_chat, "busy"): lambda sandbox_id: True,
@@ -2959,8 +2971,7 @@ def l34_sandbox_row(on: int = 1, x_fixture_token: str = Header(default="")) -> d
         (sandbox_items, "offered_there"): lambda client: [
             Offered("workflow:Email replies", "workflow", "Email replies"),
             Offered("skill:shop-voice", "skill", "Shop voice")],
-        (sandbox_items, "bring"): lambda sandbox_id, refs, signed_in: [
-            f"Brought {ref.split(':', 1)[0]} \u201c{ref.split(':', 1)[1]}\u201d." for ref in refs],
+        (sandbox_items, "bring"): lambda sandbox_id, refs, signed_in: [brought(ref) for ref in refs],
         (sandbox_items, "keep_preview"): lambda sandbox_id, ref, signed_in: keep,
         (sandbox_items, "write"): lambda kept: None,
         # Its address with a one-time sign-in (X1 opens it); the spec answers that address.
