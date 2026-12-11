@@ -332,7 +332,7 @@ def test_skill_search_lists_every_skill_and_reads_which_are_active_when_it_runs(
     catalog = search.description
 
     active.add("writer")  # pinned, say: its instructions are in the conversation's prompt
-    assert search.description == catalog and "- writer [manual]" in catalog
+    assert search.description == catalog and "- writer:" in catalog
     found = json.loads(search.invoke({"query": "writer reviewer workflow", "limit": 5}))["results"]
     assert [result["skill_id"] for result in found] == ["reviewer"]
     assert "instructions" not in json.loads(load.invoke({"name": "writer"}))  # already in the prompt

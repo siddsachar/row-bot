@@ -166,11 +166,14 @@ def _manifest_lines(records: Sequence[Any], *, with_description: bool) -> list[s
     for record in sorted(records, key=lambda item: (str(item.name).casefold(), str(item.name))):
         name = normalize_catalog_text(str(record.name))
         source = normalize_catalog_text(str(record.source))
+        # Row-Bot's own skills ("manual") go untagged: the tag said nothing on every line. A plugin's, an
+        # app's or a channel's keep theirs.
+        entry = f"- {name}" if source == "manual" else f"- {name} [{source}]"
         if with_description:
             description = normalize_catalog_text(str(record.description), description=True)[:180]
-            lines.append(f"- {name} [{source}]: {description}" if description else f"- {name} [{source}]")
+            lines.append(f"{entry}: {description}" if description else entry)
         else:
-            lines.append(f"- {name} [{source}]")
+            lines.append(entry)
     return lines
 
 
