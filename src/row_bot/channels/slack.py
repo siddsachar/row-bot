@@ -310,15 +310,15 @@ def _run_agent_sync(user_text: str, config: dict,
     captured_images: list[bytes] = []
     captured_video_paths: list[str] = []
     if used_vision:
-        img = grab_vision_capture()
+        img = grab_vision_capture(config)
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = grab_generated_image()
+        img = grab_generated_image(config)
         if img:
             captured_images.append(img)
     if used_video_gen:
-        vid_path = grab_generated_video()
+        vid_path = grab_generated_video(config)
         if vid_path:
             captured_video_paths.append(vid_path)
     return answer or "_(No response)_", interrupt_data, captured_images, captured_video_paths
@@ -387,15 +387,15 @@ def _resume_agent_sync(
     captured_images: list[bytes] = []
     captured_video_paths: list[str] = []
     if used_vision:
-        img = grab_vision_capture()
+        img = grab_vision_capture(config)
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = grab_generated_image()
+        img = grab_generated_image(config)
         if img:
             captured_images.append(img)
     if used_video_gen:
-        vid_path = grab_generated_video()
+        vid_path = grab_generated_video(config)
         if vid_path:
             captured_video_paths.append(vid_path)
     return answer or "_(No response)_", interrupt_data, captured_images, captured_video_paths

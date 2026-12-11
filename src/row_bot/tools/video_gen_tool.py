@@ -58,6 +58,7 @@ from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
 from row_bot.tools.base import BaseTool
+from row_bot.tool_outputs import ConversationSlots
 from row_bot.tools import registry
 
 logger = logging.getLogger(__name__)
@@ -337,8 +338,9 @@ def _normalize_xai_params(
 
 
 # ── Side-channel for generated videos ────────────────────────────────────
-# The streaming layer reads and clears this after generate/animate calls.
-_last_generated_video: dict | None = None  # {path, filename, provider, model, duration, mode}
+# Outside a client turn's caches (a chat app's turn, Designer), the video is kept under its conversation and only
+# that conversation takes it (R17). {path, filename, provider, model, duration, mode}
+_last_generated_videos = ConversationSlots()
 _strict_output: contextvars.ContextVar[tuple[str, Callable[[], None], Callable[[bytes], str]] | None] = contextvars.ContextVar(
     "strict_video_generation_output", default=None)
 
@@ -392,26 +394,22 @@ def video_output_override(directory: str | Path, filename: str | None = None) ->
 
 def _set_pending_video(value: dict) -> None:
     from row_bot.application.attachment_context import current_caches
-    global _last_generated_video
     caches = current_caches()
     if caches is None:
-        _last_generated_video = value
+        _last_generated_videos.put(value)
     else:
         caches.pending_video = value
 
 
-def get_and_clear_last_video() -> dict | None:
-    """Return and clear the pending generated video metadata, if any."""
-    global _last_generated_video
+def get_and_clear_last_video(thread_id: str | None = None) -> dict | None:
+    """Return and clear the pending generated video, if any: *thread_id*'s (default: the running conversation's)."""
     from row_bot.application.attachment_context import current_caches
     caches = current_caches()
     if caches is not None:
         vid = caches.pending_video
         caches.pending_video = None
         return vid
-    vid = _last_generated_video
-    _last_generated_video = None
-    return vid
+    return _last_generated_videos.take(thread_id)
 
 
 # ── Provider resolution ──────────────────────────────────────────────────

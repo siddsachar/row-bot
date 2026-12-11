@@ -121,6 +121,36 @@ def current_thread_id() -> str:
     return ""
 
 
+class ConversationSlots:
+    """The newest item each conversation left (a capture, a made picture or video), for its own reply only.
+
+    A chat app's reply attaches what its turn's tools made from here (R17): an item is kept under the conversation
+    whose tool made it and only that conversation takes it, so one chat's picture never reaches another's reply.
+    """
+
+    _KEEP = 16
+
+    def __init__(self) -> None:
+        import threading
+
+        self._items: dict[str, Any] = {}
+        self._lock = threading.Lock()
+
+    def put(self, value: Any) -> None:
+        thread_id = current_thread_id()
+        with self._lock:
+            self._items.pop(thread_id, None)
+            self._items[thread_id] = value
+            while len(self._items) > self._KEEP:
+                self._items.pop(next(iter(self._items)))
+
+    def take(self, thread_id: str | None = None) -> Any:
+        """This conversation's item (``None``: the running one's), removed; never another conversation's."""
+        key = current_thread_id() if thread_id is None else str(thread_id)
+        with self._lock:
+            return self._items.pop(key, None)
+
+
 def _thread_folder(thread_id: str | None) -> Path:
     tid = current_thread_id() if thread_id is None else thread_id
     return outputs_root() / thread_folder_name(tid)

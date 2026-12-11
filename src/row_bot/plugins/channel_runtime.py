@@ -642,6 +642,7 @@ async def _collect_agent_turn(
     turn = await _consume_stream_events(
         events_factory,
         callbacks,
+        config=config,
         use_stream=use_stream,
         # Buffer Agent-capable turns so the shared completion guard can classify
         # this parent pass before its real model-authored output is delivered.
@@ -671,6 +672,7 @@ async def _consume_stream_events(
     *,
     use_stream: bool,
     deliver_final: bool,
+    config: dict | None = None,
     update_interval_seconds: float = 1.5,
     min_update_chars: int = 40,
 ) -> _AgentTurn:
@@ -750,6 +752,7 @@ async def _consume_stream_events(
         answer = "_(No response)_"
 
     generated_files = _capture_generated_files(
+        config,
         used_vision=used_vision,
         used_image_gen=used_image_gen,
         used_video_gen=used_video_gen,
@@ -780,6 +783,7 @@ def _tool_names(payload: Any) -> tuple[str, str]:
 
 
 def _capture_generated_files(
+    config: dict | None,
     *,
     used_vision: bool,
     used_image_gen: bool,
@@ -794,15 +798,15 @@ def _capture_generated_files(
         )
 
         if used_vision:
-            image = grab_vision_capture()
+            image = grab_vision_capture(config)
             if image:
                 files.append(_save_channel_output(image, "vision.png"))
         if used_image_gen:
-            image = grab_generated_image()
+            image = grab_generated_image(config)
             if image:
                 files.append(_save_channel_output(image, "generated-image.png"))
         if used_video_gen:
-            video_path = grab_generated_video()
+            video_path = grab_generated_video(config)
             if video_path:
                 files.append(str(video_path))
     except Exception:

@@ -475,7 +475,10 @@ class VisionService:
         self._camera_index: int = saved.get("camera_index", 0)
         self._enabled: bool = saved.get("enabled", True)
         self._lock = threading.Lock()
-        self.last_capture: Optional[bytes] = None  # most recent JPEG frame
+        from row_bot.tool_outputs import ConversationSlots
+
+        # The newest frame each conversation's tool looked at, for that conversation's chat-app reply (R17).
+        self.captures = ConversationSlots()
 
     # ── Properties ───────────────────────────────────────────────────────
     @property
@@ -522,14 +525,14 @@ class VisionService:
         """Capture a JPEG frame from the configured camera."""
         frame = capture_frame(self._camera_index)
         if frame is not None:
-            self.last_capture = frame
+            self.captures.put(frame)
         return frame
 
     def screenshot(self) -> Optional[bytes]:
         """Capture a screenshot of the primary monitor."""
         shot = capture_screenshot()
         if shot is not None:
-            self.last_capture = shot
+            self.captures.put(shot)
         return shot
 
     def cannot_see(self, chat_model: str | None = None) -> str:
@@ -749,7 +752,7 @@ class VisionService:
             return f"Failed to read image file '{file_path}': {exc}"
         if not data:
             return f"Image file is empty: {file_path}"
-        self.last_capture = data
+        self.captures.put(data)
         return self.analyze(data, question)
 
     @staticmethod
