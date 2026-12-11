@@ -92,6 +92,7 @@ export function FullAutonomyNotice() {
           Payments: only you can approve them, apart from an allowance you set
           yourself
         </li>
+        <li>Your workspace folder itself is never deleted or moved</li>
         <li>
           Blocked commands, settings you&rsquo;ve switched off and apps you
           turned off in a chat

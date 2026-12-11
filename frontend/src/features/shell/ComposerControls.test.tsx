@@ -605,6 +605,12 @@ it('asks once before Hands-off, then turns it on with the confirmation', async (
       'Payments: only you can approve them, apart from an allowance you set yourself',
     ),
   ).toBeVisible();
+  // The workspace folder itself stays too: the file tools never delete or move it, at any level.
+  expect(
+    within(stays).getByText(
+      'Your workspace folder itself is never deleted or moved',
+    ),
+  ).toBeVisible();
   await act(async () =>
     fireEvent.click(within(dialog).getByRole('button', { name: 'Turn on' })),
   );
