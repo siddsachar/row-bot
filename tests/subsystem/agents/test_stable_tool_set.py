@@ -113,7 +113,7 @@ def test_the_graph_and_its_tools_stay_byte_stable_across_media_app_and_skill_tur
     after_load = _graph(conversation)
     assert after_load is first and _tools_block(after_load) == block
     catalog = _bound_tools(first)["skill_search"].description
-    assert "- reviewer [manual]" in catalog and "- writer [manual]" in catalog  # active or not, always listed
+    assert "- reviewer:" in catalog and "- writer:" in catalog  # active or not, always listed
     assert len(conversation.agent._agent_cache) == 1
 
 
@@ -241,7 +241,7 @@ def test_developer_tools_and_workflows_come_with_a_code_folder(tmp_path, monkeyp
     assert "developer_read_file" in with_folder
     guides = skills.get_skills_prompt([], active_tool_names=agent._current_effective_tool_parent_names_var.get())
     assert "Developer Tool Guide" in guides and "# Developer Coding" not in guides
-    assert "- developer_coding [manual]" in with_folder["skill_search"].description
+    assert "- developer_coding:" in with_folder["skill_search"].description
     loaded = json.loads(with_folder["skill_load"].invoke(
         {"name": "developer_coding"}, config={"configurable": {"thread_id": "developer-folder"}}))
     assert loaded["ok"] is True and "# Developer Coding" in loaded["instructions"]
