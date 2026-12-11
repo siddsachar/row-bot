@@ -6524,7 +6524,9 @@ export class ClientController {
     this.noticeListeners.clear();
     this.lifetime.abort();
     this.selection.abort();
-    this.transport.clearSession();
+    // Leaving the page (it closed, or a sign-in page took over its tab) keeps a sign-in it started going on
+    // the server, which finishes it whether or not a page is open (B342, R22). Only an ended session cancels it.
+    this.transport.clearSession(true);
     this.listeners.clear();
     this.commandClaims.clear();
     this.seen.clear();
