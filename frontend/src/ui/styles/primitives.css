@@ -217,6 +217,10 @@ time {
   color: var(--text-disabled);
   opacity: 0.55;
 }
+/* A ghost one stays borderless: .button:disabled's border made a disabled icon look boxed, heavier than live ones. */
+.button.ghost.icon-action:disabled {
+  border-color: transparent;
+}
 @media (pointer: coarse) {
   .button.icon-action,
   .button.icon-action-sm {
