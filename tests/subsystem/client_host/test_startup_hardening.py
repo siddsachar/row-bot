@@ -932,7 +932,7 @@ def test_direct_native_mode_writes_window_state(tmp_path, monkeypatch):
     monkeypatch.delenv("ROW_BOT_HOST", raising=False)
     monkeypatch.setattr(launcher, "_launch_event", lambda event, **fields: events.append((event, fields)))
     monkeypatch.setattr(launcher, "_maybe_start_ollama", lambda **_kwargs: None)
-    monkeypatch.setattr(launcher, "_select_app_port", lambda preferred: (8092, False))
+    monkeypatch.setattr(launcher, "_select_app_port", lambda preferred: 8092)
     monkeypatch.setattr(launcher, "_claim_early_splash", lambda: None)
     monkeypatch.setattr(launcher, "_show_splash", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(launcher, "_stop_launcher_helper", lambda *_args, **_kwargs: None)
@@ -1014,7 +1014,7 @@ def test_direct_mode_honours_saved_native_preference(tmp_path, monkeypatch, save
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(launcher, "_launch_event", lambda event, **fields: events.append((event, fields)))
     monkeypatch.setattr(launcher, "_maybe_start_ollama", lambda **_kwargs: None)
-    monkeypatch.setattr(launcher, "_select_app_port", lambda preferred: (8093, False))
+    monkeypatch.setattr(launcher, "_select_app_port", lambda preferred: 8093)
     monkeypatch.setattr(launcher, "_claim_early_splash", lambda: None)
     monkeypatch.setattr(launcher, "_stop_launcher_helper", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(launcher, "_wait_for_server", lambda *_args, **_kwargs: True)
@@ -1212,6 +1212,16 @@ def test_the_tray_and_the_watchdog_never_both_start_a_stopped_server(monkeypatch
     assert server.calls == ["stop", "start"] and opened == [8193], "started once, then opened"
 
 
+def test_the_tray_tooltip_names_a_profile_that_is_not_the_default(tmp_path, monkeypatch):
+    """Several Row-Bots side by side all read "Row-Bot — running"; each names its data folder (R27 follow-up)."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "profiles" / "general"))
+    assert launcher._tray_title("running") == "Row-Bot (general) — running"
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / ".row-bot"))
+    assert launcher._tray_title("stopped") == "Row-Bot — stopped", "the default profile needs no name"
+
+
 def test_crash_restarts_are_counted_over_ten_minutes():
     now = [0.0]
     crashes = launcher._CrashRestarts(clock=lambda: now[0])
@@ -1265,7 +1275,7 @@ def test_direct_restart_reloads_durable_host_when_cli_host_was_omitted(monkeypat
     monkeypatch.setattr(
         launcher,
         "_select_app_port",
-        lambda preferred: (preferred, False),
+        lambda preferred: preferred,
     )
     monkeypatch.setattr(launcher, "_claim_early_splash", lambda: None)
     monkeypatch.setattr(launcher, "_RowBotProcess", FakeServer)
