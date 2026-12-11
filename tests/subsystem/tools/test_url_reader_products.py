@@ -114,6 +114,21 @@ def test_a_brand_already_in_the_name_is_not_repeated(web, chat):
     assert block.splitlines()[1] == "name: KILN & CO Stoneware Teapot"
 
 
+def test_a_shop_s_html_escaped_names_are_read_as_text_by_the_model_and_the_card(web, chat):
+    from row_bot import product_reader
+
+    escaped = {**TEAPOT, "name": "Men&#x27;s&#x20;Downpour&#x20;Waterproof&#x20;Jacket", "brand": "Rab &amp; Co",
+               "offers": {**TEAPOT["offers"], "seller": {"name": "Outdoor&nbsp;Shop"}}}
+
+    block = _block(_read(web, "https://shop.example/jackets/downpour", _page(json_ld=escaped)))
+
+    assert block.splitlines()[1] == "name: Men's Downpour Waterproof Jacket (Rab & Co)"
+    assert "retailer: Outdoor Shop" in block
+    product_id = block.splitlines()[0].removeprefix("PRODUCT ")
+    card = product_reader.view(chat, product_id)
+    assert (card["name"], card["brand"]) == ("Men's Downpour Waterproof Jacket", "Rab & Co")
+
+
 def test_og_product_tags_stand_in_when_the_page_has_no_structured_data(web, chat):
     meta = ('<meta property="og:type" content="product"><meta property="og:title" content="Linen Tea Towel">'
             '<meta property="og:site_name" content="Kitchen Corner">'

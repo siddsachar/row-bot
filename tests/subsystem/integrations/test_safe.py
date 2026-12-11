@@ -204,6 +204,34 @@ def test_redirect_budget_is_enforced(http):
     assert len(sent) == 3
 
 
+@pytest.mark.parametrize(("url", "rule"), [
+    ("http://catalog.example/a", "not_https"), ("https://catalog.example/a#part", "fragment"),
+    ("https://catalog.example:8443/a", "port"), ("https://user@catalog.example/a", "credentials"),
+    ("https://elsewhere.example/a", "unreviewed_host"),
+])
+def test_a_refusal_keeps_the_caller_s_code_and_names_the_rule(http, url, rule):
+    sent = http(lambda request: httpx.Response(200, content=b"{}"))
+    with pytest.raises(ValueError, match="^refused$") as refusal:
+        safe.fetch(url, hosts=ALLOWED, max_bytes=10, refused="refused")
+    assert refusal.value.reason == rule
+    assert sent == []
+
+
+def test_redirect_encoding_and_size_refusals_name_their_rule(http):
+    http(lambda request: {
+        "/loop": httpx.Response(302, headers={"location": "/loop"}),
+        "/gzip": httpx.Response(200, headers={"content-encoding": "gzip"}, content=b"\x1f\x8b"),
+        "/big": httpx.Response(200, content=b"x" * 11),
+    }[request.url.path])
+    rules = []
+    for path in ("/loop", "/gzip", "/big"):
+        with pytest.raises(ValueError) as refusal:
+            safe.fetch(f"https://catalog.example{path}", hosts=ALLOWED, max_bytes=10, redirects=1, too_large="big")
+        rules.append((str(refusal.value), refusal.value.reason))
+    assert rules == [("package_source_not_supported", "redirect_budget"),
+                     ("package_source_not_supported", "content_encoding"), ("big", "too_large")]
+
+
 @pytest.mark.parametrize(("value", "expected"), [
     ("https://example.com/a?b=c", "https://example.com/a?b=c"), (" https://example.com ", "https://example.com"),
     ("http://example.com", ""), ("https://user@example.com", ""), ("https://u:p@example.com", ""),
