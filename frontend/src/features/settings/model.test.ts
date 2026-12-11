@@ -224,7 +224,7 @@ describe('settings navigation metadata', () => {
     for (const [old, label] of [
       ['accent', 'Colour theme'],
       ['embedding', 'Search model'],
-      ['whisper', 'Speech model'],
+      ['whisper', 'Speech models'],
       ['log level', 'Log detail'],
       ['shell', 'Run commands'],
       ['memory graph', 'Graph health'],

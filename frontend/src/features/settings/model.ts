@@ -503,9 +503,10 @@ export const settingsRows: SettingsRow[] = [
   { leaf: 'voice', anchor: 'dictation', label: 'Dictation' },
   {
     leaf: 'voice',
-    anchor: 'local.whisper_model',
-    label: 'Speech model',
-    keywords: 'whisper model size transcription',
+    anchor: 'speech-models',
+    label: 'Speech models',
+    keywords:
+      'whisper sensevoice faster streaming model size transcription download',
   },
   {
     leaf: 'voice',

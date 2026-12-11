@@ -177,7 +177,13 @@ test('a downloaded voice model is removed from Voice settings after a confirm', 
     await expect(
       page.getByRole('button', { name: 'Remove the Kokoro voices' }),
     ).toHaveCount(0);
-    await expect(kokoro).toContainText('Not installed');
+    // Removed, it leaves Advanced and Set up voice offers it again.
+    await expect(kokoro).toHaveCount(0);
+    await expect(
+      page
+        .getByRole('region', { name: 'Set up voice' })
+        .getByRole('button', { name: 'Install Kokoro TTS' }),
+    ).toBeVisible();
   } finally {
     await fixture(page, '/__v8_fixture/kokoro/fresh');
   }

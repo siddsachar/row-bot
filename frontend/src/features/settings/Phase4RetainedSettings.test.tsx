@@ -571,9 +571,10 @@ it('renders real voice controls without probing a device or provider', async () 
   expect(screen.queryByLabelText('Read replies aloud')).toBeNull();
   expect(screen.queryByLabelText('Auto-speak voice responses')).toBeNull();
   fireEvent.click(screen.getByText('Advanced'));
-  expect(screen.getByText('Whisper base')).toBeVisible();
-  expect(screen.getByText('SenseVoice')).toBeVisible();
+  // Advanced lists what is downloaded, to remove: Kokoro here, not the Whisper still to install.
   expect(screen.getByText('Kokoro')).toBeVisible();
+  expect(screen.queryByText('Whisper base')).toBeNull();
+  expect(screen.getByText('SenseVoice')).toBeVisible();
   // Live voice: each front's price, who hears the audio, and whether its key is saved.
   expect(screen.getByText('Key saved')).toBeVisible();
   expect(screen.getByText('Needs your Google API key')).toBeVisible();
@@ -582,7 +583,6 @@ it('renders real voice controls without probing a device or provider', async () 
       /About \$0\.02 a minute \(Google’s prices, 22 Nov 2026\)\. Your voice, the chat’s recent messages, the agent profile’s name and a few related memories go to Google \(no memories in an incognito chat\)\./,
     ),
   ).toBeVisible();
-  expect(screen.getAllByText(/Not checked/).length).toBeGreaterThan(0);
   expect(
     screen.queryByRole('button', {
       name: /OpenAI Realtime API key/,
@@ -627,9 +627,9 @@ it('keeps OpenAI Realtime’s voice under Live voice and hides uninstalled local
   expect(screen.getByLabelText('Live captions')).toBeChecked();
   expect(screen.getByLabelText('When you pause')).toHaveValue('normal');
   expect(screen.getByLabelText('Realtime voice')).toHaveValue('alloy');
-  // Kokoro's install is a text action in the Read aloud row's status line.
-  expect(screen.getByText('Kokoro isn’t installed yet')).toBeVisible();
-  expect(screen.getByText('Kokoro voice')).toBeVisible();
+  // Kokoro's install waits in Set up voice at the top, not in Read aloud.
+  const setup = screen.getByRole('region', { name: 'Set up voice' });
+  expect(within(setup).getByText('Voice')).toBeVisible();
   expect(screen.queryByLabelText('Speech speed')).toBeNull();
   const install = screen.getByRole('button', { name: 'Install Kokoro TTS' });
   expect(install).toHaveTextContent('Install');
@@ -642,6 +642,51 @@ it('keeps OpenAI Realtime’s voice under Live voice and hides uninstalled local
     }),
     expect.any(AbortSignal),
   );
+});
+
+it('Set up voice installs what Talk and Read aloud still need, then goes away (audit #1)', () => {
+  mutation.page = 'voice';
+  const voice = (whisper: boolean, kokoro: boolean) => (
+    <MemoryRouter>
+      <VoiceSnapshotPanel
+        snapshot={{
+          ...snapshot.voice,
+          local: { ...snapshot.voice.local, whisper_installed: whisper },
+          tts: { ...snapshot.voice.tts, installed: kokoro },
+        }}
+        conversationId="conversation-a"
+        mutation={mutation}
+      />
+    </MemoryRouter>
+  );
+  const view = render(voice(false, false));
+  const setup = screen.getByRole('region', { name: 'Set up voice' });
+  // One place to install both, and not again further down.
+  expect(
+    within(setup).getByRole('button', { name: /^Install Whisper/ }),
+  ).toBeVisible();
+  expect(
+    screen.getAllByRole('button', { name: /^Install Whisper/ }),
+  ).toHaveLength(1);
+  expect(
+    screen.getAllByRole('button', { name: 'Install Kokoro TTS' }),
+  ).toHaveLength(1);
+  fireEvent.click(
+    within(setup).getByRole('button', { name: /^Install Whisper/ }),
+  );
+  expect(mutation.review).toHaveBeenCalledWith(
+    expect.objectContaining({ page: 'voice', field: 'whisper.install' }),
+    expect.any(AbortSignal),
+  );
+  view.rerender(voice(true, false));
+  expect(
+    within(screen.getByRole('region', { name: 'Set up voice' })).queryByRole(
+      'button',
+      { name: /^Install Whisper/ },
+    ),
+  ).toBeNull();
+  view.rerender(voice(true, true));
+  expect(screen.queryByRole('region', { name: 'Set up voice' })).toBeNull();
 });
 
 function renderVoiceWith(speechTest: (signal: AbortSignal) => Promise<Blob>) {

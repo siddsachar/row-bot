@@ -2327,6 +2327,10 @@ export function VoiceSnapshotPanel({
   const talkOnly = !remoteTalk && streamingTalk && missingSpeech;
   // Elsewhere the person talks on their own device; only the speech model runs where Row-Bot runs (U7).
   const here = place.kind === 'this_computer';
+  const phone = usePhone();
+  // Set up voice (audit #1): what Talk, Dictate and Read aloud still need, in one place at the top.
+  const setupSpeech = missingSpeech && !talkOnly;
+  const setupVoice = !snapshot.tts.installed && !cloudSpeak?.key_saved;
   // A server too small for local speech-to-text (U8): its size ("2 GB"); '' with room or no limit.
   const small = useSmallServer();
   const needsBigger = small
@@ -2381,6 +2385,58 @@ export function VoiceSnapshotPanel({
                   ? 'Talk on this computer'
                   : `Talk transcribed on ${place.name}`}
       </SettingsStatus>
+      {(setupSpeech || setupVoice) && (
+        <SettingsGroup
+          title="Set up voice"
+          anchor="voice-setup"
+          note={
+            here
+              ? 'Each downloads once, then works offline.'
+              : `Each downloads once to ${place.noun}.`
+          }
+        >
+          {setupSpeech && (
+            <SettingsItem
+              label="Speech model"
+              help={`Whisper ${size}, so Row-Bot hears you in Talk and Dictate.`}
+              icon={<Mic size={16} aria-hidden />}
+              bind={false}
+              control={
+                <ReviewedSettingsAction
+                  mutation={mutation}
+                  field="whisper.install"
+                  label={`Install Whisper ${size}`}
+                  text="Install"
+                  variant="primary"
+                  busyText={`Downloading Whisper ${size}…`}
+                  description={`Downloads the speech recognition model from Hugging Face (Systran) once and keeps it ${place.onAgain}; Talk and Dictate then ${here ? 'work offline' : 'need no speech service'}. This action uses network access.`}
+                  presentation="button"
+                />
+              }
+            />
+          )}
+          {setupVoice && (
+            <SettingsItem
+              label="Voice"
+              help="Kokoro, so Row-Bot can answer out loud and read replies to you."
+              icon={<Volume2 size={16} aria-hidden />}
+              bind={false}
+              control={
+                <ReviewedSettingsAction
+                  mutation={mutation}
+                  field="tts.install"
+                  label="Install Kokoro TTS"
+                  text="Install"
+                  variant={setupSpeech ? undefined : 'primary'}
+                  busyText="Downloading Kokoro…"
+                  description="Downloads the Kokoro model and voices, then keeps speech generation local. This action uses network access."
+                  presentation="button"
+                />
+              }
+            />
+          )}
+        </SettingsGroup>
+      )}
       <SettingsGroup
         title="Talk"
         anchor="talk"
@@ -2475,20 +2531,12 @@ export function VoiceSnapshotPanel({
             options={talkEngines}
           />
         )}
-        {!cloudListen && controller && speech.view && (
-          <SpeechModels
-            controller={controller}
-            place={place}
-            view={speech.view}
-            speed={speech.speed}
-            update={speech.update}
-            onTalkChanged={readSettings}
+        {phone && (
+          <SettingsItem
+            label="On a phone"
+            help="Phones stop listening when the screen locks or turns off, or when you switch apps (an iPhone home-screen app too). Row-Bot keeps the screen on while you talk."
           />
         )}
-        <SettingsItem
-          label="On a phone"
-          help="Phones stop listening when the screen locks or turns off, or when you switch apps (an iPhone home-screen app too). Row-Bot keeps the screen on while you talk."
-        />
         <SettingsItem
           label="Try it"
           help="Talk starts from a conversation’s microphone."
@@ -2542,7 +2590,7 @@ export function VoiceSnapshotPanel({
           mutation={mutation}
           field="runtime.dictation_provider"
           label="Dictate with"
-          hint="Uses the same speech model as Talk."
+          hint={`Can differ from Talk: dictate ${place.on} while Talk listens in the cloud, for example.`}
           value={snapshot.runtime.dictation_provider}
           row={localDictation ? needsBigger : undefined}
           options={snapshot.dictation_providers.map((option) => ({
@@ -2550,6 +2598,12 @@ export function VoiceSnapshotPanel({
             label: voiceProviderLabel('listen', option, place),
           }))}
         />
+      </SettingsGroup>
+      <SettingsGroup
+        title="Speech models"
+        anchor="speech-models"
+        note={`What turns your voice into text ${place.on}. Each downloads once.`}
+      >
         {/* Dictate needs the chosen Whisper model on this computer (B140). */}
         <SelectSetting
           mutation={mutation}
@@ -2572,19 +2626,58 @@ export function VoiceSnapshotPanel({
             ) : (
               <StatusLine tone="warning">Not installed</StatusLine>
             ),
-            trailing: snapshot.local.whisper_installed ? undefined : (
-              <ReviewedSettingsAction
-                mutation={mutation}
-                field="whisper.install"
-                label={`Install Whisper ${size}`}
-                text="Install"
-                busyText={`Downloading Whisper ${size}…`}
-                description={`Downloads the speech recognition model from Hugging Face (Systran) once and keeps it ${place.onAgain}; Dictate then ${here ? 'works offline' : 'needs no speech service'}. This action uses network access.`}
-                presentation="button"
-              />
-            ),
+            trailing:
+              snapshot.local.whisper_installed || setupSpeech ? undefined : (
+                <ReviewedSettingsAction
+                  mutation={mutation}
+                  field="whisper.install"
+                  label={`Install Whisper ${size}`}
+                  text="Install"
+                  busyText={`Downloading Whisper ${size}…`}
+                  description={`Downloads the speech recognition model from Hugging Face (Systran) once and keeps it ${place.onAgain}; Dictate then ${here ? 'works offline' : 'needs no speech service'}. This action uses network access.`}
+                  presentation="button"
+                />
+              ),
           }}
         />
+        {!cloudListen && controller && speech.view && (
+          <SpeechModels
+            controller={controller}
+            place={place}
+            view={speech.view}
+            speed={speech.speed}
+            update={speech.update}
+            onTalkChanged={readSettings}
+          />
+        )}
+        {!snapshot.local.sensevoice_path_configured && (
+          <SettingsItem
+            label="SenseVoice"
+            help={
+              <>
+                Multilingual, for Talk and Dictation.{' '}
+                <a
+                  href="https://modelscope.cn/models/iic/SenseVoiceSmall"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Model and Apache-2.0 license
+                </a>
+              </>
+            }
+            bind={false}
+            control={
+              <ReviewedSettingsAction
+                mutation={mutation}
+                field="sensevoice.install"
+                label="Install SenseVoice Small"
+                text="Install"
+                description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope. No audio, prompts, or usage data are sent."
+                presentation="button"
+              />
+            }
+          />
+        )}
       </SettingsGroup>
       <SettingsGroup
         title="Read aloud"
@@ -2595,29 +2688,6 @@ export function VoiceSnapshotPanel({
             : `Replies you read aloud, Talk’s answers and voice-note replies speak with Kokoro, ${place.onAgain}.`
         }
       >
-        {!snapshot.tts.installed && !cloudSpeak?.key_saved && (
-          <SettingsItem
-            label="Kokoro voice"
-            help="Installing downloads the model and voices once."
-            status={
-              <StatusLine
-                tone="warning"
-                action={
-                  <ReviewedSettingsAction
-                    mutation={mutation}
-                    field="tts.install"
-                    label="Install Kokoro TTS"
-                    text="Install"
-                    description="Downloads the Kokoro model and voices, then keeps speech generation local. This action uses network access."
-                    presentation="link"
-                  />
-                }
-              >
-                Kokoro isn’t installed yet
-              </StatusLine>
-            }
-          />
-        )}
         {snapshot.speech_output_providers.length > 1 && (
           <SelectSetting
             mutation={mutation}
@@ -2737,98 +2807,71 @@ export function VoiceSnapshotPanel({
             />
           </SettingsGroup>
         )}
-        <SettingsGroup
-          title="Voice models"
-          meta={
-            <Link className="settings-link" to="/settings/models">
-              Open Providers
-            </Link>
-          }
-        >
-          <VoiceModelRow
-            title={`Whisper ${snapshot.local.whisper_model}`}
-            description={`Dictation and local Talk transcription · on ${place.name}`}
-            status={savedStateLabel(snapshot.local.runtime_state)}
-            action={
-              snapshot.local.whisper_installed ? (
-                <RemoveVoiceModel
-                  mutation={mutation}
-                  field="whisper.remove"
-                  name="the Whisper speech models"
-                />
-              ) : undefined
+        {/* What's downloaded, to remove; installing is Set up voice's and Speech models' job. */}
+        {(snapshot.local.whisper_installed ||
+          snapshot.local.sensevoice_path_configured ||
+          snapshot.tts.installed) && (
+          <SettingsGroup
+            title="Voice models"
+            meta={
+              <Link className="settings-link" to="/settings/models">
+                Open Providers
+              </Link>
             }
-          />
-          <VoiceModelRow
-            title="SenseVoice"
-            description={`Talk and Dictation multilingual transcription · on ${place.name}`}
-            status={
-              snapshot.local.sensevoice_path_configured
-                ? 'Configured'
-                : 'Setup needed'
-            }
-            ready={snapshot.local.sensevoice_path_configured}
-            action={
-              snapshot.local.sensevoice_path_configured ? (
-                <RemoveVoiceModel
-                  mutation={mutation}
-                  field="sensevoice.remove"
-                  name="SenseVoice Small"
-                />
-              ) : (
-                <ReviewedSettingsAction
-                  mutation={mutation}
-                  field="sensevoice.install"
-                  label="Install SenseVoice Small"
-                  text="Install"
-                  description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope. No audio, prompts, or usage data are sent."
-                  presentation="button"
-                />
-              )
-            }
-            note={
-              snapshot.local.sensevoice_path_configured ? undefined : (
-                <a
-                  href="https://modelscope.cn/models/iic/SenseVoiceSmall"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  SenseVoice Small model and Apache-2.0 license
-                </a>
-              )
-            }
-          />
-          <VoiceModelRow
-            title="Kokoro"
-            description={`Speech output · ${
-              snapshot.tts_voice_options.find(
-                (option) => option.value === snapshot.tts.voice,
-              )?.label ?? humanizeToken(snapshot.tts.voice)
-            } · on ${place.name}`}
-            status={snapshot.tts.installed ? 'Installed' : 'Not installed'}
-            ready={snapshot.tts.installed}
-            action={
-              snapshot.tts.installed ? (
-                <RemoveVoiceModel
-                  mutation={mutation}
-                  field="tts.remove"
-                  name="the Kokoro voices"
-                />
-              ) : undefined
-            }
-          />
-        </SettingsGroup>
-        <SettingsGroup title="Diagnostics">
+          >
+            {snapshot.local.whisper_installed && (
+              <VoiceModelRow
+                title={`Whisper ${snapshot.local.whisper_model}`}
+                description={`Dictation and local Talk transcription · on ${place.name}`}
+                status={savedStateLabel(snapshot.local.runtime_state)}
+                action={
+                  <RemoveVoiceModel
+                    mutation={mutation}
+                    field="whisper.remove"
+                    name="the Whisper speech models"
+                  />
+                }
+              />
+            )}
+            {snapshot.local.sensevoice_path_configured && (
+              <VoiceModelRow
+                title="SenseVoice"
+                description={`Talk and Dictation multilingual transcription · on ${place.name}`}
+                status="Configured"
+                ready
+                action={
+                  <RemoveVoiceModel
+                    mutation={mutation}
+                    field="sensevoice.remove"
+                    name="SenseVoice Small"
+                  />
+                }
+              />
+            )}
+            {snapshot.tts.installed && (
+              <VoiceModelRow
+                title="Kokoro"
+                description={`Speech output · ${
+                  snapshot.tts_voice_options.find(
+                    (option) => option.value === snapshot.tts.voice,
+                  )?.label ?? humanizeToken(snapshot.tts.voice)
+                } · on ${place.name}`}
+                status="Installed"
+                ready
+                action={
+                  <RemoveVoiceModel
+                    mutation={mutation}
+                    field="tts.remove"
+                    name="the Kokoro voices"
+                  />
+                }
+              />
+            )}
+          </SettingsGroup>
+        )}
+        <SettingsGroup title="Costs">
           <SettingsItem
-            label="Settings availability"
-            help={snapshot.availability}
-          />
-          <SettingsItem
-            label="Microphone and provider readiness"
-            help="Not checked. Opening Settings never probes a device or provider."
-          />
-          <SettingsItem
-            label="Costs"
+            label="Talk and Live voice"
             help="Talk can call models and tools. Live voice is billed by its provider for each minute you talk."
           />
         </SettingsGroup>
