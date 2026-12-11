@@ -81,6 +81,23 @@ def test_complete_removal_deletes_its_index_and_keeps_the_document_copies(stack)
     assert docs.remove_document_details(doc["job"].id, removal_id=result["removal_id"]) == result
 
 
+def test_complete_removal_deletes_the_copy_processing_took(stack):
+    """R11: processing leaves a full copy of the source in work/<id>; removing the document deletes it, and only the
+    retained source copy stays."""
+    doc = document(stack)
+    docs, service = stack["docs"], stack["service"]
+    job = doc["job"]
+    taken = service.work_root / job.id / f"source-{job.content_sha256}{job.extension}"
+    taken.parent.mkdir(parents=True, exist_ok=True)
+    taken.write_bytes(doc["content"])  # as source_snapshot leaves it after parsing
+
+    result = docs.remove_document_details(job.id)
+
+    assert result["status"] == "complete" and not taken.parent.exists()
+    sources = [Path(row["path"]) for row in result["retained_copies"] if row["kind"] == "document_source"]
+    assert [path.read_bytes() for path in sources] == [doc["content"]], "the one recoverable copy stays"
+
+
 def test_concurrent_duplicate_requests_share_one_operation(stack):
     doc = document(stack)
     start = threading.Barrier(2)
