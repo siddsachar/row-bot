@@ -3490,6 +3490,30 @@
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
 }
+.access-step[data-state='done']::before {
+  content: '✓';
+  background: var(--status-success-background);
+  color: var(--status-success-text);
+}
+.access-step[data-state='next'] > h4 {
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
+}
+/* Computer use's steps sit in a settings card, actions under their words. */
+.computer-use-steps {
+  padding: 16px;
+  gap: 16px;
+}
+.computer-use-steps .settings-inline-action {
+  justify-self: start;
+  justify-content: flex-start;
+}
+.computer-use-steps .settings-inline-action > p {
+  text-align: start;
+}
+.computer-use-steps .access-step > .settings-help {
+  margin: 0;
+}
 .access-step > h4 {
   margin: 1px 0 0;
   color: var(--text-primary);
