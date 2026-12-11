@@ -371,8 +371,10 @@ class UpdateEngine:
 
     def _remove_downloads(self, version: str) -> None:
         """Remove ``.updates/<version>`` (parts and wheels), never a folder under ``versions/``."""
+        if not install_layout.is_valid_version_name(version):
+            return
         work = self.work_root / version
-        if not work.is_dir() or not self._install_lock.acquire():
+        if work.resolve().parent != self.work_root.resolve() or not work.is_dir() or not self._install_lock.acquire():
             return
         try:
             remove_tree(work)

@@ -522,6 +522,25 @@ def test_a_failed_update_to_the_version_now_running_is_cleared_with_its_download
     assert tree_fingerprint(layout.version_root) == running  # versions/ is never touched
 
 
+@pytest.mark.parametrize("version", ["..", "", ".", "../versions/5.2.0"])
+def test_a_failed_record_with_an_odd_version_removes_nothing(tmp_path, version):
+    layout = make_install(tmp_path)
+    work = layout.root / ".updates"
+    work.mkdir()
+    (work / "5.2.0" / "wheels").mkdir(parents=True)
+    (work / "engine.json").write_text(json.dumps({
+        "schema": 1, "phase": "failed", "version": version, "error": "self_test", "retryable": True,
+    }), encoding="utf-8")
+    install = tree_fingerprint(layout.root)
+
+    _engine(layout, FakeTransport({})).status()
+
+    assert {name: entry for name, entry in tree_fingerprint(layout.root).items() if not name.startswith(".updates/")} == {
+        name: entry for name, entry in install.items() if not name.startswith(".updates/")
+    }
+    assert (work / "5.2.0" / "wheels").is_dir()
+
+
 def test_a_failed_update_to_a_newer_version_stays_until_retried(tmp_path):
     layout = make_install(tmp_path)
     downloads = _failed_update(layout, "5.2.1")
