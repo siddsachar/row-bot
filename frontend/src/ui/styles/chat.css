@@ -3338,7 +3338,24 @@ button.conversation-waiting-chip:hover {
     padding-inline-end: 12px;
   }
 }
-/* A phone scrolls a wide table sideways with its first column kept in view. */
+/* A table wider than its box (a phone, a narrow panel or window) scrolls
+   sideways with its first column kept in view (R30). */
+.markdown-table-scroll[data-sideways] th:first-child,
+.markdown-table-scroll[data-sideways] td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  box-shadow: inset -1px 0 0 var(--border-hairline);
+}
+.markdown-table-scroll[data-sideways] tbody tr:hover td:first-child {
+  background: color-mix(in srgb, var(--surface-hover) 55%, var(--surface));
+}
+.markdown-table-scroll[data-sideways] th:first-child {
+  z-index: 2;
+  background: var(--surface-raised);
+}
+/* A table measured by nothing (a chart's data) does the same on a phone. */
 @media (max-width: 767px) {
   .markdown-table-scroll th:first-child,
   .markdown-table-scroll td:first-child {

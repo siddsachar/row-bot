@@ -416,6 +416,13 @@ export function Compare({ component, context }: Props) {
     if (!box) return;
     const measure = () => {
       const overflow = box.scrollWidth > box.clientWidth + 1;
+      // The row names stay in view as the columns scroll; a column snaps in
+      // beside them, not under them.
+      const names = box.querySelector('tbody th');
+      box.style.scrollPaddingInlineStart =
+        overflow && names instanceof HTMLElement
+          ? `${names.offsetWidth}px`
+          : '';
       const more =
         overflow && box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
       setScroll((now) =>
@@ -442,6 +449,7 @@ export function Compare({ component, context }: Props) {
         ref={scroller}
         className="genui-compare"
         data-more={scroll.more || undefined}
+        data-sideways={scroll.overflow || undefined}
       >
         {ids.map((id) => (
           <CompareColumn key={id} context={context} id={id} onLoad={onLoad} />

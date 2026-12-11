@@ -13,6 +13,8 @@
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-panel);
   background: var(--surface);
+  /* What a sticky cell is filled with, so scrolled cells don't show through. */
+  --genui-fill: var(--surface);
   box-shadow: var(--shadow-raised);
   color: var(--text-primary);
   font-size: var(--type-size-body);
@@ -74,6 +76,7 @@
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--surface-raised);
+  --genui-fill: var(--surface-raised);
 }
 /* A card in a card stays flat: one level of chrome is enough. */
 .genui-card .genui-card {
@@ -943,6 +946,22 @@ button.genui-product-photo:focus-visible {
   border-radius: 50%;
   background: var(--accent-solid);
   vertical-align: middle;
+}
+/* Scrolling sideways, the row names stay in view (R30). */
+.genui-compare[data-sideways] tbody th,
+.genui-compare[data-sideways] thead td {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--genui-fill, var(--surface));
+  box-shadow: inset -1px 0 0 var(--border-hairline);
+}
+.genui-compare[data-sideways] tr[data-differs] th {
+  background: color-mix(
+    in srgb,
+    var(--accent-solid) 9%,
+    var(--genui-fill, var(--surface))
+  );
 }
 .genui-compare-wrap {
   display: grid;
