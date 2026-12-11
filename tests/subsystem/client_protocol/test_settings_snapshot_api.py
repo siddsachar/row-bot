@@ -1181,6 +1181,45 @@ def test_computer_use_disclosure_and_check_are_explicit_and_recoverable(
     assert calls == ["check"]
 
 
+@pytest.mark.parametrize(("field", "tool"), [("computer_use.check", "run_cua_diagnostics"),
+                                           ("computer_use.test", "test_local_computer_use")])
+def test_a_failed_cua_check_says_so_and_logs_why_without_the_user_name(api, monkeypatch, caplog, field, tool):
+    """Check setup failing said "Row-Bot couldn't confirm that" and logged nothing (R23): it now says it couldn't
+    check Cua Driver, and one log line names the exception, the home folder shown as ~, with no traceback."""
+    import logging
+    from pathlib import Path
+
+    from row_bot.computer_use import readiness
+
+    client, headers, _data, _ = api
+    home = Path.home()
+    held = home / "AppData" / "Local" / "row-bot" / "cua-driver.exe"
+
+    def fail():
+        raise PermissionError(13, "Access is denied", str(held))
+
+    monkeypatch.setattr(readiness, "run_cua_diagnostics", fail)
+    monkeypatch.setattr(readiness, "test_local_computer_use", fail)
+    snapshot = client.get(BASE, headers=headers).json()
+    accept = {"settings_revision": snapshot["revision"], "page": "system",
+              "field": "computer_use.disclosure_acknowledged", "value": True}
+    accepted = _execute(client, headers, accept, _review(client, headers, accept), str(uuid4()))
+    request = {"settings_revision": accepted.json()["settings_revision"], "page": "system", "field": field,
+               "value": True}
+    review = _review(client, headers, request)
+    caplog.set_level(logging.WARNING, logger="row_bot.application.settings_commands")
+
+    body = _execute(client, headers, request, review, str(uuid4())).json()
+
+    assert body["status"] == "rejected" and body["code"] == "settings_action_failed"
+    assert body["action_result"]["message"] == "Row-Bot couldn't check Cua Driver."
+    [line] = [record for record in caplog.records if record.name == "row_bot.application.settings_commands"]
+    shown = line.getMessage()
+    assert shown.startswith(f"Settings action system.{field} failed: PermissionError: [Errno 13] Access is denied")
+    assert "cua-driver.exe" in shown and str(home) not in shown and home.name not in shown
+    assert line.exc_info is None
+
+
 def test_system_cua_override_requires_disclosure_and_redacts_path(api, monkeypatch):
     from row_bot.application.settings_commands import _apply, _intent
     from row_bot.computer_use import readiness

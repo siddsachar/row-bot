@@ -192,6 +192,8 @@ _ACTION_FIELDS = {
 _ACTION_FAILURES = {
     ("system", "browser.install"): "Row-Bot couldn't install its browser.",
     ("system", "computer_use.install"): "Row-Bot couldn't install Cua Driver.",
+    ("system", "computer_use.check"): "Row-Bot couldn't check Cua Driver.",
+    ("system", "computer_use.test"): "Row-Bot couldn't check Cua Driver.",
     ("voice", "tts.install"): "The read-aloud voice couldn't be downloaded.",
     ("voice", "whisper.install"): "The speech model couldn't be downloaded.",
     ("voice", "sensevoice.install"): "The speech model couldn't be downloaded.",
@@ -204,6 +206,8 @@ _ACTION_FAILURES = {
     ("documents", "local_model.repair"): "The search model couldn't be repaired.",
 }
 _LOG = logging.getLogger(__name__)
+# Cua Driver's checks log only why they failed, one line, so the log can name the cause (R23).
+_SAY_WHY = {("system", "computer_use.check"), ("system", "computer_use.test")}
 _TEXT_FIELDS = {
     ("voice", "runtime.talk_model"): 128,
     ("voice", "runtime.dictation_model"): 128,
@@ -1308,7 +1312,7 @@ def execute_settings_update(
             "snapshot": snapshot,
             "action_result": action_result,
         }
-    except Exception:
+    except Exception as exc:
         failure = _ACTION_FAILURES.get((intent["page"], intent["field"]))
         if failure is None:
             result = {
@@ -1319,7 +1323,10 @@ def execute_settings_update(
                 "snapshot": None,
             }
         else:
-            _LOG.warning("Settings action %s.%s failed", intent["page"], intent["field"], exc_info=True)
+            if (intent["page"], intent["field"]) in _SAY_WHY:
+                _LOG.warning("Settings action %s.%s failed: %s", intent["page"], intent["field"], _why(exc))
+            else:
+                _LOG.warning("Settings action %s.%s failed", intent["page"], intent["field"], exc_info=True)
             result = {
                 "command_id": command_id,
                 "status": "rejected",
@@ -1333,6 +1340,15 @@ def execute_settings_update(
                 },
             }
     return admissions.complete_command(owner_id, key, result)
+
+
+def _why(exc: BaseException) -> str:
+    """The exception's type and message for one log line, with the home folder shown as ~ (no user name)."""
+    text = f"{type(exc).__name__}: {exc}"
+    home = str(Path.home())
+    for form in sorted({home, home.replace("\\", "\\\\"), home.replace("\\", "/")}, key=len, reverse=True):
+        text = text.replace(form, "~")
+    return text[:500]
 
 
 def apply_settings_change(page: str, field: str, value: Any) -> dict[str, Any]:
