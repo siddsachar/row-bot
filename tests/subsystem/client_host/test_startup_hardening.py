@@ -1099,6 +1099,60 @@ def test_a_server_that_stops_on_its_own_starts_again_but_not_over_and_over(monke
     assert len(starts) == launcher._CrashRestarts.LIMIT, "started again up to the limit, then the launcher stops"
 
 
+class _OwnedServer:
+    """The server a tray launcher started, as the launcher sees it: its process alive or not."""
+
+    def __init__(self, alive: bool) -> None:
+        self.is_alive, self.calls = alive, []
+
+    def stop(self) -> None:
+        self.calls.append("stop")
+        self.is_alive = False
+
+    def start(self, port, host=None) -> None:
+        self.calls.append("start")
+        self.is_alive = True
+
+
+def _tray_owning(monkeypatch, server: _OwnedServer, opened: list[int]):
+    monkeypatch.setattr(launcher, "_create_tray_backend", lambda _entries: object())
+    monkeypatch.setattr(launcher, "_launch_event", lambda *args, **kwargs: None)
+    monkeypatch.setattr(launcher, "_is_row_bot_server", lambda *args, **kwargs: False)  # a busy server misses the ping
+    monkeypatch.setattr(launcher, "_is_port_in_use", lambda port: server.is_alive)
+    monkeypatch.setattr(launcher, "_wait_for_server", lambda *args, **kwargs: server.is_alive)
+    monkeypatch.setattr(launcher, "_open_in_browser", opened.append)
+    tray = launcher.RowBotTray(no_ollama=True)
+    tray._server, tray._owns_server, tray._port = server, True, 8193
+    return tray
+
+
+def test_open_in_browser_never_restarts_a_running_server_that_misses_a_ping(monkeypatch):
+    """R27: a busy server (voice loading, a long turn) missed the tray's quick ping and was stopped mid-work."""
+    server, opened = _OwnedServer(alive=True), []
+    tray = _tray_owning(monkeypatch, server, opened)
+
+    tray._on_open_browser()
+
+    assert server.calls == [] and opened == [8193], "it opens the browser; the running server keeps its work"
+
+
+def test_the_tray_and_the_watchdog_never_both_start_a_stopped_server(monkeypatch):
+    server, opened = _OwnedServer(alive=False), []
+    tray = _tray_owning(monkeypatch, server, opened)
+    start = server.start
+
+    def start_while_the_watchdog_looks(port, host=None):
+        start(port, host)
+        # The watchdog saw the stop meanwhile; its start must wait out the tray's, never add a second server.
+        tray._restart_child_from_control()
+
+    server.start = start_while_the_watchdog_looks
+
+    tray._on_open_browser()
+
+    assert server.calls == ["stop", "start"] and opened == [8193], "started once, then opened"
+
+
 def test_crash_restarts_are_counted_over_ten_minutes():
     now = [0.0]
     crashes = launcher._CrashRestarts(clock=lambda: now[0])
