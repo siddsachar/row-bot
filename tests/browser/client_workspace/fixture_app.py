@@ -4467,6 +4467,31 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if "connect provider fixture" in text:
+        # Row-Bot Self: a provider the person hasn't connected: a card opens it in Models (the key never in the chat).
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "connect-provider")
+        thread = call["conversation_id"]
+        identity = f"connect-provider:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        result_id = fixture_id(identity + ":result")
+        args = {"setting": "connect_provider", "value": "openai"}
+        content = json.dumps({"ok": True, "kind": "connect_provider", "provider": "openai", "label": "OpenAI API",
+                              "display_summary": "Connect OpenAI API"})
+        try:
+            append_checkpoint_messages(thread, [
+                AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                          tool_calls=[{"id": tool_id, "name": "row_bot_update_setting", "args": args}]),
+                ToolMessage(id=result_id, tool_call_id=tool_id, name="row_bot_update_setting", content=content)])
+            yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args}
+            yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args, "content": content}
+            yield from _natural_final(call, thread, "Once OpenAI is connected, I'll switch this chat to GPT-5.5.",
+                                      "connect-provider")
+        finally:
+            call["quiesced"] = True
+        return
     if "look change fixture" in text:
         # Row-Bot Self: the look changed from a chat, saved as Settings saves it; every open window follows at once.
         from row_bot.threads import append_checkpoint_messages
