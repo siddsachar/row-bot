@@ -516,3 +516,109 @@ def test_every_search_model_card_says_how_big_the_download_is(profile, level, pe
 
     [card] = person["cards"]
     assert re.search(r"about [0-9.]+ (MB|GB)\) now\?$", card["question"])
+
+
+# ── Choices Row-Bot can change for the person (5.5.1): voice, Learning, the window, updates ──
+
+
+def _voice_runtime(profile) -> dict:
+    return json.loads((profile / "voice_runtime_settings.json").read_text(encoding="utf-8"))
+
+
+def test_the_read_aloud_voice_is_named_as_the_person_says_it_and_undone(profile, level, person):
+    answer = self_settings.change("read_aloud_voice", "Bella")
+
+    [card] = person["cards"]
+    assert card["change"]["before"] == "Heart (American Female)"
+    assert card["change"]["after"] == "Bella (American Female)"
+    assert answer.startswith("Read aloud is now Bella (American Female).")
+    undo = self_settings.parse_undo(answer)
+    assert (undo["setting"], undo["value"]) == ("read_aloud_voice", "af_heart")
+
+
+@pytest.mark.parametrize(("setting", "value", "why"), [
+    ("read_aloud_speed", "3", "0.5 to 2"),
+    ("read_aloud_voice", "Gandalf", "isn't one of the choices"),
+    ("speech_language", "Klingon", "isn't one of the choices"),
+    ("learning", "on", "only pause Learning or turn it off"),
+    ("update_channel", "nightly", "isn't one of the choices"),
+])
+def test_a_choice_that_isnt_offered_is_refused_before_anyone_is_asked(profile, level, person, setting, value, why):
+    assert why in self_settings.change(setting, value)
+    assert person["cards"] == []
+
+
+def test_talk_never_switches_to_a_cloud_service_whose_key_is_missing(profile, level, person, monkeypatch):
+    from row_bot.voice import cloud_speech
+
+    monkeypatch.setattr(cloud_speech, "key_saved", lambda option: False)
+    listen = cloud_speech.LISTEN_OPTIONS[0]
+
+    answer = self_settings.change("talk_with", listen.id)
+
+    assert "needs its key first, which only the person adds" in answer and person["cards"] == []
+
+
+def test_talk_and_the_pause_are_saved_where_voice_reads_them(profile, level, person):
+    self_settings.change("when_you_pause", "Answer quickly")
+    self_settings.change("speech_language", "French")
+    self_settings.change("read_aloud_speed", "1.5")
+    self_settings.change("push_to_talk", "on")
+
+    saved = _voice_runtime(profile)
+    assert (saved["turn_eagerness"], saved["speech_language"], saved["push_to_talk"]) == ("eager", "fr", True)
+    assert len(person["cards"]) == 4
+
+
+def test_row_bot_pauses_learning_but_never_resumes_it(profile, level, person):
+    from row_bot import learning
+
+    answer = self_settings.change("learning", "pause")
+
+    [card] = person["cards"]
+    assert card["label"] == "Pause Learning" and card["change"]["href"] == "/settings/learning"
+    assert answer.startswith("Learning is paused")
+    assert learning.read_settings(profile).paused is True
+    assert "already paused" in self_settings.change("learning", "pause")
+    undo = self_settings.parse_undo(answer)
+    # Its Undo resumes it, which Row-Bot never does itself: the person's button only.
+    assert self_settings.undo(undo["setting"], undo["value"], undo["now"])[0] == "unavailable"
+
+
+def test_the_settings_table_never_turns_learning_on_for_row_bot(profile):
+    from row_bot.application.settings_commands import SettingsCommandError, apply_settings_change
+
+    for field, value in (("enabled", True), ("paused", False), ("sources.past_chats", True)):
+        with pytest.raises(SettingsCommandError):
+            apply_settings_change("learning", field, value)
+
+
+def test_the_window_and_the_update_channel_are_preferences(profile, level, person):
+    assert self_settings.change("window_mode", "your browser").startswith("Open Row-Bot in is now Your browser.")
+    assert self_settings.change("update_channel", "beta").startswith("Update channel is now Beta.")
+    assert [card["change"]["where"] for card in person["cards"]] == [
+        "Settings › Preferences › Open Row-Bot in", "Settings › Updates › Update channel"]
+
+
+def test_open_logs_opens_the_folder_on_the_persons_ok(profile, level, person, monkeypatch):
+    from row_bot.application import settings_commands
+
+    opened = []
+    monkeypatch.setattr(settings_commands, "_run_system_action", opened.append)
+
+    answer = self_settings.change("open_logs", "now")
+
+    assert opened == ["logging.open"] and answer == "Opened Row-Bot's log folder."
+    assert person["cards"][0]["change"]["tier"] == "repair"
+
+
+def test_memory_is_turned_off_from_its_own_page(profile, level, person, monkeypatch):
+    from row_bot.tools import registry
+
+    monkeypatch.setattr(registry, "is_enabled", lambda name: True)
+    monkeypatch.setattr(registry, "set_enabled", lambda name, on: None)
+
+    self_settings.change("tool_toggle", "memory:off")
+
+    [card] = person["cards"]
+    assert card["change"]["where"] == "Settings › Memory" and card["change"]["href"] == "/settings/knowledge"

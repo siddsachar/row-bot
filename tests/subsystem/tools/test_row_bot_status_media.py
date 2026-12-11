@@ -492,3 +492,19 @@ def test_row_bot_status_voice_says_which_live_voice_fronts_need_a_key(monkeypatc
                         lambda credential: "synthetic-key" if credential in saved else "")
     output = _query_voice() + "\n"
     assert line in output and "synthetic-key" not in output
+
+
+def test_row_bot_status_storage_says_what_row_bot_keeps_and_the_free_space(monkeypatch):
+    from row_bot import storage_areas
+    from row_bot.tools.row_bot_status_tool import _QUERY_HANDLERS
+
+    monkeypatch.setattr(storage_areas, "view", lambda: {
+        "drive": "D:", "free_bytes": 250 * 1024**3, "summing": False,
+        "areas": [{"label": "Models and runtimes", "size_bytes": 3 * 1024**3},
+                  {"label": "Chats", "size_bytes": None}]})
+
+    lines = _QUERY_HANDLERS["storage"]().splitlines()
+
+    assert lines[0].startswith("**Storage**") and "/settings/storage#storage-areas" in lines[0]
+    assert lines[1].startswith("- Free: ") and lines[1].endswith(" on D:")
+    assert lines[3] == "- Chats: still counting"
