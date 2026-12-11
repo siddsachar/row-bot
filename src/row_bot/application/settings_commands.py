@@ -162,6 +162,7 @@ _BOOL_FIELDS = {
     ("learning", "train_in_quiet_hours"),
 }
 _ACTION_FIELDS = {
+    ("voice", "setup"),
     ("voice", "tts.install"),
     ("voice", "whisper.install"),
     ("voice", "sensevoice.install"),
@@ -194,6 +195,7 @@ _ACTION_FAILURES = {
     ("system", "computer_use.install"): "Row-Bot couldn't install Cua Driver.",
     ("system", "computer_use.check"): "Row-Bot couldn't check Cua Driver.",
     ("system", "computer_use.test"): "Row-Bot couldn't check Cua Driver.",
+    ("voice", "setup"): "Voice couldn't be set up: a download failed.",
     ("voice", "tts.install"): "The read-aloud voice couldn't be downloaded.",
     ("voice", "whisper.install"): "The speech model couldn't be downloaded.",
     ("voice", "sensevoice.install"): "The speech model couldn't be downloaded.",
@@ -522,6 +524,12 @@ def review_settings_update(
             "No monthly limit for Learning: nothing caps its spending, comparing methods "
             "included; what it spends still shows each month"
         )
+    elif (page, field) == ("voice", "setup"):
+        from row_bot.voice import setup as voice_setup
+
+        parts = voice_setup.missing()
+        summary = ("Download " + voice_setup.describe(parts)) if parts else "Voice is set up; nothing to download"
+        summary = summary if len(summary) <= 256 else summary[:255] + "…"
     elif (page, field) == ("voice", "tts.install"):
         summary = "Download and install Kokoro speech output locally"
     elif (page, field) == ("voice", "sensevoice.install"):
@@ -890,16 +898,15 @@ def _clear_tracker_data(
 
 
 def _run_voice_action(field: str) -> None:
-    if field == "whisper.install":
-        # The running service loads the size saved in Voice settings, so
-        # Dictate can use it at once (B140).
-        from row_bot.voice import _load_voice_settings, get_voice_service
+    if field == "setup":
+        from row_bot.voice import setup as voice_setup
 
-        service = get_voice_service()
-        size = str(_load_voice_settings().get("whisper_model") or service.whisper_size)
-        if size != service.whisper_size:
-            service.whisper_size = size
-        service.install_whisper_model()
+        voice_setup.run()
+        return
+    if field == "whisper.install":
+        from row_bot.voice import setup as voice_setup
+
+        voice_setup.install_whisper()
         return
     if field == "tts.install":
         from row_bot.tts import TTSService
