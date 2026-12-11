@@ -144,8 +144,52 @@ def test_launcher_native_window_helper_uses_explicit_loopback(monkeypatch):
     assert captured["args"][1] == "-"
     assert "http://127.0.0.1:8124/app-v2/" in captured["args"]
     assert captured["args"][-1] == "0"
-    assert captured["script"] == launcher._WINDOW_SCRIPT
+    assert captured["script"] == "SIGN_IN = ''\n" + launcher._WINDOW_SCRIPT
     assert captured["stdin_closed"] is True
+
+
+def test_the_windows_one_time_sign_in_is_never_on_its_command_line(monkeypatch):
+    """R5: any account on this computer can read a process's command line while the window starts, so the
+    launcher's one-time sign-in goes in the window script's pipe instead."""
+    captured = {}
+
+    class _FakeStdin:
+        def write(self, value):
+            captured["script"] = value
+
+        def close(self):
+            pass
+
+    class _FakePopen:
+        pid = 4242
+        stdin = _FakeStdin()
+
+        def poll(self):
+            return None
+
+    def _fake_popen(args, **kwargs):
+        captured["args"], captured["env"] = args, kwargs["env"]
+        Path(kwargs["env"]["ROW_BOT_WINDOW_READY_FILE"]).write_text("ready", encoding="utf-8")
+        return _FakePopen()
+
+    secret = "s" * 43
+    server = _sign_in_server({f"Bearer {secret}": "rbi_v1.inv/ite+token"})
+    port = server.server_address[1]
+    monkeypatch.setattr(launcher, "_LAUNCH_SECRETS", {port: secret})
+    monkeypatch.setattr(launcher, "_has_display_server", lambda: True)
+    monkeypatch.setattr(launcher.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(launcher.time, "sleep", lambda _seconds: None)
+    try:
+        assert launcher._open_window(port) is not None
+    finally:
+        server.shutdown()
+
+    command_line = " ".join(captured["args"])
+    assert "rbi_" not in command_line and "sign-in" not in command_line
+    assert f"http://127.0.0.1:{port}/app-v2/" in captured["args"]
+    assert not any("rbi_" in value for value in captured["env"].values())
+    assert captured["script"].startswith("SIGN_IN = 'rbi_v1.inv%2Fite%2Btoken'\n")
+    compile(captured["script"], "<window>", "exec")
 
 
 @pytest.mark.parametrize("flags", [["--legacy-ui"], ["--client-v2"], ["--legacy-ui", "--client-v2"]])

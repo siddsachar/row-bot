@@ -1169,10 +1169,15 @@ def _signed_in_client_url(port: int) -> str:
     Row-Bot starts can't act as the person. Without a sign-in (another launcher's server,
     or the server not answering) the page opens view-only and says how to sign in.
     """
-    url = _client_url_for_port(port)
+    token = _window_sign_in(port)
+    return _client_url_for_port(port) + "#sign-in=" + token if token else _client_url_for_port(port)
+
+
+def _window_sign_in(port: int) -> str:
+    """A one-time sign-in from this launcher's server, quoted for an address; "" without one."""
     secret = _LAUNCH_SECRETS.get(int(port), "")
     if not secret:
-        return url
+        return ""
     request = urllib.request.Request(
         f"{_url_for_port(port)}/api/launcher/sign-in",
         data=b"",
@@ -1186,9 +1191,9 @@ def _signed_in_client_url(port: int) -> str:
             answer = json.loads(response.read(4096).decode("utf-8"))
     except (OSError, ValueError, urllib.error.URLError):
         logger.warning("Could not get a sign-in for the window; it opens view-only")
-        return url
+        return ""
     token = str(answer.get("invitation") or "") if isinstance(answer, dict) else ""
-    return url + "#sign-in=" + quote(token, safe="") if token else url
+    return quote(token, safe="") if token else ""
 
 
 def _warn_deprecated_client_flags(args: object) -> None:
@@ -2353,6 +2358,9 @@ def _start_control_server(control_port):
     threading.Thread(target=server.serve_forever, daemon=True, name="buddy-window-control").start()
 
 url, title = sys.argv[1], sys.argv[2]
+# The launcher's one-time sign-in comes in this script's pipe, not on the command line (R5).
+if globals().get("SIGN_IN"):
+    url += "#sign-in=" + SIGN_IN
 _APP_PORT = _port_from_url(url)
 w, h = int(sys.argv[3]), int(sys.argv[4])
 _ICON_PATH = sys.argv[5] if len(sys.argv) > 5 else ""
@@ -2778,10 +2786,13 @@ def _open_window(
         return None
     proc = None
     try:
+        # The one-time sign-in goes in the script's pipe, never on the command line, where any account on
+        # this computer could read it while the window starts (R5).
+        sign_in = _window_sign_in(port)
         args = [
             *_gui_python(),
             "-",
-            _signed_in_client_url(port),
+            _client_url_for_port(port),
             APP_DISPLAY_NAME,
             "1280",
             "900",
@@ -2814,7 +2825,7 @@ def _open_window(
         _end_with_this_launcher(proc)
         if proc.stdin is None:
             raise RuntimeError("Native window script pipe is unavailable")
-        proc.stdin.write(_WINDOW_SCRIPT)
+        proc.stdin.write(f"SIGN_IN = {sign_in!r}\n" + _WINDOW_SCRIPT)
         proc.stdin.close()
         failure = _wait_for_window_ready(proc, ready_file)
         if failure:
