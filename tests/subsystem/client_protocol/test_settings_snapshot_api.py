@@ -1057,7 +1057,7 @@ def test_set_up_voice_reviews_what_it_downloads_and_runs_once(api, monkeypatch):
     review = _review(client, headers, request)
 
     assert review["value_summary"] == ("Download Whisper small speech model (about 244 MB, from Hugging Face) "
-                                       "for Talk and Dictate")
+                                       "for Talk and Dictate, on this computer")
     assert _tree(data) == before
     calls = []
     monkeypatch.setattr(settings_commands, "_run_voice_action", calls.append)
@@ -1067,6 +1067,27 @@ def test_set_up_voice_reviews_what_it_downloads_and_runs_once(api, monkeypatch):
     assert result.json()["status"] == "completed" and calls == ["setup"]
     assert _execute(client, headers, request, review, command_id).json() == result.json()
     assert calls == ["setup"]
+
+
+def test_set_up_voice_says_what_it_installed(api, monkeypatch):
+    """Settings' Set up voice card shows the receipt's message as it is: what was installed, in words."""
+    from row_bot.voice import setup as voice_setup
+
+    client, headers, _data, _ = api
+    monkeypatch.setattr(voice_setup, "missing", lambda: [
+        voice_setup.Part("whisper", "Whisper small speech model", "about 244 MB", "Hugging Face", "Talk and Dictate"),
+        voice_setup.Part("kokoro", "Kokoro voice", "about 337 MB", "GitHub", "spoken replies")])
+    monkeypatch.setattr(voice_setup, "run", lambda: ["Whisper small speech model downloaded.",
+                                                     "Kokoro voice downloaded."])
+    snapshot = client.get(BASE, headers=headers).json()
+    request = {"settings_revision": snapshot["revision"], "page": "voice", "field": "setup", "value": True}
+
+    result = _execute(client, headers, request, _review(client, headers, request), str(uuid4()))
+
+    assert result.status_code == 200, result.text
+    assert result.json()["action_result"] == {
+        "code": "installed", "message": "Whisper small speech model downloaded. Kokoro voice downloaded.",
+        "remediation": ""}
 
 
 def test_voice_test_is_no_longer_a_settings_action_on_the_host(api, monkeypatch):

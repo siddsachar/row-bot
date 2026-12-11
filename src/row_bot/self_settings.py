@@ -609,6 +609,7 @@ def _prepare_browser_runtime(setting: Setting, value: str) -> Change:
 
 def _prepare_search_model(setting: Setting, value: str) -> Change:
     from row_bot.data_paths import models_folder_words
+    from row_bot.disk_space import size_words
     from row_bot.embedding_config import LOCAL_MODELS, get_embedding_config
     from row_bot.embedding_providers import get_local_embedding_status
 
@@ -622,7 +623,7 @@ def _prepare_search_model(setting: Setting, value: str) -> Change:
         raise SettingRefused(f"The search model ({status['label']}) is already downloaded.")
     key = str(status["model_key"])
     model = LOCAL_MODELS[key]
-    size = f"about {model['download_size_mb']} MB, " if model.get("download_size_mb") else ""
+    size = "about " + size_words(int(model["download_size_mb"]) * 1_000_000)  # Every download card says its size.
 
     def apply() -> str:
         from row_bot.embedding_providers import download_local_embedding_model
@@ -635,8 +636,8 @@ def _prepare_search_model(setting: Setting, value: str) -> Change:
         return f"The search model ({status['label']}) is downloaded."
 
     return _download(setting, apply, title="Download the search model",
-                     question=f"Download the search model ({status['label']}) now?",
-                     description=(f"Row-Bot will download {status['label']} ({size}from Hugging Face, "
+                     question=f"Download the search model ({status['label']}, {size}) now?",
+                     description=(f"Row-Bot will download {status['label']} ({size}, from Hugging Face, "
                                   f"{model['model']}) and keep it in {models_folder_words()}. It finds things in "
                                   "your documents and memory on this computer."))
 
