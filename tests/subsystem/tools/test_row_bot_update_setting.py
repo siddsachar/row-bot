@@ -6,6 +6,7 @@ Security behaviour: these stay in the pull-request lane.
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -485,7 +486,7 @@ def test_the_search_model_is_downloaded_on_the_persons_ok(profile, level, person
 
     [card] = person["cards"]
     assert "about 675 MB" in card["description"]
-    assert card["question"] == "Download the search model (Mixedbread Embed Large v1) now?"
+    assert card["question"] == "Download the search model (Mixedbread Embed Large v1, about 675 MB) now?"
     assert downloads == ["mxbai-large-v1"]
     assert answer == "The search model (Mixedbread Embed Large v1) is downloaded."
 
@@ -498,3 +499,20 @@ def test_a_cloud_search_model_has_nothing_to_download(profile, level, person, mo
     answer = self_settings.change("search_model", "now")
 
     assert "nothing to download" in answer and person["cards"] == []
+
+
+@pytest.mark.parametrize("key", ["qwen3-0.6b", "nomic-v1.5", "mxbai-large-v1"])
+def test_every_search_model_card_says_how_big_the_download_is(profile, level, person, monkeypatch, key):
+    import row_bot.embedding_config as embedding_config
+    import row_bot.embedding_providers as embedding_providers
+
+    label = embedding_config.LOCAL_MODELS[key]["label"]
+    monkeypatch.setattr(embedding_config, "get_embedding_config", lambda: {"provider": "local", "local_model": key})
+    monkeypatch.setattr(embedding_providers, "get_local_embedding_status",
+                        lambda **_k: {"state": "missing", "model_key": key, "label": label})
+    person["answer"] = False
+
+    self_settings.change("search_model", "now")
+
+    [card] = person["cards"]
+    assert re.search(r"about [0-9.]+ (MB|GB)\) now\?$", card["question"])

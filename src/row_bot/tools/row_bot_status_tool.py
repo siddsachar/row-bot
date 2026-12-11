@@ -39,9 +39,9 @@ def _setting_ids() -> tuple[str, ...]:
 
 class _SettingUpdateInput(BaseModel):
     setting: Literal[_setting_ids()] = Field(  # type: ignore[valid-type]
-        description="The setting to change; row_bot_status 'settings' lists each with what it takes."
+        description="As row_bot_status 'settings' lists it, with what it takes."
     )
-    value: str = Field(description="The new value, in the form row_bot_status 'settings' gives for it.")
+    value: str = Field(description="In the form row_bot_status 'settings' gives.")
 
 
 def _pinned_choice_status_lines(
@@ -1881,8 +1881,8 @@ class RowBotStatusTool(BaseTool):
                 func=_update_setting,
                 name="row_bot_update_setting",
                 description=(
-                    "Change one of the settings row_bot_status 'settings' lists. It is checked first; the "
-                    "chat's approval level decides who approves, and the person can undo it."
+                    "Change a setting row_bot_status 'settings' lists; the chat's approval level decides who "
+                    "approves."
                 ),
                 args_schema=_SettingUpdateInput,
             ),
