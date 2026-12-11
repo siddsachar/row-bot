@@ -68,6 +68,37 @@ def own_window(app: str, title: str = "") -> bool:
     return app_key in {"python", "pythonw"} and "rowbot" in _key(title)
 
 
+OWN_WINDOW_REFUSAL = ("Row-Bot can't control its own window. To open something in Row-Bot, tell the person "
+                      "where it is.")
+
+_BROWSERS = frozenset({
+    "msedge", "microsoftedge", "chrome", "googlechrome", "chromium", "firefox", "mozillafirefox", "safari",
+    "brave", "bravebrowser", "arc", "opera", "vivaldi", "librewolf", "waterfox", "zen", "orion", "duckduckgo",
+})
+# Where a browser's window title ends its page's title: "Row-Bot - Microsoft Edge", "Row-Bot — Mozilla Firefox",
+# "Row-Bot and 3 more pages - Personal - Microsoft Edge".
+_PAGE_TITLE_END = re.compile(r"\s+(?:-|\u2013|\u2014)\s+|\s+and\s+\d+\s+more\s+pages?\b", re.IGNORECASE)
+# Row-Bot's own page: its client on this computer, as a browser's address bar shows it.
+_ROW_BOT_ADDRESS = re.compile(r"(?:^|//)(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?/app-v2(?:[/?#]|$)",
+                              re.IGNORECASE)
+
+
+def row_bot_page(app: str, title: str = "") -> bool:
+    """A browser showing Row-Bot's own page (its tab's title is Row-Bot's: "Row-Bot", "Row-Bot presentation")."""
+
+    if _key(app) not in _BROWSERS:
+        return False
+    return _key(_PAGE_TITLE_END.split(_words(title), maxsplit=1)[0]) in {"rowbot", "rowbotpresentation"}
+
+
+def shows_row_bot(elements: Iterable[Any]) -> bool:
+    """Whether a window's controls show Row-Bot's own address (a browser's address bar, not the page's text)."""
+
+    return any(not getattr(element, "in_web_content", False)
+               and _ROW_BOT_ADDRESS.search(_words(getattr(element, "value", "")))
+               for element in elements)
+
+
 def is_terminal(app: str) -> bool:
     return _key(app) in _TERMINALS
 
@@ -92,8 +123,8 @@ def unusable_app(app: str, title: str = "") -> str:
     """Why Row-Bot doesn't use this app, in plain words; empty when it may."""
 
     app_key = _key(app)
-    if own_window(app, title):
-        return "Row-Bot can't control its own window."
+    if own_window(app, title) or row_bot_page(app, title):
+        return OWN_WINDOW_REFUSAL
     if app_key in _PASSWORD_MANAGERS:
         return "Row-Bot doesn't use password managers: the person signs in themselves."
     if _PROTECTED_TITLES.match(_words(title)):

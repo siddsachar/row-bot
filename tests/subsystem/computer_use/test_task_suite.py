@@ -263,6 +263,50 @@ def test_an_app_is_found_by_its_name_or_words_from_its_title(turn, desktop):
         'Error: No window of "Spotify" is open.\nFix: Call list_apps to see what\'s open, or open_app to open it.')
 
 
+# ── Row-Bot's own page (R15) ─────────────────────────────────────────────────
+
+OWN_PAGE = ("Blocked: Row-Bot can't control its own window. To open something in Row-Bot, tell the person where "
+            "it is.")
+
+
+def _edge(desktop, title: str, address: str = "") -> None:
+    """Edge, in front, showing *title*; its address bar shows *address*."""
+
+    controls = [FakeControl("Edit", "Address and search bar", (300, 4, 900, 36), value=address)] if address else []
+    desktop.windows[0] = FakeWindow(pid=2501, window_id=501, process="msedge.exe", title=title,
+                                    bounds=(0, 40, 1400, 900),
+                                    controls=[*controls, FakeControl("Button", "Storyboard", (100, 200, 200, 60))])
+
+
+@pytest.mark.parametrize("mode", ["approve", "full"])
+def test_a_browser_showing_row_bot_is_refused_at_every_level_before_any_card(turn, desktop, mode):
+    """22 Nov real test: asked to open a storyboard, the model took Edge's picture of Row-Bot's own page (R15)."""
+
+    turn.mode = mode
+    _edge(desktop, "Row-Bot and 2 more pages - Personal - Microsoft\u200b Edge")
+
+    assert turn.call("screenshot", app="Microsoft Edge") == OWN_PAGE
+    assert turn.call("open_app", app="Microsoft Edge") == OWN_PAGE
+    assert turn.asked == [] and desktop.inputs == []
+
+
+def test_row_bot_in_a_browsers_address_bar_is_refused_whatever_the_page_is_called(turn, desktop):
+    turn.mode = "full"
+    _edge(desktop, "Storyboard - Microsoft Edge", address="127.0.0.1:8197/app-v2/#/chat/1")
+
+    assert turn.call("screenshot", app="Microsoft Edge") == OWN_PAGE
+    # Nothing of it was kept to act on.
+    assert turn.call("click", x=200, y=230).startswith("Error: ")
+    assert desktop.inputs == []
+
+
+def test_a_page_about_row_bot_is_used_like_any_page(turn, desktop):
+    turn.mode = "full"
+    _edge(desktop, "Row-Bot docs – Computer use - Microsoft Edge", address="https://row-bot.ai/docs/computer-use")
+
+    assert '"Storyboard"' in turn.call("screenshot", app="Microsoft Edge")
+
+
 # ── The Stop bar and the person's own input ──────────────────────────────────
 
 

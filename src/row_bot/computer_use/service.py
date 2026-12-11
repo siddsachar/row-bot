@@ -754,6 +754,12 @@ class ComputerUseService:
         if response.is_error or response.image_bytes is None:
             raise ComputerError(f"Row-Bot couldn't take a picture of {current.app}.", code="no_picture",
                                 fix="Make sure its window is on the screen and not minimized, then try again.")
+        if policy.shows_row_bot(response.elements):
+            # Row-Bot's own page in a browser, whatever its title says (R15): no picture of it, no action in it.
+            with self._lock:
+                session.window = session.shot = None
+                self._revision += 1
+            raise ComputerError(policy.OWN_WINDOW_REFUSAL, code="not_allowed")
         # Windows: how the window draws on its display, so a point maps to where it really is on screen.
         facts = self._window_display(current.window_id)
         shot = take(current, response.image_bytes, (response.image_width, response.image_height),
