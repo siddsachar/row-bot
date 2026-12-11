@@ -244,20 +244,45 @@ it('waits for the current reply before it can start', () => {
   expect(screen.getByRole('button', { name: 'Talk' })).toBeDisabled();
 });
 
-it('the Talk menu offers each Live voice provider with its price, or why it can’t be used', async () => {
-  setup({ liveProviders });
+it('the Talk menu lists each ready Live voice in one short line, and folds the rest into one row (R28)', async () => {
+  setup({ liveProviders }, ({ children }) => (
+    <MemoryRouter>
+      <Routes>
+        <Route
+          path="*"
+          element={
+            <>
+              {children}
+              <Place />
+            </>
+          }
+        />
+      </Routes>
+    </MemoryRouter>
+  ));
   const items = await openMenu();
   expect(items.map((item) => item.textContent)).toEqual([
     'Talk with Row-BotRow-Bot Voice, with this chat’s model',
-    'Live voice · OpenAI RealtimeAbout $0.10 a minute (prices checked 22 Nov 2026) · audio goes to OpenAI',
-    'Live voice · Gemini LiveAbout $0.02 a minute (prices checked 22 Nov 2026) · audio goes to Google',
-    'Live voice · Grok VoiceNeeds your xAI API key',
+    'OpenAI RealtimeLive voice · about $0.10 a minute',
+    'Gemini LiveLive voice · about $0.02 a minute',
+    'Add a Live voiceGrok Voice needs your xAI API key',
   ]);
   fireEvent.click(items[3]);
-  expect(screen.getByText(/Add your xAI API key in/)).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Providers' })).toHaveAttribute(
-    'href',
+  expect(screen.getByRole('status', { name: 'Place' })).toHaveTextContent(
     '/settings/models#providers-api',
+  );
+});
+
+it('names every voice still waiting for a key in the one Add row', async () => {
+  setup({
+    liveProviders: liveProviders.map((provider) => ({
+      ...provider,
+      available: provider.id === 'openai',
+    })),
+  });
+  const items = await openMenu();
+  expect(items.at(-1)).toHaveTextContent(
+    'Add a Live voiceGemini Live and Grok Voice need an API key',
   );
 });
 
