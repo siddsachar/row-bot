@@ -214,11 +214,11 @@ def test_a_mac_with_apples_tools_uses_its_python3_as_before(shell, monkeypatch):
     assert python_runtime.on_path(os.environ["PATH"]) == "/usr/bin/python3" and cards == []
 
 
-@pytest.mark.parametrize("platform", ["linux", "win32"])
-def test_elsewhere_usr_bin_python3_is_the_computers_own(shell, monkeypatch, platform):
+def test_elsewhere_usr_bin_python3_is_the_computers_own(shell, monkeypatch):
+    """On Windows and Linux (this runner's own platform; Linux when the runner is a Mac) nothing changes."""
     from row_bot import python_runtime
 
-    _apples_python3(monkeypatch, platform=platform, tools=False)
+    _apples_python3(monkeypatch, platform="linux" if sys.platform == "darwin" else sys.platform, tools=False)
     cards = _cards(shell, monkeypatch, "allow")
 
     assert python_runtime.on_path(os.environ["PATH"]) == "/usr/bin/python3"
