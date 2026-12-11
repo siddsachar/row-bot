@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../../api/controller';
 import type { ProductView, TranscriptRow } from '../../../api/types';
@@ -129,6 +129,27 @@ it('a card shows the facts Row-Bot read, and its buttons answer the chat as the 
   fireEvent.click(within(card).getByRole('button', { name: 'Buy' }));
   expect(sent).toHaveBeenLastCalledWith(
     'Buy the Stoneware Teapot, size Large.',
+    undefined,
+  );
+});
+
+it('while Row-Bot answers, a card keeps its buttons but they wait (R30)', async () => {
+  show([{ component: 'Product', product: KETTLE.id }]);
+  const card = await screen.findByRole('article', { name: 'Glass Kettle' });
+  act(() => setPromptReady(`chat-${made}`, false));
+  const compare = within(card).getByRole('button', { name: 'Compare' });
+  expect(compare).toBeDisabled();
+  expect(within(card).getByRole('button', { name: 'Buy' })).toBeDisabled();
+  // Opening the shop's page never sends anything, so it stays.
+  expect(
+    within(card).getByRole('button', { name: 'Open at Kettle Corner' }),
+  ).toBeEnabled();
+
+  act(() => setPromptReady(`chat-${made}`, true));
+  expect(compare).toBeEnabled();
+  fireEvent.click(compare);
+  expect(sent).toHaveBeenLastCalledWith(
+    'Compare the Glass Kettle with the others.',
     undefined,
   );
 });

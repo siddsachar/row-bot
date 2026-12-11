@@ -223,7 +223,9 @@ export function ProductCard({ component, context }: Props) {
         <p>This product’s details aren’t here any more. Ask again to see it.</p>
       </div>
     );
-  const say = context.ready ? context.say : undefined;
+  const say = context.say;
+  // While Row-Bot answers, a press would be refused: the buttons stay, disabled (R30).
+  const waiting = !context.ready;
   const openGallery = () =>
     overlay.open({
       title: product.name,
@@ -318,6 +320,7 @@ export function ProductCard({ component, context }: Props) {
               size="sm"
               variant="ghost"
               label="Select"
+              disabled={waiting}
               onClick={() => say(`I'll go with the ${product.name}.`)}
             >
               <CircleCheck size={14} aria-hidden />
@@ -326,6 +329,7 @@ export function ProductCard({ component, context }: Props) {
               size="sm"
               variant="ghost"
               label="More like this"
+              disabled={waiting}
               onClick={() => say(`Show me more like the ${product.name}.`)}
             >
               <Sparkles size={14} aria-hidden />
@@ -334,6 +338,7 @@ export function ProductCard({ component, context }: Props) {
               size="sm"
               variant="ghost"
               label="Compare"
+              disabled={waiting}
               onClick={() =>
                 say(`Compare the ${product.name} with the others.`)
               }
@@ -346,7 +351,7 @@ export function ProductCard({ component, context }: Props) {
               label={
                 sizes.length && !size ? 'Buy (choose a size first)' : 'Buy'
               }
-              disabled={sizes.length > 0 && !size}
+              disabled={waiting || (sizes.length > 0 && !size)}
               onClick={() =>
                 say(`Buy the ${product.name}${size ? `, size ${size}` : ''}.`)
               }
@@ -403,7 +408,9 @@ export function Compare({ component, context }: Props) {
   const products = ids
     .map((id) => loaded[id])
     .filter((product): product is ProductView => !!product);
-  const say = context.ready ? context.say : undefined;
+  const say = context.say;
+  // While Row-Bot answers, a press would be refused: the buttons stay, disabled (R30).
+  const waiting = !context.ready;
   const rows = ROWS.map(([label, value]) => {
     const values = products.map(value);
     return { label, values, differs: new Set(values).size > 1 };
@@ -474,6 +481,7 @@ export function Compare({ component, context }: Props) {
                         size="sm"
                         variant="ghost"
                         label={`Select the ${product.name}`}
+                        disabled={waiting}
                         onClick={() => say(`I'll go with the ${product.name}.`)}
                       >
                         <CircleCheck size={14} aria-hidden />
