@@ -132,6 +132,8 @@ class LinkCli:
             value = json.loads(done.stdout or "{}")
         except json.JSONDecodeError as exc:
             raise LinkError("Row-Bot couldn't read Link's answer.") from exc
+        if isinstance(value, list) and len(value) == 1:
+            value = value[0]  # link-cli 1.7 answers one object in a list (R25).
         if not isinstance(value, dict):
             raise LinkError("Row-Bot couldn't read Link's answer.")
         return value

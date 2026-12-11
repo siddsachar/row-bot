@@ -3,7 +3,8 @@
 ``install(folder, monkeypatch)`` writes a ``link-cli`` shim (``link-cli.cmd`` on Windows) that runs this file
 with the test's Python, puts it first on PATH and returns a ``FakeLink`` whose state file the program reads:
 whether the person is signed in, what Link answers each ``retrieve`` with, and the one-time card. Every run's
-arguments are appended to ``calls``. Run as a program it is the CLI itself.
+arguments are appended to ``calls``. Run as a program it is the CLI itself. It answers as link-cli 1.7.1 does, one
+object in a JSON list; ``shape="object"`` answers the bare object.
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ def install(folder: Path, monkeypatch, **state) -> FakeLink:
     folder.mkdir(parents=True, exist_ok=True)
     state_path = folder / "fake-link-state.json"
     initial = {"authenticated": True, "statuses": ["pending_approval", "approved"], "card": TEST_CARD,
-               "fail": [], "calls": []}
+               "fail": [], "calls": [], "shape": "list"}
     initial.update(state)
     state_path.write_text(json.dumps(initial), encoding="utf-8")
     script = Path(__file__).resolve()
@@ -89,7 +90,7 @@ def _main(argv: list[str]) -> int:
         print(f"unknown command {command}", file=sys.stderr)
         return 2
     path.write_text(json.dumps(state), encoding="utf-8")
-    print(json.dumps(answer))
+    print(json.dumps([answer] if state.get("shape", "list") == "list" else answer, indent=2))
     return 0
 
 

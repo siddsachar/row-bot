@@ -9,6 +9,7 @@ the shop is made up and no browser starts. No network, no real money.
 from __future__ import annotations
 
 import logging
+import subprocess
 from dataclasses import replace
 from decimal import Decimal
 from types import SimpleNamespace
@@ -296,6 +297,31 @@ def test_setup_says_where_link_cli_comes_from_where_link_works_and_that_it_is_te
     missing = LinkCli().account()
     assert missing.state == "missing" and INSTALL in missing.words and REGIONS in missing.words
     assert TEST_MODE == "Link runs in test mode in this preview: no real money moves." and TEST_MODE in missing.words
+
+
+@pytest.mark.parametrize("shape", ["list", "object"])
+def test_link_s_answer_is_read_as_link_cli_1_7_gives_it_and_as_a_bare_object(link, shape):
+    """link-cli 1.7.1 answers every command with one object in a JSON list (R25): sign-in, the account and a
+    payment's request all read it."""
+    link.fake.set(shape=shape)
+    payment = Payment(payee=Payee("shop.example"), total=Money.parse("35.99", "USD"), way="link", origin="person")
+
+    assert LinkCli().account().state == "signed_in"
+    assert LinkCli().sign_in().url == "https://link.example/device"
+    request = LinkCli().request(payment)
+    assert (request.id, LinkCli().check(request.id).status) == ("lsrq_test123", "pending_approval")
+    assert LinkCli().card(request.id).fields()["number"] == link_cli.TEST_CARD["number"]
+
+
+@pytest.mark.parametrize("answer", ["[]", '[{"authenticated": true}, {"authenticated": true}]', '[["x"]]', "[true]",
+                                    '"signed in"', "true"])
+def test_any_other_shape_of_answer_is_not_read(answer):
+    cli = LinkCli(which=lambda _name: "link-cli",
+                  run=lambda argv, _timeout: subprocess.CompletedProcess(argv, 0, answer, ""))
+
+    with pytest.raises(LinkError, match="couldn't read Link's answer"):
+        cli.sign_in()
+    assert cli.account().state == "signed_out"
 
 
 @pytest.mark.parametrize("environment", [{}, {"ROW_BOT_PAYMENTS_LINK_TEST": "0", "ROW_BOT_PAYMENTS_LINK_LIVE": "1",
