@@ -294,3 +294,28 @@ it('stops following devices once closed', async () => {
   await Promise.resolve();
   expect(devices.asked).toHaveLength(asked);
 });
+
+it('a speaker the browser won’t start outside a tap leaves no unhandled error, and the microphone still opens', async () => {
+  fakeContexts(false);
+  const Base = globalThis.AudioContext as unknown as new () => object;
+  vi.stubGlobal(
+    'AudioContext',
+    class extends Base {
+      state = 'suspended';
+      resume = async () => {
+        throw new DOMException('Needs a user gesture', 'NotAllowedError');
+      };
+    },
+  );
+  const unhandled: unknown[] = [];
+  const note = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', note);
+  try {
+    await started();
+    await new Promise((settle) => setTimeout(settle, 0));
+    expect(unhandled).toEqual([]);
+    expect(devices.tracks).toHaveLength(1);
+  } finally {
+    process.off('unhandledRejection', note);
+  }
+});
