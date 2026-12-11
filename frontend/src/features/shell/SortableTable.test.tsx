@@ -84,3 +84,26 @@ it('copies the table as CSV in the order it is shown', async () => {
     ].join('\r\n'),
   );
 });
+
+it('keeps the first column in view only while the table is wider than its box (R30)', () => {
+  // jsdom lays nothing out: the box reports the widths a narrow panel would.
+  const widths = { scroll: 533, client: 309 };
+  const scroll = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(() => widths.scroll);
+  const client = vi
+    .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    .mockImplementation(() => widths.client);
+  try {
+    const { container, rerender } = render(<SafeMarkdown text={BUDGET} />);
+    const box = container.querySelector('.markdown-table-scroll')!;
+    expect(box).toHaveAttribute('data-sideways', 'true');
+
+    widths.client = 600;
+    rerender(<SafeMarkdown text={`${BUDGET}\n`} />);
+    expect(box).not.toHaveAttribute('data-sideways');
+  } finally {
+    scroll.mockRestore();
+    client.mockRestore();
+  }
+});
