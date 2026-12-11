@@ -99,8 +99,12 @@ export type TranscriptCard =
   | { kind: 'page'; pageId: string }
   /** An interface pinned to Home that board_show named: shown live, as on Home (generative UI). */
   | { kind: 'pinned_surface'; pinId: string }
-  /** A video project a step made or changed, with Open (5.3.1 B3). */
-  | { kind: 'video_project'; projectId: string }
+  /**
+   * A video project a step made or changed, with Open (5.3.1 B3). Beside its
+   * final (R13) the reply already plays the video: the card is the way back
+   * into the storyboard, without a second player.
+   */
+  | { kind: 'video_project'; projectId: string; besideFinal?: true }
   /** A conversation this one started or proposed, followed by its link (5.3.1 C). */
   | { kind: 'linked'; linkId: string; title: string }
   /** A setting Row-Bot changed, with Undo (its result message) and its row. */
@@ -870,6 +874,7 @@ function CardView({
     <VideoProjectCard
       projectId={card.projectId}
       conversationId={conversation}
+      besideFinal={card.besideFinal}
     />
   ) : card.kind === 'linked' ? (
     <LinkedConversationCard

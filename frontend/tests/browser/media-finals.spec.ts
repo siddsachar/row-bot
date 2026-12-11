@@ -16,6 +16,8 @@ import { composer, headerAction, newConversation } from './unified-helpers';
  * project of the shot and the beats (create, make, its check and review
  * sheet) and asks for a review of the draft; the person asks for a shorter
  * intro, and the change makes version 2, which `present` shows as the final.
+ * The project's card stays beside the final, without a second player, as the
+ * way back into its storyboard after a reload too (R13).
  * Every tool is real; ffmpeg, the voice and the vision model are synthetic.
  */
 
@@ -292,22 +294,22 @@ test('a video made end to end: its draft shows for review, the change is present
   await expect(final).not.toContainText('.mp4');
   await expect(final).toContainText('Signing up, start to finish');
   await playable(final);
-  // The draft folds away (version 1's card is gone, version 2's is a working
-  // file of the reply that presented it); the AI shot stays.
-  await expect(draft).toHaveCount(0);
+  // Version 1's card is gone; version 2's stays beside the final as the way
+  // back into its storyboard (R13), with no second player; the AI shot stays.
+  await expect(draft).toHaveCount(1);
+  await expect(draft).toContainText('Version 2 of 2');
+  await expect(draft.locator('video')).toHaveCount(0);
   await expect(shot).toHaveCount(1);
   const folds = transcript.getByText('1 working file', { exact: true });
-  await expect(folds).toHaveCount(2);
+  await expect(folds).toHaveCount(1);
   await everywhere(page, info, 'w8-final', () =>
     final.scrollIntoViewIfNeeded(),
   );
-  // Opened on demand: the recording, and the draft at version 2.
-  await folds.nth(0).click();
+  // Opened on demand: the recording.
+  await folds.click();
   await expect(recording).toBeVisible();
-  await folds.nth(1).click();
-  await expect(draft).toContainText('Version 2 of 2');
   await everywhere(page, info, 'w8-working-files-open', () =>
-    draft.scrollIntoViewIfNeeded(),
+    recording.scrollIntoViewIfNeeded(),
   );
 
   // The Outputs pane: the film and the AI shot, one tile each; the film's
@@ -384,4 +386,31 @@ test('a video made end to end: its draft shows for review, the change is present
   ).toHaveCount(5);
   await views(page, info, 'w8-outputs-phone');
   await page.setViewportSize(DESKTOP);
+
+  // Opened afresh (a new tab reads the saved chat, as after a reload), the
+  // card is still beside the final (R13), and its Open reaches the
+  // storyboard's music and each scene's shot.
+  const fresh = await page.context().newPage();
+  await fresh.setViewportSize(DESKTOP);
+  await fresh.goto(`/app-v2/conversations/${chat}`);
+  const saved = fresh.getByRole('log', { name: 'Conversation' });
+  const savedCard = saved.getByRole('group', { name: `${film} · video` });
+  await expect(
+    saved.getByRole('figure', { name: `Final: ${film}` }),
+  ).toBeVisible();
+  await expect(savedCard).toContainText('Version 2 of 2');
+  await expect(savedCard.locator('video')).toHaveCount(0);
+  await everywhere(fresh, info, 'r13-card-beside-final', () =>
+    savedCard.scrollIntoViewIfNeeded(),
+  );
+  await savedCard.getByRole('button', { name: 'Open', exact: true }).click();
+  const panel = fresh.getByRole('region', { name: `${film} video` });
+  const music = panel.getByRole('group', { name: 'Music' });
+  await expect(music.getByLabel('Music for this video')).toBeVisible();
+  await expect(panel.getByLabel('Scene 1 shot')).toBeVisible();
+  await views(fresh, info, 'r13-storyboard-after-reload');
+  await fresh.setViewportSize(PHONE);
+  await expect(panel.getByLabel('Scene 1 shot')).toBeVisible();
+  await views(fresh, info, 'r13-storyboard-after-reload-phone');
+  await fresh.close();
 });
