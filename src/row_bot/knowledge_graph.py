@@ -1709,7 +1709,7 @@ def _read_vector_readiness():
         status, loaded, revision = _check_vector_coverage()
         if revision is None or _projection_state()["revision"] == revision:
             return status, loaded
-    return {"state": "pending", "ready": False, "detail": "Knowledge changed while vector coverage was checked."}, None
+    return {"state": "pending", "ready": False, "detail": "Row-Bot is still adding your latest memories to memory search."}, None
 
 
 def _check_vector_coverage():
@@ -1721,13 +1721,13 @@ def _check_vector_coverage():
         conn.execute("BEGIN")
         state = _projection_state(conn)
         if not state["generation"]:
-            return {"state": "missing", "ready": False, "detail": "The memory vector index needs a complete rebuild."}, None, None
+            return {"state": "missing", "ready": False, "detail": "Memory search needs its index built."}, None, None
         try:
             metadata, vectors = _load_vector_generation(state)
         except (OSError, ValueError, TypeError, KeyError):
-            return {"state": "failed", "ready": False, "detail": "The memory vector generation could not be validated."}, None, None
+            return {"state": "failed", "ready": False, "detail": "Row-Bot couldn't read its memory search index."}, None, None
         if metadata["embedding"] != active_embedding_metadata():
-            return {"state": "stale", "ready": False, "detail": "The memory vector index does not match the selected embedding model."}, None, None
+            return {"state": "stale", "ready": False, "detail": "The memory search index was built with a different search model."}, None, None
         coverage = {identifier: digest for identifier, digest in zip(metadata["ids"], metadata["source_hashes"])
                     if identifier is not None}
         count = legacy = 0
@@ -1738,13 +1738,13 @@ def _check_vector_coverage():
                     count += 1
                     text_state = _vector_text_state(coverage.get(entity["id"]), entity)
                     if text_state is None:
-                        return {"state": "pending", "ready": False, "detail": "Saved knowledge has pending semantic projection work."}, None, None
+                        return {"state": "pending", "ready": False, "detail": "Row-Bot is still adding your latest memories to memory search."}, None, None
                     legacy += text_state == "legacy"
         except (KnowledgeProjectionIncomplete, ValueError, TypeError, RecursionError):
-            return {"state": "failed", "ready": False, "detail": "Saved knowledge exceeds safe projection bounds."}, None, None
+            return {"state": "failed", "ready": False, "detail": "Some saved memories are too large to add to memory search."}, None, None
         if count != len(coverage):
-            return {"state": "pending", "ready": False, "detail": "Knowledge vector coverage does not match current entities."}, None, None
-        return ({"state": "ready", "ready": True, "detail": "The memory vector index completely covers current knowledge.",
+            return {"state": "pending", "ready": False, "detail": "Row-Bot is still adding your latest memories to memory search."}, None, None
+        return ({"state": "ready", "ready": True, "detail": "Memory search covers everything you've saved.",
                  "refresh_pending": legacy},
                 (metadata, vectors), state["revision"])
     finally:
@@ -1919,7 +1919,7 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
             try:
                 loaded = _load_vector_generation(_projection_state(), fingerprint=active_embedding_metadata())
             except (OSError, ValueError, TypeError, KeyError):
-                raise MemorySemanticUnavailable("memory_index_failed", "Prior knowledge vectors could not be validated.") from None
+                raise MemorySemanticUnavailable("memory_index_failed", "Row-Bot couldn't read its memory search index.") from None
         elif for_auto_recall:
             raise MemorySemanticUnavailable(f"memory_index_{status['state']}", str(status["detail"]))
         else:
@@ -1934,14 +1934,14 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
     from row_bot.embedding_config import active_embedding_metadata, get_embedding_config
     config = deepcopy(get_embedding_config())
     if active_embedding_metadata(config) != metadata["embedding"]:
-        raise MemorySemanticUnavailable("memory_index_stale", "The memory embedding model changed during recall.")
+        raise MemorySemanticUnavailable("memory_index_stale", "The search model changed while Row-Bot was searching. Try again.")
     embedding = _get_embedding_model(for_auto_recall=for_auto_recall, config=config)
     raw = embedding.embed_query(query)
     if active_embedding_metadata() != metadata["embedding"]:
-        raise MemorySemanticUnavailable("memory_index_stale", "The memory embedding model changed during recall.")
+        raise MemorySemanticUnavailable("memory_index_stale", "The search model changed while Row-Bot was searching. Try again.")
     query_vector = np.asarray(raw, dtype=np.float32)
     if query_vector.shape != (dimension,) or not np.isfinite(query_vector).all():
-        raise MemorySemanticUnavailable("memory_query_invalid", "The memory query vector is invalid.")
+        raise MemorySemanticUnavailable("memory_query_invalid", "Row-Bot couldn't search memories by meaning for that message.")
     norm = np.linalg.norm(query_vector.astype(np.float64)) or 1
     query_vector = (query_vector / norm).astype(np.float32).reshape(1, -1)
     limit = max(1, int(top_k))
@@ -3912,7 +3912,7 @@ def retrieve_memory_candidates(
                 getattr(exc, "code", "semantic_unavailable")
             )
             diagnostics["semantic_fallback_detail"] = str(
-                getattr(exc, "detail", "Semantic memory recall is unavailable.")
+                getattr(exc, "detail", "Searching memories by meaning isn't available right now.")
             )
     finally:
         if diagnostics is not None:

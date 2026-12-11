@@ -297,7 +297,7 @@ it('renders actual defaults and limits while leaving catalog rows unloaded', asy
 it('has a row for every Models result of Settings search', async () => {
   show();
   await screen.findByRole('button', { name: 'Main model' });
-  await screen.findByRole('spinbutton', { name: /Helper levels/ });
+  await screen.findByRole('spinbutton', { name: /How deep helpers go/ });
   const rendered = new Set(
     [...document.querySelectorAll<HTMLElement>('[data-setting-anchor]')].map(
       (element) => element.dataset.settingAnchor,
@@ -823,7 +823,7 @@ it('shows Camera only under Vision while Vision is on (B229)', async () => {
 it('sets a default goal turn limit, where 0 means no limit (B243)', async () => {
   const { controller } = show();
   const limit = await screen.findByRole('spinbutton', {
-    name: /Goal turn limit/,
+    name: /Most rounds for a goal/,
   });
   expect(limit).toHaveValue(0);
   fireEvent.change(limit, { target: { value: '30' } });

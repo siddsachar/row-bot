@@ -104,6 +104,9 @@ class MemoryRecallDecision:
 
 
 def _fallback_next_action(code: str) -> str:
+    if code == "memory_index_pending":
+        return ("It catches up by itself. If this keeps showing, open Settings › Documents › Advanced, "
+                "then under Memory index choose Rebuild.")
     if code == "local_model_missing":
         action = "under Search model files choose Download"
     elif code == "local_model_timeout":
@@ -112,7 +115,7 @@ def _fallback_next_action(code: str) -> str:
         action = "under Memory index choose Rebuild"
     else:
         action = "under Search model files choose Repair"
-    return f"Open Settings › Documents › Advanced, then {action}."
+    return f"To fix it, open Settings › Documents › Advanced, then {action}."
 
 
 def _fallback_cause(code: str, detail: str) -> tuple[str, str]:
@@ -162,7 +165,7 @@ def _publish_fallback_notice(
 
         notify(
             notice["title"],
-            f"{notice['message']} {notice['detail']} To fix it: {notice['action']}",
+            f"{notice['message']} {notice['detail']} {notice['action']}",
             sound="none",
             toast_type="warning",
             source="memory",
@@ -511,7 +514,7 @@ def build_auto_recall(
                 code=str(retrieval_diagnostics.get("semantic_fallback_code") or "semantic_unavailable"),
                 detail=str(
                     retrieval_diagnostics.get("semantic_fallback_detail")
-                    or "Semantic memory recall is unavailable."
+                    or "Searching memories by meaning isn't available right now."
                 ),
                 thread_id=thread_id,
                 generation_id=generation_id,

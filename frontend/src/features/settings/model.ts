@@ -351,8 +351,8 @@ export const settingsRows: SettingsRow[] = [
   {
     leaf: 'proactive',
     anchor: 'quiet-hours',
-    label: 'Quiet hours',
-    keywords: 'night do not disturb focus',
+    label: 'Do not disturb',
+    keywords: 'night do not disturb focus quiet hours',
   },
   {
     leaf: 'proactive',

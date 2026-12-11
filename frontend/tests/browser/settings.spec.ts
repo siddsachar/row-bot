@@ -615,7 +615,7 @@ test('Wiki uses an authorized vault and imports only the explicitly reviewed ext
   ).toBeVisible();
   await wiki.getByRole('button', { name: 'Browse', exact: true }).click();
   await expect(wiki.getByText(/Folder chosen/)).toBeVisible();
-  const enabled = wiki.getByRole('switch', { name: 'Enable Wiki Vault' });
+  const enabled = wiki.getByRole('switch', { name: 'Publish to a wiki vault' });
   if (!(await enabled.isChecked())) await enabled.check();
   // "Use selected vault" is reviewed by the server and applied in one step.
   await wiki

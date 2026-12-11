@@ -157,9 +157,7 @@ test('a downloaded voice model is removed from Voice settings after a confirm', 
     // Advanced: open it until the voice models show.
     await expect(async () => {
       if (!(await remove.isVisible()))
-        await page
-          .getByText('Live voice, other speech models, diagnostics')
-          .click();
+        await page.getByText('Live voice, other speech models, costs').click();
       await expect(remove).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 20_000 });
     await remove.scrollIntoViewIfNeeded();

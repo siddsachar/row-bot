@@ -105,25 +105,56 @@ it('loads only redacted passive status and does not review or execute', async ()
   render(<ChannelSettings {...props} />);
   await openSyntheticChannel();
   expect(
-    screen.getByText(/Inbound activity within the last hour/),
+    screen.getByText(/Last message in: within the last hour/),
   ).toBeVisible();
   expect(
     screen.getByText(/Saved via channel keyring \(fp:synthetic\)/),
   ).toBeVisible();
   expect(screen.getAllByText(/Synthetic person/)[0]).toHaveTextContent('…3456');
-  expect(screen.getByLabelText(/New Bot token/)).toHaveValue('');
+  expect(screen.getByLabelText(/Bot token/)).toHaveValue('');
   // Capabilities read as words, never raw tokens (U59).
-  expect(screen.getByText('Streaming, buttons.')).toBeVisible();
+  expect(screen.getByText('Text messages only. Buttons too.')).toBeVisible();
   expect(props.load).toHaveBeenCalledTimes(1);
   expect(props.review).not.toHaveBeenCalled();
   expect(props.execute).not.toHaveBeenCalled();
+});
+
+it('says what a channel carries in one short line, both ways first', async () => {
+  const props = options();
+  props.load.mockResolvedValue({
+    ...page,
+    items: [
+      {
+        ...page.items[0],
+        capabilities: [
+          'text_in',
+          'text_out',
+          'photo_in',
+          'photo_out',
+          'voice_in',
+          'voice_out',
+          'document_out',
+          'streaming',
+          'typing',
+          'reactions',
+        ],
+      },
+    ],
+  });
+  render(<ChannelSettings {...props} />);
+  await openSyntheticChannel();
+  expect(
+    screen.getByText(
+      'Messages, plus photos and voice notes both ways; sends files. Reactions too.',
+    ),
+  ).toBeVisible();
 });
 
 it('keeps credential input write-only and clears it after one-click save', async () => {
   const props = options();
   render(<ChannelSettings {...props} />);
   await openSyntheticChannel();
-  const input = await screen.findByLabelText(/New Bot token/);
+  const input = await screen.findByLabelText(/Bot token/);
   fireEvent.change(input, { target: { value: 'private-replacement-token' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save Bot token' }));
   await screen.findByText('Channel action completed.');
@@ -233,7 +264,7 @@ it('tombstones private drafts and ignores a late execution after auth loss', asy
   props.execute.mockReturnValue(pending.promise);
   render(<ChannelSettings {...props} />);
   await openSyntheticChannel();
-  fireEvent.change(await screen.findByLabelText(/New Bot token/), {
+  fireEvent.change(await screen.findByLabelText(/Bot token/), {
     target: { value: 'private-late-token' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Save Bot token' }));
@@ -423,7 +454,7 @@ it('shows the voice-note reply switch with the channel and saves it on a tap', a
   expect(screen.getByText(missing)).toBeVisible();
   expect(screen.queryByText('More settings')).not.toBeInTheDocument();
   expect(
-    screen.queryByLabelText(/New Reply to voice notes/),
+    screen.queryByRole('textbox', { name: /Reply to voice notes/ }),
   ).not.toBeInTheDocument();
 
   fireEvent.click(toggle);
