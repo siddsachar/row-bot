@@ -710,6 +710,10 @@ class KnowledgeProjectionIncomplete(RuntimeError):
     """Canonical knowledge is saved but a required projection is incomplete."""
 
 
+class KnowledgeProjectionRaced(KnowledgeProjectionIncomplete):
+    """Another save changed knowledge while a projection was built; building again settles it."""
+
+
 def _initialize_projections(conn: sqlite3.Connection, *, lexical: bool) -> None:
     conn.execute("""CREATE TABLE IF NOT EXISTS knowledge_projection_state (
         singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -1321,7 +1325,7 @@ def _select_vector_generation(generation: str, encoded: bytes, captured: dict, f
         if (current["revision"] != captured["revision"]
                 or current["generation"] != captured["generation"]
                 or active_embedding_metadata() != fingerprint):
-            raise KnowledgeProjectionIncomplete("Knowledge changed during projection; retry required")
+            raise KnowledgeProjectionRaced("Knowledge changed during projection; retry required")
         conn.execute("""UPDATE knowledge_projection_state SET generation=?,vector_revision=?,vector_error=NULL
             WHERE singleton=1""", (generation, captured["revision"]))
         conn.execute("""INSERT INTO knowledge_vector_generations(generation,previous_generation,manifest_hash,base_generation)
@@ -1434,7 +1438,7 @@ def _build_vector_projection(*, cancelled=None, allow_embedding: bool = True,
             conn.execute("BEGIN")
             captured = _projection_state(conn)
             if captured["generation"] != previous_state["generation"]:
-                raise KnowledgeProjectionIncomplete("Knowledge projection changed before rebuild")
+                raise KnowledgeProjectionRaced("Knowledge projection changed before rebuild")
             for rows in _projection_source_batches(conn, batch_size):
                 _cancel_projection(cancelled)
                 batch = []
@@ -1555,7 +1559,7 @@ def _append_vector_projection(*, cancelled=None, allow_embedding: bool = True,
             conn.execute("BEGIN")
             captured = _projection_state(conn)
             if captured["generation"] != previous_state["generation"]:
-                raise KnowledgeProjectionIncomplete("Knowledge projection changed before rebuild")
+                raise KnowledgeProjectionRaced("Knowledge projection changed before rebuild")
             for rows in _projection_source_batches(conn, batch_size):
                 _cancel_projection(cancelled)
                 pending, pending_texts = [], []
@@ -1669,12 +1673,23 @@ def rebuild_index(*, cancelled: Callable[[], bool] | None = None) -> None:
         raise
 
 
+_UPSERT_ATTEMPTS = 3
+
+
 def _upsert_index(entity_id: str) -> None:
     # Durable work is admitted by SQLite, even if this synchronous attempt fails.
     if _projection_batch.get() is not None:
         return
     try:
-        _publish_vector_projection(entity_ids={entity_id}, max_embeddings=1, incremental=True)
+        for attempt in range(_UPSERT_ATTEMPTS):
+            try:
+                _publish_vector_projection(entity_ids={entity_id}, max_embeddings=1, incremental=True)
+                return
+            except KnowledgeProjectionRaced:
+                # Two memories saved in one turn: the other save published first. Build again now
+                # rather than leave recall matching words only until the next repair, hours later (R10).
+                if attempt + 1 == _UPSERT_ATTEMPTS:
+                    raise
     except Exception as exc:
         # The row is saved and its work stays queued for repair_projections once a
         # search model is available; recall matches it by its words until then.
@@ -1892,10 +1907,52 @@ def refresh_semantic_vectors(*, max_entities: int = 256,
     return {"refreshed": refreshed, "remaining": max(0, remaining - refreshed)}
 
 
+# Below this many memories, the query's mean similarity to them is no measure of an unrelated memory: with one
+# memory it is that memory's own score. Auto-recall then measures each memory against the others and these
+# everyday ones, embedded once by the same model (R10). A profile this size or larger is measured as before.
+SMALL_PROFILE_MEMORIES = 32
+_REFERENCE_MEMORIES = (
+    "preference | Favourite colour | The user's favourite colour is green.",
+    "fact | Birthday | The user's birthday is in March.",
+    "person | Neighbour | The user's neighbour is called Sam.",
+    "preference | Coffee | The user drinks coffee with oat milk.",
+    "fact | Car | The user drives a small blue hatchback.",
+    "project | Kitchen repaint | The user is repainting the kitchen.",
+    "preference | Music | The user listens to jazz while working.",
+    "fact | Work hours | The user starts work at nine.",
+    "person | Brother | The user's brother is a teacher.",
+    "preference | Reading | The user reads mystery novels.",
+    "fact | Phone | The user's phone is two years old.",
+    "project | Photo album | The user is sorting old family photos.",
+    "preference | Weekends | The user likes quiet weekends at home.",
+    "fact | Languages | The user speaks English and some French.",
+    "event | Dentist | The user has a dentist appointment next month.",
+    "preference | Plants | The user keeps herbs on the windowsill.",
+)
+_reference_vectors: dict[str, np.ndarray] = {}
+_reference_lock = threading.Lock()
+
+
+def _reference_memory_vectors(embedding, fingerprint: dict, dimension: int) -> np.ndarray:
+    key = json.dumps(fingerprint, sort_keys=True)
+    with _reference_lock:
+        vectors = _reference_vectors.get(key)
+        if vectors is None:
+            vectors = _normalized_document_vectors(embedding.embed_documents(list(_REFERENCE_MEMORIES)),
+                                                   len(_REFERENCE_MEMORIES), dimension)
+            _reference_vectors[key] = vectors
+        return vectors
+
+
 def semantic_search(query: str, top_k: int = 5, threshold: float = 0.5, *, for_auto_recall: bool = False,
                     stats: dict | None = None) -> list[dict]:
     """The memories closest in meaning to *query*. With ``stats``, also sets ``stats["mean"]``: the query's
-    mean similarity to every memory, the level an unrelated memory scores at with this embedding model."""
+    mean similarity to every memory, the level an unrelated memory scores at with this embedding model.
+
+    For auto-recall on a profile of fewer than ``SMALL_PROFILE_MEMORIES`` memories it also sets
+    ``stats["baseline"]``, ``{"sum", "count"}`` of the query's similarities to every memory and to a fixed set
+    of everyday reference memories: a memory's own score taken out, the rest is the unrelated level it is
+    measured against."""
     with _generation_access():
         return _search_vector_generation(query, top_k, threshold, for_auto_recall=for_auto_recall, stats=stats)
 
@@ -1950,11 +2007,19 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
     replaced = metadata.get("dead") or []
     candidates = []
     similarity_sum, similarity_count = 0.0, 0
+    live_count = sum(identifier is not None for identifier in metadata["ids"])
+    small = stats is not None and for_auto_recall and live_count < SMALL_PROFILE_MEMORIES
+    baseline_sum, baseline_count = 0.0, 0
     for segment in metadata["segments"]:
         vectors = _read_generation_segment(directory, segment, dimension)
         if stats is not None and vectors.count:
-            similarity_sum += float(np.sum(vectors.vectors @ query_vector[0], dtype=np.float64))
+            similarities = vectors.vectors @ query_vector[0]
+            similarity_sum += float(np.sum(similarities, dtype=np.float64))
             similarity_count += int(vectors.count)
+            if small:
+                live = [metadata["ids"][segment["start"] + position] is not None for position in range(vectors.count)]
+                baseline_sum += float(np.sum(similarities[live], dtype=np.float64))
+                baseline_count += sum(live)
         index = faiss.IndexFlatIP(dimension)
         index.add(vectors.vectors)
         skipped = (bisect.bisect_left(replaced, segment["start"] + segment["count"])
@@ -1972,6 +2037,15 @@ def _search_vector_generation(query: str, top_k: int, threshold: float, *, for_a
         del index, vectors
     if stats is not None and similarity_count:
         stats["mean"] = similarity_sum / similarity_count
+    if small:
+        try:
+            reference = _reference_memory_vectors(embedding, metadata["embedding"], dimension)
+            baseline_sum += float(np.sum(reference @ query_vector[0], dtype=np.float64))
+            baseline_count += len(reference)
+        except Exception:
+            # Measured against the other memories alone; a single memory then has nothing to stand above.
+            logger.debug("Reference memories for recall calibration were not embedded", exc_info=True)
+        stats["baseline"] = {"sum": baseline_sum, "count": baseline_count}
     results = []
     for score, position in candidates:
         entity = get_entity(metadata["ids"][position])
@@ -3904,6 +3978,8 @@ def retrieve_memory_candidates(
             diagnostics["semantic_status"] = "used" if seeds else "no_matches"
             if "mean" in similarity:
                 diagnostics["semantic_mean"] = round(similarity["mean"], 4)
+            if "baseline" in similarity:
+                diagnostics["semantic_baseline"] = similarity["baseline"]
     except Exception as exc:
         seeds = []
         if diagnostics is not None:

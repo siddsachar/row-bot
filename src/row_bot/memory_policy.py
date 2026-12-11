@@ -273,7 +273,8 @@ def _resource_is_anchored(entity: dict, query: str, tier: str) -> bool:
 
 
 def _candidate_score(candidate: dict, query: str, *, semantic_ran: bool = True,
-                     semantic_mean: float | None = None) -> tuple[float, float, dict]:
+                     semantic_mean: float | None = None,
+                     semantic_baseline: dict | None = None) -> tuple[float, float, dict]:
     """(relevance, rank score, debug) of one recall candidate.
 
     Relevance is how well the memory matches the request: its meaning score, or its words when matching by
@@ -286,6 +287,13 @@ def _candidate_score(candidate: dict, query: str, *, semantic_ran: bool = True,
 
     retrieval_score = max(0.0, min(1.0, float(candidate.get("score", 0) or 0)))
     semantic = max(0.0, min(1.0, float(candidate.get("semantic_score", 0) or 0)))
+    if semantic and semantic_baseline is not None:
+        # A small profile: the memory stands against the other memories and the reference ones, not against a
+        # mean its own score pulls up (with one memory, the mean was that score, and nothing was ever recalled).
+        others = int(semantic_baseline.get("count") or 0) - 1
+        semantic_mean = (float(semantic_baseline.get("sum") or 0.0) - semantic) / others if others > 0 else None
+        if semantic_mean is None:
+            semantic = 0.0
     if semantic and semantic_mean is not None and semantic_mean < 1.0:
         semantic = max(0.0, min(1.0, SEMANTIC_CALIBRATED_SCALE * (semantic - semantic_mean) / (1.0 - semantic_mean)))
     lexical = max(0.0, min(1.0, float(candidate.get("lexical_score", 0) or 0)))
@@ -531,11 +539,14 @@ def build_auto_recall(
     semantic_ran = retrieval_diagnostics.get("semantic_status") in {"used", "no_matches"}
     raw_mean = retrieval_diagnostics.get("semantic_mean")
     semantic_mean = float(raw_mean) if isinstance(raw_mean, (int, float)) else None
+    raw_baseline = retrieval_diagnostics.get("semantic_baseline")
+    semantic_baseline = raw_baseline if isinstance(raw_baseline, dict) else None
     for candidate in candidates:
         props = _props(candidate)
         status = str(props.get("status") or "active").lower()
         tier = _memory_tier(candidate, props)
-        score, rank, debug = _candidate_score(candidate, query, semantic_ran=semantic_ran, semantic_mean=semantic_mean)
+        score, rank, debug = _candidate_score(candidate, query, semantic_ran=semantic_ran, semantic_mean=semantic_mean,
+                                              semantic_baseline=semantic_baseline)
         if status in {"archived", "contradicted", "needs_review"}:
             rejected.append({**debug, "reason": f"status_{status}"})
             continue
