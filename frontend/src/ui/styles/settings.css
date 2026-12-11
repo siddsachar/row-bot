@@ -1377,11 +1377,9 @@
   margin: 0;
   padding: 0 2px;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   font-weight: var(--weight-medium);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 .settings-page-content .settings-provider-list {
   display: grid;
