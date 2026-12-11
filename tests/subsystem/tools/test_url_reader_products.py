@@ -142,6 +142,18 @@ def test_og_product_tags_stand_in_when_the_page_has_no_structured_data(web, chat
     assert "retailer: Kitchen Corner" in block and block.endswith("images: 1")
 
 
+
+def test_a_product_whose_data_names_no_photo_takes_the_picture_the_page_shares(web, chat):
+    # R29: a shop's JSON-LD without an image, on a page whose og:type isn't "product", gave a card with no picture.
+    plain = {key: value for key, value in TEAPOT.items() if key != "image"}
+    meta = ('<meta property="og:type" content="website">'
+            '<meta name="twitter:image" content="https://cdn.shop.example/teapot-share.jpg">')
+
+    block = _block(_read(web, "https://shop.example/teapot", _page(json_ld=plain, meta=meta)))
+
+    assert block.splitlines()[1] == "name: Stoneware Teapot, 1.2 litres (Kiln & Co)"
+    assert block.endswith("images: 1")
+
 def test_a_shopify_store_s_own_product_data_gives_its_compare_at_price_and_photos(web, chat):
     web.page("https://store.example/products/stoneware-teapot.js", json.dumps({
         "title": "Stoneware Teapot", "vendor": "Kiln & Co", "price": 3450, "compare_at_price": 4500,

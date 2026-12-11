@@ -792,6 +792,32 @@
 button.genui-product-photo {
   cursor: zoom-in;
 }
+/* A photo on its way shimmers, with a turning mark, so it reads as loading, not as a blank box (R29). */
+.genui-product-photo[data-state='loading'] {
+  background: linear-gradient(
+    90deg,
+    var(--surface-sunken) 20%,
+    var(--surface-pressed) 50%,
+    var(--surface-sunken) 80%
+  );
+  background-size: 200% 100%;
+  animation: genui-shimmer 1.4s linear infinite;
+}
+.genui-product-photo[data-state='loading'] > svg {
+  color: var(--text-muted);
+  animation: genui-photo-spin 0.9s linear infinite;
+}
+@keyframes genui-photo-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .genui-product-photo[data-state='loading'],
+  .genui-product-photo[data-state='loading'] > svg {
+    animation: none;
+  }
+}
 button.genui-product-photo:focus-visible {
   outline: 2px solid var(--accent-solid);
   outline-offset: 2px;
@@ -880,6 +906,10 @@ button.genui-product-photo:focus-visible {
 }
 .genui-gallery .genui-product-photo {
   width: min(100%, 72vh);
+}
+/* A photo shown takes its own shape; one still loading, or that couldn't be fetched, keeps the card's
+   square and its fill instead of an empty line. */
+.genui-gallery .genui-product-photo:not([data-state]) {
   aspect-ratio: auto;
   background: transparent;
 }
