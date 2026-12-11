@@ -927,10 +927,16 @@ def _build_stream_display(tool_lines: list[str], accumulated: str) -> str:
 # ──────────────────────────────────────────────────────────────────────
 # Markdown → Telegram HTML converter
 # ──────────────────────────────────────────────────────────────────────
+# Code, kept as it is, or a named link [text](url) to an http or https address.
+_LINK = re.compile(r"(<pre>[\s\S]*?</pre>|<code>[\s\S]*?</code>)|\[([^\]\n]+)\]\((https?://[^\s()]+)\)",
+                   re.IGNORECASE)
+
+
 def _md_to_html(text: str) -> str:
     """Convert common markdown to Telegram-compatible HTML.
 
-    Handles: **bold**, *italic*, `code`, ```code blocks```,
+    Handles: **bold**, *italic*, `code`, ```code blocks```, [text](https://…)
+    links (http and https only; any other scheme stays as written),
     # headings → bold, and escapes <>&.
     """
     # Escape HTML entities first
@@ -939,12 +945,25 @@ def _md_to_html(text: str) -> str:
     text = re.sub(r"```(?:\w*\n)?([\s\S]*?)```", r"<pre>\1</pre>", text)
     # Inline code (`...`)
     text = re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
+    # Named links outside code, set aside so bold and italic never reach their address.
+    links: list[str] = []
+
+    def _link(match: re.Match) -> str:
+        if match.group(1):
+            return match.group(1)
+        href = match.group(3).replace('"', "&quot;")
+        links.append(f'<a href="{href}">{match.group(2)}</a>')
+        return f"\x00LINK{len(links) - 1}\x00"
+
+    text = _LINK.sub(_link, text)
     # Bold (**...**)
     text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
     # Italic (*...*) — but not inside <b> tags
     text = re.sub(r"(?<!\w)\*([^*]+?)\*(?!\w)", r"<i>\1</i>", text)
     # Headings (# ... at start of line) → bold
     text = re.sub(r"^#{1,6}\s+(.+)$", r"<b>\1</b>", text, flags=re.MULTILINE)
+    for index, link in enumerate(links):
+        text = text.replace(f"\x00LINK{index}\x00", link)
     return text
 
 
