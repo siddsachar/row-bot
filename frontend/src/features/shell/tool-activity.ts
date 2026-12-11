@@ -474,6 +474,32 @@ export function approvedWithoutYou(approval: string): string | null {
   return null;
 }
 
+/**
+ * A computer step Row-Bot took after it paused for the person (R24): its
+ * result leads with the pause, and the step's row says it once it ended, in
+ * the person's words (`said`), then what the step did after it (`rest`).
+ */
+export function computerPause(
+  name: string,
+  summary: string,
+): { said: string; rest: string } | null {
+  // Settled steps carry the canonical name, "Computer activity".
+  const key = bareName(name).toLowerCase().replace(/\s+/g, '_');
+  if (!['computer', 'computer_activity', 'computer_use'].includes(key))
+    return null;
+  const body = splitApproval(summary).body;
+  const paused = /^Paused (\d+) s while the person used the computer\.\s*/.exec(
+    body,
+  );
+  if (!paused) return null;
+  const rest = body.slice(paused[0].length).trim();
+  return {
+    said: `Paused ${paused[1]} s while you used the computer`,
+    // A step that only looked again after the pause did nothing: its words are the model's, not the person's.
+    rest: /^Nothing was done for this call;/.test(rest) ? '' : rest,
+  };
+}
+
 /** "Frobnicate widget" reads "frobnicate widget" mid-sentence; "MCP" stays. */
 function midSentence(label: string) {
   return /^\p{Lu}\p{Ll}/u.test(label)
