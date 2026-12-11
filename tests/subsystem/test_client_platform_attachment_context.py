@@ -42,8 +42,12 @@ def test_empty_execution_isolates_legacy_and_nested_execution_media(monkeypatch)
     from row_bot.tools import image_gen_tool, video_gen_tool
 
     monkeypatch.setattr(image_gen_tool, "_image_cache", {"__last_generated__": b"legacy"})
-    monkeypatch.setattr(image_gen_tool, "_last_generated_image", "legacy-pending")
-    monkeypatch.setattr(video_gen_tool, "_last_generated_video", {"filename": "legacy.mp4"})
+    from row_bot.tool_outputs import ConversationSlots
+
+    monkeypatch.setattr(image_gen_tool, "_last_generated_images", ConversationSlots())
+    monkeypatch.setattr(video_gen_tool, "_last_generated_videos", ConversationSlots())
+    image_gen_tool._set_pending_image("legacy-pending")  # Left outside any client turn.
+    video_gen_tool._set_pending_video({"filename": "legacy.mp4"})
     with context.prepared_attachments("outer", []) as text:
         assert text == ""
         assert image_gen_tool.get_and_clear_last_image() is None

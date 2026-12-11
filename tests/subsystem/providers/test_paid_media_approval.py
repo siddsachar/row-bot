@@ -59,7 +59,9 @@ def media(monkeypatch):
     monkeypatch.setattr(image_gen_tool.registry, "get_tool_config",
                         lambda tool, *args: state.image if tool == "image_gen" else state.video)
     monkeypatch.setattr(image_gen_tool, "_image_cache", {})
-    monkeypatch.setattr(image_gen_tool, "_last_generated_image", None)
+    from row_bot.tool_outputs import ConversationSlots
+
+    monkeypatch.setattr(image_gen_tool, "_last_generated_images", ConversationSlots())
     monkeypatch.setattr(image_gen_tool, "_save_image_to_disk", lambda *args, **kwargs: None)
     monkeypatch.setattr(video_gen_tool, "_save_video_to_disk", lambda data, *args: state.videos.append(data) or None)
     monkeypatch.setattr(video_gen_tool.time, "sleep", lambda seconds: None)
