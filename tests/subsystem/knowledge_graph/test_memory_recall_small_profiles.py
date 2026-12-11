@@ -147,3 +147,12 @@ def test_two_memories_saved_in_one_turn_leave_the_index_ready_for_the_next_recal
     assert [memory["id"] for memory in decision.selected] == [train["id"]]
     allergy = _recall(policy, "Is this snack safe? It is full of peanuts and I am allergic")
     assert [memory["subject"] for memory in allergy.selected] == ["Peanut allergy"]
+
+
+def test_with_nothing_stored_recall_still_stops_before_searching(recall_stack):
+    _kg, policy, embedding = recall_stack
+    embedding.embed_query = embedding.embed_documents = None  # Any embedding call would fail the test.
+
+    decision = _recall(policy, "Find me the cheapest flight to Edinburgh")
+
+    assert (decision.allowed, decision.reason, decision.candidates_seen) == (False, "no_memories", 0)
