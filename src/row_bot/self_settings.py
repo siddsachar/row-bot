@@ -206,6 +206,29 @@ def _resolve_chat_model(value: str) -> tuple[str, bool]:
     return found.ref, False
 
 
+def _cost_words(provider_id: str, unit: str = "message") -> str:
+    """How a model is paid for, for its change card: a model with a price says it costs money (5.5.1)."""
+    from row_bot.providers.catalog import get_provider_definition, provider_billing
+
+    definition = get_provider_definition(provider_id)
+    name = definition.display_name if definition is not None else provider_id
+    billing = provider_billing(provider_id)
+    if billing == "pay_per_use":
+        return f" It costs money: {name} bills each {unit} to your key."
+    if billing == "credits":
+        return f" It costs money: each {unit} uses your {name} credits."
+    if billing == "subscription":
+        return f" It counts against your {name} plan."
+    return ""
+
+
+def _ref_cost_words(ref: str) -> str:
+    from row_bot.providers.selection import parse_model_ref
+
+    parsed = parse_model_ref(ref)
+    return _cost_words(parsed[0]) if parsed else ""
+
+
 _STARS_TOO = (" It isn't starred yet, so Row-Bot stars it too: it then shows in the model picker. Unstar it in "
               "Settings › Models.")
 
@@ -238,7 +261,8 @@ def _prepare_default_model(setting: Setting, value: str, *, legacy: bool = False
 
     before, after = _main_model_now(), Value(ref, chat_model_words(ref))
     return _change(setting, before, after, apply, title="Change the main model",
-                   description=f"{setting.label}: {before.words} → {after.words}" + ("" if starred else _STARS_TOO),
+                   description=(f"{setting.label}: {before.words} → {after.words}" + _ref_cost_words(ref)
+                                + ("" if starred else _STARS_TOO)),
                    cancelled="Model change cancelled." if legacy else "Default model change cancelled.")
 
 
@@ -280,7 +304,8 @@ def _prepare_thread_model(setting: Setting, value: str) -> Change:
     after = Value("default", "the main model") if clear else Value(ref, chat_model_words(ref))
     before = _chat_model_now()
     return _change(setting, before, after, apply, title="Change this chat's model",
-                   description=f"{setting.label}: {before.words} → {after.words}" + ("" if starred else _STARS_TOO),
+                   description=(f"{setting.label}: {before.words} → {after.words}" + _ref_cost_words(ref)
+                                + ("" if starred else _STARS_TOO)),
                    cancelled="Thread model change cancelled.")
 
 
@@ -307,7 +332,9 @@ def _prepare_vision_model(setting: Setting, value: str) -> Change:
         return f"Vision model changed to: {model or 'the chat model'}"
 
     after = Value(model or "same as chat", model or "Same as the chat model")
-    return _change(setting, _vision_now(), after, apply)
+    before = _vision_now()
+    return _change(setting, before, after, apply,
+                   description=f"{setting.label}: {before.words} → {after.words}" + _ref_cost_words(model))
 
 
 def _media_options(setting_id: str) -> dict[str, str]:
@@ -344,7 +371,14 @@ def _prepare_media_model(setting: Setting, value: str) -> Change:
         kind = "Image" if tool == "image_gen" else "Video"
         return f"{kind} generation model set to: {chosen}"
 
-    return _change(setting, _media_now(setting.id), Value(chosen, options[chosen]), apply)
+    if tool == "image_gen":
+        from row_bot.tools.image_gen_tool import _parse_model_config
+    else:
+        from row_bot.tools.video_gen_tool import _parse_model_config
+    before, after = _media_now(setting.id), Value(chosen, options[chosen])
+    cost = _cost_words(_parse_model_config(chosen)[0], "picture" if tool == "image_gen" else "video")
+    return _change(setting, before, after, apply,
+                   description=f"{setting.label}: {before.words} → {after.words}" + cost)
 
 
 def _tokens_words(value: int | None) -> str:
