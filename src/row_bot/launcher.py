@@ -2998,6 +2998,28 @@ class RowBotTray:
         finally:
             self._restart_lock.release()
 
+    def _server_back(self) -> bool:
+        """The server this launcher owns, answering: started again only if its process has stopped, never
+        over a live one (a busy server can miss a quick ping), and never twice: a start already under way (the
+        watchdog's) is waited for, and the watchdog skips while this one holds the lock (R27)."""
+        if not self._restart_lock.acquire(timeout=60.0):
+            return False
+        try:
+            if not self._server.is_alive:
+                logger.info("Server not running — starting it again")
+                self._server.stop()
+                deadline = time.monotonic() + 10.0
+                while _is_port_in_use(self._port) and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                if _is_port_in_use(self._port):
+                    logger.error("Restart timed out waiting for port")
+                    return False
+                self._host = _resolve_launch_host(self._explicit_host)
+                self._server.start(self._port, self._host)
+            return _wait_for_server(self._port, server=self._server)
+        finally:
+            self._restart_lock.release()
+
     def _send_window_command(self, action: str, timeout: float = 1.5) -> bool:
         path = "/main/show" if action == "main-show" else f"/buddy/{action}"
         return _ask_window(self._window_control_port, path, timeout=timeout)
@@ -3005,14 +3027,9 @@ class RowBotTray:
     def _ensure_native_window_for_buddy(self) -> bool:
         if self._is_window_alive():
             return True
-        if self._owns_server and not self._server.is_alive:
-            self._server.stop()
-            for _ in range(10):
-                if not _is_port_in_use(self._port):
-                    break
-                time.sleep(0.5)
-            self._server.start(self._port)
-            if not _wait_for_server(self._port, server=self._server):
+        # Its own server is asked with its secret (a ping without one is always refused, R27).
+        if self._owns_server:
+            if not self._server_back():
                 return False
         elif not _is_row_bot_server(self._port):
             return False
@@ -3090,15 +3107,7 @@ class RowBotTray:
             self._window_proc = None
 
         if self._owns_server and not self._server.is_alive:
-            # Server crashed — restart it first
-            logger.info("Server not running — restarting before opening window")
-            self._server.stop()
-            for _ in range(10):
-                if not _is_port_in_use(self._port):
-                    break
-                time.sleep(0.5)
-            self._server.start(self._port)
-            _wait_for_server(self._port, server=self._server)
+            self._server_back()
 
         if not self._owns_server and not _is_row_bot_server(self._port):
             # External server died — just open browser and hope
@@ -3113,23 +3122,12 @@ class RowBotTray:
 
     def _on_open_browser(self, icon=None, item=None) -> None:  # noqa: ARG002
         """Open the Row-Bot UI in the default system browser."""
-        if _is_row_bot_server(self._port):
-            _open_in_browser(self._port)
-        elif self._owns_server:
-            logger.info("Server not running — restarting before opening browser")
-            self._server.stop()
-            for _ in range(10):
-                if not _is_port_in_use(self._port):
-                    break
-                time.sleep(0.5)
-            self._server.start(self._port)
-            if _wait_for_server(self._port, server=self._server):
-                _open_in_browser(self._port)
-                _launch_event("browser_opened", port=self._port, mode="browser")
-            else:
-                logger.warning("Server did not restart — cannot open browser")
-        else:
-            _open_in_browser(self._port)
+        # Only a server whose process has stopped starts again: a busy one that misses a ping keeps running.
+        if self._owns_server and not self._server.is_alive and not self._server_back():
+            logger.warning("Server did not restart — cannot open browser")
+            return
+        _open_in_browser(self._port)
+        _launch_event("browser_opened", port=self._port, mode="browser")
 
     def _on_show_buddy(self, icon=None, item=None) -> None:  # noqa: ARG002
         """Show the desktop Buddy overlay from the system tray."""
