@@ -147,6 +147,29 @@ test('a provider not connected yet gets a Connect card that opens it in Models',
   }
 });
 
+test('a chat made stricter from the chat shows its new level at once', async ({
+  page,
+}, testInfo) => {
+  for (const [width, height, size] of [
+    [1440, 900, 'desktop'],
+    [390, 844, 'phone'],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await newConversation(page);
+    await send(page, 'Make this chat ask first stricter level fixture');
+    await expect(
+      page.getByText('This chat is on Block now', { exact: false }),
+    ).toBeVisible();
+    if (size === 'desktop') {
+      // The level menu follows the saved level, without a reload.
+      await expect(
+        page.getByRole('button', { name: 'Approvals: Block' }),
+      ).toBeVisible();
+    }
+    await bothThemes(page, testInfo, `stricter-level-${size}`);
+  }
+});
+
 test('a setting change is asked in words, with its row and Not now', async ({
   page,
 }, testInfo) => {

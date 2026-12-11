@@ -13,7 +13,7 @@ approval level decides who approves it (``tools.approval_gate``):
 - **download** (setting up voice, Row-Bot's browser, the search model): only the person approves it, under every
   level, Hands-off included; Block refuses. Nothing is undone by Undo: removing a download stays in Settings.
 
-Everything else (approval levels, keys and sign-ins, devices and remote access apart from whether phone
+Everything else (approval levels apart from making a chat stricter, keys and sign-ins, devices and remote access apart from whether phone
 notifications show details, install stats, Learning apart from Create skills while chatting and pausing
 or turning it off,
 data-folder access, updates, the workspace folder, other downloads and installs, anything that
@@ -290,12 +290,15 @@ def _prepare_thread_model(setting: Setting, value: str) -> Change:
     ref, starred = ("", True) if clear else _resolve_chat_model(value)
 
     def apply() -> str:
+        from row_bot.application.client_platform import client_platform_service
         from row_bot.models import get_current_model
         from row_bot.threads import _set_thread_model_override
 
         if not starred:
             _star(ref)
-        _set_thread_model_override(thread_id, ref)
+        revision = _set_thread_model_override(thread_id, ref)
+        # The chat's model menu shows it at once, as when the person picks it there.
+        client_platform_service.projection.publish(thread_id, "resource.changed", {"revision": revision})
         _clear_agent_cache()
         if clear:
             return f"Thread model override cleared; using global default: {get_current_model()}"
@@ -762,6 +765,49 @@ def _prepare_local_model(setting: Setting, value: str) -> Change:
                                   "download and can remove it."))
 
 
+def _prepare_speech_model(setting: Setting, value: str) -> Change:
+    """A faster speech-to-text model for Talk (Settings › Voice): downloaded in the background; once it's in,
+    Talk listens with it, as Settings' Download does. 'recommended' is the one that suits this computer."""
+    from row_bot.application import client_speech_models
+    from row_bot.disk_space import TELL_THE_PERSON
+    from row_bot.disk_space import size_words
+
+    view = client_speech_models.snapshot()
+    if view["state"] == "unavailable":
+        raise SettingRefused("Faster speech models can't run on this computer. Talk keeps its own model: "
+                             "[Voice](/settings/voice#talk).")
+    if view["state"] == "downloading":
+        raise SettingRefused("A speech model is already downloading: [Voice](/settings/voice#talk) shows its "
+                             "progress.")
+    rows = {row["id"]: row for row in view["models"]}
+    wanted = view["recommended"] if value.strip().lower() in {"", "recommended"} else _pick(
+        value, {row["id"]: row["name"] for row in view["models"]})
+    if not wanted:
+        raise SettingRefused("Use 'recommended' or one of: " + ", ".join(row["name"] for row in view["models"]) + ".")
+    row = rows[wanted]
+    if row["installed"]:
+        raise SettingRefused(f"{row['name']} is already downloaded: [Voice](/settings/voice#talk) chooses which "
+                             "model Talk listens with.")
+    size = size_words(int(row["download_bytes"]))
+
+    def apply() -> str:
+        after = client_speech_models.install(wanted, int(row["download_bytes"]))
+        if after["failure"] is not None:
+            reason = after["failure"].get("reason", "")
+            if reason == "out_of_disk":
+                return f"{row['name']} wasn't downloaded: there isn't enough free space. {TELL_THE_PERSON}"
+            return f"{row['name']} couldn't start downloading ({reason or 'it failed'}). Try again in Voice."
+        return (f"{row['name']} is downloading in the background ({size}); [Voice](/settings/voice#talk) shows its "
+                "progress. Once it's in, Talk listens with it.")
+
+    return _download(setting, apply, title=f"Download {row['name']}",
+                     question=f"Download {row['name']} ({size}) for Talk?",
+                     description=(f"Row-Bot will download {row['name']} ({size}, from {row['source']}; licence "
+                                  f"{row['licence']}). It listens on this computer, so what you say stays here. "
+                                  "Once it's in, Talk uses it. Voice in Settings shows the download and can "
+                                  "remove it."))
+
+
 # ── Choices saved through the Settings table (voice, updates, the window) ──────
 
 
@@ -953,6 +999,101 @@ def _prepare_learning(setting: Setting, value: str) -> Change:
 
     after = Value("off", "Off") if off else Value("paused", "Paused")
     return _change(setting, before, after, apply, title="Turn off Learning" if off else "Pause Learning")
+
+
+# Row-Bot only makes a chat stricter; loosening it (Hands-off above all) is the person's own, in its level menu.
+_STRICTER = {"block": "Block", "approve": "Ask", "auto": "Auto"}
+
+
+def _chat_level_now() -> Value:
+    from row_bot.approval_policy import APPROVAL_MODE_LABELS
+    from row_bot.threads import _get_thread_approval_mode
+
+    mode = _get_thread_approval_mode(_thread_id())
+    return Value(mode, APPROVAL_MODE_LABELS[mode])  # type: ignore[index]
+
+
+def _prepare_chat_level(setting: Setting, value: str) -> Change:
+    from row_bot.approval_policy import stricter_approval_mode
+
+    thread_id = _thread_id()
+    if not thread_id:
+        raise SettingRefused("This isn't a chat, so it has no approval level to change.")
+    key = _pick(value, _STRICTER)
+    if key is None:
+        raise SettingRefused("Row-Bot can only make this chat stricter: 'Ask' or 'Block' ('Auto' from Hands-off). "
+                             "Loosening it is the person's own, in the chat's approval level menu.")
+    before = _chat_level_now()
+    if before.canonical == key:
+        raise SettingRefused(f"{setting.label} is already {before.words}.")
+    if stricter_approval_mode(key, before.canonical) != key:
+        raise SettingRefused(f"{_STRICTER[key]} is less strict than {before.words}: only the person loosens a "
+                             "chat's approval level, in its menu.")
+
+    def apply() -> str:
+        from row_bot.application.client_platform import client_platform_service
+        from row_bot.threads import tighten_thread_approval_mode
+
+        revision = tighten_thread_approval_mode(thread_id, key)
+        client_platform_service.projection.publish(thread_id, "resource.changed", {"revision": revision})
+        return (f"This chat's approval level is now {_STRICTER[key]}, from the person's next message. Only the "
+                "person loosens it again, in the chat's level menu.")
+
+    # No Undo (no 'before'): putting the looser level back is the person's own, in the chat's level menu.
+    return _change(setting, None, Value(key, _STRICTER[key]), apply, title="Make this chat stricter",
+                   description=f"{setting.label}: {before.words} → {_STRICTER[key]}")
+
+
+def _chat_model_ref() -> str:
+    from row_bot.models import get_current_model
+    from row_bot.providers.selection import model_choice_value
+    from row_bot.threads import _get_thread_model_override
+
+    # As the chat's controls read it, so the choice lands on the model its thinking menu shows.
+    return model_choice_value(_get_thread_model_override(_thread_id()) or get_current_model())
+
+
+def _thinking_choices(model_ref: str) -> dict[str, str]:
+    """This model's thinking choices (their JSON → words), or none when it has no control for it."""
+    from row_bot.providers.reasoning import reasoning_choices, resolve_reasoning_capabilities_for_ref
+
+    return {json.dumps(choice.to_json(), sort_keys=True): choice.label
+            for choice in reasoning_choices(resolve_reasoning_capabilities_for_ref(model_ref))}
+
+
+def _thinking_now() -> Value:
+    from row_bot.application.reasoning_controls import reasoning_view
+
+    model_ref = _chat_model_ref()
+    choices = _thinking_choices(model_ref)
+    chosen = json.dumps(reasoning_view(_thread_id(), model_ref)["selection"], sort_keys=True)
+    return Value(chosen, choices.get(chosen, "Provider default"))
+
+
+def _prepare_thinking(setting: Setting, value: str) -> Change:
+    thread_id = _thread_id()
+    if not thread_id:
+        raise SettingRefused("This isn't a chat, so it has no thinking to change.")
+    model_ref = _chat_model_ref()
+    choices = _thinking_choices(model_ref)
+    if not choices:
+        raise SettingRefused(f"{chat_model_words(model_ref)} has no thinking choice to make.")
+    key = _pick(value, choices) or _pick(value.replace("default", "provider default"), choices)
+    if key is None:
+        raise SettingRefused(f"'{value}' isn't one of this model's choices. Use one of: {', '.join(choices.values())}.")
+
+    def apply() -> str:
+        from row_bot.application.client_platform import client_platform_service
+        from row_bot.threads import set_thread_reasoning_choice
+
+        from row_bot.providers.reasoning import clear_reasoning_suppression
+
+        revision = set_thread_reasoning_choice(thread_id, model_ref, json.loads(key))
+        clear_reasoning_suppression(thread_id, model_ref)  # A choice made now is tried again, as the menu's is.
+        client_platform_service.projection.publish(thread_id, "resource.changed", {"revision": revision})
+        return f"This chat thinks at {choices[key]} with {chat_model_words(model_ref)}, from the next message."
+
+    return _change(setting, _thinking_now(), Value(key, choices[key]), apply)
 
 
 def _prepare_open_logs(setting: Setting, value: str) -> Change:
@@ -1324,6 +1465,12 @@ _PROACTIVE_KINDS = "follow_up, meeting_prep, brief, date, change or workflow_off
 
 
 SETTINGS: tuple[Setting, ...] = (
+    Setting("chat_approval_level", "This chat's approval level", "", "", "", "preference",
+            "'Ask' or 'Block' ('Auto' from Hands-off): stricter only; loosening is the person's own",
+            _prepare_chat_level, _chat_level_now),
+    Setting("chat_thinking", "This chat's thinking", "", "", "", "preference",
+            "one of the chat model's thinking choices, such as 'Low', 'High', 'Off' or 'Provider default'",
+            _prepare_thinking, _thinking_now),
     Setting("thread_model", "This chat's model", "", "", "", "preference",
             "a Brain model's canonical ref or exact label: a pinned one, or any tool-ready one a connected "
             "provider lists (Row-Bot stars it too); 'default' uses the main model",
@@ -1425,6 +1572,9 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("local_model", "On this computer", "models", "Models", "providers-local", "download",
             "'recommended' (the model that suits this computer) or a model's name (a name it doesn't know is "
             "answered with the list); downloads it to run here", _prepare_local_model),
+    Setting("speech_model", "Talk", "voice", "Voice", "talk", "download",
+            "'recommended' (the faster model that suits this computer) or a model's name; downloads it and Talk "
+            "listens with it", _prepare_speech_model),
     Setting("search_model", "Search model", "documents", "Documents", "embedding", "download",
             "'now' downloads the local model that searches documents and memory, when it isn't there",
             _prepare_search_model),
@@ -1673,10 +1823,11 @@ def describe() -> str:
                  "google, xai, openrouter, codex (ChatGPT sign-in), claude_subscription (Claude plan), xai_oauth "
                  "(Grok sign-in), ollama_cloud, requesty, minimax and others in Models.")
     lines.append(
-        "Row-Bot never changes these, only shows where they are: approval levels, keys and sign-ins, devices and "
+        "Row-Bot never changes these, only shows where they are: approval levels (apart from making this chat "
+        "stricter), keys and sign-ins, devices and "
         "remote access (apart from whether notifications show details), install stats, Learning (apart from Create "
         "skills while chatting and pausing or turning it off), data-folder access, the workspace folder, downloads and installs "
-        "other than voice_setup, browser_runtime and search_model, and anything that deletes. Updates have their "
+        "other than voice_setup, speech_model, browser_runtime, search_model and local_model, and anything that deletes. Updates have their "
         "own tools (row_bot_check_for_updates, row_bot_install_update)."
     )
     return "\n".join(lines)

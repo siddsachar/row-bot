@@ -296,6 +296,10 @@ def test_row_bot_status_thread_model_setting_writes_thread_override(tmp_path, mo
     monkeypatch.setattr("row_bot.self_settings.approve", lambda _change: None)
     monkeypatch.setattr("row_bot.models.set_model", lambda _value: pytest.fail("thread_model must not change global default"))
     monkeypatch.setattr(agent, "clear_agent_cache", lambda: captured.setdefault("cache_cleared", True))
+    from row_bot.application.client_platform import client_platform_service
+
+    published = []
+    monkeypatch.setattr(client_platform_service.projection, "publish", lambda *args: published.append(args))
 
     try:
         result = status_tool._update_setting("thread_model", "Fast OpenAI")
@@ -305,6 +309,9 @@ def test_row_bot_status_thread_model_setting_writes_thread_override(tmp_path, mo
     assert result.splitlines()[0] == "Thread model override changed to: model:openai:gpt-4o-mini"
     assert threads._get_thread_model_override(thread_id) == "model:openai:gpt-4o-mini"
     assert captured["cache_cleared"] is True
+    # The chat's model menu moves on at once, as when the person picks it there.
+    [(conversation, event, payload)] = published
+    assert (conversation, event) == (thread_id, "resource.changed") and int(payload["revision"]) >= 1
 
 
 def test_row_bot_status_thread_model_setting_stars_an_unstarred_model_for_this_chat(
@@ -531,3 +538,103 @@ def test_row_bot_status_model_setting_rejects_ambiguous_model(tmp_path, monkeypa
 
     assert "Ambiguous model selection" in result
     assert captured == {}
+
+
+def _chat_at(tmp_path, reload_for_data_dir, level):
+    threads, *_modules, agent, status_tool = _fresh_status_modules(tmp_path, reload_for_data_dir)
+    thread_id = threads.create_thread("Approval level")
+    threads._set_thread_approval_mode(thread_id, level)
+    return threads, agent, status_tool, thread_id
+
+
+def test_row_bot_makes_a_chat_stricter_on_the_persons_ok_and_its_controls_move_on(
+        tmp_path, monkeypatch, reload_for_data_dir):
+    from row_bot.application.client_platform import client_platform_service
+
+    threads, agent, status_tool, thread_id = _chat_at(tmp_path, reload_for_data_dir, "auto")
+    asked, published = [], []
+    monkeypatch.setattr("row_bot.self_settings.approve", lambda change: asked.append(change))
+    monkeypatch.setattr(client_platform_service.projection, "publish",
+                        lambda *args: published.append(args))
+    agent._set_active_runtime_context(thread_id=thread_id, runtime_surface="chat")
+    try:
+        result = status_tool._update_setting("chat_approval_level", "Ask")
+    finally:
+        agent._set_active_runtime_context()
+
+    assert result.startswith("This chat's approval level is now Ask")
+    assert asked[0].description == "This chat's approval level: Auto → Ask"
+    assert "Undo:" not in result  # Loosening it again is the person's own, in the chat's level menu.
+    assert threads._get_thread_approval_mode(thread_id) == "approve"
+    assert [(conversation, event) for conversation, event, _payload in published] == [
+        (thread_id, "resource.changed")]
+
+
+@pytest.mark.parametrize(("level", "value"), [("approve", "Auto"), ("approve", "Hands-off"), ("block", "Ask")])
+def test_row_bot_never_loosens_a_chats_approval_level(tmp_path, monkeypatch, reload_for_data_dir, level, value):
+    threads, agent, status_tool, thread_id = _chat_at(tmp_path, reload_for_data_dir, level)
+    monkeypatch.setattr("row_bot.self_settings.approve", lambda _change: pytest.fail("a looser level was asked"))
+    agent._set_active_runtime_context(thread_id=thread_id, runtime_surface="chat")
+    try:
+        result = status_tool._update_setting("chat_approval_level", value)
+    finally:
+        agent._set_active_runtime_context()
+
+    assert "the person" in result
+    assert threads._get_thread_approval_mode(thread_id) == level
+
+
+def test_a_looser_level_is_never_saved_even_past_the_check(tmp_path, reload_for_data_dir):
+    threads, _agent, _status_tool, thread_id = _chat_at(tmp_path, reload_for_data_dir, "approve")
+
+    with pytest.raises(ValueError):
+        threads.tighten_thread_approval_mode(thread_id, "full")
+
+    assert threads._get_thread_approval_mode(thread_id) == "approve"
+
+
+def test_row_bot_sets_this_chats_thinking_for_its_model_and_can_put_it_back(
+        tmp_path, monkeypatch, reload_for_data_dir):
+    from row_bot.application.client_platform import client_platform_service
+    from row_bot.providers import reasoning
+    from row_bot.self_settings import parse_undo, undo
+
+    threads, *_modules, agent, status_tool = _fresh_status_modules(tmp_path, reload_for_data_dir)
+    thread_id = threads.create_thread("Thinking")
+    threads._set_thread_model_override(thread_id, "model:openai:gpt-5.5")
+    caps = reasoning.ReasoningCapabilities(supported_efforts=("low", "medium", "high"), can_disable=True,
+                                           source="test", revision="1")
+    monkeypatch.setattr(reasoning, "resolve_reasoning_capabilities_for_ref", lambda _ref: caps)
+    monkeypatch.setattr("row_bot.self_settings.approve", lambda _change: None)
+    published = []
+    monkeypatch.setattr(client_platform_service.projection, "publish", lambda *args: published.append(args))
+    agent._set_active_runtime_context(thread_id=thread_id, runtime_surface="chat")
+    try:
+        result = status_tool._update_setting("chat_thinking", "high")
+        saved = threads.get_thread_reasoning_selection(thread_id, "model:openai:gpt-5.5")
+        back = parse_undo(result)
+        status, _words = undo(back["setting"], back["value"], back["now"])
+    finally:
+        agent._set_active_runtime_context()
+
+    assert result.splitlines()[0].startswith("This chat thinks at High")
+    assert saved == {"kind": "effort", "effort": "high"}
+    assert status == "undone"
+    assert threads.get_thread_reasoning_selection(thread_id, "model:openai:gpt-5.5") in ({}, None, "")
+    assert [event for _conversation, event, _payload in published] == ["resource.changed", "resource.changed"]
+
+
+def test_a_model_without_a_thinking_choice_is_said_before_anyone_is_asked(tmp_path, monkeypatch, reload_for_data_dir):
+    from row_bot.providers import reasoning
+
+    threads, *_modules, agent, status_tool = _fresh_status_modules(tmp_path, reload_for_data_dir)
+    thread_id = threads.create_thread("No thinking")
+    monkeypatch.setattr(reasoning, "resolve_reasoning_capabilities_for_ref", lambda _ref: None)
+    monkeypatch.setattr("row_bot.self_settings.approve", lambda _change: pytest.fail("nothing to ask"))
+    agent._set_active_runtime_context(thread_id=thread_id, runtime_surface="chat")
+    try:
+        result = status_tool._update_setting("chat_thinking", "high")
+    finally:
+        agent._set_active_runtime_context()
+
+    assert "has no thinking choice" in result
