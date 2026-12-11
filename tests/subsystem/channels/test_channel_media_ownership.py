@@ -57,7 +57,7 @@ def _left_by_another_chat(vision) -> None:
     _in(OTHER, lambda: video_gen_tool._set_pending_video({"path": "other-chat.mp4"}))
 
 
-def _turn(monkeypatch, name: str, thread_id: str, *, made=None):
+def _turn(monkeypatch, name: str, thread_id: str, *, made=None, steps=(VISION, IMAGE, VIDEO)):
     """One channel turn whose tools report a vision look, a picture and a video; *made* runs as its own tools."""
     from row_bot import agent
     from row_bot.tools import registry as tool_registry
@@ -68,7 +68,8 @@ def _turn(monkeypatch, name: str, thread_id: str, *, made=None):
         agent._current_thread_id_var.set(config["configurable"]["thread_id"])
         if made is not None:
             made()
-        yield from (("tool_done", VISION), ("tool_done", IMAGE), ("tool_done", VIDEO), ("done", "Here."))
+        yield from [("tool_done", step) for step in steps]
+        yield "done", "Here."
 
     monkeypatch.setattr(channel, "_agent_mod", lambda: SimpleNamespace(stream_agent=stream_agent))
     monkeypatch.setattr(tool_registry, "get_enabled_tools", lambda: [])
@@ -127,6 +128,26 @@ def test_a_failed_vision_step_sends_nothing_not_even_this_chats_earlier_capture(
 
     assert looked == ["Image file not found: screenshot-2026-12-11-152930.png"]
     assert images == [] and videos == []
+
+
+@pytest.mark.parametrize("name", ["telegram", "discord_channel", "slack", "whatsapp"])
+def test_a_capture_from_an_earlier_turn_is_never_resent_in_a_later_turn_of_the_same_chat(monkeypatch, vision, name):
+    import base64
+
+    from row_bot.tools import image_gen_tool, video_gen_tool
+
+    thread_id = f"{name}-shopping"
+
+    def turn_one():  # Its tools leave a capture, a picture and a video its reply doesn't send (no media step).
+        vision.screenshot()
+        image_gen_tool._set_pending_image(base64.b64encode(b"turn one picture").decode())
+        video_gen_tool._set_pending_video({"path": "turn-one.mp4"})
+
+    first = _turn(monkeypatch, name, thread_id, made=turn_one, steps=())
+    # Turn two's vision, image and video steps all fail: they make nothing.
+    second = _turn(monkeypatch, name, thread_id)
+
+    assert first == ([], []) and second == ([], [])
 
 
 def test_a_plugin_channel_attaches_only_its_own_conversations_media(monkeypatch, vision, tmp_path):
