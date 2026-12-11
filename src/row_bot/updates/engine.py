@@ -345,6 +345,17 @@ class UpdateEngine:
             )
         elif status.phase == "ready" and not ready:
             status = EngineStatus()
+        if (
+            status.phase in {"failed", "ready"}
+            and status.version
+            and status.version != ready
+            and status.error != "rolled_back"
+            and install_layout.compare_versions(status.version, running or "0") <= 0
+        ):
+            # An update to a version this install already runs (its installer
+            # was run after the update failed): nothing is left to prepare.
+            self._remove_downloads(status.version)
+            status = EngineStatus()
         status.noted_rollback = noted
         status.updated_at = saved.updated_at or _now_iso()
         if status.persisted() != saved.persisted():
@@ -357,6 +368,16 @@ class UpdateEngine:
             self._status = status
             self._start_idle_watch()
         return status
+
+    def _remove_downloads(self, version: str) -> None:
+        """Remove ``.updates/<version>`` (parts and wheels), never a folder under ``versions/``."""
+        work = self.work_root / version
+        if not work.is_dir() or not self._install_lock.acquire():
+            return
+        try:
+            remove_tree(work)
+        finally:
+            self._install_lock.release()
 
     # ── reading ─────────────────────────────────────────────────────────
 

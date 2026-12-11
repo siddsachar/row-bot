@@ -497,6 +497,41 @@ def test_a_stale_applying_state_is_reset_and_saved(tmp_path):
     assert _saved_phase(layout)["phase"] == "verified"
 
 
+def _failed_update(layout, version: str):
+    work = layout.root / ".updates"
+    (work / version / "wheels").mkdir(parents=True)
+    (work / version / "wheels" / "pandas-3.1.2-py3-none-any.whl").write_bytes(b"wheel")
+    (work / "engine.json").write_text(json.dumps({
+        "schema": 1, "phase": "failed", "version": version, "error": "self_test", "retryable": True,
+        "message": f"Version {version} could not be prepared.",
+    }), encoding="utf-8")
+    return work / version
+
+
+def test_a_failed_update_to_the_version_now_running_is_cleared_with_its_downloads(tmp_path):
+    # The update failed, then the person ran the full installer of that version.
+    layout = make_install(tmp_path)
+    running = tree_fingerprint(layout.version_root)
+    downloads = _failed_update(layout, "5.2.0")
+
+    status = _engine(layout, FakeTransport({})).status()
+
+    assert (status.phase, status.error, status.message) == ("idle", None, None)
+    assert _saved_phase(layout)["phase"] == "idle"
+    assert not downloads.exists()
+    assert tree_fingerprint(layout.version_root) == running  # versions/ is never touched
+
+
+def test_a_failed_update_to_a_newer_version_stays_until_retried(tmp_path):
+    layout = make_install(tmp_path)
+    downloads = _failed_update(layout, "5.2.1")
+
+    status = _engine(layout, FakeTransport({})).status()
+
+    assert (status.phase, status.version, status.error, status.retryable) == ("failed", "5.2.1", "self_test", True)
+    assert (downloads / "wheels" / "pandas-3.1.2-py3-none-any.whl").is_file()
+
+
 def test_an_interrupted_staging_is_left_alone_while_another_row_bot_holds_the_install(tmp_path):
     layout = make_install(tmp_path)
     work = layout.root / ".updates"
