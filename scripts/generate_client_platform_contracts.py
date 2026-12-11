@@ -313,6 +313,7 @@ OPERATIONS = (
     ("post", "/row-bot-sandboxes/{sandbox_id}/{action}", None, "RowBotSandboxView"),
     ("delete", "/row-bot-sandboxes/{sandbox_id}", None, "RowBotSandboxPage"),
     ("put", "/video-brand", "VideoBrand", "VideoBrand"),
+    ("get", "/appearance", None, "AppearancePreference"),
     ("put", "/appearance", "AppearancePreference", "AppearancePreference"),
     ("get", "/deliveries", None, "DeliveryPage"),
     ("get", "/deliveries/{delivery_id}", None, "DeliveryView"),
@@ -1151,6 +1152,9 @@ export const getVideoBrand = (base: string, proof: SessionProof, signal?: AbortS
   jsonRequest(base, '/video-brand', 'VideoBrand', proof, 'GET', undefined, undefined, signal);
 export const saveVideoBrand = (base: string, proof: SessionProof, body: VideoBrand, signal?: AbortSignal): Promise<VideoBrand> =>
   jsonRequest(base, '/video-brand', 'VideoBrand', proof, 'PUT', validateWire('VideoBrand', body), undefined, signal);
+/** The saved appearance: read again when another window or Row-Bot changes it. */
+export const getAppearance = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<AppearancePreference> =>
+  jsonRequest(base, '/appearance', 'AppearancePreference', proof, 'GET', undefined, undefined, signal);
 /** The person's appearance, kept by the server so every address and browser shows it. */
 export const saveAppearance = (base: string, proof: SessionProof, body: AppearancePreference, signal?: AbortSignal): Promise<AppearancePreference> =>
   jsonRequest(base, '/appearance', 'AppearancePreference', proof, 'PUT', validateWire('AppearancePreference', body), undefined, signal);

@@ -1366,6 +1366,7 @@ export interface ClientTransport {
     binding?: string,
   ): Promise<Wire.RowBotSandboxKeepView>;
   saveVideoBrand?(brand: Wire.VideoBrand): Promise<Wire.VideoBrand>;
+  appearance?(signal?: AbortSignal): Promise<Wire.AppearancePreference>;
   saveAppearance?(
     choice: Wire.AppearancePreference,
   ): Promise<Wire.AppearancePreference>;
