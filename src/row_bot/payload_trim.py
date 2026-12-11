@@ -7,8 +7,8 @@ staged version:
 
 - ``trim``: removes libraries' test suites, C++ headers, link-time libraries,
   debug symbols, unused Google API discovery documents, pip's console-script
-  launchers and the standard library's test suite. ``.dist-info`` folders are
-  never touched.
+  launchers, the standard library's test suite, and the bytecode-only folders a
+  removed library leaves behind. ``.dist-info`` folders are never touched.
 - ``bytecode``: removes any ``__pycache__`` and compiles deterministic,
   path-independent bytecode (``unchecked-hash``) for the app and for the
   runtime's modules that the runtime check and the server's start-up import.
@@ -204,6 +204,40 @@ def _record_scripts(site: Path, scripts: Path) -> set[Path]:
     return found
 
 
+def _bytecode_only_folders(site: Path) -> list[Path]:
+    """Folders under *site* whose files all sit in ``__pycache__``: what a removed library leaves.
+
+    An update that drops a library leaves its source behind in neither version,
+    but older engines kept its bytecode, which no RECORD lists. Python ignores
+    bytecode without its source, yet the folder alone still imports, as an
+    empty namespace package that breaks whoever probes for the library (pandas
+    and ``pytz``). The outermost such folders, never a ``.dist-info``.
+    """
+    has_source: dict[Path, bool] = {}
+    has_bytecode: dict[Path, bool] = {}
+    for dirpath, dirnames, filenames in os.walk(site, topdown=False):
+        folder = Path(dirpath)
+        children = [folder / name for name in dirnames]
+        if folder.name == "__pycache__":
+            has_source[folder], has_bytecode[folder] = False, True
+            continue
+        has_source[folder] = bool(filenames) or any(
+            child.is_symlink() or has_source.get(child, True) for child in children
+        )
+        has_bytecode[folder] = any(has_bytecode.get(child, False) for child in children)
+    found: list[Path] = []
+    for dirpath, dirnames, _filenames in os.walk(site, topdown=True):
+        folder = Path(dirpath)
+        for name in sorted(dirnames):
+            child = folder / name
+            if name == "__pycache__" or name.endswith(".dist-info") or child.is_symlink():
+                continue
+            if not has_source.get(child, True) and has_bytecode.get(child, False):
+                found.append(child)
+                dirnames.remove(name)
+    return found
+
+
 def trim(python_root: Path, rules: Mapping[str, Any] | None = None) -> TrimReport:
     """Remove what the rules leave out of the runtime at *python_root*. Idempotent."""
     rules = rules or load_rules()
@@ -244,6 +278,9 @@ def trim(python_root: Path, rules: Mapping[str, Any] | None = None) -> TrimRepor
         for name in filenames:
             if name.lower().endswith(file_suffixes):
                 _remove(folder / name, "link libraries and debug symbols", report)
+
+    for folder in _bytecode_only_folders(site):
+        _remove(folder, "removed libraries' bytecode", report)
 
     scripts = scripts_dir(python_root)
     if scripts.is_dir():

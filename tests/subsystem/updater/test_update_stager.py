@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.machinery
 import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tarfile
 import threading
@@ -245,6 +247,118 @@ def test_the_trim_never_stops_an_update(tmp_path, case):
     assert engine.status().phase == "ready", engine.status()
     assert runner.trims == []
     assert ("other" in runner.labels()) is (case == "trim fails")
+
+
+def _imports(site: Path, name: str) -> bool:
+    return importlib.machinery.PathFinder.find_spec(name, [str(site)]) is not None
+
+
+def _compiled(site: Path, *sources: str) -> None:
+    """The build's compileall bytecode, which no RECORD lists."""
+    tag = sys.implementation.cache_tag
+    for source in sources:
+        folder, _, stem = source.rpartition("/")
+        cache = site / folder / "__pycache__"
+        cache.mkdir(parents=True, exist_ok=True)
+        (cache / f"{stem[:-3]}.{tag}.pyc").write_bytes(b"pyc")
+
+
+def _install_with_bytecode(tmp_path: Path) -> InstallLayout:
+    """The running version with its libraries compiled; "gone" is dropped by the release's lock."""
+    layout = make_install(tmp_path)
+    _compiled(site_packages(layout.version_root), "gone/__init__.py", "alpha/__init__.py", "beta_lib/__init__.py")
+    return layout
+
+
+def _assert_gone_without_a_trace(layout: InstallLayout, running: dict) -> None:
+    site = site_packages(layout.versions_dir / "5.2.1")
+    assert not (site / "gone").exists()
+    assert not _imports(site, "gone")
+    assert any((site / "beta_lib" / "__pycache__").glob("__init__.*.pyc"))  # a library that stays keeps its bytecode
+    assert _imports(site, "beta_lib")
+    assert tree_fingerprint(layout.version_root) == running
+    assert _imports(site_packages(layout.version_root), "gone")  # the running version is untouched
+
+
+def test_a_removed_librarys_bytecode_never_reaches_the_new_version(tmp_path):
+    layout = _install_with_bytecode(tmp_path)
+    running = tree_fingerprint(layout.version_root)
+    _layout, engine = _stage_with(tmp_path, FakeRunner(), layout=layout)
+    assert engine.status().phase == "ready", engine.status()
+    _assert_gone_without_a_trace(layout, running)
+
+
+def test_the_new_versions_trim_clears_what_an_older_engine_left_of_a_removed_library(tmp_path, monkeypatch):
+    # 5.4.x engines prune by RECORD alone, keeping the removed library's
+    # __pycache__; the staged version's own trim must clear it before the self-test.
+    pruned = stager_module.prune_paths
+    monkeypatch.setattr(
+        stager_module, "prune_paths",
+        lambda *args, **kwargs: {entry for entry in pruned(*args, **kwargs) if "/__pycache__/" not in entry},
+    )
+    layout = _install_with_bytecode(tmp_path)
+    running = tree_fingerprint(layout.version_root)
+    runner = _TrimmingRunner()
+    _layout, engine = _stage_with(tmp_path, runner, release=_release_with_trim_rules(), layout=layout)
+    assert engine.status().phase == "ready", engine.status()
+    assert runner.trims
+    _assert_gone_without_a_trace(layout, running)
+
+
+def _bytecode_runtime(root: Path) -> Path:
+    """A runtime with removed libraries' bytecode beside libraries that stay; returns site-packages."""
+    python = root / "python"
+    if os.name == "nt":
+        python.mkdir(parents=True)
+        (python / "python.exe").write_bytes(b"MZ")
+        site = python / "Lib" / "site-packages"
+    else:
+        (python / "bin").mkdir(parents=True)
+        (python / "bin" / "python3").write_bytes(b"\x7fELF")
+        site = python / "lib" / "python3.12" / "site-packages"
+    for relative in (
+        "kept/__init__.py", "kept/core.py", "kept/sub/__init__.py",
+        "data_only/table.csv", "six.py", "kept-1.0.dist-info/RECORD",
+    ):
+        (site / relative).parent.mkdir(parents=True, exist_ok=True)
+        (site / relative).write_text("x", encoding="utf-8")
+    _compiled(site, "kept/__init__.py", "kept/core.py", "kept/sub/__init__.py", "six.py",
+              "gone/__init__.py", "gone/zone/tzinfo.py", "kept/dropped_sub/__init__.py")
+    (site / "gone" / "empty").mkdir()
+    return site
+
+
+def _assert_trimmed(site: Path) -> None:
+    assert not (site / "gone").exists() and not _imports(site, "gone")
+    assert not (site / "kept" / "dropped_sub").exists()  # a subpackage a library dropped
+    for kept in ("kept/__pycache__", "kept/sub/__pycache__", "__pycache__", "data_only/table.csv",
+                 "kept-1.0.dist-info/RECORD"):
+        assert (site / kept).exists(), kept
+    assert _imports(site, "kept") and _imports(site, "six")
+
+
+def test_trim_removes_folders_that_hold_only_bytecode_and_keeps_libraries_with_source(tmp_path):
+    from row_bot import payload_trim
+
+    site = _bytecode_runtime(tmp_path)
+    assert _imports(site, "gone")  # the ghost: an empty namespace package
+    assert payload_trim.main(["trim", "--python-root", str(tmp_path / "python")]) == 0
+    _assert_trimmed(site)
+    assert payload_trim.trim(tmp_path / "python").removed.get("removed libraries' bytecode") is None  # idempotent
+
+
+@pytest.mark.slow
+def test_the_trim_clears_bytecode_only_folders_as_the_stager_runs_it(tmp_path):
+    # The exact invocation of 5.4.x stagers: the standard library only, nothing of row_bot on the path.
+    site = _bytecode_runtime(tmp_path)
+    result = subprocess.run(
+        [sys.executable, "-B", "-I", "-S", str(ROW_BOT_SOURCE / "payload_trim.py"), "trim",
+         "--python-root", str(tmp_path / "python")],
+        cwd=tmp_path, capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "removed libraries' bytecode" in result.stdout
+    _assert_trimmed(site)
 
 
 def test_quitting_stops_a_running_stage_command_and_the_engine(tmp_path):
