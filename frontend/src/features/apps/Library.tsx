@@ -28,6 +28,7 @@ import {
 import {
   attentionOrder,
   categories,
+  CHAT_APPS,
   fromApp,
   ItemCard,
   useAppCatalog,
@@ -234,9 +235,16 @@ export default function Library({ kind }: { kind: 'app' | 'skill' }) {
   const have = new Set(
     kind === 'app' ? mine.flat().map((entry) => entry.app?.id) : [],
   );
+  const catalog = useAppCatalog();
   const shown = (page?.items ?? []).filter(
     (entry) =>
-      (!category || entry.app?.category === category) &&
+      (!category ||
+        (category === CHAT_APPS
+          ? Boolean(
+              entry.app &&
+              catalog.get(entry.app.id)?.variants.includes('channel'),
+            )
+          : entry.app?.category === category)) &&
       !(entry.app && have.has(entry.app.id)),
   );
   const isFeatured = (entry: IntegrationEntry) =>
@@ -268,7 +276,6 @@ export default function Library({ kind }: { kind: 'app' | 'skill' }) {
   const onlyYours =
     Boolean(page) && !rest.length && !featured.length && mine.length > 0;
   const about = ABOUT[kind];
-  const catalog = useAppCatalog();
   const changeFilters = (next: Filters) => {
     if (next.backed !== filters.backed) rememberBacked(next.backed);
     setFilters(next);

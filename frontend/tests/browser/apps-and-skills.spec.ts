@@ -457,6 +457,23 @@ test('Apps works with the keyboard and names everything for screen readers', asy
   await page.setViewportSize(viewport);
 });
 
+test('Chat apps lists the apps Row-Bot can chat through, and nothing else', async ({
+  page,
+  context,
+}, info) => {
+  await openApps(page, context);
+  await page
+    .getByRole('group', { name: 'Categories' })
+    .getByRole('button', { name: 'Chat apps' })
+    .click();
+  await expect(page).toHaveURL(/category=chat/);
+  const all = page.getByRole('region', { name: 'All apps' });
+  await expect(all.getByRole('link', { name: /^Telegram/ })).toBeVisible();
+  await expect(all.getByRole('link', { name: /^Discord/ })).toBeVisible();
+  await expect(all.getByRole('link', { name: /^GitHub/ })).toHaveCount(0);
+  await views(page, info, 'apps-chat-apps');
+});
+
 /** Light and dark evidence of one view, and 320 px where the view is a page of its own. */
 async function views(page: Page, info: TestInfo, name: string, narrow = false) {
   await checkLayout(page, info, `${name}-light`);
