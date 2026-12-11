@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { withUnit } from '../answer-components/AnswerComponents';
 import { CodeBlock } from '../CodeBlock';
 import { Chart } from '../RichChart';
@@ -312,41 +312,74 @@ function amountText(value: number, currency: string, unit: string) {
   return withUnit(value, unit);
 }
 
+const STEPS = [100, 50, 25, 20, 10, 5, 2, 1, 0.5, 0.25, 0.1, 0.05, 0.01];
+
+/**
+ * The coarsest step, about a hundredth of the range or finer, that every
+ * amount sits on: a slider can only rest on its steps, so off them it would
+ * stand at £400 while its label says £420 (R30).
+ */
+function sliderStep(amounts: number[], top: number): number | 'any' {
+  const on = (step: number) =>
+    amounts.every(
+      (amount) => Math.abs(amount / step - Math.round(amount / step)) < 1e-6,
+    );
+  return (
+    [top / 100, ...STEPS.filter((step) => step < top / 100)].find(on) ?? 'any'
+  );
+}
+
 /** Parts that add up to a total, each with its own slider and colour. */
 function Breakdown({ component, context, scope }: Props) {
   const id = useId();
   const path = boundPath(component.items);
-  const items = list(evaluate(component.items, context.model, scope))
+  const written = list(evaluate(component.items, context.model, scope))
     .filter(
       (item): item is Record<string, unknown> =>
         !!item && typeof item === 'object',
     )
-    .slice(0, 12)
-    .map((item) => ({
-      label: asText(item.label),
+    .slice(0, 12);
+  // An item's amount may be its own place in the data ({"@path": "/rent"}):
+  // it shows that value and a slide writes there (R30).
+  const items = written.map((item) => {
+    const amount = evaluate(item.amount, context.model, scope);
+    return {
+      label: text(item.label, context, scope),
       amount:
-        typeof item.amount === 'number' && Number.isFinite(item.amount)
-          ? item.amount
-          : Number(item.amount) || 0,
-    }));
+        typeof amount === 'number' && Number.isFinite(amount)
+          ? amount
+          : Number(amount) || 0,
+      at: boundPath(item.amount),
+    };
+  });
   const currency = String(component.currency ?? '');
   const unit = String(component.unit ?? '');
   const total = items.reduce((sum, item) => sum + Math.max(0, item.amount), 0);
+  // The total it was drawn with: moving a part says how far the whole has moved
+  // from it, so a plan that must fit a take-home shows when it no longer does.
+  const [start] = useState(total);
+  const moved = Math.round((total - start) * 100) / 100;
   const top =
     typeof component.max === 'number' && component.max > 0
       ? component.max
       : niceCeil(Math.max(...items.map((item) => item.amount), 1) * 2);
   const change = (index: number, amount: number) => {
-    if (!path) return;
-    context.set(
-      path,
-      items.map((item, position) =>
-        position === index ? { ...item, amount } : item,
-      ),
-      scope,
-    );
+    const at = items[index].at;
+    if (at) context.set(at, amount, scope);
+    else if (path)
+      context.set(
+        path,
+        written.map((item, position) =>
+          position === index ? { ...item, amount } : item,
+        ),
+        scope,
+      );
   };
   const totalLabel = text(component.totalLabel, context, scope) || 'Total';
+  const step = sliderStep(
+    items.map((item) => item.amount),
+    top,
+  );
   return (
     <div className="genui-breakdown" style={weighted(component)}>
       <div className="genui-breakdown-bar" aria-hidden>
@@ -374,9 +407,10 @@ function Breakdown({ component, context, scope }: Props) {
               type="range"
               min={0}
               max={top}
-              step={top / 100}
+              step={step}
               value={item.amount}
-              disabled={!path}
+              aria-valuetext={amountText(item.amount, currency, unit)}
+              disabled={!path && !item.at}
               onChange={(event) =>
                 change(index, Number(event.currentTarget.value))
               }
@@ -391,6 +425,13 @@ function Breakdown({ component, context, scope }: Props) {
         <span>{totalLabel}</span>
         <strong>{amountText(total, currency, unit)}</strong>
       </p>
+      {moved !== 0 && (
+        <p className="genui-breakdown-moved" role="status">
+          {amountText(Math.abs(moved), currency, unit)}{' '}
+          {moved > 0 ? 'more' : 'less'} than the{' '}
+          {amountText(start, currency, unit)} it started at
+        </p>
+      )}
     </div>
   );
 }

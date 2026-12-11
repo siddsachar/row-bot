@@ -341,6 +341,70 @@ it('draws Row-Bot’s own components, and a breakdown’s total follows its slid
   expect(within(table).getByText('56%')).toBeVisible();
 });
 
+it('keeps each slider on its amount and says how far the total has moved (R30)', () => {
+  show(
+    surface({
+      components: [
+        {
+          id: 'root',
+          component: 'Breakdown',
+          items: { '@path': '/parts' },
+          unit: '£',
+          // Steps of 50 here put £420 at 400 before (R30).
+          max: 5000,
+          totalLabel: 'Take-home',
+        },
+      ],
+      dataModel: {
+        parts: [
+          { label: 'Rent', amount: 420 },
+          { label: 'Food', amount: 140 },
+          { label: 'Fun', amount: 260 },
+          { label: 'Savings', amount: 730 },
+        ],
+      },
+    }),
+  );
+  const rent = screen.getByRole('slider', { name: 'Rent' });
+  // A range input can only stand on its steps: 420 must be one of them.
+  expect(rent).toHaveValue('420');
+  expect(rent).toHaveAttribute('aria-valuetext', '£420');
+  expect(screen.queryByText(/it started at/)).toBeNull();
+
+  fireEvent.change(screen.getByRole('slider', { name: 'Fun' }), {
+    target: { value: '500' },
+  });
+  expect(screen.getByText('Take-home').nextSibling).toHaveTextContent('£1,790');
+  expect(
+    screen.getByText('£240 more than the £1,550 it started at'),
+  ).toBeVisible();
+});
+
+it('reads and moves a breakdown amount that has its own place in the data (R30)', () => {
+  // As GPT-6.2-Sol wrote it in the real app: every part showed £0 before.
+  show(
+    surface({
+      components: [
+        {
+          id: 'root',
+          component: 'Breakdown',
+          currency: 'GBP',
+          items: [
+            { label: 'Rent', amount: { '@path': '/rent' } },
+            { label: 'Fun', amount: { '@path': '/fun' } },
+          ],
+        },
+      ],
+      dataModel: { rent: 1250, fun: 260 },
+    }),
+  );
+  const rent = screen.getByRole('slider', { name: 'Rent' });
+  expect(rent).toHaveValue('1250');
+  expect(rent).toBeEnabled();
+  fireEvent.change(rent, { target: { value: '1300' } });
+  expect(screen.getByText('Total').nextSibling).toHaveTextContent('£1,560');
+});
+
 it('opens bigger beside the chat, and an edit there shows in the chat at once', () => {
   composer();
   const requests: unknown[] = [];

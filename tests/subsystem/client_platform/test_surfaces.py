@@ -210,6 +210,15 @@ def test_row_bot_s_own_components_bind_to_the_data_model_and_read_as_words():
         "Chart: By month", "Sep: Total 2,330", "Oct: Total 2,140"]
 
 
+
+def test_a_breakdown_whose_amounts_have_their_own_places_reads_them():
+    # As GPT-6.2-Sol wrote it in the real app (R30): each amount bound to its own path.
+    [block] = _project(_fence({"title": "Monthly budget", "components": [
+        {"id": "root", "component": "Breakdown", "currency": "GBP", "items": [
+            {"label": "Rent", "amount": {"@path": "/rent"}}, {"label": "Fun", "amount": {"@path": "/fun"}}]},
+    ], "dataModel": {"rent": 1250, "fun": 260}}))
+    assert block["text"].splitlines() == ["Monthly budget", "Rent: 1,250", "Fun: 260"]
+
 # ── What local models write (G8): healed into what they meant ─────────────────
 
 
