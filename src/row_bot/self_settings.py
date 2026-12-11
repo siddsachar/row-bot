@@ -708,6 +708,60 @@ def _prepare_search_model(setting: Setting, value: str) -> Change:
                                   "your documents and memory on this computer."))
 
 
+_TOO_BIG = "doesn't fit this computer's memory"
+
+
+def _prepare_local_model(setting: Setting, value: str) -> Change:
+    """A model to run on this computer (Run on this computer, E1): downloaded in the background, with progress in
+    Settings › Models. 'recommended' is the one Row-Bot suggests for this computer."""
+    from row_bot.application import client_local_runtime
+    from row_bot.disk_space import TELL_THE_PERSON
+    from row_bot.disk_space import size_words
+    from row_bot.local_runtime import builds
+
+    view = client_local_runtime.snapshot()
+    if view["state"] == "unavailable":
+        raise SettingRefused("Row-Bot can't run models on this computer (no llama.cpp build for it). "
+                             "[Models](/settings/models#download-with-row-bot) says why.")
+    if view["state"] == "downloading":
+        raise SettingRefused("A download is already running: [Models](/settings/models#download-with-row-bot) "
+                             "shows its progress.")
+    rows = {row["id"]: row for row in view["models"]}
+    wanted = view["recommended"] if value.strip().lower() in {"", "recommended"} else _pick(
+        value, {row["id"]: row["name"] for row in view["models"]})
+    if not wanted:
+        raise SettingRefused("No model fits this computer well. Use one of: "
+                             + ", ".join(row["name"] for row in view["models"]) + ".")
+    row = rows[wanted]
+    if row["installed"]:
+        raise SettingRefused(f"{row['name']} is already downloaded: choose it with default_model "
+                             f"({row['model_ref']}).")
+    if row["fit"] == "too_big":
+        raise SettingRefused(f"{row['name']} {_TOO_BIG}. Choose a smaller one: "
+                             + ", ".join(item["name"] for item in view["models"]
+                                         if item["fit"] != "too_big") + ".")
+    size = size_words(int(row["download_bytes"]))
+    sources = "Hugging Face" if view["build_installed"] else f"Hugging Face, and llama.cpp {builds.RELEASE} from GitHub"
+
+    def apply() -> str:
+        after = client_local_runtime.install_model(wanted, int(row["download_bytes"]))
+        if after["failure"] is not None:
+            reason = after["failure"].get("reason", "")
+            if reason == "out_of_disk":
+                return (f"{row['name']} wasn't downloaded: there isn't enough free space. "
+                        f"{TELL_THE_PERSON}")
+            return f"{row['name']} couldn't start downloading ({reason or 'it failed'}). Try again in Models."
+        return (f"{row['name']} is downloading in the background ({size}); "
+                "[Models](/settings/models#download-with-row-bot) shows its progress. Once it's done it can be the "
+                f"main model: default_model {row['model_ref']}.")
+
+    return _download(setting, apply, title=f"Download {row['name']}",
+                     question=f"Download {row['name']} ({size}) to run on this computer?",
+                     description=(f"Row-Bot will download {row['name']} ({size}, from {sources}). It runs on this "
+                                  "computer, without sending your chats anywhere. Models in Settings shows the "
+                                  "download and can remove it."))
+
+
 # ── Choices saved through the Settings table (voice, updates, the window) ──────
 
 
@@ -1368,6 +1422,9 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("browser_runtime", "Browser and computer use", "system", "System", "browser-computer-use", "download",
             "'now' downloads Row-Bot's own browser (Chromium), for a computer without Chrome or Edge",
             _prepare_browser_runtime),
+    Setting("local_model", "On this computer", "models", "Models", "providers-local", "download",
+            "'recommended' (the model that suits this computer) or a model's name (a name it doesn't know is "
+            "answered with the list); downloads it to run here", _prepare_local_model),
     Setting("search_model", "Search model", "documents", "Documents", "embedding", "download",
             "'now' downloads the local model that searches documents and memory, when it isn't there",
             _prepare_search_model),
