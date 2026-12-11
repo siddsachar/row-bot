@@ -569,7 +569,7 @@ it('offers the four levels, each with what it does', async () => {
     ),
   ).toBeVisible();
   expect(
-    approvals.getByText('Nothing asks; every action runs and is recorded'),
+    approvals.getByText('Only payments ask; every action runs and is recorded'),
   ).toBeVisible();
   await act(async () =>
     fireEvent.click(approvals.getByRole('menuitem', { name: /^Auto/ })),
@@ -596,6 +596,20 @@ it('asks once before Hands-off, then turns it on with the confirmation', async (
   expect(within(dialog).getByText(/Screen and camera captures/)).toBeVisible();
   expect(
     within(dialog).getByText(/Blocked commands, settings you’ve switched off/),
+  ).toBeVisible();
+  // Money always asks, on Hands-off too: payments are listed as what stays, never as what it skips.
+  const [skips, stays] = within(dialog).getAllByRole('list');
+  expect(skips.textContent).not.toMatch(/payment|purchase/i);
+  expect(
+    within(stays).getByText(
+      'Payments: only you can approve them, apart from an allowance you set yourself',
+    ),
+  ).toBeVisible();
+  // The workspace folder itself stays too: the file tools never delete or move it, at any level.
+  expect(
+    within(stays).getByText(
+      'Your workspace folder itself is never deleted or moved',
+    ),
   ).toBeVisible();
   await act(async () =>
     fireEvent.click(within(dialog).getByRole('button', { name: 'Turn on' })),
