@@ -92,6 +92,8 @@ it('reuses a running sandbox: says it opens in a new tab, brings the item in, op
   expect(dialog).toHaveTextContent('It opens in a new browser tab, signed in.');
   await userEvent.click(within(dialog).getByRole('button', { name: 'Try it' }));
   const done = await within(dialog).findByRole('button', { name: 'Done' });
+  // Focus moves to its next step, never resting on the dialog itself.
+  await vi.waitFor(() => expect(done).toHaveFocus());
   // R3: it stays open, so what Bring in said can be read.
   expect(closed).not.toHaveBeenCalled();
   expect(dialog).toHaveTextContent('Brought in the workflow Morning digest.');
@@ -161,6 +163,7 @@ it('when the browser tab will not open it without a fresh click, it says it is r
   });
   await userEvent.click(within(dialog).getByRole('button', { name: 'Try it' }));
   const open = await within(dialog).findByRole('button', { name: 'Open it' });
+  await vi.waitFor(() => expect(open).toHaveFocus());
   expect(within(dialog).getByRole('status')).toHaveTextContent(
     'Brought in the workflow Morning digest.',
   );
@@ -168,6 +171,9 @@ it('when the browser tab will not open it without a fresh click, it says it is r
   expect(dialog).not.toHaveTextContent('Opened in a new browser tab.');
   await userEvent.click(open);
   await within(dialog).findByText('Opened in a new browser tab.');
+  await vi.waitFor(() =>
+    expect(within(dialog).getByRole('button', { name: 'Done' })).toHaveFocus(),
+  );
   expect(platform.openExternal).toHaveBeenCalledTimes(2);
   expect(closed).not.toHaveBeenCalled();
   await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }));

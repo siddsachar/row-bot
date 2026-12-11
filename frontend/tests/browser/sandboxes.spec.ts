@@ -512,6 +512,8 @@ test('Try in a sandbox on a workflow says it opens in a new tab, brings it into 
   await (await popup).waitForLoadState();
   // R3: the sheet stays, saying where it opened and what Bring in said.
   await expect(sheet).toContainText('Opened in a new browser tab.');
+  await expect(sheet).toContainText(`Brought workflow “${name}”.`);
+  await expect(sheet.getByRole('button', { name: 'Done' })).toBeFocused();
   await expect(sheet.locator('.sandbox-items-said li').first()).toBeVisible();
   expect(opened).toEqual(['http://127.0.0.1:51234/']);
   await views(page, info, 'try-in-sandbox-opened', sheet);
@@ -565,6 +567,8 @@ test('Try in a sandbox on a workflow says it opens in a new tab, brings it into 
   await agentSheet.getByRole('button', { name: 'Try it' }).click();
   await (await agentPopup).waitForLoadState();
   await expect(agentSheet).toContainText('Opened in a new browser tab.');
+  // By its name, as the sheet's title says it, never its slug.
+  await expect(agentSheet).toContainText(`Brought agent “${copy}”.`);
   await views(page, info, 'try-in-sandbox-opened-phone', agentSheet);
   await agentSheet.getByRole('button', { name: 'Done' }).click();
   await expect(agentSheet).toHaveCount(0);

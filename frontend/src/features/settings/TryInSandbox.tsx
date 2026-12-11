@@ -6,7 +6,7 @@
  * so what Bring in said (brought in, already there) can be read (R3). Nothing
  * secret is copied (X2's Bring in).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { clientError } from '../../api/errors';
 import type { RowBotSandboxPage, RowBotSandboxView } from '../../api/types';
 import { useClientSelector, useRuntime } from '../../runtime';
@@ -63,6 +63,12 @@ export function TryInSandbox(props: {
   const [done, setDone] = useState<{ id: string; opened: boolean } | null>(
     null,
   );
+  // Focus follows the finished state to its next step (Done, or Open it),
+  // never resting on the dialog itself.
+  const next = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (done) next.current?.focus();
+  }, [done]);
 
   useEffect(() => {
     if (!props.open) return;
@@ -235,6 +241,7 @@ export function TryInSandbox(props: {
             {done ? (
               <>
                 <Button
+                  ref={done.opened ? undefined : next}
                   variant={done.opened ? 'secondary' : 'primary'}
                   onClick={() =>
                     void openIt(done.id).catch((cause) =>
@@ -246,6 +253,7 @@ export function TryInSandbox(props: {
                 </Button>
                 {done.opened && (
                   <Button
+                    ref={next}
                     variant="primary"
                     onClick={() => props.onOpenChange(false)}
                   >
