@@ -83,15 +83,17 @@ it.each(refusals)(
   (code) => {
     const refused = clientError({ code, status: 403 });
     expect(refused).toEqual(clientError({ code }));
-    expect(refused.message).not.toBe("This device isn't allowed to do that.");
+    expect(refused.message).not.toBe(
+      clientError({ code: 'action_denied' }).message,
+    );
   },
 );
 
-it('says only that this device isn’t allowed when a refusal has no sentence of its own', () => {
+it('says where it can be done when a refusal has no sentence of its own', () => {
   expect(refusals.length).toBeGreaterThan(20);
   for (const code of ['action_denied', 'brand_new_refusal', ''])
     expect(clientError({ code, status: 403 }).message).toBe(
-      "This device isn't allowed to do that.",
+      'This window can only look, so it can’t do that. Open Row-Bot from its own window, or choose Open in Browser from its tray icon.',
     );
 });
 

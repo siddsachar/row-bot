@@ -69,3 +69,14 @@ it('words other errors about where Row-Bot runs the same way', () => {
     "Docker isn't running on the computer Row-Bot runs on. Start Docker Desktop (or Docker), then try again.",
   );
 });
+
+it('says where a refusal with no sentence of its own can be done', () => {
+  const words = () => clientError({ code: 'action_denied' }).message;
+  expect(words()).toMatch(/^This window can only look/);
+  setPlace({ kind: 'server' });
+  expect(words()).toBe(
+    "This device isn't allowed to do that. Do it on the computer Row-Bot runs on.",
+  );
+  setPlace({ kind: 'hosted', host_name: 'PikaPods' });
+  expect(words()).toBe("This device isn't allowed to do that.");
+});

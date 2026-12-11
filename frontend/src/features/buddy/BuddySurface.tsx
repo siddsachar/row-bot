@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useClientSelector, useClientState, useRuntime } from '../../runtime';
 import { useBackgroundReady } from '../../shell-settled';
 import { Button, EmptyState, StatusDot } from '../../ui/primitives';
@@ -15,6 +15,22 @@ import {
 import type { BuddyPack, BuddySnapshot } from '../shell/BuddyControls';
 import glyph from '../../assets/row_bot_glyph_256.png';
 import { useProactiveGlance } from '../proactive/SidebarMoment';
+
+/** Buddy settings before there is any chat: say why, and where to start one. */
+export function BuddyNeedsChat() {
+  return (
+    <EmptyState
+      title="Start a chat for Buddy"
+      action={
+        <Link className="button" to="/">
+          Start a chat
+        </Link>
+      }
+    >
+      Buddy uses that chat’s profile and approvals.
+    </EmptyState>
+  );
+}
 
 export {
   BuddyAvatar,
@@ -414,14 +430,7 @@ export default function BuddySurface({
     (settings ? (search.get('conversation') ?? conversationId) : null) ||
     state.selectedConversationId;
   const [, refresh] = useState(0);
-  if (!conversation)
-    return settings ? (
-      <EmptyState title="Open a conversation for Buddy">
-        Buddy uses that conversation’s current profile and approvals.
-      </EmptyState>
-    ) : (
-      <GlobalBuddy />
-    );
+  if (!conversation) return settings ? <BuddyNeedsChat /> : <GlobalBuddy />;
   if (!settings && buddyOwner?.get() && !shellSettled)
     return (
       <aside
