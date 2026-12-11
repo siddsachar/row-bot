@@ -340,3 +340,77 @@ def test_telegram_streamed_turn_invokes_channel_checkpoint_persistence(
     assert calls == [
         ("partial answer\n\nWarning: Error: provider disconnected", "telegram", True)
     ]
+
+
+class _FakeAgent:
+    """A run that uses the browser and then asks the person (R18), or talks around a tool call."""
+
+    def __init__(self, events: list[tuple[str, Any]]) -> None:
+        self.events = events
+
+    def stream_agent(self, _text: str, _enabled: list[str], _config: dict):
+        yield from self.events
+
+    def resume_stream_agent(self, _enabled: list[str], _config: dict, _approved: bool, **_kwargs: Any):
+        yield from self.events
+
+
+def _fake_agent(monkeypatch: pytest.MonkeyPatch, events: list[tuple[str, Any]]) -> list[str]:
+    from types import SimpleNamespace
+
+    from row_bot.channels import telegram
+
+    persisted: list[str] = []
+    monkeypatch.setattr(telegram, "_agent_mod", lambda: _FakeAgent(events))
+    monkeypatch.setattr(telegram, "_tool_registry",
+                        lambda: SimpleNamespace(get_enabled_tools=lambda: [SimpleNamespace(name="browser")]))
+    monkeypatch.setattr(telegram.ch_runtime, "persist_channel_assistant_message",
+                        lambda _config, text, **_kwargs: persisted.append(str(text)) or True)
+    return persisted
+
+
+def _posted(chat: FakeChat) -> list[str]:
+    return [text for op, text, _kwargs in chat.operations if op in {"send", "edit"}]
+
+
+def test_telegram_turn_resumed_after_an_approval_posts_no_tool_log_before_its_question(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from row_bot.channels import telegram
+
+    question = {"type": "ask_person", "question": "Which size?"}
+    persisted = _fake_agent(monkeypatch, [
+        ("tool_call", "Browser"),
+        ("tool_done", {"name": "Browser", "raw_name": "browser_click"}),
+        ("tool_call", "ask_person"),
+        ("interrupt", question),
+    ])
+    chat = FakeChat()
+
+    answer, interrupt, _images, _videos, _delivery = asyncio.run(telegram._stream_agent_resume_to_telegram(
+        chat, {"configurable": {"thread_id": "thread-1"}}, True,
+    ))
+
+    assert interrupt == question
+    assert answer == ""
+    assert _posted(chat) == []
+    assert persisted == [""]
+
+
+def test_telegram_words_either_side_of_a_tool_stay_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    from row_bot.channels import telegram
+
+    _fake_agent(monkeypatch, [
+        ("token", "Here is the collar you like."),
+        ("tool_call", "Browser"),
+        ("tool_done", {"name": "Browser", "raw_name": "browser_navigate"}),
+        ("token", "I found the Charlie II."),
+    ])
+    chat = FakeChat()
+
+    answer, _interrupt, _images, _videos, _delivery = asyncio.run(telegram._stream_agent_turn_to_telegram(
+        chat, "Find the jacket", {"configurable": {"thread_id": "thread-1"}},
+    ))
+
+    assert answer == "Here is the collar you like.\n\nI found the Charlie II."
+    assert "like.\n\nI found" in _posted(chat)[-1]

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from functools import wraps
 from typing import Any, Protocol
 
-from row_bot.channels.agent_output import assemble_agent_answer
+from row_bot.channels.agent_output import assemble_agent_answer, break_before_tool
 
 log = logging.getLogger(__name__)
 
@@ -523,6 +523,7 @@ class ChannelStreamConsumer:
             if not self.config.sparse_progress and payload:
                 self.status_lines.append(str(payload))
         elif event_type == "tool_call":
+            break_before_tool(self.answer_tokens)
             label = self._tool_label(payload)
             self.tool_reports.append(f"Using {label}...")
             if not self.config.sparse_progress:
@@ -605,7 +606,8 @@ class ChannelStreamConsumer:
     def _current_final_text(self, override: str | None = None) -> str:
         if override is not None:
             return str(override or "").strip()
-        answer = assemble_agent_answer("".join(self.answer_tokens), self.tool_reports).strip()
+        answer = assemble_agent_answer("".join(self.answer_tokens), self.tool_reports,
+                                       paused=bool(self.interrupt_data)).strip()
         if answer:
             return answer
         if self.interrupt_data:
