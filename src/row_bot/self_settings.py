@@ -877,6 +877,12 @@ _TOOL_ROWS = {
 }
 
 
+# What turning a tool off means, in one line on its card, where it isn't plain from its name.
+_OFF_MEANS = {
+    "memory": ". Row-Bot stops remembering what it learns and recalling it; what it remembers now is kept.",
+}
+
+
 def _tool_row(name: str) -> tuple[str, str, str]:
     return _TOOL_ROWS.get(name, ("tools", "Tools", "built-in-tools"))
 
@@ -945,6 +951,7 @@ def tool_change(name: str, label: str, on: bool, *, why: str = "") -> Change:
         title = f"Turn on {label}"
     else:
         cancelled, description, title = "Tool toggle cancelled.", f"{label}: On → Off", f"Turn off {label}"
+        description += _OFF_MEANS.get(name, "")
     was = _tool_is_on(name)
     return Change("tool_toggle", label, f"Settings › {page_title}", href,
                   Value(f"{name}:{'on' if was else 'off'}", "On" if was else "Off"),
