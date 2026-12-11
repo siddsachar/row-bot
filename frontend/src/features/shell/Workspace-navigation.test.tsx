@@ -707,3 +707,34 @@ it('a chat that keeps loading because Row-Bot stopped answering says so after te
     vi.useRealTimers();
   }
 });
+
+it('the Reconnecting notice clears by itself within seconds of Row-Bot answering again, with no press or reload (R12)', async () => {
+  vi.stubGlobal('innerWidth', 1440);
+  vi.stubGlobal('innerHeight', 900);
+  const transport = new FixtureTransport({ conversationCount: 2 });
+  const controller = new ClientController(transport, () => 1);
+  clients.push(controller);
+  await controller.start();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    transport.scenario = 'disconnected';
+    await controller.selectConversation('conversation-a');
+    renderChat(controller);
+    expect(await screen.findByText('Reconnecting…')).toBeVisible();
+    // Down for half a minute: the notice stays, calm, and probing goes on.
+    await act(async () => vi.advanceTimersByTimeAsync(30000));
+    expect(screen.getByText('Reconnecting…')).toBeVisible();
+    const connects = transport.counters.connects;
+    transport.scenario = 'normal';
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(transport.counters.connects).toBeGreaterThan(connects);
+    expect(screen.queryByText('Reconnecting…')).toBeNull();
+    expect(screen.queryByText('Connection interrupted')).toBeNull();
+    expect(controller.getSnapshot().status).toBe('ready');
+    expect(controller.getSnapshot().selectedConversationId).toBe(
+      'conversation-a',
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
