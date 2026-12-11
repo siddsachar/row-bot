@@ -3027,14 +3027,9 @@ class RowBotTray:
     def _ensure_native_window_for_buddy(self) -> bool:
         if self._is_window_alive():
             return True
-        if self._owns_server and not self._server.is_alive:
-            self._server.stop()
-            for _ in range(10):
-                if not _is_port_in_use(self._port):
-                    break
-                time.sleep(0.5)
-            self._server.start(self._port)
-            if not _wait_for_server(self._port, server=self._server):
+        # Its own server is asked with its secret (a ping without one is always refused, R27).
+        if self._owns_server:
+            if not self._server_back():
                 return False
         elif not _is_row_bot_server(self._port):
             return False

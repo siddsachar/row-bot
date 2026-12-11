@@ -1102,8 +1102,9 @@ def test_a_server_that_stops_on_its_own_starts_again_but_not_over_and_over(monke
 class _OwnedServer:
     """The server a tray launcher started, as the launcher sees it: its process alive or not."""
 
-    def __init__(self, alive: bool) -> None:
+    def __init__(self, alive: bool, secret: str = "") -> None:
         self.is_alive, self.calls = alive, []
+        self._launch_environment = {launcher.LAUNCH_SECRET_ENV: secret} if secret else {}
 
     def stop(self) -> None:
         self.calls.append("stop")
@@ -1114,16 +1115,74 @@ class _OwnedServer:
         self.is_alive = True
 
 
-def _tray_owning(monkeypatch, server: _OwnedServer, opened: list[int]):
+def _tray(monkeypatch, server: _OwnedServer, opened: list[int], port: int = 8193):
     monkeypatch.setattr(launcher, "_create_tray_backend", lambda _entries: object())
     monkeypatch.setattr(launcher, "_launch_event", lambda *args, **kwargs: None)
+    monkeypatch.setattr(launcher, "_open_in_browser", opened.append)
+    tray = launcher.RowBotTray(no_ollama=True)
+    tray._server, tray._owns_server, tray._port = server, True, port
+    return tray
+
+
+def _tray_owning(monkeypatch, server: _OwnedServer, opened: list[int]):
     monkeypatch.setattr(launcher, "_is_row_bot_server", lambda *args, **kwargs: False)  # a busy server misses the ping
     monkeypatch.setattr(launcher, "_is_port_in_use", lambda port: server.is_alive)
     monkeypatch.setattr(launcher, "_wait_for_server", lambda *args, **kwargs: server.is_alive)
-    monkeypatch.setattr(launcher, "_open_in_browser", opened.append)
-    tray = launcher.RowBotTray(no_ollama=True)
-    tray._server, tray._owns_server, tray._port = server, True, 8193
-    return tray
+    return _tray(monkeypatch, server, opened)
+
+
+@pytest.fixture
+def row_bot_answering():
+    """A server on this computer answering the launcher's ping as Row-Bot does since #300: as Row-Bot only to the
+    launch secret of the launcher that started it, refused (403) to anyone else. Gives its port and secret."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    secret = "launch-secret-" + "x" * 32
+
+    class Ping(BaseHTTPRequestHandler):
+        def do_GET(self):
+            ours = self.path == "/api/launcher-ping" and self.headers.get("Authorization") == f"Bearer {secret}"
+            body = json.dumps({"app": launcher.APP_PING_ID} if ours else {"ok": False, "error": "forbidden"})
+            self.send_response(200 if ours else 403)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body.encode("utf-8"))
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Ping)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield server.server_address[1], secret
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_open_in_browser_on_a_healthy_idle_server_opens_it_without_a_restart(monkeypatch, row_bot_answering):
+    """R27's cause: the tray pinged its own server without its secret, was refused, and restarted it every time."""
+    port, secret = row_bot_answering
+    server, opened = _OwnedServer(alive=True, secret=secret), []
+    tray = _tray(monkeypatch, server, opened, port)
+
+    tray._on_open_browser()
+
+    assert server.calls == [] and opened == [port]
+
+
+def test_show_buddy_opens_the_window_on_a_healthy_owned_server(monkeypatch, row_bot_answering):
+    """With no window open, Show Buddy asks its own server with its secret, so it opens one (it did nothing)."""
+    port, secret = row_bot_answering
+    server, windows = _OwnedServer(alive=True, secret=secret), []
+    tray = _tray(monkeypatch, server, [], port)
+    monkeypatch.setattr(launcher.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(tray, "_is_window_alive", lambda: bool(windows))
+    monkeypatch.setattr(tray, "_launch_window", lambda: windows.append("window") or object())
+
+    assert tray._ensure_native_window_for_buddy() is True
+    assert windows == ["window"] and server.calls == [], "the running server is asked, never restarted"
 
 
 def test_open_in_browser_never_restarts_a_running_server_that_misses_a_ping(monkeypatch):
