@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import logging
 
@@ -171,48 +170,22 @@ def test_launcher_selects_default_port_when_free(monkeypatch):
         checked_ports.append(port)
         return False
 
-    def fake_row_bot_server(port):
-        raise AssertionError(f"should not probe app identity when preferred port is free: {port}")
-
     monkeypatch.setattr(launcher, "_is_port_in_use", fake_port_in_use)
-    monkeypatch.setattr(launcher, "_is_row_bot_server", fake_row_bot_server)
 
-    assert launcher._select_app_port(preferred=8080, max_tries=3) == (8080, False)
+    assert launcher._select_app_port(preferred=8080, max_tries=3) == 8080
     assert checked_ports == [8080]
 
 
-def test_launcher_reuses_existing_row_bot_on_default_port(monkeypatch):
-    monkeypatch.setattr(launcher, "_is_port_in_use", lambda port: port == 8080)
-    monkeypatch.setattr(launcher, "_is_row_bot_server", lambda port: port == 8080)
+def test_launcher_never_takes_over_a_port_in_use(monkeypatch):
+    """A port in use is passed over without asking whether it is a Row-Bot: its server answers only the launcher
+    that started it, and may be another profile's (R27)."""
+    def never_asked(*_args, **_kwargs):
+        raise AssertionError("a port in use is never asked whether it is a Row-Bot")
 
-    assert launcher._select_app_port(preferred=8080, max_tries=3) == (8080, True)
-
-
-def test_launcher_reuses_existing_row_bot_on_dynamic_port(monkeypatch):
     monkeypatch.setattr(launcher, "_is_port_in_use", lambda port: port in {8080, 8081})
-    monkeypatch.setattr(launcher, "_is_row_bot_server", lambda port: port == 8081)
+    monkeypatch.setattr(launcher, "_is_row_bot_server", never_asked)
 
-    assert launcher._select_app_port(preferred=8080, max_tries=4) == (8081, True)
-
-
-def test_run_direct_reuses_existing_server_without_child_exit_check(monkeypatch):
-    captured = {}
-    args = SimpleNamespace(
-        no_ollama=True,
-        port=8080,
-        host=None,
-        no_splash=True,
-        server=True,
-        no_open=True,
-        native=False,
-    )
-
-    monkeypatch.setattr(launcher, "_select_app_port", lambda preferred: (preferred, True))
-    monkeypatch.setattr(launcher, "_wait_for_server", lambda port, server=None: captured.setdefault("server", server) is None)
-
-    launcher._run_direct(args)
-
-    assert captured["server"] is None
+    assert launcher._select_app_port(preferred=8080, max_tries=4) == 8082
 
 
 def test_launcher_skips_ollama_autostart_for_provider_model(monkeypatch, tmp_path):
@@ -286,20 +259,6 @@ def test_launcher_no_ollama_forces_skip(monkeypatch, tmp_path):
     )
 
     launcher._maybe_start_ollama(no_ollama=True)
-
-
-def test_launcher_skips_foreign_ports_and_picks_next_free(monkeypatch):
-    monkeypatch.setattr(launcher, "_is_port_in_use", lambda port: port in {8080, 8081})
-    monkeypatch.setattr(launcher, "_is_row_bot_server", lambda port: False)
-
-    assert launcher._select_app_port(preferred=8080, max_tries=4) == (8082, False)
-
-
-def test_launcher_reuses_existing_row_bot_before_next_free(monkeypatch):
-    monkeypatch.setattr(launcher, "_is_port_in_use", lambda port: port in {8080, 8081})
-    monkeypatch.setattr(launcher, "_is_row_bot_server", lambda port: port == 8081)
-
-    assert launcher._select_app_port(preferred=8080, max_tries=4) == (8081, True)
 
 
 def test_row_bot_process_passes_selected_port_to_app(monkeypatch, tmp_path):

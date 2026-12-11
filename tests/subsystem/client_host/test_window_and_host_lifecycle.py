@@ -101,7 +101,7 @@ def _run_direct_with_a_second_start(tmp_path, monkeypatch, *, windows, native=Tr
     for name, value in {
         "_launch_event": lambda *_a, **_k: None,
         "_maybe_start_ollama": lambda **_k: None,
-        "_select_app_port": lambda preferred: (8092, False),
+        "_select_app_port": lambda preferred: 8092,
         "_claim_early_splash": lambda: None,
         "_stop_launcher_helper": lambda *_a, **_k: None,
         "_wait_for_server": lambda *_a, **_k: True,
