@@ -372,6 +372,9 @@ def _run_agent_sync(user_text: str, config: dict,
     # Ensure recursion limit matches the web UI (default is too low)
     agent_mod = _agent_mod()
     config = build_channel_runtime_config(config, "message")
+    from row_bot.channels.media_capture import forget_earlier_media
+
+    forget_earlier_media(config)  # Only what this turn makes goes out with its reply (R17).
     from row_bot.channels import runtime as orchestration_runtime
 
     user_text = orchestration_runtime.inbound(user_text)  # Pasted keys kept out (V17b).
@@ -450,6 +453,9 @@ def _resume_agent_sync(
     """Resume a paused agent after interrupt approval/denial."""
     agent_mod = _agent_mod()
     config = build_channel_runtime_config(config, "approval")
+    from row_bot.channels.media_capture import forget_earlier_media
+
+    forget_earlier_media(config)  # Only what this turn makes goes out with its reply (R17).
     tool_registry = _tool_registry()
     enabled = [t.name for t in tool_registry.get_enabled_tools()]
     full_answer: list[str] = []

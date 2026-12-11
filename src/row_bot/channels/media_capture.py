@@ -14,6 +14,14 @@ def _thread_id(config: dict | None) -> str:
     return str(((config or {}).get("configurable") or {}).get("thread_id") or "")
 
 
+def forget_earlier_media(config: dict | None) -> None:
+    """At a channel turn's start: drop what this conversation's earlier turns left, so its reply sends only what
+    this turn makes, and a failed vision step sends nothing (R17)."""
+    grab_vision_capture(config)
+    grab_generated_image(config)
+    grab_generated_video(config)
+
+
 def grab_vision_capture(config: dict | None) -> bytes | None:
     """The frame this conversation's vision tool last looked at, if any."""
     thread_id = _thread_id(config)

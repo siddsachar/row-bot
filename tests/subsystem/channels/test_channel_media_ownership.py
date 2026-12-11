@@ -108,6 +108,27 @@ def test_this_conversations_own_capture_picture_and_video_still_reach_its_reply(
     assert videos == ["this-chat.mp4"]
 
 
+@pytest.mark.parametrize("name", ["telegram", "discord_channel", "slack", "whatsapp"])
+def test_a_failed_vision_step_sends_nothing_not_even_this_chats_earlier_capture(monkeypatch, vision, name):
+    """The Discord trigger: a browser screenshot, then analyze_image can't find it by name; the failed step is still
+    a Vision step, and used to send whatever capture was waiting."""
+    import base64
+
+    from row_bot.tools import image_gen_tool
+
+    thread_id = f"{name}-shopping"
+    _left_by_another_chat(vision)
+    _in(thread_id, vision.screenshot)  # This conversation's earlier turn (or the app) left a capture and a picture.
+    _in(thread_id, lambda: image_gen_tool._set_pending_image(base64.b64encode(b"earlier picture").decode()))
+    looked: list[str] = []
+
+    images, videos = _turn(monkeypatch, name, thread_id, made=lambda: looked.append(
+        vision._analyze_from_file("screenshot-2026-12-11-152930.png", "What size is shown?")))
+
+    assert looked == ["Image file not found: screenshot-2026-12-11-152930.png"]
+    assert images == [] and videos == []
+
+
 def test_a_plugin_channel_attaches_only_its_own_conversations_media(monkeypatch, vision, tmp_path):
     from row_bot.plugins import channel_runtime
 

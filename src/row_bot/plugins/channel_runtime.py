@@ -621,6 +621,9 @@ async def _collect_agent_turn(
     enabled = _enabled_tools(enabled_tool_names)
     prompt = channel_runtime.inbound(prompt)  # Pasted keys kept out (V17b).
     config = channel_runtime.prepare_channel_turn_config(config, prompt)
+    from row_bot.channels.media_capture import forget_earlier_media
+
+    forget_earlier_media(config)  # Only what this turn makes goes out with its reply (R17).
 
     if resume_approved is None:
         def events_factory():
