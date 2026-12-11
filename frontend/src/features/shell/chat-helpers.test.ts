@@ -540,7 +540,7 @@ describe('chart embeds', () => {
         ({
           '--text-secondary': '#aaa',
           '--chart-series-1': '#111',
-          '--chart-series-2': '#222',
+          '--chart-series-4': '#444',
         })[name] ?? '',
     } as CSSStyleDeclaration;
     const layout = chartLayout(
@@ -557,7 +557,7 @@ describe('chart embeds', () => {
     const template = layout.template as {
       layout: { colorway: string[]; font: { color: string } };
     };
-    expect(template.layout.colorway.slice(0, 2)).toEqual(['#111', '#222']);
+    expect(template.layout.colorway.slice(0, 2)).toEqual(['#111', '#444']);
     expect(template.layout.font.color).toBe('#aaa');
   });
 
@@ -568,7 +568,7 @@ describe('chart embeds', () => {
         { name: 'Costs', x: ['Jan', 'Feb'], y: [80, 82.25] },
       ]),
     ).toEqual({
-      headers: ['x', 'Revenue', 'Costs'],
+      headers: ['', 'Revenue', 'Costs'],
       rows: [
         ['Jan', '120', '80'],
         ['Feb', '135', '82.25'],

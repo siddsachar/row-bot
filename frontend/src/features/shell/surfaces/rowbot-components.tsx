@@ -181,7 +181,15 @@ function SurfaceChart({ component, context, scope }: Props) {
     .join('\n');
   return (
     <div className="genui-chart" style={weighted(component)}>
-      <Chart figure={figure} label={`${heading}\n${words}`} />
+      <Chart
+        figure={figure}
+        label={`${heading}\n${words}`}
+        // The surface's header already shows this name: the chart doesn't
+        // repeat it (R30, R32).
+        titled={
+          heading.trim().toLowerCase() !== context.title.trim().toLowerCase()
+        }
+      />
     </div>
   );
 }
