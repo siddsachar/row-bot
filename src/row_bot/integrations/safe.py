@@ -28,6 +28,32 @@ _HOST_SERVICES = frozenset({ipaddress.ip_address("168.63.129.16")})
 _CHECK: ContextVar[Callable[[], None] | None] = ContextVar("row_bot_fetch_check", default=None)
 
 
+class Refused(ValueError):
+    """A fetch refused by one of the rules: ``str()`` is still the caller's code; ``reason`` names the rule for
+    a log line (``not_https``, ``fragment``, ``port``, ``redirect_budget``, ``content_encoding``, ``too_large``...)."""
+
+    def __init__(self, code: str, reason: str) -> None:
+        super().__init__(code)
+        self.reason = reason
+
+
+def _url_refusal(parts: Any, allowed: frozenset[str] | None, reviewed: bool) -> str:
+    """The rule a hop's link breaks; '' when it may be fetched."""
+    if parts.scheme != "https":
+        return "not_https"
+    if not parts.hostname:
+        return "no_host"
+    if parts.username or parts.password:
+        return "credentials"
+    if parts.fragment:
+        return "fragment"
+    if parts.port not in {None, 443}:
+        return "port"
+    if allowed is not None and not reviewed and parts.hostname not in allowed:
+        return "unreviewed_host"
+    return ""
+
+
 @contextmanager
 def checked(check: Callable[[], None]) -> Iterator[None]:
     """Every fetch inside (however deep in a catalog adapter) calls ``check`` per hop and while it
@@ -66,14 +92,14 @@ def _global(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
 def _public_addresses(host: str, refused: str) -> list[str]:
     """Resolve once; a name reaching loopback, private or link-local space is refused."""
     if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
-        raise ValueError(refused)
+        raise Refused(refused, "local_name")
     try:
         found = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     except OSError as exc:
         raise ConnectionError("source_unreachable") from exc
     addresses = [ipaddress.ip_address(item[4][0].split("%", 1)[0]) for item in found]
     if not addresses or not all(_global(address) for address in addresses):
-        raise ValueError(refused)
+        raise Refused(refused, "private_address")
     return list(dict.fromkeys(str(address) for address in addresses))
 
 
@@ -169,16 +195,16 @@ def fetch(url: str, *, hosts: Iterable[str] | None, max_bytes: int, timeout: flo
     """
     check = check or _CHECK.get() or (lambda: None)
     if method not in {"GET", "HEAD"}:
-        raise ValueError(refused)
+        raise Refused(refused, "method")
     allowed = None if hosts is None else frozenset(hosts)
     pairs, budget, sent, previous, reviewed = dict(exact_redirects or {}), redirects, dict(headers or {}), "", False
     deadline = time.monotonic() + (timeout * 6 if duration is None else duration)
     while True:
         check()
         parts = urlsplit(url)
-        if (parts.scheme != "https" or not parts.hostname or parts.username or parts.password
-                or parts.fragment or parts.port not in {None, 443} or (allowed is not None and not reviewed and parts.hostname not in allowed)):
-            raise ValueError(refused)
+        rule = _url_refusal(parts, allowed, reviewed)
+        if rule:
+            raise Refused(refused, rule)
         if previous and urlsplit(previous).hostname != parts.hostname:
             sent = {key: value for key, value in sent.items() if key.lower() not in _CREDENTIALS}
         options: dict[str, Any] = {"timeout": timeout, "follow_redirects": False, "trust_env": False}
@@ -194,7 +220,7 @@ def fetch(url: str, *, hosts: Iterable[str] | None, max_bytes: int, timeout: flo
                     location = response.headers.get("location", "")
                     reviewed = pairs.pop(url, None) == location
                     if not reviewed and (budget < 1 or not location):
-                        raise ValueError(refused)
+                        raise Refused(refused, "redirect_budget" if location else "redirect_without_location")
                     budget -= 0 if reviewed else 1
                     previous, url = url, location if reviewed else urljoin(url, location)
                     continue
@@ -202,14 +228,14 @@ def fetch(url: str, *, hosts: Iterable[str] | None, max_bytes: int, timeout: flo
                 if meta is not None:
                     meta.update(status=response.status_code, headers={k.lower(): v for k, v in response.headers.items()})
                 if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
-                    raise ValueError(refused)
+                    raise Refused(refused, "content_encoding")
                 announced = response.headers.get("content-length", "").strip()
                 total = int(announced) if announced.isdigit() else None
                 data, checked_at = bytearray(), time.monotonic()
                 for chunk in response.iter_bytes() if method == "GET" else ():  # Identity only: nothing is decompressed.
                     data.extend(chunk)
                     if len(data) > max_bytes:
-                        raise ValueError(too_large)
+                        raise Refused(too_large, "too_large")
                     if time.monotonic() > deadline:
                         raise TimeoutError("source_timeout")
                     if time.monotonic() - checked_at >= 0.25:

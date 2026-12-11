@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import hashlib
+import html as entities
 import json
 import logging
 import re
@@ -172,13 +173,21 @@ def image(chat: str, product_id: str, number: int) -> tuple[bytes, str] | None:
         data = safe.fetch(found.images[number - 1], hosts=None, max_bytes=IMAGE_MAX_BYTES, timeout=10, redirects=3,
                           headers={"Accept": "image/webp,image/png,image/jpeg,image/gif"})
     except Exception as exc:  # Unreachable, refused or too large: the card shows its placeholder.
-        logger.info("A product photo couldn't be fetched: %s", type(exc).__name__)
+        logger.info("A product photo from %s couldn't be fetched: %s", urlsplit(found.images[number - 1]).hostname,
+                    _failure(exc))
         return None
     kind = image_type(data)
     if kind is None:
         return None
     _IMAGES.put(key, (data, kind))
     return data, kind
+
+
+def _failure(exc: Exception) -> str:
+    """Why a photo wasn't fetched, for the log: the safe fetcher's rule, the shop's HTTP status or the error's
+    type; never the link itself, whose query can carry anything."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return getattr(exc, "reason", None) or (f"HTTP {status}" if status else type(exc).__name__)
 
 
 def image_type(data: bytes) -> str | None:
@@ -228,7 +237,9 @@ def _text(value: Any) -> str:
         value = value.get("name") or ""
     if isinstance(value, list):
         value = value[0] if value else ""
-    return " ".join(str(value or "").split())[:200]
+    # Shops write their structured data HTML-escaped ("Men&#x27;s&#x20;Downpour"): decoded once, here, so neither
+    # the card nor the model sees the entities.
+    return " ".join(entities.unescape(str(value or "")).split())[:200]
 
 
 def _amount(value: Any) -> str:

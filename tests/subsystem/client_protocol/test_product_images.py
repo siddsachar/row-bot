@@ -130,3 +130,23 @@ def test_only_https_photos_are_kept_for_a_product(chats):
     found = product_reader.read(soup, b"", "https://shop.example/teapot", chat)
 
     assert found.images == ["https://cdn.shop.example/ok.png"]
+
+
+def test_a_refused_photo_logs_the_rule_that_refused_it_never_the_link(web, chats, caplog):
+    from row_bot import product_reader
+
+    chat, _ = chats
+    page = {"@type": "Product", "name": "Teapot", "offers": {"price": "1"},
+            "image": ["https://cdn.shop.example/tall.png?width=5000&token=secret#zoom",
+                      "https://cdn.shop.example:8443/side.png?token=secret", PHOTOS[3]]}
+    soup = BeautifulSoup(f'<script type="application/ld+json">{json.dumps(page)}</script>', "html.parser")
+    product = product_reader.read(soup, b"", "https://shop.example/teapot", chat).id
+
+    with caplog.at_level("INFO", logger="row_bot.product_reader"):
+        assert [product_reader.image(chat, product, number) for number in (1, 2, 3)] == [None, None, None]
+
+    lines = [record.getMessage() for record in caplog.records if "photo" in record.getMessage()]
+    assert lines == ["A product photo from cdn.shop.example couldn't be fetched: fragment",
+                     "A product photo from cdn.shop.example couldn't be fetched: port",
+                     "A product photo from cdn.shop.example couldn't be fetched: private_address"]
+    assert "secret" not in caplog.text and "/side.png" not in caplog.text
