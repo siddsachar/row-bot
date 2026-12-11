@@ -1404,16 +1404,3 @@ def test_a_big_launcher_log_is_turned_over_at_start_keeping_three_copies(tmp_pat
     log.write_text("small", encoding="utf-8")
     launcher._rotate_launcher_log(log)
     assert log.read_text(encoding="utf-8") == "small"
-
-
-def test_tray_tooltip_tells_running_profiles_apart(monkeypatch, tmp_path):
-    folder = tmp_path / "learning-preview"
-    monkeypatch.setattr(launcher, "get_row_bot_data_dir", lambda create=True: folder)
-    assert launcher._tray_title("running", 8213) == "Row-Bot — running · learning-preview · port 8213"
-    # The usual data folder needs no name: the port tells it apart.
-    folder = tmp_path / ".row-bot"
-    assert launcher._tray_title("stopped", 8080) == "Row-Bot — stopped · port 8080"
-    # A long folder name is cut, so the port still fits in Windows' tooltip.
-    folder = tmp_path / ("x" * 200)
-    title = launcher._tray_title("running", 65535)
-    assert title.endswith("port 65535") and len(title) < 128

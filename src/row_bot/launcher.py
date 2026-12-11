@@ -762,17 +762,6 @@ def _build_tray_menu_entries(tray: "RowBotTray") -> tuple[_TrayMenuEntry, ...]:
     )
 
 
-def _tray_title(state: str, port: int) -> str:
-    """The tray tooltip, telling apart several running Row-Bots: the data folder (unless it is the usual one) and
-    the port, kept well under Windows' 128-character tooltip."""
-    parts = [f"{APP_DISPLAY_NAME} — {state}"]
-    folder = get_row_bot_data_dir(create=False).name
-    if folder != DEFAULT_DATA_DIR_NAME:
-        parts.append(folder[:40])
-    parts.append(f"port {port}")
-    return " · ".join(parts)
-
-
 class _PystrayTrayBackend:
     """Thin wrapper around pystray so platform-specific backends share an API."""
 
@@ -3253,14 +3242,14 @@ class RowBotTray:
             self._refresh_update_ready()
             if self._owns_server and self._server.is_alive:
                 self._icon.icon = _get_icon("running")
-                self._icon.title = _tray_title("running", self._port)
+                self._icon.title = f"{APP_DISPLAY_NAME} — running"
                 _crash_logged = False
             elif not self._owns_server and _is_row_bot_server(self._port):
                 self._icon.icon = _get_icon("running")
-                self._icon.title = _tray_title("running", self._port)
+                self._icon.title = f"{APP_DISPLAY_NAME} — running"
             else:
                 self._icon.icon = _get_icon("stopped")
-                self._icon.title = _tray_title("stopped", self._port)
+                self._icon.title = f"{APP_DISPLAY_NAME} — stopped"
                 # Log once when the server process dies unexpectedly
                 if self._owns_server and not _crash_logged:
                     _crash_logged = True
