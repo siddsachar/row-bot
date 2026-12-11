@@ -26,6 +26,7 @@ import { BrowserStepDone, siteOfSteps } from '../browser/BrowserThumbnail';
 import {
   activityLabel,
   approvedWithoutYou,
+  computerPause,
   formatElapsed,
   isAttention,
   isCorrected,
@@ -326,6 +327,7 @@ function TraceItem({
   const duration = wait.text ? wait.ran : stepDuration(item);
   const reason = skipReason(item);
   const decidedBy = approvedWithoutYou(approval.approval);
+  const paused = computerPause(item.canonical_name, item.safe_summary);
   return (
     <li className="activity-step" data-trace-status={item.status}>
       <details
@@ -369,9 +371,17 @@ function TraceItem({
               </>
             ) : (
               !open &&
+              !paused &&
               approval.body && (
                 <span className="activity-step-preview">{approval.body}</span>
               )
+            )}
+            {/* In the person's words, in place of the result's first line (R24). */}
+            {paused && (
+              <>
+                <span className="visually-hidden"> · </span>
+                <span className="activity-step-preview">{paused}</span>
+              </>
             )}
           </span>
           {duration !== null && (
