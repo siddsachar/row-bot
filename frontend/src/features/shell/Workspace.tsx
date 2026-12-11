@@ -400,6 +400,21 @@ function connectionHint(status: ClientStatus) {
  * A reconnect fixes itself, maybe after minutes (SB9): a calm notice that says
  * so, with Try now, not the red error kept for being offline.
  */
+/** How long a chat may load before Row-Bot not answering is said (R32a). */
+const STALLED_MS = 10000;
+/** True once *waiting* has lasted `STALLED_MS`; false again when it ends. */
+function useStalled(waiting: boolean): boolean {
+  const [stalled, setStalled] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setStalled(true), STALLED_MS);
+    return () => {
+      clearTimeout(timer);
+      setStalled(false);
+    };
+  }, [waiting]);
+  return waiting && stalled;
+}
 function ReconnectingNotice({ onTryNow }: { onTryNow: () => void }) {
   return (
     <div className="reconnecting-notice" role="status">
@@ -455,6 +470,11 @@ export default function Workspace() {
     : null;
   const homeOpen = location.pathname === '/';
   const routeOpen = !homeOpen && !routeConversation;
+  // A server that stops answering (asleep, frozen) fails nothing: a chat
+  // that keeps loading says so, with Try now (R32a).
+  const loadStalled = useStalled(
+    state.status === 'loading' || state.loadingConversation,
+  );
   const settingsOpen = location.pathname.startsWith('/settings');
   // Close settings goes back to where the person was (a chat, Workflows), not always Home.
   useEffect(() => {
@@ -2231,7 +2251,14 @@ export default function Workspace() {
                         </div>
                         {state.status === 'loading' ||
                         state.loadingConversation ? (
-                          <Skeleton label="Opening conversation" />
+                          <>
+                            {loadStalled && (
+                              <ReconnectingNotice
+                                onTryNow={() => void controller.reconnect()}
+                              />
+                            )}
+                            <Skeleton label="Opening conversation" />
+                          </>
                         ) : state.error && state.status === 'reconnecting' ? (
                           <ReconnectingNotice
                             onTryNow={() => void controller.reconnect()}

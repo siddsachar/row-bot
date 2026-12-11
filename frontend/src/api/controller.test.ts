@@ -1084,12 +1084,17 @@ describe('connection and lifecycle ownership', () => {
     expect(value.getSnapshot().handshake).not.toHaveProperty('csrf_token');
     expect(value.getSnapshot().conversations).toHaveLength(3);
   });
-  it.each(['incompatible', 'unauthorized', 'disconnected'] as const)(
+  it.each([
+    ['incompatible', 'incompatible'],
+    ['unauthorized', 'unauthorized'],
+    // A server that doesn't answer while this device is online mends itself (R12).
+    ['disconnected', 'reconnecting'],
+  ] as const)(
     'exposes truthful %s startup recovery',
-    async (scenario) => {
+    async (scenario, status) => {
       const value = client(new FixtureTransport({ scenario }));
       await value.start();
-      expect(value.getSnapshot().status).toBe(scenario);
+      expect(value.getSnapshot().status).toBe(status);
       expect(value.getSnapshot().handshake).toBeNull();
     },
   );
@@ -1387,7 +1392,7 @@ describe('connection and lifecycle ownership', () => {
     const transport = new FixtureTransport({ scenario: 'disconnected' });
     const value = client(transport);
     await value.start();
-    expect(value.getSnapshot().status).toBe('disconnected');
+    expect(value.getSnapshot().status).toBe('reconnecting');
     // Down for a while: probes continue at most every five seconds.
     await vi.advanceTimersByTimeAsync(30000);
     const probes = transport.counters.connects;
@@ -1414,7 +1419,7 @@ describe('connection and lifecycle ownership', () => {
     transport.scenario = 'disconnected';
     await value.reconnect().catch(() => undefined);
     await flush();
-    expect(value.getSnapshot().status).toBe('disconnected');
+    expect(value.getSnapshot().status).toBe('reconnecting');
     await vi.advanceTimersByTimeAsync(30000);
     // The new server is up, and the next probe carries the old session,
     // which it no longer knows.
