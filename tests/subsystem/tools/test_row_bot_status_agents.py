@@ -447,7 +447,30 @@ def test_row_bot_status_model_setting_stars_an_unstarred_catalog_model_on_the_pe
     assert "changed to: model:openai:gpt-4o-mini" in result
     assert captured == {"model": "model:openai:gpt-4o-mini"}
     assert "isn't starred yet, so Row-Bot stars it too" in asked[0].description
+    assert "It costs money: OpenAI API bills each message to your key." in asked[0].description
     assert "model:openai:gpt-4o-mini" in read_model_visibility().favourites
+
+
+@pytest.mark.parametrize(("ref", "words"), [
+    ("model:openai:gpt-4o-mini", "It costs money: OpenAI API bills each message to your key."),
+    ("model:openrouter:openai/gpt-4o-mini", "It costs money: each message uses your OpenRouter credits."),
+    ("model:codex:gpt-5.5", "It counts against your ChatGPT / Codex plan."),
+    ("model:ollama:qwen3:14b", None),
+])
+def test_a_model_change_card_says_how_the_model_is_paid_for(tmp_path, monkeypatch, reload_for_data_dir, ref, words):
+    """A model with a price says it costs money on its card (5.5.1); a model on this computer says nothing."""
+    starred_profile(tmp_path / "models", monkeypatch, {ref: "Chosen"})
+    *_modules, status_tool = _fresh_status_modules(tmp_path, reload_for_data_dir)
+    asked = []
+    monkeypatch.setattr("row_bot.self_settings.approve", lambda change: asked.append(change) or "Not now.")
+
+    status_tool._update_setting("default_model", "Chosen")
+
+    description = asked[0].description
+    if words is None:
+        assert "money" not in description and "plan" not in description and "credits" not in description
+    else:
+        assert description.endswith(words)
 
 
 def test_row_bot_status_model_setting_declined_leaves_the_model_unstarred(tmp_path, monkeypatch, reload_for_data_dir):
