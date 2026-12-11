@@ -471,7 +471,16 @@ const CATALOG: Record<string, Entry> = {
   ],
 
   // Connection and access
-  action_denied: ["This device isn't allowed to do that.", 'none'],
+  // A refusal with no sentence of its own still says where it can be done.
+  action_denied: [
+    (place) =>
+      place.kind === 'this_computer'
+        ? 'This window can only look, so it can’t do that. Open Row-Bot from its own window, or choose Open in Browser from its tray icon.'
+        : place.kind === 'hosted'
+          ? "This device isn't allowed to do that."
+          : `This device isn't allowed to do that. Do it ${place.on}.`,
+    'none',
+  ],
   sign_in_required: [
     "This window isn't signed in, so it can only look. Open Row-Bot from its app, or a sandbox from Settings › Data › Sandboxes, to change things.",
     'none',

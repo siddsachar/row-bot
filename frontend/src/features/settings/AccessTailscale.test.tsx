@@ -150,3 +150,17 @@ it('asks first when the device stopping it reaches Row-Bot over the tailnet', as
     expect(client.action).toHaveBeenCalledWith('disable', expect.any(String)),
   );
 });
+
+it('says only why it could not look, not that it has not looked yet', async () => {
+  const client = fixture();
+  client.check = vi
+    .fn()
+    .mockRejectedValue({ status: 403, code: 'action_denied' });
+  show(client);
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    /^This window can only look/,
+  );
+  expect(
+    screen.queryByText('Tailscale hasn’t been checked yet.'),
+  ).not.toBeInTheDocument();
+});

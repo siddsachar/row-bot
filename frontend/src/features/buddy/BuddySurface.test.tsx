@@ -17,6 +17,7 @@ import BuddySurface, {
   type BuddyMediaLoader,
 } from './BuddySurface';
 import type { BuddyPack, BuddySnapshot } from '../shell/BuddyControls';
+import type { ReactNode } from 'react';
 
 const snapshot: BuddySnapshot = {
   schema_version: 1,
@@ -79,6 +80,11 @@ vi.mock('../../runtime', () => ({
 }));
 
 vi.mock('react-router-dom', () => ({
+  Link: (props: { to: string; className?: string; children: ReactNode }) => (
+    <a href={props.to} className={props.className}>
+      {props.children}
+    </a>
+  ),
   useNavigate: () => surface.navigate,
   useSearchParams: () => [new URLSearchParams(), vi.fn()],
 }));
@@ -659,4 +665,16 @@ it('shows Buddy’s name and status at the top of a phone’s Buddy & Proactive,
   expect(within(card).queryByRole('button')).toBeNull();
   expect(session.load).not.toHaveBeenCalled();
   expect(surface.globalBuddy).not.toHaveBeenCalled();
+});
+
+it('Buddy settings with no chat yet says where to start one', () => {
+  surface.state.selectedConversationId = null;
+  render(<BuddySurface settings />);
+  expect(
+    screen.getByRole('heading', { name: 'Start a chat for Buddy' }),
+  ).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Start a chat' })).toHaveAttribute(
+    'href',
+    '/',
+  );
 });
