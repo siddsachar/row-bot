@@ -364,7 +364,9 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
 
 
 def _quit_from_control() -> None:
-    """Quit as the tray's Quit does: `row-bot --quit`, or Windows closing Row-Bot.exe (VF8)."""
+    """Quit as the tray's Quit does: `row-bot --quit`, or Windows closing Row-Bot.exe (VF8). It quits the
+    whole app, so the macOS menu-bar host goes too, as after the window's Quit (R20)."""
+    _APP_QUIT_REQUESTED.set()
     _EXIT_REQUESTED.set()
     tray = _ACTIVE_TRAY
     if tray is not None:
@@ -2957,6 +2959,7 @@ class RowBotTray:
             self._restart_child_from_control,
             shutdown_launcher=self._on_quit,
             open_window=self._open_for_second_start,
+            open_browser=self._open_browser_from_control,
             relaunch_launcher=quit_for_relaunch,
             quit_launcher=_quit_from_control,
         )
@@ -2967,6 +2970,13 @@ class RowBotTray:
             control.child_environment(),
         )
         atexit.register(control.stop)
+
+    def _open_browser_from_control(self) -> bool:
+        """The macOS menu-bar app's Open in Browser (R31): as the tray's own; refused while quitting."""
+        if self._quitting:
+            return False
+        threading.Thread(target=self._on_open_browser, daemon=True, name="row-bot-open-browser").start()
+        return True
 
     def _open_for_second_start(self) -> bool:
         """Show Row-Bot for a second start (a shortcut); refuse while quitting."""
@@ -3625,6 +3635,14 @@ def _run_direct(args: argparse.Namespace) -> None:
         threading.Thread(target=_show_window, daemon=True, name="row-bot-open-again").start()
         return True
 
+    def _browser_again() -> bool:
+        # Signed in: only this launcher holds the server's secret (R31). Refused while quitting.
+        if _EXIT_REQUESTED.is_set():
+            return False
+        threading.Thread(target=_open_in_browser, args=(port,), daemon=True,
+                         name="row-bot-open-browser").start()
+        return True
+
     def _restart_direct_child() -> None:
         if not owns_server or not restart_lock.acquire(blocking=False):
             return
@@ -3652,6 +3670,7 @@ def _run_direct(args: argparse.Namespace) -> None:
         launcher_control = LauncherControlServer(
             _restart_direct_child,
             open_window=None if (args.server or args.no_open) else _show_again,
+            open_browser=None if args.server else _browser_again,
             relaunch_launcher=quit_for_relaunch,
             quit_launcher=_quit_from_control,
         )

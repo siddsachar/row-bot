@@ -47,8 +47,10 @@ def events(monkeypatch):
     return launcher
 
 
-def _run_direct_with_a_second_start(tmp_path, monkeypatch, *, windows, native=True, window_answers=False):
-    """Run the launcher in direct mode; while it runs, a second start asks it to show Row-Bot."""
+def _run_direct_with_a_second_start(tmp_path, monkeypatch, *, windows, native=True, window_answers=False,
+                                    ask="open_window"):
+    """Run the launcher in direct mode; while it runs, a second start (or the macOS menu-bar app's
+    Open in Browser, ASK="open_browser") asks it to show Row-Bot."""
     opened, browsed, asked, terminated = [], [], [], []
     controls = []
 
@@ -86,9 +88,9 @@ def _run_direct_with_a_second_start(tmp_path, monkeypatch, *, windows, native=Tr
             return {}
 
     def second_start(server, owns_server, **_kwargs):
-        assert controls[0]["open_window"]() is True
+        assert controls[0][ask]() is True
         for thread in threading.enumerate():
-            if thread.name == "row-bot-open-again":
+            if thread.name in {"row-bot-open-again", "row-bot-open-browser"}:
                 thread.join(5)
 
     def open_window(port, control_port=None):
@@ -158,6 +160,41 @@ def test_a_second_start_opens_the_browser_for_row_bot_in_the_browser(tmp_path, m
 
     assert run.browsed == [8092, 8092]  # once at the start, once for the second start
     assert run.opened == []
+
+
+def test_the_menu_bar_apps_open_in_browser_opens_a_signed_in_tab(tmp_path, monkeypatch, events) -> None:
+    """R31: the launcher opens it (only it holds the server's secret); the window is left alone."""
+    run = _run_direct_with_a_second_start(tmp_path, monkeypatch, windows=[_Window(2222)], ask="open_browser")
+
+    assert run.browsed == [8092]
+    assert run.opened == [18092] and run.asked == []
+
+
+def test_the_tray_answers_open_in_browser_unless_quitting(monkeypatch) -> None:
+    monkeypatch.setattr(launcher, "_create_tray_backend", lambda _entries: object())
+    tray = launcher.RowBotTray(no_ollama=True)
+    opened = threading.Event()
+    monkeypatch.setattr(tray, "_on_open_browser", opened.set)
+
+    assert tray._open_browser_from_control() is True
+    assert opened.wait(5)
+    opened.clear()
+    tray._quitting = True
+    assert tray._open_browser_from_control() is False
+    assert not opened.is_set()
+
+
+def test_row_bot_quit_quits_the_macos_host_too(monkeypatch, events) -> None:
+    """R20: `row-bot --quit` quits all of Row-Bot, as the window's Quit does: the menu-bar item goes."""
+    killed = []
+    monkeypatch.setattr(launcher.os, "getppid", lambda: 4321)
+    monkeypatch.setattr(launcher.os, "kill", lambda pid, sig: killed.append((pid, sig)), raising=False)
+
+    launcher._quit_from_control()
+    launcher._end_native_host(4321)
+
+    assert launcher._EXIT_REQUESTED.is_set()
+    assert killed == [(4321, signal.SIGTERM)]
 
 
 def test_the_launcher_quits_when_its_macos_host_has_gone(monkeypatch, events) -> None:
