@@ -392,7 +392,8 @@ def compute(row: dict, reference: dict, *, intent: str = "", cleanup: bool = Fal
                 # "Setup stopped before it finished" (G33).
                 steps += [{**_step("test", title="Check it " + on_server(remote=remote)), "id": "check"},
                           {**_step("enable", title="Turn on " + name), "id": "turn_on"}]
-        consent["downloads"] = [row["source_url"] or name]
+        # A picked file is already on this computer: nothing is downloaded.
+        consent["downloads"] = [] if reference.get("upload") else [row["source_url"] or name]
         declaration = {key: reference.get(key) for key in ("reference", "pin", "identity", "revision", "entry_id", "install_ref",
                                                             "link", "upload")}
     elif intent == "fix" and kind == "plugin" and _checkable(row):
@@ -1808,8 +1809,17 @@ def _package_test(ctx: Context, record: dict, step: dict) -> str:
     if ctx.review_digest != summary["tree_digest"]:
         step["message"] = "Check what this package does, then continue."
         return "digest_changed"
-    step["message"] = f"{len(summary['skills'])} skills and {len(summary['servers'])} connections found."
+    step["message"] = _package_contents(summary)
     return "done"
+
+
+def _package_contents(summary: dict) -> str:
+    """What a package adds, by kind, naming only the kinds it has."""
+    counts = [(len(summary["tools"]), "tool"), (len(summary["skills"]), "skill"), (len(summary["servers"]), "connection")]
+    found = [f"{count} {word}{'' if count == 1 else 's'}" for count, word in counts if count]
+    if not found:
+        return "It adds no tools, skills or connections."
+    return "Found " + (f"{', '.join(found[:-1])} and {found[-1]}" if len(found) > 1 else found[0]) + "."
 
 
 def _lifecycle(ctx: Context, record: dict, name: str, action: str, preview_id: str = "") -> dict:

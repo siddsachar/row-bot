@@ -407,22 +407,32 @@ function Detail({
   const appSkills = useAppSkills(
     entry && entry.kind !== 'skill' ? entry.app : null,
   );
-  const control = usePlan({ itemId, revision, name }, (plan) => {
-    // Set up from a catalog entry: follow it to the installed item; removed: back to the library.
-    // Stopped, it follows only to what it saved that still opens (a Remove may have deleted it since).
-    const installed = plan.installed_id;
-    const follow = () =>
-      navigate(idPath(kind, installed ?? ''), { replace: true });
-    if (plan.state === 'completed' && plan.intent === 'remove')
-      navigate(back, { replace: true });
-    else if (plan.state === 'completed' && installed && installed !== itemId)
-      follow();
-    else if (plan.state === 'cancelled' && installed && installed !== itemId)
-      controller
-        .integrationDetail({ item_id: installed, revision: '' })
-        .then(follow, () => void load());
-    else void load();
-  });
+  /** Follow to what a stopped plan saved, if it still opens (a Remove may have deleted it since). */
+  const followSaved = (installed: string) =>
+    controller.integrationDetail({ item_id: installed, revision: '' }).then(
+      () => navigate(idPath(kind, installed), { replace: true }),
+      () => void load(),
+    );
+  const control = usePlan(
+    { itemId, revision, name },
+    (plan) => {
+      // Set up from a catalog entry: follow it to the installed item; removed: back to the library.
+      const installed = plan.installed_id;
+      if (plan.state === 'completed' && plan.intent === 'remove')
+        navigate(back, { replace: true });
+      else if (plan.state === 'completed' && installed && installed !== itemId)
+        navigate(idPath(kind, installed), { replace: true });
+      else if (plan.state === 'cancelled' && installed && installed !== itemId)
+        void followSaved(installed);
+      else void load();
+    },
+    (plan) => {
+      // Added, then it failed to start: Close shows what was added and why it needs attention, not Add again.
+      const installed = plan.installed_id;
+      if (plan.state === 'failed' && installed && installed !== itemId)
+        void followSaved(installed);
+    },
+  );
   const openPlan = detail?.plan?.plan_id ? detail.plan : null;
   useEffect(() => {
     // An unfinished plan for this item (from another visit or device) shows its progress.
