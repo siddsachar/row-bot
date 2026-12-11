@@ -2911,13 +2911,16 @@ class RowBotTray:
         preferred_mode: str | None = None,
         no_splash: bool = False,
         no_ollama: bool = False,
+        no_open: bool = False,
     ) -> None:
         self._preferred_port = preferred_port
         self._port = preferred_port
         self._explicit_host = host
         self._host = _resolve_launch_host(host)
         self._preferred_mode = preferred_mode
-        self._no_splash = no_splash
+        # --no-open: start in the tray only, opening no window or browser (R6).
+        self._no_open = no_open
+        self._no_splash = no_splash or no_open
         self._no_ollama = no_ollama
         self._server = _RowBotProcess(self._port, host=self._host)
         _set_process_launch_environment(
@@ -3347,7 +3350,17 @@ class RowBotTray:
             requested_mode = self._preferred_mode or "saved"
             mode = self._preferred_mode or _load_window_mode()
             _stop_launcher_helper(splash_proc, name="splash_tk")
-            if mode == "browser":
+            if self._no_open:
+                _write_launcher_state(
+                    port=self._port,
+                    mode="server",
+                    owns_server=self._owns_server,
+                    requested_mode="server",
+                    selected_mode="server",
+                    opened_mode="server",
+                    launcher_control=self._launcher_control,
+                )
+            elif mode == "browser":
                 _open_in_browser(self._port)
                 _write_launcher_state(
                     port=self._port,
@@ -3391,7 +3404,7 @@ class RowBotTray:
                     fallback_reason=fallback_reason,
                     launcher_control=self._launcher_control,
                 )
-        else:
+        elif not self._no_open:
             logger.warning("Server did not start in time — opening browser as fallback")
             webbrowser.open(
                 _signed_in_client_url(self._port)
@@ -4370,6 +4383,7 @@ def main(argv: list[str] | None = None) -> None:
             preferred_mode=preferred_mode,
             no_splash=args.no_splash,
             no_ollama=args.no_ollama,
+            no_open=args.no_open,
         )
         _ACTIVE_TRAY = tray
         tray.run()

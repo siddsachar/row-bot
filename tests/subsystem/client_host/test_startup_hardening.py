@@ -1212,6 +1212,48 @@ def test_the_tray_and_the_watchdog_never_both_start_a_stopped_server(monkeypatch
     assert server.calls == ["stop", "start"] and opened == [8193], "started once, then opened"
 
 
+@pytest.mark.parametrize("no_open", [True, False])
+def test_the_tray_started_with_no_open_opens_no_window_or_browser(tmp_path, monkeypatch, no_open):
+    """R6: `Row-Bot.exe --no-open` started the tray and still opened the window; it now starts in the tray only."""
+    opened: list[str] = []
+
+    class Server:
+        is_alive, _proc, _log_file = True, SimpleNamespace(pid=1111), None
+
+        def start(self, port=None, host=None):
+            pass
+
+        def stop(self):
+            pass
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(launcher, "_create_tray_backend", lambda _entries: object())
+    monkeypatch.setattr(launcher, "_launch_event", lambda *args, **kwargs: None)
+    monkeypatch.setattr(launcher, "_maybe_start_ollama", lambda **_kwargs: None)
+    monkeypatch.setattr(launcher, "_select_app_port", lambda preferred: (8092, False))
+    monkeypatch.setattr(launcher, "_claim_early_splash", lambda: None)
+    monkeypatch.setattr(launcher, "_show_splash", lambda *_args, **_kwargs: opened.append("splash"))
+    monkeypatch.setattr(launcher, "_has_display_server", lambda: True)
+    monkeypatch.setattr(launcher, "_wait_for_server", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(launcher, "_verify_install_when_ready", lambda *_args: None)
+    monkeypatch.setattr(launcher, "_load_window_mode", lambda: "native")
+    monkeypatch.setattr(launcher, "_open_in_browser", lambda port: opened.append("browser"))
+    monkeypatch.setattr(launcher.webbrowser, "open", lambda url: opened.append("browser"))
+    tray = launcher.RowBotTray(no_ollama=True, no_open=no_open)
+    tray._server = Server()
+    monkeypatch.setattr(tray, "_ensure_launcher_control", lambda: None)
+    monkeypatch.setattr(tray, "_poll_loop", lambda: None)
+    monkeypatch.setattr(tray, "_launch_window", lambda: opened.append("window"))
+
+    tray._run_startup_sequence()
+
+    state = json.loads((tmp_path / "launcher_state.json").read_text(encoding="utf-8"))
+    if no_open:
+        assert opened == [] and state["mode"] == "server", "the tray alone, ready to open from its menu"
+    else:
+        assert "window" in opened, "without --no-open the window still opens"
+
+
 def test_crash_restarts_are_counted_over_ten_minutes():
     now = [0.0]
     crashes = launcher._CrashRestarts(clock=lambda: now[0])
