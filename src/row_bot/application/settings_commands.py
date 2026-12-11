@@ -1365,14 +1365,22 @@ def _why(exc: BaseException) -> str:
     return text[:500]
 
 
+def check_settings_value(page: str, field: str, value: Any) -> Any:
+    """The value as the Settings table would save it, or ``SettingsCommandError``: Row-Bot checks a change
+    with this before anyone is asked to approve it."""
+    return _normal_value(page, field, value)[2]
+
+
 def apply_settings_change(page: str, field: str, value: Any) -> dict[str, Any]:
     """Save one allowlisted field for Row-Bot itself (``row_bot.self_settings``): the same validation and
     write as a reviewed command from the Settings page, without the client's review id and receipt.
 
-    Secrets and actions (installs, removals, deletes) are never saved this way.
+    Secrets and actions (installs, removals, deletes) are never saved this way, and Learning only pauses
+    or turns off (turning it on or choosing what it learns from is the person's own).
     """
     page, field, value, secret = _normal_value(page, field, value)
-    if secret or (page, field) in _ACTION_FIELDS or page == "learning":
+    learning_down = (page, field, value) in {("learning", "paused", True), ("learning", "enabled", False)}
+    if secret or (page, field) in _ACTION_FIELDS or (page == "learning" and not learning_down):
         raise SettingsCommandError("settings_action_unavailable")
     snapshot, _result = _apply({"page": page, "field": field, "value": value, "secret": False,
                                 "settings_revision": ""}, validate=lambda: None)
@@ -1399,6 +1407,7 @@ def read_settings_receipt(
 __all__ = [
     "SettingsCommandError",
     "apply_settings_change",
+    "check_settings_value",
     "execute_settings_update",
     "read_settings_receipt",
     "review_settings_update",
