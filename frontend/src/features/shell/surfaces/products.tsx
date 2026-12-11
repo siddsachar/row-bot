@@ -5,6 +5,7 @@ import {
   Columns3,
   ExternalLink,
   ImageOff,
+  LoaderCircle,
   ShoppingCart,
   Sparkles,
   Star,
@@ -58,6 +59,9 @@ function useProduct(conversationId: string, productId: string): Loaded {
   return product;
 }
 
+/** A photo that hasn't come in this long is given up on, so its slot never waits for ever. */
+const PHOTO_WAIT_MS = 20_000;
+
 /** Photo n of a product as an object URL; '' while loading, null when it can't be shown. */
 function useProductImage(
   conversationId: string,
@@ -74,9 +78,14 @@ function useProductImage(
     const abort = new AbortController();
     let made = '';
     setUrl('');
+    const giveUp = window.setTimeout(() => {
+      abort.abort();
+      setUrl(null);
+    }, PHOTO_WAIT_MS);
     controller
       .productImage(conversationId, productId, number, abort.signal)
       .then((blob) => {
+        window.clearTimeout(giveUp);
         if (abort.signal.aborted) return;
         if (!blob) return setUrl(null);
         made = URL.createObjectURL(blob);
@@ -84,6 +93,7 @@ function useProductImage(
       })
       .catch(() => !abort.signal.aborted && setUrl(null));
     return () => {
+      window.clearTimeout(giveUp);
       abort.abort();
       if (made) URL.revokeObjectURL(made);
     };
@@ -111,12 +121,15 @@ function Photo({
   product,
   number,
   name,
+  place,
   onOpen,
 }: {
   conversationId: string;
   product: string;
   number: number;
   name: string;
+  /** Where this photo sits in a gallery ("2 of 8"), said while it loads or when it can't be shown. */
+  place?: string;
   onOpen?: () => void;
 }) {
   const url = useProductImage(conversationId, product, number);
@@ -125,9 +138,23 @@ function Photo({
       <span
         className="genui-product-photo"
         data-state={url === '' ? 'loading' : 'missing'}
-        aria-hidden
+        role="img"
+        aria-busy={url === ''}
+        aria-label={
+          url === ''
+            ? place
+              ? `Loading picture ${place}`
+              : `Loading the picture of ${name}`
+            : place
+              ? `Picture ${place} couldn’t be loaded`
+              : `No picture of ${name}`
+        }
       >
-        {url === null && <ImageOff size={20} />}
+        {url === '' ? (
+          <LoaderCircle size={20} aria-hidden />
+        ) : (
+          <ImageOff size={20} aria-hidden />
+        )}
       </span>
     );
   const image = <img src={url} alt={name} loading="lazy" decoding="async" />;
@@ -167,6 +194,7 @@ function Gallery({
         product={product.id}
         number={shown}
         name={`${product.name}, photo ${shown} of ${product.images}`}
+        place={`${shown} of ${product.images}`}
       />
       {product.images > 1 && (
         <div className="genui-gallery-nav">
