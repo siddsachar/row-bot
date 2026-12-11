@@ -2061,8 +2061,12 @@ export default function Conversation({
   // short request to this composer, which sends it with its model and write
   // targets, queued behind a running turn like any other message.
   // The composer can take a request from a panel or a reply button now (no turn or send in flight).
+  // A turn in flight counts: the server refuses a new message until it ends, and a product card's
+  // Compare pressed mid-answer left "Row-Bot is still answering" standing after it (R30).
   const promptReady = Boolean(
     id &&
+    !running &&
+    generation?.status !== 'waiting_approval' &&
     historyReady &&
     state.status === 'ready' &&
     sendActionReady &&
