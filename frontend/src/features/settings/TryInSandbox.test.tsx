@@ -78,7 +78,7 @@ function setup(
   return { controller, platform, closed };
 }
 
-it('reuses a running sandbox: brings the item in and opens it', async () => {
+it('reuses a running sandbox: says it opens in a new tab, brings the item in, opens it and stays open to show what it said', async () => {
   const { controller, platform, closed } = setup([
     sandbox('box-old00001', 'Café demo', 'stopped'),
     sandbox('box-run00001', 'Recording', 'running'),
@@ -89,8 +89,23 @@ it('reuses a running sandbox: brings the item in and opens it', async () => {
   expect(within(dialog).getByRole('combobox', { name: 'Sandbox' })).toHaveValue(
     'box-run00001',
   );
+  expect(dialog).toHaveTextContent('It opens in a new browser tab, signed in.');
   await userEvent.click(within(dialog).getByRole('button', { name: 'Try it' }));
-  await vi.waitFor(() => expect(closed).toHaveBeenCalledWith(false));
+  const done = await within(dialog).findByRole('button', { name: 'Done' });
+  // R3: it stays open, so what Bring in said can be read.
+  expect(closed).not.toHaveBeenCalled();
+  expect(dialog).toHaveTextContent('Brought in the workflow Morning digest.');
+  expect(dialog).toHaveTextContent('Opened in a new browser tab.');
+  expect(dialog).not.toHaveTextContent('It opens in a new browser tab');
+  expect(
+    within(dialog).getByRole('combobox', { name: 'Sandbox' }),
+  ).toBeDisabled();
+  await userEvent.click(
+    within(dialog).getByRole('button', { name: 'Open it again' }),
+  );
+  expect(platform.openExternal).toHaveBeenCalledTimes(2);
+  await userEvent.click(done);
+  expect(closed).toHaveBeenCalledWith(false);
   expect(controller.createRowBotSandbox).not.toHaveBeenCalled();
   expect(controller.actOnRowBotSandbox).not.toHaveBeenCalled();
   expect(controller.bringIntoRowBotSandbox).toHaveBeenCalledWith(
@@ -135,7 +150,7 @@ it('with none to reuse, makes one lending only what the person switches on, star
   );
 });
 
-it('when the browser tab will not open it without a fresh click, it says it is ready and opens on Open it', async () => {
+it('when the browser tab will not open it without a fresh click, it says it is ready and opens on Open it, still open after', async () => {
   const { platform, closed } = setup(
     [sandbox('box-run00001', 'Recording', 'running')],
     1,
@@ -150,9 +165,13 @@ it('when the browser tab will not open it without a fresh click, it says it is r
     'Brought in the workflow Morning digest.',
   );
   expect(closed).not.toHaveBeenCalled();
+  expect(dialog).not.toHaveTextContent('Opened in a new browser tab.');
   await userEvent.click(open);
-  await vi.waitFor(() => expect(closed).toHaveBeenCalledWith(false));
+  await within(dialog).findByText('Opened in a new browser tab.');
   expect(platform.openExternal).toHaveBeenCalledTimes(2);
+  expect(closed).not.toHaveBeenCalled();
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+  expect(closed).toHaveBeenCalledWith(false);
 });
 
 it('starts focused on the Sandbox choice, and a new sandbox with no sign-ins to lend says it needs a model', async () => {

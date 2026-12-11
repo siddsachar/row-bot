@@ -2,7 +2,9 @@
  * "Try in a sandbox" (X1): one sheet shared by the workflow, skill, MCP server
  * and agent pages. It reuses a sandbox or makes a new one (the person chooses
  * which sign-ins it may use, as in Settings), starts it, brings the item in and
- * opens it. Nothing secret is copied (X2's Bring in).
+ * opens it in a new browser tab, saying so first. The sheet stays open after,
+ * so what Bring in said (brought in, already there) can be read (R3). Nothing
+ * secret is copied (X2's Bring in).
  */
 import { useEffect, useState } from 'react';
 import { clientError } from '../../api/errors';
@@ -56,8 +58,11 @@ export function TryInSandbox(props: {
   const [step, setStep] = useState('');
   const [lines, setLines] = useState<string[]>([]);
   const [error, setError] = useState('');
-  // Brought in, but a browser tab refused to open it without a fresh click.
-  const [ready, setReady] = useState('');
+  // Brought in: the sandbox to open, and whether its tab opened. A browser
+  // tab may refuse to open it without a fresh click, which Open it gives.
+  const [done, setDone] = useState<{ id: string; opened: boolean } | null>(
+    null,
+  );
 
   useEffect(() => {
     if (!props.open) return;
@@ -65,7 +70,7 @@ export function TryInSandbox(props: {
     setStep('');
     setLines([]);
     setError('');
-    setReady('');
+    setDone(null);
     controller.rowBotSandboxes(abort.signal).then(
       (next) => {
         if (!next) return;
@@ -129,7 +134,7 @@ export function TryInSandbox(props: {
         props.itemRef,
       ]);
       setLines(brought?.lines ?? []);
-      setStep('Opening it…');
+      setStep('Opening it in a new browser tab…');
       await openIt(id);
     } catch (cause) {
       setStep('');
@@ -141,11 +146,12 @@ export function TryInSandbox(props: {
     const link = await controller.rowBotSandboxLink(id);
     const opened = link ? await platform.openExternal(link.url) : null;
     setStep('');
-    if (opened?.status === 'unavailable') setReady(id);
-    else props.onOpenChange(false);
+    setDone({ id, opened: opened?.status === 'ok' });
   }
 
   const busy = Boolean(step);
+  // Once it is brought in, the choices that made it are settled.
+  const settled = busy || Boolean(done);
   const items = page?.items ?? [];
   return (
     <ModalTask
@@ -165,7 +171,7 @@ export function TryInSandbox(props: {
             <Select
               aria-label="Sandbox"
               value={choice}
-              disabled={busy}
+              disabled={settled}
               // It appears once the sandboxes are read, after the sheet opened: first focus goes here.
               autoFocus
               onChange={(event) => setChoice(event.target.value)}
@@ -197,7 +203,7 @@ export function TryInSandbox(props: {
                       <Toggle
                         label={`Lend ${item.name}`}
                         checked={lent.has(item.provider_id)}
-                        disabled={busy}
+                        disabled={settled}
                         onChange={(event) => {
                           const next = new Set(lent);
                           if (event.target.checked) next.add(item.provider_id);
@@ -211,7 +217,13 @@ export function TryInSandbox(props: {
               )}
             </>
           )}
+          {!done && !step && (
+            <p className="settings-help">
+              It opens in a new browser tab, signed in.
+            </p>
+          )}
           {step && <p role="status">{step}</p>}
+          {done?.opened && <p role="status">Opened in a new browser tab.</p>}
           {lines.length > 0 && (
             <ul className="sandbox-items-said" role="status">
               {lines.map((line) => (
@@ -220,17 +232,27 @@ export function TryInSandbox(props: {
             </ul>
           )}
           <div className="app-dialog-actions">
-            {ready ? (
-              <Button
-                variant="primary"
-                onClick={() =>
-                  void openIt(ready).catch((cause) =>
-                    setError(clientError(cause).message),
-                  )
-                }
-              >
-                Open it
-              </Button>
+            {done ? (
+              <>
+                <Button
+                  variant={done.opened ? 'secondary' : 'primary'}
+                  onClick={() =>
+                    void openIt(done.id).catch((cause) =>
+                      setError(clientError(cause).message),
+                    )
+                  }
+                >
+                  {done.opened ? 'Open it again' : 'Open it'}
+                </Button>
+                {done.opened && (
+                  <Button
+                    variant="primary"
+                    onClick={() => props.onOpenChange(false)}
+                  >
+                    Done
+                  </Button>
+                )}
+              </>
             ) : (
               <Button
                 variant="primary"
