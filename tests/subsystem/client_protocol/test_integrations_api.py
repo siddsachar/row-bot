@@ -139,7 +139,7 @@ def test_reviewed_package_uses_same_owner_across_http_plan_install_and_recovery(
         assert response.status_code == 200 and response.json()["state"] == "completed", response.text
         # Added, checked and turned on in the one plan (G33).
         assert [s["state"] for s in response.json()["steps"]] == ["done"] * 5
-        assert next(s for s in response.json()["steps"] if s["type"] == "test")["message"] == "2 skills and 1 connections found."
+        assert next(s for s in response.json()["steps"] if s["type"] == "test")["message"] == "Found 2 skills and 1 connection."
         _, new_headers = bootstrap(client)
         receipt = "/api/v1/integrations/plans/" + plan_id
         assert client.get(receipt).status_code in {401, 403}
