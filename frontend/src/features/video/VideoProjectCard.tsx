@@ -12,14 +12,17 @@ import { madeWords, statusWords } from './video-words';
  * the version and whether it's made, with Open, which shows it in the Video
  * panel beside the chat (full screen on a phone), and once made its video,
  * playing here. One card per project: it follows the project's newest version
- * (read again by id), so a draft updates in place.
+ * (read again by id), so a draft updates in place. Beside the reply's final
+ * (R13) it is the way back into the storyboard, and the final is the player.
  */
 export function VideoProjectCard({
   projectId,
   conversationId,
+  besideFinal = false,
 }: {
   projectId: string;
   conversationId: string | null | undefined;
+  besideFinal?: boolean;
 }) {
   const { controller } = useRuntime();
   const [view, setView] = useState<VideoProjectView | null>(null);
@@ -111,7 +114,7 @@ export function VideoProjectCard({
           Open
         </Button>
       </div>
-      {view?.status === 'made' && view.edit?.media_ref && (
+      {!besideFinal && view?.status === 'made' && view.edit?.media_ref && (
         <div className="recording-card-preview">
           <MediaPreview
             reference={view.edit.media_ref}

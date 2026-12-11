@@ -653,7 +653,7 @@ describe('finals first', () => {
     expect(items[3].media).toEqual([]);
   });
 
-  it('shows a draft once per output, where it last changed, and folds it once the final is presented', () => {
+  it('shows a draft once per output, where it last changed, and beside its presented final without a player (R13)', () => {
     const project = card('video_project', 'project_id', 'vid-00000001');
     const items = buildTranscript([
       person('1', 'Make a tutorial.'),
@@ -684,11 +684,13 @@ describe('finals first', () => {
       [],
       [],
       [],
-      [],
+      ['video_project:vid-00000001'],
     ]);
-    expect(items[5].working?.cards.map(cardKey)).toEqual([
-      'video_project:vid-00000001',
+    // The way back into the storyboard after a reload: the final is the player.
+    expect(items[5].cards).toEqual([
+      { kind: 'video_project', projectId: 'vid-00000001', besideFinal: true },
     ]);
+    expect(items[5].working).toBeUndefined();
     const asked = buildTranscript([
       person('1', 'Make a tutorial.'),
       reply('a1', [savedTrace('c1', 'video', project)], 'Version 1.'),
@@ -705,6 +707,7 @@ describe('finals first', () => {
       [],
       ['video_project:vid-00000001'],
     ]);
+    expect(asked[3].cards[0]).not.toHaveProperty('besideFinal');
   });
 
   it('shows a sandbox once, as it was last made or changed (§5)', () => {
@@ -770,7 +773,7 @@ describe('finals first', () => {
       { kind: 'video_project', projectId: 'vid-00000001' },
     ]);
     expect(live.items[1].cards).toEqual([]);
-    // A final the turn presents folds its draft.
+    // Beside a final the turn presents, the draft's card stays without a player.
     const presented = foldLive(
       items,
       [{ kind: 'video_project', projectId: 'vid-00000001' }],
@@ -786,10 +789,10 @@ describe('finals first', () => {
         new Set(),
       ),
     );
-    expect(presented.cards).toEqual([]);
-    expect(presented.working.cards).toEqual([
-      { kind: 'video_project', projectId: 'vid-00000001' },
+    expect(presented.cards).toEqual([
+      { kind: 'video_project', projectId: 'vid-00000001', besideFinal: true },
     ]);
+    expect(presented.working.cards).toEqual([]);
     expect(presented.media[0]).toMatchObject({
       presented: true,
       label: 'Tutorial.mp4',

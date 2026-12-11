@@ -705,9 +705,9 @@ function onceKey(card: TranscriptCard) {
 /**
  * Finals first, across the whole transcript: working files fold under the
  * steps of the reply that made them; a video project's draft (and a sandbox)
- * shows once, in the reply that last made or changed it, and a draft folds
- * away in a reply that presents its final; a final presented again marks the
- * one already shown.
+ * shows once, in the reply that last made or changed it, and in a reply that
+ * presents its final it stays as the way back into the storyboard, without its
+ * own player (R13); a final presented again marks the one already shown.
  */
 export function foldWorkingFiles(items: TranscriptItem[]): TranscriptItem[] {
   const newest = new Map<string, number>();
@@ -754,12 +754,8 @@ export function foldWorkingFiles(items: TranscriptItem[]): TranscriptItem[] {
     const cards: TranscriptCard[] = [];
     for (const card of item.cards) {
       if (onceKey(card) && newest.get(onceKey(card)) !== index) continue;
-      if (
-        isWorkingCard(card) ||
-        (card.kind === 'video_project' && presents[index])
-      )
-        working.cards.push(card);
-      else cards.push(card);
+      if (isWorkingCard(card)) working.cards.push(card);
+      else cards.push(besideFinal(card, presents[index]));
     }
     item.cards = cards;
     if (working.media.length || working.cards.length) item.working = working;
@@ -768,10 +764,17 @@ export function foldWorkingFiles(items: TranscriptItem[]): TranscriptItem[] {
   return folded;
 }
 
+/** A video project's card in a reply that presents a final: shown without its player. */
+function besideFinal(card: TranscriptCard, presents: boolean): TranscriptCard {
+  return presents && card.kind === 'video_project'
+    ? { ...card, besideFinal: true }
+    : card;
+}
+
 /**
  * The turn in flight: its working files fold as the settled ones do, a draft
  * it brings shows once (here, not in the reply that showed it before), and
- * a final it presents folds its drafts.
+ * beside a final it presents a draft's card shows without its player.
  */
 export function foldLive(
   items: TranscriptItem[],
@@ -788,13 +791,10 @@ export function foldLive(
     cards: cards.filter(isWorkingCard),
   };
   const shownMedia = media.filter((value) => !isWorkingMedia(value));
-  let shownCards = cards.filter((card) => !isWorkingCard(card));
-  if (shownMedia.some((value) => value.presented)) {
-    working.cards.push(
-      ...shownCards.filter((card) => card.kind === 'video_project'),
-    );
-    shownCards = shownCards.filter((card) => card.kind !== 'video_project');
-  }
+  const presents = shownMedia.some((value) => value.presented);
+  const shownCards = cards
+    .filter((card) => !isWorkingCard(card))
+    .map((card) => besideFinal(card, presents));
   const drafts = new Set(shownCards.map(onceKey).filter(Boolean));
   const moved = (card: TranscriptCard) =>
     !!onceKey(card) && drafts.has(onceKey(card));
