@@ -138,15 +138,25 @@ it('while Row-Bot answers, a card keeps its buttons but they wait (R30)', async 
   const card = await screen.findByRole('article', { name: 'Glass Kettle' });
   act(() => setPromptReady(`chat-${made}`, false));
   const compare = within(card).getByRole('button', { name: 'Compare' });
-  expect(compare).toBeDisabled();
-  expect(within(card).getByRole('button', { name: 'Buy' })).toBeDisabled();
+  // Held, not disabled, so it can still be hovered or focused to say why it waits.
+  expect(compare).toHaveAttribute('aria-disabled', 'true');
+  expect(within(card).getByRole('button', { name: 'Buy' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  fireEvent.click(compare);
+  expect(sent).not.toHaveBeenCalled();
+  fireEvent.focus(compare);
+  expect(
+    await screen.findAllByText('Row-Bot is answering — wait a moment'),
+  ).not.toHaveLength(0);
   // Opening the shop's page never sends anything, so it stays.
   expect(
     within(card).getByRole('button', { name: 'Open at Kettle Corner' }),
-  ).toBeEnabled();
+  ).not.toHaveAttribute('aria-disabled');
 
   act(() => setPromptReady(`chat-${made}`, true));
-  expect(compare).toBeEnabled();
+  expect(compare).not.toHaveAttribute('aria-disabled');
   fireEvent.click(compare);
   expect(sent).toHaveBeenLastCalledWith(
     'Compare the Glass Kettle with the others.',

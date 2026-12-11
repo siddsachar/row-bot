@@ -727,6 +727,8 @@ export type IconButtonProps = Omit<
   pressed?: boolean;
   /** Set false only when a surrounding control already shows the label. */
   tooltip?: boolean;
+  /** The tooltip's words when they differ from the name (why a held button waits). */
+  hint?: string;
 };
 
 /** 28px (sm) or 32px (md) icon action on fine pointers, 44px on touch. */
@@ -739,6 +741,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
       variant = 'ghost',
       pressed,
       tooltip = true,
+      hint,
       className = '',
       children,
       ...props
@@ -760,7 +763,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
       </Button>
     );
     return tooltip ? (
-      <Hint label={label} shortcut={shortcut}>
+      <Hint label={hint ?? label} shortcut={shortcut}>
         {button}
       </Hint>
     ) : (

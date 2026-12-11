@@ -221,6 +221,14 @@ time {
 .button.ghost.icon-action:disabled {
   border-color: transparent;
 }
+/* Held (aria-disabled): dimmer than idle, and still hoverable so its tooltip can say why it waits. */
+.button.icon-action[aria-disabled='true'],
+.button.icon-action[aria-disabled='true']:hover {
+  background: transparent;
+  color: var(--text-disabled);
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 @media (pointer: coarse) {
   .button.icon-action,
   .button.icon-action-sm {

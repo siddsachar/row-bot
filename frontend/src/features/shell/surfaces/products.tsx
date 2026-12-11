@@ -193,6 +193,19 @@ function Checked({ product }: { product: ProductView }) {
   );
 }
 
+const ANSWERING = 'Row-Bot is answering — wait a moment';
+
+/**
+ * A card button while Row-Bot answers: a press would be refused (R30), so it
+ * waits, dimmed, and its tooltip says why. It stays hoverable and focusable
+ * (aria-disabled, not disabled) so that the tooltip can show.
+ */
+function held(waiting: boolean, act: () => void) {
+  return waiting
+    ? { 'aria-disabled': true as const, hint: ANSWERING }
+    : { onClick: act };
+}
+
 export function ProductCard({ component, context }: Props) {
   const id = String(component.product ?? '');
   const product = useProduct(context.conversationId, id);
@@ -224,7 +237,6 @@ export function ProductCard({ component, context }: Props) {
       </div>
     );
   const say = context.say;
-  // While Row-Bot answers, a press would be refused: the buttons stay, disabled (R30).
   const waiting = !context.ready;
   const openGallery = () =>
     overlay.open({
@@ -320,8 +332,7 @@ export function ProductCard({ component, context }: Props) {
               size="sm"
               variant="ghost"
               label="Select"
-              disabled={waiting}
-              onClick={() => say(`I'll go with the ${product.name}.`)}
+              {...held(waiting, () => say(`I'll go with the ${product.name}.`))}
             >
               <CircleCheck size={14} aria-hidden />
             </IconButton>
@@ -329,8 +340,9 @@ export function ProductCard({ component, context }: Props) {
               size="sm"
               variant="ghost"
               label="More like this"
-              disabled={waiting}
-              onClick={() => say(`Show me more like the ${product.name}.`)}
+              {...held(waiting, () =>
+                say(`Show me more like the ${product.name}.`),
+              )}
             >
               <Sparkles size={14} aria-hidden />
             </IconButton>
@@ -338,10 +350,9 @@ export function ProductCard({ component, context }: Props) {
               size="sm"
               variant="ghost"
               label="Compare"
-              disabled={waiting}
-              onClick={() =>
-                say(`Compare the ${product.name} with the others.`)
-              }
+              {...held(waiting, () =>
+                say(`Compare the ${product.name} with the others.`),
+              )}
             >
               <Columns3 size={14} aria-hidden />
             </IconButton>
@@ -351,10 +362,10 @@ export function ProductCard({ component, context }: Props) {
               label={
                 sizes.length && !size ? 'Buy (choose a size first)' : 'Buy'
               }
-              disabled={waiting || (sizes.length > 0 && !size)}
-              onClick={() =>
-                say(`Buy the ${product.name}${size ? `, size ${size}` : ''}.`)
-              }
+              disabled={!waiting && sizes.length > 0 && !size}
+              {...held(waiting, () =>
+                say(`Buy the ${product.name}${size ? `, size ${size}` : ''}.`),
+              )}
             >
               <ShoppingCart size={14} aria-hidden />
             </IconButton>
@@ -409,7 +420,6 @@ export function Compare({ component, context }: Props) {
     .map((id) => loaded[id])
     .filter((product): product is ProductView => !!product);
   const say = context.say;
-  // While Row-Bot answers, a press would be refused: the buttons stay, disabled (R30).
   const waiting = !context.ready;
   const rows = ROWS.map(([label, value]) => {
     const values = products.map(value);
@@ -481,8 +491,9 @@ export function Compare({ component, context }: Props) {
                         size="sm"
                         variant="ghost"
                         label={`Select the ${product.name}`}
-                        disabled={waiting}
-                        onClick={() => say(`I'll go with the ${product.name}.`)}
+                        {...held(waiting, () =>
+                          say(`I'll go with the ${product.name}.`),
+                        )}
                       >
                         <CircleCheck size={14} aria-hidden />
                       </IconButton>
