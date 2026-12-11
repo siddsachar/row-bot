@@ -567,6 +567,34 @@ def test_a_package_is_added_only_after_the_person_has_seen_what_it_runs_and_may_
     assert [(s["id"], s["state"]) for s in done["steps"]][-3:] == [("enable", "done"), ("check", "done"), ("turn_on", "done")]
 
 
+@pytest.mark.parametrize(("found", "said"), [
+    ({"tools": ["Sample Tool"]}, "Found 1 tool."),
+    ({"tools": ["A", "B"], "skills": [{"name": "notes"}],
+      "servers": [{"key": "notes", "transport": "http", "command": "", "args": [], "url": "https://notes.example"}]},
+     "Found 2 tools, 1 skill and 1 connection."),
+    ({}, "It adds no tools, skills or connections."),
+])
+def test_a_package_picked_from_a_file_downloads_nothing_and_its_check_says_what_it_adds(monkeypatch, found, said):
+    from row_bot.application import client_plugin_lifecycle as lifecycle
+    from row_bot.plugins import hermes_catalog
+    row = facts.finish(facts.entry("plugin", "kit", "Kit", lifecycle="available"))
+    _package_commands(monkeypatch)
+    inspected = []
+    monkeypatch.setattr(hermes_catalog, "inspect_package", lambda **kwargs: inspected.append(kwargs) or _found(**found))
+    monkeypatch.setattr(lifecycle, "review_plugin_lifecycle", lambda action, plugin_id, **_: {"changes": [], "revision": "r"})
+    monkeypatch.setattr(lifecycle, "execute_plugin_lifecycle", lambda command, **_: {"status": "completed"})
+    picked = {"kind": "plugin", "upload": "upload-1", "reference": "kit.zip"}
+    plan = plans.compute(row, picked, intent="add")
+    assert plan["consent"]["downloads"] == []  # The file is already here.
+    assert plans.compute(row, {"kind": "plugin", "reference": "https://github.com/example/kit"}, intent="add")[
+        "consent"]["downloads"] == ["Kit"]
+    paused = plans.start(ctx(), row, picked, digest=plan["digest"], intent="add")
+    review = next(s for s in paused["steps"] if s.get("review"))["review"]
+    done = plans.resume(ctx(review_digest=review["digest"]), paused["plan_id"])
+    assert inspected[0]["local"] is True
+    assert next(s for s in done["steps"] if s["id"] == "test")["message"] == said
+
+
 def test_an_added_package_that_needs_a_key_is_not_checked_or_turned_on_before_it_has_one(monkeypatch):
     from row_bot.application import client_plugin_lifecycle as lifecycle
     from row_bot.plugins import hermes_catalog

@@ -51,6 +51,8 @@ type Target = { itemId: string; revision: string; name: string };
 export function usePlan(
   target: Target,
   onChanged: (plan: InstallPlan) => void,
+  /** A finished plan the person closed (Close after it failed, say). */
+  onClosed?: (plan: InstallPlan) => void,
 ) {
   const { controller } = useRuntime();
   const [plan, setPlan] = useState<InstallPlan | null>(null);
@@ -232,7 +234,10 @@ export function usePlan(
     setReadOnly,
     chose,
     dismissConsent: () => setConsent(null),
-    clear: () => setPlan(null),
+    clear: () => {
+      setPlan(null);
+      if (plan) onClosed?.(plan);
+    },
   };
 }
 
@@ -249,7 +254,14 @@ const stepIcons = {
 };
 
 /** Every step type renders the same way: title, state and message. */
-function Stepper({ steps }: { steps: PlanStep[] }) {
+function Stepper({
+  steps,
+  said = '',
+}: {
+  steps: PlanStep[];
+  /** The plan's own message, shown below the steps: a step saying the same is not repeated. */
+  said?: string;
+}) {
   return (
     <ol className="plan-steps" aria-label="Setup steps">
       {steps
@@ -262,7 +274,9 @@ function Stepper({ steps }: { steps: PlanStep[] }) {
               <span>
                 <strong>{step.title}</strong>
                 <span className="visually-hidden">: {step.state}</span>
-                {step.message && <small>{step.message}</small>}
+                {step.message && step.message !== said && (
+                  <small>{step.message}</small>
+                )}
                 {step.log && step.log.length > 0 && (
                   <Disclosure summary="What it wrote">
                     <pre className="plan-log">{step.log.join('\n')}</pre>
@@ -503,7 +517,7 @@ export function PlanProgress({
       aria-busy={plan.state === 'running'}
     >
       {!saving ? (
-        <Stepper steps={plan.steps} />
+        <Stepper steps={plan.steps} said={plan.message} />
       ) : plan.state === 'running' ? (
         <div className="app-banner" role="status">
           <LoaderCircle size={16} aria-hidden />

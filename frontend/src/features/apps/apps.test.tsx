@@ -532,6 +532,37 @@ it('shows what a server wrote when it failed to start (F22)', async () => {
   expect(await screen.findByText('Could not reach the database')).toBeVisible();
 });
 
+it('says a failure once, and Close after it was added shows what was added, not Add again (R4)', async () => {
+  const said =
+    "Couldn't turn on Notion: it didn't start. Try again; if it happens again, Row-Bot's log has the details.";
+  const failed = plan({
+    plan_id: 'b1b1b1b1-0000-4000-8000-000000000010',
+    state: 'failed',
+    current_step: 'turn_on',
+    message: said,
+    installed_id: 'mcp:added-notion',
+    steps: [
+      step('consent', 'done'),
+      step('test', 'done', { message: 'Found 1 tool.' }),
+      step('turn_on', 'failed', { message: said }),
+    ],
+  });
+  const controller = {
+    integrationDetail: vi.fn(async () => detail({ plan: failed })),
+    reviewInstallPlan: vi.fn(async () => failed),
+  };
+  show('/settings/apps/item?id=mcp%3Acurated%3Anotion', controller);
+  expect(await screen.findByRole('alert')).toHaveTextContent(said);
+  expect(screen.getAllByText(said)).toHaveLength(1);
+  expect(screen.getByText('Found 1 tool.')).toBeVisible(); // Other steps keep their lines.
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  await waitFor(() =>
+    expect(screen.getByRole('status', { name: 'Location' })).toHaveTextContent(
+      '/settings/apps/item?id=mcp%3Aadded-notion',
+    ),
+  );
+});
+
 it('says when connecting also lets chats use the app (B308)', async () => {
   const controller = {
     integrationDetail: vi.fn(async () => detail()),
