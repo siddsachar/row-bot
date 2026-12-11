@@ -22,7 +22,10 @@ async function openProvider(page: Page, name: string) {
   const connected = page.getByRole('region', { name: 'Connected' });
   await expect(connected.getByRole('list').first()).toBeVisible();
   const tile = connected.locator('.settings-provider-tile', { hasText: name });
-  if (await tile.count()) await tile.first().click();
+  // A runtime on this computer is managed from Local, above Connected.
+  const local = page.getByRole('link', { name: `Manage ${name}` });
+  if (await local.count()) await local.first().click();
+  else if (await tile.count()) await tile.first().click();
   else {
     await connected.getByRole('button', { name: 'Add a provider' }).click();
     const gallery = page.getByRole('dialog', { name: 'Add a provider' });
@@ -166,7 +169,15 @@ test('A keyed custom endpoint opens its credential dialog after Save', async ({
 }, info) => {
   await fixture(page, 'provider-credentials');
   await page.goto('/app-v2/settings/models');
-  await page.getByRole('button', { name: 'Add custom endpoint' }).click();
+  await page
+    .getByRole('region', { name: 'Connected' })
+    .getByRole('button', { name: 'Add a provider' })
+    .click();
+  const gallery = page.getByRole('dialog', { name: 'Add a provider' });
+  await gallery.getByRole('tab', { name: 'Your server' }).click();
+  await gallery
+    .getByRole('button', { name: /OpenAI-compatible server/ })
+    .click();
   const endpoint = page.getByRole('dialog', { name: 'Add custom endpoint' });
   await endpoint
     .getByLabel('Endpoint id')

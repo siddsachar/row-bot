@@ -42,12 +42,14 @@ import ClaudePlanSetup, {
   claudePlanSummary,
 } from './ClaudePlanSetup';
 import { localServers as usualLocalServers } from './local-servers';
+import { RECOMMENDED_KEY_PROVIDERS } from './provider-keys';
+import { shownInLocal } from '../local-runtime/local-cards';
 
 const groups = {
   local: 'On this computer',
   subscription: 'Subscriptions',
   api: 'API providers',
-  custom: 'Custom endpoints',
+  custom: 'Your servers',
 } as const;
 /** A group's heading; local models run where Row-Bot runs (U7). */
 function groupLabel(group: keyof typeof groups, place: PlaceWords) {
@@ -252,6 +254,7 @@ export default function ProviderStatus({
   onSubscriptionOption,
   hideCustom = false,
   hideLocal = false,
+  localAbove = false,
   models,
   openProvider = '',
   onSheetClosed,
@@ -278,6 +281,8 @@ export default function ProviderStatus({
    * offered. A local runtime that is connected still shows.
    */
   hideLocal?: boolean;
+  /** Models' Local section lists the runtimes on this computer, so they get no tile here. */
+  localAbove?: boolean;
   /** A provider's models in its sheet, with their stars. */
   models?: (card: ProviderLiveCard) => ReactNode;
   /** The provider whose sheet opens first (`?provider=` in a link). */
@@ -398,9 +403,35 @@ export default function ProviderStatus({
       !(card.group === 'custom' && hideCustom) &&
       !(card.group === 'local' && hideLocal && !card.configured),
   );
-  const tiles = cards.filter(isTile);
-  const waiting = (id: string) =>
-    cards.filter((card) => card.group === id && !isTile(card));
+  const tiles = cards.filter(
+    (card) =>
+      isTile(card) &&
+      !(localAbove && (card.group === 'local' || shownInLocal(card))),
+  );
+  // API keys in first-run's order: the recommended four, then A to Z.
+  const recommended: readonly string[] = RECOMMENDED_KEY_PROVIDERS;
+  const rank = (card: ProviderLiveCard) => {
+    const index = recommended.indexOf(card.provider_id);
+    return index < 0 ? recommended.length : index;
+  };
+  const waiting = (id: string) => {
+    // A runtime Local lists is connected; one that isn't running waits here.
+    const list = cards.filter(
+      (card) =>
+        card.group === id &&
+        !tiles.includes(card) &&
+        !(localAbove && shownInLocal(card)),
+    );
+    return id === 'api'
+      ? list.sort(
+          (a, b) =>
+            rank(a) - rank(b) ||
+            a.display_name.localeCompare(b.display_name, undefined, {
+              sensitivity: 'base',
+            }),
+        )
+      : list;
+  };
   const matches = (name: string) =>
     name.toLowerCase().includes(find.trim().toLowerCase());
   const found = (id: string) =>

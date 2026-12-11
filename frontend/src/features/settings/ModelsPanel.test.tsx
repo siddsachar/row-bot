@@ -309,7 +309,7 @@ it('has a row for every Models result of Settings search', async () => {
       .filter(
         (row) =>
           row.leaf === 'models' &&
-          !/^(providers-|custom-endpoints)/.test(row.anchor) &&
+          !/^(providers-|custom-endpoints|connections$)/.test(row.anchor) &&
           !rendered.has(row.anchor),
       )
       .map((row) => row.label),

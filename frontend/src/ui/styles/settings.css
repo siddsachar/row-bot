@@ -1497,6 +1497,10 @@
   padding: 0;
   border: 0;
 }
+/* No servers saved yet: they are added from Add a provider, so nothing shows. */
+.settings-page-content .settings-provider-endpoints:empty {
+  display: none;
+}
 .settings-page-content .settings-add-endpoint {
   display: inline-flex;
   align-items: center;
@@ -5144,10 +5148,6 @@
   .settings-page-content .settings-job-row .settings-default-model.button {
     grid-column: 1 / -1;
     width: 100%;
-  }
-  .settings-catalog-chips {
-    flex-wrap: nowrap;
-    overflow-x: auto;
   }
   .settings-page-content .settings-model-row-list > li {
     grid-template-columns: minmax(0, 1fr) auto;

@@ -22,8 +22,7 @@ import LocalWays from './LocalWays';
 import RunOnThisComputer from './RunOnThisComputer';
 import { useLocalModelRuntime } from './useLocalModelRuntime';
 import { modelLabel, readsWords, repairWords, sizeWords } from './words';
-
-const MANAGED = 'custom_openai_llamacpp';
+import { shownInLocal } from './local-cards';
 
 /** One status line for Row-Bot's download: what runs, what is downloaded, what it takes on disk. */
 function statusWords(view: LocalModelRuntimeView): {
@@ -68,13 +67,7 @@ function useLocalRuntimes(controller: ClientController) {
       stopped = true;
     };
   }, [controller]);
-  return cards?.filter(
-    (card) =>
-      card.billing === 'local' &&
-      card.configured &&
-      card.provider_id !== MANAGED &&
-      !card.provider_id.includes('row-bot-personal'),
-  );
+  return cards?.filter(shownInLocal);
 }
 
 /**

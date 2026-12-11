@@ -233,6 +233,11 @@ export class ProviderConfigurationSession {
 
 export type ProviderConfigurationProps = {
   compact?: boolean;
+  /**
+   * Models adds a server from Add a provider › Your server, so the list has no
+   * Add of its own and shows only once a server is saved.
+   */
+  addFromGallery?: boolean;
   /** Open "Add custom endpoint" once the list has loaded (Setup's link). */
   autoAdd?: boolean;
   /** The server type it opens with: a hosted first run's "Use my own model server" picks Ollama (U3). */
@@ -850,7 +855,9 @@ export default function ProviderConfiguration(
         aria-busy={!!state.busy}
         data-setting-anchor="custom-endpoints"
       >
-        <h3 className="settings-provider-group-heading">Custom endpoints</h3>
+        {(!props.addFromGallery || !!page?.items.length) && (
+          <h3 className="settings-provider-group-heading">Your servers</h3>
+        )}
         {state.busy === 'load' && <Skeleton label="Loading custom endpoints" />}
         {/* While the dialog is open its errors show inside it (B114). */}
         {state.error && !state.editing && <p role="alert">{state.error}</p>}
@@ -1010,7 +1017,7 @@ export default function ProviderConfiguration(
             Next endpoint page
           </Button>
         )}
-        {!state.editing && (
+        {!state.editing && !props.addFromGallery && (
           <button
             type="button"
             className="settings-add-endpoint"
@@ -1033,7 +1040,7 @@ export default function ProviderConfiguration(
           <ModalTask
             open
             title={
-              state.existing ? 'Edit Custom Endpoint' : 'Add custom endpoint'
+              state.existing ? 'Edit custom endpoint' : 'Add custom endpoint'
             }
             description="Review the endpoint details before saving local provider configuration."
             ariaLabel={

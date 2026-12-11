@@ -371,10 +371,99 @@ it('keeps providers not connected in Add a provider, by how they are paid', asyn
     within(gallery)
       .getAllByRole('button', { name: /Mistral|Groq/ })
       .map((option) => option.textContent),
-  ).toEqual(['MMistralNeeds an API key', 'GGroqNeeds an API key']);
+  ).toEqual(['GGroqNeeds an API key', 'MMistralNeeds an API key']);
   fireEvent.click(within(gallery).getByRole('button', { name: /Mistral/ }));
   expect(await screen.findByRole('dialog', { name: 'Mistral' })).toBeVisible();
   expect(screen.queryByRole('dialog', { name: 'Add a provider' })).toBeNull();
+});
+
+it('lists API keys as first-run does: the usual four first, then A to Z', async () => {
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [
+          unconnected('requesty', 'Requesty'),
+          unconnected('ollama_cloud', 'Ollama Cloud'),
+          unconnected('openrouter', 'OpenRouter'),
+          unconnected('groq', 'Groq'),
+          unconnected('google', 'Google AI'),
+          unconnected('openai', 'OpenAI API'),
+          unconnected('anthropic', 'Anthropic'),
+        ],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+    />,
+  );
+  const gallery = await openGallery('API key');
+  expect(
+    [...gallery.querySelectorAll('.settings-provider-option strong')].map(
+      (name) => name.textContent,
+    ),
+  ).toEqual([
+    'OpenAI API',
+    'Anthropic',
+    'Google AI',
+    'OpenRouter',
+    'Groq',
+    'Ollama Cloud',
+    'Requesty',
+  ]);
+});
+
+it('leaves the runtimes on this computer to Models’ Local section, so Ollama shows once', async () => {
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [
+          card,
+          {
+            ...card,
+            provider_id: 'ollama',
+            display_name: 'Ollama Local',
+            group: 'local',
+            billing: 'local',
+            source: 'local_daemon',
+          },
+        ],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      localAbove
+    />,
+  );
+  expect(
+    await screen.findByRole('button', { name: /^OpenAI API/ }),
+  ).toBeVisible();
+  expect(screen.queryByRole('button', { name: /^Ollama Local/ })).toBeNull();
+  expect(screen.queryByText('On this computer')).toBeNull();
+});
+
+it('keeps a runtime that isn’t running in Add a provider when Local lists the rest', async () => {
+  render(
+    <ProviderStatus
+      load={async () => ({
+        schema_version: 1,
+        providers: [
+          card,
+          {
+            ...unconnected('ollama', 'Ollama Local'),
+            group: 'local',
+            source: 'not_running',
+          },
+        ],
+      })}
+      refresh={vi.fn()}
+      refreshState={vi.fn()}
+      localAbove
+    />,
+  );
+  const gallery = await openGallery('On this computer');
+  expect(
+    within(gallery).getByRole('button', { name: /Ollama Local/ }),
+  ).toBeVisible();
 });
 
 it('Find a provider narrows the gallery, and says when nothing matches', async () => {

@@ -7,6 +7,7 @@ import {
 } from 'react';
 import {
   Brain,
+  Camera,
   Clapperboard,
   Download,
   Eye,
@@ -807,6 +808,7 @@ export default function ModelsPanel({
                 key="camera"
                 label="Camera"
                 help="Used when you ask Row-Bot to look."
+                icon={<Camera size={16} aria-hidden />}
                 sub
                 status={
                   cameras?.length === 0 ? (

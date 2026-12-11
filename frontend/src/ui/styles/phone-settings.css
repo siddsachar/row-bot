@@ -162,6 +162,14 @@
   grid-column: auto;
   justify-content: flex-start;
 }
+/* A page whose summary is only its ⋯ keeps it beside the line, not alone under it. */
+.settings-shell[data-mode='page']
+  .settings-pane-header:has(
+    > .settings-pane-summary > .settings-page-menu:only-child
+  ) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
 
 /* Appearance: the theme first. */
 .phone-settings-appearance-theme {
