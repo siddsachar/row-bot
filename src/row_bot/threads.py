@@ -2579,8 +2579,11 @@ def admitted_human_metadata(thread_id: str, message_id: str) -> dict:
     for message in saved.checkpoint.get("channel_values", {}).get("messages", []) or []:
         if getattr(message, "id", None) == message_id and getattr(message, "type", "") == "human":
             extra = getattr(message, "additional_kwargs", None) or {}
+            # Which reply button or Video panel button sent it (F3, C1): Learning reads the turn from this copy, and
+            # without it a tap would read as the person correcting the reply before it.
             kept = {key: copy.deepcopy(extra[key])
-                    for key in ("platform_public_content", "platform_attachments", "platform_note", "voice_still")
+                    for key in ("platform_public_content", "platform_attachments", "platform_note", "voice_still",
+                                "tapped_choice", "video_panel")
                     if key in extra}
             # A message from another conversation keeps where it came from (5.3.1 C); a run's line, the
             # messages other conversations left for that run; and what was kept out of the person's message, which

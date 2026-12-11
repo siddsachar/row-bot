@@ -113,3 +113,31 @@ def test_a_video_panel_request_with_another_action_is_refused(service, offered, 
         refused = _submit(client, headers, service, offered, video_panel=panel)
         assert refused.status_code in {400, 422}, refused.text
     assert len(threads.get_latest_checkpoint_messages(offered)) == before
+
+
+@pytest.mark.parametrize("marker", [{"tapped_choice": {"message_id": "offer", "label": "Subscriptions"}},
+                                    {"video_panel": {"action": "comment"}}])
+def test_the_marker_survives_the_agent_graph_re_adding_the_message(service, offered, marker):
+    """The real graph writes the admitted message back by its id, with what ``threads.admitted_human_metadata``
+    hands it, and Learning reads the turn from that copy: without the marker a tap or a Video panel comment would
+    read as the person correcting the reply before it."""
+    from langchain_core.messages import AIMessage
+    from row_bot.agent import _new_agent_graph_input
+
+    readded: list = []
+    fake = ScriptedAgentStream((CheckpointCommit((AIMessage(id="answer", content="Done."),), "answer"),
+                                ("done", None)))
+
+    def stream(given, enabled, config, *args, **kwargs):
+        readded.append(_new_agent_graph_input(given, config)[1]["messages"][0])
+        return fake.stream(given, enabled, config, *args, **kwargs)
+
+    service.stream_factory = stream
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        sent = _submit(client, headers, service, offered, **marker)
+        assert sent.status_code == 202, sent.text
+        assert service.registry.get(sent.json()["execution_id"]).producer_done.wait(5)
+    [human] = readded
+    [(key, value)] = marker.items()
+    assert human.additional_kwargs[key] == value
