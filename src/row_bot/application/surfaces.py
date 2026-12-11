@@ -1133,7 +1133,7 @@ def _words(surface: dict[str, Any]) -> tuple[str, list[str]]:
                 if not isinstance(item, dict):
                     continue
                 if kind == "Breakdown":
-                    lines.append(f"{_shown(item.get('label'))}: {_shown(item.get('amount'))}")
+                    lines.append(f"{say(item.get('label'), scope)}: {say(item.get('amount'), scope)}")
                 else:
                     line = " — ".join(part for part in (_shown(item.get("time")), _shown(item.get("title"))) if part)
                     lines.append(line + (f": {_shown(item.get('detail'))}" if item.get("detail") else ""))
