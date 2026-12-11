@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import re
+import sys
 import tomllib
 import urllib.parse
 from dataclasses import dataclass, field
@@ -252,10 +253,15 @@ def prune_paths(
     holds ``/``-separated paths relative to ``python/``; a path ending in ``/``
     leaves out a whole folder (the ``.dist-info``). Leaving them out means the
     sync never uninstalls a file that the running version shares.
+
+    Each source file's bytecode goes too: the installers compile it, but no
+    RECORD lists it, and a removed library's folder holding only
+    ``__pycache__`` would still import as an empty namespace package.
     """
     import posixpath
 
     base = site_packages.replace("\\", "/").strip("/")
+    tag = sys.implementation.cache_tag
     skip: set[str] = set()
     for name in [item.name for item in plan.change] + [item.name for item in plan.remove]:
         dist = installed.get(canonical_name(name))
@@ -269,6 +275,10 @@ def prune_paths(
             if relative.startswith("../") or relative == "..":
                 continue
             skip.add(relative)
+            if tag and relative.endswith(".py"):
+                folder, stem = posixpath.split(relative[:-3])
+                for level in ("", ".opt-1", ".opt-2"):
+                    skip.add(f"{folder}/__pycache__/{stem}.{tag}{level}.pyc")
         skip.add(f"{base}/{dist.dist_info}/")
     return skip
 

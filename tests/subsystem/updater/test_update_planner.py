@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
@@ -161,12 +162,37 @@ def test_prune_leaves_out_the_changed_libraries_files_and_metadata():
         environment={}, tags=["py3-none-any"], installed=installed,
     )
     skip = prune_paths(plan, installed, site_packages="Lib/site-packages")
+    tag = sys.implementation.cache_tag
     assert skip == {
         "Lib/site-packages/alpha/__init__.py",
+        *(f"Lib/site-packages/alpha/__pycache__/__init__.{tag}{level}.pyc" for level in ("", ".opt-1", ".opt-2")),
         "Lib/site-packages/alpha-1.0.dist-info/RECORD",
         "Scripts/alpha.exe",
         "Lib/site-packages/alpha-1.0.dist-info/",
     }
+
+
+def test_prune_leaves_out_a_removed_librarys_bytecode_and_keeps_the_libraries_that_stay():
+    installed = {
+        "gone": InstalledDist(
+            "gone", "0.1", "gone-0.1.dist-info",
+            ("gone/__init__.py", "gone/zone/tzinfo.py", "gone/zone/data.bin", "gone-0.1.dist-info/RECORD"),
+        ),
+        "kept": InstalledDist("kept", "2.0", "kept-2.0.dist-info", ("kept/__init__.py",)),
+    }
+    plan = plan_runtime(
+        '[[packages]]\nname = "kept"\nversion = "2.0"\n'
+        'wheels = [{ url = "https://files.pythonhosted.org/kept-2.0-py3-none-any.whl", hashes = { sha256 = "'
+        + "c" * 64 + '" } }]\n',
+        environment={}, tags=["py3-none-any"], installed=installed,
+    )
+    assert [dist.name for dist in plan.remove] == ["gone"]
+    skip = prune_paths(plan, installed, site_packages="lib/python3.12/site-packages")
+    tag = sys.implementation.cache_tag
+    site = "lib/python3.12/site-packages"
+    assert {f"{site}/gone/__pycache__/__init__.{tag}.pyc", f"{site}/gone/zone/__pycache__/tzinfo.{tag}.pyc"} <= skip
+    assert not any("data" in entry and "__pycache__" in entry for entry in skip)  # only source has bytecode
+    assert not any(entry.startswith(f"{site}/kept") for entry in skip)
 
 
 def test_the_update_description_is_validated():
