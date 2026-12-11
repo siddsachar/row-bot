@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { ClientController } from '../../api/controller';
+import { clientError } from '../../api/errors';
 import type {
   DictationHandle,
+  ErrorAction,
   LiveVoiceProvider,
   OutputView,
   TalkStart,
 } from '../../api/types';
+import ErrorFix from './ErrorFix';
 import type { DictationScope } from './VoiceControls';
 import { Button, Menu } from '../../ui/primitives';
 import { AudioLines } from 'lucide-react';
@@ -108,7 +111,19 @@ export default function ConversationVoice(props: {
   const [typing, setTyping] = useState(false);
   // The Live voice provider whose disclosure (or missing key) is showing.
   const [disclosing, setDisclosing] = useState<LiveVoiceProvider | null>(null);
-  const [error, setError] = useState('');
+  // Why voice couldn't start, and the setting that fixes it when there is one (R26).
+  const [error, setError] = useState<{ text: string; fix?: ErrorAction }>({
+    text: '',
+  });
+
+  function failed(failure: unknown) {
+    const code = (failure as { code?: string })?.code ?? '';
+    const action = clientError(failure).action;
+    setError({
+      text: voiceError(code),
+      fix: action?.kind === 'open_setting' ? action : undefined,
+    });
+  }
   const latest = useRef(props);
   latest.current = props;
   const { clientSessionId, serverEpoch, conversationId, selectionKey } =
@@ -136,7 +151,7 @@ export default function ConversationVoice(props: {
     if (starting || current.current) return;
     primeVoicePlayback();
     setStarting(true);
-    setError('');
+    setError({ text: '' });
     try {
       const started = await controller.startTalk(
         scope,
@@ -162,8 +177,7 @@ export default function ConversationVoice(props: {
       setTyping(false);
       await session.start();
     } catch (failure) {
-      const code = (failure as { code?: string })?.code ?? '';
-      setError(voiceError(code));
+      failed(failure);
     } finally {
       setStarting(false);
     }
@@ -174,7 +188,7 @@ export default function ConversationVoice(props: {
     primeVoicePlayback();
     setStarting(true);
     setDisclosing(null);
-    setError('');
+    setError({ text: '' });
     try {
       const started = await controller.startRealtime(
         scope,
@@ -212,8 +226,7 @@ export default function ConversationVoice(props: {
       setTyping(false);
       await session.start();
     } catch (failure) {
-      const code = (failure as { code?: string })?.code ?? '';
-      setError(voiceError(code));
+      failed(failure);
     } finally {
       setStarting(false);
     }
@@ -356,10 +369,11 @@ export default function ConversationVoice(props: {
             onEnded={() => setVoice(null)}
           />,
         )}
-      {error && !voice && (
-        <p role="alert" className="voice-error conversation-voice-error">
-          {error}
-        </p>
+      {error.text && !voice && (
+        <div role="alert" className="voice-error conversation-voice-error">
+          <span>{error.text}</span>
+          {error.fix && <ErrorFix action={error.fix} />}
+        </div>
       )}
       {disclosing && !voice && (
         <LiveVoiceDisclosure
