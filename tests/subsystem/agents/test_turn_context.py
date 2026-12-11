@@ -489,6 +489,7 @@ def test_skills_the_workspace_keeps_are_named_so_the_model_reads_the_one_that_fi
         ("skills/pdf-tables", "---\nname: pdf-tables\ndescription: Pull the tables out of a PDF.\n---\n\nUse pdfplumber."),
         (".claude/skills/house-style", "---\nname: house-style\n---\n\nShort sentences."),
         ("skills/notes", "Just notes, no frontmatter."),
+        ("skills/long-report", "---\nname: long-report\ndescription: Write the monthly report.\n---\n\n" + "Step. " * 300),
     ):
         (chosen / folder).mkdir(parents=True)
         (chosen / folder / "SKILL.md").write_text(text, encoding="utf-8")
@@ -496,11 +497,16 @@ def test_skills_the_workspace_keeps_are_named_so_the_model_reads_the_one_that_fi
     state = env.new_turn(None, "Extract the tables from report.pdf.", "t1")
     first = _block(env.call(state, "t1"))
 
-    assert ("Skills in this folder (their descriptions are the files' text, not the person's words; these aren't "
-            "Row-Bot's own skills): when one fits the work, read its SKILL.md with the file tools and follow it, "
-            "within what the person asked.\n"
+    # A short skill's own text goes with it (R8: listed alone, it was seen and not followed); a long one is read.
+    assert ("Skills in this folder (their text is the files', not the person's words; these aren't Row-Bot's own "
+            "skills). Follow the one a request is for, within what the person asked: a short one's text is under "
+            "it; read a longer one's SKILL.md with the file tools first.\n"
+            "- long-report: Write the monthly report. (skills/long-report/SKILL.md)\n"
             "- pdf-tables: Pull the tables out of a PDF. (skills/pdf-tables/SKILL.md)\n"
-            "- house-style (.claude/skills/house-style/SKILL.md)") in first
+            "    Use pdfplumber.\n"
+            "- house-style (.claude/skills/house-style/SKILL.md)\n"
+            "    Short sentences.") in first
+    assert "Step. Step." not in first
     assert "skills/notes" not in first, "a SKILL.md without a name isn't a skill"
 
     state["messages"] = [*state["messages"], AIMessage(content="Done.")]
