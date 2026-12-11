@@ -89,22 +89,40 @@ _catalog_cache.provider_connection_changed = lambda _provider_id, **_how: None
 
 # Each spec sets its own look in its own browser. One server serves a whole shard of specs, so a look it kept
 # (SB2) would carry from one spec into the next: here it keeps none, and a look handed to it is checked and
-# returned, never kept. The theme vitests cover a browser following the look the server keeps.
+# returned, never kept. A spec of every window following the kept look (Row-Bot changing it from a chat) turns
+# keeping on for itself and off again (/__look_fixture/keep, /__look_fixture/release).
 from row_bot import appearance as _appearance  # noqa: E402
+
+_kept_look: dict = {"on": False, "look": None}
 
 
 def _fixture_appearance_save(choice: dict) -> dict:
     cleaned = _appearance._clean(choice)
     if cleaned is None:
         raise ValueError("Not an appearance Row-Bot knows.")
+    if _kept_look["on"]:
+        from row_bot.application.live_updates import publish
+
+        _kept_look["look"] = cleaned
+        publish("appearance")
     return cleaned
 
 
-_appearance.load = lambda: None
+_appearance.load = lambda: _kept_look["look"] if _kept_look["on"] else None
 _appearance.save = _fixture_appearance_save
 
 
 _capture_cards: list = []
+
+
+@app.post("/__look_fixture/{state}")
+def look_fixture(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """``keep``: this server keeps the look handed to it, and every window hears it; ``release``: it keeps none."""
+    predecessor._authorize(x_fixture_token)
+    if state not in {"keep", "release"}:
+        raise HTTPException(status_code=404)
+    _kept_look.update(on=state == "keep", look=None)
+    return {"ok": True}
 
 
 @app.post("/__s9_fixture/claude-plan/{state}")
@@ -4446,6 +4464,34 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                      "From the guide: [Settings: Preferences › Overnight Tidy-Up]"
                      "(/docs/settings/preferences#overnight-tidy-up)")
             yield from _natural_final(call, thread, final, "self-guide")
+        finally:
+            call["quiesced"] = True
+        return
+    if "look change fixture" in text:
+        # Row-Bot Self: the look changed from a chat, saved as Settings saves it; every open window follows at once.
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "look-change")
+        thread = call["conversation_id"]
+        identity = f"look-change:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        result_id = fixture_id(identity + ":result")
+        args = {"setting": "appearance", "value": "dark"}
+        content = ("Approval: asked; approved by you\nLight or dark is now Dark in every open Row-Bot window.\n"
+                   'Undo: row_bot_update_setting {"setting": "appearance", "value": "light", "now": "dark", '
+                   '"label": "Light or dark", "where": "Settings › Appearance › Light or dark", '
+                   '"href": "/settings/appearance#theme", "before": "Light", "after": "Dark"}')
+        try:
+            from row_bot import self_settings
+            self_settings._save_look("appearance", "dark")  # As Row-Bot saves it, once the person said yes.
+            append_checkpoint_messages(thread, [
+                AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                          tool_calls=[{"id": tool_id, "name": "row_bot_update_setting", "args": args}]),
+                ToolMessage(id=result_id, tool_call_id=tool_id, name="row_bot_update_setting", content=content)])
+            yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args}
+            yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args, "content": content}
+            yield from _natural_final(call, thread, "Done: Row-Bot is dark now, in every open window.", "look-change")
         finally:
             call["quiesced"] = True
         return

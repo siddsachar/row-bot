@@ -636,3 +636,53 @@ def test_turning_memory_off_says_what_that_means_on_its_card(profile, level, per
     [card] = person["cards"]
     assert card["description"] == ("Memory: On → Off. Row-Bot stops remembering what it learns and recalling it; "
                                    "what it remembers now is kept.")
+
+
+def test_dark_mode_from_a_chat_is_saved_and_every_open_window_reads_it_again(profile, level, person):
+    from row_bot import appearance
+    from row_bot.application.live_updates import live_updates
+
+    appearance.save({"version": 1, "appearance": "light", "accent": "teal", "density": "compact",
+                     "reduce_transparency": True})
+    heard = live_updates.frame()["topics"]["appearance"]
+
+    answer = self_settings.change("appearance", "dark")
+
+    assert person["cards"][0]["change"]["before"] == "Light"
+    assert person["cards"][0]["change"]["after"] == "Dark"
+    assert answer.splitlines()[0] == "Light or dark is now Dark in every open Row-Bot window."
+    assert appearance.load() == {"version": 1, "appearance": "dark", "accent": "teal", "density": "compact",
+                                 "reduce_transparency": True}
+    assert live_updates.frame()["topics"]["appearance"] == heard + 1
+    undo = self_settings.parse_undo(answer)
+    assert (undo["setting"], undo["value"]) == ("appearance", "light")
+
+
+def test_the_look_starts_from_the_default_when_none_was_saved_and_takes_its_words(profile, level, person):
+    from row_bot import appearance
+
+    self_settings.change("accent", "Violet")
+    self_settings.change("reduce_transparency", "on")
+
+    assert person["cards"][0]["change"]["before"] == "Blue"
+    assert appearance.load() == {"version": 1, "appearance": "system", "accent": "violet", "density": "comfortable",
+                                 "reduce_transparency": True}
+
+
+def test_a_look_row_bot_doesnt_have_is_refused_before_anyone_is_asked(profile, level, person):
+    from row_bot import appearance
+
+    answer = self_settings.change("accent", "pink")
+
+    assert "Blue, Teal, Violet, Amber" in answer
+    assert person["cards"] == [] and appearance.load() is None
+
+
+def test_a_declined_look_stays_as_it_was(profile, level, person):
+    from row_bot import appearance
+
+    person["answer"] = False
+
+    self_settings.change("density", "compact")
+
+    assert appearance.load() is None

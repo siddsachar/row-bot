@@ -16,7 +16,7 @@ approval level decides who approves it (``tools.approval_gate``):
 Everything else (approval levels, keys and sign-ins, devices and remote access apart from whether phone
 notifications show details, install stats, Learning apart from Create skills while chatting and pausing
 or turning it off,
-data-folder access, updates, the workspace folder, appearance, other downloads and installs, anything that
+data-folder access, updates, the workspace folder, other downloads and installs, anything that
 deletes) is not here: Row-Bot shows the row instead.
 
 A saved change's result ends with the call that undoes it, so the person's Undo and Row-Bot itself
@@ -792,6 +792,63 @@ _WINDOW = _choice("preferences", "window_mode", ("window_mode",),
                   lambda: {"native": "Its own window", "browser": "Your browser"})
 
 
+# ── The look (SB2): saved by the server, so every open window shows a change at once ──────────
+
+_LOOKS = {
+    "appearance": {"system": "System (follows the device)", "light": "Light", "dark": "Dark"},
+    "accent": {"blue": "Blue", "teal": "Teal", "violet": "Violet", "amber": "Amber"},
+    "density": {"comfortable": "Comfortable", "compact": "Compact"},
+}
+
+
+def _look_saved() -> dict:
+    from row_bot import appearance
+
+    return appearance.load() or {"version": 1, "appearance": "system", "accent": "blue", "density": "comfortable",
+                                 "reduce_transparency": False}
+
+
+def _save_look(name: str, value: object) -> None:
+    from row_bot import appearance
+
+    appearance.save({**_look_saved(), name: value})
+
+
+def _look(name: str) -> tuple[Callable[[Setting, str], Change], Callable[[], Value]]:
+    options = _LOOKS[name]
+
+    def now() -> Value:
+        current = str(_look_saved()[name])
+        return Value(current, options.get(current, current))
+
+    def prepare(setting: Setting, value: str) -> Change:
+        key = _pick(value, options)
+        if key is None:
+            raise SettingRefused(f"'{value}' isn't one of the choices. Use one of: {', '.join(options.values())}.")
+
+        def apply() -> str:
+            _save_look(name, key)
+            return f"{setting.label} is now {options[key]} in every open Row-Bot window."
+
+        return _change(setting, now(), Value(key, options[key]), apply)
+
+    return prepare, now
+
+
+def _transparency_now() -> Value:
+    return _switch(_look_saved()["reduce_transparency"] is True)
+
+
+def _prepare_transparency(setting: Setting, value: str) -> Change:
+    on = _on_off(value)
+
+    def apply() -> str:
+        _save_look("reduce_transparency", on)
+        return f"Reduce transparency is now {'on' if on else 'off'} in every open Row-Bot window."
+
+    return _change(setting, _transparency_now(), _switch(on), apply)
+
+
 def _speed_now() -> Value:
     speed = float(_field_now("voice", "tts", "speed"))  # type: ignore[arg-type]
     return Value(f"{speed:g}", f"{speed:g}×")
@@ -1252,6 +1309,14 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("learning", "Learning", "learning", "Learning", "", "preference",
             "'pause' or 'off' only; resuming or turning Learning on is the person's own", _prepare_learning,
             _learning_now),
+    Setting("appearance", "Light or dark", "appearance", "Appearance", "theme", "preference",
+            "'Light', 'Dark' or 'System' (follows the device)", *_look("appearance")),
+    Setting("accent", "Colour theme", "appearance", "Appearance", "accent", "preference",
+            "'Blue', 'Teal', 'Violet' or 'Amber'", *_look("accent")),
+    Setting("density", "Density", "appearance", "Appearance", "density", "preference",
+            "'Comfortable' or 'Compact'", *_look("density")),
+    Setting("reduce_transparency", "Reduce transparency", "appearance", "Appearance", "transparency",
+            "preference", "'on' (solid surfaces) or 'off' (frosted glass)", _prepare_transparency, _transparency_now),
     Setting("window_mode", "Open Row-Bot in", "preferences", "Preferences", "window_mode", "preference",
             "'Its own window' or 'Your browser' (from Row-Bot's next start)", _WINDOW[0], _WINDOW[1]),
     Setting("update_channel", "Update channel", "updates", "Updates", "updates.channel", "preference",
@@ -1508,7 +1573,7 @@ def describe() -> str:
     lines.append(
         "Row-Bot never changes these, only shows where they are: approval levels, keys and sign-ins, devices and "
         "remote access (apart from whether notifications show details), install stats, Learning (apart from Create "
-        "skills while chatting and pausing or turning it off), data-folder access, the workspace folder, appearance, downloads and installs "
+        "skills while chatting and pausing or turning it off), data-folder access, the workspace folder, downloads and installs "
         "other than voice_setup, browser_runtime and search_model, and anything that deletes. Updates have their "
         "own tools (row_bot_check_for_updates, row_bot_install_update)."
     )
