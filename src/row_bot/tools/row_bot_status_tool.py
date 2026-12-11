@@ -1189,6 +1189,16 @@ def _query_voice() -> str:
     """Voice runtime, speech settings, and realtime diagnostics."""
     try:
         lines = ["**Voice & Speech**"]
+        try:
+            from row_bot.voice import setup as voice_setup
+
+            parts = voice_setup.missing()
+            lines.append("- Set up: Talk, Dictate and spoken replies have what they need" if not parts else
+                         f"- Not set up: still to download {voice_setup.describe(parts)}. Offer it with "
+                         "row_bot_update_setting setting 'voice_setup' value 'now' (the person approves the "
+                         "download on a card), or the person uses [Voice](/settings/voice#talk)")
+        except Exception:
+            lines.append("- Set up: unavailable")
         lines.append("- User-facing modes: Talk, Dictate")
         lines.append("- Dictate policy: STT-only; never sends to the LLM until the user presses Send")
         lines.append("- Realtime role: voice transport/backchannel for normal Row-Bot work")
@@ -1198,8 +1208,7 @@ def _query_voice() -> str:
             from row_bot.tts import TTSService
 
             lines.append("- Read aloud and spoken replies: Kokoro, installed" if TTSService().is_installed() else
-                         "- Read aloud and spoken replies: Kokoro, not installed (only the person can start the "
-                         "download: [Voice](/settings/voice#read-aloud))")
+                         "- Read aloud and spoken replies: Kokoro, not installed")
             if tts_path.is_file():
                 tts = json.loads(tts_path.read_text(encoding="utf-8"))
                 lines.append(f"- TTS voice: {tts.get('voice', 'af_heart')}")
