@@ -274,6 +274,9 @@ def _run_agent_sync(user_text: str, config: dict,
 
     agent_mod = _agent_mod()
     config = build_channel_runtime_config(config, "message")
+    from row_bot.channels.media_capture import forget_earlier_media
+
+    forget_earlier_media(config)  # Only what this turn makes goes out with its reply (R17).
     from row_bot.channels import runtime as orchestration_runtime
 
     user_text = orchestration_runtime.inbound(user_text)  # Pasted keys kept out (V17b).
@@ -324,15 +327,15 @@ def _run_agent_sync(user_text: str, config: dict,
     captured_images: list[bytes] = []
     captured_video_paths: list[str] = []
     if used_vision:
-        img = grab_vision_capture()
+        img = grab_vision_capture(config)
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = grab_generated_image()
+        img = grab_generated_image(config)
         if img:
             captured_images.append(img)
     if used_video_gen:
-        vid_path = grab_generated_video()
+        vid_path = grab_generated_video(config)
         if vid_path:
             captured_video_paths.append(vid_path)
     return answer or "_(No response)_", interrupt_data, captured_images, captured_video_paths
@@ -349,6 +352,9 @@ def _resume_agent_sync(
     """Resume a paused agent after interrupt approval/denial."""
     agent_mod = _agent_mod()
     config = build_channel_runtime_config(config, "approval")
+    from row_bot.channels.media_capture import forget_earlier_media
+
+    forget_earlier_media(config)  # Only what this turn makes goes out with its reply (R17).
     from row_bot.tools import registry as tool_registry
     from row_bot.channels.media_capture import grab_vision_capture, grab_generated_image, grab_generated_video
 
@@ -401,15 +407,15 @@ def _resume_agent_sync(
     captured_images: list[bytes] = []
     captured_video_paths: list[str] = []
     if used_vision:
-        img = grab_vision_capture()
+        img = grab_vision_capture(config)
         if img:
             captured_images.append(img)
     if used_image_gen:
-        img = grab_generated_image()
+        img = grab_generated_image(config)
         if img:
             captured_images.append(img)
     if used_video_gen:
-        vid_path = grab_generated_video()
+        vid_path = grab_generated_video(config)
         if vid_path:
             captured_video_paths.append(vid_path)
     return answer or "_(No response)_", interrupt_data, captured_images, captured_video_paths

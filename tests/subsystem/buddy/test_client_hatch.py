@@ -27,7 +27,10 @@ def test_captured_selection_is_nested_execution_local_and_does_not_reread_config
 
 def test_simultaneous_image_sinks_and_pending_slots_cannot_cross_conversations(monkeypatch):
     barrier = Barrier(2)
-    monkeypatch.setattr(image, "_last_generated_image", "legacy")
+    from row_bot.tool_outputs import ConversationSlots
+
+    monkeypatch.setattr(image, "_last_generated_images", ConversationSlots())
+    image._set_pending_image("legacy")  # Left outside any client turn.
 
     def execute(identity):
         saved = []
@@ -43,7 +46,7 @@ def test_simultaneous_image_sinks_and_pending_slots_cannot_cross_conversations(m
         results = list(pool.map(execute, ["one", "two"]))
     assert results == [([b"one"], base64.b64encode(b"one").decode(), "openai/one"),
                        ([b"two"], base64.b64encode(b"two").decode(), "openai/two")]
-    assert image._last_generated_image == "legacy"
+    assert image.get_and_clear_last_image() == "legacy"
 
 
 @pytest.mark.parametrize("module", [image, video], ids=["image", "video"])

@@ -41,6 +41,7 @@ from pydantic import BaseModel, Field
 
 from row_bot.providers.minimax import H3_IMAGE_MODELS
 from row_bot.tools.base import BaseTool
+from row_bot.tool_outputs import ConversationSlots
 from row_bot.tools import registry
 
 logger = logging.getLogger(__name__)
@@ -129,8 +130,9 @@ def _map_google_params(size: str, quality: str) -> tuple[str, str | None]:
     return aspect_ratio, base_res
 
 # ── Side-channel for generated images ────────────────────────────────────
-# The streaming layer reads and clears this after generate/edit calls.
-_last_generated_image: str | None = None  # base64-encoded image data
+# Outside a client turn's caches (a chat app's turn), the picture is kept under its conversation and only that
+# conversation's reply takes it (R17). Base64-encoded image data.
+_last_generated_images = ConversationSlots()
 _strict_output: ContextVar[tuple[str, Callable[[], None], Callable[[bytes], str]] | None] = ContextVar(
     "strict_image_generation_output", default=None)
 
@@ -169,30 +171,26 @@ def _execution_image_cache() -> dict[str, bytes]:
 def _set_pending_image(value: str, name: str = "", role: str = "final") -> None:
     """The picture this call made (a final), or a working file it keeps (a screenshot, a contact sheet)."""
     from row_bot.application.attachment_context import current_caches
-    global _last_generated_image
     if _strict_output.get() is not None:
         _validate_generation()
         if not isinstance(value, str) or len(value) > 4 * ((16 * 1024 * 1024 + 2) // 3):
             raise ValueError("generated_media_too_large")
     caches = current_caches()
     if caches is None:
-        _last_generated_image = value
+        _last_generated_images.put(value)
     else:
         caches.pending_image, caches.pending_image_name, caches.pending_image_role = value, name, role
 
 
-def get_and_clear_last_image() -> str | None:
-    """Return and clear the pending generated image, if any."""
-    global _last_generated_image
+def get_and_clear_last_image(thread_id: str | None = None) -> str | None:
+    """Return and clear the pending generated image, if any: *thread_id*'s (default: the running conversation's)."""
     from row_bot.application.attachment_context import current_caches
     caches = current_caches()
     if caches is not None:
         img = caches.pending_image
         caches.pending_image, caches.pending_image_name, caches.pending_image_role = None, "", "final"
         return img
-    img = _last_generated_image
-    _last_generated_image = None
-    return img
+    return _last_generated_images.take(thread_id)
 
 
 def _save_image_to_disk(b64_str: str, prefix: str = "gen") -> str | None:

@@ -7,6 +7,7 @@ import pytest
 import row_bot.providers.config as provider_config
 from row_bot.providers.xai_oauth import XAIOAuthTokenSet, save_xai_oauth_tokens
 from row_bot.secret_store import _set_backend_for_tests
+from row_bot.tool_outputs import ConversationSlots
 
 
 pytestmark = pytest.mark.platform
@@ -273,7 +274,7 @@ def test_xai_oauth_image_generation_normalizes_discovered_tiers(
     monkeypatch.setattr(image_tool, "_save_image_to_disk", lambda b64, prefix="gen": str(Path("saved.png")))
     _cache_xai_image_model(monkeypatch)
     registry.set_tool_config("image_gen", "model", "xai_oauth/future-renderer")
-    image_tool._last_generated_image = None
+    monkeypatch.setattr(image_tool, "_last_generated_images", ConversationSlots())
     image_tool._image_cache.clear()
 
     result = image_tool._generate_image(
@@ -284,7 +285,7 @@ def test_xai_oauth_image_generation_normalizes_discovered_tiers(
 
     assert "Image generated successfully" in result
     assert "Provider: xAI Grok" in result
-    assert image_tool._last_generated_image == image_b64
+    assert image_tool.get_and_clear_last_image() == image_b64
     assert image_tool._image_cache["__last_generated__"] == image_bytes
     call = client.calls[0]
     assert call[0] == "POST"
@@ -357,7 +358,7 @@ def test_xai_oauth_discovery_to_high_quality_request_is_single_routed_fake_call(
     monkeypatch.setattr(xai_media, "_new_http_client", lambda timeout: generation_client)
     monkeypatch.setattr(image_tool, "_save_image_to_disk", lambda b64, prefix="gen": str(Path("routed.png")))
     registry.set_tool_config("image_gen", "model", "xai_oauth/future-renderer")
-    image_tool._last_generated_image = None
+    monkeypatch.setattr(image_tool, "_last_generated_images", ConversationSlots())
     image_tool._image_cache.clear()
 
     result = image_tool._generate_image("paint a small boat", quality="high")
@@ -375,7 +376,7 @@ def test_xai_oauth_discovery_to_high_quality_request_is_single_routed_fake_call(
     assert request[2]["json"]["quality"] == "medium"
     assert request[2]["json"]["resolution"] == "2k"
     assert request[2]["timeout"].read == 600.0
-    assert image_tool._last_generated_image == image_b64
+    assert image_tool.get_and_clear_last_image() == image_b64
     assert image_tool._image_cache["__last_generated__"] == image_bytes
     assert "Requested quality high; used xAI's highest supported tier medium/2k." in result
 
@@ -438,14 +439,15 @@ def test_xai_oauth_video_generation_polls_downloads_and_saves(oauth_store, monke
     monkeypatch.setattr(video_tool.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(video_tool, "_save_video_to_disk", lambda data, prefix="vid": str(Path("video.mp4")))
     registry.set_tool_config("video_gen", "model", "xai_oauth/grok-imagine-video")
-    video_tool._last_generated_video = None
+    monkeypatch.setattr(video_tool, "_last_generated_videos", ConversationSlots())
 
     result = video_tool._generate_video("waves at sunset", duration_seconds=6, aspect_ratio="9:16", resolution="720p")
 
     assert "Video generated successfully" in result
     assert "Provider: xAI Grok" in result
-    assert video_tool._last_generated_video["provider"] == "xAI Grok"
-    assert video_tool._last_generated_video["mode"] == "text-to-video"
+    video = video_tool.get_and_clear_last_video()
+    assert video["provider"] == "xAI Grok"
+    assert video["mode"] == "text-to-video"
     start_body = client.calls[0][2]["json"]
     assert start_body == {
         "model": "grok-imagine-video",
@@ -481,7 +483,7 @@ def test_xai_oauth_image_to_video_includes_image_data_url(oauth_store, monkeypat
     result = video_tool._animate_image("make the water move", image_source="last")
 
     assert "Video generated successfully" in result
-    assert video_tool._last_generated_video["mode"] == "image-to-video"
+    assert video_tool.get_and_clear_last_video()["mode"] == "image-to-video"
     body = client.calls[0][2]["json"]
     assert body["model"] == "grok-imagine-video-1.5"
     image_url = body["image"]["url"]
