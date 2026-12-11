@@ -674,10 +674,12 @@ it('says on a computer step that Row-Bot paused while you used the computer (R24
     .getAllByText('Used the computer')
     .map((verb) => verb.closest('li')!);
   expect(steps).toHaveLength(2);
+  // The pause in the person's words, and what the step did after it, never hidden.
   expect(
-    within(steps[0]).getByText('Paused 3 s while you used the computer'),
+    within(steps[0]).getByText(
+      'Paused 3 s while you used the computer · Clicked at 120,80.',
+    ),
   ).toBeVisible();
-  // In the person's words, in place of the model's.
   expect(steps[0].querySelector('summary')).not.toHaveTextContent(
     /the person used/,
   );

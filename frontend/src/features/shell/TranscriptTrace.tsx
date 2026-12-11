@@ -376,11 +376,15 @@ function TraceItem({
                 <span className="activity-step-preview">{approval.body}</span>
               )
             )}
-            {/* In the person's words, in place of the result's first line (R24). */}
+            {/* The pause in the person's words, then what the step did after it, never hidden (R24). */}
             {paused && (
               <>
                 <span className="visually-hidden"> · </span>
-                <span className="activity-step-preview">{paused}</span>
+                <span className="activity-step-preview">
+                  {open || !paused.rest
+                    ? paused.said
+                    : `${paused.said} · ${paused.rest}`}
+                </span>
               </>
             )}
           </span>
