@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,8 @@ _FOLDER = "python"
 _RECORD = "install.json"
 _LOCK = threading.Lock()
 _VERSION_WORDS = re.compile(r"Python (\d+\.\d+\.\d+)")
+# Apple's stand-ins in /usr/bin: real Python only once its command-line tools are installed.
+_APPLE_STUBS = frozenset({"/usr/bin/python3", "/usr/bin/python", "/usr/bin/pip3"})
 
 
 class PythonRuntimeError(RuntimeError):
@@ -70,10 +73,16 @@ def path_folders() -> list[str]:
 
 
 def _ours(found: str) -> bool:
-    """Under Row-Bot's runtimes (this Python, the macOS no-Python note) or the Windows Store's stand-in,
-    which opens the Store instead of running anything."""
+    """Not a Python of the computer's own: under Row-Bot's runtimes (this Python, the macOS no-Python note), the
+    Windows Store's stand-in, which opens the Store instead of running anything, or Apple's stub while its
+    command-line tools aren't installed, which opens their install dialog instead (R14; never run to check)."""
     from row_bot.mcp_client.requirements import runtimes_dir
 
+    if found in _APPLE_STUBS and sys.platform == "darwin":
+        from row_bot.developer.runtime import _apple_tools
+
+        if not _apple_tools():
+            return True
     path = Path(found)
     try:
         if path.resolve().is_relative_to(runtimes_dir().resolve()):

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -163,6 +164,65 @@ def test_the_windows_store_stand_in_is_not_python(shell):
     _program(store)
 
     assert python_runtime.on_path(str(store)) is None
+
+
+def _apples_python3(monkeypatch, *, platform: str, tools: bool) -> list[str]:
+    """/usr/bin/python3 is there, as on every Mac, behind the no-Python note (R14); whether it's real depends on
+    Apple's command-line tools. Returns the programs run: never the stub itself."""
+    import shutil
+    import subprocess
+
+    from row_bot.developer import runtime
+
+    from row_bot.mcp_client.requirements import runtimes_dir
+
+    note = _program(runtimes_dir() / "no-python").parent
+    which = shutil.which
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(shutil, "which", lambda name, path=None: "/usr/bin/python3"
+                        if path == "/usr/bin" and name == "python3" else which(name, path=path))
+    monkeypatch.setattr(runtime, "_apple_tools_found", tools)
+    ran: list[str] = []
+    real = subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda args, *a, **k: ran.append(args[0]) or real(args, *a, **k))
+    monkeypatch.setenv("PATH", os.pathsep.join([str(note), "/usr/bin"]))
+    return ran
+
+
+def test_a_mac_without_apples_tools_is_asked_to_install_python(shell, monkeypatch):
+    """Apple's python3 only opens the tools' install dialog: the Mac has no Python, so the card is shown (R14)."""
+    from row_bot import python_runtime
+
+    ran = _apples_python3(monkeypatch, platform="darwin", tools=False)
+    cards = _cards(shell, monkeypatch, "deny")
+
+    assert python_runtime.on_path(os.environ["PATH"]) is None
+    found, said = python_runtime.ensure("shell", os.environ["PATH"])
+
+    assert [card["question"] for card in cards] == ["Install Python for your projects?"]
+    assert found is None and said.startswith("The person said no")
+    assert "/usr/bin/python3" not in ran, "the stub is never run to check it"
+
+
+def test_a_mac_with_apples_tools_uses_its_python3_as_before(shell, monkeypatch):
+    from row_bot import python_runtime
+
+    _apples_python3(monkeypatch, platform="darwin", tools=True)
+    cards = _cards(shell, monkeypatch, "allow")
+
+    assert python_runtime.ensure("shell", os.environ["PATH"]) == (None, "")
+    assert python_runtime.on_path(os.environ["PATH"]) == "/usr/bin/python3" and cards == []
+
+
+def test_elsewhere_usr_bin_python3_is_the_computers_own(shell, monkeypatch):
+    """On Windows and Linux (this runner's own platform; Linux when the runner is a Mac) nothing changes."""
+    from row_bot import python_runtime
+
+    _apples_python3(monkeypatch, platform="linux" if sys.platform == "darwin" else sys.platform, tools=False)
+    cards = _cards(shell, monkeypatch, "allow")
+
+    assert python_runtime.on_path(os.environ["PATH"]) == "/usr/bin/python3"
+    assert python_runtime.ensure("shell", os.environ["PATH"]) == (None, "") and cards == []
 
 
 def test_its_python_comes_after_the_computers_own_and_before_the_store_stand_in(shell, monkeypatch, tmp_path):
