@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import * as wire from '../../../contracts/client-platform/v1/typescript/client';
+import { ClientController } from './controller';
 import { FixtureTransport } from './fixtures';
 import { HttpTransport } from './http';
 
@@ -110,5 +111,40 @@ it('does not perform account network calls for passive sessions or temporary off
   expect(revoke).not.toHaveBeenCalled();
   await http.connect();
   http.clearSession();
+  expect(revoke).toHaveBeenCalledOnce();
+});
+
+it('keeps a started ChatGPT sign-in going when the page goes away, and an ended session still cancels it (R22)', async () => {
+  const handshake = await new FixtureTransport().connect();
+  vi.spyOn(wire, 'handshake').mockResolvedValue(handshake);
+  const revoke = vi
+    .spyOn(wire, 'revokeSubscriptionFlows')
+    .mockResolvedValue({ quiescent: false });
+  vi.spyOn(wire, 'sendSubscriptionAction').mockResolvedValue(
+    {} as Awaited<ReturnType<typeof wire.sendSubscriptionAction>>,
+  );
+  const start = (http: HttpTransport) =>
+    http.subscriptionAction({
+      command_id: crypto.randomUUID(),
+      client_session_id: handshake.client_session_id,
+      expected_revision: '0',
+      type: 'provider.subscription.start',
+      payload: {
+        provider_id: 'codex',
+        provider_revision: 'a'.repeat(64),
+        nonce: 'synthetic',
+      },
+    });
+  const http = new HttpTransport();
+  await http.connect();
+  await start(http);
+  // The page closes, or OpenAI's sign-in page takes over its tab.
+  new ClientController(http, () => 1).dispose();
+  expect(revoke).not.toHaveBeenCalled();
+
+  const ended = new HttpTransport();
+  await ended.connect();
+  await start(ended);
+  ended.clearSession(); // Signed out, or the session ended.
   expect(revoke).toHaveBeenCalledOnce();
 });

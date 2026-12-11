@@ -542,6 +542,8 @@ class SubscriptionFlows:
             while not flow.listener_stop.wait(interval):
                 with self._lock:
                     if self._closed or flow.cancel.is_set() or flow.published:
+                        if not flow.published:
+                            logger.info("A ChatGPT sign-in checked on the server stopped: it was cancelled")
                         return
                     if flow.active:
                         continue
@@ -549,13 +551,17 @@ class SubscriptionFlows:
                 try:
                     flow.client = self._client_factory(lambda: self._guard(flow, validate))
                     self._finish(flow, "check", None, proof, validate)
-                except SubscriptionError:
+                    if flow.published:
+                        logger.info("A ChatGPT sign-in checked on the server finished: connected")
+                except SubscriptionError as exc:
                     # A code nobody approved in time ends this sign-in and frees the provider for a new
                     # one (U6); cancelled or changed meanwhile, the page says so.
                     if self._clock() >= flow.deadline:
                         flow.state = "expired"
                     elif flow.state == "checking":
                         flow.state = "waiting"
+                    # Only the reason's code: never a token or the device code (R22).
+                    logger.info("A ChatGPT sign-in checked on the server stopped: %s", exc.code)
                     return
                 except Exception:
                     if flow.state != "checking":  # The exchange or save may have happened: never repeat it.

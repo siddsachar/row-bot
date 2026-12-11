@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 import json
+import logging
 from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
@@ -186,7 +187,7 @@ def test_explicit_signin_publishes_once_and_durable_receipt_is_redacted(account)
 
 
 @pytest.mark.parametrize("account", ["codex"], indirect=True)
-def test_a_device_code_approved_with_no_page_open_still_signs_in(account):
+def test_a_device_code_approved_with_no_page_open_still_signs_in(account, caplog):
     """The server checks ChatGPT's device code itself, so approving it after closing the page still
     connects (B342). Nothing but Start is ever sent."""
     provider, owner, module, calls, *_ = account
@@ -196,6 +197,7 @@ def test_a_device_code_approved_with_no_page_open_still_signs_in(account):
         expires_at="2030-01-01T00:00:00+00:00")
     module.poll_codex_device_authorization = lambda *_a, **_kw: SimpleNamespace() if approved.is_set() else None
 
+    caplog.set_level(logging.INFO, logger=controls.logger.name)
     start = execute(owner, command(provider))
     assert start["flow"]["state"] == "waiting"
     approved.set()  # The person approves the code on another device; no page asks Row-Bot to check.
@@ -207,6 +209,28 @@ def test_a_device_code_approved_with_no_page_open_still_signs_in(account):
     seen = owner.read(owner_id="synthetic-owner", flow_id=start["flow"]["flow_id"],
                       server_epoch=start["flow"]["server_epoch"], validate=lambda: None)
     assert seen.state == "connected" and seen.quiescent
+    # The log says it finished (R22), and never holds the code or a token.
+    assert "A ChatGPT sign-in checked on the server finished: connected" in caplog.text
+    assert all(value not in caplog.text for value in ("SYNTHETIC", "synthetic-access", "synthetic-refresh"))
+
+
+@pytest.mark.parametrize("account", ["codex"], indirect=True)
+def test_a_device_code_nobody_approves_ends_with_a_log_line_that_says_why(account, caplog, monkeypatch):
+    provider, owner, module, calls, *_ = account
+    module.start_codex_device_flow = lambda **_kw: SimpleNamespace(
+        verification_uri="https://example.invalid/device", user_code="SYNTHETIC", interval_seconds=0.01,
+        expires_at="2030-01-01T00:00:00+00:00")
+    module.poll_codex_device_authorization = lambda *_a, **_kw: None
+    caplog.set_level(logging.INFO, logger=controls.logger.name)
+
+    start = execute(owner, command(provider))
+    retained = owner._flows[start["flow"]["flow_id"]]
+    retained.deadline = 0  # Ten minutes have passed.
+    retained.thread.join(5)
+
+    assert not retained.thread.is_alive() and "exchange" not in calls
+    assert "A ChatGPT sign-in checked on the server stopped: subscription_expired" in caplog.text
+    assert "SYNTHETIC" not in caplog.text
 
 
 def test_original_start_receipt_retry_does_not_begin_second_flow(account, monkeypatch):
