@@ -68,7 +68,9 @@ def _pinned_choice_status_lines(
     inactive = [choice for choice in choices if choice.get("active") is False]
     if surface == "chat":
         lines.append(
-            "- For natural Brain model requests, choose from this list and call tools with the canonical ref."
+            "- For natural Brain model requests, choose from this list and call tools with the canonical ref. "
+            "A model the person names that isn't listed can still be chosen if a connected provider lists it; "
+            "the change stars it."
         )
     shown_active = active if not limit or limit < 0 else active[:limit]
     for choice in shown_active:
