@@ -1405,8 +1405,47 @@ SETTINGS: tuple[Setting, ...] = (
             "'on', 'off', or 'level' to follow the level (off at Quiet, on at Balanced and Eager)",
             _proactive("wrap"), _proactive_now("wrap")),
 )
+# ── Connecting a model provider: a card, not a change ────────────────────────────────────────
+
+
+def _provider_connected(provider_id: str) -> bool:
+    from row_bot.providers.runtime import provider_status
+
+    try:
+        return bool(provider_status(provider_id, refresh_tokens=False).get("configured"))  # Local state only.
+    except Exception:
+        logger.warning("Couldn't read whether %s is connected", provider_id, exc_info=True)
+        return False
+
+
+def connect_card(value: str) -> str:
+    """A card that opens the provider's sheet in Settings › Models, where the person adds its key or signs in.
+
+    Nothing is saved and nobody approves anything here: the key or sign-in never passes through the chat.
+    """
+    from row_bot.providers.catalog import PROVIDER_DEFINITIONS
+
+    providers = {provider_id: definition.display_name for provider_id, definition in PROVIDER_DEFINITIONS.items()}
+    provider_id = _pick(value, providers)
+    if provider_id is None:
+        raise SettingRefused(f"'{value}' isn't a provider Row-Bot knows. Use one of: {', '.join(providers)}.")
+    name = providers[provider_id]
+    if _provider_connected(provider_id):
+        return (f"{name} is already connected: choose one of its models with default_model or thread_model, or "
+                f"the person manages it in [Models](/settings/models?provider={provider_id}).")
+    return json.dumps({
+        "ok": True, "kind": "connect_provider", "provider": provider_id, "label": name,
+        "display_summary": f"Connect {name}",
+        "next": (f"The person sees a card that opens {name} in Settings › Models, where they add its key or sign "
+                 "in; you never see either. Say in one sentence what you'll do once it's connected, then stop: "
+                 "they press Continue when it is."),
+    }, ensure_ascii=False)
+
+
+_CARDS: dict[str, Callable[[str], str]] = {"connect_provider": connect_card}
+
 BY_ID = {setting.id: setting for setting in SETTINGS}
-IDS = tuple(BY_ID)
+IDS = (*BY_ID, *_CARDS)
 # Names the settings had before (U2), still understood.
 ALIASES = {"context_size": "local_model_context", "cloud_context_size": "cloud_reading_limit"}
 
@@ -1511,6 +1550,8 @@ def change(setting_id: str, value: str) -> str:
             proposed = _prepare_default_model(BY_ID["default_model"], raw, legacy=True)
         elif key in BY_ID:
             proposed = BY_ID[key].prepare(BY_ID[key], raw)
+        elif key in _CARDS:
+            return _CARDS[key](raw)
         else:
             return f"Unknown setting '{setting_id}'. Supported: {', '.join(IDS)}."
     except SettingRefused as exc:
@@ -1570,6 +1611,10 @@ def describe() -> str:
                 now = f" Now: unavailable ({exc})."
         where = f" [{setting.where.removeprefix('Settings › ')}]({setting.href})" if setting.href else ""
         lines.append(f"- {setting.id}: {setting.label}{where}.{now} Takes {setting.takes}.")
+    lines.append("- connect_provider: a card that opens a model provider in [Models](/settings/models), where the "
+                 "person adds its key or signs in (never in the chat). Takes a provider id: openai, anthropic, "
+                 "google, xai, openrouter, codex (ChatGPT sign-in), claude_subscription (Claude plan), xai_oauth "
+                 "(Grok sign-in), ollama_cloud, requesty, minimax and others in Models.")
     lines.append(
         "Row-Bot never changes these, only shows where they are: approval levels, keys and sign-ins, devices and "
         "remote access (apart from whether notifications show details), install stats, Learning (apart from Create "

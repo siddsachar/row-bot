@@ -70,7 +70,8 @@ export type TranscriptCard =
       kind: 'connect';
       target: string;
       label: string;
-      page: 'accounts' | 'channels';
+      /** A model provider (`models`) opens its sheet in Settings › Models. */
+      page: 'accounts' | 'channels' | 'models';
     }
   | { kind: 'apps'; apps: TraceAppRef[] }
   /** A finished step whose app shows a view (MCP Apps). */
@@ -229,7 +230,9 @@ export function cardOf(
     } satisfies TranscriptCard;
   if (
     value.kind === 'setup_needed' &&
-    (value.settings_page === 'accounts' || value.settings_page === 'channels')
+    (value.settings_page === 'accounts' ||
+      value.settings_page === 'channels' ||
+      value.settings_page === 'models')
   )
     return {
       kind: 'connect',
@@ -326,7 +329,7 @@ export type CardActions = {
   /** Takes a folder the person had out of this conversation; files stay. */
   remove: (bindingId: string) => Promise<void>;
   /** Opens that connection's app page (cards from chats before apps). */
-  connect: (page: 'accounts' | 'channels', target: string) => void;
+  connect: (page: 'accounts' | 'channels' | 'models', target: string) => void;
   /** Sends the request on in this chat once a suggested app is ready. */
   continueWith: () => void;
 };
@@ -615,11 +618,28 @@ function ConnectCard({
     >
       <Link2 className="transcript-card-icon" aria-hidden />
       <div className="transcript-card-text">
-        <span>
-          Row-Bot needs <strong>{card.label}</strong> for this.
-        </span>
+        {card.page === 'models' ? (
+          <>
+            <span>
+              Connect <strong>{card.label}</strong>
+            </span>
+            <small>
+              You add its key or sign in, in Settings. Row-Bot never sees
+              either.
+            </small>
+          </>
+        ) : (
+          <span>
+            Row-Bot needs <strong>{card.label}</strong> for this.
+          </span>
+        )}
       </div>
       <div className="transcript-card-actions">
+        {card.page === 'models' && (
+          <Button variant="ghost" onClick={() => actions?.continueWith()}>
+            Continue
+          </Button>
+        )}
         <Button
           variant="primary"
           onClick={() => actions?.connect(card.page, card.target)}

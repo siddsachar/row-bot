@@ -5656,6 +5656,16 @@ button.attachment-tile-face:hover {
   flex: 1;
 }
 
+/* Connect a model provider: its name, then one muted line on where the key goes. */
+.transcript-card[data-kind='connect'] .transcript-card-text {
+  display: grid;
+}
+.transcript-card[data-kind='connect'] .transcript-card-text small {
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+  line-height: var(--type-line-metadata);
+}
+
 /* A setting Row-Bot changed, with Undo and its row (two icons), and a video
    with Open: small actions that stay on the card's row, as a page card's do,
    on a phone too. */

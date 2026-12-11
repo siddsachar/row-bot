@@ -253,6 +253,19 @@ it('offers Connect for an account the work needs', () => {
   expect(value.connect).toHaveBeenCalledWith('accounts', 'google');
 });
 
+it('offers to connect a model provider, then Continue once it is', () => {
+  const value = actions();
+  renderCards(value, [
+    { kind: 'connect', target: 'openai', label: 'OpenAI API', page: 'models' },
+  ]);
+  const card = screen.getByRole('group', { name: 'Connect OpenAI API' });
+  expect(card).toHaveTextContent('Row-Bot never sees either');
+  fireEvent.click(screen.getByRole('button', { name: 'Connect OpenAI API' }));
+  expect(value.connect).toHaveBeenCalledWith('models', 'openai');
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(value.continueWith).toHaveBeenCalledTimes(1);
+});
+
 const specialization = {
   kind: 'resource_created' as const,
   display_name: 'Tiny date app',
