@@ -232,7 +232,7 @@ describe('Settings › Proactive', () => {
       'Shown on Home: Priya hasn’t replied',
     );
     const log = shown.closest('ul')!;
-    const lines = within(log).getAllByRole('listitem');
+    const lines = Array.from(log.children) as HTMLElement[];
     // What was shown stands out between the checks; the four in a row are one line.
     expect(lines).toHaveLength(3);
     expect(lines[1]).toHaveTextContent('Shown on Home: Priya hasn’t replied');
@@ -241,8 +241,15 @@ describe('Settings › Proactive', () => {
         hour: 'numeric',
         minute: '2-digit',
       });
-    expect(lines[2].textContent).toBe(
-      `${clock(15)}Checked workflows: nothing new. 4 checks since ${clock(0)}`,
+    // One summary line for the run, opening to each check.
+    const run = within(lines[2]).getByText(
+      `Checked workflows: nothing new · 4 checks since ${clock(0)}`,
+    );
+    await userEvent.click(run);
+    const each = within(lines[2]).getByRole('list', { name: 'Each check' });
+    expect(within(each).getAllByRole('listitem')).toHaveLength(4);
+    expect(within(each).getAllByRole('listitem')[3]).toHaveTextContent(
+      `${clock(0)}Checked workflows: nothing new.`,
     );
     await userEvent.click(screen.getByRole('radio', { name: 'Silent' }));
     expect(
