@@ -8,6 +8,7 @@ import {
   Settings2,
   SquareArrowOutUpRight,
   Undo2,
+  X,
 } from 'lucide-react';
 import type {
   EventRecord,
@@ -332,6 +333,8 @@ export type CardActions = {
   connect: (page: 'accounts' | 'channels' | 'models', target: string) => void;
   /** Sends the request on in this chat once a suggested app is ready. */
   continueWith: () => void;
+  /** The person's "Not now" to a provider Row-Bot asked them to connect: it carries on without it. */
+  notNow: () => void;
 };
 
 export const CardActionsContext = createContext<CardActions | null>(null);
@@ -624,8 +627,8 @@ function ConnectCard({
               Connect <strong>{card.label}</strong>
             </span>
             <small>
-              You add its key or sign in, in Settings. Row-Bot never sees
-              either.
+              Add the key or sign in, in Settings. Your key never appears in
+              this chat.
             </small>
           </>
         ) : (
@@ -635,17 +638,21 @@ function ConnectCard({
         )}
       </div>
       <div className="transcript-card-actions">
-        {card.page === 'models' && (
-          <Button variant="ghost" onClick={() => actions?.continueWith()}>
-            Continue
-          </Button>
-        )}
         <Button
           variant="primary"
           onClick={() => actions?.connect(card.page, card.target)}
         >
           Connect {card.label}
         </Button>
+        {card.page === 'models' && (
+          <IconButton
+            size="sm"
+            label="Not now"
+            onClick={() => actions?.notNow()}
+          >
+            <X size={15} aria-hidden />
+          </IconButton>
+        )}
       </div>
     </div>
   );
