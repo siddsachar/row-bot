@@ -156,14 +156,22 @@ test('a chat made stricter from the chat shows its new level at once', async ({
   ] as const) {
     await page.setViewportSize({ width, height });
     await newConversation(page);
+    if (size === 'desktop') {
+      // The chat starts on Auto, chosen in its level menu.
+      await page.getByRole('button', { name: /^Approvals: / }).click();
+      await page.getByRole('menuitem', { name: /^Auto/ }).click();
+      await expect(
+        page.getByRole('button', { name: 'Approvals: Auto' }),
+      ).toBeVisible();
+    }
     await send(page, 'Make this chat ask first stricter level fixture');
     await expect(
-      page.getByText('This chat is on Block now', { exact: false }),
+      page.getByText('This chat is on Ask now', { exact: false }),
     ).toBeVisible();
     if (size === 'desktop') {
       // The level menu follows the saved level, without a reload.
       await expect(
-        page.getByRole('button', { name: 'Approvals: Block' }),
+        page.getByRole('button', { name: 'Approvals: Ask' }),
       ).toBeVisible();
     }
     await bothThemes(page, testInfo, `stricter-level-${size}`);

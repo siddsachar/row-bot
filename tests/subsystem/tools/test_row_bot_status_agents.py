@@ -638,3 +638,32 @@ def test_a_model_without_a_thinking_choice_is_said_before_anyone_is_asked(tmp_pa
         agent._set_active_runtime_context()
 
     assert "has no thinking choice" in result
+
+
+@pytest.mark.parametrize(("phrase", "level", "words"), [
+    ("Ask", "approve", "Ask"),
+    ("ask first", "approve", "Ask"),
+    ("Ask me first", "approve", "Ask"),
+    ("ask me before anything", "approve", "Ask"),
+    ("check with me first", "approve", "Ask"),
+    ("Block", "block", "Block"),
+    ("don't change anything", "block", "Block"),
+    ("change nothing", "block", "Block"),
+    ("read only", "block", "Block"),
+])
+def test_how_people_say_a_stricter_level_lands_on_the_level_the_picker_names(
+        tmp_path, monkeypatch, reload_for_data_dir, phrase, level, words):
+    """'Ask first' is Ask, never Block; Block is for 'don't let it change anything'."""
+    threads, agent, status_tool, thread_id = _chat_at(tmp_path, reload_for_data_dir, "auto")
+    from row_bot.application.client_platform import client_platform_service
+
+    monkeypatch.setattr("row_bot.self_settings.approve", lambda _change: None)
+    monkeypatch.setattr(client_platform_service.projection, "publish", lambda *_args: None)
+    agent._set_active_runtime_context(thread_id=thread_id, runtime_surface="chat")
+    try:
+        result = status_tool._update_setting("chat_approval_level", phrase)
+    finally:
+        agent._set_active_runtime_context()
+
+    assert threads._get_thread_approval_mode(thread_id) == level
+    assert result.startswith(f"This chat's approval level is now {words},")

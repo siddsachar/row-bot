@@ -4495,17 +4495,19 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
     if "stricter level fixture" in text:
         # Row-Bot Self: this chat made stricter from the chat; its level menu shows it at once.
         from row_bot.application.client_platform import client_platform_service
-        from row_bot.threads import append_checkpoint_messages, tighten_thread_approval_mode
+        from row_bot.threads import (_set_thread_approval_mode, append_checkpoint_messages,
+                                     tighten_thread_approval_mode)
         call = predecessor._record("submit", config, "stricter-level")
         thread = call["conversation_id"]
         identity = f"stricter-level:{call['generation_id']}"
         tool_id = fixture_id(identity + ":tool")
         result_id = fixture_id(identity + ":result")
-        args = {"setting": "chat_approval_level", "value": "Block"}
-        content = ("Approval: asked; approved by you\nThis chat's approval level is now Block, from the person's next "
+        args = {"setting": "chat_approval_level", "value": "ask first"}
+        content = ("Approval: asked; approved by you\nThis chat's approval level is now Ask, from the person's next "
                    "message. Only the person loosens it again, in the chat's level menu.")
         try:
-            revision = tighten_thread_approval_mode(thread, "block")  # As Row-Bot saves it, once the person said yes.
+            _set_thread_approval_mode(thread, "auto")  # The chat was on Auto; "ask first" is Ask.
+            revision = tighten_thread_approval_mode(thread, "approve")  # As Row-Bot saves it, once the person said yes.
             client_platform_service.projection.publish(thread, "resource.changed", {"revision": revision})
             append_checkpoint_messages(thread, [
                 AIMessage(id=fixture_id(identity + ":tool-call"), content="",
@@ -4515,7 +4517,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                                 "args": args}
             yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
                                 "args": args, "content": content}
-            yield from _natural_final(call, thread, "This chat is on Block now: I'll change nothing without you.",
+            yield from _natural_final(call, thread, "This chat is on Ask now: I'll ask you before each step.",
                                       "stricter-level")
         finally:
             call["quiesced"] = True
