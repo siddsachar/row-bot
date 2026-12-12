@@ -24,7 +24,8 @@ def test_the_model_gets_one_small_computer_tool_and_one_to_record_the_screen() -
         assert name in schema["properties"]["action"]["description"]
     # Nothing to fill with -1 or "" on every call: every field but the action is optional and empty by default.
     assert all(spec.get("default") is None for name, spec in schema["properties"].items() if name != "action")
-    assert len(ComputerUseTool().description.split()) <= 90
+    # Small: 90 words, and the R15 words that keep it off the Row-Bot it runs in (recording and demo copies are fine).
+    assert len(ComputerUseTool().description.split()) <= 125
 
 
 def test_computer_use_is_off_by_default_and_its_results_are_fenced() -> None:
