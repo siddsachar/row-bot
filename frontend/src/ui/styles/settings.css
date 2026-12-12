@@ -4903,6 +4903,30 @@
 .settings-group-surface .settings-saved-catalog {
   gap: 0;
 }
+/* One empty-state size in Settings (audit #10): a quiet note, not a page
+   heading. */
+.settings-page-content .empty-state {
+  gap: 4px;
+  max-width: none;
+  margin: 0;
+  padding: 16px;
+  justify-items: start;
+  text-align: start;
+}
+.settings-page-content .empty-state > svg {
+  display: none;
+}
+.settings-page-content .empty-state > h2 {
+  margin: 0;
+  font-size: var(--type-size-label);
+  line-height: var(--type-line-label);
+  font-weight: 600;
+}
+.settings-page-content .empty-state > p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
 .settings-group-surface .settings-saved-catalog > .settings-list-toolbar {
   margin-top: -1px;
   padding: 10px 12px;

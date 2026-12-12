@@ -625,7 +625,11 @@ it('keeps OpenAI Realtime’s voice under Live voice and hides uninstalled local
     </MemoryRouter>,
   );
   expect(screen.getByLabelText('Live captions')).toBeChecked();
-  expect(screen.getByLabelText('When you pause')).toHaveValue('normal');
+  expect(
+    within(
+      screen.getByRole('radiogroup', { name: 'When you pause' }),
+    ).getByRole('radio', { name: 'Balanced' }),
+  ).toBeChecked();
   expect(screen.getByLabelText('Realtime voice')).toHaveValue('alloy');
   // Kokoro's install is a text action in the Read aloud row's status line.
   expect(screen.getByText('Kokoro isn’t installed yet')).toBeVisible();

@@ -2445,14 +2445,14 @@ export function VoiceSnapshotPanel({
           hint="Show your words while you speak."
           value={snapshot.runtime.captions_enabled}
         />
-        <SelectSetting
+        <SegmentedSetting
           mutation={mutation}
           field="runtime.turn_eagerness"
           label="When you pause"
           hint="How soon Row-Bot answers after you stop speaking."
           value={snapshot.runtime.turn_eagerness ?? 'normal'}
           options={[
-            { value: 'relaxed', label: 'Give me time to think' },
+            { value: 'relaxed', label: 'Give me time' },
             { value: 'normal', label: 'Balanced' },
             { value: 'eager', label: 'Answer quickly' },
           ]}
