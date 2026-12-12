@@ -318,3 +318,14 @@ def test_a_turn_of_long_reads_on_a_calibrated_local_window_shrinks_to_fit_and_ca
     size = context_calibration.calibrated(agent._count_prepared_tokens(request, ()), "ollama", model)
     assert size < 49_151, "under the compaction point, so the turn goes on without a summary"
     assert not conversation.summarizer.requests
+
+
+def test_on_a_small_window_the_turn_in_flight_is_still_shrunk_once(monkeypatch) -> None:
+    """The shrink's tightening stops at a floor, but its first pass always runs, however small the window."""
+    conversation = AgentConversation(agent, monkeypatch, context_window=2_400, compact_at=1_500)
+    conversation.say("Read the notes.")
+    call = conversation.tool("read_file", text_of_tokens("notes", 3_000))
+
+    sent = tool_contents(conversation.request())[call]
+
+    assert sent.endswith("[Tool result shortened to fit the context token budget]")
