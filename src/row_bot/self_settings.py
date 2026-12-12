@@ -1003,6 +1003,9 @@ def _prepare_learning(setting: Setting, value: str) -> Change:
 
 # Row-Bot only makes a chat stricter; loosening it (Hands-off above all) is the person's own, in its level menu.
 _STRICTER = {"block": "Block", "approve": "Ask", "auto": "Auto"}
+# What each level does, as the level picker says it under its name.
+_LEVEL_DOES = {"block": "nothing that makes changes runs", "approve": "it asks before anything that makes changes",
+               "auto": "a reviewer approves what the person asked for; the rest asks"}
 # How people say the level they want, as the picker names it: "ask first" is Ask; Block changes nothing at all.
 _LEVEL_WORDS = {
     "approve": ("ask", "ask first", "ask me first", "ask before", "ask me before", "ask before anything",
@@ -1054,8 +1057,8 @@ def _prepare_chat_level(setting: Setting, value: str) -> Change:
 
         revision = tighten_thread_approval_mode(thread_id, key)
         client_platform_service.projection.publish(thread_id, "resource.changed", {"revision": revision})
-        return (f"This chat's approval level is now {_STRICTER[key]}, from the person's next message. Only the "
-                "person loosens it again, in the chat's level menu.")
+        return (f"This chat's approval level is now {_STRICTER[key]} ({_LEVEL_DOES[key]}), from the person's next "
+                "message. Only the person loosens it again, in the chat's level menu.")
 
     # No Undo (no 'before'): putting the looser level back is the person's own, in the chat's level menu.
     return _change(setting, None, Value(key, _STRICTER[key]), apply, title="Make this chat stricter",
