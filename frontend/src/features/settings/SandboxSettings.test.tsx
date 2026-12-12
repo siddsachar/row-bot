@@ -11,7 +11,8 @@ import type {
 import type { ClientPlatform } from '../../platform';
 import { RuntimeContext } from '../../runtime';
 import { OverlayProvider } from '../../ui/overlays';
-import { SandboxSettings } from './SandboxSettings';
+import { MemoryRouter } from 'react-router-dom';
+import { SandboxPanel, SandboxSettings } from './SandboxSettings';
 
 function box(patch: Partial<RowBotSandboxView> = {}): RowBotSandboxView {
   return {
@@ -27,7 +28,7 @@ function box(patch: Partial<RowBotSandboxView> = {}): RowBotSandboxView {
   };
 }
 
-function setup(page: RowBotSandboxPage) {
+function setup(page: RowBotSandboxPage, row?: { at: string }) {
   const controller = {
     rowBotSandboxes: vi.fn(async () => page),
     createRowBotSandbox: vi.fn(async () => box({ status: 'stopped' })),
@@ -43,7 +44,13 @@ function setup(page: RowBotSandboxPage) {
   render(
     <RuntimeContext.Provider value={{ controller, platform }}>
       <OverlayProvider>
-        <SandboxSettings />
+        {row ? (
+          <MemoryRouter initialEntries={[row.at]}>
+            <SandboxSettings />
+          </MemoryRouter>
+        ) : (
+          <SandboxPanel />
+        )}
       </OverlayProvider>
     </RuntimeContext.Provider>,
   );
@@ -189,15 +196,50 @@ it('names the pack only of a sandbox Row-Bot made from one, never of an empty on
 });
 
 it('shows nothing inside a sandbox, which starts none of its own', async () => {
-  const { controller } = setup({
-    items: [],
-    sign_ins: [],
-    available: false,
-  });
+  const { controller } = setup(
+    { items: [], sign_ins: [], available: false },
+    { at: '/settings/data' },
+  );
   await vi.waitFor(() => expect(controller.rowBotSandboxes).toHaveBeenCalled());
+  expect(screen.queryByText(/^Sandboxes/)).not.toBeInTheDocument();
+});
+
+it('is one row on Data, "Sandboxes · N", that opens them in their own panel (audit #9)', async () => {
+  setup(
+    {
+      items: [
+        box(),
+        box({ sandbox_id: 'box-2', name: 'Spare', status: 'stopped' }),
+      ],
+      sign_ins: [],
+      available: true,
+    },
+    { at: '/settings/data' },
+  );
+  expect(await screen.findByText('Sandboxes · 2')).toBeVisible();
+  expect(screen.getByText('1 running')).toBeVisible();
+  // The list and the New sandbox form wait in the panel.
+  expect(screen.queryByRole('group', { name: 'New sandbox' })).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: 'Open Sandboxes' }));
+  const panel = await screen.findByRole('dialog', { name: 'Sandboxes' });
   expect(
-    screen.queryByRole('heading', { name: 'Sandboxes' }),
-  ).not.toBeInTheDocument();
+    await within(panel).findByRole('list', { name: 'Sandboxes' }),
+  ).toHaveTextContent('Spare');
+  expect(
+    within(panel).getByRole('group', { name: 'New sandbox' }),
+  ).toBeVisible();
+});
+
+it('opens the panel straight away from a link to #sandboxes', async () => {
+  setup(
+    { items: [], sign_ins: [], available: true },
+    { at: '/settings/data#sandboxes' },
+  );
+  const panel = await screen.findByRole('dialog', { name: 'Sandboxes' });
+  expect(
+    await within(panel).findByRole('group', { name: 'New sandbox' }),
+  ).toBeVisible();
+  expect(screen.getByText('None yet')).toBeInTheDocument();
 });
 
 it('saves a starting point at once, asks before replacing it, and resets to it or afresh', async () => {

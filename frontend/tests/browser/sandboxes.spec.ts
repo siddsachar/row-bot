@@ -42,8 +42,11 @@ test('Settings › Data makes an empty sandbox, with no pack to choose, and dele
   // A synthetic OpenAI key, in memory only: the person's sign-in a new one may use (SB4).
   await fixture(page, '/__p4_fixture/provider-credentials');
   await page.setViewportSize(DESKTOP);
+  // Data shows one row; the list and the form are in its panel (audit #9).
   await page.goto('/app-v2/settings/data');
-  const section = page.getByRole('region', { name: 'Sandboxes' });
+  await expect(page.getByRole('group', { name: 'New sandbox' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open Sandboxes' }).click();
+  const section = page.getByRole('dialog', { name: 'Sandboxes' });
   await expect(section).toContainText('A second Row-Bot that starts empty');
   const form = section.getByRole('group', { name: 'New sandbox' });
   await expect(form.getByLabel('Starts with')).toHaveCount(0);
@@ -124,9 +127,9 @@ test('a new sandbox lends no sign-in until the person switches it on, and says h
   await fixture(page, '/__s9_fixture/claude-plan/ready');
   try {
     await page.setViewportSize(DESKTOP);
-    await page.goto('/app-v2/settings/data');
+    await page.goto('/app-v2/settings/data#sandboxes');
     const form = page
-      .getByRole('region', { name: 'Sandboxes' })
+      .getByRole('dialog', { name: 'Sandboxes' })
       .getByRole('group', { name: 'New sandbox' });
     const lend = form.getByRole('group', { name: 'Sign-ins it may use' });
     await expect(lend).toContainText(
@@ -364,8 +367,8 @@ test('a running sandbox’s row brings items in, uses one of its own here after 
   });
   await fixture(page, '/__l34_fixture/sandbox-row');
   await page.setViewportSize(DESKTOP);
-  await page.goto('/app-v2/settings/data');
-  const section = page.getByRole('region', { name: 'Sandboxes' });
+  await page.goto('/app-v2/settings/data#sandboxes');
+  const section = page.getByRole('dialog', { name: 'Sandboxes' });
   const row = section
     .getByRole('list', { name: 'Sandboxes' })
     .getByRole('listitem')
@@ -529,7 +532,8 @@ test('Try in a sandbox on a workflow says it opens in a new tab, brings it into 
   ).toContainText('Sandbox · separate from your data');
   await views(page, info, 'new-chat-sandboxes', menu);
   await menu.getByRole('menuitem', { name: 'Sandboxes…' }).click();
-  await expect(page.getByRole('region', { name: 'Sandboxes' })).toBeVisible();
+  // It opens their panel on Settings › Data (audit #9).
+  await expect(page.getByRole('dialog', { name: 'Sandboxes' })).toBeVisible();
 
   // The person's own agent offers it too, and the sheet fits a phone.
   await page.goto('/app-v2/');
@@ -581,12 +585,12 @@ test('Try in a sandbox on a workflow says it opens in a new tab, brings it into 
     library.getByRole('button', { name: `View ${copy}` }),
   ).toHaveCount(0);
   await page.setViewportSize(DESKTOP);
-  await page.goto('/app-v2/settings/data');
+  await page.goto('/app-v2/settings/data#sandboxes');
 
   await fixture(page, '/__l34_fixture/sandbox-row?on=0');
   await fixture(page, '/__p4_fixture/tasks/empty');
   const row = page
-    .getByRole('region', { name: 'Sandboxes' })
+    .getByRole('dialog', { name: 'Sandboxes' })
     .getByRole('listitem')
     .filter({ hasText: 'Café demo' });
   await row.getByRole('button', { name: 'Delete Café demo' }).click();
