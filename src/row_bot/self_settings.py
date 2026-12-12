@@ -1003,6 +1003,24 @@ def _prepare_learning(setting: Setting, value: str) -> Change:
 
 # Row-Bot only makes a chat stricter; loosening it (Hands-off above all) is the person's own, in its level menu.
 _STRICTER = {"block": "Block", "approve": "Ask", "auto": "Auto"}
+# How people say the level they want, as the picker names it: "ask first" is Ask; Block changes nothing at all.
+_LEVEL_WORDS = {
+    "approve": ("ask", "ask first", "ask me first", "ask before", "ask me before", "ask before anything",
+                "ask me before anything", "ask before changing anything", "check with me", "check with me first",
+                "confirm first", "approve", "approval"),
+    "block": ("block", "blocked", "don't change anything", "dont change anything", "change nothing",
+              "nothing at all", "read only", "read-only", "hands off everything"),
+    "auto": ("auto", "automatic", "reviewer"),
+}
+
+
+def _chat_level_named(value: str) -> str | None:
+    """The level *value* names: the picker's words or how people say it ("ask me first" is Ask)."""
+    wanted = normalize_lookup_token(value.strip().rstrip(".!"))
+    for key, phrases in _LEVEL_WORDS.items():
+        if wanted in {normalize_lookup_token(phrase) for phrase in phrases}:
+            return key
+    return _pick(value, _STRICTER)
 
 
 def _chat_level_now() -> Value:
@@ -1019,7 +1037,7 @@ def _prepare_chat_level(setting: Setting, value: str) -> Change:
     thread_id = _thread_id()
     if not thread_id:
         raise SettingRefused("This isn't a chat, so it has no approval level to change.")
-    key = _pick(value, _STRICTER)
+    key = _chat_level_named(value)
     if key is None:
         raise SettingRefused("Row-Bot can only make this chat stricter: 'Ask' or 'Block' ('Auto' from Hands-off). "
                              "Loosening it is the person's own, in the chat's approval level menu.")
@@ -1466,7 +1484,8 @@ _PROACTIVE_KINDS = "follow_up, meeting_prep, brief, date, change or workflow_off
 
 SETTINGS: tuple[Setting, ...] = (
     Setting("chat_approval_level", "This chat's approval level", "", "", "", "preference",
-            "'Ask' or 'Block' ('Auto' from Hands-off): stricter only; loosening is the person's own",
+            "'Ask' (ask first) or 'Block' (change nothing) ('Auto' from Hands-off): stricter only; loosening is "
+            "the person's own",
             _prepare_chat_level, _chat_level_now),
     Setting("chat_thinking", "This chat's thinking", "", "", "", "preference",
             "one of the chat model's thinking choices, such as 'Low', 'High', 'Off' or 'Provider default'",
