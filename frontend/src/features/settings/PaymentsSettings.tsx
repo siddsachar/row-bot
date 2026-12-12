@@ -117,6 +117,7 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
   const [currency, setCurrency] = useState('GBP');
   const [signIn, setSignIn] = useState<PaymentsLinkSignIn | null>(null);
   const [adding, setAdding] = useState(false);
+  const [turningOn, setTurningOn] = useState(false);
   const [never, setNever] = useState('');
 
   useEffect(() => {
@@ -149,15 +150,17 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
     name: string,
     action: () => Promise<PaymentsView>,
     done?: string,
-  ) => {
+  ): Promise<boolean> => {
     setBusy(name);
     try {
       const value = await action();
       setView(value);
       setLimit(value.monthly_limit);
       if (done) notify(done);
+      return true;
     } catch (reason) {
       notify(clientError(reason).message, 'danger');
+      return false;
     } finally {
       setBusy('');
     }
@@ -194,8 +197,8 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
           help="Row-Bot pays only with your OK, within your monthly limit. It never sees or keeps your card or bank numbers."
           status={
             !hasLimit ? (
-              <StatusLine tone="warning">
-                Set a monthly limit to turn Payments on
+              <StatusLine>
+                Off · Turning it on asks for a monthly limit
               </StatusLine>
             ) : view.enabled ? (
               <StatusLine tone="success">
@@ -212,12 +215,18 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
             <Toggle
               label="Payments"
               checked={view.enabled}
-              disabled={!hasLimit || busy === 'enabled'}
-              onChange={(event) =>
+              disabled={busy === 'enabled'}
+              onChange={(event) => {
+                // With no limit yet, turning on asks for one first (audit:
+                // one step, not Save a limit and then the switch).
+                if (event.target.checked && !hasLimit) {
+                  setTurningOn(true);
+                  return;
+                }
                 void run('enabled', () =>
                   io.change({ enabled: event.target.checked }),
-                )
-              }
+                );
+              }}
             />
           }
         />
@@ -288,7 +297,9 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
                 Spent this month: {view.spent_this_month}
                 {unconfirmed}
               </StatusLine>
-            ) : undefined
+            ) : (
+              <StatusLine>Not set</StatusLine>
+            )
           }
           control={
             <div className="payments-limit">
@@ -296,7 +307,7 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
                 aria-label="Monthly limit"
                 inputMode="decimal"
                 value={limit}
-                placeholder="200"
+                placeholder="Amount"
                 onChange={(event) => setLimit(event.target.value)}
               />
               <Select
@@ -426,6 +437,26 @@ export default function PaymentsSettings({ io: given }: { io?: PaymentsIO }) {
         </form>
       </SettingsGroup>
 
+      {turningOn && (
+        <TurnOnSheet
+          currency={currency}
+          onClose={() => setTurningOn(false)}
+          onTurnOn={async (amount, code) => {
+            setCurrency(code);
+            const done = await run(
+              'enabled',
+              () =>
+                io.change({
+                  monthly_limit: amount,
+                  currency: code,
+                  enabled: true,
+                }),
+              'Payments are on',
+            );
+            if (done) setTurningOn(false);
+          }}
+        />
+      )}
       {adding && (
         <AllowanceSheet
           currency={view.currency}
@@ -651,6 +682,76 @@ function RecordRow({ payment }: { payment: PaymentsRecordView }) {
         <When value={iso(payment.at)} />
       </span>
     </li>
+  );
+}
+
+/** Turning Payments on with no limit yet: the limit, then on, in one save. */
+function TurnOnSheet({
+  currency: initialCurrency,
+  onClose,
+  onTurnOn,
+}: {
+  currency: string;
+  onClose(): void;
+  onTurnOn(limit: string, currency: string): Promise<void>;
+}) {
+  const [limit, setLimit] = useState('');
+  const [currency, setCurrency] = useState(initialCurrency || 'GBP');
+  const [saving, setSaving] = useState(false);
+  const ready = /^\d{1,9}(\.\d{1,2})?$/.test(limit.trim()) && Number(limit) > 0;
+  return (
+    <ModalTask
+      open
+      kind="sheet"
+      title="Turn on Payments"
+      description="Choose the most Row-Bot may pay in a calendar month. Even with your OK, it never pays more unless you raise it."
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <form
+        className="payments-sheet"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!ready || saving) return;
+          setSaving(true);
+          void onTurnOn(limit.trim(), currency).finally(() => setSaving(false));
+        }}
+      >
+        {/* Empty until the person types an amount: no suggested figure, and
+            the currency beside it. */}
+        <div className="payments-amount-row">
+          <Field label="Monthly limit">
+            <Input
+              inputMode="decimal"
+              placeholder="Amount"
+              value={limit}
+              onChange={(event) => setLimit(event.target.value)}
+            />
+          </Field>
+          <Field label="Currency">
+            <Select
+              value={currency}
+              onChange={(event) => setCurrency(event.target.value)}
+            >
+              {CURRENCIES.map((code) => (
+                <option key={code} value={code}>
+                  {code}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        <div className="button-row">
+          <Button type="button" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" disabled={!ready || saving}>
+            Turn on
+          </Button>
+        </div>
+      </form>
+    </ModalTask>
   );
 }
 

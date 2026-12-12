@@ -484,6 +484,14 @@ def pay4_preview(body: dict, x_fixture_token: str = Header(default="")) -> dict:
         bin_folder = folder / "pay4-link"
         _shutil.rmtree(bin_folder, ignore_errors=True)
         link_cli.install(bin_folder, _EnvironmentShim(), authenticated=body["link"] == "signed_in")
+    else:
+        # Link not on this computer, whatever this machine has: a link-cli of its own on PATH is
+        # hidden until the preview turns off, so the spec never changes with the machine's tools.
+        from row_bot.payments.link import COMMAND
+
+        kept = [part for part in os.environ.get("PATH", "").split(os.pathsep)
+                if part and not _shutil.which(COMMAND, path=part)]
+        _EnvironmentShim().setenv("PATH", os.pathsep.join(kept))
     if body.get("history"):
         payments.save_settings(payments.Settings(enabled=True, monthly_limit=Decimal("200"),
                                                  currency="GBP"))
