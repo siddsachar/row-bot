@@ -1,5 +1,5 @@
 import type { Page, Request } from '@playwright/test';
-import { expect, test } from './evidence';
+import { expect, notOn, test } from './evidence';
 
 // A1: a sign-in link, /setup#code=…, signs in with one click. The fixture is a
 // desktop, which has no setup page, so each test serves the real page (its
@@ -75,6 +75,10 @@ async function serveSetupPage(page: Page, state: 'unclaimed' | 'owned') {
 
 /** A refusal answered on purpose shows as a failed request in the console. */
 function expectRefusal(status: string) {
+  notOn(
+    'firefox',
+    'Firefox logs no console error for a refused request, so the expected one never shows',
+  );
   test.info().annotations.push({
     type: 'expected-console-error',
     description: JSON.stringify({

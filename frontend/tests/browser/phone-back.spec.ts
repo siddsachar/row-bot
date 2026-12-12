@@ -1,5 +1,5 @@
 import { request, type Locator, type Page } from '@playwright/test';
-import { expect, screenshot, test } from './evidence';
+import { expect, onlyInChromium, screenshot, test } from './evidence';
 import { asPairedPhone, onPhone, PHONES } from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 import { composer, newConversation } from './unified-helpers';
@@ -52,6 +52,9 @@ async function backLeaves(page: Page) {
 
 /** A finger resting on the element until its long-press fires. */
 async function longPress(page: Page, target: Locator): Promise<void> {
+  onlyInChromium(
+    'Touch gestures go through a CDP session, which only Chromium has',
+  );
   const box = (await target.boundingBox())!;
   const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const touch = await page.context().newCDPSession(page);

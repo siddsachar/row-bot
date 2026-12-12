@@ -1,5 +1,11 @@
 import type { Locator, Page, TestInfo } from '@playwright/test';
-import { assertNoOverflow, expect, screenshot, test } from './evidence';
+import {
+  assertNoOverflow,
+  expect,
+  onlyInChromium,
+  screenshot,
+  test,
+} from './evidence';
 import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 
@@ -26,6 +32,9 @@ async function namedChat(page: Page, title: string): Promise<void> {
 
 /** A finger resting on the element until its long-press fires. */
 async function longPress(page: Page, target: Locator): Promise<void> {
+  onlyInChromium(
+    'Touch gestures go through a CDP session, which only Chromium has',
+  );
   const box = (await target.boundingBox())!;
   const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const touch = await page.context().newCDPSession(page);

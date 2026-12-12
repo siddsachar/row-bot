@@ -3,6 +3,7 @@ import {
   accessibility,
   assertNoOverflow,
   expect,
+  notOn,
   screenshot,
   test,
 } from './evidence';
@@ -231,6 +232,10 @@ for (const phone of PHONES)
     test('the notifications card comes once something has waited, and Not now hides it', async ({
       page,
     }, info) => {
+      notOn(
+        'webkit',
+        'This WebKit build has no Notification API, so push can’t be staged',
+      );
       // A phone's browser that hasn't been asked yet, over HTTPS (staged here).
       await page.addInitScript(() =>
         Object.defineProperty(Notification, 'permission', {

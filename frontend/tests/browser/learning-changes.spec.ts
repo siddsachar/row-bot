@@ -1,5 +1,11 @@
 import type { Page, TestInfo } from '@playwright/test';
-import { accessibility, assertNoOverflow, expect, test } from './evidence';
+import {
+  accessibility,
+  assertNoOverflow,
+  expect,
+  notOn,
+  test,
+} from './evidence';
 import { fixtureHeaders } from './surface-helpers';
 
 // Learning (preview), L3b: testing and using changes. The fixture writes changes in each state
@@ -293,6 +299,10 @@ test('Lessons: in use with how often it was used, a saved one to test; a reply s
 test('a skill edit never writes over later changes to its skill: Use and Undo say why (L-c)', async ({
   page,
 }, info) => {
+  notOn(
+    'firefox',
+    'Firefox logs no console error for a refused request, so the expected one never shows',
+  );
   info.annotations.push({
     type: 'expected-console-error',
     description: JSON.stringify({
