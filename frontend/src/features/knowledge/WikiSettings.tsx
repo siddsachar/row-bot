@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Folder, FolderOpen, Laptop, X } from 'lucide-react';
+import { Folder, FolderOpen, Laptop, MoreHorizontal, X } from 'lucide-react';
 import { usePhone } from '../../ui/on-your-computer';
 import type { ClientController } from '../../api';
 import { clientError } from '../../api/errors';
@@ -548,11 +548,13 @@ export default function WikiSettings({
                   ? `${state.status.articles} saved articles; ${state.status.edited} edits; ${state.status.conflicts} need review.`
                   : state.status?.availability === 'scope_required'
                     ? session.canChooseVault()
-                      ? compact && snapshot?.vault_path
-                        ? 'Choose this folder again with Change… so Row-Bot may read it.'
-                        : compact
-                          ? 'Choose a folder with Choose….'
-                          : 'Choose the vault folder with Browse first.'
+                      ? compact && phone
+                        ? 'Choose the folder in Row-Bot on your computer.'
+                        : compact && snapshot?.vault_path
+                          ? 'Choose this folder again with Change… so Row-Bot may read it.'
+                          : compact
+                            ? 'Choose a folder with Choose….'
+                            : 'Choose the vault folder with Browse first.'
                       : 'Checking the vault needs the Row-Bot desktop app, where you choose its folder.'
                     : 'Wiki status is unavailable.'}
       </p>
@@ -737,7 +739,9 @@ export default function WikiSettings({
               !state.enabled,
           },
         ]}
-      />
+      >
+        <MoreHorizontal size={16} aria-hidden />
+      </Menu>
     );
     return (
       <SettingsGroup
@@ -772,7 +776,7 @@ export default function WikiSettings({
               icon={<Laptop size={16} aria-hidden />}
               tone="neutral"
               label="Vault folder"
-              help={`The vault is a folder on your computer${snapshot?.vault_path ? ` (${snapshot.vault_path})` : ''}. Choose it there.`}
+              help={`The vault is a folder on your computer${snapshot?.vault_path ? ` (${shortPath(snapshot.vault_path)})` : ''}. Choose it there.`}
               layout="inline"
               bind={false}
               control={vaultMenu}
