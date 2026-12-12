@@ -142,7 +142,6 @@ export function SandboxSettings() {
             {page.sign_ins.map((item) => (
               <SettingsItem
                 key={item.provider_id}
-                sub
                 layout="inline"
                 label={item.name}
                 help={SIGN_IN_HOW[item.how ?? 'copied']}
