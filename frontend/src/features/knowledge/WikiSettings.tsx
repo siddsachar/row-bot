@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Folder, FolderOpen, Laptop, MoreHorizontal, X } from 'lucide-react';
+import { Folder, Laptop, MoreHorizontal, X } from 'lucide-react';
 import { usePhone } from '../../ui/on-your-computer';
 import type { ClientController } from '../../api';
 import { clientError } from '../../api/errors';
@@ -740,6 +740,17 @@ export default function WikiSettings({
         className="icon-action icon-action-sm"
         disabled={state.busy}
         actions={[
+          // Opening the folder needs this computer's file manager.
+          ...(phone
+            ? []
+            : [
+                {
+                  label: 'Open vault folder',
+                  description: 'Shows it in your file manager.',
+                  onSelect: () => void session.openFolder(),
+                  disabled: locked || !session.canOpenFolder(),
+                },
+              ]),
           {
             label: 'Check vault sync',
             description: 'Reads the vault; changes nothing.',
@@ -838,13 +849,6 @@ export default function WikiSettings({
                       Use selected vault
                     </Button>
                   )}
-                  <IconButton
-                    label="Open vault folder"
-                    disabled={locked || !session.canOpenFolder()}
-                    onClick={() => void session.openFolder()}
-                  >
-                    <FolderOpen size={16} aria-hidden />
-                  </IconButton>
                   {vaultMenu}
                 </span>
               }
