@@ -255,7 +255,9 @@ export default function AppearanceSettings({
               ? 'Restore panel sizes without changing conversations or look.'
               : 'Layout reset is available from the workspace shell.'
           }
-          trailing={
+          layout="inline"
+          bind={false}
+          control={
             reset ? (
               <IconButton
                 label="Reset layout"
