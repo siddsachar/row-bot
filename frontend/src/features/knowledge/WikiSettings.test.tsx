@@ -140,7 +140,7 @@ async function openVaultMenu() {
   await act(async () => fireEvent.keyDown(more, { key: 'Enter' }));
 }
 
-it('in Settings shows the vault folder short, and offers Use selected vault only once one is chosen with Change…', async () => {
+it('in Settings shows the vault folder’s name only, and offers Use selected vault only once one is chosen with Change…', async () => {
   const { io, session } = setup();
   const snapshot: WikiSettingsSnapshot = {
     availability: 'available',
@@ -154,7 +154,9 @@ it('in Settings shows the vault folder short, and offers Use selected vault only
   await screen.findByText('Reviewed article');
   // No path to type: a folder is chosen on the computer.
   expect(screen.queryByRole('textbox', { name: 'Vault path' })).toBeNull();
-  expect(screen.getByText('C:/Synthetic/Vault')).toBeVisible();
+  // The folder's name only, as Workspace folder shows it: never the path.
+  expect(screen.getByText('Vault')).toBeVisible();
+  expect(screen.queryByText(/Synthetic/)).toBeNull();
   expect(
     screen.queryByRole('button', { name: 'Use selected vault' }),
   ).toBeNull();
@@ -471,7 +473,7 @@ it('on a phone says the vault is a folder chosen on the computer, and keeps sync
   );
   expect(
     screen.getByText(
-      'The vault is a folder on your computer (/srv/synthetic/wiki-vault). Choose it there.',
+      'The vault is a folder on your computer (wiki-vault). Choose it there.',
     ),
   ).toBeVisible();
   expect(screen.queryByRole('textbox', { name: 'Vault path' })).toBeNull();

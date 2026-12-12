@@ -17,7 +17,6 @@ import {
 } from '../../ui/primitives';
 import { AppLink } from '../../ui/app-link';
 import { SettingsGroup, SettingsItem } from '../settings/anatomy';
-import { shortPath } from '../settings/StorageSettings';
 
 export type WikiAction =
   | 'wiki.configure'
@@ -776,31 +775,30 @@ export default function WikiSettings({
               icon={<Laptop size={16} aria-hidden />}
               tone="neutral"
               label="Vault folder"
-              help={`The vault is a folder on your computer${snapshot?.vault_path ? ` (${shortPath(snapshot.vault_path)})` : ''}. Choose it there.`}
+              help={`The vault is a folder on your computer${snapshot?.vault_path ? ` (${folderName(snapshot.vault_path)})` : ''}. Choose it there.`}
               layout="inline"
               bind={false}
               control={vaultMenu}
             />
           ) : (
+            // As Workspace folder shows its folder: the name only, never the path.
             <SettingsItem
-              icon={<Folder size={16} aria-hidden />}
-              tone="neutral"
-              label={
-                folder ? (
-                  <span title={folder}>{shortPath(folder)}</span>
-                ) : (
-                  'No folder chosen'
-                )
-              }
+              label="Vault folder"
               help={
                 state.authorizedFolder
                   ? 'Chosen just now. Use it as the wiki vault when ready.'
-                  : 'Vault folder'
+                  : 'Where Row-Bot writes the articles.'
               }
               layout="inline"
               bind={false}
               control={
                 <span className="settings-wiki-folder-actions">
+                  <span className="settings-folder-chip">
+                    <Folder size={14} aria-hidden />
+                    <span>
+                      {folder ? folderName(folder) : 'No folder chosen'}
+                    </span>
+                  </span>
                   {session.canChooseVault() && (
                     <Button
                       disabled={locked}
@@ -907,6 +905,11 @@ export default function WikiSettings({
       {vaultWork}
     </section>
   );
+}
+
+/** A folder's own name, the last part of its path; Settings never shows the whole path. */
+function folderName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
 
 const TIDY_SEEN_KEY = 'row-bot.wiki-tidy-seen';

@@ -75,8 +75,7 @@ const PATH_WORDS = 40;
  * A long folder path, shortened in the middle so its drive and its last
  * folders show ("D:\…\Row-Bot\models"); the whole path is its tooltip.
  */
-/** A long folder path, shortened to its drive and last two folders. */
-export function shortPath(path: string): string {
+function shortPath(path: string): string {
   if (path.length <= PATH_WORDS) return path;
   const slash = path.includes('\\') ? '\\' : '/';
   const parts = path.split(slash);
