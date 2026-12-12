@@ -115,6 +115,12 @@ describe('Settings › Proactive', () => {
     await userEvent.click(customise);
     expect(screen.getByRole('switch', { name: 'Mail' })).toBeVisible();
     expect(screen.queryByRole('switch', { name: 'Calendar' })).toBeNull();
+    // Each kind says in one line what it brings up, as End-of-day wrap does.
+    expect(
+      screen.getByText(
+        'Mail that got no reply, mail waiting on you, and promises in your chats.',
+      ),
+    ).toBeVisible();
     expect(
       screen.getByText('Last 30 days: 9 shown · 7 opened · 1 dismissed'),
     ).toBeVisible();

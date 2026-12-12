@@ -53,8 +53,10 @@ import {
 } from '../proactive/proactive-state';
 import {
   EXAMPLE_DAY,
+  KIND_LINES,
   KIND_TILES,
   KIND_WORDS,
+  SOURCE_ICONS,
   LEVEL_LINES,
   PRIVACY_LINE,
   hourWords,
@@ -742,6 +744,8 @@ export default function ProactiveSettings({ io }: { io?: ProactiveIO | null }) {
               .map((source) => (
                 <SettingsItem
                   key={source.id}
+                  icon={SOURCE_ICONS[source.id]}
+                  tone="neutral"
                   label={source.label}
                   help={source.privacy}
                   layout="inline"
@@ -769,6 +773,7 @@ export default function ProactiveSettings({ io }: { io?: ProactiveIO | null }) {
                 icon={KIND_TILES[kind.id].icon}
                 tone="neutral"
                 label={kind.label}
+                help={KIND_LINES[kind.id]}
                 layout="inline"
                 status={
                   kind.quieted ? (

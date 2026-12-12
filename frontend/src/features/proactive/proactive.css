@@ -291,7 +291,8 @@
 }
 .proactive-privacy-row {
   margin: 0;
-  padding: 10px 16px;
+  /* Under the source rows' text: past their 32px icon tile and its 14px gap. */
+  padding: 10px 0 12px 46px;
 }
 
 /* ------------------------------------------------------------ Why this? */
