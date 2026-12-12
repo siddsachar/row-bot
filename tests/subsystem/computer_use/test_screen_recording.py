@@ -290,6 +290,7 @@ def test_a_screen_recording_of_row_bot_records_normally_while_computer_use_stays
     from row_bot.application.attachments import read_attachment
     from tests.subsystem.computer_use.test_task_suite import OWN_PAGE, _edge
 
+    turn.monkeypatch.setattr("row_bot.computer_use.service._this_instance", lambda: (8197, frozenset()))
     turn.thread_id, turn.mode, screen.mode = screen.chat, "full", "full"
     turn._patch_turn()
     if front == "page":
