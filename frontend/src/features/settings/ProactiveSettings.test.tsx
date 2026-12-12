@@ -104,7 +104,16 @@ describe('Settings › Proactive', () => {
       }),
     });
     show(io);
-    expect(await screen.findByRole('switch', { name: 'Mail' })).toBeVisible();
+    // Sources and kinds wait under Customise, which says what is on (audit #7).
+    const customise = await screen.findByText(
+      'Customise what Row-Bot brings up',
+    );
+    expect(
+      screen.getByText(/1 of 1 sources · \d+ of \d+ kinds on/),
+    ).toBeVisible();
+    expect(screen.getByRole('switch', { name: 'Mail' })).not.toBeVisible();
+    await userEvent.click(customise);
+    expect(screen.getByRole('switch', { name: 'Mail' })).toBeVisible();
     expect(screen.queryByRole('switch', { name: 'Calendar' })).toBeNull();
     expect(
       screen.getByText('Last 30 days: 9 shown · 7 opened · 1 dismissed'),
@@ -118,8 +127,11 @@ describe('Settings › Proactive', () => {
   it('turns a source off, and brings a quieted kind back', async () => {
     const io = fakeIO();
     show(io);
+    await userEvent.click(
+      await screen.findByText('Customise what Row-Bot brings up'),
+    );
     expect(
-      await screen.findByText(/Quieted: you left the last few alone/),
+      screen.getByText(/Quieted: you left the last few alone/),
     ).toBeVisible();
     await userEvent.click(screen.getByRole('switch', { name: 'Mail' }));
     expect(io.changeSettings).toHaveBeenCalledWith({
