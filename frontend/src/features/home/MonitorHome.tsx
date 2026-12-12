@@ -25,7 +25,7 @@ import type {
 } from '../../api/types';
 import type { ClientPlatform } from '../../platform';
 import { writeClipboardText } from '../../platform/clipboard';
-import { Drawer, useNotify } from '../../ui/overlays';
+import { Drawer } from '../../ui/overlays';
 import {
   Button,
   CopyGlyph,
@@ -34,6 +34,7 @@ import {
   InlineEmpty,
   Segmented,
   SettingRow,
+  Hint,
   StatusDot,
   Toggle,
   useCopyFeedback,
@@ -152,8 +153,6 @@ export type MonitorHomeProps = {
   loadHealth?: (signal?: AbortSignal) => Promise<SystemDiagnosis>;
   /** Run every check now; the results are kept. */
   onRunDiagnosis: () => Promise<SystemDiagnosis>;
-  /** Save "Check connections every hour". */
-  onSetHourlyChecks?: (enabled: boolean) => Promise<SystemDiagnosis>;
   /** Problems met while Row-Bot started (plugins, tunnel, tokens…). */
   startupWarnings?: readonly string[];
   /** Problems the sidebar indicator counts (parity rows 12, 13). */
@@ -936,7 +935,6 @@ export default function MonitorHome({
   onRefresh,
   loadHealth,
   onRunDiagnosis,
-  onSetHourlyChecks,
   startupWarnings,
   attention,
   onFixed,
@@ -948,7 +946,6 @@ export default function MonitorHome({
   loadActivitySummary,
   now: suppliedNow,
 }: MonitorHomeProps) {
-  const notify = useNotify();
   const [healthReload, setHealthReload] = useState(0);
   // The Workflows check counts runs and their approvals (B414): an answered
   // approval clears its warning at once.
@@ -1038,21 +1035,6 @@ export default function MonitorHome({
   function fixed() {
     setHealthReload((value) => value + 1);
     onFixed?.();
-  }
-
-  async function setHourlyChecks(enabled: boolean) {
-    if (!health || !onSetHourlyChecks) return;
-    const before = health;
-    setHealth({ ...health, hourly_network_checks: enabled });
-    try {
-      setHealth(await onSetHourlyChecks(enabled));
-    } catch (cause) {
-      setHealth(before);
-      notify(
-        `Could not save "Check connections every hour". ${clientError(cause).message}`,
-        'warning',
-      );
-    }
   }
 
   async function copyDiagnosis() {
@@ -1395,17 +1377,22 @@ export default function MonitorHome({
       {health && showDetails && (
         <SettingRow
           className="monitor-connection-checks"
-          label="Check connections every hour"
-          description="These checks contact your providers, accounts and the internet; turn this off to run them only when you choose Run diagnosis."
+          label="Hourly connection checks"
+          description={
+            health.hourly_network_checks
+              ? 'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › Privacy.'
+              : 'Off: they run only when you choose Run diagnosis. Turn them on in Settings › Privacy.'
+          }
           control={
-            <Toggle
-              label="Check connections every hour"
-              checked={health.hourly_network_checks}
-              disabled={!onSetHourlyChecks}
-              onChange={(event) =>
-                void setHourlyChecks(event.currentTarget.checked)
-              }
-            />
+            <Hint label="Open Settings › Privacy">
+              <Link
+                className="button ghost icon-button icon-action icon-action-md"
+                to="/settings/system#connection-checks"
+                aria-label="Open Settings › Privacy"
+              >
+                <ChevronRight size={16} aria-hidden />
+              </Link>
+            </Hint>
           }
         />
       )}

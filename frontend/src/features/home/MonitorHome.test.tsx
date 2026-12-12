@@ -660,43 +660,25 @@ it('copies the diagnosis report and reports clipboard failure', async () => {
   );
 });
 
-it('saves "Check connections every hour" and says what those checks contact', async () => {
-  const loadHealth = vi.fn(async () =>
-    diagnosis(check('Disk', 'ok', 'Ready', 'System')),
-  );
-  const save = vi.fn(async (enabled: boolean) => ({
-    ...diagnosis(check('Disk', 'ok', 'Ready', 'System')),
-    hourly_network_checks: enabled,
-  }));
-  renderMonitor({ loadHealth, onSetHourlyChecks: save });
+it('says whether connections are checked hourly, and links to Privacy to change it (audit #9)', async () => {
+  renderMonitor({
+    loadHealth: vi.fn(async () =>
+      diagnosis(check('Disk', 'ok', 'Ready', 'System')),
+    ),
+  });
   fireEvent.click(await screen.findByRole('button', { name: 'Show details' }));
 
-  const hourly = await screen.findByRole('switch', {
-    name: 'Check connections every hour',
-  });
-  expect(hourly).toBeChecked();
   expect(
-    screen.getByRole('group', { name: 'Check connections every hour' }),
+    await screen.findByRole('group', { name: 'Hourly connection checks' }),
   ).toHaveAccessibleDescription(
-    'These checks contact your providers, accounts and the internet; turn this off to run them only when you choose Run diagnosis.',
+    'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › Privacy.',
   );
-  fireEvent.click(hourly);
-  expect(save).toHaveBeenCalledWith(false);
-  await waitFor(() => expect(hourly).not.toBeChecked());
-});
-
-it('keeps the switch as it was when saving it fails', async () => {
-  renderMonitor({
-    loadHealth: vi.fn(async () => diagnosis()),
-    onSetHourlyChecks: vi.fn(async () => {
-      throw new Error('offline');
-    }),
-  });
-  const hourly = await screen.findByRole('switch', {
-    name: 'Check connections every hour',
-  });
-  fireEvent.click(hourly);
-  await waitFor(() => expect(hourly).toBeChecked());
+  expect(
+    screen.queryByRole('switch', { name: 'Check connections every hour' }),
+  ).toBeNull();
+  expect(
+    screen.getByRole('link', { name: 'Open Settings › Privacy' }),
+  ).toHaveAttribute('href', '/settings/system#connection-checks');
 });
 
 it('announces loading and only reads what it shows on mount', async () => {

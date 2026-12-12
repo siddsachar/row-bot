@@ -553,7 +553,8 @@ def _check_github_account_health(at_startup: bool = False) -> list[str]:
 
 def _periodic_oauth_check():
     """Background OAuth health check — runs every 6 hours while background
-    connection checks are on (Monitor's "Check connections every hour", B252)."""
+    connection checks are on ("Check connections every hour" in Settings ›
+    System › Privacy, B252)."""
     from row_bot.application.client_diagnosis import connection_checks_enabled
     if not connection_checks_enabled():
         return
