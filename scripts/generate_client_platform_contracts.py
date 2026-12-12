@@ -678,6 +678,40 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets", None, "WorkspaceChangeSetPage"),
     ("get", "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets/{change_set_id}", None, "WorkspaceChangeSetFiles"),
 )
+# GET reads a person's click opens in place (a sheet, dialog, panel, or the rest of a reply): pace() reads
+# them in the view lane, so they never wait behind background reads, and each route counts them as views.
+OPENED_BY_CLICK = (
+    "/guides/page",
+    "/conversations/{conversation_id}/text/{message_id}",
+    "/knowledge/entities/{entity_id}",
+    "/knowledge/entities/editor",
+    "/knowledge/relations",
+    "/knowledge/review/overview",
+    "/knowledge/import/sources",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/preview",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/directory",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/file",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/diff",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets/{change_set_id}",
+    "/tasks/{task_id}/run-review",
+    "/tasks/{task_id}/runs",
+    "/tasks/{task_id}/editing",
+    "/tasks/{task_id}/settings",
+    "/proactive/moments/{moment_id}",
+    "/processes/{process_id}/output",
+    "/workspace-folders",
+    "/settings/models/local-model",
+    "/storage/areas/{area_id}/free-up",
+    "/row-bot-sandboxes/{sandbox_id}/items",
+)
+
+
+def opened_by_click_pattern() -> str:
+    """One regular expression for OPENED_BY_CLICK, matching a path with or without its query."""
+    paths = [re.sub(r"\\\{[a-z_]+\\\}", "[^/?]+", re.escape(path)).replace("/", "\\/") for path in OPENED_BY_CLICK]
+    return "/^(?:" + "|".join(paths) + ")(?:\\?|$)/"
+
+
 # Byte responses that carry synthesized speech for the browser to play.
 SPEECH_OUTPUTS = ("/settings/voice/speech-test", "/read-aloud/{message_id}")
 
@@ -804,8 +838,9 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     // A product card's facts and photos (J3), read as the card shows.
     || method === 'GET' && /^\/conversations\/[^/]+\/products\/prod-[0-9a-f]{10}(?:\/images\/\d+)?$/.test(path)
     || method === 'GET' && path === '/boards'
-    // A guide Row-Bot cited, opened in its sheet by the person's click.
-    || method === 'GET' && /^\/guides\/page(?:\?|$)/.test(path)
+    // A guide Row-Bot cited, the rest of a reply, a memory, a file or a workflow's runs: what the
+    // person's click opened in place (OPENED_BY_CLICK in the generator).
+    || method === 'GET' && __OPENED_BY_CLICK__.test(path)
     || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
   // Following a computer-use session (about once a second) is observation.
@@ -2374,7 +2409,7 @@ export async function sendApprovalCommand(base: string, approval: string, comman
   if (!isCommand(command) || command.type !== 'approval.resolve') throw new Error('invalid_command');
   return jsonRequest(base, `/approvals/${id(approval)}/commands`, 'CommandReceipt', proof, 'POST', command, key, signal);
 }
-'''.strip())
+'''.strip().replace("__OPENED_BY_CLICK__", opened_by_click_pattern()))
     return "\n".join(lines) + "\n"
 
 
