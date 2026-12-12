@@ -330,7 +330,17 @@ export default function MemorySettings({
           {importIO && !phone && (
             <SettingsItem
               label="Import memories"
-              help="Bring what ChatGPT, Claude, Gemini or another assistant knows about you. You check everything before it is saved."
+              help={
+                <>
+                  Bring what ChatGPT, Claude, Gemini or another assistant knows
+                  about you. You check everything before it is saved. To bring
+                  everything over from Hermes Agent or OpenClaw, use{' '}
+                  <AppLink to="/settings/data#migration">
+                    Data › Import from another assistant
+                  </AppLink>
+                  .
+                </>
+              }
               bind={false}
               control={
                 <IconButton

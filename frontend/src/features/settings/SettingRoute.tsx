@@ -47,6 +47,7 @@ import ToolCatalog from './ToolCatalog';
 import CustomToolsSettings from './CustomToolsSettings';
 import MemorySettings from './MemorySettings';
 import { memoryImportIO } from '../knowledge/memory-import-io';
+import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
 import DocumentsCatalog from './DocumentsCatalog';
 import ProviderConfiguration from './ProviderConfiguration';
@@ -157,6 +158,8 @@ export default function SettingRoute() {
   const state = useClientState();
   const learningIo = useLearning();
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
+  // Data's Import memories (audit #9): the same dialog as Memory's.
+  const [importingMemories, setImportingMemories] = useState(false);
   const reviewIO = useMemo(() => memoryReviewIO(controller), [controller]);
   const session = state.handshake?.client_session_id ?? '';
   const settingsDrafts = useRef({
@@ -602,7 +605,19 @@ export default function SettingRoute() {
               part={leaf.id}
               host={settingsSnapshot?.system.hosted_by}
               reviewIO={reviewIO}
+              onImportMemories={
+                leaf.id === 'data'
+                  ? () => setImportingMemories(true)
+                  : undefined
+              }
             />
+            {leaf.id === 'data' && (
+              <MemoryImportDialog
+                open={importingMemories}
+                onOpenChange={setImportingMemories}
+                io={importIO}
+              />
+            )}
             {leaf.id === 'data' && <SandboxSettings />}
             {leaf.id === 'data' && settingsSnapshot && (
               <DataDangerZone

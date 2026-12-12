@@ -940,7 +940,7 @@ export default function KnowledgeHome({
                   )}
                   {onImport && (
                     <Button className="small" onClick={onImport}>
-                      Import from another assistant
+                      Import memories
                     </Button>
                   )}
                 </span>
