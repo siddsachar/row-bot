@@ -1527,6 +1527,11 @@
   padding: 0;
   list-style: none;
 }
+/* Add a provider: its tabs wrap rather than hide one past the edge. */
+.settings-provider-gallery .tabs {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
 .settings-provider-tile,
 .settings-provider-option {
   display: grid;

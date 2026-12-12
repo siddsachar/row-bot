@@ -33,7 +33,7 @@ To use a profile in an existing conversation, choose it from the composer's **+ 
 
 A goal is useful when work needs more than one turn. Set it from the conversation's details card: choose **Set a goal**, describe **What should this conversation achieve?**, and choose **Start goal**. Row-Bot starts at once and keeps going turn after turn; it stops for approvals and when it needs you.
 
-- **No turn limit by default.** Overnight and multi-day goals keep going while they make progress. Set an optional **Turn limit** or **Time limit (hours)** when you want one. A default turn limit for new goals is in Settings › Models › Limits for long work.
+- **No turn limit by default.** Overnight and multi-day goals keep going while they make progress. Set an optional **Turn limit** or **Time limit (hours)** when you want one. A default turn limit for new goals is in Settings › Models › Limits › Limits for long work.
 - **Smart stop.** Row-Bot pauses the goal and says why when it stops making progress (no progress in the last 2 turns) or the same step fails 3 times. When a provider's usage limit stops a turn, the goal waits and continues by itself once the limit resets, if the provider says when.
 - **Checked every turn.** After each turn Row-Bot checks the goal's progress. If it can't check it 2 times in a row, for example because the model it uses is unavailable, the goal pauses instead of going on unchecked, and you get a notification. **Resume** tries again.
 - **Pauses when Row-Bot closes.** Goals that were working come back paused the next time you open Row-Bot, with one notice, such as "2 goals paused when Row-Bot closed". Choose **Resume** on a goal, in its conversation, to continue from its last saved turn. A goal waiting for your approval keeps waiting. A restart Row-Bot makes itself (installing an update) lets them continue by themselves.
@@ -66,7 +66,7 @@ A completed agent's result is evidence for the parent, not automatic permission 
 
 For coding work, a parent can assign an agent to an existing local folder. Row-Bot registers that folder as the agent's code folder and applies writer ownership to the resolved folder, not merely the process working directory. Agents assigned to distinct folders or worktrees can write in parallel; writers targeting the same folder wait and run serially.
 
-New runs also receive a checkpointed work budget with no step limit to set: a run goes on while it makes progress. Settings › Models › **Limits for long work** shows helper levels, helpers at a time, and the optional helper time limit. Extra agents wait in a first-in, first-out queue when capacity is full; changing a setting affects new runs, not work already in progress.
+New runs also receive a checkpointed work budget with no step limit to set: a run goes on while it makes progress. Settings › Models › **Limits** › **Limits for long work** shows helper levels, helpers at a time, and the optional helper time limit. Extra agents wait in a first-in, first-out queue when capacity is full; changing a setting affects new runs, not work already in progress.
 
 If a run appears stuck, open its conversation to read its last update before stopping it. If several agents edit the same resource, give them distinct folders or worktrees, narrow their ownership, or run them sequentially. Keep consequential final actions with the parent and a human approval point.
 

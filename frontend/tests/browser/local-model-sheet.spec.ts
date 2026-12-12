@@ -177,7 +177,9 @@ test('the Cloud reading limit is for cloud models only', async ({
   page,
 }, testInfo) => {
   await page.goto('/app-v2/settings/models');
-  await page.locator('summary', { hasText: 'Cloud models' }).click();
+  await page
+    .locator('[data-setting-anchor="limits"] > .disclosure > summary')
+    .click();
   const row = page.locator('[data-setting-anchor="reading-limit"]');
   await expect(row).toContainText('Cloud reading limit');
   await expect(row).not.toContainText('what your computer can hold');

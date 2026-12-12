@@ -149,7 +149,12 @@ function canDisconnect(card: ProviderLiveCard) {
     (card.provider_id === 'codex' && card.source === 'external_cli')
   );
 }
-function cardDetail(card: ProviderLiveCard, place: PlaceWords) {
+function cardDetail(
+  card: ProviderLiveCard,
+  place: PlaceWords,
+  // In Add a provider's API key tab every row needs a key: the tab says it.
+  inKeyTab = false,
+) {
   if (card.claude_plan) {
     const details = [claudePlanSummary(card.claude_plan).detail];
     if (card.claude_plan.state === 'ready') {
@@ -177,7 +182,11 @@ function cardDetail(card: ProviderLiveCard, place: PlaceWords) {
             ? 'Ready to sign in with your xAI account'
             : 'Needs an xAI client ID first: Set up xAI sign-in'
           : sourceLabel(card, place) ||
-            (card.configured ? 'Connected' : notConnectedDetail(card));
+            (card.configured
+              ? 'Connected'
+              : inKeyTab
+                ? ''
+                : notConnectedDetail(card));
   const details = [source];
   if (card.plan_type) details.push(`${humanizeToken(card.plan_type)} plan`);
   if (card.model_count !== null)
@@ -192,7 +201,7 @@ function cardDetail(card: ProviderLiveCard, place: PlaceWords) {
     );
   if (card.group === 'api' && card.configured && savedKeyWords(card))
     details.push(savedKeyWords(card));
-  return details.join(' · ');
+  return details.filter(Boolean).join(' · ');
 }
 
 type SheetAction = {
@@ -845,7 +854,11 @@ export default function ProviderStatus({
                           {mark(card)}
                           <span className="settings-provider-copy">
                             <strong>{card.display_name}</strong>
-                            <small>{cardDetail(card, place)}</small>
+                            {cardDetail(card, place, item.id === 'api') && (
+                              <small>
+                                {cardDetail(card, place, item.id === 'api')}
+                              </small>
+                            )}
                           </span>
                           <BillingTag billing={card.billing ?? null} />
                           <ChevronRight size={16} aria-hidden />

@@ -29,7 +29,6 @@ import { clientError } from '../../api/errors';
 import { usePlace } from '../../api/place';
 import {
   Button,
-  Disclosure,
   Input,
   Segmented,
   Select,
@@ -668,8 +667,8 @@ export default function ModelsPanel({
       aria-label="Models settings"
     >
       <SettingsStatus tone={brainReady ? 'success' : 'warning'}>
-        {models} model{models === 1 ? '' : 's'} to choose from {providers}{' '}
-        provider{providers === 1 ? '' : 's'}
+        {models} model{models === 1 ? '' : 's'} ready, from {providers} provider
+        {providers === 1 ? '' : 's'}
       </SettingsStatus>
       <SettingsPageMenu label="More model actions" actions={menu} />
       {error && (
@@ -845,14 +844,57 @@ export default function ModelsPanel({
             ),
           ];
         })}
-        <Disclosure
-          className="settings-group-disclosure settings-divided"
-          summary="Cloud models"
-          meta="How much Row-Bot sends at once"
-        >
+      </SettingsGroup>
+      <LocalModelsSettings controller={controller} />
+      {sheetModel && (
+        <LocalModelSheet
+          controller={controller}
+          modelRef={sheetModel}
+          open
+          onOpenChange={(open) => {
+            if (open) return;
+            const next = new URLSearchParams(search);
+            next.delete('model-settings');
+            setSearch(next, { replace: true });
+          }}
+        />
+      )}
+      <YourModels
+        controller={controller}
+        pickers={{
+          chat: state.brain.options,
+          vision: state.vision.options,
+          image: state.image.options,
+          video: state.video.options,
+        }}
+        main={state.brain.current_ref}
+        disabled={locked}
+        onMain={brainDefault}
+        onChanged={async () => {
+          await reload();
+          setCatalogRefresh((value) => value + 1);
+        }}
+      />
+      {connections?.((card) => (
+        <ModelCatalog
+          key={card.provider_id}
+          controller={controller}
+          provider={card.provider_id}
+          refreshSignal={catalogRefresh}
+          defaults={defaults}
+          onDefault={catalogDefault}
+          onChanged={reload}
+        />
+      ))}
+      {/* Limits: how much a cloud model reads at once, and long work's. */}
+      <SettingsAdvanced
+        summary="Limits"
+        anchor="limits"
+        meta="How much Row-Bot sends at once, and long work"
+      >
+        <SettingsGroup label="Cloud models">
           <SettingsItem
             label="Cloud reading limit"
-            sub
             anchor="reading-limit"
             bind={false}
             help={
@@ -923,60 +965,9 @@ export default function ModelsPanel({
               </div>
             )}
           </SettingsItem>
-        </Disclosure>
-      </SettingsGroup>
-      <LocalModelsSettings controller={controller} />
-      {sheetModel && (
-        <LocalModelSheet
-          controller={controller}
-          modelRef={sheetModel}
-          open
-          onOpenChange={(open) => {
-            if (open) return;
-            const next = new URLSearchParams(search);
-            next.delete('model-settings');
-            setSearch(next, { replace: true });
-          }}
-        />
-      )}
-      <YourModels
-        controller={controller}
-        pickers={{
-          chat: state.brain.options,
-          vision: state.vision.options,
-          image: state.image.options,
-          video: state.video.options,
-        }}
-        main={state.brain.current_ref}
-        disabled={locked}
-        onMain={brainDefault}
-        onChanged={async () => {
-          await reload();
-          setCatalogRefresh((value) => value + 1);
-        }}
-      />
-      {connections?.((card) => (
-        <ModelCatalog
-          key={card.provider_id}
-          controller={controller}
-          provider={card.provider_id}
-          refreshSignal={catalogRefresh}
-          defaults={defaults}
-          onDefault={catalogDefault}
-          onChanged={reload}
-        />
-      ))}
-      <SettingsAdvanced
-        summary="Limits for long work"
-        anchor="long-work"
-        meta={
-          agents
-            ? `${agents.max_concurrent_children} helper agents at a time`
-            : undefined
-        }
-      >
+        </SettingsGroup>
         {agents ? (
-          <SettingsGroup label="Limits for long work">
+          <SettingsGroup label="Limits for long work" anchor="long-work">
             {agentFields.map(({ key, label, help }) => (
               <SettingsItem
                 key={key}
@@ -1009,7 +1000,7 @@ export default function ModelsPanel({
               bind={false}
               control={
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   disabled={!!busy}
                   onClick={() => void saveAgents(true)}
                 >

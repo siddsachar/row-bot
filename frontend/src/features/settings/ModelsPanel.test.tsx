@@ -348,7 +348,7 @@ it('says how much there is to choose, and from how many providers, in one status
   // xAI video model counts for neither.
   // It counts providers with a model to choose, so it never claims what
   // Settings › Providers counts as connected.
-  expect(screen.getByText('6 models to choose from 3 providers')).toBeVisible();
+  expect(screen.getByText('6 models ready, from 3 providers')).toBeVisible();
   expect(screen.queryByText(/connected/)).toBeNull();
 });
 
@@ -757,7 +757,8 @@ it('updates media toggles, defaults, camera, context, and delegation through the
       camera_index: 1,
     }),
   );
-  fireEvent.click(screen.getByText('Cloud models'));
+  // The reading limit sits in Limits, with long work's (5.5.1).
+  fireEvent.click(screen.getByText('Limits'));
   expect(
     screen.getByText(
       'GPT-6-Astra can read about 272,000 tokens at once, roughly 820 pages. Row-Bot uses all of it.',
@@ -980,7 +981,7 @@ it('shows a newly signed-in provider’s models once its catalog refreshes, with
     const controller = fixture();
     show(controller);
     expect(
-      await screen.findByText('6 models to choose from 3 providers'),
+      await screen.findByText('6 models ready, from 3 providers'),
     ).toBeVisible();
     await waitFor(() => expect(frames).toHaveLength(1));
     act(() => void send(1, 0));
@@ -997,7 +998,7 @@ it('shows a newly signed-in provider’s models once its catalog refreshes, with
     act(() => void send(2, 1));
 
     expect(
-      await screen.findByText('7 models to choose from 4 providers'),
+      await screen.findByText('7 models ready, from 4 providers'),
     ).toBeVisible();
     // The Catalog section reads its providers again too.
     await waitFor(() =>

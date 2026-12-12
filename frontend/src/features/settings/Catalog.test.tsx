@@ -115,7 +115,7 @@ it('shows provider counts first and loads 80-row pages only after a provider ope
   const name = (text: string) => screen.getByText(text, { selector: 'strong' });
   await act(async () => {});
   expect(
-    screen.getByText('81 chat models · 80 ready · 1 starred'),
+    screen.getByText('80 of 81 chat models ready · 1 starred'),
   ).toBeVisible();
   expect(props.controller.modelCatalogPage).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Open ChatGPT / Codex' }));

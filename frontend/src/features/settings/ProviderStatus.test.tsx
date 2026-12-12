@@ -371,7 +371,9 @@ it('keeps providers not connected in Add a provider, by how they are paid', asyn
     within(gallery)
       .getAllByRole('button', { name: /Mistral|Groq/ })
       .map((option) => option.textContent),
-  ).toEqual(['GGroqNeeds an API key', 'MMistralNeeds an API key']);
+  ).toEqual(['GGroq', 'MMistral']);
+  // The tab says every row needs a key; the rows don't repeat it.
+  expect(gallery).not.toHaveTextContent('Needs an API key');
   fireEvent.click(within(gallery).getByRole('button', { name: /Mistral/ }));
   expect(await screen.findByRole('dialog', { name: 'Mistral' })).toBeVisible();
   expect(screen.queryByRole('dialog', { name: 'Add a provider' })).toBeNull();
@@ -490,13 +492,13 @@ it('Find a provider narrows the gallery, and says when nothing matches', async (
   fireEvent.change(find, { target: { value: 'deep' } });
   expect(
     within(gallery)
-      .getAllByRole('button', { name: /Needs an API key/ })
+      .getAllByRole('button', { name: /DeepSeek/ })
       .map((option) => option.textContent),
-  ).toEqual(['DDeepSeekNeeds an API key']);
+  ).toEqual(['DDeepSeek']);
 
   fireEvent.change(find, { target: { value: 'nothing like it' } });
   expect(
-    within(gallery).queryAllByRole('button', { name: /Needs an API key/ }),
+    within(gallery).queryAllByRole('button', { name: /DeepSeek/ }),
   ).toEqual([]);
   expect(gallery).toHaveTextContent(
     'No provider here matches “nothing like it”.',
