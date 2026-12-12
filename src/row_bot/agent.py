@@ -2860,10 +2860,15 @@ def _apply_history_hygiene(
             cleared.add(position)
             rendered = _render_tool_results(views, marks, boundary=boundary, clear=frozenset(cleared))
             current = _without_earlier_reasoning(_with_rendered_results(visible, rendered), before=len(visible))
-        if request_size("", current[kept_whole:]) >= limit:
-            rendered = _render_tool_results(views, marks, boundary=boundary, shrink_budget=int(max_tokens * 0.65),
+        # The shrink budget counts plain tokens and the limit calibrated ones: it tightens until the turn fits. One
+        # fixed budget left a local model's turn over the usable input once Ollama's count raised the factor, so the
+        # run ended (5.5.0 RC no-harm read, T074: three long reads, nothing older to clear or summarize).
+        budget = int(max_tokens * 0.65)
+        while request_size("", current[kept_whole:]) >= limit and budget >= _SHRINK_BUDGET_MIN:
+            rendered = _render_tool_results(views, marks, boundary=boundary, shrink_budget=budget,
                                             clear=frozenset(cleared))
             current = _without_earlier_reasoning(_with_rendered_results(visible, rendered), before=len(visible))
+            budget = budget * 4 // 5
 
     replacements = {
         id(visible[position]): current[position]
@@ -2877,6 +2882,8 @@ def _apply_history_hygiene(
 
 # Results of the turn in flight that stay whole when the turn alone reaches the limit.
 _KEEP_NEWEST_RESULTS = 3
+# The emergency shrink stops tightening below this many tokens of tool output (a real overflow stays one).
+_SHRINK_BUDGET_MIN = 2_000
 
 
 def _without_earlier_reasoning(messages: list, *, before: int) -> list:
