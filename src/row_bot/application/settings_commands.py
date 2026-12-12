@@ -162,6 +162,7 @@ _BOOL_FIELDS = {
     ("learning", "train_in_quiet_hours"),
 }
 _ACTION_FIELDS = {
+    ("voice", "setup"),
     ("voice", "tts.install"),
     ("voice", "whisper.install"),
     ("voice", "sensevoice.install"),
@@ -194,6 +195,7 @@ _ACTION_FAILURES = {
     ("system", "computer_use.install"): "Row-Bot couldn't install Cua Driver.",
     ("system", "computer_use.check"): "Row-Bot couldn't check Cua Driver.",
     ("system", "computer_use.test"): "Row-Bot couldn't check Cua Driver.",
+    ("voice", "setup"): "Voice couldn't be set up: a download failed.",
     ("voice", "tts.install"): "The read-aloud voice couldn't be downloaded.",
     ("voice", "whisper.install"): "The speech model couldn't be downloaded.",
     ("voice", "sensevoice.install"): "The speech model couldn't be downloaded.",
@@ -522,6 +524,15 @@ def review_settings_update(
             "No monthly limit for Learning: nothing caps its spending, comparing methods "
             "included; what it spends still shows each month"
         )
+    elif (page, field) == ("voice", "setup"):
+        from row_bot.hosting import on_server
+        from row_bot.voice import setup as voice_setup
+
+        parts = voice_setup.missing()
+        # Where Row-Bot runs: on a server, voice is downloaded to the server, not the person's computer.
+        summary = (f"Download {voice_setup.describe(parts)}, {on_server()}" if parts
+                   else "Voice is set up; nothing to download")
+        summary = summary if len(summary) <= 256 else summary[:255] + "…"
     elif (page, field) == ("voice", "tts.install"):
         summary = "Download and install Kokoro speech output locally"
     elif (page, field) == ("voice", "sensevoice.install"):
@@ -889,17 +900,20 @@ def _clear_tracker_data(
             connection.close()
 
 
-def _run_voice_action(field: str) -> None:
-    if field == "whisper.install":
-        # The running service loads the size saved in Voice settings, so
-        # Dictate can use it at once (B140).
-        from row_bot.voice import _load_voice_settings, get_voice_service
+def _run_voice_action(field: str) -> dict[str, str] | None:
+    if field == "setup":
+        from row_bot.voice import setup as voice_setup
 
-        service = get_voice_service()
-        size = str(_load_voice_settings().get("whisper_model") or service.whisper_size)
-        if size != service.whisper_size:
-            service.whisper_size = size
-        service.install_whisper_model()
+        # What was installed, in words the card shows as they are. A failure part-way keeps what came before
+        # it, and the card offers the rest again from the snapshot.
+        done = voice_setup.run()
+        return {"code": "installed" if done else "nothing_to_do",
+                "message": (" ".join(done) or "Voice was already set up: nothing to download.")[:256],
+                "remediation": ""}
+    if field == "whisper.install":
+        from row_bot.voice import setup as voice_setup
+
+        voice_setup.install_whisper()
         return
     if field == "tts.install":
         from row_bot.tts import TTSService
@@ -1181,7 +1195,7 @@ def _apply(
         selected = resolve_folder_grant(value)
         _write_tool_setting(root, "system", "workspace.path", selected)
     elif page == "voice" and (page, field) in _ACTION_FIELDS:
-        _run_voice_action(field)
+        action_result = _run_voice_action(field)
     elif page == "system" and (page, field) in _ACTION_FIELDS:
         action_result = _run_system_action(field)
     elif page == "documents" and (page, field) in _ACTION_FIELDS:

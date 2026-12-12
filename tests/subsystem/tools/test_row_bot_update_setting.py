@@ -6,6 +6,7 @@ Security behaviour: these stay in the pull-request lane.
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -350,3 +351,168 @@ def test_settings_lists_what_row_bot_can_change_and_what_it_never_does(profile):
     assert "- dream_window: Dream Cycle [Preferences › Dream Cycle](/settings/preferences#dream-cycle). Now: 1:00–5:00." in text
     assert "- log_detail: Log detail [System › Log detail](/settings/system#logging.level)." in text
     assert "never changes these" in text and "approval levels" in text and "Learning" in text
+
+
+# ── Downloads the person asks for (5.5.1): only the person approves them, under every level ──
+
+
+@pytest.fixture
+def voice_missing(monkeypatch):
+    """Voice still needs Whisper and Kokoro; running setup only records it."""
+    from row_bot.voice import setup as voice_setup
+
+    parts = [voice_setup.Part("whisper", "Whisper small speech model", "about 244 MB", "Hugging Face",
+                              "Talk and Dictate"),
+             voice_setup.Part("kokoro", "Kokoro voice", "about 337 MB", "GitHub", "spoken replies and Read aloud")]
+    state = {"parts": parts, "runs": 0}
+
+    def run():
+        state["runs"] += 1
+        return ["Whisper small speech model downloaded.", "Kokoro voice downloaded."]
+
+    monkeypatch.setattr(voice_setup, "missing", lambda: list(state["parts"]))
+    monkeypatch.setattr(voice_setup, "run", run)
+    return state
+
+
+def test_ask_shows_what_setting_up_voice_downloads_then_downloads_it_without_an_undo(profile, level, person,
+                                                                                     voice_missing):
+    answer = self_settings.change("voice_setup", "now")
+
+    [card] = person["cards"]
+    assert card["label"] == "Set up voice"
+    assert card["question"] == ("Set up voice? Row-Bot downloads the Whisper small speech model (about 244 MB) "
+                                "and the Kokoro voice (about 337 MB).")
+    assert "Whisper small speech model (about 244 MB, from Hugging Face) for Talk and Dictate" in card["description"]
+    assert "Kokoro voice (about 337 MB, from GitHub)" in card["description"]
+    assert "change" not in card and card["args"] == {"setting": "voice_setup", "value": "now"}
+    assert voice_missing["runs"] == 1
+    assert answer.startswith("Whisper small speech model downloaded. Kokoro voice downloaded.")
+    assert self_settings.parse_undo(answer) is None
+
+
+@pytest.mark.parametrize("mode", ["auto", "full"])
+def test_auto_and_hands_off_still_ask_the_person_before_a_download(profile, level, person, reviewer, voice_missing,
+                                                                   mode):
+    level(mode)
+    person["answer"] = False
+
+    answer = self_settings.change("voice_setup", "now")
+
+    [card] = person["cards"]
+    assert card["review"]["reason"] == "Only you can approve a download."
+    assert reviewer["seen"] == [] and voice_missing["runs"] == 0
+    assert "nothing was downloaded" in answer
+
+
+def test_block_refuses_a_download_without_asking(profile, level, person, voice_missing):
+    level("block")
+
+    answer = self_settings.change("voice_setup", "now")
+
+    assert answer.startswith("BLOCKED") and person["cards"] == [] and voice_missing["runs"] == 0
+
+
+def test_a_standing_rule_never_approves_a_download():
+    from row_bot.tools.approval_gate import ASKED_DOWNLOAD_RISK, _allowance
+
+    assert _allowance({"tool": "row_bot_update_setting"}, "approve", (ASKED_DOWNLOAD_RISK,)) == ""
+
+
+def test_voice_already_set_up_is_said_without_a_card(profile, level, person, voice_missing):
+    voice_missing["parts"] = []
+
+    answer = self_settings.change("voice_setup", "now")
+
+    assert answer.startswith("Voice is already set up") and person["cards"] == []
+
+
+def test_a_failed_voice_download_is_said_in_words(profile, level, person, voice_missing, monkeypatch):
+    from row_bot import disk_space
+    from row_bot.voice import setup as voice_setup
+
+    def full():
+        raise disk_space.NotEnoughSpace(disk_space.Shortfall(600_000_000, 100_000_000, "C:"))
+
+    monkeypatch.setattr(voice_setup, "run", full)
+
+    answer = self_settings.change("voice_setup", "now")
+
+    assert answer.startswith("Voice couldn't be downloaded: Needs ")
+    assert disk_space.TELL_THE_PERSON in answer
+
+
+def test_row_bots_browser_is_downloaded_on_the_persons_ok(profile, level, person, monkeypatch):
+    from row_bot.browser import runtime
+
+    installs = []
+    monkeypatch.setattr(runtime, "check_managed_browser_runtime",
+                        lambda *a, **k: runtime.BrowserRuntimeReadiness(False, "missing", "Not installed"))
+    monkeypatch.setattr(runtime, "install_managed_browser_runtime",
+                        lambda *a, **k: installs.append(1) or runtime.BrowserRuntimeInstallResult(True, "ok"))
+
+    answer = self_settings.change("browser_runtime", "now")
+
+    [card] = person["cards"]
+    assert card["label"] == "Download Row-Bot's browser" and "cdn.playwright.dev" in card["description"]
+    assert installs == [1] and answer.startswith("Row-Bot's browser is installed")
+
+
+def test_the_browser_already_installed_is_said_without_a_card(profile, level, person, monkeypatch):
+    from row_bot.browser import runtime
+
+    monkeypatch.setattr(runtime, "check_managed_browser_runtime",
+                        lambda *a, **k: runtime.BrowserRuntimeReadiness(True, "ready", "Ready"))
+
+    answer = self_settings.change("browser_runtime", "now")
+
+    assert answer == "Row-Bot's own browser is already installed." and person["cards"] == []
+
+
+def test_the_search_model_is_downloaded_on_the_persons_ok(profile, level, person, monkeypatch):
+    import row_bot.embedding_config as embedding_config
+    import row_bot.embedding_providers as embedding_providers
+
+    downloads = []
+    monkeypatch.setattr(embedding_config, "get_embedding_config",
+                        lambda: {"provider": "local", "local_model": "mxbai-large-v1"})
+    monkeypatch.setattr(embedding_providers, "get_local_embedding_status",
+                        lambda **_k: {"state": "missing", "model_key": "mxbai-large-v1",
+                                      "label": "Mixedbread Embed Large v1"})
+    monkeypatch.setattr(embedding_providers, "download_local_embedding_model",
+                        lambda key, **_k: downloads.append(key))
+
+    answer = self_settings.change("search_model", "now")
+
+    [card] = person["cards"]
+    assert "about 675 MB" in card["description"]
+    assert card["question"] == "Download the search model (Mixedbread Embed Large v1, about 675 MB) now?"
+    assert downloads == ["mxbai-large-v1"]
+    assert answer == "The search model (Mixedbread Embed Large v1) is downloaded."
+
+
+def test_a_cloud_search_model_has_nothing_to_download(profile, level, person, monkeypatch):
+    import row_bot.embedding_config as embedding_config
+
+    monkeypatch.setattr(embedding_config, "get_embedding_config", lambda: {"provider": "cloud"})
+
+    answer = self_settings.change("search_model", "now")
+
+    assert "nothing to download" in answer and person["cards"] == []
+
+
+@pytest.mark.parametrize("key", ["qwen3-0.6b", "nomic-v1.5", "mxbai-large-v1"])
+def test_every_search_model_card_says_how_big_the_download_is(profile, level, person, monkeypatch, key):
+    import row_bot.embedding_config as embedding_config
+    import row_bot.embedding_providers as embedding_providers
+
+    label = embedding_config.LOCAL_MODELS[key]["label"]
+    monkeypatch.setattr(embedding_config, "get_embedding_config", lambda: {"provider": "local", "local_model": key})
+    monkeypatch.setattr(embedding_providers, "get_local_embedding_status",
+                        lambda **_k: {"state": "missing", "model_key": key, "label": label})
+    person["answer"] = False
+
+    self_settings.change("search_model", "now")
+
+    [card] = person["cards"]
+    assert re.search(r"about [0-9.]+ (MB|GB)\) now\?$", card["question"])
