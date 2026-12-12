@@ -6148,7 +6148,13 @@ export class ClientController {
     onReceipt?.(receipt);
     if (target === this.state.selectedConversationId)
       await this.refreshWorkspace();
-    await this.loadMoreConversations(true);
+    // A message held the composer ("Checking whether your last message went
+    // through") until the sidebar's list came back, and that background read
+    // waits its turn behind the chat's live reads: Send stayed off up to 4 s
+    // after a short reply had finished. The message is in; the list follows.
+    const listed = this.loadMoreConversations(true);
+    if (type === 'conversation.submit') void listed.catch(() => undefined);
+    else await listed;
     return receipt;
   }
   // Model, mode and profile changes still saving, per conversation. A send
