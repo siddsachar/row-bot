@@ -4288,6 +4288,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Memory › Wiki vault: the folder chip, Change… and ⋯, one height apart. */
+.settings-wiki-folder-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.settings-wiki-folder-actions > .settings-folder-chip {
+  height: var(--settings-control);
+}
 .settings-folder-chip > svg {
   flex: none;
   color: var(--text-muted);

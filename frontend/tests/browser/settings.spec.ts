@@ -610,10 +610,9 @@ test('Wiki uses an authorized vault and imports only the explicitly reviewed ext
     headingName: 'Memory',
   });
   const wiki = page.getByRole('region', { name: 'Wiki vault', exact: true });
-  await expect(
-    wiki.getByText(/Choose the vault folder with Browse first/),
-  ).toBeVisible();
-  await wiki.getByRole('button', { name: 'Browse', exact: true }).click();
+  // The folder row's status line says what to do.
+  await expect(wiki.getByText(/^Choose (this|a) folder/)).toBeVisible();
+  await wiki.getByRole('button', { name: /^(Choose|Change)…$/ }).click();
   await expect(wiki.getByText(/Folder chosen/)).toBeVisible();
   const enabled = wiki.getByRole('switch', { name: 'Publish to a wiki vault' });
   if (!(await enabled.isChecked())) await enabled.check();
@@ -621,14 +620,13 @@ test('Wiki uses an authorized vault and imports only the explicitly reviewed ext
   await wiki
     .getByRole('button', { name: 'Use selected vault', exact: true })
     .click();
-  const syncStatus = wiki.getByText(/^Sync status:/);
-  await expect(syncStatus).toContainText('Finished');
+  await expect(wiki.getByText(/^Finished: /)).toBeVisible();
   const setup = await page.request.post('/__p4_fixture/wiki', { headers });
   expect(setup.ok()).toBe(true);
   const created = await setup.json();
-  await wiki
-    .getByRole('button', { name: 'Check vault sync', exact: true })
-    .click();
+  // Check sync sits in the folder's ⋯ menu.
+  await wiki.getByRole('button', { name: 'More vault actions' }).click();
+  await page.getByRole('menuitem', { name: /Check vault sync/ }).click();
   await expect(wiki.getByText(created.title, { exact: true })).toBeVisible();
   await expect(wiki.getByText('edited', { exact: true })).toBeVisible();
   // Inspect both versions before importing the external edit. Plain edits
@@ -654,7 +652,7 @@ test('Wiki uses an authorized vault and imports only the explicitly reviewed ext
       exact: true,
     })
     .click();
-  await expect(syncStatus).toContainText('Finished: 1 completed');
+  await expect(wiki.getByText(/^Finished: 1 completed/)).toBeVisible();
   const state = await page.request
     .get('/__p4_fixture/wiki', { headers })
     .then(async (response) => response.json());
@@ -2366,10 +2364,10 @@ test.describe('Knowledge settings', () => {
     await expect(page.getByRole('searchbox')).toHaveCount(0);
     const wiki = page.getByRole('region', { name: 'Wiki vault', exact: true });
     await expect(
-      wiki.getByRole('button', { name: 'Browse', exact: true }),
+      wiki.getByRole('button', { name: /^(Choose|Change)…$/ }),
     ).toBeVisible();
     await expect(
-      wiki.getByRole('button', { name: 'Check vault sync', exact: true }),
+      wiki.getByRole('button', { name: 'More vault actions' }),
     ).toBeVisible();
     const memory = page.getByRole('switch', { name: 'Enable Memory' });
     const wasEnabled = await memory.isChecked();
