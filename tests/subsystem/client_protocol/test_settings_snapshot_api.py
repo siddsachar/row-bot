@@ -1213,6 +1213,8 @@ def test_a_failed_cua_check_says_so_and_logs_why_without_the_user_name(api, monk
 
     assert body["status"] == "rejected" and body["code"] == "settings_action_failed"
     assert body["action_result"]["message"] == "Row-Bot couldn't check Cua Driver."
+    # A check on this computer: nothing about the connection.
+    assert body["action_result"]["remediation"] == "Try again. Settings › System › Logs says why."
     [line] = [record for record in caplog.records if record.name == "row_bot.application.settings_commands"]
     shown = line.getMessage()
     assert shown.startswith(f"Settings action system.{field} failed: PermissionError: [Errno 13] Access is denied")
