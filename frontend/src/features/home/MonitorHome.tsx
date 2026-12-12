@@ -378,6 +378,16 @@ function tileFromChecks(
 // Log console ---------------------------------------------------------------
 
 const LEVELS = ['DEBUG', 'INFO', 'WARNING', 'ERROR'] as const;
+/** Opens on warnings and errors: the rest is routine (audit: stream lines
+ *  flooded the console), one click away under All. */
+const FILTERS = ['PROBLEMS', 'ALL', ...LEVELS] as const;
+type LogFilter = (typeof FILTERS)[number];
+const PROBLEM_LEVELS: readonly string[] = ['WARNING', 'ERROR'];
+function matches(filter: LogFilter, entry: MonitorLogEntry) {
+  if (filter === 'ALL') return true;
+  if (filter === 'PROBLEMS') return PROBLEM_LEVELS.includes(levelOf(entry));
+  return levelOf(entry) === filter;
+}
 function levelOf(entry: MonitorLogEntry) {
   const level = entry.level.toUpperCase();
   if (level === 'CRITICAL') return 'ERROR';
@@ -406,7 +416,7 @@ function LogConsole({
   writeClipboard?: ClientPlatform['writeClipboard'];
 }) {
   const [entries, setEntries] = useState<MonitorLogEntry[]>(logs.entries);
-  const [level, setLevel] = useState<'ALL' | (typeof LEVELS)[number]>('ALL');
+  const [level, setLevel] = useState<LogFilter>('PROBLEMS');
   const [query, setQuery] = useState('');
   const [follow, setFollow] = useState(true);
   const [collapse, setCollapse] = useState(true);
@@ -466,7 +476,7 @@ function LogConsole({
     const needle = query.trim().toLocaleLowerCase();
     const rows: { entry: MonitorLogEntry; repeats: number }[] = [];
     for (const entry of entries) {
-      if (level !== 'ALL' && levelOf(entry) !== level) continue;
+      if (!matches(level, entry)) continue;
       if (
         needle &&
         !`${entry.logger} ${entry.message} ${entry.exception}`
@@ -512,7 +522,7 @@ function LogConsole({
     <div className="log-console">
       <div className="log-console-bar">
         <div role="group" aria-label="Log levels" className="log-levels">
-          {(['ALL', ...LEVELS] as const).map((item) => (
+          {FILTERS.map((item) => (
             <button
               key={item}
               type="button"
@@ -523,9 +533,15 @@ function LogConsole({
             >
               {item === 'ALL'
                 ? 'All'
-                : item.charAt(0) + item.slice(1).toLowerCase()}
+                : item === 'PROBLEMS'
+                  ? 'Problems'
+                  : item.charAt(0) + item.slice(1).toLowerCase()}
               <span>
-                {item === 'ALL' ? entries.length : (counts[item] ?? 0)}
+                {item === 'ALL'
+                  ? entries.length
+                  : item === 'PROBLEMS'
+                    ? (counts.WARNING ?? 0) + (counts.ERROR ?? 0)
+                    : (counts[item] ?? 0)}
               </span>
             </button>
           ))}
@@ -630,7 +646,18 @@ function LogConsole({
         </ol>
       ) : (
         <InlineEmpty>
-          {entries.length ? 'No lines match.' : 'No log entries yet.'}
+          {!entries.length ? (
+            'No log entries yet.'
+          ) : level === 'PROBLEMS' && !query.trim() ? (
+            <>
+              No warnings or errors.{' '}
+              <Button className="small" onClick={() => setLevel('ALL')}>
+                Show all
+              </Button>
+            </>
+          ) : (
+            'No lines match.'
+          )}
         </InlineEmpty>
       )}
     </div>
