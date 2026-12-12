@@ -135,10 +135,10 @@ test('a new sandbox lends no sign-in until the person switches it on, and says h
     await expect(lend).toContainText('Lent while it runs, never copied');
     await expect(lend).toContainText('Key copied in');
     await expect(
-      lend
-        .getByText('Claude (your Claude plan)')
-        .locator('xpath=ancestor::label'),
-    ).toContainText('Your Claude app’s own sign-in, never copied');
+      lend.getByRole('switch', { name: 'Lend Claude (your Claude plan)' }),
+    ).toHaveAccessibleDescription(
+      'Your Claude app’s own sign-in, never copied',
+    );
     for (const name of [
       'Lend Claude (your Claude plan)',
       'Lend OpenAI API',

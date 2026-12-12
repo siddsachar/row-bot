@@ -3312,38 +3312,94 @@
   margin: 0;
 }
 
-/* Settings › Data: Back up and restore (decision 21). */
-.data-backup-row {
-  padding-block: 8px;
+/* Settings › Data: Back up and restore (decision 21), rows in a card.
+   What follows a row (a result, a review, a restore waiting) is a block of
+   its own in the card. */
+.data-backup-loading {
+  margin: 0;
+  padding: 12px 16px;
 }
-/* On a phone the action goes under its words, or they squeeze into a
-   narrow column beside it. */
-@container settings (max-width: 640px) {
-  .settings-inline-row.data-backup-row {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: start;
-    gap: 8px;
-  }
-}
-/* Data › Import: one folder per line, each as wide as the page. */
-.migration-fields > label {
+.data-backup-review,
+.data-backup-pending,
+.data-backup-result,
+.data-backup > .settings-saved-note,
+.data-backup > .settings-error {
   display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-.migration-fields > .button {
-  justify-self: start;
+  gap: 8px;
+  justify-items: start;
+  margin: 0;
+  padding: 12px 16px;
+  font-size: var(--text-13);
 }
 .data-backup-review,
 .data-backup-pending,
 .data-backup-result {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-  padding: 10px 12px;
-  border-radius: 10px;
   background: var(--surface-hover);
-  font-size: var(--text-13);
+}
+.data-backup .settings-row-status > p {
+  margin: 0;
+}
+/* Data › Import: a disclosure drawn as a card row (icon, label and help,
+   the chevron at its end); the form's rows open under it. */
+.settings-row-disclosure > .disclosure-summary {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  column-gap: 14px;
+  min-height: 60px;
+  padding: 12px 16px;
+  border-radius: 0;
+}
+.settings-row-disclosure > .disclosure-summary > .disclosure-chevron {
+  order: 3;
+}
+/* A row that opens a sheet: the same row, its chevron at the end. */
+.settings-row-open {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 14px;
+  width: 100%;
+  min-height: 60px;
+  padding: 12px 16px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.settings-row-open:hover {
+  background: var(--surface-hover);
+}
+.settings-row-open .settings-row-help {
+  display: block;
+}
+.settings-row-open > svg {
+  color: var(--text-muted);
+}
+.settings-row-disclosure > .disclosure-summary .settings-row-help {
+  display: block;
+}
+.settings-row-disclosure > .disclosure-body {
+  padding: 0;
+}
+/* The form's rows sit under it as sub-rows (as Camera under Vision). */
+.settings-group-surface .settings-row-disclosure .settings-row {
+  padding-inline-start: 62px;
+  background: color-mix(in srgb, var(--surface-raised) 55%, var(--surface));
+}
+/* A folder path gets the row's whole width. */
+.migration-controls
+  .settings-row[data-layout='stacked']
+  > .settings-row-control
+  > .input {
+  flex: 1;
+  width: auto;
+}
+.migration-block {
+  margin: 0;
+  padding: 12px 16px 12px 62px;
+  background: color-mix(in srgb, var(--surface-raised) 55%, var(--surface));
 }
 .data-backup-review p,
 .data-backup-pending p,
@@ -5467,6 +5523,24 @@ button.settings-mcp-server-name:hover {
 }
 
 /* Sandboxes (5.3.1 B4) in Settings › Data: each with its state and icon actions, then a new one. */
+/* In its card, each sandbox is a divided row, and New sandbox sits at the foot. */
+.sandbox-settings .sandbox-list {
+  gap: 0;
+  margin: 0;
+}
+.sandbox-settings .sandbox-list > .sandbox-row {
+  margin-top: -1px;
+  padding: 12px 16px;
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+  border-radius: 0;
+  background: none;
+}
+.sandbox-settings .sandbox-new-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 16px;
+}
 .sandbox-list {
   display: flex;
   flex-direction: column;
@@ -5547,18 +5621,8 @@ button.settings-mcp-server-name:hover {
   gap: var(--space-1) var(--space-2);
   margin-left: auto;
 }
-.sandbox-new {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
-}
-.sandbox-new .field {
-  width: 100%;
-}
-/* The person's sign-ins a new one may use (SB4): one switch each, all on at
-   first, read like the form's other rows rather than a raised settings form. */
-.settings-page-content .sandbox-new fieldset.sandbox-sign-ins,
+/* Try in a sandbox: the person's sign-ins a new one may use (SB4), one switch
+   each, read like the form's other rows rather than a raised settings form. */
 .sandbox-sign-ins {
   display: flex;
   flex-direction: column;
@@ -5569,7 +5633,6 @@ button.settings-mcp-server-name:hover {
   border: 0;
   background: none;
 }
-.settings-page-content .sandbox-new fieldset.sandbox-sign-ins > legend,
 .sandbox-sign-ins > legend {
   float: none;
   margin: 0 0 var(--space-1);

@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
+  Brain,
   AtSign,
   BarChart3,
   BookOpen,
@@ -26,6 +27,7 @@ import {
   Code2,
   Hammer,
   Import,
+  Laptop,
   Lightbulb,
   ListChecks,
   Mail,
@@ -75,7 +77,7 @@ import { appPwaClient } from '../../pwa/client';
 import type { ClientPlatform } from '../../platform';
 import { writeClipboardText } from '../../platform/clipboard';
 import { ModalTask, useNotify } from '../../ui/overlays';
-import { OnYourComputer, usePhone } from '../../ui/on-your-computer';
+import { usePhone } from '../../ui/on-your-computer';
 import ConnectedUpdateControls from './UpdateControls';
 import ConnectedMigrationControls from './MigrationControls';
 import ConnectedDataBackup from './DataBackup';
@@ -6320,6 +6322,7 @@ export function PreferencesSnapshotPanel({
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
   const place = usePlace();
   const phone = usePhone();
+  const importId = useId();
   const lastCheck = checkedAt ?? snapshot.updates.last_check;
   // The host picks the release and installs it: no channel, check time or
   // download details, only the version and who updates it.
@@ -6407,82 +6410,121 @@ export function PreferencesSnapshotPanel({
   if (part === 'data')
     return (
       <div className="stack settings-snapshot-page settings-data-page">
+        {/* Rows in cards, as on every other page (audit J). */}
         {showUpdateControls && (
-          <Section
+          <SettingsGroup
             title="Back up and restore"
-            description={
+            note={
               place.kind === 'this_computer'
                 ? 'A copy of your Row-Bot on this computer, without passwords or sign-ins.'
                 : 'A copy of your conversations, memories, workflows, designs and settings, without passwords or sign-ins.'
             }
-            icon={HardDrive}
             anchor="backup"
           >
             <ConnectedDataBackup host={host} />
-          </Section>
+          </SettingsGroup>
         )}
-        <Section
+        <SettingsGroup
           title="Import from another assistant"
-          description="Bring what another assistant knows about you, or everything it kept. Nothing is written until you confirm."
-          icon={Import}
+          note="Bring what another assistant knows about you, or everything it kept. Nothing is written until you confirm."
           anchor="migration"
         >
           {/* One place to import (audit #9): memories from a chat assistant
               open the same dialog as Memory's Import memories. */}
+          {/* A row that opens its sheet, with a chevron, as Everything
+              from … under it. */}
           {onImportMemories && !phone && (
-            <div
-              className="settings-inline-row"
+            <button
+              type="button"
+              className="settings-divided settings-row-open"
               data-setting-anchor="import-memories"
+              aria-labelledby={`${importId}-memories-name`}
+              aria-describedby={`${importId}-memories`}
+              onClick={onImportMemories}
             >
-              <div>
-                <strong>Memories from ChatGPT, Claude or Gemini</strong>
-                <p>
+              <span
+                className="settings-row-icon"
+                data-tone="neutral"
+                aria-hidden
+              >
+                <Brain size={16} />
+              </span>
+              <span className="settings-row-text">
+                <span
+                  className="settings-row-label"
+                  id={`${importId}-memories-name`}
+                >
+                  Memories from ChatGPT, Claude or Gemini
+                </span>
+                <span className="settings-row-help" id={`${importId}-memories`}>
                   What they know about you, from their export or an answer you
                   paste. You check each one before it is saved.
-                </p>
-              </div>
-              <Hint label="Import memories">
-                <IconButton
-                  label="Import memories"
-                  variant="secondary"
-                  onClick={onImportMemories}
-                >
-                  <Import size={16} aria-hidden />
-                </IconButton>
-              </Hint>
-            </div>
+                </span>
+              </span>
+              <ChevronRight size={16} aria-hidden />
+            </button>
+          )}
+          {/* A phone keeps memory import on the computer, as Memory does
+              (B4); the row says so rather than vanish. */}
+          {onImportMemories && phone && (
+            <SettingsItem
+              icon={<Laptop size={16} aria-hidden />}
+              tone="neutral"
+              label="Memories from ChatGPT, Claude or Gemini"
+              help="Import them on your computer, where you check each one before it is saved."
+              anchor="import-memories"
+            />
           )}
           {/* The import form names the apps it reads from; this line is
               for when there is no form. */}
           {(!showUpdateControls || !snapshot.migration.available) && (
-            <div className="settings-inline-row">
-              <div>
-                <strong>Works with</strong>
-                <p>
-                  {snapshot.migration.available
-                    ? snapshot.migration.sources.join(' and ')
-                    : 'Migration is unavailable on this installation.'}
-                </p>
-              </div>
-            </div>
+            <SettingsItem
+              label="Works with"
+              help={
+                snapshot.migration.available
+                  ? snapshot.migration.sources.join(' and ')
+                  : 'Migration is unavailable on this installation.'
+              }
+            />
           )}
           {/* Most people never import: the form opens on request (U14). It
               reads another assistant's folder on the computer, so a phone
               says to open it there (C3, like Memory's import). */}
           {showUpdateControls && phone && snapshot.migration.available && (
-            <OnYourComputer what="Importing from another assistant">
-              Importing reads another assistant’s folder on the computer.
-            </OnYourComputer>
+            <SettingsItem
+              icon={<Laptop size={16} aria-hidden />}
+              tone="neutral"
+              label={`Everything from ${snapshot.migration.sources.join(' or ')}`}
+              help="Importing reads another assistant’s folder, so it’s on your computer."
+            />
           )}
           {showUpdateControls && !phone && (
             <Disclosure
-              summary={`Everything from ${snapshot.migration.sources.join(' or ')}`}
-              meta="Personality, memories, past chats and more"
+              className="settings-divided settings-row-disclosure"
+              summary={
+                <>
+                  <span
+                    className="settings-row-icon"
+                    data-tone="neutral"
+                    aria-hidden
+                  >
+                    <Import size={16} />
+                  </span>
+                  <span className="settings-row-text">
+                    <span className="settings-row-label">
+                      Everything from {snapshot.migration.sources.join(' or ')}
+                    </span>
+                    <span className="settings-row-help">
+                      Personality, memories, past chats and more
+                    </span>
+                  </span>
+                </>
+              }
             >
               <ConnectedMigrationControls />
             </Disclosure>
           )}
-        </Section>
+        </SettingsGroup>
       </div>
     );
   return (

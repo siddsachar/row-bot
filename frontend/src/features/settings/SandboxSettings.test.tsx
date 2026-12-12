@@ -133,14 +133,16 @@ it('lends a new sandbox only the sign-ins the person switches on, none by defaul
     'Models on this computer work without a sign-in.',
   );
   expect(
-    within(lend).getByText('ChatGPT / Codex').closest('label'),
-  ).toHaveTextContent('Lent while it runs, never copied');
+    within(lend).getByRole('switch', { name: 'Lend ChatGPT / Codex' }),
+  ).toHaveAccessibleDescription('Lent while it runs, never copied');
   expect(
-    within(lend).getByText('OpenAI API').closest('label'),
-  ).toHaveTextContent('Key copied in');
+    within(lend).getByRole('switch', { name: 'Lend OpenAI API' }),
+  ).toHaveAccessibleDescription('Key copied in');
   expect(
-    within(lend).getByText('Claude (your Claude plan)').closest('label'),
-  ).toHaveTextContent('Your Claude app’s own sign-in, never copied');
+    within(lend).getByRole('switch', {
+      name: 'Lend Claude (your Claude plan)',
+    }),
+  ).toHaveAccessibleDescription('Your Claude app’s own sign-in, never copied');
   // Nothing is lent or copied until the person switches it on.
   for (const toggle of within(lend).getAllByRole('switch'))
     expect(toggle).not.toBeChecked();
