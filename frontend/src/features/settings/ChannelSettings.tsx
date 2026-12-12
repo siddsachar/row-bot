@@ -14,7 +14,6 @@ import {
   Field,
   Input,
   Menu,
-  SettingRow,
   Toggle,
   type MenuAction,
 } from '../../ui/primitives';
@@ -22,7 +21,12 @@ import { ModalTask } from '../../ui/overlays';
 import { QrCode } from '../../ui/QrCode';
 import { AppLink } from '../../ui/app-link';
 import { humanizeToken } from '../../ui/format';
-import { SettingsSummary, SummaryChip } from './anatomy';
+import {
+  SettingsGroup,
+  SettingsItem,
+  SettingsSummary,
+  SummaryChip,
+} from './anatomy';
 import { ConnectSheet, CopyValue, type ConnectStep } from './ConnectSheet';
 import { CHANNEL_GUIDES, START_NOTES } from './connect-guides';
 
@@ -623,11 +627,12 @@ export default function ChannelSettings({
     const id = `channel-${channel.channel_id}-${field.key}`;
     const silent = field.key === 'voice_replies' && voiceSpeaks === false;
     return (
-      <SettingRow
+      <SettingsItem
         key={field.key}
         label={field.label}
-        htmlFor={id}
-        description={
+        layout="inline"
+        bind={false}
+        help={
           silent ? (
             <>
               No voice can speak yet, so answers stay text.{' '}
@@ -1033,43 +1038,62 @@ export default function ChannelSettings({
               aria-hidden
             />
           </summary>
+          {/* Card rows, as on every other Settings page (audit #8): the
+              steps in one card, the switches and paired accounts in their
+              own. */}
           <div className="settings-account-content stack">
-            {(channel.configured === true ||
-              channel.source.kind === 'plugin') && (
-              <p>
-                {channel.configured === true
-                  ? activityLabels[channel.activity]
-                  : ''}
-                {channel.configured === true && channel.source.kind === 'plugin'
-                  ? ' · '
-                  : ''}
-                {channel.source.kind === 'plugin' ? 'Plugin channel' : ''}
-              </p>
-            )}
-            {channel.capabilities.length > 0 && (
-              <p>{capabilityWords(channel.capabilities)}</p>
-            )}
-            {channel.public_address && (
-              // A channel that needs a public address opened the tunnel
-              // itself (parity row 41); no per-channel switch.
-              <p className="connect-reachable">
-                Reachable at{' '}
-                <CopyValue
-                  value={channel.public_address}
-                  label={`${channel.display_name} address`}
-                />
-              </p>
-            )}
-            {channel.reachability_problem && (
-              <p role="status" className="settings-help">
-                {channel.reachability_problem}
-              </p>
-            )}
-            <ConnectSheet
+            <SettingsGroup
               title={`Connect ${channel.display_name}`}
-              steps={channelSteps(channel)}
-            />
-            {switches(channel).map((field) => switchRow(channel, field))}
+              note={
+                channel.capabilities.length > 0
+                  ? capabilityWords(channel.capabilities)
+                  : undefined
+              }
+              className="settings-channel-connect"
+            >
+              {(channel.configured === true ||
+                channel.source.kind === 'plugin') && (
+                <p className="settings-divided settings-channel-line">
+                  {channel.configured === true
+                    ? activityLabels[channel.activity]
+                    : ''}
+                  {channel.configured === true &&
+                  channel.source.kind === 'plugin'
+                    ? ' · '
+                    : ''}
+                  {channel.source.kind === 'plugin' ? 'Plugin channel' : ''}
+                </p>
+              )}
+              {channel.public_address && (
+                // A channel that needs a public address opened the tunnel
+                // itself (parity row 41); no per-channel switch.
+                <p className="settings-divided settings-channel-line connect-reachable">
+                  Reachable at{' '}
+                  <CopyValue
+                    value={channel.public_address}
+                    label={`${channel.display_name} address`}
+                  />
+                </p>
+              )}
+              {channel.reachability_problem && (
+                <p
+                  role="status"
+                  className="settings-divided settings-channel-line settings-help"
+                >
+                  {channel.reachability_problem}
+                </p>
+              )}
+              <ConnectSheet
+                title={`Steps to connect ${channel.display_name}`}
+                titleHidden
+                steps={channelSteps(channel)}
+              />
+            </SettingsGroup>
+            {switches(channel).length > 0 && (
+              <SettingsGroup title="Replies">
+                {switches(channel).map((field) => switchRow(channel, field))}
+              </SettingsGroup>
+            )}
             {extraFields(channel).length > 0 && (
               <details className="settings-plugin-details">
                 <summary>More settings</summary>
@@ -1081,30 +1105,32 @@ export default function ChannelSettings({
               </details>
             )}
             {channel.paired_identities.length > 0 && (
-              <div className="stack">
-                <h4>Paired accounts</h4>
+              <SettingsGroup title="Paired accounts">
                 {channel.paired_identities.map((identity) => (
-                  <div className="actions" key={identity.identity_id}>
-                    <span>
-                      {identity.display_name || 'Paired account'} (
-                      {identity.hint})
-                    </span>
-                    <Button
-                      disabled={locked}
-                      onClick={() =>
-                        void requestReview(
-                          channel,
-                          'revoke',
-                          null,
-                          identity.identity_id,
-                        )
-                      }
-                    >
-                      Revoke {identity.display_name || identity.hint}
-                    </Button>
-                  </div>
+                  <SettingsItem
+                    key={identity.identity_id}
+                    label={identity.display_name || 'Paired account'}
+                    help={identity.hint}
+                    layout="inline"
+                    bind={false}
+                    control={
+                      <Button
+                        disabled={locked}
+                        onClick={() =>
+                          void requestReview(
+                            channel,
+                            'revoke',
+                            null,
+                            identity.identity_id,
+                          )
+                        }
+                      >
+                        Revoke {identity.display_name || identity.hint}
+                      </Button>
+                    }
+                  />
                 ))}
-              </div>
+              </SettingsGroup>
             )}
           </div>
         </details>

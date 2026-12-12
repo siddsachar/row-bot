@@ -2741,6 +2741,10 @@
 .settings-page-content .settings-account-content {
   padding: 0 4px 14px 36px;
 }
+/* A chat app's cards take the page's width, as on other pages (audit #8). */
+.settings-page-content .settings-channel-page .settings-account-content {
+  padding: 0 0 14px;
+}
 
 /* Agent profiles and goals. */
 .settings-page-content .profile-library-toolbar {
@@ -5388,6 +5392,24 @@ button.settings-mcp-server-name:hover {
 }
 .settings-account-guide .connect-sheet {
   padding: 4px 16px 16px 62px;
+}
+/* A chat app's connect steps in their card (audit #8): one step per
+   hairline-divided block, its control in place. */
+.settings-channel-connect .connect-sheet {
+  padding: 4px 16px;
+}
+.settings-channel-connect .connect-steps {
+  gap: 0;
+}
+.settings-channel-connect .connect-steps > li {
+  padding-block: 12px;
+}
+.settings-channel-connect .connect-steps > li + li {
+  border-top: 1px solid var(--border-hairline);
+}
+.settings-channel-line {
+  margin: 0;
+  padding: 12px 16px;
 }
 .settings-account-guide .connect-steps > li + li {
   padding-top: 10px;

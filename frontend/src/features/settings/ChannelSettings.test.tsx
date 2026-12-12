@@ -115,7 +115,10 @@ it('loads only redacted passive status and does not review or execute', async ()
   expect(
     screen.getByText(/Saved via channel keyring \(fp:synthetic\)/),
   ).toBeVisible();
-  expect(screen.getAllByText(/Synthetic person/)[0]).toHaveTextContent('…3456');
+  // A paired account is a row: its name, and the hint under it.
+  const paired = screen.getByRole('region', { name: 'Paired accounts' });
+  expect(paired).toHaveTextContent('Synthetic person');
+  expect(paired).toHaveTextContent('…3456');
   expect(screen.getByLabelText(/Bot token/)).toHaveValue('');
   // Capabilities read as words, never raw tokens (U59).
   expect(screen.getByText('Text messages only. Buttons too.')).toBeVisible();
