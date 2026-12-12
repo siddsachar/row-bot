@@ -18,7 +18,7 @@ Open **Settings**, then choose **Voice** in the **Models** group, or search for 
 ## Controls
 
 - **Talk** chooses what listens to you (**Listen with**): Whisper on the computer running Row-Bot (the default), or a cloud speech service with your own key: **Deepgram Nova-3**, **AssemblyAI Realtime**, **OpenAI Live Transcribe** or **Gemini Transcribe Live**. Each cloud choice shows its approximate price a minute, says your voice goes to that company while you talk, and says **needs key** until its key is saved. Deepgram and AssemblyAI keys are added right there (**Add**); OpenAI and Google use the key in **Settings › Models › Providers**. **Live captions** shows your words while you speak.
-- **When you pause** sets how soon Row-Bot answers after you stop speaking: **Give me time to think**, **Balanced** (the default) or **Answer quickly**.
+- **When you pause** sets how soon Row-Bot answers after you stop speaking: **Give me time**, **Balanced** (the default) or **Answer quickly**.
 - **Push to talk** makes Row-Bot listen only while you hold **Hold to talk** in the voice bar, or hold **Space** while you aren't typing in Row-Bot's window. With it on, the Windows app adds **Hold a key to talk** (**Off**, the default, **Ctrl + Alt + Space**, **Ctrl + Shift + Space** or **F13**): that key works while voice is open, even when another app is in front. It is kept on this computer. The Mac app doesn't offer it yet.
 - **On a phone** says when a phone stops listening (see [Phones](/docs/voice-and-buddy/#home-and-phones)).
 - **Faster speech models** (under **Talk**) lists the speech models Row-Bot can download for Talk, with the one recommended for this computer first and why: **Moonshine Base** (111 MB, English) on a processor or a Mac, **Nemotron Speech Streaming** (464 MB, English) on an NVIDIA graphics card the speech runtime can use. A faster speech model writes your words down as you speak, so your side of the captions appears live and Row-Bot answers sooner after you stop. Nothing downloads until you press **Download**; the button names the size, the row shows progress, **Stop** keeps what arrived and the next **Download** resumes it. A finished download becomes what Talk listens with. **Remove** deletes a model (Talk goes back to Whisper if it was using it). **Talk listens with** chooses between Whisper and the models you downloaded. Whisper stays available, and Dictate keeps using Whisper.
@@ -42,7 +42,7 @@ Talk and Dictate start from a chat's composer or Home's Ask box, not the compact
 ## Common Workflow
 
 1. Use Dictate first if you want to review text before sending.
-2. Use Talk for a spoken conversation: Row-Bot answers when you pause, and you can talk over it to interrupt. If it answers before you have finished, set **When you pause** to **Give me time to think**, or turn on **Push to talk**.
+2. Use Talk for a spoken conversation: Row-Bot answers when you pause, and you can talk over it to interrupt. If it answers before you have finished, set **When you pause** to **Give me time**, or turn on **Push to talk**.
 3. For Talk, download the faster speech model recommended for this computer; Whisper stays the default until you do. Install and select SenseVoice Small when you want the optional FunASR engine.
 4. Treat the SenseVoice install as a deliberate approximately 940 MB ModelScope download. After verification, normal transcription stays local and cache-only.
 5. Choose Live voice from a chat's Talk menu when you want the most natural conversation and accept that audio goes to that provider, at its price.
@@ -84,4 +84,4 @@ The [generated Settings Controls reference](/docs/reference/generated/settings-c
 - If SenseVoice is missing or invalid, use its install or reinstall action in Voice settings. Source installs also require the `voice` extra.
 - SenseVoice is unavailable on Intel macOS because the required CPU PyTorch and Torchaudio wheels are not published for that runtime; use local Whisper there.
 - If a Live voice provider is unavailable, add its API key in Providers.
-- If Talk answers before you have finished, set **When you pause** to **Give me time to think**, turn on **Push to talk**, or use Dictate.
+- If Talk answers before you have finished, set **When you pause** to **Give me time**, turn on **Push to talk**, or use Dictate.

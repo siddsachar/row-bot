@@ -19,7 +19,6 @@ import {
 import {
   SavedSetting,
   SegmentedSetting,
-  SelectSetting,
   SwitchSetting,
   type SettingsMutationIO,
 } from '../settings/SettingsSnapshotPanels';
@@ -611,7 +610,7 @@ export default function LearningSettings({
         ))}
       </SettingsGroup>
       <SettingsGroup title="Changes and spending" anchor="learning-apply">
-        <SelectSetting
+        <SegmentedSetting
           mutation={mutation}
           field="apply_mode"
           label="Using changes"
