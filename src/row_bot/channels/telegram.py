@@ -3029,7 +3029,8 @@ class TelegramChannel(Channel):
                 field_type="password",
                 storage="env",
                 env_key="TELEGRAM_BOT_TOKEN",
-                help_text="Bot token from @BotFather",
+                # No helper: the connect guide's step says it comes from @BotFather.
+                help_text="",
             ),
             ConfigField(
                 key="user_id",

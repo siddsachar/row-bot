@@ -61,6 +61,11 @@ const page: ChannelPage = {
   ],
 };
 
+async function openMenu(trigger: HTMLElement) {
+  fireEvent.pointerDown(trigger, { button: 0 });
+  return screen.findAllByRole('menuitem');
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;
@@ -150,28 +155,66 @@ it('says what a channel carries in one short line, both ways first', async () =>
   ).toBeVisible();
 });
 
-it('keeps credential input write-only and clears it after one-click save', async () => {
+it('connects in one click: saves the write-only token, then starts (audit #3)', async () => {
   const props = options();
   render(<ChannelSettings {...props} />);
   await openSyntheticChannel();
+  // No Save or Clear per field: one Connect for the whole form.
+  expect(screen.queryByRole('button', { name: /^Save Bot token/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Clear Bot token/ })).toBeNull();
   const input = await screen.findByLabelText(/Bot token/);
   fireEvent.change(input, { target: { value: 'private-replacement-token' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save Bot token' }));
-  await screen.findByText('Channel action completed.');
-  expect(props.review).toHaveBeenCalledWith(
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Connect Synthetic Slack' }),
+  );
+  await waitFor(() => expect(props.execute).toHaveBeenCalledTimes(2));
+  expect(props.review.mock.calls.map(([payload]) => payload)).toEqual([
     expect.objectContaining({
       operation: 'configure',
       field_key: 'bot_token',
       value: 'private-replacement-token',
     }),
-    expect.any(AbortSignal),
-  );
+    expect.objectContaining({ operation: 'start', field_key: null }),
+  ]);
   expect(
     screen.queryByText('private-replacement-token'),
   ).not.toBeInTheDocument();
-  expect(props.execute).toHaveBeenCalledTimes(1);
   expect(input).toHaveValue('');
-  expect(props.session.hasRetained()).toBe(false);
+  await waitFor(() => expect(props.session.hasRetained()).toBe(false));
+});
+
+it('keeps Stop and Clear in the ⋯ menu, and offers Save changes once running', async () => {
+  const props = options();
+  props.load.mockResolvedValue({
+    ...page,
+    items: [{ ...page.items[0], running: true }],
+  });
+  render(<ChannelSettings {...props} />);
+  await openSyntheticChannel();
+  expect(
+    screen.queryByRole('button', { name: 'Connect Synthetic Slack' }),
+  ).toBeNull();
+  fireEvent.change(await screen.findByLabelText(/Bot token/), {
+    target: { value: 'private-new-token' },
+  });
+  expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+  await openMenu(
+    screen.getByRole('button', { name: 'More for Synthetic Slack' }),
+  );
+  expect(
+    screen.getByRole('menuitem', { name: 'Stop Synthetic Slack' }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Clear Bot token' }));
+  await waitFor(() =>
+    expect(props.review).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: 'configure',
+        field_key: 'bot_token',
+        value: null,
+      }),
+      expect.any(AbortSignal),
+    ),
+  );
 });
 
 it('retains an uncertain original and checks it without another review', async () => {
@@ -186,7 +229,7 @@ it('retains an uncertain original and checks it without another review', async (
   render(<ChannelSettings {...props} />);
   await openSyntheticChannel();
   fireEvent.click(
-    await screen.findByRole('button', { name: 'Start Synthetic Slack' }),
+    await screen.findByRole('button', { name: 'Connect Synthetic Slack' }),
   );
   const retry = await screen.findByRole('button', {
     name: 'Check original channel action',
@@ -267,7 +310,9 @@ it('tombstones private drafts and ignores a late execution after auth loss', asy
   fireEvent.change(await screen.findByLabelText(/Bot token/), {
     target: { value: 'private-late-token' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Save Bot token' }));
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Connect Synthetic Slack' }),
+  );
   await waitFor(() => expect(props.execute).toHaveBeenCalledOnce());
   const command = props.execute.mock.calls[0][0];
   act(() => props.session.dispose());
@@ -320,11 +365,11 @@ it('shows WhatsApp’s live link code while it waits for a scan and resets only 
   render(<ChannelSettings {...props} loadLink={loadLink} />);
   const panel = await screen.findByLabelText('WhatsApp channel');
   fireEvent.click(panel.querySelector('summary')!);
-  // Not "Stopped" with Start enabled: it waits for the scan.
+  // Not "Stopped" with Connect offered: it waits for the scan.
   expect(panel.querySelector('summary')).toHaveTextContent(
     'Waiting for a scan',
   );
-  expect(screen.getByRole('button', { name: 'Start WhatsApp' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Connect WhatsApp' })).toBeNull();
   expect(
     await screen.findByRole('img', { name: 'WhatsApp link code' }),
   ).toBeVisible();
@@ -474,4 +519,56 @@ it('shows the voice-note reply switch with the channel and saves it on a tap', a
     }),
     expect.anything(),
   );
+});
+
+it('keeps the voice-note reply off until a voice can speak, and says where to get one', async () => {
+  const props = options();
+  props.load.mockResolvedValue(telegramWithSwitch(true, 'Needs a voice.'));
+  render(<ChannelSettings {...props} voiceSpeaks={false} />);
+  fireEvent.click((await screen.findByText('Telegram')).closest('summary')!);
+
+  const toggle = screen.getByRole('switch', {
+    name: 'Reply to voice notes with a voice note',
+  });
+  expect(toggle).not.toBeChecked();
+  expect(toggle).toBeDisabled();
+  expect(
+    screen.getByText(/No voice can speak yet, so answers stay text/),
+  ).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Install a voice' })).toHaveAttribute(
+    'href',
+    '/app-v2/settings/voice',
+  );
+});
+
+it('says nothing about messages or saved fields before a channel is set up', async () => {
+  const props = options();
+  const setUp = telegramWithSwitch(false, '');
+  const [telegram] = setUp.items;
+  props.load.mockResolvedValue({
+    ...setUp,
+    items: [
+      {
+        ...telegram,
+        configured: false,
+        activity: 'none',
+        fields: [
+          {
+            ...telegram.fields[0],
+            key: 'bot_token',
+            label: 'Bot token',
+            field_type: 'password',
+            configured: false,
+            source: '',
+            value: null,
+          },
+        ],
+      },
+    ],
+  });
+  render(<ChannelSettings {...props} />);
+  fireEvent.click((await screen.findByText('Telegram')).closest('summary')!);
+  expect(await screen.findByLabelText(/Bot token/)).toBeVisible();
+  expect(screen.queryByText(/No messages in since/)).toBeNull();
+  expect(screen.queryByText(/Not saved/)).toBeNull();
 });

@@ -92,6 +92,7 @@ import {
   ToolSettingsUnreadable,
   TrackerDangerAction,
   UtilitiesSnapshotPanel,
+  voiceCanSpeak,
   type SettingsMutationIO,
   type SettingsPage,
   SettingsDraftOwner,
@@ -434,6 +435,11 @@ export default function SettingRoute() {
           }
           loadLink={controller.channelLink}
           only={builtIn[2]}
+          voiceSpeaks={
+            settingsSnapshot?.voice
+              ? voiceCanSpeak(settingsSnapshot.voice)
+              : undefined
+          }
         />
       );
     if (kind === 'skill' && skillsOwner?.get())

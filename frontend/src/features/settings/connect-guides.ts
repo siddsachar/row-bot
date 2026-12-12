@@ -94,9 +94,9 @@ export const CHANNEL_GUIDES: Record<string, GuideStep[]> = {
 
 /** What starting a channel does, per channel, in one sentence. */
 export const START_NOTES: Record<string, string> = {
-  sms: 'Start SMS. Twilio needs a public address, so Row-Bot opens your tunnel and points your number at it.',
+  sms: 'Connect SMS. Twilio needs a public address, so Row-Bot opens your tunnel and points your number at it.',
   whatsapp:
-    'Start WhatsApp. The first start installs its bridge (about 30 seconds), then shows a code to scan.',
+    'Connect WhatsApp. The first time installs its bridge (about 30 seconds), then shows a code to scan.',
 };
 
 /** Where Google, X, GitHub and Microsoft are set up (parity row 45). */

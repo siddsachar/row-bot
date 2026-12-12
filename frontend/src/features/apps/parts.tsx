@@ -177,7 +177,10 @@ export function useAppCatalog() {
   return value;
 }
 
-export const categories: [AppView['category'], string][] = [
+/** "Chat apps" is not a catalog category: it is every app you can chat with Row-Bot through. */
+export const CHAT_APPS = 'chat';
+export const categories: [AppView['category'] | typeof CHAT_APPS, string][] = [
+  [CHAT_APPS, 'Chat apps'],
   ['productivity', 'Productivity'],
   ['developer', 'Developer'],
   ['data', 'Data'],

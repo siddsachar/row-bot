@@ -2109,6 +2109,13 @@ function cloudSpeech(snapshot: SettingsSnapshot['voice'], id: string) {
   return snapshot.cloud_speech?.find((option) => option.id === id) ?? null;
 }
 
+/** A voice can speak answers: Kokoro installed, or the chosen cloud voice with its key. */
+export function voiceCanSpeak(snapshot: SettingsSnapshot['voice']): boolean {
+  const provider = snapshot.runtime.speech_output_provider;
+  if (provider === 'local') return snapshot.tts.installed;
+  return Boolean(cloudSpeech(snapshot, provider)?.key_saved);
+}
+
 /** "About $0.005 a minute (Deepgram’s prices, 23 Nov 2026)". */
 function cloudPrice(option: CloudSpeech) {
   return `${option.price.charAt(0).toUpperCase()}${option.price.slice(1)} (${option.company}’s prices, ${option.price_checked})`;
