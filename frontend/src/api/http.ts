@@ -872,6 +872,9 @@ export class HttpTransport implements ClientTransport {
   saveVideoBrand(brand: VideoBrand) {
     return wire.saveVideoBrand(this.base, this.session(), brand);
   }
+  appearance(signal?: AbortSignal) {
+    return wire.getAppearance(this.base, this.session(), signal);
+  }
   saveAppearance(choice: wire.AppearancePreference) {
     return wire.saveAppearance(this.base, this.session(), choice);
   }

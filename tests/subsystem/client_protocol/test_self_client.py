@@ -170,6 +170,23 @@ def test_a_setting_change_card_comes_only_from_the_setting_tool_and_only_with_an
     assert "setting_change" not in other
 
 
+def test_a_download_row_bot_offers_reads_as_a_download_card_not_a_setting_change(monkeypatch):
+    """Set up voice from a chat (5.5.1) asks what it downloads, how big and from where, like the other downloads."""
+    from row_bot import self_settings
+    from row_bot.application.approval_projection import project_approval_context
+    from row_bot.voice import setup as voice_setup
+
+    monkeypatch.setattr(voice_setup, "missing", lambda: [
+        voice_setup.Part("kokoro", "Kokoro voice", "about 337 MB", "GitHub", "spoken replies and Read aloud")])
+    proposed = self_settings.BY_ID["voice_setup"].prepare(self_settings.BY_ID["voice_setup"], "now")
+
+    card = project_approval_context(self_settings.approval_payload(proposed))
+
+    assert card["question"] == "Set up voice? Row-Bot downloads the Kokoro voice (about 337 MB)."
+    assert "Kokoro voice (about 337 MB, from GitHub)" in card["reason"]
+    assert card["risk_class"] == "medium" and "setting_change" not in card
+
+
 def test_a_settled_setting_step_carries_its_change_for_the_card():
     from row_bot.application.conversation_traces import specialize_tool_result
 

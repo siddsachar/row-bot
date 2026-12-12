@@ -104,9 +104,6 @@ def voice_consent(tool: str, purpose: str) -> tuple[str, str]:
     return "", line
 
 
-_WHISPER_SIZES = {"tiny": "about 39 MB", "base": "about 74 MB", "small": "about 244 MB", "medium": "about 769 MB"}
-
-
 def speech_model_consent(tool: str) -> tuple[str, str]:
     """(refusal, approval line): the Whisper speech model, downloaded the first time a transcript needs it after
     the person agrees (by the approval level), as Row-Bot's voice is. Nothing to ask when it's there."""
@@ -116,8 +113,10 @@ def speech_model_consent(tool: str) -> tuple[str, str]:
     voice = get_voice_service()
     if voice.whisper_model_available():
         return "", ""
+    from row_bot.voice.setup import WHISPER_SIZE_WORDS
+
     model = f"Whisper {voice.whisper_size}"
-    size = _WHISPER_SIZES.get(voice.whisper_size, "a few hundred MB")
+    size = WHISPER_SIZE_WORDS.get(voice.whisper_size, "a few hundred MB")
     refusal, line = approval_check(
         {"tool": tool, "label": "Download the speech model",
          "question": f"Transcribing needs the speech model ({model}, {size}) from Hugging Face. Download it now?",
