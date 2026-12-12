@@ -252,6 +252,12 @@ def _browser_smoke(specs: tuple[str, ...]) -> CommandSpec:
     return _browser("browser-smoke", "--project=chromium-desktop", "--project=chromium-buddy-overlay", *_specs(*specs))
 
 
+def _engine_smoke(engine: str, specs: tuple[str, ...]) -> CommandSpec:
+    """The browser smoke specs on Firefox or WebKit (the Buddy overlay is Chromium only)."""
+    return _browser(f"browser-{engine}", f"--project={engine}-desktop",
+                    *_specs(*(spec for spec in specs if spec != "buddy-overlay")), engine=engine)
+
+
 def smoke_shard(shard: str) -> tuple[str, ...]:
     """The browser smoke specs one CI job runs for ROW_BOT_TEST_SHARD=k/N.
 
@@ -352,14 +358,8 @@ COMMANDS: dict[str, CommandSpec] = {
     "browser-nightly-apps": _browser("browser-nightly-apps", *NIGHTLY_RETRY, "--project=chromium-desktop", *_specs(*BROWSER_APPS_SPECS)),
     "browser-nightly-dedicated": _browser("browser-nightly-dedicated", *NIGHTLY_RETRY, *BROWSER_DEDICATED_PROJECTS),
     "browser-nightly-phone": _browser("browser-nightly-phone", *NIGHTLY_RETRY, "--project=chromium-phone", *_specs(*BROWSER_PHONE_SPECS)),
-    "browser-firefox": _browser(
-        "browser-firefox", "--project=firefox-desktop", *_specs(*(s for s in BROWSER_SMOKE_SPECS if s != "buddy-overlay")),
-        engine="firefox",
-    ),
-    "browser-webkit": _browser(
-        "browser-webkit", "--project=webkit-desktop", *_specs(*(s for s in BROWSER_SMOKE_SPECS if s != "buddy-overlay")),
-        engine="webkit",
-    ),
+    "browser-firefox": _engine_smoke("firefox", BROWSER_SMOKE_SPECS),
+    "browser-webkit": _engine_smoke("webkit", BROWSER_SMOKE_SPECS),
     "browser-budgets": _browser("browser-budgets", "--project=chromium-desktop", *_specs(*BROWSER_BUDGET_SPECS)),
 }
 
@@ -485,9 +485,12 @@ def commands_for_tier(tier: str, changed_files: list[str] | None = None) -> list
         return changed_commands(changed_files or [])
     if tier not in TIER_COMMANDS:
         raise KeyError(f"unknown tier: {tier}")
-    # CI splits the browser smoke set across jobs, as it splits the python tier.
-    if tier == "browser-smoke" and (shard := os.environ.get("ROW_BOT_TEST_SHARD", "").strip()):
-        return [_browser_smoke(smoke_shard(shard))]
+    # CI splits the browser smoke set across jobs, as it splits the python tier, on every engine.
+    if shard := os.environ.get("ROW_BOT_TEST_SHARD", "").strip():
+        if tier == "browser-smoke":
+            return [_browser_smoke(smoke_shard(shard))]
+        if tier in {"browser-firefox", "browser-webkit"}:
+            return [_engine_smoke(tier.removeprefix("browser-"), smoke_shard(shard))]
     return _dedupe_commands(TIER_COMMANDS[tier])
 
 
