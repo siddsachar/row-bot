@@ -776,9 +776,6 @@ export default function Home({
                 onRefresh={reloadMonitor}
                 loadHealth={identity ? loadHealth : undefined}
                 onRunDiagnosis={() => controller.systemDiagnosis()}
-                onSetHourlyChecks={(enabled) =>
-                  controller.setHourlyConnectionChecks(enabled)
-                }
                 startupWarnings={startupWarnings}
                 attention={attention?.problems ?? NO_PROBLEMS}
                 onFixed={reloadMonitor}

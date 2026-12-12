@@ -731,6 +731,13 @@ export const settingsRows: SettingsRow[] = [
   },
   {
     leaf: 'system',
+    anchor: 'connection-checks',
+    label: 'Check connections every hour',
+    keywords:
+      'hourly connection checks network diagnosis monitor internet providers accounts privacy',
+  },
+  {
+    leaf: 'system',
     anchor: 'contacts',
     label: 'What else Row-Bot contacts',
     keywords:

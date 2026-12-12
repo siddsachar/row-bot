@@ -2618,6 +2618,12 @@ it.each<SettingsLeafId>([
         last_sent_on: null,
         can_delete: false,
       }),
+      // ...and whether connections are checked hourly (moved from Monitor).
+      systemHealth: async () => ({
+        schema_version: 1,
+        hourly_network_checks: true,
+        checks: [],
+      }),
     };
     // Any other read stays pending: only the page's own rows matter here.
     const pending = (values: Record<string, unknown>) =>
