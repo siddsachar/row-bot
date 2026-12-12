@@ -208,6 +208,11 @@ _ACTION_FAILURES = {
 _LOG = logging.getLogger(__name__)
 # Cua Driver's checks log only why they failed, one line, so the log can name the cause (R23).
 _SAY_WHY = {("system", "computer_use.check"), ("system", "computer_use.test")}
+# What to do next when an action failed; a check of something on this computer isn't about the connection (R23).
+_ACTION_REMEDIATION = {
+    ("system", "computer_use.check"): "Try again. Settings › System › Logs says why.",
+    ("system", "computer_use.test"): "Try again. Settings › System › Logs says why.",
+}
 _TEXT_FIELDS = {
     ("voice", "runtime.talk_model"): 128,
     ("voice", "runtime.dictation_model"): 128,
@@ -1336,7 +1341,9 @@ def execute_settings_update(
                 "action_result": {
                     "code": "failed",
                     "message": failure,
-                    "remediation": "Check your connection and try again. Settings › System › Logs says why.",
+                    "remediation": _ACTION_REMEDIATION.get(
+                        (intent["page"], intent["field"]),
+                        "Check your connection and try again. Settings › System › Logs says why."),
                 },
             }
     return admissions.complete_command(owner_id, key, result)
