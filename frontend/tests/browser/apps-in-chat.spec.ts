@@ -176,6 +176,21 @@ test('accounts, channels and key tools are apps, set up in their own scoped sett
     ['tavily', 'Tavily web search', 'Tavily web search'],
   ] as const) {
     await page.goto(`/app-v2/settings/apps/${app}`);
+    if (app !== 'tavily') {
+      // The only way to its app, not set up yet: it opens straight into
+      // its owner's own page, scoped to it alone, and Back is the library.
+      await expect(page).toHaveURL(/edit=1/);
+      await expect(
+        app === 'telegram'
+          ? page.locator('details[open]').filter({ hasText: 'Telegram' })
+          : page.getByText(editor).first(),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('link', { name: 'Back', exact: true }),
+      ).toHaveAttribute('href', '/app-v2/settings/apps');
+      await screenshot(page, testInfo, `app-${app}-settings`);
+      continue;
+    }
     await expect(
       page.getByRole('heading', { name: heading, exact: true, level: 3 }),
     ).toBeVisible();
@@ -192,20 +207,15 @@ test('accounts, channels and key tools are apps, set up in their own scoped sett
       await screenshot(page, testInfo, `app-${app}`);
     }
     await expect(page.getByText(/Built in/).first()).toBeVisible();
-    if (app !== 'tavily') await screenshot(page, testInfo, `app-${app}`);
     await page.getByRole('button', { name: 'Set up', exact: true }).click();
     await expect(page).toHaveURL(/edit=1/);
     // Its owner's own page, scoped to it alone.
-    await expect(
-      app === 'telegram'
-        ? page.locator('details[open]').filter({ hasText: 'Telegram' })
-        : page.getByText(editor).first(),
-    ).toBeVisible();
+    await expect(page.getByText(editor).first()).toBeVisible();
     await screenshot(page, testInfo, `app-${app}-settings`);
   }
-  // The old pages open the apps.
+  // The old pages open the apps, and so their setup.
   await page.goto('/app-v2/settings/channels#telegram');
-  await expect(page).toHaveURL(/\/settings\/apps\/telegram$/);
+  await expect(page).toHaveURL(/channel%3Atelegram&edit=1$/);
   await page.goto('/app-v2/settings/accounts#google');
-  await expect(page).toHaveURL(/\/settings\/apps\/google$/);
+  await expect(page).toHaveURL(/account%3Agoogle&edit=1$/);
 });
