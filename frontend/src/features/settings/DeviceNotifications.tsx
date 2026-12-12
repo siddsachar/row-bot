@@ -6,7 +6,8 @@ import {
   type AccessPushStatus,
 } from '../../api/access';
 import { clientError } from '../../api/errors';
-import { SettingRow, Toggle } from '../../ui/primitives';
+import { Toggle } from '../../ui/primitives';
+import { SettingsGroup, SettingsItem } from './anatomy';
 
 /** What this browser offers for notifications; injected in tests. */
 export type PushBrowser = {
@@ -120,28 +121,26 @@ export default function DeviceNotifications({
   // it; it can be changed once the saved value has been read.
   const showDetails = status?.showDetails ?? true;
   const details = (
-    <div data-setting-anchor="notification-details">
-      <SettingRow
-        label="Show details in notifications"
-        htmlFor={detailsId}
-        description={
-          showDetails
-            ? 'Notifications show what they’re about. Your phone’s lock-screen preview setting decides whether they show while it’s locked.'
-            : 'Notifications say only “Row-Bot is waiting for you”.'
-        }
-        control={
-          <Toggle
-            id={detailsId}
-            label="Show details in notifications"
-            checked={showDetails}
-            disabled={!status || busy}
-            onChange={(event) =>
-              void changeDetails(event.currentTarget.checked)
-            }
-          />
-        }
-      />
-    </div>
+    <SettingsItem
+      anchor="notification-details"
+      label="Show details in notifications"
+      layout="inline"
+      help={
+        showDetails
+          ? 'Notifications show what they’re about. Your phone’s lock-screen preview setting decides whether they show while it’s locked.'
+          : 'Notifications say only “Row-Bot is waiting for you”.'
+      }
+      bind={false}
+      control={
+        <Toggle
+          id={detailsId}
+          label="Show details in notifications"
+          checked={showDetails}
+          disabled={!status || busy}
+          onChange={(event) => void changeDetails(event.currentTarget.checked)}
+        />
+      }
+    />
   );
 
   async function changeDetails(next: boolean) {
@@ -206,10 +205,15 @@ export default function DeviceNotifications({
   // The computer running Row-Bot has its own window: only the details switch.
   if (!status || (!status.available && status.reason === 'this_computer'))
     return (
-      <div className="device-notifications" data-setting-anchor="notifications">
-        {details}
+      <SettingsGroup
+        title="Notifications"
+        anchor="notifications"
+        surface={false}
+        className="device-notifications"
+      >
+        <div className="settings-group-surface">{details}</div>
         {failure}
-      </div>
+      </SettingsGroup>
     );
 
   const blocked = browser.supported && browser.permission() === 'denied';
@@ -262,23 +266,31 @@ export default function DeviceNotifications({
     );
 
   return (
-    <div className="device-notifications" data-setting-anchor="notifications">
-      <SettingRow
-        label="Notifications on this device"
-        htmlFor={id}
-        description={why || DEVICE_NOTICE_WORDS}
-        control={
-          <Toggle
-            id={id}
-            label="Notifications on this device"
-            checked={on}
-            disabled={Boolean(why) || busy}
-            onChange={(event) => void change(event.currentTarget.checked)}
-          />
-        }
-      />
-      {details}
+    <SettingsGroup
+      title="Notifications"
+      anchor="notifications"
+      surface={false}
+      className="device-notifications"
+    >
+      <div className="settings-group-surface">
+        <SettingsItem
+          label="Notifications on this device"
+          layout="inline"
+          help={why || DEVICE_NOTICE_WORDS}
+          bind={false}
+          control={
+            <Toggle
+              id={id}
+              label="Notifications on this device"
+              checked={on}
+              disabled={Boolean(why) || busy}
+              onChange={(event) => void change(event.currentTarget.checked)}
+            />
+          }
+        />
+        {details}
+      </div>
       {failure}
-    </div>
+    </SettingsGroup>
   );
 }

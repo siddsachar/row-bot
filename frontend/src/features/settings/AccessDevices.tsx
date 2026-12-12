@@ -19,6 +19,7 @@ import {
   Skeleton,
 } from '../../ui/primitives';
 import { When } from '../../ui/When';
+import { SettingsGroup } from './anatomy';
 import { usePhone } from '../../ui/on-your-computer';
 
 function ipv4(address: string): number[] | null {
@@ -147,23 +148,13 @@ export default function AccessDevices({
 
   const listed = devices?.filter(signedIn) ?? [];
   return (
-    <section
-      className="settings-section-flat access-devices"
-      aria-labelledby="access-devices-title"
-      data-setting-anchor="devices"
+    <SettingsGroup
+      title="Your devices"
+      note="Phones and computers signed in to Row-Bot. Sign one out to cut it off at once."
+      anchor="devices"
+      surface={false}
+      className="access-devices"
     >
-      <header className="settings-section-head">
-        <span className="settings-section-icon" aria-hidden>
-          <Laptop size={16} aria-hidden />
-        </span>
-        <div className="settings-section-text">
-          <h3 id="access-devices-title">Your devices</h3>
-          <p>
-            Phones and computers signed in to Row-Bot. Sign one out to cut it
-            off at once.
-          </p>
-        </div>
-      </header>
       {error && (
         <ErrorState
           title="Devices unavailable"
@@ -178,11 +169,13 @@ export default function AccessDevices({
       )}
       {!devices && !error ? <Skeleton label="Loading devices" /> : null}
       {devices && listed.length === 0 && (
-        <InlineEmpty>
-          {phone
-            ? 'No devices yet. Connect one under Advanced.'
-            : 'No devices yet. Connect one above.'}
-        </InlineEmpty>
+        <div className="settings-group-surface">
+          <InlineEmpty>
+            {phone
+              ? 'No devices yet. Connect one under Advanced.'
+              : 'No devices yet. Connect one above.'}
+          </InlineEmpty>
+        </div>
       )}
       {listed.length > 0 && (
         <EntityList label="Your devices">
@@ -276,6 +269,6 @@ export default function AccessDevices({
           </Button>
         </form>
       )}
-    </section>
+    </SettingsGroup>
   );
 }

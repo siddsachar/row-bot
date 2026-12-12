@@ -3451,8 +3451,14 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.access-connect-start {
-  padding: 4px 0 2px;
+/* No devices yet, on its card (K). */
+.access-devices > .settings-group-surface > .inline-empty {
+  padding: 12px 16px;
+}
+/* The connect steps on their card (K). */
+.access-connect > .access-steps.settings-group-surface {
+  margin: 0;
+  padding: 16px;
 }
 .access-steps {
   display: grid;
