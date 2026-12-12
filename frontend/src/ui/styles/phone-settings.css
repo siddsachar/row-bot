@@ -170,6 +170,13 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
 }
+/* The ⋯ lines up with the page's first line: its 44px target would otherwise
+   centre it between the first two. */
+.settings-shell[data-mode='page']
+  .settings-pane-summary
+  > .settings-page-menu:only-child {
+  margin-block-start: -12px;
+}
 
 /* Appearance: the theme first. */
 .phone-settings-appearance-theme {

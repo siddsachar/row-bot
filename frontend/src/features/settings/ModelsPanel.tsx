@@ -892,7 +892,8 @@ export default function ModelsPanel({
         anchor="limits"
         meta="How much Row-Bot sends at once, and long work"
       >
-        <SettingsGroup label="Cloud models">
+        {/* One list, divided like every card: the reading limit, then long work's. */}
+        <SettingsGroup label="Limits">
           <SettingsItem
             label="Cloud reading limit"
             anchor="reading-limit"
@@ -965,53 +966,54 @@ export default function ModelsPanel({
               </div>
             )}
           </SettingsItem>
-        </SettingsGroup>
-        {agents ? (
-          <SettingsGroup label="Limits for long work" anchor="long-work">
-            {agentFields.map(({ key, label, help }) => (
+          {agents ? (
+            <>
+              {agentFields.map(({ key, label, help }, index) => (
+                <SettingsItem
+                  key={key}
+                  anchor={index === 0 ? 'long-work' : undefined}
+                  label={label}
+                  help={help}
+                  control={
+                    <Input
+                      type="number"
+                      min={ZERO_OFF.has(key) ? 0 : 1}
+                      max={key === 'goal_max_turns' ? 1000 : 1000000}
+                      step={1}
+                      value={agentDraft[key] ?? ''}
+                      onChange={(event) =>
+                        setAgentDraft((value) => ({
+                          ...value,
+                          [key]: event.target.value,
+                        }))
+                      }
+                      onBlur={commitAgents}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') commitAgents();
+                      }}
+                    />
+                  }
+                />
+              ))}
               <SettingsItem
-                key={key}
-                label={label}
-                help={help}
+                label="Recommended limits"
+                help="Changes apply to new runs."
+                bind={false}
                 control={
-                  <Input
-                    type="number"
-                    min={ZERO_OFF.has(key) ? 0 : 1}
-                    max={key === 'goal_max_turns' ? 1000 : 1000000}
-                    step={1}
-                    value={agentDraft[key] ?? ''}
-                    onChange={(event) =>
-                      setAgentDraft((value) => ({
-                        ...value,
-                        [key]: event.target.value,
-                      }))
-                    }
-                    onBlur={commitAgents}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') commitAgents();
-                    }}
-                  />
+                  <Button
+                    variant="secondary"
+                    disabled={!!busy}
+                    onClick={() => void saveAgents(true)}
+                  >
+                    Restore recommended defaults
+                  </Button>
                 }
               />
-            ))}
-            <SettingsItem
-              label="Recommended limits"
-              help="Changes apply to new runs."
-              bind={false}
-              control={
-                <Button
-                  variant="secondary"
-                  disabled={!!busy}
-                  onClick={() => void saveAgents(true)}
-                >
-                  Restore recommended defaults
-                </Button>
-              }
-            />
-          </SettingsGroup>
-        ) : (
-          <Skeleton label="Loading agent limits" />
-        )}
+            </>
+          ) : (
+            <Skeleton label="Loading agent limits" />
+          )}
+        </SettingsGroup>
       </SettingsAdvanced>
       <SettingsGroup
         title="Catalog"
