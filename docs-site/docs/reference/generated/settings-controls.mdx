@@ -8,7 +8,7 @@ import GeneratedNotice from '@site/src/components/GeneratedNotice';
 # Settings Controls
 
 <!-- generated-from: frontend/src/features/settings/model.ts -->
-<!-- inventory-hash: a6ba7c8000d3953c -->
+<!-- inventory-hash: 3f0d0f947a900925 -->
 
 <GeneratedNotice source="frontend/src/features/settings/model.ts" />
 
@@ -173,6 +173,14 @@ Security: Adding a skill turns it on; scripts inside a skill never run when it i
 | Find or add skills | your skills library hub browse discover public clawhub install | `/app-v2/settings/skills#skill-library` | `frontend/src/features/settings/model.ts#skill-library` |
 | Create a skill | new write make own | `/app-v2/settings/skills/new` | `frontend/src/features/settings/model.ts#new-skill` |
 
+## Payments Controls
+
+Group: Capabilities. Open in Row-Bot: `/app-v2/settings/payments`. Guide: [/docs/settings/payments](/docs/settings/payments).
+
+Security: Row-Bot pays only with your OK in Row-Bot's own app, within your monthly limit; it never sees or keeps card or bank numbers, and chat apps can't approve a payment.
+
+_This page has no individually searchable settings._
+
 ## Apps Controls
 
 Group: Connections. Open in Row-Bot: `/app-v2/settings/apps`. Guide: [/docs/settings/apps](/docs/settings/apps).
@@ -243,6 +251,15 @@ Group: System. Open in Row-Bot: `/app-v2/settings/updates`. Guide: [/docs/operat
 | Setting | Search keywords | Open in Row-Bot | Source |
 | --- | --- | --- | --- |
 | Update channel | beta stable | `/app-v2/settings/updates#updates.channel` | `frontend/src/features/settings/model.ts#updates.channel` |
+
+## Storage Controls
+
+Group: System. Open in Row-Bot: `/app-v2/settings/storage`. Guide: [/docs/operations/](/docs/operations/).
+
+| Setting | Search keywords | Open in Row-Bot | Source |
+| --- | --- | --- | --- |
+| Models and runtimes location | move models downloads another drive folder disk space | `/app-v2/settings/storage#downloads-location` | `frontend/src/features/settings/model.ts#downloads-location` |
+| What Row-Bot keeps | free up space size backups logs caches chats videos sandboxes | `/app-v2/settings/storage#storage-areas` | `frontend/src/features/settings/model.ts#storage-areas` |
 
 ## Data Controls
 
