@@ -449,6 +449,25 @@ class _EnvironmentShim:
         os.environ[name] = value
 
 
+# A published page that tries what a prompt-injected deck would: script the Row-Bot window that
+# opened it, and read the origin's storage. It reports what it reached in its title.
+_PUBLISHED_PROBE = """<!doctype html><html><head><meta charset="utf-8"><title>probe</title></head><body><script>
+var out = {origin: self.origin};
+try { out.opener = window.opener ? (window.opener.document.title, 'reached') : 'none'; } catch (e) { out.opener = 'blocked'; }
+try { window.localStorage.getItem('row-bot'); out.storage = 'open'; } catch (e) { out.storage = 'blocked'; }
+document.title = 'probe:' + JSON.stringify(out);
+</script></body></html>"""
+
+
+@app.post("/__published_fixture/probe")
+def published_probe(x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot.designer.publish import ensure_published_dir
+
+    (ensure_published_dir() / "isolation-probe.html").write_text(_PUBLISHED_PROBE, encoding="utf-8")
+    return {"path": "/published/isolation-probe.html"}
+
+
 @app.post("/__pay4_fixture/preview")
 def pay4_preview(body: dict, x_fixture_token: str = Header(default="")) -> dict:
     """Turn the Payments preview on with a fresh payments folder, history and (optionally) Link; or off."""
