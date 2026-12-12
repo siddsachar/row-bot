@@ -131,7 +131,13 @@ export type SkillReceipt = {
   code: string | null;
 };
 type Attempt = { command: SkillCommand; review: SkillReview };
-type Editor = { mode: 'create' | 'edit'; name: string; fields: SkillFields };
+type Editor = {
+  mode: 'create' | 'edit';
+  name: string;
+  fields: SkillFields;
+  /** A new skill's name shows as a field once the person asks to change it. */
+  nameShown?: boolean;
+};
 type State = {
   active: boolean;
   page: SkillPage | null;
@@ -156,6 +162,26 @@ const SKILL_NAME_HELP =
   'Lowercase letters, numbers and underscores, starting with a letter (e.g. weekly_review).';
 const skillNameInvalid = (name: string) =>
   name.length > 0 && !SKILL_NAME.test(name);
+/**
+ * A new skill's name is a field when the person asks to change it, when it
+ * can't be used, or when none comes from the display name ("日本").
+ */
+const nameFieldShown = (editor: Editor) =>
+  editor.mode === 'create' &&
+  (Boolean(editor.nameShown) ||
+    skillNameInvalid(editor.name) ||
+    (Boolean(editor.fields.display_name.trim()) && !editor.name));
+/** A new skill's name, made from its display name ("Weekly review" → weekly_review). */
+const skillNameFrom = (display: string) =>
+  display
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^[^a-z]+/, '')
+    .replace(/_+$/, '')
+    .slice(0, 64)
+    .replace(/_+$/, '');
 
 function SkillNameHelp({ id, name }: { id: string; name: string }) {
   const invalid = skillNameInvalid(name);
@@ -592,6 +618,12 @@ export default function SkillsSettings({
   const changeField = (name: keyof SkillFields, value: string) => {
     const editor = session.getSnapshot().editor;
     if (!editor) return;
+    // A new skill's name follows its display name until the person changes it.
+    const follows =
+      name === 'display_name' &&
+      editor.mode === 'create' &&
+      (!editor.name ||
+        editor.name === skillNameFrom(editor.fields.display_name));
     const fields = {
       ...editor.fields,
       [name]:
@@ -602,7 +634,14 @@ export default function SkillsSettings({
               .filter(Boolean)
           : value,
     };
-    session.update({ editor: { ...editor, fields }, reviewed: null });
+    session.update({
+      editor: {
+        ...editor,
+        fields,
+        ...(follows ? { name: skillNameFrom(value) } : {}),
+      },
+      reviewed: null,
+    });
   };
   const locked = !state.active || Boolean(state.busy || state.pending);
 
@@ -1077,7 +1116,43 @@ export default function SkillsSettings({
           <h2>
             {state.editor.mode === 'create' ? 'Create skill' : 'Edit skill'}
           </h2>
-          {state.editor.mode === 'create' && (
+          <Field label="Display name">
+            <Input
+              maxLength={128}
+              value={state.editor.fields.display_name}
+              onChange={(event) =>
+                changeField('display_name', event.target.value)
+              }
+            />
+          </Field>
+          {/* Made from the display name; a field only when asked for, or
+              when no usable name comes from it (audit, Skills). */}
+          {state.editor.mode === 'create' && !nameFieldShown(state.editor) && (
+            <p className="settings-help skill-name-line">
+              {state.editor.name ? (
+                <>
+                  Saved as <code>{state.editor.name}</code>
+                </>
+              ) : (
+                'Its name is made from the display name.'
+              )}{' '}
+              <Button
+                variant="ghost"
+                className="small"
+                aria-label="Change skill name"
+                onClick={() =>
+                  session.update({
+                    editor: state.editor
+                      ? { ...state.editor, nameShown: true }
+                      : null,
+                  })
+                }
+              >
+                Change
+              </Button>
+            </p>
+          )}
+          {nameFieldShown(state.editor) && (
             <>
               <Field label="Skill name">
                 <Input
@@ -1091,7 +1166,11 @@ export default function SkillsSettings({
                   onChange={(event) =>
                     session.update({
                       editor: state.editor
-                        ? { ...state.editor, name: event.target.value }
+                        ? {
+                            ...state.editor,
+                            name: event.target.value,
+                            nameShown: true,
+                          }
                         : null,
                       reviewed: null,
                     })
@@ -1101,15 +1180,6 @@ export default function SkillsSettings({
               <SkillNameHelp id="skill-name-help" name={state.editor.name} />
             </>
           )}
-          <Field label="Display name">
-            <Input
-              maxLength={128}
-              value={state.editor.fields.display_name}
-              onChange={(event) =>
-                changeField('display_name', event.target.value)
-              }
-            />
-          </Field>
           <Field label="Icon">
             <Input
               maxLength={32}
