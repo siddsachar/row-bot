@@ -645,19 +645,21 @@ function LogConsole({
           ))}
         </ol>
       ) : (
-        <InlineEmpty>
-          {!entries.length ? (
-            'No log entries yet.'
-          ) : level === 'PROBLEMS' && !query.trim() ? (
-            <>
-              No warnings or errors.{' '}
+        <InlineEmpty
+          className="log-console-empty"
+          action={
+            entries.length && level === 'PROBLEMS' && !query.trim() ? (
               <Button className="small" onClick={() => setLevel('ALL')}>
                 Show all
               </Button>
-            </>
-          ) : (
-            'No lines match.'
-          )}
+            ) : undefined
+          }
+        >
+          {!entries.length
+            ? 'No log entries yet.'
+            : level === 'PROBLEMS' && !query.trim()
+              ? 'No warnings or errors.'
+              : 'No lines match.'}
         </InlineEmpty>
       )}
     </div>
