@@ -77,6 +77,76 @@ test('a how-to links each setting to its row, cites its guide, and Row-Bot’s c
   await bothThemes(page, testInfo, 'self-chip-opened');
 });
 
+async function lookFixture(page: Page, state: 'keep' | 'release') {
+  const token = process.env.ROW_BOT_BROWSER_CONTROL_TOKEN;
+  const base = process.env.ROW_BOT_BROWSER_BASE_URL;
+  if (!token || !base) throw new Error('Use the isolated browser runner');
+  const response = await page.request.post(`/__look_fixture/${state}`, {
+    headers: { 'X-Fixture-Token': token, Origin: new URL(base).origin },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
+test('the look changed from a chat shows at once, and Undo puts it back', async ({
+  page,
+}, testInfo) => {
+  const html = page.locator('html');
+  await lookFixture(page, 'keep');
+  try {
+    for (const [width, height, size] of [
+      [1440, 900, 'desktop'],
+      [390, 844, 'phone'],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await newConversation(page);
+      await expect(html).toHaveAttribute('data-theme', 'light');
+      await send(page, 'Switch to dark mode look change fixture');
+      const card = page.getByRole('group', { name: 'Changed Light or dark' });
+      await expect(card).toContainText('Changed Light or dark to Dark');
+      // The server's live update, not a reload: the window follows the saved look.
+      await expect(html).toHaveAttribute('data-theme', 'dark');
+      await screenshot(page, testInfo, `look-from-chat-${size}-dark`);
+
+      await card
+        .getByRole('button', { name: 'Undo: back to Light', exact: true })
+        .click();
+      await expect(
+        page.getByRole('group', { name: 'Undone: Light or dark' }),
+      ).toBeVisible();
+      await expect(html).toHaveAttribute('data-theme', 'light');
+      await screenshot(page, testInfo, `look-undone-${size}-light`);
+    }
+  } finally {
+    await lookFixture(page, 'release');
+  }
+});
+
+test('a provider not connected yet gets a Connect card that opens it in Models', async ({
+  page,
+}, testInfo) => {
+  for (const [width, height, size] of [
+    [1440, 900, 'desktop'],
+    [390, 844, 'phone'],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await newConversation(page);
+    await send(page, 'Use GPT-5.5 connect provider fixture');
+    const card = page.getByRole('group', { name: 'Connect OpenAI API' });
+    await expect(card).toContainText('Your key never appears in this chat');
+    await bothThemes(page, testInfo, `connect-provider-card-${size}`);
+    await card.getByRole('button', { name: 'Connect OpenAI API' }).click();
+    await expect(page).toHaveURL(/\/settings\/models\?provider=openai$/);
+    const sheet = page.getByRole('dialog', { name: 'OpenAI API' });
+    // The form, once the key's status has loaded: never the loading bars.
+    await expect(
+      sheet.getByRole('heading', { name: 'OpenAI API key' }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(sheet.getByRole('textbox', { name: 'API key' })).toBeVisible();
+    await expect(sheet.getByRole('status', { name: /Loading/ })).toHaveCount(0);
+    await bothThemes(page, testInfo, `connect-provider-sheet-${size}`);
+  }
+});
+
 test('a setting change is asked in words, with its row and Not now', async ({
   page,
 }, testInfo) => {

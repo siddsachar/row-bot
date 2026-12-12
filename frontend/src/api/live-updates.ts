@@ -32,6 +32,8 @@ import type { LiveFrame } from './types';
  *   a rule, a draft or an Activity line.
  * - `skill_offers`: "Save as a skill": an offer under a reply made or
  *   dismissed, a draft written or edited, or saved or rejected.
+ * - `appearance`: the look saved, in Settings in any window or by Row-Bot
+ *   from a chat, so every open window shows it.
  *
  * Subscribe with `controller.live.subscribe(topic, onChange)`, which returns
  * an unsubscribe, or in a component with `useLiveUpdate(topics, onChange)`
@@ -54,7 +56,8 @@ export type LiveTopic =
   | 'learning'
   | 'proactive'
   | 'skill_offers'
-  | 'waits';
+  | 'waits'
+  | 'appearance';
 
 /** How often a screen re-reads anyway, for when the live stream is unavailable. */
 export const LIVE_FALLBACK_MS = 60_000;

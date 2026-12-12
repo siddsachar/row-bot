@@ -3392,7 +3392,8 @@
           "enum": [
             "",
             "accounts",
-            "channels"
+            "channels",
+            "models"
           ],
           "title": "Settings Page",
           "type": "string"
