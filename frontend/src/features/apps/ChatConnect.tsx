@@ -1,3 +1,4 @@
+import { MessageCircle } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useRuntime } from '../../runtime';
@@ -34,7 +35,12 @@ export default function ChatConnect({
       </span>
       <ul className="chat-connect-apps">
         {apps.map((app) => (
-          <SuggestedApp key={app.item_id} app={app} onContinue={onContinue} />
+          <SuggestedApp
+            key={app.item_id}
+            app={app}
+            choice={apps.length > 1}
+            onContinue={onContinue}
+          />
         ))}
       </ul>
     </div>
@@ -43,9 +49,12 @@ export default function ChatConnect({
 
 function SuggestedApp({
   app,
+  choice,
   onContinue,
 }: {
   app: TraceAppRef;
+  /** One of several: each says what it does, and none is pushed as the answer. */
+  choice: boolean;
   onContinue(): void;
 }) {
   const { controller } = useRuntime();
@@ -65,10 +74,13 @@ function SuggestedApp({
   }, [load]);
   const entry = detail?.entry;
   const place = usePlace();
+  // A channel by its own name ("Slack channel"): talking to Row-Bot from the app, beside connecting it.
+  const channel = itemId.startsWith('builtin:channel:');
   const name = placedName(
-    entry ? entry.app?.name || entry.name : app.name,
+    entry ? (channel ? entry.name : entry.app?.name || entry.name) : app.name,
     place,
   );
+  const variant = choice ? 'secondary' : 'primary';
   const control = usePlan({ itemId, revision: '', name }, (plan) => {
     // Set up from the catalog: follow the app to what it became.
     if (plan.installed_id && plan.installed_id !== itemId)
@@ -90,9 +102,19 @@ function SuggestedApp({
   return (
     <li className="chat-connect-app" aria-label={label}>
       <div className="chat-connect-row">
-        <AppIcon icon={entry?.icon ?? app.icon} size={32} />
+        <span className="chat-connect-icon">
+          <AppIcon icon={entry?.icon ?? app.icon} size={32} />
+          {channel && (
+            <span className="chat-connect-badge" aria-hidden>
+              <MessageCircle size={11} />
+            </span>
+          )}
+        </span>
         <span className="chat-connect-text">
           <strong>{name}</strong>
+          {choice && entry?.description && (
+            <span className="chat-connect-about">{entry.description}</span>
+          )}
           <span className="app-card-meta">
             {entry && <Publisher entry={entry} />}
             {status && (
@@ -127,7 +149,7 @@ function SuggestedApp({
             !['none', 'try'].includes(action.kind) ? (
             // Part of Row-Bot: it is set up in its own settings.
             <Link
-              className="button primary"
+              className={`button ${variant}`}
               to={`${idPath('app', itemId)}&edit=1`}
             >
               {action.label}
@@ -136,7 +158,7 @@ function SuggestedApp({
             !['none', 'try'].includes(action.kind) &&
             !control.plan ? (
             <Button
-              variant="primary"
+              variant={variant}
               disabled={control.busy}
               onClick={() => void control.review('', action.label)}
             >

@@ -209,3 +209,39 @@ test('accounts, channels and key tools are apps, set up in their own scoped sett
   await page.goto('/app-v2/settings/accounts#google');
   await expect(page).toHaveURL(/\/settings\/apps\/google$/);
 });
+
+test('connecting Slack offers its app and, beside it, the Slack channel to talk to Row-Bot from there', async ({
+  page,
+  context,
+}, testInfo) => {
+  await blockFixtureServiceWorkers(context);
+  for (const [width, height, size] of [
+    [1440, 900, 'desktop'],
+    [390, 844, 'phone'],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await newConversation(page);
+    await send(page, 'connect fixture Slack');
+    const card = page.getByRole('group', { name: 'Apps to connect' });
+    await expect(
+      card.getByRole('listitem', { name: 'Slack', exact: true }),
+    ).toBeVisible();
+    const app = card.getByRole('listitem', { name: 'Slack', exact: true });
+    await expect(app).toContainText('Slack workspace search');
+    await expect(
+      app.getByRole('button', { name: 'Connect', exact: true }),
+    ).not.toHaveClass(/primary/);
+    const channel = card.getByRole('listitem', { name: 'Slack channel' });
+    await expect(channel).toContainText('Talk to Row-Bot from Slack.');
+    // Part of Row-Bot: set up in its own settings.
+    await expect(
+      channel.getByRole('link', { name: 'Set up', exact: true }),
+    ).toBeVisible();
+    await assertNoOverflow(page);
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await screenshot(page, testInfo, `chat-connect-slack-${size}-${scheme}`);
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+  }
+});
