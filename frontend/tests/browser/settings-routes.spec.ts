@@ -301,9 +301,9 @@ test('Settings groups list every page, and search finds pages and rows', async (
     .getByRole('link', { name: 'Dream Cycle', exact: true })
     .click();
   await expect(page).toHaveURL(
-    new RegExp(`${settingsPath('preferences')}#dream-cycle$`),
+    new RegExp(`${settingsPath('knowledge')}#dream-cycle$`),
   );
-  await waitForSettings(page, 'Preferences');
+  await waitForSettings(page, 'Memory');
   await expect(
     page.locator('[data-setting-anchor="dream-cycle"]'),
   ).toBeInViewport();
@@ -786,4 +786,26 @@ test('Leaving Tools takes its sections with it (B183)', async ({
     page.getByRole('heading', { name: 'Custom tools', exact: true }),
   ).toHaveCount(0);
   expect(duplicateKeys).toEqual([]);
+});
+
+test('the Dream Cycle lives in Memory, and its old address lands on a link to it (audit #9)', async ({
+  page,
+}, info) => {
+  await page.goto('/app-v2/settings/preferences#dream-cycle');
+  await waitForSettings(page, 'Preferences');
+  const link = page.getByRole('link', { name: 'Open Dream Cycle in Memory' });
+  await expect(link).toBeInViewport();
+  await screenshot(page, info, 'dream-cycle-old-address');
+  await link.click();
+  await expect(page).toHaveURL(/\/settings\/knowledge#dream-cycle$/);
+  await waitForSettings(page, 'Memory');
+  const group = page.getByRole('region', {
+    name: 'Overnight tidy-up',
+    exact: true,
+  });
+  await expect(group).toBeInViewport();
+  await expect(
+    group.getByRole('switch', { name: /Dream Cycle/ }),
+  ).toBeVisible();
+  await screenshot(page, info, 'dream-cycle-in-memory');
 });

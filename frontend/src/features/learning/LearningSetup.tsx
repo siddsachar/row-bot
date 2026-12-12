@@ -230,7 +230,7 @@ export function LearningSetupSheet({
                   snapshot.quiet_hours.window_end,
                 )}{' '}
                 (shared with Dream Cycle).{' '}
-                <Link to="/settings/preferences#dream-cycle" onClick={onLeave}>
+                <Link to="/settings/knowledge#dream-cycle" onClick={onLeave}>
                   Change
                 </Link>
               </p>

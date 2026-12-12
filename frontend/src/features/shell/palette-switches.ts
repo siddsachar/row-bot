@@ -73,7 +73,7 @@ const SWITCHES: readonly SwitchDefinition[] = [
     label: 'Dream Cycle',
     verb: 'is',
     phrases: ['dream cycle', 'dreaming', 'overnight memory'],
-    href: '/settings/preferences#dream-cycle',
+    href: '/settings/knowledge#dream-cycle',
     page: 'preferences',
     field: 'dream_cycle.enabled',
     read: (snapshot) =>
