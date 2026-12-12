@@ -804,6 +804,8 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     // A product card's facts and photos (J3), read as the card shows.
     || method === 'GET' && /^\/conversations\/[^/]+\/products\/prod-[0-9a-f]{10}(?:\/images\/\d+)?$/.test(path)
     || method === 'GET' && path === '/boards'
+    // A guide Row-Bot cited, opened in its sheet by the person's click.
+    || method === 'GET' && /^\/guides\/page(?:\?|$)/.test(path)
     || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
   // Following a computer-use session (about once a second) is observation.

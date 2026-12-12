@@ -3547,7 +3547,8 @@ def create_router(
     @router.get("/guides/page")
     async def guide_page(request: Request, route: str) -> JSONResponse:
         """One of Row-Bot's guides, from the copy this install ships."""
-        await session(request)
+        # Opened by the person's click on a cited guide: a view read, never behind background reads.
+        await session(request, lane="view")
         if len(route) > 256:
             raise ProtocolError("invalid_command", 422)
         from row_bot.application.client_self import read_guide_page

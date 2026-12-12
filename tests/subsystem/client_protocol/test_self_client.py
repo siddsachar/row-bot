@@ -87,6 +87,36 @@ def test_a_guide_page_reads_from_the_installed_guides(service, tmp_path, monkeyp
     assert missing.status_code == 404
 
 
+def test_a_cited_guide_opens_after_background_reads_use_up_their_budget(service, tmp_path, monkeypatch):
+    """The person clicked the guide: its page is a view read, never behind background reads."""
+    from fastapi.testclient import TestClient
+
+    from row_bot import guides
+    from row_bot.api.v1.routes import create_client_platform_app
+    from row_bot.api.v1.security import ClientSecurity, ProtocolError
+    from tests.helpers.access import person_window
+
+    root = tmp_path / "docs"
+    (root / "settings").mkdir(parents=True)
+    (root / "settings" / "preferences.mdx").write_text(
+        '---\ntitle: "Settings: Preferences"\n---\n\n## Overnight Tidy-Up\n\nWhen it runs.\n', encoding="utf-8")
+    monkeypatch.setattr(guides, "guides_dir", lambda: root)
+    security = ClientSecurity("fixture-instance", clock=lambda: 10)
+    app = create_client_platform_app(service, security=security, choices=lambda: {"models": [], "capabilities": []},
+                                     session_authenticator=person_window)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234)) as client:
+        handshake, headers = bootstrap(client)
+        current = security._sessions[handshake["client_session_id"]]
+        with pytest.raises(ProtocolError, match="rate_limited"):
+            for _ in range(31):
+                security.rate(current, "query")
+        page = client.get("/api/v1/guides/page", params={"route": "/docs/settings/preferences#overnight-tidy-up"},
+                          headers=headers)
+
+    assert page.status_code == 200, page.text
+    assert page.json()["sections"] == [{"anchor": "overnight-tidy-up", "heading": "Overnight Tidy-Up"}]
+
+
 def test_status_is_written_for_the_person_without_ids_or_paths(service, monkeypatch):
     """G6: /status showed the model's overview, with a line meant for the model and the task database's path.
     W3: the model by its name and why it can't run in plain words; Needs you counts what the sidebar counts
