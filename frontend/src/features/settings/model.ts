@@ -817,7 +817,7 @@ export const settingsRows: SettingsRow[] = [
   // Learning's rows come last, so a search that also finds another page's
   // row ("skills", "model", "limit") lists that page's row first.
   {
-    leaf: 'learning',
+    leaf: 'skills',
     anchor: 'identity.self_improvement_enabled',
     label: 'Create skills while chatting',
     keywords: 'learn new skills self-improvement improve',
