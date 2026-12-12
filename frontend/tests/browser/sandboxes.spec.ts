@@ -75,7 +75,9 @@ test('Settings › Data makes an empty sandbox, with no pack to choose, and dele
 
   // S4: unused for weeks, the idle pass gives a week's notice before deleting it; using it keeps it.
   await fixture(page, '/__l32_fixture/sandboxes-unused');
+  // A reload shows the row again; its button opens the panel.
   await page.reload();
+  await page.getByRole('button', { name: 'Open Sandboxes' }).click();
   await expect(row).toContainText(
     /Unused for weeks: deleted on .+ unless you start it/,
   );
