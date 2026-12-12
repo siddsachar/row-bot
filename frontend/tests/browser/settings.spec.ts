@@ -1745,9 +1745,14 @@ async function expectSession(page: Page, present: boolean) {
     name: 'MCP diagnostics',
     exact: true,
   });
-  await expect(diagnostics).toContainText(`${SYNTHETIC_MCP}: `);
-  if (present) await expect(diagnostics).toContainText('connection present');
-  else await expect(diagnostics).not.toContainText('connection present');
+  // Its own line: other servers a run connected earlier (an app found in a
+  // chat) are listed here too.
+  const own = diagnostics
+    .locator('p')
+    .filter({ hasText: `${SYNTHETIC_MCP}: ` });
+  await expect(own).toHaveCount(1);
+  if (present) await expect(own).toContainText('connection present');
+  else await expect(own).not.toContainText('connection present');
   await page.getByRole('link', { name: 'Back', exact: true }).click();
   await expect(
     page.getByRole('article', { name: SYNTHETIC_MCP, exact: true }),
