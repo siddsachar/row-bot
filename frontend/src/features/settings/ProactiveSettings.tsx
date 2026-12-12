@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   Ban,
   Bell,
+  ChevronRight,
   Clock,
   House,
   MessageCircle,
@@ -38,6 +39,7 @@ import {
 } from '../../ui/primitives';
 import { useNotify } from '../../ui/overlays';
 import {
+  SettingsAdvanced,
   SettingsGroup,
   SettingsItem,
   SettingsStatus,
@@ -51,8 +53,10 @@ import {
 } from '../proactive/proactive-state';
 import {
   EXAMPLE_DAY,
+  KIND_LINES,
   KIND_TILES,
   KIND_WORDS,
+  SOURCE_ICONS,
   LEVEL_LINES,
   PRIVACY_LINE,
   hourWords,
@@ -196,6 +200,23 @@ function LevelPreview({
 }
 
 /** "Last 30 days: 9 shown · 7 opened", only once a kind has been shown. */
+/** What Customise holds, in one line: how many sources and kinds are on. */
+function customiseMeta(settings: {
+  sources: readonly { on: boolean; connected?: boolean | null }[];
+  kinds: readonly { on: boolean }[];
+  wrap?: boolean | null;
+}): string {
+  const sources = settings.sources.filter(
+    (source) => source.connected !== false,
+  );
+  const kinds = [
+    ...settings.kinds.map((kind) => kind.on),
+    Boolean(settings.wrap),
+  ];
+  const on = (list: readonly boolean[]) => list.filter(Boolean).length;
+  return `${on(sources.map((source) => source.on))} of ${sources.length} sources · ${on(kinds)} of ${kinds.length} kinds on`;
+}
+
 export function kindCountWords(kind: ProactiveKindView): string {
   const counts = kind.last_30_days;
   if (!counts?.shown) return '';
@@ -550,6 +571,7 @@ function Activity({
 export default function ProactiveSettings({ io }: { io?: ProactiveIO | null }) {
   const { store, view } = useProactive(io);
   const notify = useNotify();
+  const navigate = useNavigate();
   const [editing, setEditing] = useState('');
   const [channels, setChannels] = useState<TaskDeliveryChannel[]>([]);
   const [preview, setPreview] = useState<ProactivePreview | null>(null);
@@ -707,127 +729,140 @@ export default function ProactiveSettings({ io }: { io?: ProactiveIO | null }) {
             }
           />
         </SettingsGroup>
-        <SettingsGroup
-          title="Sources"
-          anchor="sources"
-          note="Sources come from apps you’ve connected."
+        <SettingsAdvanced
+          summary="Customise what Row-Bot brings up"
+          anchor="customise"
+          meta={customiseMeta(settings)}
         >
-          {settings.sources
-            .filter((source) => source.connected !== false)
-            .map((source) => (
+          <SettingsGroup
+            title="Sources"
+            anchor="sources"
+            note="Sources come from apps you’ve connected."
+          >
+            {settings.sources
+              .filter((source) => source.connected !== false)
+              .map((source) => (
+                <SettingsItem
+                  key={source.id}
+                  icon={SOURCE_ICONS[source.id]}
+                  tone="neutral"
+                  label={source.label}
+                  help={source.privacy}
+                  layout="inline"
+                  control={
+                    <Toggle
+                      label={source.label}
+                      checked={source.on}
+                      onChange={(event) =>
+                        void change({
+                          sources: { [source.id]: event.target.checked },
+                        })
+                      }
+                    />
+                  }
+                />
+              ))}
+            <p className="proactive-privacy proactive-privacy-row">
+              {PRIVACY_LINE}
+            </p>
+          </SettingsGroup>
+          <SettingsGroup title="What to bring up" anchor="kinds">
+            {settings.kinds.map((kind) => (
               <SettingsItem
-                key={source.id}
-                label={source.label}
-                help={source.privacy}
+                key={kind.id}
+                icon={KIND_TILES[kind.id].icon}
+                tone="neutral"
+                label={kind.label}
+                help={KIND_LINES[kind.id]}
                 layout="inline"
+                status={
+                  kind.quieted ? (
+                    <StatusLine
+                      tone="neutral"
+                      action={
+                        <button
+                          type="button"
+                          className="proactive-text-link"
+                          onClick={() =>
+                            void store
+                              .settingsChanged(() =>
+                                store.io.changeSettings({
+                                  kinds: { [kind.id]: false },
+                                }),
+                              )
+                              .then(() =>
+                                change(
+                                  { kinds: { [kind.id]: true } },
+                                  `${kind.label} can speak again`,
+                                ),
+                              )
+                          }
+                        >
+                          Bring back
+                        </button>
+                      }
+                    >
+                      Quieted: you left the last few alone
+                    </StatusLine>
+                  ) : kindCountWords(kind) ? (
+                    <StatusLine tone="neutral">
+                      Last 30 days: {kindCountWords(kind)}
+                    </StatusLine>
+                  ) : null
+                }
                 control={
                   <Toggle
-                    label={source.label}
-                    checked={source.on}
+                    label={kind.label}
+                    checked={kind.on}
                     onChange={(event) =>
                       void change({
-                        sources: { [source.id]: event.target.checked },
+                        kinds: { [kind.id]: event.target.checked },
                       })
                     }
                   />
                 }
               />
             ))}
-          <p className="proactive-privacy proactive-privacy-row">
-            {PRIVACY_LINE}
-          </p>
-        </SettingsGroup>
-        <SettingsGroup title="What to bring up" anchor="kinds">
-          {settings.kinds.map((kind) => (
             <SettingsItem
-              key={kind.id}
-              icon={KIND_TILES[kind.id].icon}
+              anchor="wrap"
+              icon={<Sunset size={16} aria-hidden />}
               tone="neutral"
-              label={kind.label}
+              label="End-of-day wrap"
+              help={`At ${settings.day_end}: what got done and what moved to tomorrow. Off at Quiet, on at Balanced and Eager, unless you choose.`}
               layout="inline"
-              status={
-                kind.quieted ? (
-                  <StatusLine
-                    tone="neutral"
-                    action={
-                      <button
-                        type="button"
-                        className="proactive-text-link"
-                        onClick={() =>
-                          void store
-                            .settingsChanged(() =>
-                              store.io.changeSettings({
-                                kinds: { [kind.id]: false },
-                              }),
-                            )
-                            .then(() =>
-                              change(
-                                { kinds: { [kind.id]: true } },
-                                `${kind.label} can speak again`,
-                              ),
-                            )
-                        }
-                      >
-                        Bring back
-                      </button>
-                    }
-                  >
-                    Quieted: you left the last few alone
-                  </StatusLine>
-                ) : kindCountWords(kind) ? (
-                  <StatusLine tone="neutral">
-                    Last 30 days: {kindCountWords(kind)}
-                  </StatusLine>
-                ) : null
-              }
               control={
                 <Toggle
-                  label={kind.label}
-                  checked={kind.on}
+                  label="End-of-day wrap"
+                  checked={Boolean(settings.wrap)}
                   onChange={(event) =>
-                    void change({ kinds: { [kind.id]: event.target.checked } })
+                    void change(
+                      { wrap: event.target.checked },
+                      event.target.checked
+                        ? 'End-of-day wrap is on'
+                        : 'End-of-day wrap is off',
+                      { wrap: Boolean(settings.wrap) },
+                    )
                   }
                 />
               }
             />
-          ))}
-          <SettingsItem
-            anchor="wrap"
-            icon={<Sunset size={16} aria-hidden />}
-            tone="neutral"
-            label="End-of-day wrap"
-            help={`At ${settings.day_end}: what got done and what moved to tomorrow. Off at Quiet, on at Balanced and Eager, unless you choose.`}
-            layout="inline"
-            control={
-              <Toggle
-                label="End-of-day wrap"
-                checked={Boolean(settings.wrap)}
-                onChange={(event) =>
-                  void change(
-                    { wrap: event.target.checked },
-                    event.target.checked
-                      ? 'End-of-day wrap is on'
-                      : 'End-of-day wrap is off',
-                    { wrap: Boolean(settings.wrap) },
-                  )
-                }
-              />
-            }
-          />
-        </SettingsGroup>
+          </SettingsGroup>
+        </SettingsAdvanced>
         <SettingsGroup title="Away from your desk" anchor="urgent">
           <SettingsItem
             icon={<Smartphone size={16} aria-hidden />}
             tone="neutral"
             label="Phone notifications"
+            layout="inline"
             help="Only when this computer is idle or locked, and only for what can’t wait. What they show is up to Show details in notifications, in Devices & remote access."
             trailing={
-              <Link
-                className="proactive-text-link"
-                to="/settings/access#devices"
+              <IconButton
+                size="sm"
+                label="Open Devices & remote access"
+                onClick={() => navigate('/settings/access#devices')}
               >
-                Devices
-              </Link>
+                <ChevronRight size={16} aria-hidden />
+              </IconButton>
             }
           />
           <SettingsItem
