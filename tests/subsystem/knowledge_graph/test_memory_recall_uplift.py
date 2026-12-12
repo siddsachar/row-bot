@@ -242,7 +242,7 @@ def test_memory_policy_publishes_clear_fallback_warning_with_next_action(tmp_pat
     assert notices[0]["title"] == "Memory search is limited"
     assert "continued" in notices[0]["message"]
     assert not {"lexical", "semantic", "fallback"} & set(" ".join(notifications[0][0]).lower().split())
-    assert notices[0]["action"] == "Open Settings › Documents › Advanced, then under Search model files choose Download."
+    assert notices[0]["action"] == "To fix it, open Settings › Documents › Advanced, then under Search model files choose Download."
     assert notifications[0][1]["toast_type"] == "warning"
     assert notifications[0][1]["sound"] == "none"
 
@@ -256,7 +256,7 @@ def test_a_recall_fallback_is_shown_once_with_the_cause_to_fix_first(tmp_path, m
 
     def _candidates(*_args, diagnostics=None, **_kwargs):
         diagnostics.update({"semantic_status": status["semantic"], "semantic_fallback_code": "memory_index_missing",
-                            "semantic_fallback_detail": "The memory vector index needs a complete rebuild."})
+                            "semantic_fallback_detail": "Memory search needs its index built."})
         return []
 
     monkeypatch.setattr(kg, "retrieve_memory_candidates", _candidates)

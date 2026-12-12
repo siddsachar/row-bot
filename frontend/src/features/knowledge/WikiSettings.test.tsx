@@ -155,7 +155,7 @@ it('saves the enabled switch in one click without rebuilding the vault', async (
   const { io, session } = setup();
   render(<WikiSettings session={session} />);
   const enabled = await screen.findByRole('switch', {
-    name: 'Enable wiki vault',
+    name: 'Publish to a wiki vault',
   });
   // The saved status reflects the completed command.
   const saved = await io.status(new AbortController().signal);
@@ -238,9 +238,7 @@ it('never retries an uncertain command and reconciles only its receipt', async (
   }));
   render(<WikiSettings session={session} />);
   await screen.findByText('Reviewed article');
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Rebuild managed wiki files' }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Rebuild vault files' }));
   await screen.findByText(/couldn't confirm that change/);
   const commandId = session.getSnapshot().pending?.commandId;
   fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
@@ -331,7 +329,7 @@ it('shows the saved wiki vault and counts without authorizing or mutating it', a
     screen.getByRole('button', { name: 'Check vault sync' }),
   ).toBeEnabled();
   expect(
-    screen.getByRole('button', { name: 'Rebuild managed wiki files' }),
+    screen.getByRole('button', { name: 'Rebuild vault files' }),
   ).toBeDisabled();
   expect(
     screen.getByRole('button', { name: 'Open vault folder' }),
@@ -439,6 +437,6 @@ it('on a phone says the vault is a folder chosen on the computer, and keeps sync
     screen.getByRole('button', { name: 'Check vault sync' }),
   ).toBeVisible();
   expect(
-    await screen.findByRole('switch', { name: 'Enable Wiki Vault' }),
+    await screen.findByRole('switch', { name: 'Publish to a wiki vault' }),
   ).toBeVisible();
 });

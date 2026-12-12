@@ -50,6 +50,9 @@ const descriptions: Record<string, string> = {
   access:
     'Use Row-Bot on a phone or another computer, and see what is signed in.',
   updates: 'The version you have and how new ones arrive.',
+  storage:
+    'What Row-Bot keeps on this computer, how much room it takes, and where.',
+  payments: 'How Row-Bot pays when you say yes, and the limits it keeps to.',
   data: 'Back up and restore, import from other assistants, and irreversible clean-up.',
 };
 

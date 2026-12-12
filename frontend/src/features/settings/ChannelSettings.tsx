@@ -202,12 +202,12 @@ export type ChannelSettingsProps = {
 };
 
 const activityLabels: Record<ChannelStatus['activity'], string> = {
-  recent: 'Inbound activity just now',
-  within_hour: 'Inbound activity within the last hour',
-  within_day: 'Inbound activity within the last day',
-  older: 'Earlier inbound activity',
-  none: 'No inbound activity recorded this session',
-  unknown: 'Activity status unavailable',
+  recent: 'Last message in: just now',
+  within_hour: 'Last message in: within the last hour',
+  within_day: 'Last message in: today',
+  older: 'Last message in: earlier',
+  none: 'No messages in since Row-Bot started',
+  unknown: 'Row-Bot can’t tell when the last message came in',
 };
 
 const ownerChannelOrder = new Map(
@@ -585,7 +585,10 @@ export default function ChannelSettings({
     const draftKey = `${channel.channel_id}:${field.key}`;
     return (
       <div className="stack" key={field.key}>
-        <Field label={`New ${field.label}`} hint={field.help_text || undefined}>
+        <Field
+          label={field.configured ? `Replace ${field.label}` : field.label}
+          hint={field.help_text || undefined}
+        >
           <Input
             type={
               field.field_type === 'password'
@@ -860,8 +863,8 @@ export default function ChannelSettings({
               </summary>
               <div className="settings-account-content stack">
                 <p>
-                  The adapter is not loaded, so lifecycle and activity status
-                  have not been inferred.
+                  Row-Bot hasn’t started this channel, so it can’t show yet
+                  whether it’s running or when a message last came in.
                 </p>
                 {channel.capabilities.length > 0 && (
                   <p>{capabilityWords(channel.capabilities)}</p>
@@ -1064,25 +1067,59 @@ export default function ChannelSettings({
 }
 
 // What a channel can carry, in words (U59): never "photo_in, voice_in".
-const CAPABILITIES: Record<string, string> = {
-  text_in: 'receives messages',
-  text_out: 'sends messages',
-  photo_in: 'receives photos',
-  photo_out: 'sends photos',
-  voice_in: 'receives voice notes',
-  voice_out: 'sends voice notes',
-  document_in: 'receives files',
-  document_out: 'sends files',
-  video_in: 'receives videos',
-  video_out: 'sends videos',
-  slash_commands: 'takes slash commands',
+// One short line: what goes both ways, then what goes one way, then extras.
+const MEDIA: ReadonlyArray<readonly [string, string]> = [
+  ['photo', 'photos'],
+  ['voice', 'voice notes'],
+  ['document', 'files'],
+  ['video', 'videos'],
+];
+const EXTRAS: Record<string, string> = {
+  buttons: 'buttons',
+  reactions: 'reactions',
+  slash_commands: 'slash commands',
 };
+// How a reply is drawn, not what the channel carries: never listed.
+const UNSAID = new Set(['text_in', 'text_out', 'streaming', 'typing']);
+
+function listWords(words: string[]) {
+  return words.length > 1
+    ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
+    : words[0];
+}
+
+function capitalised(text: string) {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+}
 
 function capabilityWords(capabilities: readonly string[]) {
-  const words = capabilities.map(
-    (item) => CAPABILITIES[item] ?? humanizeToken(item).toLowerCase(),
-  );
-  if (!words.length) return 'Text messages only.';
-  const text = words.join(', ');
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+  const has = new Set(capabilities);
+  const both: string[] = [];
+  const received: string[] = [];
+  const sent: string[] = [];
+  for (const [kind, noun] of MEDIA) {
+    const inbound = has.has(`${kind}_in`);
+    const outbound = has.has(`${kind}_out`);
+    if (inbound && outbound) both.push(noun);
+    else if (inbound) received.push(noun);
+    else if (outbound) sent.push(noun);
+  }
+  const known = new Set([
+    ...MEDIA.flatMap(([kind]) => [`${kind}_in`, `${kind}_out`]),
+    ...UNSAID,
+  ]);
+  const extras = capabilities
+    .filter((item) => !known.has(item))
+    .map((item) => EXTRAS[item] ?? humanizeToken(item).toLowerCase());
+  const parts = [
+    both.length && `${listWords(both)} both ways`,
+    received.length && `receives ${listWords(received)}`,
+    sent.length && `sends ${listWords(sent)}`,
+  ].filter(Boolean) as string[];
+  const media = parts.length
+    ? `Messages, plus ${parts.join('; ')}.`
+    : 'Text messages only.';
+  return extras.length
+    ? `${media} ${capitalised(listWords(extras))} too.`
+    : media;
 }

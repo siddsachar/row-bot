@@ -1698,7 +1698,7 @@ class WhatsAppChannel(Channel):
             "2. Scan the **QR code** with your phone:\n"
             "   WhatsApp → Settings › Devices & remote access › Link a Device\n"
             "3. Once authenticated, messages will be bridged to Row-Bot\n"
-            "4. (Optional) Set your phone number below for auto-auth"
+            "4. (Optional) Set your phone number below so Row-Bot recognises you"
         )
 
     @property
@@ -1721,11 +1721,11 @@ class WhatsAppChannel(Channel):
         return [
             ConfigField(
                 key="user_phone",
-                label="Your Phone Number (optional)",
+                label="Your phone number (optional)",
                 field_type="text",
                 storage="env",
                 env_key="WHATSAPP_USER_PHONE",
-                help_text="Your phone in E.164 format for auto-auth (or use DM pairing)",
+                help_text="With the country code, so Row-Bot recognises you. Or pair by sending a message first.",
             ),
             voice_replies.voice_replies_field(),
         ]

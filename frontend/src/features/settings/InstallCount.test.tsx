@@ -117,7 +117,7 @@ it('says so when the stats service could not be reached to delete', async () => 
 it('names the set-up that turned install stats off, with no switch', async () => {
   show({ ...sent, available: false, turned_off_here: true, can_delete: false });
   expect(
-    await screen.findByText(/Off on this server \(ROW_BOT_INSTALL_COUNT=0\)/),
+    await screen.findByText(/Off for this installation, by whoever set it up/),
   ).toBeVisible();
   expect(
     screen.queryByRole('switch', { name: 'Share install stats' }),

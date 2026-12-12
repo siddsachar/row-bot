@@ -1844,19 +1844,19 @@ class DiscordChannel(Channel):
         return [
             ConfigField(
                 key="bot_token",
-                label="Bot Token",
+                label="Bot token",
                 field_type="password",
                 storage="env",
                 env_key="DISCORD_BOT_TOKEN",
-                help_text="Bot token from Discord Developer Portal",
+                help_text="From the Discord Developer Portal, under Bot.",
             ),
             ConfigField(
                 key="user_id",
-                label="Your Discord User ID (optional)",
+                label="Your Discord user ID (optional)",
                 field_type="text",
                 storage="env",
                 env_key="DISCORD_USER_ID",
-                help_text="Your Discord user ID for auto-auth (or use DM pairing)",
+                help_text="Lets Row-Bot recognise you straight away. Or pair by sending the bot a direct message.",
             ),
         ]
 

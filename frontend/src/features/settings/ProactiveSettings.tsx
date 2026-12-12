@@ -416,7 +416,7 @@ function Activity({
       .catch((cause) => notify(clientError(cause).message, 'warning'));
   return (
     <SettingsGroup
-      title="Activity"
+      title="Proactive log"
       anchor="activity"
       note="Every check, silent ones too. Kept 30 days on this computer."
       meta={
@@ -672,19 +672,19 @@ export default function ProactiveSettings({ io }: { io?: ProactiveIO | null }) {
         <SettingsGroup title="When" anchor="when" note={offNote}>
           <SettingsItem
             anchor="quiet-hours"
-            label="Quiet hours"
-            help="Nothing reaches you in these hours. Focus and Do Not Disturb are always respected."
+            label="Do not disturb"
+            help="Nothing reaches you between these times. Your computer’s own Focus and Do Not Disturb are respected too."
             bind={false}
             control={
               <span className="proactive-hours">
                 <TimeSelect
-                  label="Quiet hours start"
+                  label="Do not disturb from"
                   value={settings.quiet_start}
                   onChange={(quiet_start) => void change({ quiet_start })}
                 />
                 <span aria-hidden>to</span>
                 <TimeSelect
-                  label="Quiet hours end"
+                  label="Do not disturb until"
                   value={settings.quiet_end}
                   onChange={(quiet_end) => void change({ quiet_end })}
                 />

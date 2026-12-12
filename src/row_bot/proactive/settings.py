@@ -41,15 +41,15 @@ COOLDOWN_SECONDS = {"off": 0, "quiet": 4 * 3600, "balanced": 2 * 3600, "eager": 
 SOURCES: tuple[str, ...] = ("mail", "calendar", "chats", "memory", "workflows", "monitor")
 SOURCE_WORDS = {"mail": "Mail", "calendar": "Calendar", "chats": "Your chats", "memory": "Memory",
                 "workflows": "Workflows", "monitor": "Monitor and sign-ins"}
-# The plain privacy line beside each source: what is read, and what leaves the computer.
-_MAIN_MODEL = "a short summary of what changed goes to your main chat model to decide whether it's worth a mention"
+# The plain privacy line beside each source: what is read, on this computer. What leaves it (a short summary to
+# the main chat model) is said once for the whole page, in the client's privacy line.
 PRIVACY = {
-    "mail": f"Reads who you wrote to and whether they replied, on this computer; {_MAIN_MODEL}.",
-    "calendar": f"Reads your upcoming events and changes to them, on this computer; {_MAIN_MODEL}.",
-    "chats": f"Looks for promises and repeated asks in your recent chats, on this computer; {_MAIN_MODEL}.",
-    "memory": f"Looks for dates in your memory (birthdays, renewals), on this computer; {_MAIN_MODEL}.",
-    "workflows": f"Notices workflows that failed or found something, on this computer; {_MAIN_MODEL}.",
-    "monitor": f"Notices sign-ins that stopped working, from Monitor's own checks; {_MAIN_MODEL}.",
+    "mail": "Reads who you wrote to and whether they replied, on this computer.",
+    "calendar": "Reads your upcoming events and changes to them, on this computer.",
+    "chats": "Looks for promises and repeated asks in your recent chats, on this computer.",
+    "memory": "Looks for dates in your memory (birthdays, renewals), on this computer.",
+    "workflows": "Notices workflows that failed or found something, on this computer.",
+    "monitor": "Notices sign-ins that stopped working, from Monitor's own checks.",
     "desktop_context": ("Reads whether you're idle, locked, in Focus or on a call, and the kind of app in front "
                         "(browser, editor, meeting), only to pick a good moment. Never window titles, contents "
                         "or the screen, and none of it leaves this computer."),

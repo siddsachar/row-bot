@@ -76,8 +76,8 @@ const agentFields: {
 }[] = [
   {
     key: 'max_spawn_depth',
-    label: 'Helper levels',
-    help: '1 lets helpers work but not start helpers of their own.',
+    label: 'How deep helpers go',
+    help: 'At 1, helpers work but can’t start helpers of their own.',
   },
   {
     key: 'max_concurrent_children',
@@ -91,12 +91,12 @@ const agentFields: {
   },
   {
     key: 'child_timeout_seconds',
-    label: 'Helper time limit (seconds)',
+    label: 'Stop a helper after (seconds)',
     help: '0 means no limit. Time waiting in line doesn’t count.',
   },
   {
     key: 'goal_max_turns',
-    label: 'Goal turn limit',
+    label: 'Most rounds for a goal',
     help: '0 means no limit. New goals start with this; each goal can change it.',
   },
 ];
