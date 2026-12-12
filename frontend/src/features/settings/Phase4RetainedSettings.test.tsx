@@ -34,6 +34,7 @@ import {
   AccountsSnapshotPanel,
   DocumentEmbeddingSnapshot,
   DocumentModelSetting,
+  DreamCycleGroup,
   PreferencesSnapshotPanel,
   SettingsDraftOwner,
   SystemSnapshotPanel,
@@ -2029,14 +2030,12 @@ it('renders editable document, tool, and preference owners', async () => {
   expect(
     within(openIn).getByRole('radio', { name: 'App window' }),
   ).toHaveAttribute('aria-checked', 'true');
-  // Dream Cycle's hours are one row of two times.
-  expect(screen.getByLabelText('Start hour')).toHaveValue('1');
-  expect(screen.getByLabelText('End hour')).toHaveValue('5');
-  // Whole hours, in the reader's own clock.
+  // The Dream Cycle is memory's job: a link to it in Memory, no switch here (audit #9).
+  expect(screen.queryByLabelText('Start hour')).toBeNull();
   expect(
-    within(screen.getByLabelText('Start hour')).getAllByRole('option'),
-  ).toHaveLength(24);
-  expect(screen.getByText('Dream Cycle off')).toBeVisible();
+    screen.getByRole('link', { name: 'Open Dream Cycle in Memory' }),
+  ).toHaveAttribute('href', '/settings/knowledge#dream-cycle');
+  expect(screen.getByText('Row-Bot opens in its own window')).toBeVisible();
   // Updates and migration moved to their own System pages.
   expect(screen.queryByText(/No update check runs/)).toBeNull();
   preferences.unmount();
@@ -2498,9 +2497,18 @@ it('saves Open in and the Dream Cycle hours at once, confirmed by the floating n
           snapshot={snapshot.preferences}
           mutation={mutation}
         />
+        {/* Memory shows the Dream Cycle's hours, which are preferences fields too. */}
+        <DreamCycleGroup
+          dream={snapshot.preferences.dream_cycle}
+          mutation={mutation}
+        />
       </OverlayProvider>
     </MemoryRouter>,
   );
+  // Whole hours, in the reader's own clock.
+  expect(
+    within(screen.getByLabelText('Start hour')).getAllByRole('option'),
+  ).toHaveLength(24);
   const openIn = screen.getByRole('radiogroup', { name: 'Open in' });
   fireEvent.click(within(openIn).getByRole('radio', { name: 'Browser' }));
   await waitFor(() =>

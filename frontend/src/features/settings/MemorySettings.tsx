@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   EntitySummaryPage,
   KnowledgeMaintenanceReceipt,
@@ -58,6 +58,7 @@ export type KnowledgeMaintenanceIO = {
 export default function MemorySettings({
   snapshot,
   settingsMutation,
+  overnight,
   wikiSession,
   wikiSnapshot,
   loadCatalog,
@@ -69,6 +70,8 @@ export default function MemorySettings({
 }: {
   snapshot?: KnowledgeSettingsSnapshot;
   settingsMutation?: SettingsMutationIO | null;
+  /** The Dream Cycle's switch and hours (Preferences' fields): memory's overnight job. */
+  overnight?: ReactNode;
   wikiSession?: WikiSettingsSession;
   wikiSnapshot?: WikiSettingsSnapshot;
   /** Import memories from another assistant (the same dialog as Knowledge's). */
@@ -361,6 +364,7 @@ export default function MemorySettings({
           )}
         </SettingsGroup>
       )}
+      {snapshot && overnight}
       {snapshot && phone && linked !== 'graph' && (
         <p className="phone-memory-note">
           <Laptop size={16} aria-hidden />

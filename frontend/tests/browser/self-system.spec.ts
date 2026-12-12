@@ -31,7 +31,7 @@ test('a how-to links each setting to its row, cites its guide, and Row-Bot’s c
     'How do I change when the dream cycle runs? self guide fixture',
   );
   const chip = page.getByRole('link', {
-    name: 'Preferences › Dream Cycle',
+    name: 'Memory › Dream Cycle',
     exact: true,
   });
   await expect(chip).toBeVisible();
@@ -70,7 +70,7 @@ test('a how-to links each setting to its row, cites its guide, and Row-Bot’s c
 
   // The chip opens the row in place, as Settings' own search does.
   await chip.click();
-  await expect(page).toHaveURL(/\/app-v2\/settings\/preferences#dream-cycle$/);
+  await expect(page).toHaveURL(/\/app-v2\/settings\/knowledge#dream-cycle$/);
   await expect(
     page.locator('[data-setting-anchor="dream-cycle"]').first(),
   ).toBeVisible();
