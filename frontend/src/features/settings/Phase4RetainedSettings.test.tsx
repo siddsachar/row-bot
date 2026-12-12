@@ -574,14 +574,22 @@ it('renders real voice controls without probing a device or provider', async () 
     ),
   ).toBeVisible();
   expect(screen.getByLabelText('Voice')).toHaveValue('af_heart');
-  expect(screen.getByLabelText('Speech speed')).toHaveValue(1);
+  // Speech speed in steps, Normal at 1.
+  const speed = screen.getByRole('radiogroup', { name: 'Speech speed' });
+  expect(within(speed).getByRole('radio', { name: 'Normal' })).toBeChecked();
+  expect(
+    within(speed)
+      .getAllByRole('radio')
+      .map((radio) => radio.textContent),
+  ).toEqual(['0.75×', 'Normal', '1.25×', '1.5×']);
   expect(screen.queryByLabelText('Read replies aloud')).toBeNull();
   expect(screen.queryByLabelText('Auto-speak voice responses')).toBeNull();
   fireEvent.click(screen.getByText('Advanced'));
   // Advanced lists what is downloaded, to remove: Kokoro here, not the Whisper still to install.
   expect(screen.getByText('Kokoro')).toBeVisible();
   expect(screen.queryByText('Whisper base')).toBeNull();
-  expect(screen.getByText('SenseVoice')).toBeVisible();
+  // SenseVoice, not installed, is a model row like Moonshine's.
+  expect(screen.getByText('SenseVoice Small')).toBeVisible();
   // Live voice: each front's price, who hears the audio, and whether its key is saved.
   expect(screen.getByText('Key saved')).toBeVisible();
   expect(screen.getByText('Needs your Google API key')).toBeVisible();

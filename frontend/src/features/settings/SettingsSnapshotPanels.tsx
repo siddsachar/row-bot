@@ -2105,6 +2105,46 @@ type CloudSpeech = NonNullable<
   SettingsSnapshot['voice']['cloud_speech']
 >[number];
 
+const SPEECH_SPEEDS = [0.75, 1, 1.25, 1.5];
+
+/** Kokoro's pace in four steps, Normal at 1; a speed saved before keeps its own step. */
+function SpeechSpeedSetting({
+  mutation,
+  value,
+}: {
+  mutation: SettingsMutationIO;
+  value: number;
+}) {
+  const speeds = SPEECH_SPEEDS.includes(value)
+    ? SPEECH_SPEEDS
+    : [...SPEECH_SPEEDS, value].sort((left, right) => left - right);
+  return (
+    <SavedSetting
+      mutation={mutation}
+      field="tts.speed"
+      label="Speech speed"
+      hint="How fast Row-Bot speaks."
+      value={value}
+      row={{ bind: false }}
+    >
+      {({ value: draft, setValue, disabled }) => (
+        <Segmented
+          label="Speech speed"
+          value={String(draft)}
+          onChange={(next) => {
+            if (!disabled) setValue(Number(next));
+          }}
+          options={speeds.map((speed) => ({
+            value: String(speed),
+            label: speed === 1 ? 'Normal' : `${speed}×`,
+            disabled,
+          }))}
+        />
+      )}
+    </SavedSetting>
+  );
+}
+
 function cloudSpeech(snapshot: SettingsSnapshot['voice'], id: string) {
   return snapshot.cloud_speech?.find((option) => option.id === id) ?? null;
 }
@@ -2651,31 +2691,48 @@ export function VoiceSnapshotPanel({
           />
         )}
         {!snapshot.local.sensevoice_path_configured && (
+          // The same model row as Moonshine and Nemotron: size, languages,
+          // licence, and the download icon beside them.
           <SettingsItem
-            label="SenseVoice"
-            help={
-              <>
-                Multilingual, for Talk and Dictation.{' '}
-                <a
-                  href="https://modelscope.cn/models/iic/SenseVoiceSmall"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Model and Apache-2.0 license
-                </a>
-              </>
-            }
+            label="More languages (optional)"
+            help="For Talk and Dictation, in the languages Whisper hears less well."
+            layout="stacked"
             bind={false}
-            control={
-              <ReviewedSettingsAction
-                mutation={mutation}
-                field="sensevoice.install"
-                label="Install SenseVoice Small"
-                description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope. No audio, prompts, or usage data are sent."
-                presentation="icon"
-              />
-            }
-          />
+            className="voice-speech-models"
+          >
+            <ul
+              className="voice-speech-model-list"
+              aria-label="More language models"
+            >
+              <li>
+                <div className="voice-speech-model-text">
+                  <span className="voice-speech-model-name">
+                    <strong>SenseVoice Small</strong>
+                  </span>
+                  <small>
+                    About 940 MB download · Chinese, English, Japanese and
+                    Korean ·{' '}
+                    <a
+                      href="https://modelscope.cn/models/iic/SenseVoiceSmall"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Apache-2.0
+                    </a>
+                  </small>
+                </div>
+                <span className="voice-speech-model-actions">
+                  <ReviewedSettingsAction
+                    mutation={mutation}
+                    field="sensevoice.install"
+                    label="Install SenseVoice Small"
+                    description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope. No audio, prompts, or usage data are sent."
+                    presentation="icon"
+                  />
+                </span>
+              </li>
+            </ul>
+          </SettingsItem>
         )}
       </SettingsGroup>
       <SettingsGroup
@@ -2731,15 +2788,9 @@ export function VoiceSnapshotPanel({
               options={snapshot.tts_voice_options}
               row={{ trailing: <TestVoiceButton /> }}
             />
-            <NumberSetting
+            <SpeechSpeedSetting
               mutation={mutation}
-              field="tts.speed"
-              label="Speech speed"
-              hint="1 is normal; 0.5 to 2."
               value={snapshot.tts.speed}
-              min={0.5}
-              max={2}
-              step={0.1}
             />
           </>
         )}

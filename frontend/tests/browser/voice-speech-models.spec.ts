@@ -101,7 +101,9 @@ for (const viewport of [
         const list = await openVoice(page);
         await list.scrollIntoViewIfNeeded();
         await assertNoOverflow(page);
-        const card = page.locator('.voice-speech-models');
+        const card = page.locator('.voice-speech-models').filter({
+          has: page.getByRole('list', { name: 'Faster Talk models' }),
+        });
         await card.screenshot({
           path: info.outputPath(
             `speech-models-${viewport.label}-${scheme}-${state}-card.png`,
