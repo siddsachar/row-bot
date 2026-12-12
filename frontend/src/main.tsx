@@ -333,6 +333,14 @@ async function start() {
     <ThemeProvider
       saved={controller.getSnapshot().handshake?.appearance}
       save={(choice) => controller.saveAppearance(choice)}
+      follow={(show) =>
+        controller.live.subscribe('appearance', () => {
+          void controller
+            .appearance()
+            .then(show)
+            .catch(() => undefined);
+        })
+      }
     >
       <PwaStatus />
       <RenderBoundary>

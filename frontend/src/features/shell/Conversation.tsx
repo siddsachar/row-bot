@@ -2960,14 +2960,18 @@ export default function Conversation({
       if (id && bound)
         await unbindWithUndo(controller, overlay.notify, id, bound);
     },
-    // An older card opens that connection's app page; email is Google.
-    connect: (_page, target) =>
+    // A model provider opens its sheet in Models; an older card opens that
+    // connection's app page (email is Google).
+    connect: (page, target) =>
       navigate(
-        `/settings/apps/${encodeURIComponent(target === 'email' ? 'google' : target)}`,
+        page === 'models'
+          ? `/settings/models?provider=${encodeURIComponent(target)}`
+          : `/settings/apps/${encodeURIComponent(target === 'email' ? 'google' : target)}`,
       ),
     // The person's own message, in fixed words: an app's name can come from a third-party listing.
     continueWith: () =>
       send("It's connected now. Please continue with my request."),
+    notNow: () => send('Not now. Carry on without it.'),
   };
   // Retry and Send again resend the last message as it was (its words and
   // its files, never the files' names as text, B136), marked a retry so the server runs it again in place. A follow-up note is

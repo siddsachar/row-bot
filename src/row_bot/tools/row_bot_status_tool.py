@@ -39,9 +39,9 @@ def _setting_ids() -> tuple[str, ...]:
 
 class _SettingUpdateInput(BaseModel):
     setting: Literal[_setting_ids()] = Field(  # type: ignore[valid-type]
-        description="The setting to change; row_bot_status 'settings' lists each with what it takes."
+        description="As row_bot_status 'settings' lists it, with what it takes."
     )
-    value: str = Field(description="The new value, in the form row_bot_status 'settings' gives for it.")
+    value: str = Field(description="In the form row_bot_status 'settings' gives.")
 
 
 def _pinned_choice_status_lines(
@@ -68,7 +68,9 @@ def _pinned_choice_status_lines(
     inactive = [choice for choice in choices if choice.get("active") is False]
     if surface == "chat":
         lines.append(
-            "- For natural Brain model requests, choose from this list and call tools with the canonical ref."
+            "- For natural Brain model requests, choose from this list and call tools with the canonical ref. "
+            "A model the person names that isn't listed can still be chosen if a connected provider lists it; "
+            "the change stars it."
         )
     shown_active = active if not limit or limit < 0 else active[:limit]
     for choice in shown_active:
@@ -1189,6 +1191,16 @@ def _query_voice() -> str:
     """Voice runtime, speech settings, and realtime diagnostics."""
     try:
         lines = ["**Voice & Speech**"]
+        try:
+            from row_bot.voice import setup as voice_setup
+
+            parts = voice_setup.missing()
+            lines.append("- Set up: Talk, Dictate and spoken replies have what they need" if not parts else
+                         f"- Not set up: still to download {voice_setup.describe(parts)}. Offer it with "
+                         "row_bot_update_setting setting 'voice_setup' value 'now' (the person approves the "
+                         "download on a card), or the person uses [Voice](/settings/voice#talk)")
+        except Exception:
+            lines.append("- Set up: unavailable")
         lines.append("- User-facing modes: Talk, Dictate")
         lines.append("- Dictate policy: STT-only; never sends to the LLM until the user presses Send")
         lines.append("- Realtime role: voice transport/backchannel for normal Row-Bot work")
@@ -1198,8 +1210,7 @@ def _query_voice() -> str:
             from row_bot.tts import TTSService
 
             lines.append("- Read aloud and spoken replies: Kokoro, installed" if TTSService().is_installed() else
-                         "- Read aloud and spoken replies: Kokoro, not installed (only the person can start the "
-                         "download: [Voice](/settings/voice#read-aloud))")
+                         "- Read aloud and spoken replies: Kokoro, not installed")
             if tts_path.is_file():
                 tts = json.loads(tts_path.read_text(encoding="utf-8"))
                 lines.append(f"- TTS voice: {tts.get('voice', 'af_heart')}")
@@ -1440,6 +1451,7 @@ _QUERY_HANDLERS = {
     "health": _query_health,
     "settings": _query_settings,
     "usage": lambda: _query_usage(),
+    "storage": lambda: _query_storage(),
 }
 
 
@@ -1449,6 +1461,23 @@ class _StatusQueryInput(BaseModel):
     category: Literal[tuple(_QUERY_HANDLERS)] = Field(  # type: ignore[valid-type]
         description="'overview' summarises every area."
     )
+
+
+def _query_storage() -> str:
+    """What Row-Bot keeps on this computer and how much room is left (Settings › Storage), read only."""
+    from row_bot import storage_areas
+    from row_bot.disk_space import size_words
+
+    try:
+        view = storage_areas.view()
+    except Exception as exc:  # pragma: no cover - defensive
+        return f"**Storage**\nUnavailable: {exc}"
+    lines = ["**Storage** ([Storage](/settings/storage#storage-areas); freeing up or moving is the person's own)",
+             f"- Free: {size_words(view['free_bytes'])} on {view['drive']}"]
+    for area in view["areas"]:
+        size = area["size_bytes"]
+        lines.append(f"- {area['label']}: {'still counting' if size is None else size_words(size)}")
+    return "\n".join(lines)
 
 
 def _query_updates() -> str:
@@ -1854,8 +1883,8 @@ class RowBotStatusTool(BaseTool):
                 func=_row_bot_status,
                 name="row_bot_status",
                 description=(
-                    "Row-Bot's live state, one area at a time: version, model, providers, tools, skills, the "
-                    "settings Row-Bot can change ('settings'), what needs attention ('health')…"
+                    "Row-Bot's live state by area: version, model, providers, tools, skills, settings it can "
+                    "change ('settings'), what needs attention ('health')…"
                 ),
                 args_schema=_StatusQueryInput,
             ),
@@ -1872,8 +1901,8 @@ class RowBotStatusTool(BaseTool):
                 func=_update_setting,
                 name="row_bot_update_setting",
                 description=(
-                    "Change one of the settings row_bot_status 'settings' lists. It is checked first; the "
-                    "chat's approval level decides who approves, and the person can undo it."
+                    "Change a setting row_bot_status 'settings' lists; the chat's approval level decides who "
+                    "approves."
                 ),
                 args_schema=_SettingUpdateInput,
             ),

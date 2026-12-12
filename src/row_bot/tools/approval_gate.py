@@ -629,8 +629,9 @@ def _decide(
     _decided_by("")
     _scope_var.set(None)
     risks = tuple(risks)
-    if not person_only and PAYMENT_RISK in risks:
-        person_only = PAYMENT_REASON  # Money is the person's own under every level, Hands-off too (PAY0).
+    if not person_only:
+        # Money (PAY0) and a download asked for in a chat are the person's own under every level, Hands-off too.
+        person_only = next((reason for risk, reason in _PERSON_EVERY_LEVEL.items() if risk in risks), "")
     if not person_only and _approved_call_var.get():
         _decided_by("person")
         return True, APPROVAL_GIVEN  # Inside a call the person approved with its exact details.
@@ -715,6 +716,10 @@ CALENDAR_GUESTS_RISK = ("invites other people to an event, or tells its guests o
                         "which only the person approves")
 PAYMENT_RISK = "pays, buys, books or moves money, which only the person approves"
 PAYMENT_REASON = "Only you can approve payments."
+# Row-Bot starting a download because the person asked in a chat (row_bot_update_setting's download rows). A
+# download a task needs on the way (ffmpeg, Whisper for a transcript) keeps its own words and the level's rules.
+ASKED_DOWNLOAD_RISK = "downloads software or models to this computer, which only the person approves"
+ASKED_DOWNLOAD_REASON = "Only you can approve a download."
 # Payments are approved in Row-Bot's own app only (D3): a chat app's "yes" could come from whoever holds the phone
 # or the account, so no payment card is asked there and none is answered from there.
 APP_ONLY_PAYMENTS = "Row-Bot asks for payments only in its own app, never in a chat app like this one."
@@ -728,7 +733,10 @@ _PERSON_ONLY_RISKS = {GIT_IDENTITY_RISK: "Only you can choose the name and email
                       SYSTEM_INSTALL_RISK: "Only you can decide what software is installed on this computer.",
                       SECURITY_CAPABILITY_RISK: "Only you can turn on a tool that acts on this computer.",
                       CALENDAR_GUESTS_RISK: "Only you can approve what your calendar sends to other people.",
-                      PAYMENT_RISK: PAYMENT_REASON}
+                      PAYMENT_RISK: PAYMENT_REASON,
+                      ASKED_DOWNLOAD_RISK: ASKED_DOWNLOAD_REASON}
+# Of those, the ones no level answers for the person, Hands-off included.
+_PERSON_EVERY_LEVEL = {PAYMENT_RISK: PAYMENT_REASON, ASKED_DOWNLOAD_RISK: ASKED_DOWNLOAD_REASON}
 
 
 def _decide_afresh(payload: dict[str, Any], *, mode: str, risks: Iterable[str], ask: Callable[[dict[str, Any]], Any],
