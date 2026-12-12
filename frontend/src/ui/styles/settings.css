@@ -4903,6 +4903,14 @@
 .settings-group-surface .settings-saved-catalog {
   gap: 0;
 }
+/* A new skill's name, made from its display name (audit, Skills). */
+.skill-name-line {
+  margin: -4px 0 4px;
+}
+.skill-name-line .button.small {
+  min-height: 24px;
+  padding: 0 6px;
+}
 .settings-group-surface .settings-saved-catalog > .settings-list-toolbar {
   margin-top: -1px;
   padding: 10px 12px;
