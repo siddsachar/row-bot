@@ -64,8 +64,9 @@ test('real tools and media keep one composer through every colour theme and syst
           .or(page.getByRole('radio', { name, exact: true }))
           .click();
         await page
-          .getByRole('combobox', { name: 'Colour theme', exact: true })
-          .selectOption(accent);
+          .getByRole('radiogroup', { name: 'Colour theme', exact: true })
+          .getByRole('radio', { name: new RegExp(`^${accent}$`, 'i') })
+          .click();
         await page.goto(`/app-v2/conversations/${conversation}`);
         await expect(page.locator('html')).toHaveAttribute(
           'data-theme',

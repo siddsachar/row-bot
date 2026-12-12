@@ -210,7 +210,7 @@ test('compact themes, accents and accessibility preferences retain one mounted w
   await expect(
     page.getByRole('heading', { name: 'Appearance', exact: true }),
   ).toBeVisible();
-  const accent = page.getByRole('combobox', {
+  const accent = page.getByRole('radiogroup', {
     name: 'Colour theme',
     exact: true,
   });
@@ -236,7 +236,9 @@ test('compact themes, accents and accessibility preferences retain one mounted w
         }),
       )
       .click();
-    await accent.selectOption(colour);
+    await accent
+      .getByRole('radio', { name: new RegExp(`^${colour}$`, 'i') })
+      .click();
     await expect(page.locator('html')).toHaveAttribute(
       'data-theme',
       theme === 'system' ? 'dark' : theme,

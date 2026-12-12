@@ -146,7 +146,10 @@ for (const phone of PHONES)
       await accessibility(page, info, `phone-settings-list-${width}`);
 
       // Theme: Settings → Dark (two taps, where it was three and a scroll).
-      const theme = thisPhone(page).getByRole('radiogroup', { name: 'Theme' });
+      const theme = thisPhone(page).getByRole('radiogroup', {
+        name: 'Theme',
+        exact: true,
+      });
       expect(
         await tapPath(page, [theme.getByRole('radio', { name: 'Dark' })]),
       ).toBe(1);
@@ -247,9 +250,12 @@ for (const phone of PHONES)
     }, info) => {
       await page.goto('/app-v2/settings/appearance');
       await expectOneHeaderRow(page, 'Appearance', 'Back to More settings');
-      const theme = page.getByRole('radiogroup', { name: 'Theme' });
+      const theme = page.getByRole('radiogroup', {
+        name: 'Theme',
+        exact: true,
+      });
       await expect(theme).toBeInViewport();
-      const accent = page.getByRole('combobox', { name: /^Colour theme/ });
+      const accent = page.getByRole('radiogroup', { name: /^Colour theme/ });
       expect((await theme.boundingBox())!.y).toBeLessThan(
         (await accent.boundingBox())!.y,
       );
@@ -346,9 +352,9 @@ test.describe('desktop', () => {
 
     await navigation.getByRole('link', { name: 'Appearance' }).click();
     await expect(page.locator('.appearance-mini')).toHaveCount(3);
-    await expect(page.getByRole('radiogroup', { name: 'Theme' })).toHaveCount(
-      0,
-    );
+    await expect(
+      page.getByRole('radiogroup', { name: 'Theme', exact: true }),
+    ).toHaveCount(0);
 
     await navigation
       .getByRole('link', { name: 'Devices & remote access' })

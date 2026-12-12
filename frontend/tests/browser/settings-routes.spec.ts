@@ -739,7 +739,9 @@ test('Keyboard-only Settings traversal reaches navigation and local controls', a
   await expect(appearance).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(
-    page.getByRole('combobox', { name: 'Colour theme', exact: true }),
+    page
+      .getByRole('radiogroup', { name: 'Colour theme', exact: true })
+      .getByRole('radio', { checked: true }),
   ).toBeFocused();
 
   const restore = page.getByRole('button', {
