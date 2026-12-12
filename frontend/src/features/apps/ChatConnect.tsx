@@ -65,8 +65,13 @@ function SuggestedApp({
   }, [load]);
   const entry = detail?.entry;
   const place = usePlace();
+  // A channel by its own name ("Slack channel"): talking to Row-Bot from the app, beside connecting it.
   const name = placedName(
-    entry ? entry.app?.name || entry.name : app.name,
+    entry
+      ? entry.id.startsWith('builtin:channel:')
+        ? entry.name
+        : entry.app?.name || entry.name
+      : app.name,
     place,
   );
   const control = usePlan({ itemId, revision: '', name }, (plan) => {

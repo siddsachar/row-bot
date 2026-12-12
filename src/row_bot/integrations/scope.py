@@ -239,7 +239,8 @@ def suggestions(need: str) -> list[dict]:
     need = " ".join(str(need or "").split())[:200]
     if not need:
         return []
-    named = [app.name for app in apps.catalog()[0].values()
+    catalog = apps.catalog()[0]
+    named = [app.name for app in catalog.values()
              if re.search(rf"(?<!\w){re.escape(app.name)}(?!\w)", need, re.IGNORECASE)]
     found, seen = [], set()
     for where in ("installed", "catalog"):
@@ -253,8 +254,13 @@ def suggestions(need: str) -> list[dict]:
                     # Added but off or unfinished: its card offers what it needs ("Turn on"), never to connect again.
                     found.append({**card, "ready": True} if ready else {**card, "action": row["next_action"]["label"]}
                                  if where == "installed" else card)
-                if len(found) == MAX_SUGGESTIONS:
-                    return found
+                    # Talking to Row-Bot from the app is its own card beside it ("connect Slack" can mean either).
+                    for ref in getattr(catalog.get(app), "refs", ()):
+                        way = "builtin:" + ref
+                        if ref.startswith("channel:") and way != row["id"] and len(found) < MAX_SUGGESTIONS:
+                            found.extend(filter(None, [app_card(way)]))
+                if len(found) >= MAX_SUGGESTIONS:
+                    return found[:MAX_SUGGESTIONS]
         if found:  # The person already chose these: no lookalikes from the catalog beside them.
             return found
     return found
@@ -292,4 +298,6 @@ def app_card(item_id: str) -> dict | None:
         row = found[0] if found else None
     if row is None or row["kind"] == "skill":
         return None
-    return {"item_id": row["id"], "name": _name(row)[:128], "icon": row["icon"]}
+    # A channel is named as one ("Slack channel"): it is for talking to Row-Bot from the app, not connecting it.
+    name = row["name"] if row["id"].startswith("builtin:channel:") else _name(row)
+    return {"item_id": row["id"], "name": name[:128], "icon": row["icon"]}
