@@ -307,6 +307,28 @@ def test_row_bot_status_thread_model_setting_writes_thread_override(tmp_path, mo
     assert captured["cache_cleared"] is True
 
 
+def test_row_bot_status_thread_model_setting_stars_an_unstarred_model_for_this_chat(
+        tmp_path, monkeypatch, reload_for_data_dir):
+    starred_profile(tmp_path / "models", monkeypatch, {"model:openai:gpt-4o-mini": "Fast OpenAI"}, stars=[])
+    _provider_set_up(monkeypatch, "openai")
+    threads, *_modules, agent, status_tool = _fresh_status_modules(tmp_path, reload_for_data_dir)
+    from row_bot.providers.model_visibility import read_model_visibility
+
+    thread_id = threads.create_thread("Unstarred model")
+    asked = []
+    agent._set_active_runtime_context(thread_id=thread_id, runtime_surface="channel")
+    monkeypatch.setattr("row_bot.self_settings.approve", lambda change: asked.append(change))
+    monkeypatch.setattr("row_bot.models.set_model", lambda _value: pytest.fail("thread_model must not change global default"))
+    try:
+        status_tool._update_setting("thread_model", "Fast OpenAI")
+    finally:
+        agent._set_active_runtime_context()
+
+    assert threads._get_thread_model_override(thread_id) == "model:openai:gpt-4o-mini"
+    assert "stars it too" in asked[0].description
+    assert "model:openai:gpt-4o-mini" in read_model_visibility().favourites
+
+
 def test_row_bot_status_thread_model_default_clears_override(tmp_path, monkeypatch, reload_for_data_dir):
     starred_profile(tmp_path / "models", monkeypatch, {"model:openai:gpt-4o-mini": "Fast OpenAI"})
     threads, *_modules, agent, status_tool = _fresh_status_modules(tmp_path, reload_for_data_dir)
@@ -404,18 +426,96 @@ def test_row_bot_status_model_setting_blocks_child_runtime_self_switch_before_ap
     assert "delegate_work(model=...)" in result
 
 
-def test_row_bot_status_model_setting_rejects_unpinned_canonical_ref(tmp_path, monkeypatch, reload_for_data_dir):
+def _provider_set_up(monkeypatch, *providers: str) -> None:
+    monkeypatch.setattr("row_bot.providers.readiness.provider_status",
+                        lambda provider_id, **_kwargs: {"configured": provider_id in providers})
+
+
+def test_row_bot_status_model_setting_stars_an_unstarred_catalog_model_on_the_persons_ok(
+        tmp_path, monkeypatch, reload_for_data_dir):
     starred_profile(tmp_path / "models", monkeypatch, {"model:openai:gpt-4o-mini": "Fast OpenAI"}, stars=[])
+    _provider_set_up(monkeypatch, "openai")
+    *_modules, status_tool = _fresh_status_modules(tmp_path, reload_for_data_dir)
+    from row_bot.providers.model_visibility import read_model_visibility
+
+    asked, captured = [], {}
+    monkeypatch.setattr("row_bot.self_settings.approve", lambda change: asked.append(change))
+    monkeypatch.setattr("row_bot.models.set_model", lambda value: captured.setdefault("model", value))
+
+    result = status_tool._update_setting("model", "Fast OpenAI")
+
+    assert "changed to: model:openai:gpt-4o-mini" in result
+    assert captured == {"model": "model:openai:gpt-4o-mini"}
+    assert "isn't starred yet, so Row-Bot stars it too" in asked[0].description
+    assert "It costs money: OpenAI API bills each message to your key." in asked[0].description
+    assert "model:openai:gpt-4o-mini" in read_model_visibility().favourites
+
+
+@pytest.mark.parametrize(("ref", "words"), [
+    ("model:openai:gpt-4o-mini", "It costs money: OpenAI API bills each message to your key."),
+    ("model:openrouter:openai/gpt-4o-mini", "It costs money: each message uses your OpenRouter credits."),
+    ("model:codex:gpt-5.5", "It counts against your ChatGPT / Codex plan."),
+    ("model:ollama:qwen3:14b", None),
+])
+def test_a_model_change_card_says_how_the_model_is_paid_for(tmp_path, monkeypatch, reload_for_data_dir, ref, words):
+    """A model with a price says it costs money on its card (5.5.1); a model on this computer says nothing."""
+    starred_profile(tmp_path / "models", monkeypatch, {ref: "Chosen"})
+    *_modules, status_tool = _fresh_status_modules(tmp_path, reload_for_data_dir)
+    asked = []
+    monkeypatch.setattr("row_bot.self_settings.approve", lambda change: asked.append(change) or "Not now.")
+
+    status_tool._update_setting("default_model", "Chosen")
+
+    description = asked[0].description
+    if words is None:
+        assert "money" not in description and "plan" not in description and "credits" not in description
+    else:
+        assert description.endswith(words)
+
+
+def test_row_bot_status_model_setting_declined_leaves_the_model_unstarred(tmp_path, monkeypatch, reload_for_data_dir):
+    starred_profile(tmp_path / "models", monkeypatch, {"model:openai:gpt-4o-mini": "Fast OpenAI"}, stars=[])
+    _provider_set_up(monkeypatch, "openai")
+    *_modules, status_tool = _fresh_status_modules(tmp_path, reload_for_data_dir)
+    from row_bot.providers.model_visibility import read_model_visibility
+    monkeypatch.setattr("row_bot.self_settings.approve", lambda _change: "Model change cancelled.")
+
+    result = status_tool._update_setting("model", "model:openai:gpt-4o-mini")
+
+    assert "cancelled" in result
+    assert "model:openai:gpt-4o-mini" not in read_model_visibility().favourites
+
+
+def test_row_bot_status_model_setting_refuses_a_model_no_catalog_lists(tmp_path, monkeypatch, reload_for_data_dir):
+    starred_profile(tmp_path / "models", monkeypatch, {"model:openai:gpt-4o-mini": "Fast OpenAI"}, stars=[])
+    _provider_set_up(monkeypatch, "openai")
     *_modules, status_tool = _fresh_status_modules(tmp_path, reload_for_data_dir)
     captured = {}
 
     monkeypatch.setattr("row_bot.self_settings.approve", lambda _change: None)
     monkeypatch.setattr("row_bot.models.set_model", lambda value: captured.setdefault("model", value))
 
-    result = status_tool._update_setting("model", "model:openai:gpt-4o-mini")
+    result = status_tool._update_setting("model", "model:openai:not-in-the-catalog")
 
     assert "not pinned for Brain" in result
     assert captured == {}
+
+
+def test_row_bot_status_model_setting_refuses_an_unstarred_model_whose_provider_is_disconnected(
+        tmp_path, monkeypatch, reload_for_data_dir):
+    starred_profile(tmp_path / "models", monkeypatch, {"model:openai:gpt-4o-mini": "Fast OpenAI"}, stars=[])
+    _provider_set_up(monkeypatch)  # The catalog outlived the key.
+    *_modules, status_tool = _fresh_status_modules(tmp_path, reload_for_data_dir)
+    from row_bot.providers.model_visibility import read_model_visibility
+
+    asked = []
+    monkeypatch.setattr("row_bot.self_settings.approve", lambda change: asked.append(change))
+
+    result = status_tool._update_setting("model", "model:openai:gpt-4o-mini")
+
+    assert "not configured" in result
+    assert asked == []
+    assert "model:openai:gpt-4o-mini" not in read_model_visibility().favourites
 
 
 def test_row_bot_status_model_setting_rejects_ambiguous_model(tmp_path, monkeypatch, reload_for_data_dir):
