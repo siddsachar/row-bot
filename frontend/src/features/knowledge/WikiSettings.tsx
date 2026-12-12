@@ -16,7 +16,7 @@ import {
   Toggle,
 } from '../../ui/primitives';
 import { AppLink } from '../../ui/app-link';
-import { SettingsGroup, SettingsItem } from '../settings/anatomy';
+import { SettingsGroup, SettingsItem, StatusLine } from '../settings/anatomy';
 
 export type WikiAction =
   | 'wiki.configure'
@@ -528,35 +528,53 @@ export default function WikiSettings({
       void session.load();
   }, [session]);
   const locked = state.busy || Boolean(state.pending);
+  const syncWords = state.busy
+    ? 'Working…'
+    : state.pending
+      ? 'Original command awaiting confirmation'
+      : state.result
+        ? `${state.result.status === 'completed' ? 'Finished' : 'Partial outcome'}: ${state.result.count} completed, ${state.result.conflicts} need review.`
+        : state.status?.availability === 'available' &&
+            state.status.articles === null
+          ? 'Folder chosen. Use it as the wiki vault when ready.'
+          : state.status?.availability === 'available'
+            ? `${state.status.articles} saved articles; ${state.status.edited} edits; ${state.status.conflicts} need review.`
+            : state.status?.availability === 'scope_required'
+              ? session.canChooseVault()
+                ? compact && phone
+                  ? 'Choose the folder in Row-Bot on your computer.'
+                  : compact && snapshot?.vault_path
+                    ? 'Choose this folder again with Change… so Row-Bot may read it.'
+                    : compact
+                      ? 'Choose a folder with Choose….'
+                      : 'Choose the vault folder with Browse first.'
+                : 'Checking the vault needs the Row-Bot desktop app, where you choose its folder.'
+              : 'Wiki status is unavailable.';
+  // Memory's card shows it as the folder row's status line, with its dot.
+  const syncTone =
+    state.busy || state.pending
+      ? 'info'
+      : state.result
+        ? state.result.status === 'completed' && !state.result.conflicts
+          ? 'success'
+          : 'warning'
+        : state.status?.availability === 'available'
+          ? state.status.conflicts
+            ? 'warning'
+            : 'success'
+          : state.status?.availability === 'scope_required'
+            ? 'warning'
+            : 'neutral';
+  const syncLine = (
+    <StatusLine tone={syncTone} pulse={state.busy}>
+      <span role="status">{syncWords}</span>
+    </StatusLine>
+  );
   const statusLines = (
     <>
       {state.openStatus && <p role="status">{state.openStatus}</p>}
       {state.error && <p role="alert">{state.error}</p>}
-      <p role="status">
-        Sync status:{' '}
-        {state.busy
-          ? 'Working…'
-          : state.pending
-            ? 'Original command awaiting confirmation'
-            : state.result
-              ? `${state.result.status === 'completed' ? 'Finished' : 'Partial outcome'}: ${state.result.count} completed, ${state.result.conflicts} need review.`
-              : state.status?.availability === 'available' &&
-                  state.status.articles === null
-                ? 'Folder chosen. Use it as the wiki vault when ready.'
-                : state.status?.availability === 'available'
-                  ? `${state.status.articles} saved articles; ${state.status.edited} edits; ${state.status.conflicts} need review.`
-                  : state.status?.availability === 'scope_required'
-                    ? session.canChooseVault()
-                      ? compact && phone
-                        ? 'Choose the folder in Row-Bot on your computer.'
-                        : compact && snapshot?.vault_path
-                          ? 'Choose this folder again with Change… so Row-Bot may read it.'
-                          : compact
-                            ? 'Choose a folder with Choose….'
-                            : 'Choose the vault folder with Browse first.'
-                      : 'Checking the vault needs the Row-Bot desktop app, where you choose its folder.'
-                    : 'Wiki status is unavailable.'}
-      </p>
+      {!compact && <p role="status">Sync status: {syncWords}</p>}
       {state.checkedAt && !state.busy && (
         <p className="settings-help" aria-live="polite">
           Checked at{' '}
@@ -775,7 +793,8 @@ export default function WikiSettings({
               icon={<Laptop size={16} aria-hidden />}
               tone="neutral"
               label="Vault folder"
-              help={`The vault is a folder on your computer${snapshot?.vault_path ? ` (${folderName(snapshot.vault_path)})` : ''}. Choose it there.`}
+              help={`The vault is a folder on your computer${snapshot?.vault_path ? ` (${folderName(snapshot.vault_path)})` : ''}.`}
+              status={syncLine}
               layout="inline"
               bind={false}
               control={vaultMenu}
@@ -789,6 +808,7 @@ export default function WikiSettings({
                   ? 'Chosen just now. Use it as the wiki vault when ready.'
                   : 'Where Row-Bot writes the articles.'
               }
+              status={syncLine}
               layout="inline"
               bind={false}
               control={

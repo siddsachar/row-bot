@@ -610,7 +610,8 @@ test('Wiki uses an authorized vault and imports only the explicitly reviewed ext
     headingName: 'Memory',
   });
   const wiki = page.getByRole('region', { name: 'Wiki vault', exact: true });
-  await expect(wiki.getByText(/^Sync status: Choose /)).toBeVisible();
+  // The folder row's status line says what to do.
+  await expect(wiki.getByText(/^Choose (this|a) folder/)).toBeVisible();
   await wiki.getByRole('button', { name: /^(Choose|Change)…$/ }).click();
   await expect(wiki.getByText(/Folder chosen/)).toBeVisible();
   const enabled = wiki.getByRole('switch', { name: 'Publish to a wiki vault' });
@@ -619,8 +620,7 @@ test('Wiki uses an authorized vault and imports only the explicitly reviewed ext
   await wiki
     .getByRole('button', { name: 'Use selected vault', exact: true })
     .click();
-  const syncStatus = wiki.getByText(/^Sync status:/);
-  await expect(syncStatus).toContainText('Finished');
+  await expect(wiki.getByText(/^Finished: /)).toBeVisible();
   const setup = await page.request.post('/__p4_fixture/wiki', { headers });
   expect(setup.ok()).toBe(true);
   const created = await setup.json();
@@ -652,7 +652,7 @@ test('Wiki uses an authorized vault and imports only the explicitly reviewed ext
       exact: true,
     })
     .click();
-  await expect(syncStatus).toContainText('Finished: 1 completed');
+  await expect(wiki.getByText(/^Finished: 1 completed/)).toBeVisible();
   const state = await page.request
     .get('/__p4_fixture/wiki', { headers })
     .then(async (response) => response.json());

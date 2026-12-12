@@ -186,7 +186,7 @@ it('in Settings says a saved folder must be chosen again, instead of contradicti
   );
   expect(
     await screen.findByText(
-      'Sync status: Choose this folder again with Change… so Row-Bot may read it.',
+      'Choose this folder again with Change… so Row-Bot may read it.',
     ),
   ).toBeVisible();
   // Check sync and Rebuild sit in the folder's menu.
@@ -472,9 +472,7 @@ it('on a phone says the vault is a folder chosen on the computer, and keeps sync
     />,
   );
   expect(
-    screen.getByText(
-      'The vault is a folder on your computer (wiki-vault). Choose it there.',
-    ),
+    screen.getByText('The vault is a folder on your computer (wiki-vault).'),
   ).toBeVisible();
   expect(screen.queryByRole('textbox', { name: 'Vault path' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Browse' })).toBeNull();
