@@ -2741,9 +2741,15 @@
 .settings-page-content .settings-account-content {
   padding: 0 4px 14px 36px;
 }
-/* A chat app's cards take the page's width, as on other pages (audit #8). */
+/* A chat app's cards take the page's width, as on other pages (audit #8);
+   the last app needs no line under its cards. */
 .settings-page-content .settings-channel-page .settings-account-content {
   padding: 0 0 14px;
+}
+.settings-page-content
+  .settings-channel-page
+  > .settings-account-panel:last-of-type {
+  border-bottom: 0;
 }
 
 /* Agent profiles and goals. */
