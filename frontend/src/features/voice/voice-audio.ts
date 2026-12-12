@@ -355,7 +355,10 @@ export class BrowserVoiceAudio implements VoiceAudio {
     this.playback = context;
     this.output = output;
     this.analyser = analyser;
-    if (context.state === 'suspended') void context.resume();
+    // Firefox rejects a resume the page's close overtook ("Closed before resume
+    // completed"); the voice is ending then, so there is nothing to do.
+    if (context.state === 'suspended')
+      void context.resume().catch(() => undefined);
     const speaker = deviceChoice().output;
     if (speaker && canChooseOutput()) await this.useSpeaker(speaker);
     this.measure();
