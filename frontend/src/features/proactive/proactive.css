@@ -681,10 +681,37 @@
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
-.proactive-activity-count {
+/* A run of checks: one summary line that opens to each check; its time
+   stays beside the summary line when it opens. */
+.proactive-activity li[data-folded='true'] {
+  align-items: start;
+  min-height: 0;
+  padding-block: 12px;
+}
+.proactive-activity-run > .disclosure-summary {
+  min-height: 0;
+  padding: 0;
+  font-weight: var(--weight-regular);
+}
+.proactive-activity-run > .disclosure-body {
+  padding: 4px 0 2px 20px;
+}
+.proactive-activity-checks {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.proactive-activity .proactive-activity-checks li {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  min-height: 0;
+  padding: 3px 0;
+  border-top: 0;
+}
+.proactive-activity-checks .proactive-activity-text {
   color: var(--text-muted);
-  font-size: var(--text-12);
-  white-space: nowrap;
 }
 .proactive-activity-text {
   color: var(--text-primary);
