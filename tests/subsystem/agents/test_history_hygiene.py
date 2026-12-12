@@ -290,3 +290,42 @@ def test_results_behind_a_compaction_summary_never_count_towards_a_jump(monkeypa
 
     # Turns 1-4 are behind the summary; nothing after it has left the latest five turns.
     assert not any(_cleared(contents[entry["call"]]) for entry in record)
+
+
+def test_a_turn_of_long_reads_on_a_calibrated_local_window_shrinks_to_fit_and_carries_on(tmp_path, monkeypatch) -> None:
+    """5.5.0 RC no-harm read (T074): qwen on a 65,536 Ollama window read a long paper in three chunks in one turn.
+    Ollama's own count had raised the request-size factor, so the request after the third read was estimated over
+    the usable input. Nothing older was left to clear or summarize, the shrink's fixed budget (plain tokens) left it
+    over, and the run ended with no answer ("The request requires an estimated 57,230 input tokens ...")."""
+    from row_bot import context_calibration
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path))
+    context_calibration.reset_for_tests()
+    model = "model:ollama:qwen3.6:27b"
+    conversation = AgentConversation(agent, monkeypatch, context_window=65_536, compact_at=49_151, usable=55_705)
+    conversation.policy.provider_id, conversation.policy.model_ref = "ollama", model
+    assert context_calibration.observe("ollama", model, estimated=10_000, reported=14_000, limit=65_536) == 1.4
+    conversation.say("Review the paper in paper.txt and write output/paper_review.md.")
+    chunks = {part: text_of_tokens(f"page {part}", 12_000) for part in (1, 2, 3)}
+    calls = {part: conversation.tool("read_file", text) for part, text in chunks.items()}
+
+    request = conversation.request()
+
+    sent = tool_contents(request)
+    for part, text in chunks.items():
+        assert sent[calls[part]].endswith("[Tool result shortened to fit the context token budget]")
+        assert text.startswith(sent[calls[part]].split("\n\n[Tool result shortened")[0])
+    size = context_calibration.calibrated(agent._count_prepared_tokens(request, ()), "ollama", model)
+    assert size < 49_151, "under the compaction point, so the turn goes on without a summary"
+    assert not conversation.summarizer.requests
+
+
+def test_on_a_small_window_the_turn_in_flight_is_still_shrunk_once(monkeypatch) -> None:
+    """The shrink's tightening stops at a floor, but its first pass always runs, however small the window."""
+    conversation = AgentConversation(agent, monkeypatch, context_window=2_400, compact_at=1_500)
+    conversation.say("Read the notes.")
+    call = conversation.tool("read_file", text_of_tokens("notes", 3_000))
+
+    sent = tool_contents(conversation.request())[call]
+
+    assert sent.endswith("[Tool result shortened to fit the context token budget]")
