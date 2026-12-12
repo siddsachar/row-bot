@@ -139,7 +139,7 @@ export const test = base.extend<{
   localSinks: [[], { option: true }],
   evidence: [
     async (
-      { context, page, baseURL, nativeNetwork, localSinks },
+      { context, page, baseURL, browserName, nativeNetwork, localSinks },
       use,
       testInfo,
     ) => {
@@ -174,13 +174,29 @@ export const test = base.extend<{
           )
             evidence.blockedExternal.push(publicPath(url.href));
         });
-        observed.on('console', (event) =>
+        observed.on('console', (event) => {
+          // Firefox logs a font download that a navigation cancels
+          // (NS_BINDING_ABORTED) as an error; nothing failed.
+          if (
+            browserName === 'firefox' &&
+            event.text().includes('downloadable font: download failed') &&
+            event.text().includes('status=2152398850 ')
+          )
+            return;
           evidence.console.push({
             type: event.type(),
             text: safeText(event.text()),
-          }),
-        );
+          });
+        });
         observed.on('pageerror', (error) => {
+          // WebKit reports a same-origin fetch that a reload or navigation
+          // cancels as an access-control failure; other engines just drop it.
+          if (
+            browserName === 'webkit' &&
+            error.message.startsWith(`Fetch API cannot load ${origin}/`) &&
+            error.message.endsWith(' due to access control checks.')
+          )
+            return;
           evidence.pageErrors.push(safeText(error.message));
           evidence.pageErrorDetails.push({
             name: error.name,
@@ -240,6 +256,16 @@ export const test = base.extend<{
 });
 
 export { expect };
+
+/** Skips the test outside Chromium: its setup uses something only Chromium has. */
+export function onlyInChromium(reason: string): void {
+  test.skip(test.info().project.use.browserName !== 'chromium', reason);
+}
+
+/** Skips the test on one engine: its setup needs something that engine lacks. */
+export function notOn(engine: 'firefox' | 'webkit', reason: string): void {
+  test.skip(test.info().project.use.browserName === engine, reason);
+}
 
 export async function writeEvidence(
   testInfo: TestInfo,
