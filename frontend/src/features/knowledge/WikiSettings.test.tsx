@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { clientError } from '../../api/errors';
 import type { WikiSettingsSnapshot } from '../../api/types';
@@ -125,7 +131,16 @@ it('says why Browse opened no folder instead of failing silently (B280)', async 
   expect(io.articles).not.toHaveBeenCalled();
 });
 
-it('shows an editable display path but requires Browse authority before Apply', async () => {
+/** Check sync and Rebuild sit in the folder's ⋯ in Settings. */
+async function openVaultMenu() {
+  const more = await screen.findByRole('button', {
+    name: 'More vault actions',
+  });
+  await waitFor(() => expect(more).toBeEnabled());
+  await act(async () => fireEvent.keyDown(more, { key: 'Enter' }));
+}
+
+it('in Settings shows the vault folder short, and offers Use selected vault only once one is chosen with Change…', async () => {
   const { io, session } = setup();
   const snapshot: WikiSettingsSnapshot = {
     availability: 'available',
@@ -137,18 +152,49 @@ it('shows an editable display path but requires Browse authority before Apply', 
   };
   render(<WikiSettings compact session={session} snapshot={snapshot} />);
   await screen.findByText('Reviewed article');
-  const path = screen.getByRole('textbox', { name: 'Vault path' });
-  fireEvent.change(path, { target: { value: 'C:/Untrusted/Typed' } });
-  expect(screen.getByText(/Choose this folder with Browse/)).toBeVisible();
+  // No path to type: a folder is chosen on the computer.
+  expect(screen.queryByRole('textbox', { name: 'Vault path' })).toBeNull();
+  expect(screen.getByText('C:/Synthetic/Vault')).toBeVisible();
   expect(
-    screen.getByRole('button', { name: 'Use selected vault' }),
-  ).toBeDisabled();
-  expect(io.review).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: 'Browse' }));
-  await waitFor(() => expect(path).toHaveValue('Authorized: Authorized vault'));
+    screen.queryByRole('button', { name: 'Use selected vault' }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Change…' }));
+  expect(await screen.findByText('Authorized vault')).toBeVisible();
   expect(
     screen.getByRole('button', { name: 'Use selected vault' }),
   ).toBeEnabled();
+  expect(io.review).not.toHaveBeenCalled();
+});
+
+it('in Settings says a saved folder must be chosen again, instead of contradicting it', async () => {
+  const { session } = setup(false);
+  render(
+    <WikiSettings
+      compact
+      session={session}
+      snapshot={{
+        availability: 'available',
+        enabled: false,
+        vault_path: 'C:/Synthetic/Vault',
+        path_state: 'available',
+        articles: 0,
+        conversations: 0,
+      }}
+    />,
+  );
+  expect(
+    await screen.findByText(
+      'Sync status: Choose this folder again with Change… so Row-Bot may read it.',
+    ),
+  ).toBeVisible();
+  // Check sync and Rebuild sit in the folder's menu.
+  await openVaultMenu();
+  expect(
+    screen.getByRole('menuitem', { name: /Check vault sync/ }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole('menuitem', { name: /Rebuild vault files/ }),
+  ).toHaveAttribute('aria-disabled', 'true');
 });
 
 it('saves the enabled switch in one click without rebuilding the vault', async () => {
@@ -434,9 +480,10 @@ it('on a phone says the vault is a folder chosen on the computer, and keeps sync
     screen.queryByRole('button', { name: 'Open vault folder' }),
   ).toBeNull();
   expect(
-    screen.getByRole('button', { name: 'Check vault sync' }),
-  ).toBeVisible();
-  expect(
     await screen.findByRole('switch', { name: 'Publish to a wiki vault' }),
+  ).toBeVisible();
+  await openVaultMenu();
+  expect(
+    screen.getByRole('menuitem', { name: /Check vault sync/ }),
   ).toBeVisible();
 });

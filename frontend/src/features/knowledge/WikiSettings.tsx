@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Laptop, X } from 'lucide-react';
+import { Folder, FolderOpen, Laptop, X } from 'lucide-react';
 import { usePhone } from '../../ui/on-your-computer';
 import type { ClientController } from '../../api';
 import { clientError } from '../../api/errors';
@@ -12,9 +12,12 @@ import {
   Field,
   IconButton,
   Input,
+  Menu,
   Toggle,
 } from '../../ui/primitives';
 import { AppLink } from '../../ui/app-link';
+import { SettingsGroup, SettingsItem } from '../settings/anatomy';
+import { shortPath } from '../settings/StorageSettings';
 
 export type WikiAction =
   | 'wiki.configure'
@@ -521,138 +524,13 @@ export default function WikiSettings({
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   // The vault is a folder on the computer, chosen there with Browse (C3).
   const phone = usePhone();
-  const authorizedPath = state.authorizedFolder
-    ? `Authorized: ${state.authorizedFolder}`
-    : snapshot?.vault_path || 'Not configured';
-  const [pathDraft, setPathDraft] = useState(authorizedPath);
-  useEffect(() => setPathDraft(authorizedPath), [authorizedPath]);
-  const pathAuthorized = pathDraft === authorizedPath;
   useEffect(() => {
     if (!session.getSnapshot().status && !session.getSnapshot().busy)
       void session.load();
   }, [session]);
   const locked = state.busy || Boolean(state.pending);
-  return (
-    <section
-      className={`stack capability-page ${compact ? 'settings-knowledge-wiki-panel' : ''}`}
-      aria-label="Wiki vault"
-      data-setting-anchor={compact ? 'wiki-vault' : undefined}
-    >
-      <header
-        className={compact ? 'settings-snapshot-heading' : 'capability-header'}
-      >
-        <div>
-          {!compact && <p className="eyebrow">Knowledge publishing</p>}
-          <h2>Wiki vault</h2>
-          <p>
-            Publishes your saved knowledge as Markdown files. Checking sync and
-            opening articles only read: they change nothing and use no model.
-          </p>
-        </div>
-      </header>
-      {snapshot?.tidy && <WikiTidyNotice tidy={snapshot.tidy} />}
-      {snapshot && !compact && <WikiSnapshotSummary snapshot={snapshot} />}
-      {snapshot && compact && (
-        <>
-          {state.status && (
-            <label className="settings-knowledge-switch settings-inline-row">
-              <span>
-                <strong>Publish to a wiki vault</strong>
-                <small>
-                  {snapshot.articles.toLocaleString()} articles ·{' '}
-                  {snapshot.conversations.toLocaleString()} conversations
-                </small>
-              </span>
-              <Toggle
-                label="Publish to a wiki vault"
-                checked={state.enabled}
-                disabled={locked}
-                onChange={(event) => void session.enabled(event.target.checked)}
-              />
-            </label>
-          )}
-          {phone ? (
-            <p className="phone-memory-note">
-              <Laptop size={16} aria-hidden />
-              <span>
-                The vault is a folder on your computer
-                {snapshot.vault_path ? ` (${snapshot.vault_path})` : ''}. Choose
-                it there.
-              </span>
-            </p>
-          ) : (
-            <>
-              {/* Full width: a vault path is long, and a 280px box cut it off. */}
-              <Field label="Vault path">
-                <Input
-                  aria-label="Vault path"
-                  title={pathDraft}
-                  value={pathDraft}
-                  onChange={(event) => setPathDraft(event.target.value)}
-                />
-              </Field>
-              {!pathAuthorized && (
-                <p className="settings-help" role="status">
-                  Choose this folder with Browse before using it.
-                </p>
-              )}
-              <div className="actions settings-wiki-actions">
-                {session.canChooseVault() && (
-                  <Button
-                    disabled={locked}
-                    onClick={() => void session.chooseVault()}
-                  >
-                    Browse
-                  </Button>
-                )}
-                <Button
-                  disabled={
-                    locked ||
-                    !pathAuthorized ||
-                    state.status?.availability !== 'available'
-                  }
-                  onClick={() => void session.start('wiki.configure')}
-                >
-                  Use selected vault
-                </Button>
-              </div>
-            </>
-          )}
-        </>
-      )}
-      <div className="actions settings-wiki-actions">
-        <Button disabled={locked} onClick={() => void session.check()}>
-          Check vault sync
-        </Button>
-        {!compact && session.canChooseVault() && (
-          <Button disabled={locked} onClick={() => void session.chooseVault()}>
-            Browse
-          </Button>
-        )}
-        <Button
-          disabled={
-            locked ||
-            state.status?.availability !== 'available' ||
-            !state.enabled
-          }
-          onClick={() => void session.start('wiki.rebuild')}
-        >
-          Rebuild vault files
-        </Button>
-        {!phone && (
-          <Button
-            disabled={locked || !session.canOpenFolder()}
-            onClick={() => void session.openFolder()}
-          >
-            Open vault folder
-          </Button>
-        )}
-        {!compact && (
-          <AppLink className="button secondary" to="/?tab=knowledge">
-            Browse or create knowledge
-          </AppLink>
-        )}
-      </div>
+  const statusLines = (
+    <>
       {state.openStatus && <p role="status">{state.openStatus}</p>}
       {state.error && <p role="alert">{state.error}</p>}
       <p role="status">
@@ -670,7 +548,11 @@ export default function WikiSettings({
                   ? `${state.status.articles} saved articles; ${state.status.edited} edits; ${state.status.conflicts} need review.`
                   : state.status?.availability === 'scope_required'
                     ? session.canChooseVault()
-                      ? 'Choose the vault folder with Browse first.'
+                      ? compact && snapshot?.vault_path
+                        ? 'Choose this folder again with Change… so Row-Bot may read it.'
+                        : compact
+                          ? 'Choose a folder with Choose….'
+                          : 'Choose the vault folder with Browse first.'
                       : 'Checking the vault needs the Row-Bot desktop app, where you choose its folder.'
                     : 'Wiki status is unavailable.'}
       </p>
@@ -691,29 +573,10 @@ export default function WikiSettings({
           Check again
         </Button>
       )}
-      {state.status && (
-        <>
-          {!compact && (
-            <label>
-              <Toggle
-                label="Publish to a wiki vault"
-                checked={state.enabled}
-                disabled={locked}
-                onChange={(event) => void session.enabled(event.target.checked)}
-              />{' '}
-              Publish to a wiki vault
-            </label>
-          )}
-          {!compact && (
-            <Button
-              disabled={locked || state.status.availability !== 'available'}
-              onClick={() => void session.start('wiki.configure')}
-            >
-              Use selected vault
-            </Button>
-          )}
-        </>
-      )}
+    </>
+  );
+  const vaultWork = (
+    <>
       {state.status?.availability === 'available' && state.status.enabled && (
         <>
           <Field label="Saved entity ID">
@@ -844,6 +707,200 @@ export default function WikiSettings({
           </div>
         </div>
       )}
+    </>
+  );
+  if (compact) {
+    // Settings › Memory: one card, a switch, then the folder with Change…,
+    // Open and a menu for Check sync and Rebuild (audit, Memory).
+    const folder = state.authorizedFolder || snapshot?.vault_path || '';
+    const vaultMenu = (
+      <Menu
+        label="More vault actions"
+        iconOnly
+        variant="ghost"
+        className="icon-action icon-action-sm"
+        disabled={state.busy}
+        actions={[
+          {
+            label: 'Check vault sync',
+            description: 'Reads the vault; changes nothing.',
+            onSelect: () => void session.check(),
+            disabled: locked,
+          },
+          {
+            label: 'Rebuild vault files',
+            description: 'Writes Row-Bot’s files again; keeps your edits.',
+            onSelect: () => void session.start('wiki.rebuild'),
+            disabled:
+              locked ||
+              state.status?.availability !== 'available' ||
+              !state.enabled,
+          },
+        ]}
+      />
+    );
+    return (
+      <SettingsGroup
+        title="Wiki vault"
+        note="Publishes your saved knowledge as Markdown files. Checking sync and opening articles only read: they change nothing and use no model."
+        anchor="wiki-vault"
+        surface={false}
+        className="settings-knowledge-wiki-panel"
+      >
+        {snapshot?.tidy && <WikiTidyNotice tidy={snapshot.tidy} />}
+        <div className="settings-group-surface">
+          {snapshot && state.status && (
+            <SettingsItem
+              label="Publish to a wiki vault"
+              help={`${snapshot.articles.toLocaleString()} articles · ${snapshot.conversations.toLocaleString()} conversations`}
+              layout="inline"
+              bind={false}
+              control={
+                <Toggle
+                  label="Publish to a wiki vault"
+                  checked={state.enabled}
+                  disabled={locked}
+                  onChange={(event) =>
+                    void session.enabled(event.target.checked)
+                  }
+                />
+              }
+            />
+          )}
+          {phone ? (
+            <SettingsItem
+              icon={<Laptop size={16} aria-hidden />}
+              tone="neutral"
+              label="Vault folder"
+              help={`The vault is a folder on your computer${snapshot?.vault_path ? ` (${snapshot.vault_path})` : ''}. Choose it there.`}
+              layout="inline"
+              bind={false}
+              control={vaultMenu}
+            />
+          ) : (
+            <SettingsItem
+              icon={<Folder size={16} aria-hidden />}
+              tone="neutral"
+              label={
+                folder ? (
+                  <span title={folder}>{shortPath(folder)}</span>
+                ) : (
+                  'No folder chosen'
+                )
+              }
+              help={
+                state.authorizedFolder
+                  ? 'Chosen just now. Use it as the wiki vault when ready.'
+                  : 'Vault folder'
+              }
+              layout="inline"
+              bind={false}
+              control={
+                <span className="settings-wiki-folder-actions">
+                  {session.canChooseVault() && (
+                    <Button
+                      disabled={locked}
+                      onClick={() => void session.chooseVault()}
+                    >
+                      {folder ? 'Change…' : 'Choose…'}
+                    </Button>
+                  )}
+                  {state.authorizedFolder && (
+                    <Button
+                      variant="primary"
+                      disabled={
+                        locked || state.status?.availability !== 'available'
+                      }
+                      onClick={() => void session.start('wiki.configure')}
+                    >
+                      Use selected vault
+                    </Button>
+                  )}
+                  <IconButton
+                    label="Open vault folder"
+                    disabled={locked || !session.canOpenFolder()}
+                    onClick={() => void session.openFolder()}
+                  >
+                    <FolderOpen size={16} aria-hidden />
+                  </IconButton>
+                  {vaultMenu}
+                </span>
+              }
+            />
+          )}
+        </div>
+        {statusLines}
+        {vaultWork}
+      </SettingsGroup>
+    );
+  }
+  // The Knowledge page's own view of the vault.
+  return (
+    <section className="stack capability-page" aria-label="Wiki vault">
+      <header className="capability-header">
+        <div>
+          <p className="eyebrow">Knowledge publishing</p>
+          <h2>Wiki vault</h2>
+          <p>
+            Publishes your saved knowledge as Markdown files. Checking sync and
+            opening articles only read: they change nothing and use no model.
+          </p>
+        </div>
+      </header>
+      {snapshot?.tidy && <WikiTidyNotice tidy={snapshot.tidy} />}
+      {snapshot && <WikiSnapshotSummary snapshot={snapshot} />}
+      <div className="actions settings-wiki-actions">
+        <Button disabled={locked} onClick={() => void session.check()}>
+          Check vault sync
+        </Button>
+        {session.canChooseVault() && (
+          <Button disabled={locked} onClick={() => void session.chooseVault()}>
+            Browse
+          </Button>
+        )}
+        <Button
+          disabled={
+            locked ||
+            state.status?.availability !== 'available' ||
+            !state.enabled
+          }
+          onClick={() => void session.start('wiki.rebuild')}
+        >
+          Rebuild vault files
+        </Button>
+        {!phone && (
+          <Button
+            disabled={locked || !session.canOpenFolder()}
+            onClick={() => void session.openFolder()}
+          >
+            Open vault folder
+          </Button>
+        )}
+        <AppLink className="button secondary" to="/?tab=knowledge">
+          Browse or create knowledge
+        </AppLink>
+      </div>
+      {statusLines}
+      {state.status && (
+        <>
+          <label>
+            <Toggle
+              label="Publish to a wiki vault"
+              checked={state.enabled}
+              disabled={locked}
+              onChange={(event) => void session.enabled(event.target.checked)}
+            />{' '}
+            Publish to a wiki vault
+          </label>
+          <Button
+            disabled={locked || state.status.availability !== 'available'}
+            onClick={() => void session.start('wiki.configure')}
+          >
+            Use selected vault
+          </Button>
+        </>
+      )}
+      {vaultWork}
     </section>
   );
 }
