@@ -2362,9 +2362,6 @@ export function VoiceSnapshotPanel({
               : `dictation transcribed on ${place.name}`
             : '',
           talkOnly ? 'dictation needs Whisper' : '',
-          snapshot.tts.installed || cloudSpeak?.key_saved
-            ? ''
-            : 'read aloud needs Kokoro',
         ]}
       >
         {talkOnly
@@ -2372,9 +2369,11 @@ export function VoiceSnapshotPanel({
             ? 'Talk on this computer'
             : `Talk transcribed on ${place.name}`
           : missingSpeech
-            ? here
-              ? 'Download the speech model to talk on this computer'
-              : `Download the speech model to ${place.name} to talk`
+            ? setupVoice
+              ? 'Set up voice to talk and hear replies'
+              : here
+                ? 'Download the speech model to talk on this computer'
+                : `Download the speech model to ${place.name} to talk`
             : cloudListen?.key_saved
               ? `Talk listens with ${cloudListen.company}`
               : localDictation
@@ -2398,7 +2397,7 @@ export function VoiceSnapshotPanel({
           {setupSpeech && (
             <SettingsItem
               label="Speech model"
-              help={`Whisper ${size}, so Row-Bot hears you in Talk and Dictate.`}
+              help={`Whisper ${size}, so Row-Bot hears you in Talk and Dictate. Pick another size under Speech models.`}
               icon={<Mic size={16} aria-hidden />}
               bind={false}
               control={
@@ -2604,15 +2603,17 @@ export function VoiceSnapshotPanel({
         anchor="speech-models"
         note={`What turns your voice into text ${place.on}. Each downloads once.`}
       >
-        {/* Dictate needs the chosen Whisper model on this computer (B140). */}
+        {/* Dictate needs the chosen Whisper model on this computer (B140); until it has one, Set up voice installs the size picked here. */}
         <SelectSetting
           mutation={mutation}
           field="local.whisper_model"
           label="Speech model"
           hint={
-            here
-              ? 'Downloads once from Hugging Face (Systran), then works offline.'
-              : `Downloads once from Hugging Face (Systran), then runs ${place.onAgain}.`
+            setupSpeech
+              ? 'Set up voice, above, installs the size picked here.'
+              : here
+                ? 'Downloads once from Hugging Face (Systran), then works offline.'
+                : `Downloads once from Hugging Face (Systran), then runs ${place.onAgain}.`
           }
           value={snapshot.local.whisper_model}
           options={snapshot.whisper_options.map((option) => ({
@@ -2623,7 +2624,7 @@ export function VoiceSnapshotPanel({
           row={{
             status: snapshot.local.whisper_installed ? (
               <StatusLine tone="success">Whisper {size} installed</StatusLine>
-            ) : (
+            ) : setupSpeech ? undefined : (
               <StatusLine tone="warning">Not installed</StatusLine>
             ),
             trailing:
@@ -2632,10 +2633,9 @@ export function VoiceSnapshotPanel({
                   mutation={mutation}
                   field="whisper.install"
                   label={`Install Whisper ${size}`}
-                  text="Install"
                   busyText={`Downloading Whisper ${size}…`}
                   description={`Downloads the speech recognition model from Hugging Face (Systran) once and keeps it ${place.onAgain}; Dictate then ${here ? 'works offline' : 'needs no speech service'}. This action uses network access.`}
-                  presentation="button"
+                  presentation="icon"
                 />
               ),
           }}
@@ -2671,9 +2671,8 @@ export function VoiceSnapshotPanel({
                 mutation={mutation}
                 field="sensevoice.install"
                 label="Install SenseVoice Small"
-                text="Install"
                 description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope. No audio, prompts, or usage data are sent."
-                presentation="button"
+                presentation="icon"
               />
             }
           />

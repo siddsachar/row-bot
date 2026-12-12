@@ -521,8 +521,8 @@ it('Voice says what runs where: this computer, or only the speech model on the R
     ),
   ).toBeVisible();
   expect(
-    screen.getByText(
-      'Downloads once from Hugging Face (Systran), then runs on your server.',
+    within(screen.getByRole('region', { name: 'Set up voice' })).getByText(
+      'Each downloads once to your Row-Bot server at PikaPods.',
     ),
   ).toBeVisible();
   expect(document.body).not.toHaveTextContent(/private|offline/);
@@ -545,11 +545,18 @@ it('renders real voice controls without probing a device or provider', async () 
   expect(
     screen.getAllByRole('option', { name: 'Whisper · on this computer' }),
   ).toHaveLength(2);
-  // The speech model isn't downloaded here: the header says what to do, not that it's ready.
+  // The speech model isn't downloaded here: the header says what to do, and Set up voice is the one place to install.
   expect(
     screen.getByText('Download the speech model to talk on this computer'),
   ).toBeVisible();
+  // The size is picked under Speech models; Set up voice is the one place to install it.
   expect(screen.getByLabelText('Speech model')).toHaveValue('base');
+  expect(
+    screen.getByText('Set up voice, above, installs the size picked here.'),
+  ).toBeVisible();
+  expect(
+    screen.getAllByRole('button', { name: /^Install Whisper/ }),
+  ).toHaveLength(1);
   // Listen with offers speech-to-text only: OpenAI Realtime is Live voice's.
   expect(
     within(screen.getByLabelText('Listen with'))
@@ -2387,9 +2394,10 @@ it('installs the chosen Whisper size from Voice settings (B140)', () => {
       />
     </MemoryRouter>,
   );
-  expect(screen.getByText('Not installed')).toBeVisible();
+  // The size row says where it installs; Set up voice holds the one Install.
+  expect(screen.queryByText('Not installed')).toBeNull();
   expect(
-    screen.getByText(/Downloads once from Hugging Face \(Systran\)/),
+    screen.getByText('Set up voice, above, installs the size picked here.'),
   ).toBeVisible();
   // The size reads "Base · 74 MB"; Install sits beside it.
   expect(
