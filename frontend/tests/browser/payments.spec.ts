@@ -108,8 +108,14 @@ for (const [size, viewport] of [
     // Turning on asks for the limit, then turns on in one save.
     await payments.click();
     const turnOn = page.getByRole('dialog', { name: 'Turn on Payments' });
-    await turnOn.getByRole('textbox', { name: 'Monthly limit' }).fill('200');
+    const limit = turnOn.getByRole('textbox', { name: 'Monthly limit' });
+    // Empty, with Turn on waiting for an amount: no figure is suggested.
+    await expect(limit).toHaveValue('');
+    await expect(
+      turnOn.getByRole('button', { name: 'Turn on' }),
+    ).toBeDisabled();
     await shoot(page, info, 'payments-turn-on-sheet');
+    await limit.fill('200');
     await turnOn.getByRole('button', { name: 'Turn on' }).click();
     await expect(turnOn).toHaveCount(0);
     await expect(payments).toBeChecked();

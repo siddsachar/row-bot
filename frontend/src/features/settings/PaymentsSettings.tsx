@@ -718,26 +718,30 @@ function TurnOnSheet({
           void onTurnOn(limit.trim(), currency).finally(() => setSaving(false));
         }}
       >
-        <Field label="Monthly limit">
-          <Input
-            inputMode="decimal"
-            placeholder="Amount"
-            value={limit}
-            onChange={(event) => setLimit(event.target.value)}
-          />
-        </Field>
-        <Field label="Currency">
-          <Select
-            value={currency}
-            onChange={(event) => setCurrency(event.target.value)}
-          >
-            {CURRENCIES.map((code) => (
-              <option key={code} value={code}>
-                {code}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        {/* Empty until the person types an amount: no suggested figure, and
+            the currency beside it. */}
+        <div className="payments-amount-row">
+          <Field label="Monthly limit">
+            <Input
+              inputMode="decimal"
+              placeholder="Amount"
+              value={limit}
+              onChange={(event) => setLimit(event.target.value)}
+            />
+          </Field>
+          <Field label="Currency">
+            <Select
+              value={currency}
+              onChange={(event) => setCurrency(event.target.value)}
+            >
+              {CURRENCIES.map((code) => (
+                <option key={code} value={code}>
+                  {code}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
         <div className="button-row">
           <Button type="button" onClick={onClose}>
             Cancel

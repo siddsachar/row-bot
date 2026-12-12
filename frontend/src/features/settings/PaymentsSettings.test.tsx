@@ -126,6 +126,10 @@ describe('Settings › Payments', () => {
     });
     expect(io.change).not.toHaveBeenCalled();
     const turnOn = within(sheet).getByRole('button', { name: 'Turn on' });
+    // No suggested figure: the limit starts empty and Turn on waits for one.
+    expect(
+      within(sheet).getByRole('textbox', { name: 'Monthly limit' }),
+    ).toHaveValue('');
     expect(turnOn).toBeDisabled();
     await user.type(
       within(sheet).getByRole('textbox', { name: 'Monthly limit' }),
