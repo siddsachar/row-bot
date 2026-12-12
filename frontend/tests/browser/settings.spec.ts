@@ -504,7 +504,7 @@ test('Channels Plugins and Skills keep reviewed local settings through the real 
   await expect(channel).toBeVisible();
   // Scoped to this one channel, its settings are open already.
   await expect(channel).toHaveJSProperty('open', true);
-  await channel.getByLabel(/^New Local label/).fill('browser-local');
+  await channel.getByLabel(/^Local label/).fill('browser-local');
   await channel
     .getByRole('button', { name: 'Save Local label', exact: true })
     .click();
