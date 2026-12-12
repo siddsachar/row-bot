@@ -1,5 +1,5 @@
 {
- "fetched_at": "2026-12-06T13:32:02+00:00",
+ "fetched_at": "2026-12-12T01:17:40+00:00",
  "providers": {
   "alibaba": {
    "ZHIPU/GLM-5.2": {
@@ -841,6 +841,15 @@
     "tool_call": true,
     "vision": true
    },
+   "accounts/fireworks/routers/deepseek-v4p1-flash-1017-flex-spot": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "accounts/fireworks/routers/deepseek-v4p1-flash-1017-spot": {
     "context": 1000000,
     "output": [
@@ -868,6 +877,15 @@
     "tool_call": true,
     "vision": true
    },
+   "accounts/fireworks/routers/deepseek-v4p1-flash-1017-us-spot": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "accounts/fireworks/routers/deepseek-v4p1-flash-spot": {
     "context": 1000000,
     "output": [
@@ -878,6 +896,24 @@
     "vision": true
    },
    "accounts/fireworks/routers/deepseek-v4p1-flash-us": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/routers/deepseek-v4p1-flash-us-spot": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/routers/ember-1-spot": {
     "context": 1048576,
     "output": [
      "text"
@@ -904,6 +940,24 @@
     "tool_call": true,
     "vision": true
    },
+   "accounts/fireworks/routers/glm-5p3-flash-flex-spot": {
+    "context": 1048573,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/routers/glm-5p3-flash-spot": {
+    "context": 1048573,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "accounts/fireworks/routers/glm-5p3-flash-us": {
     "context": 1048573,
     "output": [
@@ -913,7 +967,25 @@
     "tool_call": true,
     "vision": true
    },
+   "accounts/fireworks/routers/glm-5p3-flash-us-spot": {
+    "context": 1048573,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "accounts/fireworks/routers/glm-5p3-flex": {
+    "context": 1048573,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": false
+   },
+   "accounts/fireworks/routers/glm-5p3-flex-spot": {
     "context": 1048573,
     "output": [
      "text"
@@ -932,6 +1004,15 @@
     "vision": false
    },
    "accounts/fireworks/routers/glm-5p3-us": {
+    "context": 1048573,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": false
+   },
+   "accounts/fireworks/routers/glm-5p3-us-spot": {
     "context": 1048573,
     "output": [
      "text"
@@ -966,6 +1047,24 @@
     "reasoning": true,
     "tool_call": true,
     "vision": false
+   },
+   "accounts/fireworks/routers/hy4-flash-spot": {
+    "context": 524288,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/routers/inkling-2-mini-spot": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
    },
    "accounts/fireworks/routers/kimi-fast-latest": {
     "context": 1048576,
@@ -1003,6 +1102,24 @@
     "tool_call": true,
     "vision": true
    },
+   "accounts/fireworks/routers/kimi-k3-us-spot": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/routers/kimi-k3p1-pro-spot": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "accounts/fireworks/routers/kimi-k3p1-pro-ultrafast": {
     "context": 1048576,
     "output": [
@@ -1013,6 +1130,15 @@
     "vision": true
    },
    "accounts/fireworks/routers/kimi-k3p1-pro-us": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/routers/kimi-k3p1-pro-us-spot": {
     "context": 1048576,
     "output": [
      "text"
@@ -1039,7 +1165,43 @@
     "tool_call": true,
     "vision": false
    },
+   "accounts/fireworks/routers/muse-spark-open-spot": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/routers/nemotron-3-ultra-nvfp4-spot": {
+    "context": 262144,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": false
+   },
+   "accounts/fireworks/routers/nemotron-lightning-3p5-30b-a3b-spot": {
+    "context": 262144,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": false
+   },
    "accounts/fireworks/routers/qwen-max-latest": {
+    "context": 262144,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "accounts/fireworks/routers/qwen4-max-spot": {
     "context": 262144,
     "output": [
      "text"
@@ -1550,6 +1712,15 @@
     "tool_call": true,
     "vision": false
    },
+   "LiquidAI/LFM3-1.7B": {
+    "context": 262144,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": false
+   },
    "MiniMaxAI/MiniMax-M2.5": {
     "context": 65536,
     "output": [
@@ -1610,7 +1781,7 @@
      "text"
     ],
     "reasoning": false,
-    "tool_call": true,
+    "tool_call": false,
     "vision": false
    },
    "Qwen/Qwen2.5-VL-72B-Instruct": {
@@ -1619,7 +1790,7 @@
      "text"
     ],
     "reasoning": false,
-    "tool_call": true,
+    "tool_call": false,
     "vision": true
    },
    "Qwen/Qwen3-14B": {
@@ -1865,15 +2036,6 @@
     "tool_call": false,
     "vision": false
    },
-   "Undi95/ReMM-SLERP-L2-13B": {
-    "context": 6144,
-    "output": [
-     "text"
-    ],
-    "reasoning": false,
-    "tool_call": false,
-    "vision": false
-   },
    "XiaomiMiMo/MiMo-V2.6-Flash-MOPD": {
     "context": 1048576,
     "output": [
@@ -1901,22 +2063,13 @@
     "tool_call": true,
     "vision": true
    },
-   "anthracite-org/magnum-v4-72b": {
-    "context": 32768,
-    "output": [
-     "text"
-    ],
-    "reasoning": false,
-    "tool_call": false,
-    "vision": false
-   },
    "deepseek-ai/DeepSeek-R1-0528": {
     "context": 163840,
     "output": [
      "text"
     ],
     "reasoning": true,
-    "tool_call": true,
+    "tool_call": false,
     "vision": false
    },
    "deepseek-ai/DeepSeek-V3": {
@@ -1926,6 +2079,15 @@
     ],
     "reasoning": false,
     "tool_call": true,
+    "vision": false
+   },
+   "deepseek-ai/DeepSeek-V3-0324": {
+    "context": 131072,
+    "output": [
+     "text"
+    ],
+    "reasoning": false,
+    "tool_call": false,
     "vision": false
    },
    "deepseek-ai/DeepSeek-V3.1": {
@@ -2051,7 +2213,7 @@
      "text"
     ],
     "reasoning": false,
-    "tool_call": true,
+    "tool_call": false,
     "vision": true
    },
    "google/gemma-4-26B-A4B-it": {
@@ -2132,7 +2294,7 @@
      "text"
     ],
     "reasoning": false,
-    "tool_call": true,
+    "tool_call": false,
     "vision": false
    },
    "meta-llama/Llama-3.3-70B-Instruct": {
@@ -2159,7 +2321,7 @@
      "text"
     ],
     "reasoning": false,
-    "tool_call": true,
+    "tool_call": false,
     "vision": true
    },
    "meta-llama/Llama-Guard-4-12B": {
@@ -2280,7 +2442,7 @@
     "vision": false
    },
    "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16": {
-    "context": 262144,
+    "context": 1048576,
     "output": [
      "text"
     ],
@@ -2864,7 +3026,7 @@
     "vision": true
    },
    "google/google-paligemma": {
-    "context": 128000,
+    "context": 8192,
     "output": [
      "text"
     ],
@@ -3087,6 +3249,15 @@
     "reasoning": true,
     "tool_call": true,
     "vision": true
+   },
+   "thinkingmachines/inkling-2-mini": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": false
    },
    "thinkingmachines/inkling-2-small": {
     "context": 1048576,
@@ -3695,6 +3866,15 @@
     "tool_call": true,
     "vision": true
    },
+   "gpt-6.3-astra": {
+    "context": 1050000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "gpt-daybreak-blue-latest": {
     "context": 1050000,
     "output": [
@@ -3769,6 +3949,15 @@
    }
   },
   "opencode": {
+   "amazon-ergo-1.0": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": false
+   },
    "beam-free": {
     "context": 1048576,
     "output": [
@@ -4021,6 +4210,15 @@
     "tool_call": true,
     "vision": true
    },
+   "deepseek-v4.1-flash-ultra-fast": {
+    "context": 1000000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "exo-free": {
     "context": 1048576,
     "output": [
@@ -4040,6 +4238,15 @@
     "vision": true
    },
    "flint-40b-free": {
+    "context": 262144,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": false
+   },
+   "flint-v1.1-free": {
     "context": 262144,
     "output": [
      "text"
@@ -4480,6 +4687,15 @@
     "tool_call": true,
     "vision": true
    },
+   "gpt-6.3-astra": {
+    "context": 1050000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "grok-4.5": {
     "context": 500000,
     "output": [
@@ -4858,6 +5074,15 @@
     "tool_call": true,
     "vision": true
    },
+   "muse-ember-1.1-free": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "muse-spark-1.2": {
     "context": 1048576,
     "output": [
@@ -5004,6 +5229,15 @@
    },
    "qwen3.8-max": {
     "context": 262144,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "qwen3.8-omni-flash": {
+    "context": 1000000,
     "output": [
      "text"
     ],
@@ -5436,6 +5670,15 @@
     "tool_call": true,
     "vision": true
    },
+   "muse-ember-1.1-free": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "muse-spark-1.2-contributor": {
     "context": 1048576,
     "output": [
@@ -5600,6 +5843,15 @@
     "tool_call": true,
     "vision": false
    },
+   "amazon/ergo-1.0:tee": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": false
+   },
    "amazon/nova-2-lite-v1": {
     "context": 1000000,
     "output": [
@@ -5626,15 +5878,6 @@
     "reasoning": false,
     "tool_call": true,
     "vision": false
-   },
-   "amazon/nova-premier-v1": {
-    "context": 1000000,
-    "output": [
-     "text"
-    ],
-    "reasoning": false,
-    "tool_call": true,
-    "vision": true
    },
    "amazon/nova-pro-v1": {
     "context": 300000,
@@ -5789,7 +6032,7 @@
     "tool_call": true,
     "vision": true
    },
-   "baidu/ernie-5.5-flash-preview:free": {
+   "baidu/ernie-5.5-flash-preview": {
     "context": 1024000,
     "output": [
      "text"
@@ -6264,6 +6507,16 @@
     "tool_call": true,
     "vision": true
    },
+   "google/gemini-nano-banana-3": {
+    "context": 131072,
+    "output": [
+     "image",
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "google/gemini-omni-1.1-flash": {
     "context": 131072,
     "output": [
@@ -6338,6 +6591,15 @@
     "tool_call": true,
     "vision": true
    },
+   "google/gemma-4-26b-a4b-it:tee": {
+    "context": 262144,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "google/gemma-4-31b-it": {
     "context": 262144,
     "output": [
@@ -6349,6 +6611,15 @@
    },
    "google/gemma-4-31b-it:free": {
     "context": 262144,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "google/gemma-4-31b-it:tee": {
+    "context": 131072,
     "output": [
      "text"
     ],
@@ -6422,6 +6693,15 @@
     "vision": false
    },
    "inclusionai/ling-3.2-air": {
+    "context": 262144,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "inclusionai/ling-3.2-flash": {
     "context": 262144,
     "output": [
      "text"
@@ -6557,6 +6837,15 @@
     "vision": true
    },
    "meta/muse-ember": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "meta/muse-ember-1.1:free": {
     "context": 1048576,
     "output": [
      "text"
@@ -6791,7 +7080,7 @@
     "vision": true
    },
    "mistralai/mistral-small-3.2-24b-instruct": {
-    "context": 256000,
+    "context": 131072,
     "output": [
      "text"
     ],
@@ -6944,7 +7233,7 @@
     "vision": false
    },
    "nvidia/nemotron-3.5-lightning": {
-    "context": 262144,
+    "context": 1048576,
     "output": [
      "text"
     ],
@@ -7069,16 +7358,6 @@
     "tool_call": true,
     "vision": true
    },
-   "openai/gpt-5-image": {
-    "context": 400000,
-    "output": [
-     "image",
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": false,
-    "vision": true
-   },
    "openai/gpt-5-mini": {
     "context": 400000,
     "output": [
@@ -7089,15 +7368,6 @@
     "vision": true
    },
    "openai/gpt-5-nano": {
-    "context": 400000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
-   "openai/gpt-5-pro": {
     "context": 400000,
     "output": [
      "text"
@@ -7422,6 +7692,15 @@
     "tool_call": true,
     "vision": true
    },
+   "openai/gpt-6.3-astra": {
+    "context": 1050000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "openai/gpt-audio": {
     "context": 128000,
     "output": [
@@ -7478,24 +7757,6 @@
     "tool_call": true,
     "vision": false
    },
-   "openai/o3": {
-    "context": 200000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
-   "openai/o3-pro": {
-    "context": 200000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
    "openrouter/auto": {
     "context": 2000000,
     "output": [
@@ -7534,15 +7795,6 @@
     "vision": false
    },
    "particle-ai/particle-1": {
-    "context": 1048576,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
-   "particle-ai/particle-1:free": {
     "context": 1048576,
     "output": [
      "text"
@@ -7803,6 +8055,15 @@
     "tool_call": true,
     "vision": true
    },
+   "qwen/qwen3.5-27b:tee": {
+    "context": 262144,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "qwen/qwen3.5-35b-a3b": {
     "context": 262144,
     "output": [
@@ -7858,6 +8119,15 @@
     "vision": true
    },
    "qwen/qwen3.6-27b": {
+    "context": 262144,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "qwen/qwen3.6-27b:tee": {
     "context": 262144,
     "output": [
      "text"
@@ -7938,6 +8208,15 @@
     "tool_call": true,
     "vision": true
    },
+   "qwen/qwen3.8-27b:tee": {
+    "context": 262144,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "qwen/qwen3.8-flash": {
     "context": 1000000,
     "output": [
@@ -7975,6 +8254,15 @@
     "vision": true
    },
    "qwen/qwen4-35b-a3b": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "qwen/qwen4-35b-a3b:tee": {
     "context": 1048576,
     "output": [
      "text"
@@ -8136,15 +8424,6 @@
     "tool_call": true,
     "vision": false
    },
-   "stealth/tinsel-alpha": {
-    "context": 1048576,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
    "stepfun/step-3.7-flash": {
     "context": 256000,
     "output": [
@@ -8190,15 +8469,6 @@
     "tool_call": false,
     "vision": false
    },
-   "tencent/hy3": {
-    "context": 262144,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": false
-   },
    "tencent/hy4": {
     "context": 1048576,
     "output": [
@@ -8216,15 +8486,6 @@
     "reasoning": true,
     "tool_call": true,
     "vision": true
-   },
-   "tencent/hy4-preview": {
-    "context": 1048576,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": false
    },
    "thedrummer/cydonia-24b-v4.1": {
     "context": 131072,
@@ -8264,6 +8525,15 @@
    },
    "thinkingmachines/inkling-2-mini": {
     "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "thinkingmachines/inkling-2-mini:tee": {
+    "context": 262144,
     "output": [
      "text"
     ],
@@ -8507,6 +8777,15 @@
    },
    "z-ai/glm-5.1": {
     "context": 204800,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": false
+   },
+   "z-ai/glm-5.1:tee": {
+    "context": 202752,
     "output": [
      "text"
     ],
@@ -10165,6 +10444,15 @@
     "tool_call": true,
     "vision": true
    },
+   "gpt-6.3-astra": {
+    "context": 1050000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "grok-4.2-beta": {
     "context": 2000000,
     "output": [
@@ -10788,15 +11076,6 @@
     "tool_call": true,
     "vision": true
    },
-   "deepseek-ai/DeepSeek-V4-Pro-0813": {
-    "context": 1048576,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": false
-   },
    "deepseek-ai/DeepSeek-V4.1-Flash": {
     "context": 1048576,
     "output": [
@@ -10816,6 +11095,15 @@
     "vision": true
    },
    "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "deepseek-ai/DeepSeek-V4.1-Flash-1017-spot": {
     "context": 1048576,
     "output": [
      "text"
@@ -10878,15 +11166,6 @@
     "tool_call": true,
     "vision": true
    },
-   "openai/gpt-oss-120b": {
-    "context": 131072,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": false
-   },
    "reflection/Beam-1.0-501B-A23B": {
     "context": 1048576,
     "output": [
@@ -10916,15 +11195,6 @@
    },
    "tencent/Hy4": {
     "context": 1048576,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
-   "thinkingmachines/Inkling": {
-    "context": 524288,
     "output": [
      "text"
     ],
@@ -12291,6 +12561,16 @@
     "tool_call": false,
     "vision": true
    },
+   "google/gemini-nano-banana-3": {
+    "context": 131072,
+    "output": [
+     "image",
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": false,
+    "vision": true
+   },
    "google/gemini-omni-1.2-flash": {
     "context": 131072,
     "output": [
@@ -12615,7 +12895,25 @@
     "tool_call": true,
     "vision": true
    },
+   "meta/llama-guard-4-12b": {
+    "context": 163840,
+    "output": [
+     "text"
+    ],
+    "reasoning": false,
+    "tool_call": false,
+    "vision": true
+   },
    "meta/muse-ember": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "meta/muse-ember-1.1": {
     "context": 1048576,
     "output": [
      "text"
@@ -12706,7 +13004,7 @@
     "vision": true
    },
    "microsoft/mai-image-2.6": {
-    "context": 0,
+    "context": 32000,
     "output": [
      "image"
     ],
@@ -12715,7 +13013,7 @@
     "vision": true
    },
    "microsoft/mai-image-2.6-flash": {
-    "context": 0,
+    "context": 32000,
     "output": [
      "image"
     ],
@@ -13263,15 +13561,6 @@
     "tool_call": true,
     "vision": true
    },
-   "openai/gpt-5-fast": {
-    "context": 400000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
    "openai/gpt-5-mini": {
     "context": 400000,
     "output": [
@@ -13281,25 +13570,7 @@
     "tool_call": true,
     "vision": true
    },
-   "openai/gpt-5-mini-fast": {
-    "context": 400000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
    "openai/gpt-5-nano": {
-    "context": 400000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
-   "openai/gpt-5-pro": {
     "context": 400000,
     "output": [
      "text"
@@ -13668,6 +13939,24 @@
     "tool_call": true,
     "vision": true
    },
+   "openai/gpt-6.3-astra": {
+    "context": 1050000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "openai/gpt-6.3-astra-fast": {
+    "context": 1050000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "openai/gpt-image-2": {
     "context": 0,
     "output": [
@@ -13799,24 +14088,6 @@
     "tool_call": true,
     "vision": true
    },
-   "openai/o3": {
-    "context": 200000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
-   "openai/o3-fast": {
-    "context": 200000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
    "openai/o3-mini": {
     "context": 200000,
     "output": [
@@ -13825,15 +14096,6 @@
     "reasoning": true,
     "tool_call": true,
     "vision": false
-   },
-   "openai/o3-pro": {
-    "context": 200000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
    },
    "openai/o4-mini": {
     "context": 200000,
@@ -14304,15 +14566,6 @@
     "reasoning": true,
     "tool_call": true,
     "vision": false
-   },
-   "stealth/tinsel-alpha": {
-    "context": 1048576,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
    },
    "stepfun/step-3.7-flash": {
     "context": 256000,
@@ -14875,7 +15128,7 @@
     "vision": true
    },
    "grok-imagine-video": {
-    "context": 1024,
+    "context": 0,
     "output": [
      "video"
     ],

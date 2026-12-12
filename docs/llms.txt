@@ -116,10 +116,14 @@ Public documentation index for Row-Bot.
   Route: /docs/settings/tools. Configure progressive external-tool loading, search and knowledge tools, built-in tools, and custom tools.
 - [Settings: Skills](/docs/settings/skills)
   Route: /docs/settings/skills. Find, add, try, update, and remove skills, and open the skill editor to create or edit one.
+- [Settings: Payments (preview)](/docs/settings/payments)
+  Route: /docs/settings/payments. Turn Payments on, set a monthly limit, choose a way to pay, add allowances, see the latest payments and pause every payment at once.
 - [Settings: Apps](/docs/settings/apps)
   Route: /docs/settings/apps. Find and connect the services Row-Bot can work in, including your accounts and messaging channels, choose what each app may do, change its settings, and turn apps off or remove them.
 - [Settings: System](/docs/settings/system)
   Route: /docs/settings/system. Choose Row-Bot's workspace folder and what it may do on this computer (commands, files, browser and computer use), manage logs, and see what Row-Bot sends and contacts.
+- [Settings: Storage](/docs/settings/storage)
+  Route: /docs/settings/storage. See what Row-Bot keeps on this computer and how big it is, move the models and runtimes it downloads, free up space, and what Row-Bot cleans up by itself.
 - [Extend Row-Bot](/docs/extending/)
   Route: /docs/extending/. Choose between built-in tools, Skills, Custom Tools, packages, apps, channels, and accounts, and how Row-Bot sets apps and skills up.
 - [Accounts And Authorisation](/docs/integrations/accounts)
