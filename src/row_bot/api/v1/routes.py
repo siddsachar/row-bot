@@ -3467,7 +3467,7 @@ def create_router(
         request: Request,
         cursor: str | None = None,
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         if len(message_id) > 128 or (cursor and len(cursor) > 2048):
             raise ProtocolError("invalid_command", 422)
         from row_bot.application.message_text import read_text
@@ -3547,7 +3547,8 @@ def create_router(
     @router.get("/guides/page")
     async def guide_page(request: Request, route: str) -> JSONResponse:
         """One of Row-Bot's guides, from the copy this install ships."""
-        await session(request)
+        # Opened by the person's click on a cited guide: a view read, never behind background reads.
+        await session(request, lane="view")
         if len(route) > 256:
             raise ProtocolError("invalid_command", 422)
         from row_bot.application.client_self import read_guide_page
@@ -4567,7 +4568,7 @@ def create_router(
 
     @router.get("/tasks/{task_id}/editing")
     async def task_editing(task_id: str, request: Request) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         from row_bot.application.task_controls import TaskControlError, get_task_editor
 
         try:
@@ -4577,9 +4578,9 @@ def create_router(
         return await respond(request, dto.TaskEditorSnapshot, asdict(result))
 
     async def settings_query(
-        request: Request, task_id: str, *, review: bool = False
+        request: Request, task_id: str, *, review: bool = False, lane: str = "query"
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane=lane)
         from row_bot.application.task_settings_controls import (
             TaskSettingsError,
             TaskSettingsFields,
@@ -4604,7 +4605,7 @@ def create_router(
 
     @router.get("/tasks/{task_id}/settings")
     async def task_settings(task_id: str, request: Request) -> JSONResponse:
-        return await settings_query(request, task_id)
+        return await settings_query(request, task_id, lane="view")
 
     @router.post("/tasks/{task_id}/settings-review")
     async def task_settings_review(task_id: str, request: Request) -> JSONResponse:
@@ -4642,9 +4643,9 @@ def create_router(
         )
 
     async def task_query(
-        request: Request, model: Any, operation: Callable, *args: Any, **kwargs: Any
+        request: Request, model: Any, operation: Callable, *args: Any, lane: str = "query", **kwargs: Any
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane=lane)
         from row_bot.application.task_execution import TaskExecutionError
 
         try:
@@ -4666,7 +4667,7 @@ def create_router(
                 task_id, enabled_tool_names=[tool.name for tool in get_enabled_tools()]
             )
 
-        return await task_query(request, dto.TaskRunReview, read)
+        return await task_query(request, dto.TaskRunReview, read, lane="view")
 
     @router.get("/tasks/{task_id}/runs")
     async def task_runs(
@@ -4681,6 +4682,7 @@ def create_router(
             task_id,
             cursor=cursor,
             limit=limit,
+            lane="view",
         )
 
     @router.get("/tasks/{task_id}/runs/{run_id}")
@@ -6020,7 +6022,7 @@ def create_router(
     # from a device with no folder picker. Every path is checked against the root.
     @router.get("/workspace-folders")
     async def workspace_folder_page(request: Request, path: str = "") -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         from row_bot.developer import workspace_folders
 
         try:
@@ -6535,7 +6537,7 @@ def create_router(
     @router.get("/proactive/moments/{moment_id}")
     async def proactive_moment(request: Request, moment_id: str) -> JSONResponse:
         """"Why this?": the moment's evidence, why it got through, and its history."""
-        await session(request)
+        await session(request, lane="view")
         from row_bot.application.client_proactive import read_moment
 
         return await respond(request, dto.ProactiveMomentDetail, await call(read_moment, _moment_id(moment_id)))
@@ -6701,7 +6703,7 @@ def create_router(
     @router.get("/row-bot-sandboxes/{sandbox_id}/items")
     async def row_bot_sandbox_items(request: Request, sandbox_id: str) -> JSONResponse:
         """What Bring in and "Use in my Row-Bot" offer (X2); the sandbox's own only while it runs."""
-        await session(request)
+        await session(request, lane="view")
         from row_bot import sandbox_chat, sandbox_items, sandboxes
 
         def offered(sandbox_id: str) -> dict[str, Any]:
@@ -7651,7 +7653,7 @@ def create_router(
     async def knowledge_editor(
         request: Request, entity_id: str | None = None
     ) -> JSONResponse:
-        current = await session(request)
+        current = await session(request, lane="view")
         from row_bot.application.knowledge_commands import read_entity_editor
 
         result = await call(
@@ -7831,7 +7833,7 @@ def create_router(
     async def knowledge_relations(
         request: Request, entity_id: str, cursor: str | None = None, limit: int = 50
     ) -> JSONResponse:
-        current = await session(request)
+        current = await session(request, lane="view")
         from row_bot.application.knowledge_relations import read_entity_relations
 
         result = await call(
@@ -7960,7 +7962,7 @@ def create_router(
 
     @router.get("/knowledge/entities/{entity_id}")
     async def saved_entity_detail(entity_id: str, request: Request) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         from row_bot.knowledge_views import read_saved_entity_detail
 
         return await respond(
@@ -10091,7 +10093,7 @@ def create_router(
 
     @router.get("/settings/models/local-model")
     async def local_model_settings_view(request: Request, model_ref: str = "") -> JSONResponse:
-        current = await session(request)
+        current = await session(request, lane="view")
         from row_bot.application.client_local_model_settings import read_local_model_settings
 
         try:
@@ -10419,7 +10421,7 @@ def create_router(
         capability: str = "",
         static_page: bool = False,
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         identity = await call(bound_resource, conversation_id, binding_id, "artifact")
         if (
             (page_id and len(page_id) > 128)
@@ -11570,7 +11572,7 @@ def create_router(
 
     @router.get("/storage/areas/{area_id}/free-up")
     async def storage_free_up_plan(area_id: str, request: Request) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         from row_bot import storage_areas
 
         plan = await call(storage_areas.free_up_plan, storage_area(area_id, free_up=True))
@@ -11731,7 +11733,7 @@ def create_router(
 
     @router.get("/knowledge/import/sources")
     async def memory_import_sources(request: Request) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         from row_bot.application import memory_import
 
         return await respond(request, dto.MemoryImportSources, await call(memory_import.sources))
@@ -11919,7 +11921,7 @@ def create_router(
     # what was. A run belongs to the window that started it; Undo works from any.
     @router.get("/knowledge/review/overview")
     async def memory_review_overview(request: Request, import_batch: str | None = None) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         from row_bot.application import memory_review
 
         result = await call(memory_review.overview, import_batch)
@@ -12492,7 +12494,7 @@ def create_router(
         cursor: str | None = None,
         revision: str | None = None,
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         identity = await call(bound_resource, conversation_id, binding_id, "workspace")
         if len(directory) > 4096 or (cursor and len(cursor) > 2048):
             raise ProtocolError("invalid_command", 422)
@@ -12513,7 +12515,7 @@ def create_router(
         offset: int = 0,
         revision: str | None = None,
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         identity = await call(bound_resource, conversation_id, binding_id, "workspace")
         if len(path) > 4096 or offset < 0:
             raise ProtocolError("invalid_command", 422)
@@ -12535,7 +12537,7 @@ def create_router(
         offset: int = 0,
         revision: str | None = None,
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         identity = await call(bound_resource, conversation_id, binding_id, "workspace")
         if len(path) > 4096 or offset < 0 or len(snapshot_revision) > 128:
             raise ProtocolError("invalid_command", 422)
@@ -12585,7 +12587,7 @@ def create_router(
         revision: str | None = None,
         cursor: str | None = None,
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         identity = await call(bound_resource, conversation_id, binding_id, "workspace")
         if (
             len(change_set_id) > 256

@@ -77,6 +77,50 @@ test('a how-to links each setting to its row, cites its guide, and Row-Bot’s c
   await bothThemes(page, testInfo, 'self-chip-opened');
 });
 
+test('a cited guide opens at once while the page is busy with background reads', async ({
+  page,
+}) => {
+  await newConversation(page);
+  await send(
+    page,
+    'How do I change when the dream cycle runs? self guide fixture',
+  );
+  const card = page.getByRole('group', { name: 'Changed Dream Cycle' });
+  await expect(card).toContainText('Changed Dream Cycle to 2:00–6:00');
+  // A busy page: the shell's background reads (approvals, processes,
+  // recordings, Learning…) are asked for again and again, so they use up
+  // their budget and wait their turn.
+  await page.evaluate(async () => {
+    for (let round = 0; round < 12; round += 1) {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  });
+  // The person clicked the guide: it opens at once, never behind them.
+  await page
+    .getByRole('button', {
+      name: 'Settings: Preferences › Overnight Tidy-Up',
+      exact: true,
+    })
+    .click();
+  const sheet = page.getByRole('dialog', {
+    name: 'Settings: Preferences › Overnight Tidy-Up',
+  });
+  await expect(
+    sheet.locator('[data-guide-section="overnight-tidy-up"]'),
+  ).toBeVisible({ timeout: 3000 });
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  // The hours go back, so the next test starts from 1:00–5:00.
+  await card
+    .getByRole('button', { name: 'Undo: back to 1:00–5:00', exact: true })
+    .click();
+  await expect(
+    page.getByRole('group', { name: 'Undone: Dream Cycle' }),
+  ).toBeVisible();
+});
+
 test('a setting change is asked in words, with its row and Not now', async ({
   page,
 }, testInfo) => {
