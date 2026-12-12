@@ -221,12 +221,18 @@ test('connecting Slack offers its app and, beside it, the Slack channel to talk 
   ] as const) {
     await page.setViewportSize({ width, height });
     await newConversation(page);
-    await send(page, 'connect fixture connect Slack');
+    await send(page, 'connect fixture Slack');
     const card = page.getByRole('group', { name: 'Apps to connect' });
     await expect(
       card.getByRole('listitem', { name: 'Slack', exact: true }),
     ).toBeVisible();
+    const app = card.getByRole('listitem', { name: 'Slack', exact: true });
+    await expect(app).toContainText('Slack workspace search');
+    await expect(
+      app.getByRole('button', { name: 'Connect', exact: true }),
+    ).not.toHaveClass(/primary/);
     const channel = card.getByRole('listitem', { name: 'Slack channel' });
+    await expect(channel).toContainText('Talk to Row-Bot from Slack.');
     // Part of Row-Bot: set up in its own settings.
     await expect(
       channel.getByRole('link', { name: 'Set up', exact: true }),
