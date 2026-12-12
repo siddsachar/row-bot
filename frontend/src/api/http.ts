@@ -4097,6 +4097,14 @@ export class HttpTransport implements ClientTransport {
   createSaveOffer(body: wire.SaveOfferRequest, signal?: AbortSignal) {
     return wire.createSaveOffer(this.base, this.session(), body, signal);
   }
+  attachmentFrame(reference: string, signal?: AbortSignal) {
+    return wire.createAttachmentFrame(
+      this.base,
+      this.session(),
+      reference,
+      signal,
+    );
+  }
   saveAttachmentExport(reference: string, signal?: AbortSignal) {
     return wire.saveAttachmentExport(
       this.base,

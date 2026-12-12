@@ -13262,6 +13262,33 @@ def create_router(
         )
         return await respond(request, dto.ExportSaved, result)
 
+    @router.post("/attachments/{reference}/frame")
+    async def attachment_frame(reference: str, request: Request) -> JSONResponse:
+        """A PDF attachment's preview address. A blob: frame inherits the client page's
+        frame-ancestors 'none', which Safari applies, so the preview frames this instead."""
+        await session(request, lane="view")
+        context = await _context(request)
+        from row_bot.application import attachment_frames
+
+        try:
+            frame_url = await call(attachment_frames.issue, reference, (context.device_id, context.session_id))
+        except attachment_frames.FrameError as error:
+            raise ProtocolError(error.code, error.status) from None
+        return await respond(request, dto.AttachmentFrame, {"frame_url": frame_url})
+
+    @router.get("/attachment-frames/{token}")
+    async def attachment_frame_document(token: str, request: Request) -> Response:
+        """The PDF, for a frame on Row-Bot's own pages only: a frame sends no session headers,
+        so the address itself (a secret for this signed-in device's browser) is the proof."""
+        context = await _context(request)
+        from row_bot.application import attachment_frames
+
+        try:
+            data = await call(attachment_frames.read, token, (context.device_id, context.session_id))
+        except attachment_frames.FrameError as error:
+            raise ProtocolError(error.code, error.status) from None
+        return Response(data, media_type="application/pdf", headers=dict(attachment_frames.FRAME_HEADERS))
+
     @router.post("/exports/reveal")
     async def export_reveal(request: Request) -> JSONResponse:
         await session(request, lane="mutation")

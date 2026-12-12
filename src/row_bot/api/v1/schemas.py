@@ -7588,6 +7588,11 @@ class PageFrame(WireModel):
     page: PageView
 
 
+class AttachmentFrame(WireModel):
+    """A PDF attachment's preview address, framed only by Row-Bot's own pages (Safari, 5.5.1)."""
+    frame_url: Annotated[str, StringConstraints(pattern=r"^/api/v1/attachment-frames/[0-9a-f]{32}$")]
+
+
 class PageStateWrite(WireModel):
     """The page's whole new state (an object, up to 256 KB), from its bridge."""
     state: dict[str, Any]
