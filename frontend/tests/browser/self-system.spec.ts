@@ -132,13 +132,17 @@ test('a provider not connected yet gets a Connect card that opens it in Models',
     await newConversation(page);
     await send(page, 'Use GPT-5.5 connect provider fixture');
     const card = page.getByRole('group', { name: 'Connect OpenAI API' });
-    await expect(card).toContainText('Row-Bot never sees either');
+    await expect(card).toContainText('Your key never appears in this chat');
     await bothThemes(page, testInfo, `connect-provider-card-${size}`);
     await card.getByRole('button', { name: 'Connect OpenAI API' }).click();
     await expect(page).toHaveURL(/\/settings\/models\?provider=openai$/);
+    const sheet = page.getByRole('dialog', { name: 'OpenAI API' });
+    // The form, once the key's status has loaded: never the loading bars.
     await expect(
-      page.getByRole('dialog').filter({ hasText: 'Provider API key' }),
-    ).toBeVisible({ timeout: 30_000 }); // Models reads every provider first.
+      sheet.getByRole('heading', { name: 'OpenAI API key' }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(sheet.getByRole('textbox', { name: 'API key' })).toBeVisible();
+    await expect(sheet.getByRole('status', { name: /Loading/ })).toHaveCount(0);
     await bothThemes(page, testInfo, `connect-provider-sheet-${size}`);
   }
 });
