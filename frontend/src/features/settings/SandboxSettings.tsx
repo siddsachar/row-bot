@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { FlaskConical, Plus } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
+import { Plus } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type { RowBotSandboxPage } from '../../api/types';
 import { useRuntime } from '../../runtime';
-import { Button, Field, Skeleton, Toggle } from '../../ui/primitives';
+import { Button, Input, Skeleton, Toggle } from '../../ui/primitives';
+import { SettingsGroup, SettingsItem } from './anatomy';
 import { SandboxRow } from './SandboxRow';
 import { LOCAL_MODELS_NOTE } from './TryInSandbox';
 
@@ -44,6 +45,7 @@ export function SandboxSettings() {
   // Sign-ins the person switched on for the next one: none at first, so
   // nothing is lent or copied unless they choose it.
   const [lent, setLent] = useState<ReadonlySet<string>>(new Set());
+  const signInsId = useId();
 
   const starting = page?.items.some((item) => item.status === 'starting');
   useEffect(() => {
@@ -96,27 +98,17 @@ export function SandboxSettings() {
       <Skeleton label="Checking sandboxes" />
     );
   if (!page.available) return null;
+  // A card like every other page's (audit #8): the sandboxes, then a new
+  // one's name and the sign-ins it may use, then New sandbox at its foot.
   return (
-    <section
-      className="settings-snapshot-section stack sandbox-settings"
-      aria-labelledby="settings-snapshot-sandboxes"
-      data-setting-anchor="sandboxes"
+    <SettingsGroup
+      title="Sandboxes"
+      note="A second Row-Bot that starts empty, to try things before they touch real accounts."
+      anchor="sandboxes"
+      className="sandbox-settings"
     >
-      <header className="settings-snapshot-heading">
-        <FlaskConical size={18} aria-hidden />
-        <div>
-          <h3 id="settings-snapshot-sandboxes">Sandboxes</h3>
-          <p>
-            A second Row-Bot that starts empty, with its own chats and settings.
-            Try a workflow, skill, plugin, MCP server or agent there before it
-            touches real accounts, or reproduce a problem. It can’t see your own
-            Row-Bot or its files, uses only the sign-ins you choose, and stops
-            when Row-Bot quits.
-          </p>
-        </div>
-      </header>
       {page.items.length > 0 && (
-        <ul className="sandbox-list" aria-label="Sandboxes">
+        <ul className="sandbox-list settings-divided" aria-label="Sandboxes">
           {page.items.map((sandbox) => (
             <SandboxRow
               key={sandbox.sandbox_id}
@@ -127,65 +119,75 @@ export function SandboxSettings() {
         </ul>
       )}
       <div className="sandbox-new" role="group" aria-label="New sandbox">
-        <Field label="Name" layout="row">
-          <input
-            className="input"
-            aria-label="Name"
-            placeholder="Sandbox"
-            maxLength={60}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </Field>
-        {page.sign_ins.length > 0 && (
-          <fieldset className="sandbox-sign-ins">
-            <legend>Sign-ins it may use</legend>
-            <p>{signInNote(page.sign_ins)}</p>
-            <p>{LOCAL_MODELS_NOTE}</p>
-            {page.sign_ins.map((item) => (
-              <label key={item.provider_id} className="sandbox-sign-in">
-                <span>
-                  {item.name}
-                  <small>{SIGN_IN_HOW[item.how ?? 'copied']}</small>
-                </span>
-                <Toggle
-                  label={`Lend ${item.name}`}
-                  checked={lent.has(item.provider_id)}
-                  onChange={(event) => {
-                    const next = new Set(lent);
-                    if (event.target.checked) next.add(item.provider_id);
-                    else next.delete(item.provider_id);
-                    setLent(next);
-                  }}
-                />
-              </label>
-            ))}
-          </fieldset>
-        )}
-        <Button
-          disabled={busy === 'create'}
-          onClick={() =>
-            void run('create', async () => {
-              await controller.createRowBotSandbox({
-                name,
-                sign_ins: page.sign_ins
-                  .map((item) => item.provider_id)
-                  .filter((id) => lent.has(id)),
-              });
-              setName('');
-              setLent(new Set());
-            })
+        <SettingsItem
+          label="Name"
+          help="It has its own chats and settings, can’t see your Row-Bot or its files, and stops when Row-Bot quits."
+          control={
+            <Input
+              aria-label="Name"
+              placeholder="Sandbox"
+              maxLength={60}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
           }
-        >
-          <Plus size={16} aria-hidden />
-          New sandbox
-        </Button>
+        />
+        {page.sign_ins.length > 0 && (
+          <div role="group" aria-labelledby={signInsId}>
+            <SettingsItem
+              label={<span id={signInsId}>Sign-ins it may use</span>}
+              help={`${signInNote(page.sign_ins)} ${LOCAL_MODELS_NOTE}`}
+              bind={false}
+            />
+            {page.sign_ins.map((item) => (
+              <SettingsItem
+                key={item.provider_id}
+                sub
+                layout="inline"
+                label={item.name}
+                help={SIGN_IN_HOW[item.how ?? 'copied']}
+                control={
+                  <Toggle
+                    label={`Lend ${item.name}`}
+                    checked={lent.has(item.provider_id)}
+                    onChange={(event) => {
+                      const next = new Set(lent);
+                      if (event.target.checked) next.add(item.provider_id);
+                      else next.delete(item.provider_id);
+                      setLent(next);
+                    }}
+                  />
+                }
+              />
+            ))}
+          </div>
+        )}
+        <div className="settings-divided sandbox-new-foot">
+          <Button
+            disabled={busy === 'create'}
+            onClick={() =>
+              void run('create', async () => {
+                await controller.createRowBotSandbox({
+                  name,
+                  sign_ins: page.sign_ins
+                    .map((item) => item.provider_id)
+                    .filter((id) => lent.has(id)),
+                });
+                setName('');
+                setLent(new Set());
+              })
+            }
+          >
+            <Plus size={16} aria-hidden />
+            New sandbox
+          </Button>
+        </div>
       </div>
       {error && (
-        <p role="alert" className="settings-error">
+        <p role="alert" className="settings-divided settings-error">
           {error}
         </p>
       )}
-    </section>
+    </SettingsGroup>
   );
 }

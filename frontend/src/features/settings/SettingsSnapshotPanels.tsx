@@ -6322,6 +6322,7 @@ export function PreferencesSnapshotPanel({
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
   const place = usePlace();
   const phone = usePhone();
+  const importId = useId();
   const lastCheck = checkedAt ?? snapshot.updates.last_check;
   // The host picks the release and installs it: no channel, check time or
   // download details, only the version and who updates it.
@@ -6430,26 +6431,48 @@ export function PreferencesSnapshotPanel({
         >
           {/* One place to import (audit #9): memories from a chat assistant
               open the same dialog as Memory's Import memories. */}
+          {/* A row that opens its sheet, with a chevron, as Everything
+              from … under it. */}
           {onImportMemories && !phone && (
+            <button
+              type="button"
+              className="settings-divided settings-row-open"
+              data-setting-anchor="import-memories"
+              aria-labelledby={`${importId}-memories-name`}
+              aria-describedby={`${importId}-memories`}
+              onClick={onImportMemories}
+            >
+              <span
+                className="settings-row-icon"
+                data-tone="neutral"
+                aria-hidden
+              >
+                <Brain size={16} />
+              </span>
+              <span className="settings-row-text">
+                <span
+                  className="settings-row-label"
+                  id={`${importId}-memories-name`}
+                >
+                  Memories from ChatGPT, Claude or Gemini
+                </span>
+                <span className="settings-row-help" id={`${importId}-memories`}>
+                  What they know about you, from their export or an answer you
+                  paste. You check each one before it is saved.
+                </span>
+              </span>
+              <ChevronRight size={16} aria-hidden />
+            </button>
+          )}
+          {/* A phone keeps memory import on the computer, as Memory does
+              (B4); the row says so rather than vanish. */}
+          {onImportMemories && phone && (
             <SettingsItem
-              icon={<Brain size={16} aria-hidden />}
+              icon={<Laptop size={16} aria-hidden />}
               tone="neutral"
               label="Memories from ChatGPT, Claude or Gemini"
-              help="What they know about you, from their export or an answer you paste. You check each one before it is saved."
+              help="Import them on your computer, where you check each one before it is saved."
               anchor="import-memories"
-              layout="inline"
-              bind={false}
-              control={
-                <Hint label="Import memories">
-                  <IconButton
-                    label="Import memories"
-                    variant="secondary"
-                    onClick={onImportMemories}
-                  >
-                    <Import size={16} aria-hidden />
-                  </IconButton>
-                </Hint>
-              }
             />
           )}
           {/* The import form names the apps it reads from; this line is

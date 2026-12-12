@@ -310,7 +310,9 @@ it('Data imports from another assistant in one place: memories from a chat assis
   });
   expect(section).toHaveTextContent('Memories from ChatGPT, Claude or Gemini');
   fireEvent.click(
-    within(section).getByRole('button', { name: 'Import memories' }),
+    within(section).getByRole('button', {
+      name: 'Memories from ChatGPT, Claude or Gemini',
+    }),
   );
   expect(onImportMemories).toHaveBeenCalled();
   expect(section).toHaveTextContent('Works with');
