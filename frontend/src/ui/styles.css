@@ -2386,9 +2386,8 @@ progress {
 }
 .settings-provider-status .settings-provider-group h4 {
   margin: 0;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
-  text-transform: uppercase;
   color: var(--text-muted);
 }
 .settings-provider-status .settings-provider-list {

@@ -42,7 +42,7 @@ After refreshing the MiniMax catalog, select **MiniMax H3 Image** or **MiniMax H
 
 ## Local
 
-**Local** lists every way models run on this computer, with equal weight: Ollama, LM Studio, vLLM and llama.cpp servers you connected, and Row-Bot's own download. Each row says whether it is connected and how many models it has; **Manage** opens it in Settings › Providers. The **+** icon (**Add a way to run models locally**) shows every way as a row with **Set up** (the server form with that runtime picked, or Row-Bot's download) and **Get it** (the runtime's own site).
+**Local** lists every way models run on this computer, with equal weight: Ollama, LM Studio, vLLM and llama.cpp servers you connected, and Row-Bot's own download. Each row says whether it is connected and how many models are installed; **Manage** opens it in Settings › Providers. The **+** icon (**Add a way to run models locally**) shows every way as a row with **Set up** (the server form with that runtime picked, or Row-Bot's download) and **Get it** (the runtime's own site).
 
 **Download with Row-Bot (llama.cpp)** is one entry among them, shown once something is downloaded. Its line says what it runs on (for example "NVIDIA GeForce RTX 4070 (12 GB) · NVIDIA (CUDA 13)") and whether it is ready, running or downloading, and how much disk it takes.
 
@@ -82,11 +82,13 @@ A link to `/settings/models?provider=<id>` opens that provider's sheet.
 
 ## Cloud Reading Limit
 
-**Cloud models › Cloud reading limit** sets the most Row-Bot sends a cloud model at once. **Automatic** uses all the model reads; **Limit…** sets a smaller number of tokens, to keep requests smaller. It never changes models on this computer: their context is in each model's own settings.
+**Limits** holds two kinds of limit, folded until you open it: how much Row-Bot sends a cloud model at once, and limits for long work.
+
+**Limits › Cloud reading limit** sets the most Row-Bot sends a cloud model at once. **Automatic** uses all the model reads; **Limit…** sets a smaller number of tokens, to keep requests smaller. It never changes models on this computer: their context is in each model's own settings.
 
 ## Limits For Long Work
 
-These limits apply to new runs; work in progress keeps the limits it started with. **Recommended limits** restores the defaults. A run has no step limit to set: it goes on while it makes progress, and after a very long run of steps asks **Keep going?**.
+**Limits › Limits for long work** apply to new runs; work in progress keeps the limits it started with. **Recommended limits** restores the defaults. A run has no step limit to set: it goes on while it makes progress, and after a very long run of steps asks **Keep going?**.
 
 | Limit | Meaning |
 | --- | --- |
@@ -103,7 +105,7 @@ The **Catalog** lists every model your providers offer. Search it and filter by 
 - A starred model is in **Your models**, listed first wherever you choose a model: every job's picker and the composer's model picker, for the jobs it can do. It says **In your models**.
 - A provider with nothing starred lists all its ready models in the pickers; starring one keeps its list to your stars.
 
-The status line at the top says how many models there are to choose from, and from how many providers. **Refresh catalog** asks your providers what is available now. The lists also keep themselves current: about a minute after Row-Bot starts and then every six hours, a catalog older than six hours is read again from your connected providers (their model lists only, with no prompt and no tokens). Connecting a provider reads its list at once. With no cloud provider connected, nothing is contacted.
+The status line at the top says how many models are ready, and from how many providers. The Catalog's providers say how many of their models are ready (for example "6 of 12 chat models ready"). **Refresh catalog** asks your providers what is available now. The lists also keep themselves current: about a minute after Row-Bot starts and then every six hours, a catalog older than six hours is read again from your connected providers (their model lists only, with no prompt and no tokens). Connecting a provider reads its list at once. With no cloud provider connected, nothing is contacted.
 
 ## Common Workflow
 

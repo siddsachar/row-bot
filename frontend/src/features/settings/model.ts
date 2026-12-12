@@ -418,9 +418,10 @@ export const settingsRows: SettingsRow[] = [
   },
   {
     leaf: 'models',
-    anchor: 'custom-endpoints',
-    label: 'Custom endpoints',
-    keywords: 'base url openai compatible self-hosted',
+    // Added from Connected's Add a provider › Your server; saved ones list just below.
+    anchor: 'connections',
+    label: 'Your servers',
+    keywords: 'custom endpoints base url openai compatible self-hosted',
   },
   {
     leaf: 'models',

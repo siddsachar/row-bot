@@ -915,3 +915,26 @@ it('says the endpoint is ready only once its models answered, never when it coul
   ).toBeVisible();
   expect(notReady).not.toHaveBeenCalled();
 });
+
+it('on Models, adds servers only from Add a provider and shows the list once one is saved', async () => {
+  const props = options();
+  props.load.mockResolvedValue({ ...page, items: [] });
+  const view = render(
+    <ProviderConfiguration {...props} compact addFromGallery />,
+  );
+  await waitFor(() => expect(props.load).toHaveBeenCalled());
+  expect(screen.queryByRole('heading', { name: 'Your servers' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Add custom endpoint' }),
+  ).toBeNull();
+  view.unmount();
+  props.load.mockResolvedValue(page);
+  render(<ProviderConfiguration {...props} compact addFromGallery />);
+  expect(
+    await screen.findByRole('heading', { name: 'Your servers' }),
+  ).toBeVisible();
+  expect(screen.getByText('Synthetic endpoint')).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Add custom endpoint' }),
+  ).toBeNull();
+});
