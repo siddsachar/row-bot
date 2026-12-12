@@ -20,6 +20,7 @@ export default function Preferences({
   part = 'preferences',
   host = null,
   reviewIO,
+  onImportMemories,
 }: {
   snapshot?: SettingsSnapshot['preferences'];
   mutation?: SettingsMutationIO | null;
@@ -30,6 +31,8 @@ export default function Preferences({
   host?: SettingsSnapshot['system']['hosted_by'];
   /** Review memory, offered beside the Dream Cycle's overnight tidy-up. */
   reviewIO?: MemoryReviewIO;
+  /** Data: opens Import memories, beside the import from Hermes or OpenClaw. */
+  onImportMemories?: () => void;
 }) {
   const [reviewing, setReviewing] = useState(false);
   // Review memory is clean-up, which is on the computer (B4, D12 A).
@@ -44,6 +47,7 @@ export default function Preferences({
           part={part}
           host={host}
           onReviewMemory={review ? () => setReviewing(true) : undefined}
+          onImportMemories={onImportMemories}
         />
       ) : (
         snapshotState
