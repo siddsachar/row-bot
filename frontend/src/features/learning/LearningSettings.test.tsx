@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
@@ -716,4 +723,40 @@ it('the learning data line says how much of it is browser and computer pictures'
       '1.2 GB, including 830 MB of browser and computer pictures (up to 10 GB; the oldest go first). Turning Learning off keeps it.',
     ),
   ).toBeVisible();
+});
+
+it('keeps where to train and the downloads out of sight until Train during quiet hours is on', () => {
+  const io = fakeIO(
+    learningSnapshot({
+      state: 'on',
+      personal_model: personalModel({ train_in_quiet_hours: false }),
+    }),
+  );
+  showSaving(
+    io,
+    { ...learningSettings, enabled: true, train_in_quiet_hours: false },
+    {},
+  );
+  expect(screen.queryByText('Where to train')).toBeNull();
+  expect(screen.queryByText('Training engine')).toBeNull();
+  expect(screen.queryByText('Starting model')).toBeNull();
+  expect(
+    screen.getByText(
+      /Where it trains and what it downloads show when this is on/,
+    ),
+  ).toBeVisible();
+  cleanup();
+
+  // Something already downloaded stays in view, so it can be removed.
+  showSaving(
+    fakeIO(
+      learningSnapshot({
+        state: 'on',
+        personal_model: installedModel({ train_in_quiet_hours: false }),
+      }),
+    ),
+    { ...learningSettings, enabled: true, train_in_quiet_hours: false },
+    {},
+  );
+  expect(screen.getByText('Training engine')).toBeVisible();
 });
