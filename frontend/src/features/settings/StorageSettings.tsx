@@ -16,7 +16,6 @@ import {
   Folder,
   FolderOpen,
   GraduationCap,
-  HardDrive,
   MessagesSquare,
   ScrollText,
   Trash2,
@@ -35,7 +34,7 @@ import { useRuntime } from '../../runtime';
 import { AppLink } from '../../ui/app-link';
 import { Button, Hint, IconButton, Skeleton } from '../../ui/primitives';
 import { sizeWords } from '../local-runtime/words';
-import { SettingsItem } from './anatomy';
+import { SettingsGroup, SettingsItem, StatusLine } from './anatomy';
 import type { SettingsFolderPicker } from './SettingsSnapshotPanels';
 
 const POLL_MS = 1000;
@@ -220,75 +219,71 @@ export function DownloadsLocation({
     : 0;
   const outcome = outcomeWords(view);
   return (
-    <section
-      className="settings-snapshot-section stack downloads-location"
-      aria-labelledby="settings-storage-downloads"
-      data-setting-anchor="downloads-location"
+    <SettingsGroup
+      title="Models and runtimes"
+      note="Local models, voices, ffmpeg, browsers and the other tools Row-Bot downloads. Your sandboxes use them too, so nothing is downloaded twice."
+      anchor="downloads-location"
+      surface={false}
+      className="downloads-location"
     >
-      <header className="settings-snapshot-heading">
-        <HardDrive size={18} aria-hidden />
-        <div>
-          <h3 id="settings-storage-downloads">Models and runtimes</h3>
-          <p>
-            Local models, voices, ffmpeg, browsers and the other tools Row-Bot
-            downloads. Your sandboxes use them too, so nothing is downloaded
-            twice.
-          </p>
-        </div>
-      </header>
-      <div className="downloads-location-row">
-        <span className="settings-folder-chip" title={view.path}>
-          <Folder size={14} aria-hidden />
-          <span>{shortPath(view.path)}</span>
-        </span>
-        {!view.shared_from_host && !moving && (
-          <span className="downloads-location-actions">
-            {view.chosen && (
-              <IconButton
-                label="Move back to the data folder"
-                disabled={busy}
-                onClick={() => void check(null)}
-              >
-                <Undo2 size={16} aria-hidden />
-              </IconButton>
-            )}
-            {view.move_available && pickFolder && (
-              <Button disabled={busy} onClick={() => void choose()}>
-                Move…
-              </Button>
-            )}
-          </span>
-        )}
-      </div>
-      <p className="downloads-location-facts">
-        {diskWords(view.size_bytes)} · {diskWords(view.free_bytes)} free
-        {view.drive ? ` on ${view.drive}` : ''}
-      </p>
-      {view.shared_from_host && (
-        <p className="settings-row-status-line">
-          This sandbox uses your Row-Bot’s models and runtimes.
-        </p>
-      )}
-      {view.projects_python && (
+      {/* The rows on one card; a move or removal in progress shows under it. */}
+      <div className="settings-group-surface">
         <SettingsItem
-          label="Python for your projects"
-          icon={<FileCode2 size={16} aria-hidden />}
+          icon={<Folder size={16} aria-hidden />}
           tone="neutral"
+          label={<span title={view.path}>{shortPath(view.path)}</span>}
+          help={`${diskWords(view.size_bytes)} · ${diskWords(view.free_bytes)} free${view.drive ? ` on ${view.drive}` : ''}`}
+          status={
+            view.shared_from_host ? (
+              <StatusLine>
+                This sandbox uses your Row-Bot’s models and runtimes.
+              </StatusLine>
+            ) : undefined
+          }
+          layout="inline"
           bind={false}
-          help={`Python ${view.projects_python.version} · ${diskWords(view.projects_python.size_bytes)}. Installed when a command needed it; your own Python comes first when you have one.`}
           control={
-            view.shared_from_host || removing ? undefined : (
-              <IconButton
-                label="Remove Python for your projects"
-                disabled={busy || moving}
-                onClick={() => setRemoving(true)}
-              >
-                <Trash2 size={16} aria-hidden />
-              </IconButton>
-            )
+            !view.shared_from_host && !moving ? (
+              <span className="downloads-location-actions">
+                {view.chosen && (
+                  <IconButton
+                    label="Move back to the data folder"
+                    disabled={busy}
+                    onClick={() => void check(null)}
+                  >
+                    <Undo2 size={16} aria-hidden />
+                  </IconButton>
+                )}
+                {view.move_available && pickFolder && (
+                  <Button disabled={busy} onClick={() => void choose()}>
+                    Move…
+                  </Button>
+                )}
+              </span>
+            ) : undefined
           }
         />
-      )}
+        {view.projects_python && (
+          <SettingsItem
+            label="Python for your projects"
+            icon={<FileCode2 size={16} aria-hidden />}
+            tone="neutral"
+            bind={false}
+            help={`Python ${view.projects_python.version} · ${diskWords(view.projects_python.size_bytes)}. Installed when a command needed it; your own Python comes first when you have one.`}
+            control={
+              view.shared_from_host || removing ? undefined : (
+                <IconButton
+                  label="Remove Python for your projects"
+                  disabled={busy || moving}
+                  onClick={() => setRemoving(true)}
+                >
+                  <Trash2 size={16} aria-hidden />
+                </IconButton>
+              )
+            }
+          />
+        )}
+      </div>
       {removing && view.projects_python && (
         <div
           className="downloads-location-plan"
@@ -407,7 +402,7 @@ export function DownloadsLocation({
           {error}
         </p>
       )}
-    </section>
+    </SettingsGroup>
   );
 }
 
@@ -647,25 +642,23 @@ export function StorageAreas() {
   }
 
   return (
-    <section
-      className="settings-snapshot-section stack storage-areas"
-      aria-labelledby="settings-storage-areas"
-      data-setting-anchor="storage-areas"
+    <SettingsGroup
+      title="What Row-Bot keeps"
+      note={
+        view
+          ? `${diskWords(view.free_bytes)} free on ${view.drive}. Row-Bot deletes its own old leftovers every day; your chats, files and models are never deleted on their own.`
+          : 'Row-Bot deletes its own old leftovers every day; your chats, files and models are never deleted on their own.'
+      }
+      anchor="storage-areas"
+      surface={false}
+      className="storage-areas"
     >
-      <header className="settings-snapshot-heading">
-        <HardDrive size={18} aria-hidden />
-        <div>
-          <h3 id="settings-storage-areas">What Row-Bot keeps</h3>
-          <p>
-            {view
-              ? `${diskWords(view.free_bytes)} free on ${view.drive}. Row-Bot deletes its own old leftovers every day; your chats, files and models are never deleted on their own.`
-              : 'Row-Bot deletes its own old leftovers every day; your chats, files and models are never deleted on their own.'}
-          </p>
-        </div>
-      </header>
       {!view && !error && <Skeleton label="Checking what Row-Bot keeps" />}
       {view && (
-        <ul className="storage-area-list" aria-label="What Row-Bot keeps">
+        <ul
+          className="storage-area-list settings-group-surface"
+          aria-label="What Row-Bot keeps"
+        >
           {view.areas
             .filter((area) => listed(area) || freeing === area.area_id)
             .map((area) => (
@@ -710,7 +703,7 @@ export function StorageAreas() {
           {error}
         </p>
       )}
-    </section>
+    </SettingsGroup>
   );
 }
 
