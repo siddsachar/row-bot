@@ -819,7 +819,7 @@ export default function ModelsPanel({
                 }
                 control={
                   <Select
-                    className="settings-camera-select"
+                    className="settings-camera-select settings-picker-select"
                     value={state.camera_index}
                     disabled={!!busy && busy !== 'cameras'}
                     onFocus={() => void loadCameras()}

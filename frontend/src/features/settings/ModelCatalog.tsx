@@ -243,6 +243,7 @@ export default function ModelCatalog({
         </label>
         {!fixed && (
           <Select
+            className="settings-picker-select"
             aria-label="Provider"
             value={provider}
             onChange={(event) => setProvider(event.target.value)}
