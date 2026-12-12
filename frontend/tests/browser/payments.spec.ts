@@ -73,11 +73,11 @@ for (const [size, viewport] of [
     await preview(page, { on: true });
     await openPayments(page);
 
-    // Off until the person sets a limit; Link isn't on this computer yet, and says it is test mode.
+    // Off with no limit; Link isn't on this computer yet, and says it is test mode.
     const payments = page.getByRole('switch', { name: 'Payments' });
-    await expect(payments).toBeDisabled();
+    await expect(payments).not.toBeChecked();
     await expect(
-      page.getByText('Set a monthly limit to turn Payments on'),
+      page.getByText('Off · Turning it on asks for a monthly limit'),
     ).toBeVisible();
     await expect(
       page.getByText('npm install -g @stripe/link-cli'),
@@ -105,10 +105,13 @@ for (const [size, viewport] of [
     }
     await shoot(page, info, 'payments-off');
 
-    await page.getByRole('textbox', { name: 'Monthly limit' }).fill('200');
-    await page.getByRole('button', { name: 'Save' }).click();
-    await expect(payments).toBeEnabled();
+    // Turning on asks for the limit, then turns on in one save.
     await payments.click();
+    const turnOn = page.getByRole('dialog', { name: 'Turn on Payments' });
+    await turnOn.getByRole('textbox', { name: 'Monthly limit' }).fill('200');
+    await shoot(page, info, 'payments-turn-on-sheet');
+    await turnOn.getByRole('button', { name: 'Turn on' }).click();
+    await expect(turnOn).toHaveCount(0);
     await expect(payments).toBeChecked();
     await expect(
       page.getByText(/On · £0.00 of £200.00 this month/),

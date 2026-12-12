@@ -111,28 +111,53 @@ describe('Settings › Payments', () => {
     ).toBeInTheDocument();
   });
 
-  it('can only be switched on once a monthly limit is set', async () => {
+  it('turns on in one step: the switch asks for a monthly limit first', async () => {
     const { io, user } = setup(
       view({ enabled: false, monthly_limit: '', currency: '' }),
     );
 
     const toggle = await screen.findByRole('switch', { name: 'Payments' });
-    expect(toggle).toBeDisabled();
     expect(
-      screen.getByText('Set a monthly limit to turn Payments on'),
+      screen.getByText('Off · Turning it on asks for a monthly limit'),
     ).toBeInTheDocument();
-
+    await user.click(toggle);
+    const sheet = await screen.findByRole('dialog', {
+      name: 'Turn on Payments',
+    });
+    expect(io.change).not.toHaveBeenCalled();
+    const turnOn = within(sheet).getByRole('button', { name: 'Turn on' });
+    expect(turnOn).toBeDisabled();
     await user.type(
-      screen.getByRole('textbox', { name: 'Monthly limit' }),
+      within(sheet).getByRole('textbox', { name: 'Monthly limit' }),
       '150',
     );
-    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await user.click(turnOn);
 
     expect(io.change).toHaveBeenCalledWith({
       monthly_limit: '150',
       currency: 'GBP',
+      enabled: true,
     });
-    await waitFor(() => expect(toggle).toBeEnabled());
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Turn on Payments' }),
+      ).toBeNull(),
+    );
+  });
+
+  it('Cancel leaves Payments off and changes nothing', async () => {
+    const { io, user } = setup(
+      view({ enabled: false, monthly_limit: '', currency: '' }),
+    );
+
+    await user.click(await screen.findByRole('switch', { name: 'Payments' }));
+    const sheet = await screen.findByRole('dialog', {
+      name: 'Turn on Payments',
+    });
+    await user.click(within(sheet).getByRole('button', { name: 'Cancel' }));
+
+    expect(io.change).not.toHaveBeenCalled();
+    expect(screen.getByRole('switch', { name: 'Payments' })).not.toBeChecked();
   });
 
   it('pauses at once and shows a banner that resumes', async () => {
