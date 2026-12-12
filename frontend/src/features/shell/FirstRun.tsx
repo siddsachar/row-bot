@@ -1051,6 +1051,7 @@ function HostedChoices({
         receipt={controller.subscriptionReceipt}
         onSaved={() => void reload()}
         onClose={() => setPath(null)}
+        closeLabel="Back"
       />
     ) : (
       <p role="status">Signing in is available once Row-Bot is connected.</p>
@@ -1637,6 +1638,7 @@ export default function FirstRun({
                   receipt={controller.subscriptionReceipt}
                   onSaved={() => void reload()}
                   onClose={() => setPath(null)}
+                  closeLabel="Back"
                 />
               ) : (
                 <p role="status">

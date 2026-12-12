@@ -1890,7 +1890,7 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
     );
   const desktop = show();
   expect(
-    screen.getByText('On this computer, your documents never leave it.'),
+    screen.getByText(/^On this computer, your documents never leave it\./),
   ).toBeVisible();
   desktop.unmount();
   setPlace({ kind: 'hosted', host_name: 'PikaPods' });
@@ -1902,7 +1902,7 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
   expect(screen.getByText('search runs on your Row-Bot server')).toBeVisible();
   expect(
     screen.getByText(
-      'On your Row-Bot server at PikaPods, your documents never leave it.',
+      /^On your Row-Bot server at PikaPods, your documents never leave it\. Cloud sends/,
     ),
   ).toBeVisible();
   hosted.unmount();
@@ -1910,7 +1910,7 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
   show();
   expect(
     screen.getByText(
-      'On the computer Row-Bot runs on, your documents never leave it.',
+      /^On the computer Row-Bot runs on, your documents never leave it\./,
     ),
   ).toBeVisible();
   expect(document.body).not.toHaveTextContent(/this computer/);
