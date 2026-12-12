@@ -3890,8 +3890,15 @@
   align-items: center;
 }
 .settings-tool-needs-key {
-  display: block;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
   color: var(--status-warning-text);
+}
+.settings-tool-needs-key .button.small {
+  min-height: 24px;
+  padding-inline: 6px;
 }
 
 /* ======================================================================= */

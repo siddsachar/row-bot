@@ -3472,9 +3472,10 @@ it('says a research tool needs a key, and opens its key field on Add key', () =>
   );
 
   expect(screen.getByText('Needs a key')).toBeVisible();
-  const field = screen.getByText('Key').closest('details')!;
-  expect(field).not.toHaveAttribute('open');
+  expect(screen.queryByText('Key and setup')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Add key' }));
-  expect(field).toHaveAttribute('open');
+  expect(screen.getByText('Key and setup').closest('details')).toHaveAttribute(
+    'open',
+  );
   expect(screen.queryByRole('button', { name: 'Add key' })).toBeNull();
 });

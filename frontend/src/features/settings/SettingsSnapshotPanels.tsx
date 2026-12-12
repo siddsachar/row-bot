@@ -6132,6 +6132,13 @@ export function ToolConfigurationSnapshot({
         return (
           <SettingsItem
             key={tool.tool_id}
+            // While its key field waits for Add key, a search for the key
+            // lands on this row.
+            anchor={
+              missingKey && !keysShown
+                ? `${tool.tool_id}.credential`
+                : undefined
+            }
             label={tool.displayLabel}
             help={`${tool.description}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
             status={
@@ -6170,58 +6177,60 @@ export function ToolConfigurationSnapshot({
               ) : undefined
             }
           >
-            {(tool.credentials.length > 0 || tool.setupUrl) && (
-              <details
-                className="settings-snapshot-disclosure settings-tool-detail"
-                open={keysShown}
-                onToggle={(event) => {
-                  const open = event.currentTarget.open;
-                  if (open !== keysShown) showKeys(open);
-                }}
-              >
-                <summary>{missingKey ? 'Key' : 'Key and setup'}</summary>
-                {tool.setupUrl && (
-                  <p className="settings-help">
-                    Get a key at{' '}
-                    <a href={tool.setupUrl} target="_blank" rel="noreferrer">
-                      {new URL(tool.setupUrl).hostname}
-                    </a>
-                    , then add it below. A saved key is never shown in full
-                    again.
-                  </p>
-                )}
-                {tool.credentials.map((credential) =>
-                  tool.tool_id === 'web_search' ||
-                  tool.tool_id === 'wolfram_alpha' ? (
-                    <SecretSetting
-                      key={credential.name}
-                      mutation={mutation}
-                      field={`${tool.tool_id}.credential`}
-                      label={credential.label}
-                      configured={credential.configured}
-                      source={credential.source}
-                      fingerprint={credential.fingerprint}
-                    />
-                  ) : (
-                    <div
-                      className="settings-secret-summary"
-                      key={credential.name}
-                    >
-                      <div className="settings-secret-text">
-                        <span className="settings-secret-label">
-                          {credential.label}
-                        </span>
-                        <span className="settings-secret-state">
-                          {credential.configured
-                            ? `Saved${credential.fingerprint ? ` · ${maskedTail(credential.fingerprint)}` : ''}`
-                            : 'Not set'}
-                        </span>
+            {/* A missing key shows only Add key until it is pressed. */}
+            {(tool.credentials.length > 0 || tool.setupUrl) &&
+              (keysShown || !missingKey) && (
+                <details
+                  className="settings-snapshot-disclosure settings-tool-detail"
+                  open={keysShown}
+                  onToggle={(event) => {
+                    const open = event.currentTarget.open;
+                    if (open !== keysShown) showKeys(open);
+                  }}
+                >
+                  <summary>Key and setup</summary>
+                  {tool.setupUrl && (
+                    <p className="settings-help">
+                      Get a key at{' '}
+                      <a href={tool.setupUrl} target="_blank" rel="noreferrer">
+                        {new URL(tool.setupUrl).hostname}
+                      </a>
+                      , then add it below. A saved key is never shown in full
+                      again.
+                    </p>
+                  )}
+                  {tool.credentials.map((credential) =>
+                    tool.tool_id === 'web_search' ||
+                    tool.tool_id === 'wolfram_alpha' ? (
+                      <SecretSetting
+                        key={credential.name}
+                        mutation={mutation}
+                        field={`${tool.tool_id}.credential`}
+                        label={credential.label}
+                        configured={credential.configured}
+                        source={credential.source}
+                        fingerprint={credential.fingerprint}
+                      />
+                    ) : (
+                      <div
+                        className="settings-secret-summary"
+                        key={credential.name}
+                      >
+                        <div className="settings-secret-text">
+                          <span className="settings-secret-label">
+                            {credential.label}
+                          </span>
+                          <span className="settings-secret-state">
+                            {credential.configured
+                              ? `Saved${credential.fingerprint ? ` · ${maskedTail(credential.fingerprint)}` : ''}`
+                              : 'Not set'}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  ),
-                )}
-              </details>
-            )}
+                    ),
+                  )}
+                </details>
+              )}
           </SettingsItem>
         );
       })}
