@@ -680,6 +680,7 @@ OPERATIONS = (
 )
 # GET reads a person's click opens in place (a sheet, dialog, panel, or the rest of a reply): pace() reads
 # them in the view lane, so they never wait behind background reads, and each route counts them as views.
+# Not a read that then repeats on its own with the same request (a process's output while it runs): a poll.
 OPENED_BY_CLICK = (
     "/guides/page",
     "/conversations/{conversation_id}/text/{message_id}",
@@ -698,7 +699,6 @@ OPENED_BY_CLICK = (
     "/tasks/{task_id}/editing",
     "/tasks/{task_id}/settings",
     "/proactive/moments/{moment_id}",
-    "/processes/{process_id}/output",
     "/workspace-folders",
     "/settings/models/local-model",
     "/storage/areas/{area_id}/free-up",

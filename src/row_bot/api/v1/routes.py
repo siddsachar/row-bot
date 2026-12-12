@@ -5954,7 +5954,7 @@ def create_router(
     async def background_process_output(
         request: Request, process_id: str, after: int = 0, limit: int = 65536
     ) -> JSONResponse:
-        await session(request, lane="view")
+        await session(request)
         from row_bot.application.background_process_views import read_background_process_output
 
         if after < 0 or not 1 <= limit <= 65536:
