@@ -1,6 +1,7 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { expect, screenshot, test } from './evidence';
 import { composer, newConversation } from './unified-helpers';
+import { fixtureHeaders } from './surface-helpers';
 
 /*
  * Row-Bot Self: a how-to answered from Row-Bot's own guides, each setting a
@@ -96,3 +97,37 @@ test('a setting change is asked in words, with its row and Not now', async ({
   await card.getByRole('button', { name: 'Not now', exact: true }).click();
   await expect(card).toHaveCount(0);
 });
+
+test('computer use not set up shows its steps in the chat, pressed only by the person', async ({
+  page,
+}, testInfo) => {
+  const fixture = (action: string) =>
+    page.request
+      .post(`/__cu_setup_fixture/${action}`, { headers: fixtureHeaders() })
+      .then((response) => expect(response.ok()).toBe(true));
+  await fixture('fresh');
+  try {
+    await showComputerUseCard(page, testInfo);
+  } finally {
+    await fixture('restore');
+  }
+});
+
+async function showComputerUseCard(page: Page, testInfo: TestInfo) {
+  for (const [width, height, size] of [
+    [1440, 900, 'desktop'],
+    [390, 844, 'phone'],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await newConversation(page);
+    await send(page, 'Open Calculator computer use setup fixture');
+    const card = page.getByRole('region', { name: 'Set up computer use' });
+    await expect(card).toContainText('Only you can do these steps');
+    // Settings' own first step, waiting for the person: Cua's notice and Accept.
+    await expect(
+      card.getByRole('button', { name: 'Accept Cua Driver telemetry notice' }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(card.getByText('Read the full notice')).toBeVisible();
+    await bothThemes(page, testInfo, `computer-use-card-${size}`);
+  }
+}

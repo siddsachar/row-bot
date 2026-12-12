@@ -245,19 +245,29 @@ def test_row_bot_never_turns_off_its_own_settings_tool(profile, level, person):
     assert person["cards"] == []
 
 
-def test_computer_use_is_turned_on_only_once_the_person_has_set_it_up(profile, level, person, monkeypatch):
+@pytest.mark.parametrize("mode", ["approve", "full"])
+def test_computer_use_not_set_up_shows_its_setup_steps_and_nothing_presses_them(profile, level, person, monkeypatch,
+                                                                                mode):
+    """Even on Hands-off: the card only shows the steps; accepting Cua's notice and installing are the person's."""
     import row_bot.tools.computer_use_tool  # noqa: F401  (registers the Computer use tool)
+    from row_bot.application.conversation_traces import specialize_tool_result
     from row_bot.computer_use import readiness
     from row_bot.tools import registry
 
+    switched = []
     monkeypatch.setattr(registry, "is_enabled", lambda name: False)
+    monkeypatch.setattr(registry, "set_enabled", lambda *args: switched.append(args))
     monkeypatch.setattr(readiness, "disclosure_acknowledged", lambda: False)
+    monkeypatch.setattr(readiness, "acknowledge_disclosure", lambda *args: switched.append("notice"))
+    level(mode)
 
     answer = self_settings.change("tool_toggle", "computer_use:on")
 
-    assert "needs its setup first" in answer and "/settings/system#browser-computer-use" in answer
-    assert "can't accept the notice or install it" in answer
-    assert person["cards"] == []
+    card = json.loads(answer)
+    assert card["kind"] == "computer_use_setup" and "only they can press them" in card["next"]
+    assert person["cards"] == [] and switched == []
+    trace = specialize_tool_result({"name": "row_bot_update_setting", "content": answer})
+    assert trace is not None and trace.kind == "computer_use_setup"
 
 
 def _main_model_sheet(monkeypatch, view: dict | None) -> list[dict]:

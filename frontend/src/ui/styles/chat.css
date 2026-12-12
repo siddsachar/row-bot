@@ -2039,6 +2039,20 @@ button.conversation-waiting-chip:hover {
   border-radius: 12px;
   background: var(--surface-raised);
 }
+/* A card with steps under its title (computer use's setup): full width below. */
+.transcript-card-body {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 4px 6px 6px 0;
+}
+.transcript-card[data-kind='computer_use'] .transcript-card-text {
+  display: grid;
+}
+.transcript-card[data-kind='computer_use'] .transcript-card-text small {
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+  line-height: var(--type-line-metadata);
+}
 .transcript-card-icon {
   width: 18px;
   height: 18px;

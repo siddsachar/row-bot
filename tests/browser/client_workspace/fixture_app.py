@@ -756,6 +756,29 @@ def n12b_settings(x_fixture_token: str = Header(default="")) -> dict:
     return {"ready": True}
 
 
+_CU_SETUP: dict[str, tuple[bool, bool] | None] = {"before": None}
+
+
+@app.post("/__cu_setup_fixture/{action}")
+def cu_setup_fixture(action: str, x_fixture_token: str = Header(default="")) -> dict:
+    """'fresh': computer use not set up (its notice not accepted, off), for the chat's setup card; 'restore': as before."""
+    import row_bot.tools.computer_use_tool  # noqa: F401  (registers the Computer use tool)
+
+    predecessor._authorize(x_fixture_token)
+    if action == "fresh":
+        if _CU_SETUP["before"] is None:
+            _CU_SETUP["before"] = (_cu_readiness.disclosure_acknowledged(), _original_tool_enabled("computer_use"))
+        _cu_readiness.cancel_disclosure()
+        _tool_registry.set_enabled("computer_use", False)
+    elif _CU_SETUP["before"] is not None:
+        acknowledged, enabled = _CU_SETUP["before"]
+        if acknowledged:
+            _cu_readiness.acknowledge_disclosure()
+        _tool_registry.set_enabled("computer_use", enabled)
+        _CU_SETUP["before"] = None
+    return {"ok": True}
+
+
 @app.post("/__n12b_fixture/release")
 def n12b_release(body: dict, x_fixture_token: str = Header(default="")) -> dict:
     """Let a held computer turn go on."""
@@ -4410,6 +4433,30 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             final = ("Made **Café demo**: a made-up tea shop with its own web app, orders and an inbox. It's "
                      "running; open it from its card when you want to watch.")
             yield from _natural_final(call, thread, final, "sandbox-card")
+        finally:
+            call["quiesced"] = True
+        return
+    if "computer use setup fixture" in text:
+        # Row-Bot Self: computer use isn't set up, so the chat shows its setup steps; only the person presses them.
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "computer-use-setup")
+        thread = call["conversation_id"]
+        identity = f"computer-use-setup:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        result_id = fixture_id(identity + ":result")
+        args = {"setting": "tool_toggle", "value": "computer_use:on"}
+        content = json.dumps({"ok": True, "kind": "computer_use_setup", "display_summary": "Set up computer use"})
+        try:
+            append_checkpoint_messages(thread, [
+                AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                          tool_calls=[{"id": tool_id, "name": "row_bot_update_setting", "args": args}]),
+                ToolMessage(id=result_id, tool_call_id=tool_id, name="row_bot_update_setting", content=content)])
+            yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args}
+            yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args, "content": content}
+            yield from _natural_final(call, thread, "Once computer use is set up, I'll open Calculator for you.",
+                                      "computer-use-setup")
         finally:
             call["quiesced"] = True
         return
