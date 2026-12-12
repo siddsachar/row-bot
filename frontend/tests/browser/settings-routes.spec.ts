@@ -787,3 +787,31 @@ test('Leaving Tools takes its sections with it (B183)', async ({
   ).toHaveCount(0);
   expect(duplicateKeys).toEqual([]);
 });
+
+test('Create skills while chatting lives in Skills, and its Learning address lands on a link to it (audit #9)', async ({
+  page,
+}, info) => {
+  await page.goto(
+    '/app-v2/settings/learning#identity.self_improvement_enabled',
+  );
+  await waitForSettings(page, 'Learning');
+  const link = page.getByRole('link', {
+    name: 'Open Create skills while chatting in Skills',
+  });
+  await expect(link).toBeInViewport();
+  await screenshot(page, info, 'skill-offers-old-address');
+  await link.click();
+  await expect(page).toHaveURL(
+    /\/settings\/skills#identity\.self_improvement_enabled$/,
+  );
+  await waitForSettings(page, 'Skills');
+  const group = page.getByRole('region', {
+    name: 'While chatting',
+    exact: true,
+  });
+  await expect(group).toBeInViewport();
+  await expect(
+    group.getByRole('switch', { name: 'Create skills while chatting' }),
+  ).toBeChecked();
+  await screenshot(page, info, 'skill-offers-in-skills');
+});

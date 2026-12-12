@@ -237,7 +237,7 @@ describe('settings navigation metadata', () => {
 });
 
 describe('Learning', () => {
-  it('is a page after Buddy, and "Learn new skills" lives there (D29)', () => {
+  it('is a page after Buddy; "Learn new skills" is in Skills (D29, audit #9)', () => {
     const ids = settingsLeaves.map((leaf) => leaf.id);
     expect(ids[ids.indexOf('buddy') + 1]).toBe('learning');
     expect(searchSettings('learning').map((leaf) => leaf.id)).toContain(
@@ -248,19 +248,22 @@ describe('Learning', () => {
         row.leaf,
         row.label,
       ]),
-    ).toEqual([['learning', 'Create skills while chatting']]);
+    ).toEqual([['skills', 'Create skills while chatting']]);
     expect(searchSettingsRows('personal model').map((row) => row.leaf)).toEqual(
       ['learning'],
     );
   });
 
-  it('names the switch Row-Bot links to by its Learning row, not the old Preferences one', () => {
+  it('names the switch Row-Bot links to by its Skills row, not the old Learning or Preferences one', () => {
+    expect(
+      settingsLink('/settings/skills#identity.self_improvement_enabled'),
+    ).toEqual({
+      to: '/settings/skills#identity.self_improvement_enabled',
+      label: 'Skills › Create skills while chatting',
+    });
     expect(
       settingsLink('/settings/learning#identity.self_improvement_enabled'),
-    ).toEqual({
-      to: '/settings/learning#identity.self_improvement_enabled',
-      label: 'Learning › Create skills while chatting',
-    });
+    ).toBeNull();
     expect(
       settingsLink('/settings/preferences#identity.self_improvement_enabled'),
     ).toBeNull();

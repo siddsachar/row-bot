@@ -105,7 +105,7 @@ const SWITCHES: readonly SwitchDefinition[] = [
       'learning skills',
     ],
     // Its row is Settings › Learning's (D29); Preferences still saves it.
-    href: '/settings/learning#identity.self_improvement_enabled',
+    href: '/settings/skills#identity.self_improvement_enabled',
     page: 'preferences',
     field: 'identity.self_improvement_enabled',
     read: (snapshot) =>

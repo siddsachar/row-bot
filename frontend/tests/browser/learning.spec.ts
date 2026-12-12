@@ -252,9 +252,12 @@ test('Settings › Learning: on, its experimental parts and the personal model o
   await fixture(page, 'gpu');
   await openSettings(page, 'learning');
   await expect(page.getByText('Learning on', { exact: true })).toBeVisible();
+  // Its switch is in Skills (audit #9); this row opens it.
   await expect(
-    page.getByRole('switch', { name: 'Create skills while chatting' }),
-  ).toBeChecked();
+    page.getByRole('link', {
+      name: 'Open Create skills while chatting in Skills',
+    }),
+  ).toBeVisible();
   await expect(
     page.getByRole('switch', { name: 'Try experimental learning' }),
   ).not.toBeChecked();
