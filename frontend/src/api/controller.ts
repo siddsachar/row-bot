@@ -6493,6 +6493,16 @@ export class ClientController {
       signal,
     );
   }
+  /**
+   * A PDF attachment's preview address. A blob: frame inherits this page's
+   * frame-ancestors 'none', which Safari applies, so a PDF is framed from here.
+   */
+  attachmentFrame = (reference: string, signal?: AbortSignal) =>
+    this.authenticatedResult((current) => {
+      if (!this.transport.attachmentFrame)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.attachmentFrame(reference, current);
+    }, signal);
   /** One file to save, offered by the server for the one save path (5.3.3). */
   saveOffer = (source: SaveOfferRequest['source'], signal?: AbortSignal) =>
     this.query(() => {
