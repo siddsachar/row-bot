@@ -324,6 +324,13 @@ def test_cards_and_setup_approvals_are_specialised():
     connect = specialize_tool_result({"name": "request_connection", "content": json.dumps({
         "ok": True, "kind": "setup_needed", "target": "google", "label": "Google"})})
     assert (connect.kind, connect.setup_target, connect.settings_page) == ("setup_needed", "google", "accounts")
+    # Connect a model provider: the card opens its sheet in Settings › Models, under the provider's own name.
+    provider = specialize_tool_result({"name": "row_bot_update_setting", "content": json.dumps({
+        "ok": True, "kind": "connect_provider", "provider": "codex", "label": "anything"})})
+    assert (provider.kind, provider.setup_target, provider.settings_page, provider.display_name) == (
+        "setup_needed", "codex", "models", "ChatGPT / Codex")
+    assert specialize_tool_result({"name": "row_bot_update_setting", "content": json.dumps({
+        "ok": True, "kind": "connect_provider", "provider": "acme", "label": "Acme"})}) is None
     approval = project_approval_context({"tool": "row_bot_update_setting", "label": "Turn on Web Search",
                                          "description": "Row-Bot needs Web Search for this.",
                                          "args": {"setting": "tool_toggle", "value": "web_search:on"},

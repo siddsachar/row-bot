@@ -3274,6 +3274,8 @@ export class ClientController {
   saveVideoBrand = (brand: VideoBrand) =>
     this.query(() => this.transport.saveVideoBrand?.(brand));
   /** The person's appearance, kept by the server (SB2). */
+  appearance = (signal?: AbortSignal) =>
+    this.query(() => this.transport.appearance?.(signal));
   saveAppearance = (choice: AppearancePreference) =>
     this.query(() => this.transport.saveAppearance?.(choice));
   exportVideoProject = (
