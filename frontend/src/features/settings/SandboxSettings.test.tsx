@@ -228,6 +228,10 @@ it('is one row on Data, "Sandboxes · N", that opens them in their own panel (au
   expect(
     within(panel).getByRole('group', { name: 'New sandbox' }),
   ).toBeVisible();
+  // It opens on the Name field, not on its close button.
+  await vi.waitFor(() =>
+    expect(within(panel).getByRole('textbox', { name: 'Name' })).toHaveFocus(),
+  );
 });
 
 it('opens the panel straight away from a link to #sandboxes', async () => {

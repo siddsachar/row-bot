@@ -198,10 +198,14 @@ export function SandboxPanel({
       )}
       <div className="sandbox-new" role="group" aria-label="New sandbox">
         <Field label="Name" layout="row">
+          {/* The panel opens on the Name field, not on its close button
+              (it mounts once the panel has loaded, so it takes focus then). */}
           <input
             className="input"
             aria-label="Name"
             placeholder="Sandbox"
+            data-initial-focus
+            autoFocus
             maxLength={60}
             value={name}
             onChange={(event) => setName(event.target.value)}
