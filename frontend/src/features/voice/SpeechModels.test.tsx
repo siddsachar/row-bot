@@ -96,14 +96,14 @@ it('recommends the model for this computer first and downloads it only with the 
 
   expect(
     screen.getByText(
-      /Moonshine Base is recommended for this computer: fast on the processor/,
+      /Moonshine Base suits this computer: fast on the processor/,
     ),
   ).toBeVisible();
   const rows = within(
-    screen.getByRole('list', { name: 'Faster speech models' }),
+    screen.getByRole('list', { name: 'Faster Talk models' }),
   ).getAllByRole('listitem');
   expect(rows[0]).toHaveTextContent('Moonshine Base');
-  expect(within(rows[0]).getByText('Recommended')).toBeVisible();
+  expect(within(rows[0]).getByText('Best fit here')).toBeVisible();
   expect(rows[0]).toHaveTextContent('111 MB download · English · MIT');
   fireEvent.click(
     within(rows[0]).getByRole('button', {

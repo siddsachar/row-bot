@@ -368,7 +368,7 @@ it('Talk before a speech model is set up says what to set up and opens Voice set
   expect(alert).not.toHaveTextContent('Voice stopped working');
   fireEvent.click(screen.getByRole('button', { name: 'Open Voice settings' }));
   expect(screen.getByRole('status', { name: 'Place' })).toHaveTextContent(
-    '/settings/voice#dictation',
+    '/settings/voice#voice-setup',
   );
 });
 
