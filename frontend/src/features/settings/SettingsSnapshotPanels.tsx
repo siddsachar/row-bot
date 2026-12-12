@@ -3888,14 +3888,16 @@ function WorkspaceFolderSetting({
     >
       {({ setValue, disabled }) => (
         <>
-          <span className="settings-folder-chip">
-            <Folder size={14} aria-hidden />
-            <span>
-              {configured
-                ? currentName || 'Selected local folder'
-                : 'No folder chosen'}
+          {/* A chip only for a chosen folder; "none" is plain words, so it
+              does not read as a second button beside Choose… */}
+          {configured ? (
+            <span className="settings-folder-chip">
+              <Folder size={14} aria-hidden />
+              <span>{currentName || 'Selected local folder'}</span>
             </span>
-          </span>
+          ) : (
+            <span className="muted">No folder chosen</span>
+          )}
           <Button
             aria-label={
               configured ? 'Change workspace folder' : 'Choose workspace folder'
@@ -5874,8 +5876,8 @@ export function DocumentEmbeddingSnapshot({
           label="Search runs"
           hint={
             local
-              ? `On ${place.noun}, your documents never leave it.`
-              : 'In the cloud, document text goes to the embedding provider.'
+              ? `On ${place.noun}, your documents never leave it. Cloud sends the text of your documents and memories to the search model’s provider to index them.`
+              : 'In the cloud, the text of your documents and memories goes to the search model’s provider to be indexed.'
           }
           value={embedding.provider}
           onDraftChange={setProvider}
