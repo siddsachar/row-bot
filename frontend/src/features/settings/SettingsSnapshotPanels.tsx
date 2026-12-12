@@ -3585,10 +3585,12 @@ export function ComputerUseSetup({
               prompts, typing, screenshots, app names, URLs or files. It is
               Cua's telemetry, not Row-Bot's.
             </p>
-            <details className="computer-use-notice">
-              <summary>Read the full notice</summary>
+            <Disclosure
+              summary="Read the full notice"
+              className="computer-use-notice"
+            >
               <p className="settings-help">{computer.disclosure_text}</p>
-            </details>
+            </Disclosure>
             <ReviewedSettingsAction
               mutation={mutation}
               field="computer_use.disclosure_acknowledged"
