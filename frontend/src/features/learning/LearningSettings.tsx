@@ -595,12 +595,14 @@ export default function LearningSettings({
           mutation={mutation}
           field="sources.workflows_and_goals"
           label="Workflows and goals"
+          hint="The work your workflows and goals do, run by run."
           value={learning.sources.workflows_and_goals}
         />
         <SwitchSetting
           mutation={mutation}
           field="sources.past_chats"
           label="Also learn from the last 30 days of chats"
+          hint="Read once in the background, and only while you’re not chatting."
           value={learning.sources.past_chats}
           row={{
             status:
