@@ -103,6 +103,8 @@ BROWSER_SMOKE_SPECS = (
     "workflow-review",
     "watches",
     "pages",
+    # A published deck runs sandboxed: it can't script the Row-Bot window that opened it.
+    "published-isolation",
     "answer-components",
     "library-media",
     "video-panel",

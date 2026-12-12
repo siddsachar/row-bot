@@ -1696,9 +1696,9 @@ if __name__ in {"__main__", "__mp_main__"}:
     if _static_dir.is_dir():
         app.mount("/static", StaticFiles(directory=_static_dir), name="static")
 
-    from row_bot.designer.publish import ensure_published_dir
+    from row_bot.designer.publish import published_files
 
-    app.mount("/published", StaticFiles(directory=ensure_published_dir()), name="published")
+    app.mount("/published", published_files(), name="published")
 
     # Fonts a design downloaded (designer.fonts emits /_fonts/cache URLs).
     _font_cache = get_row_bot_data_dir() / "font_cache"
