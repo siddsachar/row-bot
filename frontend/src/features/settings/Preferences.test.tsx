@@ -59,9 +59,12 @@ it('applies appearance choices immediately and previews them', () => {
   expect(screen.queryByRole('combobox', { name: /^Appearance/ })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Light' }));
   expect(document.documentElement.dataset.theme).toBe('light');
-  fireEvent.change(screen.getByRole('combobox', { name: /^Colour theme/ }), {
-    target: { value: 'violet' },
-  });
+  fireEvent.click(
+    within(screen.getByRole('radiogroup', { name: 'Colour theme' })).getByRole(
+      'radio',
+      { name: 'Violet' },
+    ),
+  );
   expect(document.documentElement.dataset.accent).toBe('violet');
   expect(
     screen.getByRole('figure', { name: /Light appearance, Violet accent/ }),
@@ -248,7 +251,7 @@ it('on a phone shows the theme first, as one System, Light and Dark control (C3)
   // First on the page, and the only control for it (U37): no preview cards.
   expect(
     theme.compareDocumentPosition(
-      screen.getByRole('combobox', { name: /^Colour theme/ }),
+      screen.getByRole('radiogroup', { name: /^Colour theme/ }),
     ) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(document.querySelectorAll('.appearance-mini')).toHaveLength(0);

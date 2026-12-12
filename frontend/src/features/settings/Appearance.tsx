@@ -1,12 +1,17 @@
 import type { CSSProperties } from 'react';
 import { ArrowUp, Check, RotateCcw } from 'lucide-react';
-import { Button, Field, Segmented, Select, Toggle } from '../../ui/primitives';
+import { IconButton, Segmented, Toggle } from '../../ui/primitives';
 import { usePhone } from '../../ui/on-your-computer';
 import { useResolvedTheme, useTheme } from '../../ui/theme';
 import { useOverlay } from '../../ui/overlays';
 import { TOKENS, type Accent, type Appearance } from '../../ui/theme-model';
 import { useWorkspaceActions } from '../shell/workspace-actions';
-import { SettingsSection, SettingsSummary, SummaryChip } from './anatomy';
+import {
+  SettingsGroup,
+  SettingsItem,
+  SettingsSummary,
+  SummaryChip,
+} from './anatomy';
 import '../../ui/styles/phone-settings.css';
 
 const appearanceLabels: Record<Appearance, string> = {
@@ -34,6 +39,7 @@ export function ThemeChoice() {
     />
   );
 }
+const ACCENTS: readonly Accent[] = ['blue', 'teal', 'violet', 'amber'];
 const accentLabels: Record<Accent, string> = {
   blue: 'Blue',
   teal: 'Teal',
@@ -128,7 +134,6 @@ export default function AppearanceSettings({
             ? `System · ${resolved === 'dark' ? 'Dark' : 'Light'} now`
             : appearanceLabels[preference.appearance]}
         </SummaryChip>
-        <SummaryChip>This device</SummaryChip>
       </SettingsSummary>
       {phone ? (
         // A phone has no room for three previews: the same choice, first, as
@@ -184,51 +189,54 @@ export default function AppearanceSettings({
           <figcaption>Changes apply immediately on this device.</figcaption>
         </figure>
       )}
-      <SettingsSection title="Look" anchor={phone ? undefined : 'theme'}>
-        <div data-setting-anchor="accent">
-          <Field
-            label="Colour theme"
-            hint="The accent for links, selection and primary actions."
-            layout="row"
-          >
-            <Select
+      <SettingsGroup title="Look" anchor={phone ? undefined : 'theme'}>
+        <SettingsItem
+          anchor="accent"
+          label="Colour theme"
+          help="The accent for links, selection and primary actions."
+          bind={false}
+          control={
+            <Segmented<Accent>
+              label="Colour theme"
               value={preference.accent}
-              onChange={(event) =>
-                update({ accent: event.target.value as Accent })
-              }
-            >
-              <option value="blue">Blue</option>
-              <option value="teal">Teal</option>
-              <option value="violet">Violet</option>
-              <option value="amber">Amber</option>
-            </Select>
-          </Field>
-        </div>
-        <div data-setting-anchor="density">
-          <Field
-            label="Density"
-            hint="Touch controls always keep their full size."
-            layout="row"
-          >
-            <Select
+              onChange={(accent) => update({ accent })}
+              options={ACCENTS.map((accent) => ({
+                value: accent,
+                label: accentLabels[accent],
+                icon: (
+                  <span
+                    className="appearance-swatch"
+                    style={{ background: TOKENS.accents[accent][resolved] }}
+                    aria-hidden
+                  />
+                ),
+              }))}
+            />
+          }
+        />
+        <SettingsItem
+          anchor="density"
+          label="Density"
+          help="Touch controls always keep their full size."
+          bind={false}
+          control={
+            <Segmented<'comfortable' | 'compact'>
+              label="Density"
               value={preference.density}
-              onChange={(event) =>
-                update({
-                  density: event.target.value as 'comfortable' | 'compact',
-                })
-              }
-            >
-              <option value="comfortable">Comfortable</option>
-              <option value="compact">Compact</option>
-            </Select>
-          </Field>
-        </div>
-        <div data-setting-anchor="transparency">
-          <Field
-            label="Reduce transparency"
-            hint="Solid surfaces instead of frosted glass."
-            layout="row"
-          >
+              onChange={(density) => update({ density })}
+              options={[
+                { value: 'comfortable', label: 'Comfortable' },
+                { value: 'compact', label: 'Compact' },
+              ]}
+            />
+          }
+        />
+        <SettingsItem
+          anchor="transparency"
+          label="Reduce transparency"
+          help="Solid surfaces instead of frosted glass."
+          layout="inline"
+          control={
             <Toggle
               label="Reduce transparency"
               checked={preference.reduce_transparency}
@@ -236,32 +244,32 @@ export default function AppearanceSettings({
                 update({ reduce_transparency: event.target.checked })
               }
             />
-          </Field>
-        </div>
-      </SettingsSection>
-      <SettingsSection title="Workspace layout" anchor="layout">
-        <div className="settings-inline-row">
-          <div>
-            <strong>Panel sizes</strong>
-            <p>Restore panel sizes without changing conversations or look.</p>
-          </div>
-          {reset ? (
-            <Button
-              onClick={() => {
-                reset();
-                notify('Layout reset');
-              }}
-            >
-              <RotateCcw size={16} aria-hidden />
-              Reset layout
-            </Button>
-          ) : (
-            <p className="muted">
-              Layout reset is available from the workspace shell.
-            </p>
-          )}
-        </div>
-      </SettingsSection>
+          }
+        />
+      </SettingsGroup>
+      <SettingsGroup title="Workspace layout" anchor="layout">
+        <SettingsItem
+          label="Panel sizes"
+          help={
+            reset
+              ? 'Restore panel sizes without changing conversations or look.'
+              : 'Layout reset is available from the workspace shell.'
+          }
+          trailing={
+            reset ? (
+              <IconButton
+                label="Reset layout"
+                onClick={() => {
+                  reset();
+                  notify('Layout reset');
+                }}
+              >
+                <RotateCcw size={16} aria-hidden />
+              </IconButton>
+            ) : undefined
+          }
+        />
+      </SettingsGroup>
     </div>
   );
 }

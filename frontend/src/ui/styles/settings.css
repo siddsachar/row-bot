@@ -6064,3 +6064,12 @@ ul.sandbox-items-said {
   border-radius: var(--radius-card);
   background: var(--surface-raised);
 }
+
+/* Appearance: a colour dot in each Colour theme option. */
+.appearance-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent);
+}
