@@ -1173,6 +1173,15 @@ const lineTexts = () =>
 it('filters authorized local logs by level and search, collapsing repeated lines', () => {
   renderConsole();
 
+  // It opens on warnings and errors; All is one click away.
+  expect(levelChip('Problems')).toHaveTextContent('Problems3');
+  expect(levelChip('Problems')).toHaveAttribute('aria-pressed', 'true');
+  expect(lineTexts()).toEqual([
+    'Slow provider response',
+    'Provider request failed',
+    'Scheduler stopped',
+  ]);
+  fireEvent.click(levelChip('All'));
   expect(levelChip('All')).toHaveTextContent('All8');
   expect(levelChip('All')).toHaveAttribute('aria-pressed', 'true');
   expect(levelChip('Debug')).toHaveTextContent('Debug1');
@@ -1293,6 +1302,8 @@ it('reads the full redacted log and follows new lines every 6 seconds', async ()
     .mockResolvedValueOnce(logsResponse([recentLog, full]))
     .mockResolvedValue(logsResponse([recentLog, full, newer]));
   const { unmount } = renderMonitor({ loadLogs });
+  // These read every level; the console opens on Problems.
+  fireEvent.click(levelChip('All'));
   await act(async () => {});
 
   expect(loadLogs).toHaveBeenCalledOnce();
@@ -1346,6 +1357,8 @@ it('keeps the recent lines when the full log cannot be read', async () => {
     throw new Error('Local owner required');
   });
   renderMonitor({ loadLogs });
+  // These read every level; the console opens on Problems.
+  fireEvent.click(levelChip('All'));
 
   expect(
     await screen.findByText(
@@ -1374,6 +1387,8 @@ it('keeps the full log it read when a monitor refresh brings recent lines', asyn
   };
   const loadLogs = vi.fn(async () => logsResponse([recentLog, full]));
   const { rerenderWith } = renderMonitor({ loadLogs });
+  // These read every level; the console opens on Problems.
+  fireEvent.click(levelChip('All'));
   await act(async () => {});
   expect(lineTexts()).toEqual([
     'Monitor fixture ready',
@@ -1396,6 +1411,8 @@ it('shows refreshed recent lines until the full log has been read', async () => 
     throw new Error('Local owner required');
   });
   const { rerenderWith } = renderMonitor({ loadLogs });
+  // These read every level; the console opens on Problems.
+  fireEvent.click(levelChip('All'));
   expect(
     await screen.findByText(
       'The full log could not be read. Showing recent lines.',
@@ -1448,6 +1465,8 @@ it('shows recent lines without reading the full log when it is not offered', asy
       logs: { ...snapshot.logs, full_available: false },
     },
   });
+  // These read every level; the console opens on Problems.
+  fireEvent.click(levelChip('All'));
   await act(async () => {});
   expect(logLines()).toHaveTextContent('Monitor fixture ready');
 
@@ -1857,4 +1876,22 @@ it("counts today's actions from the activity log and links to the whole list (D1
   expect(
     screen.getByRole('button', { name: 'See all activity' }),
   ).toBeVisible();
+});
+
+it('says when there are no warnings or errors, and shows every line on Show all', () => {
+  renderMonitor({
+    snapshot: {
+      ...snapshot,
+      logs: {
+        ...snapshot.logs,
+        entries: consoleEntries.filter((entry) => entry.level === 'INFO'),
+      },
+    },
+  });
+
+  expect(screen.getByText(/No warnings or errors\./)).toBeVisible();
+  expect(screen.queryByRole('list', { name: 'Log lines' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+  expect(levelChip('All')).toHaveAttribute('aria-pressed', 'true');
+  expect(logLines()).toHaveTextContent('Monitor fixture ready');
 });
