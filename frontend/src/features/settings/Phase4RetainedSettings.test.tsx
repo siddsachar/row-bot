@@ -39,6 +39,7 @@ import {
   SystemSnapshotPanel,
   TrackerSnapshotPanel,
   ToolConfigurationSnapshot,
+  ToolOffering,
   VoiceSnapshotPanel,
   type SettingsMutationIO,
 } from './SettingsSnapshotPanels';
@@ -1977,21 +1978,34 @@ it('renders editable document, tool, and preference owners', async () => {
 
   mutation.page = 'tools';
   const tools = render(
-    <ToolConfigurationSnapshot snapshot={snapshot.tools} mutation={mutation} />,
+    <>
+      <ToolConfigurationSnapshot
+        snapshot={snapshot.tools}
+        mutation={mutation}
+      />
+      <ToolOffering snapshot={snapshot.tools} mutation={mutation} />
+    </>,
   );
+  // How tools are offered is last, under Advanced.
   expect(
     screen.getByRole('radio', {
       name: 'Only the ones a request needs (recommended)',
     }),
   ).toBeChecked();
+  expect(
+    screen
+      .getByRole('radio', {
+        name: 'Only the ones a request needs (recommended)',
+      })
+      .closest('details'),
+  ).not.toHaveAttribute('open');
   // Named for what it is, as Apps › Tavily names the same switch.
   expect(screen.getByLabelText('Enable Tavily web search')).toBeChecked();
   expect(
     screen.getByText(/Search the live web with your own Tavily key\./),
   ).toBeVisible();
-  expect(screen.getByLabelText('Search research tools')).toBeVisible();
   expect(screen.queryByLabelText('Search API key')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText('Credentials & setup'));
+  fireEvent.click(screen.getByText('Key and setup'));
   fireEvent.click(
     screen.getByRole('button', { name: 'Replace or remove Search API key' }),
   );
@@ -2306,20 +2320,21 @@ it('uses NiceGUI friendly research-tool labels and owner order', () => {
       },
     ],
   };
-  const { container } = render(
+  render(
     <ToolConfigurationSnapshot snapshot={configured} mutation={mutation} />,
   );
+  // In the owner's order, by their switches' names.
   expect(
-    [
-      ...container.querySelectorAll('.settings-toggle-list > li > div strong'),
-    ].map((node) => node.textContent),
+    screen
+      .getAllByRole('switch', { name: /^Enable / })
+      .map((toggle) => toggle.getAttribute('aria-label')),
   ).toEqual([
-    'arXiv',
-    'DuckDuckGo',
-    'Tavily web search',
-    'Wikipedia',
-    'Wolfram Alpha',
-    'YouTube',
+    'Enable arXiv',
+    'Enable DuckDuckGo',
+    'Enable Tavily web search',
+    'Enable Wikipedia',
+    'Enable Wolfram Alpha',
+    'Enable YouTube',
   ]);
   expect(screen.getByLabelText('Enable arXiv')).toBeChecked();
   expect(screen.queryByText('web_search')).not.toBeInTheDocument();
@@ -3432,4 +3447,35 @@ it('the wake word is absent where it cannot listen: another device, a hosted ser
   } finally {
     phoneWidth(false);
   }
+});
+
+it('says a research tool needs a key, and opens its key field on Add key', () => {
+  mutation.page = 'tools';
+  const [search] = snapshot.tools.items;
+  render(
+    <ToolConfigurationSnapshot
+      snapshot={{
+        ...snapshot.tools,
+        items: [
+          {
+            ...search,
+            enabled: false,
+            credentials: search.credentials.map((credential) => ({
+              ...credential,
+              configured: false,
+            })),
+          },
+        ],
+      }}
+      mutation={mutation}
+    />,
+  );
+
+  expect(screen.getByText('Needs a key')).toBeVisible();
+  expect(screen.queryByText('Key and setup')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Add key' }));
+  expect(screen.getByText('Key and setup').closest('details')).toHaveAttribute(
+    'open',
+  );
+  expect(screen.queryByRole('button', { name: 'Add key' })).toBeNull();
 });

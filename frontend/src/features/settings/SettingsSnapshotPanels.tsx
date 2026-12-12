@@ -38,12 +38,13 @@ import {
   RotateCw,
   Search,
   ShieldCheck,
-  SlidersHorizontal,
   Smartphone,
   SquarePen,
   SquareTerminal,
   Square,
   Play,
+  GraduationCap,
+  Sigma,
   Plus,
   Trash2,
   Unlink,
@@ -5663,49 +5664,46 @@ export function UtilitiesSnapshotPanel({
       </Section>
     );
   return (
-    <Section
+    <SettingsGroup
       title="Built-in tools"
-      description={`Small tools for everyday tasks · ${utilities.filter((item) => item.enabled).length} of ${utilities.length} on.`}
-      icon={Wrench}
+      note={`Small tools for everyday tasks · ${utilities.filter((item) => item.enabled).length} of ${utilities.length} on.`}
       anchor="built-in-tools"
     >
-      <ul className="settings-row-list settings-utility-list">
-        {utilities.map((utility) => {
-          const UtilityIcon = icons[utility.utility_id] ?? Wrench;
-          const presentation = utilityPresentation[utility.utility_id] ?? {
-            label: utility.label,
-            description: utility.description,
-          };
-          return (
-            <li key={utility.utility_id}>
-              <span className="settings-row-list-icon" aria-hidden>
-                <UtilityIcon size={16} aria-hidden />
-              </span>
-              <div className="settings-row-list-text">
-                <strong>{presentation.label}</strong>
-                <small>
-                  {typeof presentation.description === 'function'
-                    ? presentation.description(place)
-                    : presentation.description}
-                </small>
-              </div>
-              <div className="settings-utility-toggle">
-                <SwitchSetting
-                  mutation={mutation}
-                  field={`${utility.utility_id}.enabled`}
-                  label={`Enable ${presentation.label}`}
-                  value={Boolean(utility.enabled)}
-                  bare
-                />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      {utilities.map((utility) => {
+        const UtilityIcon = icons[utility.utility_id] ?? Wrench;
+        const presentation = utilityPresentation[utility.utility_id] ?? {
+          label: utility.label,
+          description: utility.description,
+        };
+        return (
+          <SettingsItem
+            key={utility.utility_id}
+            icon={<UtilityIcon size={16} aria-hidden />}
+            tone="neutral"
+            label={presentation.label}
+            help={
+              typeof presentation.description === 'function'
+                ? presentation.description(place)
+                : presentation.description
+            }
+            layout="inline"
+            bind={false}
+            control={
+              <SwitchSetting
+                mutation={mutation}
+                field={`${utility.utility_id}.enabled`}
+                label={`Enable ${presentation.label}`}
+                value={Boolean(utility.enabled)}
+                bare
+              />
+            }
+          />
+        );
+      })}
       {!utilities.length && (
-        <p className="settings-help">No built-in tools are available.</p>
+        <SettingsItem label="No built-in tools are available." />
       )}
-    </Section>
+    </SettingsGroup>
   );
 }
 
@@ -6060,6 +6058,15 @@ export function ToolConfigurationSnapshot({
   /** One tool's switch and key only, as its app's settings (Apps › Tavily › Settings). */
   only?: string;
 }) {
+  // An icon tile on each row, as Built-in tools have (one row pattern).
+  const toolIcons: Record<string, Icon> = {
+    arxiv: GraduationCap,
+    duckduckgo: Search,
+    web_search: Globe2,
+    wikipedia: BookOpen,
+    wolfram_alpha: Sigma,
+    youtube: Play,
+  };
   const toolPresentation: Record<
     string,
     { label: string; order: number; description: string; setupUrl?: string }
@@ -6098,8 +6105,9 @@ export function ToolConfigurationSnapshot({
       description: 'Search videos and retrieve available transcripts.',
     },
   };
-  const [toolQuery, setToolQuery] = useState('');
-  const normalizedQuery = toolQuery.trim().toLocaleLowerCase();
+  const [keysOpen, setKeysOpen] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const tools = snapshot.items
     .map((tool) => ({
       ...tool,
@@ -6109,14 +6117,7 @@ export function ToolConfigurationSnapshot({
         'Saved research capability.',
       setupUrl: toolPresentation[tool.tool_id]?.setupUrl,
     }))
-    .filter(
-      (tool) =>
-        (!only || tool.tool_id === only) &&
-        (!normalizedQuery ||
-          `${tool.displayLabel} ${tool.description}`
-            .toLocaleLowerCase()
-            .includes(normalizedQuery)),
-    )
+    .filter((tool) => !only || tool.tool_id === only)
     .sort(
       (left, right) =>
         (toolPresentation[left.tool_id]?.order ?? Number.MAX_SAFE_INTEGER) -
@@ -6124,94 +6125,130 @@ export function ToolConfigurationSnapshot({
         left.displayLabel.localeCompare(right.displayLabel),
     );
   const toolList = (expanded = false) => (
-    <ul className="settings-toggle-list settings-row-list">
+    <>
       {tools.map((tool) => {
-        // A tool that needs a key says so before it is turned on (U50).
+        // A tool that needs a key says so before it is turned on (U50); its
+        // key field opens on Add key rather than standing open (audit).
         const missingKey =
           tool.credentials.length > 0 &&
           tool.credentials.some((credential) => !credential.configured);
+        const keysShown = expanded || keysOpen.has(tool.tool_id);
+        const showKeys = (open: boolean) =>
+          setKeysOpen((current) => {
+            const next = new Set(current);
+            if (open) next.add(tool.tool_id);
+            else next.delete(tool.tool_id);
+            return next;
+          });
+        const ToolIcon = toolIcons[tool.tool_id] ?? Wrench;
         return (
-          <li key={tool.tool_id}>
-            <div className="settings-row-list-text">
-              <strong>{tool.displayLabel}</strong>
-              <small>
-                {tool.description}
-                {!tool.available ? ' · Unavailable' : ''}
-                {tool.configured_fields.length
-                  ? ` · ${tool.configured_fields.length} configured fields`
-                  : ''}
-              </small>
-              {missingKey && (
-                <small className="settings-tool-needs-key">
-                  {tool.enabled
-                    ? 'On, but it has no key yet: it fails until you add one below.'
-                    : 'Needs its key first: add it under Credentials & setup.'}
-                </small>
-              )}
-            </div>
-            {tool.available && tool.enabled != null ? (
-              <SwitchSetting
-                mutation={mutation}
-                field={`${tool.tool_id}.enabled`}
-                label={`Enable ${tool.displayLabel}`}
-                value={tool.enabled}
-                bare
-              />
-            ) : (
-              <StateChip warning>Unavailable</StateChip>
-            )}
-            {(tool.credentials.length > 0 || tool.setupUrl) && (
-              <details
-                className="settings-snapshot-disclosure settings-tool-detail"
-                open={expanded || missingKey || undefined}
-              >
-                <summary>Credentials &amp; setup</summary>
-                {tool.setupUrl && (
-                  <p className="settings-help">
-                    Get a key at{' '}
-                    <a href={tool.setupUrl} target="_blank" rel="noreferrer">
-                      {new URL(tool.setupUrl).hostname}
-                    </a>
-                    , then add it below. A saved key is never shown in full
-                    again.
-                  </p>
-                )}
-                {tool.credentials.map((credential) =>
-                  tool.tool_id === 'web_search' ||
-                  tool.tool_id === 'wolfram_alpha' ? (
-                    <SecretSetting
-                      key={credential.name}
-                      mutation={mutation}
-                      field={`${tool.tool_id}.credential`}
-                      label={credential.label}
-                      configured={credential.configured}
-                      source={credential.source}
-                      fingerprint={credential.fingerprint}
-                    />
-                  ) : (
-                    <div
-                      className="settings-secret-summary"
-                      key={credential.name}
+          <SettingsItem
+            key={tool.tool_id}
+            // While its key field waits for Add key, a search for the key
+            // lands on this row.
+            anchor={
+              missingKey && !keysShown
+                ? `${tool.tool_id}.credential`
+                : undefined
+            }
+            icon={<ToolIcon size={16} aria-hidden />}
+            tone="neutral"
+            label={tool.displayLabel}
+            help={`${tool.description}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
+            status={
+              !tool.available ? (
+                <StatusLine tone="warning">Unavailable</StatusLine>
+              ) : missingKey ? (
+                <span className="settings-tool-needs-key">
+                  <StatusLine tone="warning">
+                    {tool.enabled
+                      ? 'On, but it has no key yet: it fails until you add one'
+                      : 'Needs a key'}
+                  </StatusLine>
+                  {!keysShown && (
+                    <Button
+                      variant="ghost"
+                      className="small"
+                      onClick={() => showKeys(true)}
                     >
-                      <div className="settings-secret-text">
-                        <span className="settings-secret-label">
-                          {credential.label}
-                        </span>
-                        <span className="settings-secret-state">
-                          {credential.configured
-                            ? `Saved${credential.fingerprint ? ` · ${maskedTail(credential.fingerprint)}` : ''}`
-                            : 'Not set'}
-                        </span>
+                      Add key
+                    </Button>
+                  )}
+                </span>
+              ) : undefined
+            }
+            layout="inline"
+            bind={false}
+            control={
+              tool.available && tool.enabled != null ? (
+                <SwitchSetting
+                  mutation={mutation}
+                  field={`${tool.tool_id}.enabled`}
+                  label={`Enable ${tool.displayLabel}`}
+                  value={tool.enabled}
+                  bare
+                />
+              ) : undefined
+            }
+          >
+            {/* A missing key shows only Add key until it is pressed. */}
+            {(tool.credentials.length > 0 || tool.setupUrl) &&
+              (keysShown || !missingKey) && (
+                <details
+                  className="settings-snapshot-disclosure settings-tool-detail"
+                  open={keysShown}
+                  onToggle={(event) => {
+                    const open = event.currentTarget.open;
+                    if (open !== keysShown) showKeys(open);
+                  }}
+                >
+                  <summary>Key and setup</summary>
+                  {tool.setupUrl && (
+                    <p className="settings-help">
+                      Get a key at{' '}
+                      <a href={tool.setupUrl} target="_blank" rel="noreferrer">
+                        {new URL(tool.setupUrl).hostname}
+                      </a>
+                      , then add it below. A saved key is never shown in full
+                      again.
+                    </p>
+                  )}
+                  {tool.credentials.map((credential) =>
+                    tool.tool_id === 'web_search' ||
+                    tool.tool_id === 'wolfram_alpha' ? (
+                      <SecretSetting
+                        key={credential.name}
+                        mutation={mutation}
+                        field={`${tool.tool_id}.credential`}
+                        label={credential.label}
+                        configured={credential.configured}
+                        source={credential.source}
+                        fingerprint={credential.fingerprint}
+                      />
+                    ) : (
+                      <div
+                        className="settings-secret-summary"
+                        key={credential.name}
+                      >
+                        <div className="settings-secret-text">
+                          <span className="settings-secret-label">
+                            {credential.label}
+                          </span>
+                          <span className="settings-secret-state">
+                            {credential.configured
+                              ? `Saved${credential.fingerprint ? ` · ${maskedTail(credential.fingerprint)}` : ''}`
+                              : 'Not set'}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  ),
-                )}
-              </details>
-            )}
-          </li>
+                    ),
+                  )}
+                </details>
+              )}
+          </SettingsItem>
         );
       })}
-    </ul>
+    </>
   );
   if (snapshot.availability !== 'available')
     return (
@@ -6231,7 +6268,7 @@ export function ToolConfigurationSnapshot({
           description="Turn it on, and save the key it uses. Keys stay in your system keychain."
           icon={BookOpen}
         >
-          {toolList(true)}
+          <div className="settings-group-surface">{toolList(true)}</div>
         </Section>
       </div>
     );
@@ -6246,12 +6283,33 @@ export function ToolConfigurationSnapshot({
           research tools on
         </SummaryChip>
       </SettingsSummary>
-      <Section
-        title="How tools are offered"
-        description="How tools from your apps and plugins reach the model."
-        icon={SlidersHorizontal}
-        anchor="capability-loading"
+      <SettingsGroup
+        title="Search and knowledge tools"
+        note="Research tools the assistant can use. Some need a key."
+        anchor="search-tools"
       >
+        {toolList()}
+      </SettingsGroup>
+    </div>
+  );
+}
+
+/** How tools from apps and plugins reach the model: rarely changed, so last
+ *  on the Tools page, under Advanced (audit). */
+export function ToolOffering({
+  snapshot,
+  mutation,
+}: {
+  snapshot: SettingsSnapshot['tools'];
+  mutation: SettingsMutationIO;
+}) {
+  if (snapshot.availability !== 'available') return null;
+  return (
+    <SettingsAdvanced
+      anchor="capability-loading"
+      meta="How tools from apps and plugins reach the model"
+    >
+      <SettingsGroup label="How tools are offered">
         <RadioSetting
           mutation={mutation}
           field="external_loading_mode"
@@ -6265,33 +6323,12 @@ export function ToolConfigurationSnapshot({
             { value: 'eager', label: 'All of them, every time' },
           ]}
         />
-        <p className="settings-help">
-          Built-in tools are always offered. Offering every tool at once can
-          slow replies when many apps are connected.
-        </p>
-      </Section>
-      <Section
-        title="Search and knowledge tools"
-        description="Research tools the assistant can use. Some need a key."
-        icon={BookOpen}
-        anchor="search-tools"
-      >
-        <label className="settings-inline-search">
-          <span className="visually-hidden">Search research tools</span>
-          <Search size={14} aria-hidden />
-          <Input
-            type="search"
-            value={toolQuery}
-            onChange={(event) => setToolQuery(event.target.value)}
-            placeholder="Filter by name or purpose"
-          />
-        </label>
-        {toolList()}
-        {!tools.length && (
-          <p className="settings-help">No research tools match this search.</p>
-        )}
-      </Section>
-    </div>
+      </SettingsGroup>
+      <p className="settings-help">
+        Built-in tools are always offered. Offering every tool at once can slow
+        replies when many apps are connected.
+      </p>
+    </SettingsAdvanced>
   );
 }
 

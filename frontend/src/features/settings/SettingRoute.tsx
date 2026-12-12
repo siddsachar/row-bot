@@ -89,6 +89,7 @@ import {
   DocumentModelSetting,
   StartPublicLink,
   ToolConfigurationSnapshot,
+  ToolOffering,
   ToolSettingsUnreadable,
   TrackerDangerAction,
   UtilitiesSnapshotPanel,
@@ -839,6 +840,12 @@ export default function SettingRoute() {
               key={`tool-catalog:${session}`}
               load={controller.cachedTools}
             />
+            {settingsSnapshot && mutation && (
+              <ToolOffering
+                snapshot={settingsSnapshot.tools}
+                mutation={mutation}
+              />
+            )}
           </>
         ) : leaf.id === 'knowledge' ? (
           // B264: settings only; memories are browsed and edited in Knowledge.
