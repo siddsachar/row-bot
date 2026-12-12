@@ -43,11 +43,13 @@ for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });
     await page.goto('/app-v2/settings/data');
     if (phone(info)) {
-      // It reads another assistant's folder on the computer: a phone says to
-      // open it there (C3, as Memory's import does).
+      // It reads another assistant's folder on the computer: a phone's row
+      // says it is there (C3, as Memory's wiki vault does).
       await expect(
-        page.getByRole('region', { name: 'Importing from another assistant' }),
-      ).toContainText('Open this on your computer');
+        page.getByRole('region', { name: 'Import from another assistant' }),
+      ).toContainText(
+        'Importing reads another assistant’s folder, so it’s on your computer.',
+      );
       await expect(
         page.locator('summary', { hasText: 'Everything from' }),
       ).toHaveCount(0);

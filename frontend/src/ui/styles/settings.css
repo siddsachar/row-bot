@@ -3312,38 +3312,69 @@
   margin: 0;
 }
 
-/* Settings › Data: Back up and restore (decision 21). */
-.data-backup-row {
-  padding-block: 8px;
+/* Settings › Data: Back up and restore (decision 21), rows in a card.
+   What follows a row (a result, a review, a restore waiting) is a block of
+   its own in the card. */
+.data-backup-loading {
+  margin: 0;
+  padding: 12px 16px;
 }
-/* On a phone the action goes under its words, or they squeeze into a
-   narrow column beside it. */
-@container settings (max-width: 640px) {
-  .settings-inline-row.data-backup-row {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: start;
-    gap: 8px;
-  }
-}
-/* Data › Import: one folder per line, each as wide as the page. */
-.migration-fields > label {
+.data-backup-review,
+.data-backup-pending,
+.data-backup-result,
+.data-backup > .settings-saved-note,
+.data-backup > .settings-error {
   display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-.migration-fields > .button {
-  justify-self: start;
+  gap: 8px;
+  justify-items: start;
+  margin: 0;
+  padding: 12px 16px;
+  font-size: var(--text-13);
 }
 .data-backup-review,
 .data-backup-pending,
 .data-backup-result {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-  padding: 10px 12px;
-  border-radius: 10px;
   background: var(--surface-hover);
-  font-size: var(--text-13);
+}
+.data-backup .settings-row-status > p {
+  margin: 0;
+}
+/* Data › Import: a disclosure drawn as a card row (icon, label and help,
+   the chevron at its end); the form's rows open under it. */
+.settings-row-disclosure > .disclosure-summary {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  column-gap: 14px;
+  min-height: 60px;
+  padding: 12px 16px;
+  border-radius: 0;
+}
+.settings-row-disclosure > .disclosure-summary > .disclosure-chevron {
+  order: 3;
+}
+.settings-row-disclosure > .disclosure-summary .settings-row-help {
+  display: block;
+}
+.settings-row-disclosure > .disclosure-body {
+  padding: 0;
+}
+/* The form's rows sit under it as sub-rows (as Camera under Vision). */
+.settings-group-surface .settings-row-disclosure .settings-row {
+  padding-inline-start: 62px;
+  background: color-mix(in srgb, var(--surface-raised) 55%, var(--surface));
+}
+/* A folder path gets the row's whole width. */
+.migration-controls
+  .settings-row[data-layout='stacked']
+  > .settings-row-control
+  > .input {
+  flex: 1;
+  width: auto;
+}
+.migration-block {
+  margin: 0;
+  padding: 12px 16px 12px 62px;
+  background: color-mix(in srgb, var(--surface-raised) 55%, var(--surface));
 }
 .data-backup-review p,
 .data-backup-pending p,

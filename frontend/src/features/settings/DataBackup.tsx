@@ -19,6 +19,7 @@ import { usePlace } from '../../api/place';
 import { saveBrowserDownload } from '../../platform/download';
 import { useRuntime } from '../../runtime';
 import { Button } from '../../ui/primitives';
+import { SettingsItem } from './anatomy';
 import { humanizeToken } from '../../ui/format';
 import { When } from '../../ui/When';
 
@@ -369,7 +370,8 @@ export function DataBackup({
     else forget();
   }
 
-  if (!state) return <p className="muted">Checking backups…</p>;
+  if (!state)
+    return <p className="muted data-backup-loading">Checking backups…</p>;
 
   const pending = state.pending_restore;
   const result = state.restore_result;
@@ -378,10 +380,10 @@ export function DataBackup({
     ? Math.floor((sending.sent / Math.max(1, sending.size)) * 100)
     : 0;
   return (
-    <div className="data-backup stack">
+    <div className="data-backup">
       {result && (
         <div
-          className={`data-backup-result ${result.status === 'failed' ? 'is-danger' : ''}`}
+          className={`data-backup-result settings-divided ${result.status === 'failed' ? 'is-danger' : ''}`}
           role="status"
         >
           {result.status === 'applied' ? (
@@ -414,15 +416,18 @@ export function DataBackup({
         </div>
       )}
       {remote && (
-        <div className="settings-inline-row data-backup-row">
-          <div>
-            <strong>Download a backup</strong>
-            <p>
-              Makes a fresh backup and saves it on this device.
-              {hosted &&
-                ' To move Row-Bot to your computer, install Row-Bot there, open Settings › Data and choose Restore from backup.'}
-            </p>
-            {moved && (
+        <SettingsItem
+          icon={<Download size={16} aria-hidden />}
+          tone="neutral"
+          label="Download a backup"
+          help={`Makes a fresh backup and saves it on this device.${
+            hosted
+              ? ' To move Row-Bot to your computer, install Row-Bot there, open Settings › Data and choose Restore from backup.'
+              : ''
+          }`}
+          bind={false}
+          status={
+            moved && (
               <div className="data-backup-moved" role="status">
                 <p>
                   {saved
@@ -441,66 +446,73 @@ export function DataBackup({
                   </>
                 )}
               </div>
+            )
+          }
+          control={
+            <Button
+              variant="primary"
+              disabled={locked || downloading}
+              onClick={moveOut}
+            >
+              <Download size={16} aria-hidden />
+              {running && state.job?.kind === 'backup'
+                ? 'Backing up…'
+                : downloading
+                  ? 'Downloading…'
+                  : 'Download backup'}
+            </Button>
+          }
+        />
+      )}
+      <SettingsItem
+        icon={<HardDriveDownload size={16} aria-hidden />}
+        tone="neutral"
+        label="Back up now"
+        help={`Saves conversations, memories, workflows, designs and settings ${
+          remote ? `on ${server}` : `to the ${state.folder} folder`
+        }. Passwords, keys, sign-ins, caches and logs are left out.`}
+        bind={false}
+        status={
+          <>
+            <p className="muted">
+              Last backup:{' '}
+              {state.last_backup_at ? (
+                <When value={state.last_backup_at} />
+              ) : (
+                'never'
+              )}
+              {/* Show in folder needs that computer's screen; other devices download it. */}
+              {!state.reveal_available && state.last_backup_name && (
+                <Button
+                  variant="ghost"
+                  disabled={downloading}
+                  onClick={() => void download()}
+                >
+                  <Download size={14} aria-hidden />
+                  {downloading ? 'Downloading…' : 'Download'}
+                </Button>
+              )}
+            </p>
+            {remote && host?.backups_note && (
+              <HostBackups note={host.backups_note} />
             )}
-          </div>
+          </>
+        }
+        control={
           <Button
-            variant="primary"
-            disabled={locked || downloading}
-            onClick={moveOut}
+            variant={remote ? 'secondary' : 'primary'}
+            disabled={locked}
+            onClick={() => void send('backup')}
           >
-            <Download size={16} aria-hidden />
+            <HardDriveDownload size={16} aria-hidden />
             {running && state.job?.kind === 'backup'
               ? 'Backing up…'
-              : downloading
-                ? 'Downloading…'
-                : 'Download backup'}
+              : 'Back up now'}
           </Button>
-        </div>
-      )}
-      <div className="settings-inline-row data-backup-row">
-        <div>
-          <strong>Back up now</strong>
-          <p>
-            Saves conversations, memories, workflows, designs and settings{' '}
-            {remote ? `on ${server}` : `to the ${state.folder} folder`}.
-            Passwords, keys, sign-ins, caches and logs are left out.
-          </p>
-          <p className="muted">
-            Last backup:{' '}
-            {state.last_backup_at ? (
-              <When value={state.last_backup_at} />
-            ) : (
-              'never'
-            )}
-            {/* Show in folder needs that computer's screen; other devices download it. */}
-            {!state.reveal_available && state.last_backup_name && (
-              <Button
-                variant="ghost"
-                disabled={downloading}
-                onClick={() => void download()}
-              >
-                <Download size={14} aria-hidden />
-                {downloading ? 'Downloading…' : 'Download'}
-              </Button>
-            )}
-          </p>
-          {remote && host?.backups_note && (
-            <HostBackups note={host.backups_note} />
-          )}
-        </div>
-        <Button
-          variant={remote ? 'secondary' : 'primary'}
-          disabled={locked}
-          onClick={() => void send('backup')}
-        >
-          <HardDriveDownload size={16} aria-hidden />
-          {running && state.job?.kind === 'backup'
-            ? 'Backing up…'
-            : 'Back up now'}
-        </Button>
-      </div>
+        }
+      />
       {notice && (
-        <p className="settings-saved-note" role="status">
+        <p className="settings-saved-note settings-divided" role="status">
           {remote
             ? `Saved on ${server}. Download it to keep a copy somewhere else.`
             : `Saved “${notice.name}” in ${state.folder}.`}
@@ -521,58 +533,62 @@ export function DataBackup({
             )}
         </p>
       )}
-      <div className="settings-inline-row data-backup-row">
-        <div>
-          <strong>Restore from backup</strong>
-          <p>
-            {canPick
-              ? 'Checks the backup first.'
-              : 'Sends the backup file to Row-Bot and checks it first.'}{' '}
-            {hosted
-              ? 'A backup from Row-Bot on your computer works too.'
-              : 'A backup from a hosted Row-Bot works too.'}{' '}
-            Your current profile is kept aside, and nothing changes until
-            Row-Bot restarts.
-          </p>
-          {sending && (
+      <SettingsItem
+        icon={<ArchiveRestore size={16} aria-hidden />}
+        tone="neutral"
+        label="Restore from backup"
+        help={`${
+          canPick
+            ? 'Checks the backup first.'
+            : 'Sends the backup file to Row-Bot and checks it first.'
+        } ${
+          hosted
+            ? 'A backup from Row-Bot on your computer works too.'
+            : 'A backup from a hosted Row-Bot works too.'
+        } Your current profile is kept aside, and nothing changes until Row-Bot restarts.`}
+        bind={false}
+        status={
+          sending && (
             <p className="muted" role="status">
               Sending the backup… {percent}% of {size(sending.size)}
             </p>
-          )}
-        </div>
-        {sending ? (
-          <Button onClick={() => transfer.current?.abort()}>Stop</Button>
-        ) : (
-          <Button
-            disabled={locked || Boolean(pending)}
-            onClick={() =>
-              canPick ? void chooseBackup() : files.current?.click()
-            }
-          >
-            <ArchiveRestore size={16} aria-hidden />
-            {running && state.job?.kind === 'restore'
-              ? 'Preparing…'
-              : 'Restore from backup…'}
-          </Button>
-        )}
-        {!canPick && (
-          <input
-            ref={files}
-            type="file"
-            accept=".zip,application/zip"
-            hidden
-            aria-label="Backup file to restore"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = '';
-              if (file) void sendBackup(file);
-            }}
-          />
-        )}
-      </div>
+          )
+        }
+        control={
+          sending ? (
+            <Button onClick={() => transfer.current?.abort()}>Stop</Button>
+          ) : (
+            <Button
+              disabled={locked || Boolean(pending)}
+              onClick={() =>
+                canPick ? void chooseBackup() : files.current?.click()
+              }
+            >
+              <ArchiveRestore size={16} aria-hidden />
+              {running && state.job?.kind === 'restore'
+                ? 'Preparing…'
+                : 'Restore from backup…'}
+            </Button>
+          )
+        }
+      />
+      {!canPick && (
+        <input
+          ref={files}
+          type="file"
+          accept=".zip,application/zip"
+          hidden
+          aria-label="Backup file to restore"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file) void sendBackup(file);
+          }}
+        />
+      )}
       {review && (
         <div
-          className="data-backup-review"
+          className="data-backup-review settings-divided"
           role="group"
           aria-label="Restore this backup?"
         >
@@ -607,7 +623,7 @@ export function DataBackup({
         </div>
       )}
       {pending && (
-        <div className="data-backup-pending" role="status">
+        <div className="data-backup-pending settings-divided" role="status">
           <p>
             A restore from “{pending.source_name}” will apply the next time
             Row-Bot starts.
@@ -618,7 +634,7 @@ export function DataBackup({
         </div>
       )}
       {error && (
-        <p className="settings-error" role="alert">
+        <p className="settings-error settings-divided" role="alert">
           {error}
         </p>
       )}
