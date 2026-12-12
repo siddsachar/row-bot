@@ -13,6 +13,16 @@ import {
 import { signInPage } from './sign-in-helpers';
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
 
+// One desktop pass, as CI runs it: these journeys connect and remove apps on
+// one shared fixture server, so a phone pass after it would find the desktop
+// pass's apps. The phone's Apps pages are covered in capability-surfaces.
+test.beforeEach(({ page: _page }, info) => {
+  test.skip(
+    info.project.name !== 'chromium-desktop',
+    'One desktop pass over the shared apps fixture',
+  );
+});
+
 /** Phase 3 journeys: every network effect is a local fake; clicks and dialogs are counted. */
 function headers() {
   const origin = new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin;

@@ -208,6 +208,11 @@ export type ChannelSettingsProps = {
   loadLink?: (channelId: string, signal: AbortSignal) => Promise<ChannelLink>;
   /** One channel only, open, as its app's settings (Apps › Telegram › Settings). */
   only?: string;
+  /**
+   * Whether a voice can speak answers (Kokoro installed, or a cloud voice
+   * with its key). False shows the voice-note reply off until one can.
+   */
+  voiceSpeaks?: boolean;
 };
 
 const activityLabels: Record<ChannelStatus['activity'], string> = {
@@ -282,10 +287,9 @@ function configuredLabel(channel: ChannelStatus): string {
 
 /** "Saved via …" in words; an environment value says so (parity row 44). */
 function savedLine(field: ChannelFieldStatus): string {
-  if (field.configured !== true)
-    return field.configured === false
-      ? 'Not saved.'
-      : 'Saved state unavailable.';
+  // An empty field already says nothing is saved.
+  if (field.configured === false) return '';
+  if (field.configured !== true) return 'Saved state unavailable.';
   if (field.source === 'environment')
     return 'Supplied by the environment. Saving a value here overrides it.';
   if (field.source === 'legacy api_keys')
@@ -363,6 +367,7 @@ export default function ChannelSettings({
   execute,
   loadLink,
   only,
+  voiceSpeaks,
 }: ChannelSettingsProps) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   // Outward or unlinking actions ask first: a test message to the person's
@@ -616,18 +621,28 @@ export default function ChannelSettings({
   /** An on/off setting (a voice-note reply, say): saved the moment it's switched. */
   const switchRow = (channel: ChannelStatus, field: ChannelFieldStatus) => {
     const id = `channel-${channel.channel_id}-${field.key}`;
+    const silent = field.key === 'voice_replies' && voiceSpeaks === false;
     return (
       <SettingRow
         key={field.key}
         label={field.label}
         htmlFor={id}
-        description={field.help_text || undefined}
+        description={
+          silent ? (
+            <>
+              No voice can speak yet, so answers stay text.{' '}
+              <AppLink to="/settings/voice">Install a voice</AppLink>
+            </>
+          ) : (
+            field.help_text || undefined
+          )
+        }
         control={
           <Toggle
             id={id}
             label={field.label}
-            checked={field.value === true}
-            disabled={locked || !field.writable}
+            checked={!silent && field.value === true}
+            disabled={silent || locked || !field.writable}
             onChange={(event) =>
               void requestReview(
                 channel,
@@ -668,10 +683,12 @@ export default function ChannelSettings({
             onChange={(event) => session.setDraft(draftKey, event.target.value)}
           />
         </Field>
-        <p>
-          {savedLine(field)}
-          {field.externally_managed ? ' Managed by the server operator.' : ''}
-        </p>
+        {(savedLine(field) || field.externally_managed) && (
+          <p>
+            {savedLine(field)}
+            {field.externally_managed ? ' Managed by the server operator.' : ''}
+          </p>
+        )}
       </div>
     );
   };
@@ -1017,10 +1034,18 @@ export default function ChannelSettings({
             />
           </summary>
           <div className="settings-account-content stack">
-            <p>
-              {activityLabels[channel.activity]}
-              {channel.source.kind === 'plugin' ? ' · Plugin channel' : ''}
-            </p>
+            {(channel.configured === true ||
+              channel.source.kind === 'plugin') && (
+              <p>
+                {channel.configured === true
+                  ? activityLabels[channel.activity]
+                  : ''}
+                {channel.configured === true && channel.source.kind === 'plugin'
+                  ? ' · '
+                  : ''}
+                {channel.source.kind === 'plugin' ? 'Plugin channel' : ''}
+              </p>
+            )}
             {channel.capabilities.length > 0 && (
               <p>{capabilityWords(channel.capabilities)}</p>
             )}

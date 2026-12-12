@@ -520,3 +520,55 @@ it('shows the voice-note reply switch with the channel and saves it on a tap', a
     expect.anything(),
   );
 });
+
+it('keeps the voice-note reply off until a voice can speak, and says where to get one', async () => {
+  const props = options();
+  props.load.mockResolvedValue(telegramWithSwitch(true, 'Needs a voice.'));
+  render(<ChannelSettings {...props} voiceSpeaks={false} />);
+  fireEvent.click((await screen.findByText('Telegram')).closest('summary')!);
+
+  const toggle = screen.getByRole('switch', {
+    name: 'Reply to voice notes with a voice note',
+  });
+  expect(toggle).not.toBeChecked();
+  expect(toggle).toBeDisabled();
+  expect(
+    screen.getByText(/No voice can speak yet, so answers stay text/),
+  ).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Install a voice' })).toHaveAttribute(
+    'href',
+    '/app-v2/settings/voice',
+  );
+});
+
+it('says nothing about messages or saved fields before a channel is set up', async () => {
+  const props = options();
+  const setUp = telegramWithSwitch(false, '');
+  const [telegram] = setUp.items;
+  props.load.mockResolvedValue({
+    ...setUp,
+    items: [
+      {
+        ...telegram,
+        configured: false,
+        activity: 'none',
+        fields: [
+          {
+            ...telegram.fields[0],
+            key: 'bot_token',
+            label: 'Bot token',
+            field_type: 'password',
+            configured: false,
+            source: '',
+            value: null,
+          },
+        ],
+      },
+    ],
+  });
+  render(<ChannelSettings {...props} />);
+  fireEvent.click((await screen.findByText('Telegram')).closest('summary')!);
+  expect(await screen.findByLabelText(/Bot token/)).toBeVisible();
+  expect(screen.queryByText(/No messages in since/)).toBeNull();
+  expect(screen.queryByText(/Not saved/)).toBeNull();
+});
