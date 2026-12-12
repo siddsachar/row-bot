@@ -1,14 +1,92 @@
-import { useEffect, useState } from 'react';
-import { FlaskConical, Plus } from 'lucide-react';
+import { useEffect, useEffectEvent, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { ChevronRight, FlaskConical, Plus } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type { RowBotSandboxPage } from '../../api/types';
 import { useRuntime } from '../../runtime';
-import { Button, Field, Skeleton, Toggle } from '../../ui/primitives';
+import { ModalTask } from '../../ui/overlays';
+import {
+  Button,
+  Field,
+  IconButton,
+  Skeleton,
+  Toggle,
+} from '../../ui/primitives';
+import { SettingsGroup, SettingsItem, StatusLine } from './anatomy';
 import { SandboxRow } from './SandboxRow';
 import { LOCAL_MODELS_NOTE } from './TryInSandbox';
 
+const ABOUT =
+  'A second Row-Bot that starts empty, with its own chats and settings. Try a workflow, skill, plugin, MCP server or agent there before it touches real accounts, or reproduce a problem. It can’t see your own Row-Bot or its files, uses only the sign-ins you choose, and stops when Row-Bot quits.';
+
 /**
- * Sandboxes (5.3.1 B4) in Settings › Data: a second Row-Bot on its own data
+ * Settings › Data › Sandboxes (audit #9): one row, "Sandboxes · N", that opens
+ * them in their own panel, so the creation form no longer sits between Backup
+ * and the danger zone. A link to `#sandboxes` (New chat ▾, Storage, Monitor,
+ * search) opens the panel.
+ */
+export function SandboxSettings() {
+  const { controller } = useRuntime();
+  const location = useLocation();
+  const [page, setPage] = useState<RowBotSandboxPage | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const abort = new AbortController();
+    controller.rowBotSandboxes(abort.signal).then(
+      (next) => {
+        if (next && !abort.signal.aborted) setPage(next);
+      },
+      () => undefined,
+    );
+    return () => abort.abort();
+  }, [controller]);
+  useEffect(() => {
+    if (location.hash === '#sandboxes') setOpen(true);
+  }, [location.key, location.hash]);
+
+  if (!page?.available) return null;
+  const count = page.items.length;
+  const running = page.items.filter((item) => item.status === 'running').length;
+  return (
+    <SettingsGroup title="Try things safely" anchor="sandboxes">
+      <SettingsItem
+        icon={<FlaskConical size={18} aria-hidden />}
+        tone="neutral"
+        label={count ? `Sandboxes · ${count}` : 'Sandboxes'}
+        help="A second Row-Bot that starts empty, for trying something before it touches real accounts."
+        layout="inline"
+        status={
+          running ? (
+            <StatusLine tone="success">{running} running</StatusLine>
+          ) : count ? undefined : (
+            <StatusLine tone="neutral">None yet</StatusLine>
+          )
+        }
+        trailing={
+          <IconButton
+            size="sm"
+            label="Open Sandboxes"
+            onClick={() => setOpen(true)}
+          >
+            <ChevronRight size={16} aria-hidden />
+          </IconButton>
+        }
+      />
+      <ModalTask
+        open={open}
+        onOpenChange={setOpen}
+        title="Sandboxes"
+        description={ABOUT}
+        className="sandbox-panel"
+      >
+        <SandboxPanel onPage={setPage} />
+      </ModalTask>
+    </SettingsGroup>
+  );
+}
+
+/**
+ * Sandboxes (5.3.1 B4), in their panel: a second Row-Bot on its own data
  * folder, port and workspace, starting empty, for trying the person's own
  * workflow, skill, plugin, MCP server or agent safely, or reproducing a
  * problem. A new one may use only the sign-ins the person switches on, none at
@@ -35,9 +113,18 @@ function signInNote(signIns: { how?: keyof typeof SIGN_IN_HOW }[]) {
     : 'Others sign in inside it.';
 }
 
-export function SandboxSettings() {
+export function SandboxPanel({
+  onPage,
+}: {
+  /** Each new read, so the row's count follows what happens here. */
+  onPage?: (page: RowBotSandboxPage) => void;
+}) {
   const { controller } = useRuntime();
   const [page, setPage] = useState<RowBotSandboxPage | null>(null);
+  const tell = useEffectEvent((next: RowBotSandboxPage) => onPage?.(next));
+  useEffect(() => {
+    if (page) tell(page);
+  }, [page]);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -97,24 +184,7 @@ export function SandboxSettings() {
     );
   if (!page.available) return null;
   return (
-    <section
-      className="settings-snapshot-section stack sandbox-settings"
-      aria-labelledby="settings-snapshot-sandboxes"
-      data-setting-anchor="sandboxes"
-    >
-      <header className="settings-snapshot-heading">
-        <FlaskConical size={18} aria-hidden />
-        <div>
-          <h3 id="settings-snapshot-sandboxes">Sandboxes</h3>
-          <p>
-            A second Row-Bot that starts empty, with its own chats and settings.
-            Try a workflow, skill, plugin, MCP server or agent there before it
-            touches real accounts, or reproduce a problem. It can’t see your own
-            Row-Bot or its files, uses only the sign-ins you choose, and stops
-            when Row-Bot quits.
-          </p>
-        </div>
-      </header>
+    <div className="stack sandbox-settings">
       {page.items.length > 0 && (
         <ul className="sandbox-list" aria-label="Sandboxes">
           {page.items.map((sandbox) => (
@@ -128,10 +198,14 @@ export function SandboxSettings() {
       )}
       <div className="sandbox-new" role="group" aria-label="New sandbox">
         <Field label="Name" layout="row">
+          {/* The panel opens on the Name field, not on its close button
+              (it mounts once the panel has loaded, so it takes focus then). */}
           <input
             className="input"
             aria-label="Name"
             placeholder="Sandbox"
+            data-initial-focus
+            autoFocus
             maxLength={60}
             value={name}
             onChange={(event) => setName(event.target.value)}
@@ -186,6 +260,6 @@ export function SandboxSettings() {
           {error}
         </p>
       )}
-    </section>
+    </div>
   );
 }
