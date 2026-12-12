@@ -3517,8 +3517,10 @@ export function ComputerUseSetup({
   const step = computerUseStep(computer);
   const done = useRef(onDone);
   done.current = onDone;
+  // Only on reaching ready here: a card opened after setup was finished calls nothing.
+  const opened = useRef(step);
   useEffect(() => {
-    if (step === 'ready') done.current?.();
+    if (step === 'ready' && opened.current !== 'ready') done.current?.();
   }, [step]);
   if (computer.platform === 'unsupported')
     return (

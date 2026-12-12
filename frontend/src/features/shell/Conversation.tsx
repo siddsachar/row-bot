@@ -2968,6 +2968,8 @@ export default function Conversation({
     // The person's own message, in fixed words: an app's name can come from a third-party listing.
     continueWith: () =>
       send("It's connected now. Please continue with my request."),
+    computerUseReady: () =>
+      send('Computer use is set up now. Please continue with my request.'),
   };
   // Retry and Send again resend the last message as it was (its words and
   // its files, never the files' names as text, B136), marked a retry so the server runs it again in place. A follow-up note is

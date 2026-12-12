@@ -5,6 +5,7 @@ import type { ContextType } from 'react';
 import { RuntimeContext } from '../../runtime';
 import {
   CardActionsContext,
+  cardOf,
   liveCards,
   TranscriptCards,
   tracedCards,
@@ -58,6 +59,7 @@ function actions(resource: ResourceView | null = view): CardActions {
     remove: vi.fn(async () => {}),
     connect: vi.fn(),
     continueWith: vi.fn(),
+    computerUseReady: vi.fn(),
   };
 }
 
@@ -242,6 +244,19 @@ it('a folder the person had reads Using, and Undo only takes it out of the chat 
   expect(
     screen.getByRole('group', { name: 'No longer using code folder tide-app' }),
   ).toBeVisible();
+});
+
+it('shows computer use’s setup as its own card, with nothing pressed for the person', () => {
+  const card = cardOf(
+    { kind: 'computer_use_setup' } as Parameters<typeof cardOf>[0],
+    'call-7',
+  );
+  expect(card).toEqual({ kind: 'computer_use', callId: 'call-7' });
+  const value = actions();
+  renderCards(value, [card!]);
+  const shown = screen.getByRole('region', { name: 'Set up computer use' });
+  expect(shown).toHaveTextContent('Only you can do these steps');
+  expect(value.computerUseReady).not.toHaveBeenCalled();
 });
 
 it('offers Connect for an account the work needs', () => {

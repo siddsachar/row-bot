@@ -54,6 +54,14 @@ class SettingRefused(ValueError):
     """A change that can't be made as asked: the message says why, and nobody is asked to approve it."""
 
 
+class SetupNeeded(SettingRefused):
+    """A change that waits on setup only the person can do: the chat shows them *card*'s steps instead."""
+
+    def __init__(self, message: str, card: dict[str, object]) -> None:
+        super().__init__(message)
+        self.card = card
+
+
 @dataclass(frozen=True)
 class Value:
     canonical: str  # What row_bot_update_setting takes back (an undo passes this).
@@ -625,10 +633,15 @@ def _computer_use_ready() -> None:
     from row_bot.computer_use.readiness import disclosure_acknowledged, resolve_cua_executable
 
     if not disclosure_acknowledged() or not resolve_cua_executable():
-        raise SettingRefused(
+        raise SetupNeeded(
             "Computer use needs its setup first, which only you can do: read Cua Driver's notice and install it in "
             "[Browser and computer use](/settings/system#browser-computer-use). Row-Bot can't accept the notice or "
-            "install it for you."
+            "install it for you.",
+            # Its steps in the chat: each is the person's own click on Settings' reviewed action, never Row-Bot's.
+            {"ok": True, "kind": "computer_use_setup", "display_summary": "Set up computer use",
+             "next": "The person sees computer use's setup steps (Cua Driver's notice, turning it on and installing, "
+                     "a check); only they can press them. Say in one sentence what you'll do once it's set up, then "
+                     "stop: their next message says when it is."},
         )
 
 
@@ -1057,6 +1070,8 @@ def change(setting_id: str, value: str) -> str:
             proposed = BY_ID[key].prepare(BY_ID[key], raw)
         else:
             return f"Unknown setting '{setting_id}'. Supported: {', '.join(IDS)}."
+    except SetupNeeded as exc:
+        return json.dumps(exc.card, ensure_ascii=False)
     except SettingRefused as exc:
         return str(exc)
     if proposed.before is not None and proposed.before.canonical == proposed.after.canonical:

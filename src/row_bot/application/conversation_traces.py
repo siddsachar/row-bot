@@ -686,6 +686,8 @@ def _card_specialization(name: str, payload: dict[str, Any] | None) -> TraceSpec
         if not re.fullmatch(r"[0-9a-f]{32}", link_id) or not title:
             return None
         return TraceSpecialization(kind="linked_conversation", display_name=title, link_id=link_id)
+    if name == "row_bot_update_setting" and payload.get("kind") == "computer_use_setup":
+        return TraceSpecialization(kind="computer_use_setup")
     if name == "request_connection" and payload.get("kind") == "setup_needed":  # Chats from before Phase 5.
         target = _clean_text(payload.get("target"), 64)
         page = _CONNECTION_PAGES.get(target, "")

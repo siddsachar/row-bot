@@ -1000,6 +1000,24 @@ it('walks computer use from Turn on to Install to Check, then shows the switch',
   expect(done).toHaveBeenCalledTimes(1);
 });
 
+it('calls nothing when computer use was already set up as the steps open', () => {
+  mutation.page = 'system';
+  const done = vi.fn();
+  render(
+    <ComputerUseSetup
+      computer={{
+        ...snapshot.system.computer_use,
+        enabled: true,
+        runtime_state: 'ready',
+      }}
+      mutation={mutation}
+      onDone={done}
+    />,
+  );
+  expect(screen.getByRole('switch', { name: 'Computer use' })).toBeChecked();
+  expect(done).not.toHaveBeenCalled();
+});
+
 it('shows the same computer use steps outside Settings, for the chat’s card', async () => {
   const fresh = {
     ...snapshot,

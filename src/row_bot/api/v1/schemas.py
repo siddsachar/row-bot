@@ -10909,6 +10909,8 @@ class TraceSpecialization(WireModel):
         "row_bot_sandbox",
         # What a sandbox said back to a send or answer: quoted on its own card, under the sandbox's name.
         "sandbox_reply",
+        # Computer use's setup steps, each the person's own click: the card asked for when it isn't set up.
+        "computer_use_setup",
     ]
     skill_id: str = Field(default="", max_length=180)
     display_name: str = Field(default="", max_length=180)
