@@ -43,6 +43,8 @@ import {
   SquareTerminal,
   Square,
   Play,
+  GraduationCap,
+  Sigma,
   Plus,
   Trash2,
   Unlink,
@@ -6056,6 +6058,15 @@ export function ToolConfigurationSnapshot({
   /** One tool's switch and key only, as its app's settings (Apps › Tavily › Settings). */
   only?: string;
 }) {
+  // An icon tile on each row, as Built-in tools have (one row pattern).
+  const toolIcons: Record<string, Icon> = {
+    arxiv: GraduationCap,
+    duckduckgo: Search,
+    web_search: Globe2,
+    wikipedia: BookOpen,
+    wolfram_alpha: Sigma,
+    youtube: Play,
+  };
   const toolPresentation: Record<
     string,
     { label: string; order: number; description: string; setupUrl?: string }
@@ -6129,6 +6140,7 @@ export function ToolConfigurationSnapshot({
             else next.delete(tool.tool_id);
             return next;
           });
+        const ToolIcon = toolIcons[tool.tool_id] ?? Wrench;
         return (
           <SettingsItem
             key={tool.tool_id}
@@ -6139,6 +6151,8 @@ export function ToolConfigurationSnapshot({
                 ? `${tool.tool_id}.credential`
                 : undefined
             }
+            icon={<ToolIcon size={16} aria-hidden />}
+            tone="neutral"
             label={tool.displayLabel}
             help={`${tool.description}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
             status={
