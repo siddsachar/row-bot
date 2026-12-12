@@ -4503,8 +4503,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         tool_id = fixture_id(identity + ":tool")
         result_id = fixture_id(identity + ":result")
         args = {"setting": "chat_approval_level", "value": "ask first"}
-        content = ("Approval: asked; approved by you\nThis chat's approval level is now Ask, from the person's next "
-                   "message. Only the person loosens it again, in the chat's level menu.")
+        content = ("Approval: asked; approved by you\nThis chat's approval level is now Ask (it asks before anything "
+                   "that makes changes), from the person's next message. Only the person loosens it again, in the "
+                   "chat's level menu.")
         try:
             _set_thread_approval_mode(thread, "auto")  # The chat was on Auto; "ask first" is Ask.
             revision = tighten_thread_approval_mode(thread, "approve")  # As Row-Bot saves it, once the person said yes.
@@ -4517,7 +4518,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
                                 "args": args}
             yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
                                 "args": args, "content": content}
-            yield from _natural_final(call, thread, "This chat is on Ask now: I'll ask you before each step.",
+            yield from _natural_final(call, thread, "This chat is on Ask now: I'll check with you before anything that makes changes.",
                                       "stricter-level")
         finally:
             call["quiesced"] = True
