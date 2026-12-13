@@ -300,7 +300,7 @@ export const settingsRows: SettingsRow[] = [
     keywords: 'notify alerts sound toast workflow finished timer approval',
   },
   {
-    leaf: 'preferences',
+    leaf: 'knowledge',
     anchor: 'dream-cycle',
     label: 'Dream Cycle',
     keywords: 'overnight tidy-up background consolidation hours',
