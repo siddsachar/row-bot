@@ -6679,7 +6679,7 @@ function HourSetting({
 }
 
 /** A row that leads to where a notification setting lives, with its chevron. */
-function NotificationsLink({
+export function NotificationsLink({
   icon,
   label,
   help,
