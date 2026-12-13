@@ -5915,6 +5915,19 @@ def p4_provider_credentials(x_fixture_token: str = Header(default="")) -> dict:
     return {"ready": True}
 
 
+@app.post("/__p4_fixture/provider-credentials/none")
+def p4_provider_credentials_none(x_fixture_token: str = Header(default="")) -> dict:
+    """OpenAI with no saved key, whatever an earlier spec saved: a shard's specs share this server (CI, 13 Dec)."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import secret_store
+    from row_bot.providers import auth_store, config
+    if not Path(config.CONFIG_PATH).resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    if secret_store._backend_override is not None:  # Only the in-memory store an earlier spec put in.
+        auth_store.delete_provider_secret('openai', 'api_key')
+    return {"ready": True}
+
+
 _p4_catalog_before_refusal: list[bytes | None] = []
 
 
