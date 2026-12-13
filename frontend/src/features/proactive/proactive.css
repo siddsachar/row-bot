@@ -696,6 +696,10 @@
 .proactive-activity-run > .disclosure-body {
   padding: 4px 0 2px 20px;
 }
+/* A single line's text starts where a run's summary text does, past its chevron. */
+.proactive-activity > li:not([data-folded='true']) > .proactive-activity-text {
+  padding-inline-start: 20px;
+}
 .proactive-activity-checks {
   display: grid;
   margin: 0;
