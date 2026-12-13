@@ -189,6 +189,27 @@ export function Field({
     </label>
   );
 }
+// Whether the last press was a finger. Focus then comes from the app (back to
+// a button once its sheet closes), not from the keyboard, and a label opened
+// by it would sit over the composer until the next tap.
+let touchedLast = false;
+if (typeof document !== 'undefined') {
+  document.addEventListener(
+    'pointerdown',
+    (event) => {
+      touchedLast = event.pointerType === 'touch';
+    },
+    true,
+  );
+  document.addEventListener(
+    'keydown',
+    () => {
+      touchedLast = false;
+    },
+    true,
+  );
+}
+
 export function Hint({
   label,
   shortcut,
@@ -218,13 +239,14 @@ export function Hint({
           // Native focus can scroll a compact drawer after Radix opens the
           // tooltip. Its ancestor-scroll dismissal must not erase a keyboard
           // user's full label while that trigger still owns focus.
+          if (next && touchedLast) return;
           if (next || !focusOwned.current) setOpen(next);
         }}
       >
         <Tooltip.Trigger
           asChild
           onFocus={() => {
-            if (!pointerDown.current) {
+            if (!pointerDown.current && !touchedLast) {
               focusOwned.current = true;
               setFromFocus(true);
               setOpen(true);

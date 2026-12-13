@@ -6803,6 +6803,17 @@ def create_router(
         await _sandbox_call(sandboxes.delete, _row_bot_sandbox_id(sandbox_id))
         return await respond(request, dto.RowBotSandboxPage, await call(_sandbox_page))
 
+    @router.get("/appearance")
+    async def appearance_route(request: Request) -> JSONResponse:
+        """The saved appearance, read again when the ``appearance`` topic moves on; not_found before one is saved."""
+        await session(request)
+        from row_bot import appearance
+
+        saved = await call(appearance.load)
+        if saved is None:
+            raise ProtocolError("not_found", 404)
+        return await respond(request, dto.AppearancePreference, saved)
+
     @router.put("/appearance")
     async def save_appearance(request: Request) -> JSONResponse:
         """The person's appearance, kept here so every address and browser shows it (SB2)."""
@@ -13261,6 +13272,33 @@ def create_router(
             validate=dispatch_validation(request, current),
         )
         return await respond(request, dto.ExportSaved, result)
+
+    @router.post("/attachments/{reference}/frame")
+    async def attachment_frame(reference: str, request: Request) -> JSONResponse:
+        """A PDF attachment's preview address. A blob: frame inherits the client page's
+        frame-ancestors 'none', which Safari applies, so the preview frames this instead."""
+        await session(request, lane="view")
+        context = await _context(request)
+        from row_bot.application import attachment_frames
+
+        try:
+            frame_url = await call(attachment_frames.issue, reference, (context.device_id, context.session_id))
+        except attachment_frames.FrameError as error:
+            raise ProtocolError(error.code, error.status) from None
+        return await respond(request, dto.AttachmentFrame, {"frame_url": frame_url})
+
+    @router.get("/attachment-frames/{token}")
+    async def attachment_frame_document(token: str, request: Request) -> Response:
+        """The PDF, for a frame on Row-Bot's own pages only: a frame sends no session headers,
+        so the address itself (a secret for this signed-in device's browser) is the proof."""
+        context = await _context(request)
+        from row_bot.application import attachment_frames
+
+        try:
+            data = await call(attachment_frames.read, token, (context.device_id, context.session_id))
+        except attachment_frames.FrameError as error:
+            raise ProtocolError(error.code, error.status) from None
+        return Response(data, media_type="application/pdf", headers=dict(attachment_frames.FRAME_HEADERS))
 
     @router.post("/exports/reveal")
     async def export_reveal(request: Request) -> JSONResponse:

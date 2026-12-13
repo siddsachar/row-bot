@@ -478,7 +478,7 @@ export class WikiSettingsSession {
 const labels: Record<WikiAction, string> = {
   'wiki.configure': 'Save wiki configuration',
   'wiki.publish': 'Publish this entity',
-  'wiki.rebuild': 'Rebuild managed wiki files',
+  'wiki.rebuild': 'Rebuild vault files',
   'wiki.import': 'Accept vault version',
   'wiki.sync': 'Sync vault edits',
 };
@@ -557,14 +557,14 @@ export default function WikiSettings({
           {state.status && (
             <label className="settings-knowledge-switch settings-inline-row">
               <span>
-                <strong>Enable Wiki Vault</strong>
+                <strong>Publish to a wiki vault</strong>
                 <small>
                   {snapshot.articles.toLocaleString()} articles ·{' '}
                   {snapshot.conversations.toLocaleString()} conversations
                 </small>
               </span>
               <Toggle
-                label="Enable Wiki Vault"
+                label="Publish to a wiki vault"
                 checked={state.enabled}
                 disabled={locked}
                 onChange={(event) => void session.enabled(event.target.checked)}
@@ -637,7 +637,7 @@ export default function WikiSettings({
           }
           onClick={() => void session.start('wiki.rebuild')}
         >
-          Rebuild managed wiki files
+          Rebuild vault files
         </Button>
         {!phone && (
           <Button
@@ -696,12 +696,12 @@ export default function WikiSettings({
           {!compact && (
             <label>
               <Toggle
-                label="Enable wiki vault"
+                label="Publish to a wiki vault"
                 checked={state.enabled}
                 disabled={locked}
                 onChange={(event) => void session.enabled(event.target.checked)}
               />{' '}
-              Enable wiki vault
+              Publish to a wiki vault
             </label>
           )}
           {!compact && (
