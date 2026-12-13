@@ -3,6 +3,10 @@ import { assertNoOverflow, expect, screenshot, test } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
 import { composer, newConversation } from './unified-helpers';
 
+// A desktop spec: the approvals shield is a desktop control, and its phone
+// test sets the phone's size itself. Touch is covered by the phone specs.
+test.skip(({ hasTouch }) => hasTouch, 'Desktop spec');
+
 /*
  * A0 · approval levels: Ask, Auto (a reviewer approves what matches the
  * person's request), Hands-off (on purpose, one dialog the first time)

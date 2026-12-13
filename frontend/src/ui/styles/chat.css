@@ -3671,6 +3671,9 @@ button.conversation-waiting-chip:hover {
 
 .chat-empty {
   display: grid;
+  /* One column no wider than the screen: a Recent title that never wraps
+     would widen an auto column, and the cards with it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   max-width: 640px;
   margin: clamp(24px, 12vh, 112px) auto 24px;
@@ -3864,6 +3867,7 @@ button.conversation-waiting-chip:hover {
 }
 .chat-empty-recent ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   margin: 0;
   padding: 0;

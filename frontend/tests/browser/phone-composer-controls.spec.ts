@@ -188,4 +188,58 @@ test.describe(`${PHONE.name}: every composer control by touch`, () => {
     await expect(stop).toHaveCount(0);
     await expect(composer(page)).toBeEditable();
   });
+
+  for (const theme of ['light', 'dark'] as const)
+    test(`a new chat never scrolls sideways, with a long title in Recent and a multi-line draft (${theme})`, async ({
+      page,
+    }, info) => {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await asPairedPhone(page);
+      // A first message whose title can never fit on one line, with a word
+      // too long to break.
+      await newConversation(page);
+      await composer(page).fill(
+        `Release notes ${theme} Releasestepsplandraftreviewshipannounce and then the follow-up notes for everyone`,
+      );
+      await page.getByRole('button', { name: 'Send', exact: true }).tap();
+      await expect(
+        page.getByRole('article', { name: 'You message' }),
+      ).toHaveCount(1);
+
+      await newConversation(page);
+      const recent = page
+        .getByRole('navigation', { name: 'Recent conversations' })
+        .getByRole('link', { name: new RegExp(`^Release notes ${theme}`) });
+      await expect(recent).toBeVisible();
+      await composer(page).fill('Pack for the trip:\n- passport\n- charger');
+      // Nothing scrolls sideways, and nothing is cut off at the right edge
+      // (the conversation clips what overflows, so the page alone can't tell).
+      const layout = await page.evaluate(() => {
+        const client = document.documentElement.clientWidth;
+        const log = document.querySelector('[role="log"]')!;
+        const rows = [
+          ...document.querySelectorAll(
+            '.chat-empty-prompt, .chat-empty-recent a',
+          ),
+        ];
+        return {
+          client,
+          page: document.documentElement.scrollWidth,
+          log: log.scrollWidth - log.clientWidth,
+          right: Math.max(
+            ...rows.map((row) => row.getBoundingClientRect().right),
+          ),
+        };
+      });
+      expect(layout.page).toBeLessThanOrEqual(layout.client);
+      expect(layout.log).toBeLessThanOrEqual(0);
+      expect(layout.right).toBeLessThanOrEqual(layout.client);
+      // The title is cut short with an ellipsis.
+      expect(
+        await recent
+          .locator('.chat-empty-recent-title')
+          .evaluate((title) => title.scrollWidth > title.clientWidth),
+      ).toBe(true);
+      await screenshot(page, info, `composer-phone-newline-${theme}`);
+    });
 });
