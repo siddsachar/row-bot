@@ -16,6 +16,7 @@ import {
   type SettingsMutationIO,
   type SettingsPage,
 } from '../settings/SettingsSnapshotPanels';
+import SkillsWhileChatting from '../settings/SkillsWhileChatting';
 import LearningSettings from './LearningSettings';
 import {
   downloadState,
@@ -89,7 +90,6 @@ function show(
         <LearningSettings
           io={io}
           preferences={preferences}
-          preferencesMutation={mutation('preferences')}
           learning={{
             ...learningSettings,
             enabled: io.snapshot?.state !== 'off',
@@ -165,7 +165,7 @@ it('a change refused as stale is made on Retry with the settings as saved now (L
   ).toBeNull();
 });
 
-it('off: one card with Turn on Learning, How it works and Create skills while chatting', () => {
+it('off: one card with Turn on Learning, How it works and a link to Create skills while chatting', () => {
   show(fakeIO(learningSnapshot()));
 
   expect(screen.getByText('Learning off')).toBeVisible();
@@ -176,10 +176,21 @@ it('off: one card with Turn on Learning, How it works and Create skills while ch
     screen.getByRole('button', { name: 'Turn on Learning' }),
   ).toBeVisible();
   expect(screen.getByText('How it works')).toBeVisible();
-  // D29: the same setting as Preferences' "Learn new skills", now here.
+  // D29's switch lives in Skills (audit #9): a row says it is on and opens it.
   expect(
-    screen.getByRole('switch', { name: 'Create skills while chatting' }),
-  ).toBeChecked();
+    screen.queryByRole('switch', { name: 'Create skills while chatting' }),
+  ).toBeNull();
+  expect(
+    screen.getByRole('link', {
+      name: 'Open Create skills while chatting in Skills',
+    }),
+  ).toHaveAttribute(
+    'href',
+    '/settings/skills#identity.self_improvement_enabled',
+  );
+  expect(
+    screen.getByText(/^On\. It works with Learning on or off/),
+  ).toBeVisible();
   // Nothing about data that doesn't exist.
   expect(screen.queryByText(/Delete learning data/)).toBeNull();
 });
@@ -265,7 +276,6 @@ function showSaving(
         <LearningSettings
           io={io}
           preferences={preferences}
-          preferencesMutation={mutation('preferences')}
           learning={learning}
           learningMutation={learningMutation}
           onSettingsChanged={vi.fn()}
@@ -379,7 +389,6 @@ it('with experimental learning on, the limit says a fifth is kept for comparing 
         <LearningSettings
           io={fakeIO(learningSnapshot({ state: 'on' }))}
           preferences={preferences}
-          preferencesMutation={mutation('preferences')}
           learning={{ ...learningSettings, enabled: true, experimental: true }}
           learningMutation={mutation('learning')}
           onSettingsChanged={vi.fn()}
@@ -555,7 +564,6 @@ it('the monthly limit takes a custom amount at once and asks before No limit', a
         <LearningSettings
           io={fakeIO(learningSnapshot({ state: 'on' }))}
           preferences={preferences}
-          preferencesMutation={mutation('preferences')}
           learning={{ ...learningSettings, enabled: true }}
           learningMutation={learningMutation}
           onSettingsChanged={vi.fn()}
@@ -618,7 +626,6 @@ it('with no monthly limit, what this month used still shows', () => {
         <LearningSettings
           io={io}
           preferences={preferences}
-          preferencesMutation={mutation('preferences')}
           learning={{
             ...learningSettings,
             enabled: true,
@@ -723,6 +730,31 @@ it('the learning data line says how much of it is browser and computer pictures'
       '1.2 GB, including 830 MB of browser and computer pictures (up to 10 GB; the oldest go first). Turning Learning off keeps it.',
     ),
   ).toBeVisible();
+});
+
+it('Create skills while chatting saves the same preferences field from Skills (audit #9)', () => {
+  const io = mutation('preferences');
+  render(
+    <MemoryRouter>
+      <OverlayProvider>
+        <SkillsWhileChatting preferences={preferences} mutation={io} />
+      </OverlayProvider>
+    </MemoryRouter>,
+  );
+  const group = screen.getByRole('region', { name: 'While chatting' });
+  const skills = within(group).getByRole('switch', {
+    name: 'Create skills while chatting',
+  });
+  expect(skills).toBeChecked();
+  fireEvent.click(skills);
+  expect(io.review).toHaveBeenCalledWith(
+    expect.objectContaining({
+      page: 'preferences',
+      field: 'identity.self_improvement_enabled',
+      value: false,
+    }),
+    expect.any(AbortSignal),
+  );
 });
 
 it('keeps where to train and the downloads out of sight until Train during quiet hours is on', () => {

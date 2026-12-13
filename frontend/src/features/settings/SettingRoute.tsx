@@ -68,6 +68,7 @@ import { SETTINGS_CHANGED } from '../shell/palette-switches';
 import PluginSettings from './PluginSettings';
 import SkillsSettings from './SkillsSettings';
 import AppsArea from '../apps/AppsArea';
+import SkillsWhileChatting from './SkillsWhileChatting';
 import { resolveSettingsConversation } from './SettingsConversationPicker';
 import Phase4RetainedSettings, {
   type Phase4RetainedSetting,
@@ -87,6 +88,7 @@ import {
   AccountsSnapshotPanel,
   DocumentEmbeddingSnapshot,
   DocumentModelSetting,
+  DreamCycleGroup,
   StartPublicLink,
   ToolConfigurationSnapshot,
   ToolSettingsUnreadable,
@@ -562,7 +564,6 @@ export default function SettingRoute() {
             <LearningSettings
               io={learningIo}
               preferences={settingsSnapshot.preferences}
-              preferencesMutation={mutationFor('preferences')!}
               learning={settingsSnapshot.learning}
               learningMutation={mutationFor('learning')!}
               onSettingsChanged={() =>
@@ -601,7 +602,6 @@ export default function SettingRoute() {
               showUpdateControls
               part={leaf.id}
               host={settingsSnapshot?.system.hosted_by}
-              reviewIO={reviewIO}
             />
             {leaf.id === 'data' && <SandboxSettings />}
             {leaf.id === 'data' && settingsSnapshot && (
@@ -815,6 +815,16 @@ export default function SettingRoute() {
             kind={leaf.id === 'apps' ? 'app' : 'skill'}
             item={item}
             editor={editor}
+            setting={
+              leaf.id === 'skills' &&
+              settingsSnapshot?.preferences.availability === 'available' &&
+              mutationFor('preferences') ? (
+                <SkillsWhileChatting
+                  preferences={settingsSnapshot.preferences}
+                  mutation={mutationFor('preferences')!}
+                />
+              ) : undefined
+            }
           />
         ) : leaf.id === 'tools' ? (
           <>
@@ -869,6 +879,15 @@ export default function SettingRoute() {
               receipt: controller.knowledgeMaintenanceReceipt,
             }}
             settingsMutation={mutation}
+            overnight={
+              settingsSnapshot?.preferences.availability === 'available' &&
+              mutationFor('preferences') ? (
+                <DreamCycleGroup
+                  dream={settingsSnapshot.preferences.dream_cycle}
+                  mutation={mutationFor('preferences')!}
+                />
+              ) : undefined
+            }
             wikiSession={wikiOwner?.get()}
             wikiSnapshot={settingsSnapshot?.wiki}
             onMutation={() => {

@@ -1,4 +1,10 @@
-import { useEffect, useEffectEvent, useId, useState } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { useRuntime } from '../../runtime';
@@ -86,7 +92,13 @@ function Cards({
 const single = (items: IntegrationEntry[]) => items.map((entry) => [entry]);
 
 /** Apps home and the Skills library: yours first, then featured, then everything, all searched locally. */
-export default function Library({ kind }: { kind: 'app' | 'skill' }) {
+export default function Library({
+  kind,
+  setting,
+}: {
+  kind: 'app' | 'skill';
+  setting?: ReactNode;
+}) {
   const { controller } = useRuntime();
   const [params, setParams] = useSearchParams();
   const query = params.get('q') ?? '';
@@ -327,6 +339,7 @@ export default function Library({ kind }: { kind: 'app' | 'skill' }) {
         </ErrorState>
       )}
       {/* Skills drafted from chats wait here for the person's review (C1). */}
+      {!query && setting}
       {kind === 'skill' && !query && <SkillDrafts />}
       {mine.length > 0 && (
         <section aria-labelledby={`${headingId}-yours`}>

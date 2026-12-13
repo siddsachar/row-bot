@@ -107,15 +107,15 @@ def test_ask_shows_the_change_in_words_with_its_row_then_saves_it_with_its_undo(
 
     [card] = person["cards"]
     assert card["label"] == "Change the Dream Cycle hours"
-    assert card["change"] == {"label": "Dream Cycle", "where": "Settings › Preferences › Dream Cycle",
-                              "href": "/settings/preferences#dream-cycle", "before": "1:00–5:00",
+    assert card["change"] == {"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle",
+                              "href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00",
                               "after": "2:00–6:00", "tier": "preference"}
     assert card["args"] == {"setting": "dream_window", "value": "2-6"}
     assert (_dream(profile)["window_start"], _dream(profile)["window_end"]) == (2, 6)
     assert answer.splitlines()[0] == "Dream cycle window set to 2:00–6:00."
     assert self_settings.parse_undo(answer) == {
         "setting": "dream_window", "value": "1-5", "now": "2-6", "label": "Dream Cycle",
-        "where": "Settings › Preferences › Dream Cycle", "href": "/settings/preferences#dream-cycle",
+        "where": "Settings › Memory › Dream Cycle", "href": "/settings/knowledge#dream-cycle",
         "before": "1:00–5:00", "after": "2:00–6:00"}
 
 
@@ -206,17 +206,17 @@ def test_row_bot_turns_desktop_notifications_off_on_the_persons_ok_and_undoes_it
     assert notifications.desktop_enabled() is True
 
 
-def test_create_skills_while_chatting_is_shown_at_its_learning_row_and_undoes(profile, level, person,
-                                                                             reload_for_data_dir):
-    """Preferences' "Learn new skills" is Settings › Learning › Create skills while chatting since D29."""
+def test_create_skills_while_chatting_is_shown_at_its_skills_row_and_undoes(profile, level, person,
+                                                                           reload_for_data_dir):
+    """Preferences' "Learn new skills" is Settings › Skills › Create skills while chatting (D29, audit #9)."""
     [identity] = reload_for_data_dir(profile, "row_bot.identity")
 
     answer = self_settings.change("self_improvement", "off")
 
     [card] = person["cards"]
     assert card["change"] == {"label": "Create skills while chatting",
-                              "where": "Settings › Learning › Create skills while chatting",
-                              "href": "/settings/learning#identity.self_improvement_enabled", "before": "On",
+                              "where": "Settings › Skills › Create skills while chatting",
+                              "href": "/settings/skills#identity.self_improvement_enabled", "before": "On",
                               "after": "Off", "tier": "preference"}
     assert answer.startswith("Create skills while chatting is off.")
     assert identity.is_self_improvement_enabled() is False
@@ -348,7 +348,7 @@ def test_running_the_dream_cycle_needs_it_on(profile, level, person):
 def test_settings_lists_what_row_bot_can_change_and_what_it_never_does(profile):
     text = self_settings.describe()
 
-    assert "- dream_window: Dream Cycle [Preferences › Dream Cycle](/settings/preferences#dream-cycle). Now: 1:00–5:00." in text
+    assert "- dream_window: Dream Cycle [Memory › Dream Cycle](/settings/knowledge#dream-cycle). Now: 1:00–5:00." in text
     assert "- log_detail: Log detail [System › Log detail](/settings/system#logging.level)." in text
     assert "never changes these" in text and "approval levels" in text and "Learning" in text
 

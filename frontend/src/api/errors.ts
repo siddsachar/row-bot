@@ -49,7 +49,7 @@ const RUNTIMES = open('apps?view=advanced', 'Runtimes', 'runtimes');
 const SKILLS = open('skills', 'Skills');
 const TOOLS = open('tools', 'Built-in tools', 'built-in-tools');
 const WIKI = open('knowledge', 'Wiki vault', 'wiki-vault');
-const DREAM = open('preferences', 'Dream Cycle', 'dream-cycle');
+const DREAM = open('knowledge', 'Dream Cycle', 'dream-cycle');
 const DOCUMENTS = open('documents', 'Documents', 'document-upload');
 const BUDDY = open('buddy', 'Buddy', 'buddy-look');
 const MIGRATION = open('data', 'Import', 'migration');

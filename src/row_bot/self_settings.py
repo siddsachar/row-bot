@@ -14,8 +14,7 @@ approval level decides who approves it (``tools.approval_gate``):
   level, Hands-off included; Block refuses. Nothing is undone by Undo: removing a download stays in Settings.
 
 Everything else (approval levels, keys and sign-ins, devices and remote access apart from whether phone
-notifications show details, install stats, Learning apart from Create skills while chatting and pausing
-or turning it off,
+notifications show details, install stats, Learning apart from pausing or turning it off,
 data-folder access, updates, the workspace folder, appearance, other downloads and installs, anything that
 deletes) is not here: Row-Bot shows the row instead.
 
@@ -1175,8 +1174,8 @@ SETTINGS: tuple[Setting, ...] = (
             "up to 200 characters about how to talk", _prepare_personality,
             lambda: (lambda text: Value(text, text or "(none)"))(str(_field_now("preferences", "identity",
                                                                                 "personality")))),
-    # Its row is Settings › Learning's (D29), with Learning on or off; Preferences still saves it.
-    Setting("self_improvement", "Create skills while chatting", "learning", "Learning",
+    # Its row is Settings › Skills' (D29, audit #9), with Learning on or off; Preferences still saves it.
+    Setting("self_improvement", "Create skills while chatting", "skills", "Skills",
             "identity.self_improvement_enabled", "preference", "'on' or 'off'",
             _switch_setting("preferences", "identity.self_improvement_enabled", ("identity", "self_improvement_enabled"),
                             lambda on: f"Create skills while chatting is {'on' if on else 'off'}.",
@@ -1189,12 +1188,12 @@ SETTINGS: tuple[Setting, ...] = (
             "'Its own window' or 'Your browser' (from Row-Bot's next start)", _WINDOW[0], _WINDOW[1]),
     Setting("update_channel", "Update channel", "updates", "Updates", "updates.channel", "preference",
             "'Stable' or 'Beta' (the person still approves each update)", _UPDATE_CHANNEL[0], _UPDATE_CHANNEL[1]),
-    Setting("dream_cycle", "Dream Cycle", "preferences", "Preferences", "dream-cycle", "preference", "'on' or 'off'",
+    Setting("dream_cycle", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "preference", "'on' or 'off'",
             _switch_setting("preferences", "dream_cycle.enabled", ("dream_cycle", "enabled"), _dream_switch_result),
             _switch_now("preferences", "dream_cycle", "enabled")),
-    Setting("dream_window", "Dream Cycle", "preferences", "Preferences", "dream-cycle", "preference",
+    Setting("dream_window", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "preference",
             "'START-END' hours, 0–23 (e.g. '1-5')", _prepare_dream_window, _dream_window_now),
-    Setting("run_dream_cycle", "Dream Cycle", "preferences", "Preferences", "dream-cycle", "repair",
+    Setting("run_dream_cycle", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "repair",
             "'now' runs it once", _prepare_run_dream),
     Setting("talk_with", "Talk", "voice", "Voice", "talk", "preference",
             "who listens when the person talks: 'Local' (on this computer) or a cloud service whose key is saved",
