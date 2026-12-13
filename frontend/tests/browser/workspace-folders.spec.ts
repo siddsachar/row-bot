@@ -1,5 +1,5 @@
 import type { Locator, Page, TestInfo } from '@playwright/test';
-import { assertNoOverflow, expect, screenshot, test } from './evidence';
+import { assertNoOverflow, expect, notOn, screenshot, test } from './evidence';
 import { fixtureHeaders } from './surface-helpers';
 import {
   blockFixtureServiceWorkers,
@@ -104,6 +104,10 @@ test('a plain browser registers a folder chosen in Row-Bot’s workspace folder'
   page,
 }, info) => {
   // The server refuses the folder that became a link out: one 403, on purpose.
+  notOn(
+    'firefox',
+    'Firefox logs no console error for a refused request, so the expected one never shows',
+  );
   test.info().annotations.push({
     type: 'expected-console-error',
     description: JSON.stringify({
