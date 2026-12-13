@@ -199,15 +199,16 @@ test('Settings › Browser and computer use, with computer use on', async ({
   await expect(dialog).toContainText(
     'Computer use works in apps on this computer, with your mouse and keyboard, while you watch.',
   );
+  // Set up and ready: the switch and a test, with no steps left to show.
   await expect(
     dialog.getByRole('switch', { name: 'Computer use' }),
   ).toBeChecked();
   await expect(
-    dialog.getByRole('button', { name: 'Check setup' }),
-  ).toBeVisible();
+    dialog.getByRole('list', { name: 'Set up computer use' }),
+  ).toHaveCount(0);
   await everywhere(page, info, 'settings-computer-use', () =>
     dialog
-      .getByRole('button', { name: 'Install Cua Driver' })
+      .getByRole('button', { name: 'Test with Calculator' })
       .scrollIntoViewIfNeeded(),
   );
 });
