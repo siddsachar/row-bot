@@ -4492,6 +4492,37 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if "stricter level fixture" in text:
+        # Row-Bot Self: this chat made stricter from the chat; its level menu shows it at once.
+        from row_bot.application.client_platform import client_platform_service
+        from row_bot.threads import (_set_thread_approval_mode, append_checkpoint_messages,
+                                     tighten_thread_approval_mode)
+        call = predecessor._record("submit", config, "stricter-level")
+        thread = call["conversation_id"]
+        identity = f"stricter-level:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        result_id = fixture_id(identity + ":result")
+        args = {"setting": "chat_approval_level", "value": "ask first"}
+        content = ("Approval: asked; approved by you\nThis chat's approval level is now Ask (it asks before anything "
+                   "that makes changes), from the person's next message. Only the person loosens it again, in the "
+                   "chat's level menu.")
+        try:
+            _set_thread_approval_mode(thread, "auto")  # The chat was on Auto; "ask first" is Ask.
+            revision = tighten_thread_approval_mode(thread, "approve")  # As Row-Bot saves it, once the person said yes.
+            client_platform_service.projection.publish(thread, "resource.changed", {"revision": revision})
+            append_checkpoint_messages(thread, [
+                AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                          tool_calls=[{"id": tool_id, "name": "row_bot_update_setting", "args": args}]),
+                ToolMessage(id=result_id, tool_call_id=tool_id, name="row_bot_update_setting", content=content)])
+            yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args}
+            yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args, "content": content}
+            yield from _natural_final(call, thread, "This chat is on Ask now: I'll check with you before anything that makes changes.",
+                                      "stricter-level")
+        finally:
+            call["quiesced"] = True
+        return
     if "look change fixture" in text:
         # Row-Bot Self: the look changed from a chat, saved as Settings saves it; every open window follows at once.
         from row_bot.threads import append_checkpoint_messages
@@ -5912,6 +5943,19 @@ def p4_provider_credentials(x_fixture_token: str = Header(default="")) -> dict:
         os.environ.pop(name, None)
     auth_store._session_provider_secrets.clear()
     auth_store.set_provider_secret('openai', 'api_key', 'synthetic-browser-old-credential')
+    return {"ready": True}
+
+
+@app.post("/__p4_fixture/provider-credentials/none")
+def p4_provider_credentials_none(x_fixture_token: str = Header(default="")) -> dict:
+    """OpenAI with no saved key, whatever an earlier spec saved: a shard's specs share this server (CI, 13 Dec)."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import secret_store
+    from row_bot.providers import auth_store, config
+    if not Path(config.CONFIG_PATH).resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    if secret_store._backend_override is not None:  # Only the in-memory store an earlier spec put in.
+        auth_store.delete_provider_secret('openai', 'api_key')
     return {"ready": True}
 
 
