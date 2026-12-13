@@ -12,7 +12,7 @@ The Row-Bot user guide: install, first steps, everyday use, settings, connection
 
 Row-Bot is a personal AI assistant that runs on your own computer. It chats, remembers what matters to you, works with your documents and apps, browses the web and uses the apps on your computer while you watch, runs workflows on a schedule, and makes designs and code. Your data stays on your machine, and you choose which models it uses, from a free local model to the ChatGPT, Claude or Grok plan you already have. Use it on your desktop, from your phone, or as a private server.
 
-These pages describe Row-Bot 5.4.1.
+These pages describe Row-Bot 5.5.0.
 
 ## Start Here
 
@@ -826,7 +826,7 @@ If Ollama runs on the same computer as Row-Bot, you don't need this page: choose
    | **Endpoint id** | A short name in lowercase letters, numbers, `-` or `_`, such as `home-gpu`. |
    | **Display name** | The name the model picker shows, such as "Home GPU". |
    | **Base URL** | The server's address, ending in `/v1`. Each server's address is below. |
-   | **Server type** | **Ollama**, **llama.cpp**, **vLLM** or **LM Studio** for those servers; **OpenAI-compatible** for anything else. |
+   | **Server type** | **Ollama**, **llama.cpp**, **vLLM**, **LM Studio** or **LiteLLM** for those servers; **OpenAI-compatible** for anything else. |
    | **Execution location** | **Local/private** when the model server is on your own network next to Row-Bot; **Remote/proxy** when Row-Bot reaches it over the internet. |
    | **API key required** | On whenever the server checks a key, and always for a server the internet can reach. |
 
@@ -874,6 +874,12 @@ vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --max-model-len 32768 --ap
 - For other computers on your network, turn on **Serve on Local Network** in the server settings.
 - To require a key, turn on **Require Authentication**, create a token with **Manage Tokens**, and paste the token into Row-Bot as the API key.
 - Row-Bot reads each model's context size from LM Studio, as it loaded the model. To load it at another size, open the model's settings in Row-Bot (the sliders icon) and choose **Reload in LM Studio at _size_** (LM Studio 0.4 or later), or change **Context Length** in LM Studio.
+
+### LiteLLM
+
+- Start the LiteLLM proxy with your models in its config file (`litellm --config config.yaml`). It listens on port 4000. **Base URL:** `http://127.0.0.1:4000/v1`. **Server type:** **LiteLLM**.
+- Turn on **API key required** and paste the proxy's key: its master key, or a virtual key you made for Row-Bot. It is not the key of a provider behind the proxy; those stay in LiteLLM's config.
+- The model picker lists the model names from LiteLLM's config.
 
 ## Reach It From Anywhere
 
@@ -1448,7 +1454,7 @@ What a fork does not do:
 - **Approvals** sets how actions are reviewed in this conversation, and its menu says what each level does:
   - **Ask** asks before anything that makes changes;
   - **Auto**: a reviewer approves what you asked for, and the rest asks;
-  - **Hands-off**: nothing asks, and every action runs and is recorded. You confirm it once for a chat;
+  - **Hands-off**: only payments ask, and every action runs and is recorded. You confirm it once for a chat;
   - **Block**: nothing that makes changes runs.
 
   See [Approvals](/docs/chat/tools-approvals-and-terminal).
@@ -1493,6 +1499,28 @@ Some apps can show a result as an interactive view, such as a chart, a form or a
 - Turn views off for every app with **Settings › Apps › Advanced › Show app views in chat**, or for one app with **Show views in chat** on its page. Both are on for apps whose setup included a view.
 - If a view doesn't open, **Open again** tries again. "Views from this app are off. Turn them on from its page in Apps." means a switch is off: the app's **Show views in chat**, the one in Apps › Advanced, or the app in this chat's **+ › Apps**.
 
+## Interfaces In Answers
+
+When the answer is something to look at or use, such as results, a plan, a comparison, a budget or your own figures, Row-Bot can draw a small interface right in its reply. It's built from Row-Bot's own controls: headline numbers, progress bars, charts, tables, breakdowns, timelines, inputs and buttons. It follows your light or dark theme and fits a phone. Plain answers stay plain.
+
+- **Use it in place.** Change an input, a slider or a choice, and the interface keeps your changes with the chat, even after a reload. A button sends its words to the chat as your message, marked "Pressed in an interface", with the values you chose. A press is never an approval: anything that needs approval still asks.
+- **Open bigger** (the expand icon) opens the same interface beside the chat, or full screen on a phone, with the same changes.
+- **Pin to Home** (the pin icon) puts it on Home's **Board**, where it stays current without asking a model. **Unpin from Home** takes it off.
+- **Keep this as a page** turns it into a [page](#pages) you can keep. It shows on the chat's newest interface, until you've kept one as a page in that chat.
+- **Your own figures stay here.** Values an interface fills in from your files, workflows or memory are read on this computer and marked **On this computer**: Row-Bot's model doesn't see them. **Read again** (the refresh icon) reads them afresh.
+- **Nothing from the internet.** An interface loads nothing from the web. Its pictures come from this computer, or through Row-Bot for [products](#products) it read.
+- **In chat apps.** Telegram, Slack and Discord get an interface's buttons, and a tap answers the chat as your press. A tap waits while an approval is pending. A spoken reply says the interface is on screen.
+
+### Products
+
+When Row-Bot reads a shop's product page, it takes the product's name, price, availability, rating and photos from the page's own data. A was-price appears only when the shop marks one. Ask Row-Bot to find something to buy, and it shows the products it read as cards, with a short pick in two or three sentences.
+
+- **A card** shows the photo, name, price, availability, rating, a fact or two, and when and where it was read, such as "Checked 8 Dec 09:05 at" the shop, so you know how fresh the price is. Tap the photo to see every photo. Choose a size where the shop lists them.
+- **Its buttons:** **Open at** the shop opens the product's page in your browser. **Select**, **More like this**, **Compare** and **Buy** send a sentence to the chat as your message, such as "Compare the … with the others." Where the shop lists sizes, **Buy** waits until you choose one. **Buy** never pays by itself: anything that moves money always asks you first.
+- **Compare** puts two to four products side by side. Rows that differ are marked. On a phone, swipe to see them all.
+- **Photos stay with the chat.** Product photos come through Row-Bot, never straight from the shop, and are kept only with that chat. A forked chat keeps them, and deleting the chat deletes them. In Telegram, Slack and Discord, the products' photos arrive as an album before the buttons.
+- **Shopping that fits you.** Row-Bot uses what it knows of your size and taste. If it doesn't know, it shows neutral results and asks you one question rather than guessing. It does a search or two, reads the best product pages, and skips a shop that refuses it.
+
 ## Tables, Charts And Choices In Answers
 
 When an answer is really data, Row-Bot can show it as a small part of the reply instead of a wall of text: a table, a bar or line chart, a checklist, a few headline numbers, or progress against a target. They follow your light or dark theme and fit a phone.
@@ -1513,7 +1541,7 @@ When a picture explains something better, Row-Bot can draw it right in the reply
 
 ## Pages
 
-Ask for something you'll use rather than read: a plan to approve step by step, a checklist, a dashboard, options to compare, a form or a small calculator. Row-Bot makes it as a **page**, and the chat shows a card such as "Launch plan · page" with **Open**. You don't have to ask for a page: when the answer is a plan, a checklist, a comparison or numbers to track, Row-Bot makes one by itself and keeps its reply short.
+Ask for a page when you want something to keep and come back to: a plan to approve step by step, a checklist, a dashboard, a form or a small calculator. Row-Bot makes it as a **page**, and the chat shows a card such as "Launch plan · page" with **Open**. Row-Bot makes a page only when you ask for one; otherwise results, plans and comparisons come as an [interface in the reply](#interfaces-in-answers). To keep an interface as a page, choose **Keep this as a page** (the page icon) on it.
 
 - On a computer the page opens beside the chat; on a phone it fills the screen, with **Back** to the chat.
 - Approve, change (with a note) or skip steps right in the page. Your decisions gather under it: "3 decisions · Send to Row-Bot". Click the count to see them in words. **Send to Row-Bot** posts them to the chat as one message, marked "Sent from a page". Nothing is sent until you click it, and a decision never approves a tool call: anything that needs approval still asks.
@@ -1842,14 +1870,14 @@ A new conversation, workflow or Developer workspace starts at the level you last
 | --- | --- |
 | **Ask** | You approve each one on its card. |
 | **Auto** (the default) | A reviewer approves what clearly matches what you asked for in this conversation; anything else, and anything it isn't sure of, asks you. |
-| **Hands-off** | Every action runs without asking, and each one is recorded. |
+| **Hands-off** | Every action runs without asking, apart from payments, and each one is recorded. |
 | **Block** | Anything that would change something is refused. |
 
 **Auto's reviewer** is one short call to the conversation's own model at its lowest effort, made just before the action. It sees only your own recent messages in the conversation (or a workflow's saved steps), the folder in play and the action as its card describes it, never tool results, web pages, files or app output, so text an action picked up can't talk it into approving. A message, email or file to someone you named, saying what you asked for, is within your request, and so is reading your data or capturing the screen when the task needs it. It asks you when an action goes beyond your request, reaches people you didn't name, posts publicly, moves money, grants access or changes permissions, deletes something you didn't ask to change, or when it can't decide: an error, no answer within 30 seconds or no model available all mean it asks. When it asks, the card says why ("The reviewer asked you: …"). Actions it approved show **Reviewer approved** in the conversation's tool steps, with its reason in the step's details. Read-only actions never reach it.
 
 **Hands-off** skips every approval, including screen and camera captures, high-impact app actions and reading Row-Bot's own data when that setting is on, and workflows don't pause for approval. The first time you choose it, a dialog lists what it skips; after **Turn on** it doesn't ask again on this computer. While it's on, the Approvals control reads **Hands-off** in a warning colour, and Buddy says so while work runs. Each action that would have asked shows **Hands-off** in the tool steps. A conversation other people share (a Slack or Discord channel thread, or a group chat) runs on **Auto** at most, and Hands-off can only be turned on in the app, not with a channel command.
 
-No level changes these limits: blocked commands, **Block**, capabilities switched off in Settings (such as the data-folder setting, or an app turned off in the chat), plugin isolation, the Developer sandbox's checks and network setting, a read-only helper's refusals, and secrets never being shown. Conversations, profiles and workflows saved with the old **Auto** use the reviewed Auto; nothing moves to Hands-off unless you choose it.
+No level changes these limits: payments, which only you can approve (apart from an allowance you set yourself in the Payments preview), blocked commands, **Block**, capabilities switched off in Settings (such as the data-folder setting, or an app turned off in the chat), plugin isolation, the Developer sandbox's checks and network setting, a read-only helper's refusals, and secrets never being shown. Conversations, profiles and workflows saved with the old **Auto** use the reviewed Auto; nothing moves to Hands-off unless you choose it.
 
 For the whole safety design in one place, and what is not a boundary, see [How Row-Bot Keeps An Agent In Bounds](/docs/privacy-safety/agent-in-bounds).
 
@@ -2031,6 +2059,15 @@ Video editing uses [ffmpeg](https://ffmpeg.org). Row-Bot doesn't include it: it 
 - **Licence**: these ffmpeg programs are free software under the GNU GPL (version 3 or later on Windows and Linux, version 2 or later on Macs with Apple silicon). Row-Bot runs ffmpeg as a separate program; the source is at [ffmpeg.org](https://ffmpeg.org/download.html).
 - **Intel Macs and Windows on Arm**: Row-Bot can't download ffmpeg for these. Install it yourself (for example `brew install ffmpeg` on a Mac, or `winget install Gyan.FFmpeg` on Windows), then restart Row-Bot.
 - Recording the screen on Windows uses the same ffmpeg (see [Computer Use](/docs/computer-use)).
+
+### Python For Your Projects
+
+Row-Bot's own Python never runs your code. When a command needs Python (`python`, `python3`, `pip` or `py`) and this computer has none, Row-Bot asks once: "Install Python for your projects?" (Python 3.13, about 70 MB, kept in its models folder). **Ask** asks, **Auto**'s reviewer may approve it, **Hands-off** allows it, and **Block** refuses.
+
+- [uv](https://docs.astral.sh/uv/), Row-Bot's own copy that app connections use too, downloads Python 3.13 from GitHub, checks it against the fingerprint uv ships with, and keeps it in the models and runtimes folder. It adds nothing to your user folder's programs or the Windows registry, and your own uv settings aren't used.
+- It's yours to use: `pip install` works in it.
+- Commands find it after any Python the computer has, so your own Python always comes first.
+- **Settings › Storage** shows its version and size, and removes it with the packages installed in it. Your projects stay. Row-Bot asks again the next time a command needs Python.
 
 ## Looking At Images
 
@@ -3533,14 +3570,16 @@ Computer use is off by default. It works in Row-Bot on this computer: in a chat,
 
 - **The Stop bar.** While Row-Bot uses an app, a slim bar stays on top of your screen: "Row-Bot is using Microsoft Edge · Esc to stop · **Stop**". Press **Esc** or **Stop** to end the reply at once; the chat's own Stop does the same from any device.
 - **In the chat.** A step shows **Using Microsoft Edge**, the window, what Row-Bot just did ("Clicked "Leak"") and a live picture of the window, with **Stop**. The picture is only on this computer's Row-Bot app and is never saved.
-- **Your hand on the mouse.** If you move the mouse, click or type while Row-Bot works, it pauses before its next step and asks **"Carry on?"** in the chat. Choose **Carry on** and it looks at the screen again; **Stop** ends it. Nothing it was about to do happens without a fresh look.
+- **You can use your computer too.** If you move the mouse, click or type while Row-Bot works, it pauses, and the bar and the chat say "Paused while you use the computer". About two seconds after you stop, it looks at the screen again and carries on by itself; nothing it was about to do happens without that fresh look. Only **Esc** or **Stop** end it. If you keep using the computer for a minute, the step it was about to take isn't done, and Row-Bot says so.
+- **Steps it asks you for.** When Row-Bot asks you to do something yourself, such as signing in, typing a code or allowing a permission, your typing is expected and doesn't pause it. It carries on once you answer.
 
 ## What Asks First
 
 - **The first use of each app in a chat**: "Let Row-Bot use Microsoft Edge in this chat?". After you allow it, that app doesn't ask again in that chat.
-- **Paying, buying, booking with a charge, sending, posting, deleting files and changing system settings.** The card says what will happen ("Row-Bot will click "Confirm and pay £60" in Microsoft Edge. This can charge you.") and shows the window with a ring where Row-Bot will click.
+- **Paying, buying and booking with a charge always ask you**, whatever the approval level, and no **Always allow** rule covers them. The card says what will happen ("Row-Bot will click "Confirm and pay £60" in Microsoft Edge. This can charge you."), shows the window with a ring where Row-Bot will click, and says "Only you can approve payments."
+- **Sending, posting, deleting files and changing system settings.** The card says what will happen and shows the window the same way.
 
-How each is decided follows the chat's approval level: **Ask** asks you, **Auto**'s reviewer approves what clearly matches your request (otherwise it asks you), **Hands-off** goes ahead, and **Block** refuses.
+Everything except payments follows the chat's approval level: **Ask** asks you, **Auto**'s reviewer approves what clearly matches your request (otherwise it asks you), **Hands-off** goes ahead, and **Block** refuses.
 
 Row-Bot never types a password, one-time code or card number: it asks you to type it, then carries on. It doesn't control password managers, Row-Bot itself or protected system screens, and it doesn't press the keys that open other apps (the Windows key, Spotlight, Ctrl+Alt+Delete). In a terminal it types each command and never pastes, and every command is checked as its shell tool checks one: a read-only command such as `git status` just runs, anything else asks by the approval level on the same **Run shell command** card, and blocked commands and Row-Bot's private data never run. That lets it use a REPL or an interactive command-line tool.
 
@@ -4000,6 +4039,7 @@ Open it with **Settings** at the bottom of the sidebar. The pages are grouped do
 | **System** | [System](/docs/settings/system) | The workspace folder, what Row-Bot may do (commands, files, browser and computer use), Privacy (the anonymous install count), and logs. |
 | | [Devices & remote access](/docs/operations/remote-access) | Connect a phone or computer, your signed-in devices, network access and the public link. |
 | | [Updates](/docs/operations/updates) | The version you have, background downloads, Restart to update, Repair, and the update channel. |
+| | [Storage](/docs/settings/storage) | What Row-Bot keeps and its size, moving the models and runtimes it downloads, Free up, and what it cleans up by itself. |
 | | [Data](/docs/operations/#back-up) | Back up and restore, import from another assistant, and irreversible clean-up. |
 
 Goals belong to one conversation and are set in its details card; agent profiles are managed in the sidebar's **Agents** dialog. See [Profiles, Goals, And Agents](/docs/profiles-goals-agents/).
@@ -4909,6 +4949,53 @@ The [generated Settings Controls reference](/docs/reference/generated/settings-c
 - If a skill is never used, check that it is in **Your skills**, try it with **/_name_**, and make your request match its purpose.
 - If a skill is used too eagerly, edit it with clearer boundaries or remove it.
 
+## Settings: Payments (preview)
+
+Route: /docs/settings/payments
+
+Turn Payments on, set a monthly limit, choose a way to pay, add allowances, see the latest payments and pause every payment at once.
+
+# Settings: Payments (preview)
+
+**Note: Preview**
+This page is only in a Row-Bot started with the preview switch, `ROW_BOT_PAYMENTS_PREVIEW=1`. Link by Stripe runs in test mode only: no real money moves through Link.
+
+Payments lets Row-Bot pay a shop for you, only with your OK and within limits you set.
+
+Row-Bot never sees or keeps your card or bank numbers, and holds no money.
+
+## Where To Find It
+
+Open **Settings**, then choose **Payments** in the **Capabilities** group, or search for it with **Find a setting**.
+
+## Controls
+
+- **Payments** turns Payments on or off. It stays off until you set a monthly limit.
+- **Pause payments** stops every payment not yet sent, and Link's open requests, at once. While paused, a banner shows at the top of the page; only you can resume, with **Resume payments**.
+- **A way to pay** shows the ways Row-Bot can pay:
+  - **Pay on the website**: Row-Bot fills in the order and you pick or enter your card on the shop's own page. Nothing to connect.
+  - **Link by Stripe** (US and Canada): a one-time card for each purchase, approved by you in the Link app. Install Stripe's Link tool, then sign in with **Sign in to Link**; the sign-in opens in your browser.
+- **Monthly limit** is the most Row-Bot pays in a calendar month, even with your OK, unless you raise it.
+- **Allowances** lets Row-Bot pay one shop without asking, up to an amount per payment and per month, for a time you choose. Row-Bot still asks if the total is higher, the shop's address changes, or you have reached your monthly limit. Pause or delete an allowance from its row.
+- **Latest payments** lists recent payments with what became of each (paid, not paid, or not sure it went through) and why.
+- **Never pay** is a list of sites Row-Bot refuses to pay, even with your OK.
+
+## Approving A Payment
+
+Every payment that isn't covered by an allowance shows a payment card in the chat, with the shop, the items and the total. Only you can approve it, and only in Row-Bot's own app: a chat app (Telegram, WhatsApp, Slack and others) says the card waits in the app. If Row-Bot can't tell whether an earlier payment to the same shop went through, the card says so and asks you to check before you pay again.
+
+A payment waiting for you is also listed where every approval waits, by its own question ("Pay £35.99 to anker.com?").
+
+## Privacy
+
+From the turn where Row-Bot first asks you to pay, a chat stays out of what Row-Bot learns and keeps:
+
+- Memory, Dream Cycle, the wiki vault, Proactive Row-Bot, skill suggestions and Learning read nothing from that turn on. Earlier turns are read as before.
+- Row-Bot doesn't save a memory that names the shop or the total of a payment from that chat unless you ask it to remember in your own words. This covers payments made by a helper agent the chat started.
+- Card numbers never reach Row-Bot's log files or crash reports.
+
+**Settings › Activity** has a **Payments** filter that lists every payment decision and who made it: you on the card, your allowance, or your monthly limit.
+
 ## Settings: Apps
 
 Route: /docs/settings/apps
@@ -5206,6 +5293,71 @@ The [generated Settings Controls reference](/docs/reference/generated/settings-c
 - If Browser reports a missing or mismatched managed runtime, use **Install browser runtime** or Repair. Do not copy another Playwright cache into Row-Bot's managed location.
 - If Computer Use is unavailable, open its setup and follow the reported runtime or operating-system permission step.
 - If choosing the workspace folder does nothing, use the Row-Bot desktop app.
+
+## Settings: Storage
+
+Route: /docs/settings/storage
+
+See what Row-Bot keeps on this computer and how big it is, move the models and runtimes it downloads, free up space, and what Row-Bot cleans up by itself.
+
+# Settings: Storage
+
+**Settings › Storage** shows what Row-Bot keeps on this computer and how much room each part takes. You can move the models and runtimes Row-Bot downloads to another drive, and free up Row-Bot's own leftovers.
+
+## Where To Find It
+
+Open **Settings**, then choose **Storage** in the **System** group, or search for it with **Find a setting**.
+
+## Models And Runtimes
+
+Everything Row-Bot downloads lives in one folder: local models, voices, ffmpeg, browsers, Python for your projects and the other tools it installs. The section shows that folder, its size and the drive it's on. Sandboxes use the same copy, so nothing is downloaded twice.
+
+- **Move…** picks a new folder, for example on a bigger drive. Row-Bot shows how much it will move and where ("Move 12 GB to D:\Row-Bot models?"), copies everything, then removes the old copies. If the disk fills up or a file can't be copied, the move stops and nothing changes. You can cancel until the old copies are deleted, and then nothing changes.
+- **Move back to the data folder** returns them to Row-Bot's data folder.
+- While a download is running, Row-Bot asks you to move them once it finishes. Choose a folder outside Row-Bot's data folder and outside where they are now. Moving is done in the Row-Bot app on the computer it runs on.
+- **Python for your projects**, once installed, shows its version and size here, and **Remove** deletes it with the packages installed in it. Your projects stay. See [Python for your projects](/docs/chat/tools-approvals-and-terminal).
+
+## What Row-Bot Keeps
+
+A list of each area, with its size and a line on what it holds:
+
+- **Chats and files**: your chats, memory, attachments and the files in your workspace. **Open folder** opens it.
+- **Learning**: what Learning keeps to learn from, and its model versions. The link opens Learning settings.
+- **Sandboxes**: each sandbox's own chats, data and workspace. **Manage sandboxes** opens Settings › Data › Sandboxes.
+- **Videos**: your video projects and their drafts. **Open folder** opens it.
+- **Backups**: backups, and copies Row-Bot kept before a restore or a memory change.
+- **Logs and caches**: logs, crash reports, catalogs Row-Bot keeps to start faster, and unfinished temporary files.
+- **Duplicate received files**, only while there are some: second copies of files sent to you in chat apps.
+
+Sizes are worked out in the background, so the page never waits for them. **Open folder** shows only on the computer Row-Bot runs on.
+
+### Free Up
+
+**Free up** (on Backups, Logs and caches, and Duplicate received files) first shows what would go and what stays, for example "Free up 4 MB? Row-Bot deletes 2 crash reports (4 MB). The newest 3 of each kind stay, and anything from the last 30 days." Nothing is deleted until you confirm. For duplicate received files, their copies in your workspace's Received Files stay. Afterwards it says what went, and **Settings › Activity** records it too.
+
+## What Row-Bot Cleans Up By Itself
+
+Row-Bot deletes its own old leftovers every day, while it's idle. Your chats, files, backups and models are never deleted on their own.
+
+- **Its leftovers**: copies a restore set aside, crash reports, copies of the memory database kept before a change, and unfinished temporary files. Of each kind, the newest 3 always stay, and only those older than 30 days go. Backups in your workspace's Backups folder stay until you clear old ones with **Free up** on Backups.
+- **Unused sandboxes**: a sandbox nobody has started for 30 days is deleted, after a week's notice in **Settings › Activity** ("It will be deleted on 18 Dec unless it's started before then"). Starting it keeps it.
+- **Databases** that have a lot of free space inside them give it back to the disk.
+- Each clean-up that deletes something, or gives a sandbox notice, says so in Activity.
+
+## Space Comes Back
+
+- Deleting a chat, a document or a plugin frees the space it used.
+- A file you attach is kept once, in its chat.
+- Every big download, install, update, backup or render checks for room first. When there isn't enough, it says so before it starts, for example "Needs 9.4 GB, 3.1 GB free on C:".
+
+## When You Uninstall
+
+Uninstalling removes the app and keeps your data. On Windows, the uninstaller lists what stays on this computer, with sizes: your chats, memories, settings and downloads, your files, and the models folder if you moved it. It offers **Uninstall and keep my data** (the default) or **Uninstall and delete my data**, which asks once more before it deletes the data folder for good. Your files and models always stay. On Linux, the uninstall script lists what stays. See [Installation](/docs/getting-started/installation#uninstall).
+
+## Related
+
+- [Settings: System](/docs/settings/system)
+- [Operations, Data, And Recovery](/docs/operations/)
 
 ## Extend Row-Bot
 
@@ -6234,19 +6386,27 @@ The same page's danger zone holds irreversible clean-up, such as removing tracke
 
 ## Sandboxes
 
-**Settings › Data › Sandboxes** makes a second Row-Bot on made-up data, for trying a workflow or skill before it touches real accounts, filming a demo, or showing Row-Bot to someone without your data. Name it, choose what it starts with (a small shop with its own web app and a customer inbox, a charity's documents, household paperwork, sample code, or nothing), and choose **New sandbox**. Ask Row-Bot in a chat and it can make, start and open one too, without an approval: it's made-up data on this computer. The chat shows it as a card, the same as its row here, with **Open**, **Stop** or **Start**, **Save as starting point**, **Reset** and **Delete**. Row-Bot opens it in its own browser only when you want to watch or film it.
+A sandbox is a second Row-Bot, separate from your own, for trying things before they touch your real Row-Bot or accounts:
 
-- **Sign-ins it may use**: a new one may use the API keys you saved in Row-Bot, your ChatGPT or Grok sign-in and your Claude plan, all switched on at first; switch off any it shouldn't have. When Row-Bot makes one from a chat, it asks you once which. Each key is copied into the sandbox's own entry in this computer's keychain (never into a file), kept by **Reset**, and removed by **Delete**. Its row says which it uses. A ChatGPT or Grok sign-in is lent instead, never copied: while the sandbox runs it asks your Row-Bot for a current access token, and only your Row-Bot renews it. Stopping or deleting the sandbox, or quitting Row-Bot, ends the lending, and the sandbox then says the sign-in is unavailable. Your Claude plan runs your own Claude app with its own sign-in on this computer, as your Row-Bot does; Row-Bot never reads or copies a Claude credential. Left off, Claude stays unavailable in that sandbox.
-- **Start** runs it on this computer only, with its own chats, settings, memory and workspace. A sandbox Row-Bot makes from a chat starts with that chat's model when it can use it (a model on this computer, or one of the sign-ins it may use), otherwise with the first of those sign-ins' own default model. With no sign-in and no model on this computer, its card says **No model yet**: sign in inside it. Chats in a sandbox Row-Bot made start at the approval level of the chat that made it (Hands-off becomes Auto), so a demo isn't left waiting on an approval in a window you can't see; change it there like any chat's.
-- **Open** signs your browser in to it with a one-time link. Row-Bot's own browser can open it the same way, to film a demo. There, Row-Bot sends without asking (to the sandbox's chat, or a made-up customer), as it reaches no one; paying, deleting, account changes and uploads in a sandbox still ask.
-- **Its mark**: every window of a sandbox says **Sandbox · made-up data** in the sidebar.
-- **Its files**: Row-Bot reads and copies a sandbox's made-up files (its workspace and media) without asking, as it does your workspace, so it can check what a workflow wrote there or copy a result out. The rest of the sandbox's folder (its settings, chats and sign-ins) stays private, and changing its files asks by the chat's approval level.
+- try a workflow, skill, plugin, MCP server or agent you aren't sure of yet;
+- reproduce a problem without risking your own chats and data, then copy its diagnostics for a bug report.
+
+**Settings › Data › Sandboxes** makes one. A new sandbox starts empty: name it, choose the sign-ins it may use, choose **New sandbox**, then bring in what you want to try. A workflow, skill, MCP server or agent page also has **Try in a sandbox**, which reuses a sandbox or makes one, brings that item in and opens it. **New chat ▾** opens a running one. These show only on the computer Row-Bot runs on, never over remote access or on a paired phone.
+
+Ask Row-Bot in a chat and it can make, start and open one too, without an approval: making one changes nothing of yours. The chat shows it as a card, the same as its row here, with **Open**, **Stop** or **Start**, **Save as starting point**, **Reset** and **Delete**, and a **More** menu. Row-Bot opens it in its own browser only when you want to watch it.
+
+- **Sign-ins it may use**: a new one may use the API keys you saved in Row-Bot, your ChatGPT or Grok sign-in and your Claude plan, all switched on at first; switch off any it shouldn't have. When Row-Bot makes one from a chat, it asks you once which. Each key is copied into the sandbox's own entry in this computer's keychain (never into a file), kept by **Reset**, and removed by **Delete**. Its row says which it uses. A ChatGPT or Grok sign-in is lent instead, never copied: while the sandbox runs it asks your Row-Bot for a current access token, and only your Row-Bot renews it. Stopping or deleting the sandbox, or quitting Row-Bot, ends the lending, and the sandbox then says the sign-in is unavailable. Your Claude plan runs your own Claude app with its own sign-in on this computer, as your Row-Bot does; Row-Bot never reads or copies a Claude credential. Left off, Claude stays unavailable in that sandbox. Models on this computer work without a sign-in: a new sandbox's model menu lists them, along with the models of the sign-ins it may use.
+- **Start** runs it on this computer only, with its own chats, settings, memory and workspace. It starts with your preferences as they are when it's made or reset to empty: your appearance, voice and speech settings, vision, context sizes and image and video models, never a key. It keeps its address from one start to the next, so an open tab or a bookmark still works, unless something else on this computer took that port. A sandbox Row-Bot makes from a chat starts with that chat's model when it can use it (a model on this computer, or one of the sign-ins it may use), otherwise with the first of those sign-ins' own default model. With no sign-in and no model on this computer, its card says **No model yet**: sign in inside it. Chats in a sandbox Row-Bot made start at the approval level of the chat that made it (Hands-off becomes Auto), so a try isn't left waiting on an approval in a window you can't see; change it there like any chat's.
+- **Open** signs your browser in to it with a one-time link. Row-Bot's own browser can open it the same way, to watch it. There, Row-Bot sends without asking (to the sandbox's chat, or its stand-in delivery targets), as it reaches no one; paying, deleting, account changes and uploads in a sandbox still ask.
+- **Its mark**: every window of a sandbox says **Sandbox · separate from your data** in the sidebar (on a phone, a sandbox icon in the header): it has its own chats, memory and files, and nothing in it changes your Row-Bot.
+- **Its files**: Row-Bot reads and copies a sandbox's files (its workspace and media) without asking, as it does your workspace, so it can check what a workflow wrote there or copy a result out. The rest of the sandbox's folder (its settings, chats and sign-ins) stays private, and changing its files asks by the chat's approval level.
 - **Talking to it**: Row-Bot can send a message to one of a sandbox's chats and read the reply without opening it, for example to run a workflow there now. The reply comes back quoted, with the sandbox's name. When a sandbox's chat waits on an approval or a question, Row-Bot asks you in your own chat, on a card named for the sandbox, and passes your answer on; it never answers one itself.
-- **Bringing things in and back**: ask Row-Bot to bring your workflows, skills, agents or workspace files into a sandbox, when it's made or later. A workflow arrives paused, so its schedule never runs there by itself, and none of your keys, chats, memory or delivery targets go with it. To use a workflow, skill or agent you made or changed in a sandbox, ask Row-Bot to keep it: a card shows what would change in your Row-Bot, field by field, and nothing changes until you press **Use it**.
+- **Bringing things in and back**: ask Row-Bot to bring your workflows, skills, agents or workspace files into a sandbox, when it's made or later. A workflow arrives paused, so its schedule never runs there by itself, and none of your keys, chats, memory or delivery targets go with it. To use a workflow, skill or agent you made or changed in a sandbox, ask Row-Bot to keep it: a card shows what would change in your Row-Bot, field by field, and nothing changes until you press **Use it**. A running sandbox's **More** menu has the same two: **Bring items in** lists your own workflows, skills, agents and app connections to tick, and **Use an item in your Row-Bot** lists the sandbox's own and shows the card for the one you pick.
 - **What it can't do**: see your own Row-Bot, its data folder, or any key or token you didn't lend it; update Row-Bot; count installs; or start sandboxes of its own.
-- **Save as starting point** keeps a sandbox as it is now: its chats, settings and files, ready for the next demo take or another try. **Reset** goes back there, or, without one, to what it started with; its reset question also offers **Start from the pack**, which forgets the starting point. Both keep its sign-ins. Saving again replaces the starting point. Row-Bot can save and reset one from a chat too.
+- **Save as starting point** keeps a sandbox as it is now: its chats, settings and files, ready for another try. **Reset** goes back there, or, without one, to empty; its reset question also offers **Start afresh**, which forgets the starting point. Both keep its sign-ins. Saving again replaces the starting point. Saving a running sandbox restarts it, so while one of its chats is still working Row-Bot asks first. Row-Bot can save and reset one from a chat too.
 
-- **Stop** ends it, and **Delete** removes it. Every sandbox stops when Row-Bot quits.
+- **More › Copy diagnostics** copies its state, the end of its logs and its settings, without any key or token, for a bug report; the notice says what was copied.
+- **Stop** ends it, and **Delete** removes it, with every key it saved in this computer's keychain. Every sandbox stops when Row-Bot quits. A sandbox nobody starts for 30 days is deleted after a week's notice in Activity; see [Storage](/docs/settings/storage#what-row-bot-cleans-up-by-itself).
 
 ## Update, Repair, And Uninstall
 
@@ -7259,7 +7419,7 @@ The trajectory and `summary.json` list each refused action.
 
 ### The text a run adds
 
-The model reads Row-Bot's normal prompts. A headless run changes only four lines, the ones that would otherwise send it to a person:
+The model reads Row-Bot's normal prompts. A headless run adds one line to its tool-use rules: it never fetches a published benchmark or coding-exercise task's tests or reference solution, even when they are public; ordinary docs and library lookups, and the tests already in its workspace, are unaffected. It changes four more lines, the ones that would otherwise send it to a person:
 
 - the result of a refused action;
 - the answer to a question;
@@ -7279,7 +7439,7 @@ The model reads Row-Bot's normal prompts. A headless run changes only four lines
 | `--context-window TOKENS` | The context window to work within. Older messages are trimmed or summarised to fit. |
 | `--max-output-tokens TOKENS` | The longest reply the model may write. |
 | `--reasoning-effort LEVEL` | The model's reasoning effort, where it has one (`low`, `medium`, `high`, ...). |
-| `--timeout SECONDS` | Stops the run after this long. |
+| `--timeout SECONDS` | Stops the run after this long. A command the agent runs stops waiting a minute before then, and carries on in the background, so the agent can still act on it. |
 | `--max-rounds N` | The most model rounds the turn may take. The default is 1,000. |
 | `--approval LEVEL` | `ask`, `auto` or `hands-off`, as above. |
 | `--output-dir DIR` | Where the output files go. |
@@ -7300,6 +7460,8 @@ With `--output-dir`, the folder gets:
 - **`summary.json`**: the status, exit code and reason, the model and settings, refused actions, the token and cost totals by purpose, the harness text, and timings.
 - **`row-bot.log`**: the run's log.
 
+If the run is stopped from outside with SIGTERM, as a benchmark harness does at its time limit, it still writes these files with what it did so far, and exits with code `4`.
+
 ## Exit Codes
 
 | Code | Meaning |
@@ -7308,7 +7470,7 @@ With `--output-dir`, the folder gets:
 | `1` | Row-Bot failed. See `row-bot.log`. |
 | `2` | The command line is wrong: a flag, the task file, or the key's variable. Nothing was run. |
 | `3` | Finished, but at least one action that needed approval was refused, so the answer may be incomplete. |
-| `4` | A budget ran out: `--timeout`, or the `--max-rounds` ceiling. This code is also used when the turn stopped because it kept repeating the same action. |
+| `4` | A budget ran out: `--timeout`, the `--max-rounds` ceiling, or a SIGTERM from outside. This code is also used when the turn stopped because it kept repeating the same action. |
 | `5` | The model endpoint failed: it was unreachable, refused the key, hit a rate limit, or the model can't run there. |
 
 ## Installing A Pinned Version On Plain Linux
@@ -7596,7 +7758,7 @@ The approval gate is the boundary. These are not, and the safer habit for each i
 - **A signed-in device is you.** Anyone using your unlocked computer, or a phone you signed in, has full access. Sign out devices you don't use in **Settings › Devices & remote access**.
 - **Your model provider sees what you send it.** Prompts, attached files and tool results go to the provider of the model you chose. Use a model on this computer when that matters.
 
-To try a workflow, skill or package before it touches real accounts, use a [sandbox](/docs/operations/#sandboxes): a second Row-Bot on made-up data.
+To try a workflow, skill or package before it touches real accounts, use a [sandbox](/docs/operations/#sandboxes): a second Row-Bot, separate from your own, that starts empty.
 
 ## Reporting A Problem
 
@@ -7733,7 +7895,7 @@ Start with what Row-Bot already tells you. The sidebar's attention indicator app
 ## Windows
 
 - **Windows Firewall asks about `Row-Bot Server`** once after an update, because each version runs from its own folder under `versions`. Allow it for private networks; after that it doesn't ask again.
-- **Computer use moves your real mouse.** Keep your hands off the mouse and keyboard while it works; if you touch them, it stops and asks "Carry on?". Esc stops it at once.
+- **Computer use moves your real mouse.** If you use the mouse or keyboard while it works, it pauses ("Paused while you use the computer") and carries on by itself about two seconds after you stop. Esc stops it at once.
 - **Video editing downloads ffmpeg once**, about 30 MB from the Python Package Index, after you approve its card.
 
 ## macOS
@@ -7755,7 +7917,7 @@ Start with what Row-Bot already tells you. The sidebar's attention indicator app
 - If a step shows as skipped, it was denied and did not run.
 - If the sidebar says **View only on this computer**, this tab was opened by typing Row-Bot's address, so it can't change anything. Open Row-Bot from its window, or choose **Open in Browser** from its tray icon. See [Privacy And Safety](/docs/privacy-safety/#programs-on-this-computer-cant-act-as-you).
 - Ask Row-Bot to explain the last tool result if the transcript is unclear.
-- If computer use stopped and asks "Carry on?", you moved the mouse or typed: choose **Carry on** once you have stopped, or **Stop**. "Row-Bot is using the computer in another chat" means another chat is using it: stop that one or wait for it.
+- If computer use says "Paused while you use the computer", you moved the mouse or typed: it carries on by itself about two seconds after you stop. Press **Esc** or **Stop** to end it instead. "Row-Bot is using the computer in another chat" means another chat is using it: stop that one or wait for it.
 
 ## Workflow Problems
 
@@ -8183,7 +8345,7 @@ Generated reference for model providers and provider risk labels.
 | ollama_cloud | Ollama Cloud | Hosted model provider configured with an API key. | `API` | API_KEY | OLLAMA_CLOUD_CHAT | cloud_provider |
 | openai | OpenAI API | Hosted model provider configured with an API key. | `API` | API_KEY | OPENAI_CHAT | api_key |
 | opencode_go | OpenCode Go | Hosted model provider configured with an API key. | `API` | API_KEY | OPENAI_CHAT | cloud_provider |
-| opencode_zen | OpenCode Zen | Hosted model provider configured with an API key. | `API` | API_KEY | OPENAI_CHAT | cloud_provider |
+| opencode_zen | OpenCode Console | Hosted model provider configured with an API key. | `API` | API_KEY | OPENAI_CHAT | cloud_provider |
 | openrouter | OpenRouter | Third-party model router provider configured with an API key. | `API` | API_KEY | OPENAI_CHAT | third_party_router |
 | requesty | Requesty | Third-party model router provider configured with an API key. | `API` | API_KEY | OPENAI_CHAT | third_party_router |
 | xai | xAI API | Hosted model provider configured with an API key. | `API` | API_KEY | OPENAI_CHAT | api_key |
@@ -8213,11 +8375,13 @@ Generated reference for the React settings pages.
 | Knowledge | Tracker | Turn the habit and health tracker on or off and manage its local records. | `/app-v2/settings/tracker` | [/docs/settings/tracker](/docs/settings/tracker) | settings-tracker |
 | Capabilities | Tools | Configure progressive external-tool loading, search and knowledge tools, built-in tools, and custom tools. | `/app-v2/settings/tools` | [/docs/settings/tools](/docs/settings/tools) | settings-tools |
 | Capabilities | Skills | Find, add, try and remove skills, and open the skill editor to create or edit one. | `/app-v2/settings/skills` | [/docs/settings/skills](/docs/settings/skills) |  |
+| Capabilities | Payments | Payments (preview, shown only with ROW_BOT_PAYMENTS_PREVIEW=1): turn Payments on, set the monthly limit, choose a way to pay (the shop's own page, or Link by Stripe in test mode), add allowances for shops, see the latest payments, keep a never-pay list, and pause every payment at once. | `/app-v2/settings/payments` | [/docs/settings/payments](/docs/settings/payments) |  |
 | Connections | Apps | Find and connect the services Row-Bot can work in, including the GitHub, Google and X accounts, messaging channels and key-based tools built into Row-Bot; choose what each app may do, change its settings, turn apps off or remove them, and manage catalogs and custom connections. | `/app-v2/settings/apps` | [/docs/settings/apps](/docs/settings/apps) |  |
 | System | System | Configure the workspace folder, what Row-Bot may do (commands, files, browser and Computer Use), and logging. | `/app-v2/settings/system` | [/docs/settings/system](/docs/settings/system) | settings-system |
 | System | Activity | See every action Row-Bot took with a tool, its outcome and who allowed it; filter it, export it as CSV, or clear it. Switch, edit or delete your Always allow rules. | `/app-v2/settings/activity` | [/docs/privacy-safety/](/docs/privacy-safety/) |  |
 | System | Devices & remote access | Connect a phone or computer, review signed-in devices, and choose network access or a public link. | `/app-v2/settings/access` | [/docs/operations/remote-access](/docs/operations/remote-access) | settings-remote-access |
 | System | Updates | See your version, download updates in the background, restart into them, go back with Repair, and choose the update channel. | `/app-v2/settings/updates` | [/docs/operations/updates](/docs/operations/updates) |  |
+| System | Storage | See where Row-Bot keeps the models and runtimes it downloads, with their size and the free space there, and move them to another folder or drive. | `/app-v2/settings/storage` | [/docs/operations/](/docs/operations/) |  |
 | System | Data | Back up and restore Row-Bot data, import from another assistant, and run irreversible clean-up. | `/app-v2/settings/data` | [/docs/operations/](/docs/operations/) |  |
 
 ## Settings Controls
@@ -8389,6 +8553,14 @@ Security: Adding a skill turns it on; scripts inside a skill never run when it i
 | Find or add skills | your skills library hub browse discover public clawhub install | `/app-v2/settings/skills#skill-library` | `frontend/src/features/settings/model.ts#skill-library` |
 | Create a skill | new write make own | `/app-v2/settings/skills/new` | `frontend/src/features/settings/model.ts#new-skill` |
 
+## Payments Controls
+
+Group: Capabilities. Open in Row-Bot: `/app-v2/settings/payments`. Guide: [/docs/settings/payments](/docs/settings/payments).
+
+Security: Row-Bot pays only with your OK in Row-Bot's own app, within your monthly limit; it never sees or keeps card or bank numbers, and chat apps can't approve a payment.
+
+_This page has no individually searchable settings._
+
 ## Apps Controls
 
 Group: Connections. Open in Row-Bot: `/app-v2/settings/apps`. Guide: [/docs/settings/apps](/docs/settings/apps).
@@ -8459,6 +8631,15 @@ Group: System. Open in Row-Bot: `/app-v2/settings/updates`. Guide: [/docs/operat
 | Setting | Search keywords | Open in Row-Bot | Source |
 | --- | --- | --- | --- |
 | Update channel | beta stable | `/app-v2/settings/updates#updates.channel` | `frontend/src/features/settings/model.ts#updates.channel` |
+
+## Storage Controls
+
+Group: System. Open in Row-Bot: `/app-v2/settings/storage`. Guide: [/docs/operations/](/docs/operations/).
+
+| Setting | Search keywords | Open in Row-Bot | Source |
+| --- | --- | --- | --- |
+| Models and runtimes location | move models downloads another drive folder disk space | `/app-v2/settings/storage#downloads-location` | `frontend/src/features/settings/model.ts#downloads-location` |
+| What Row-Bot keeps | free up space size backups logs caches chats videos sandboxes | `/app-v2/settings/storage#storage-areas` | `frontend/src/features/settings/model.ts#storage-areas` |
 
 ## Data Controls
 
@@ -8532,7 +8713,7 @@ Generated reference for bundled skills and tool guides.
 | developer_review | Developer Review | Code-review workflow for repositories in a conversation's code folder. | `bundled_skills/developer_review/SKILL.md` |
 | humanizer | Humanizer | Write in a natural, human tone - no AI-speak, no filler, no corporate fluff. | `bundled_skills/humanizer/SKILL.md` |
 | knowledge_base | Knowledge Base | Manage the user's personal knowledge base - knowledge graph, documents, and wiki vault. | `bundled_skills/knowledge_base/SKILL.md` |
-| making_pages | Making a page | Templates and rules for interactive pages beside the chat: plans with approvals, checklists, dashboards, comparisons, forms and small tools. | `bundled_skills/making_pages/SKILL.md` |
+| making_pages | Making a page | Templates and rules for interactive pages beside the chat: long plans with approvals, dashboards, forms and small tools. | `bundled_skills/making_pages/SKILL.md` |
 | meeting_notes | Meeting Notes | Structure raw meeting notes into actionable minutes with follow-ups. | `bundled_skills/meeting_notes/SKILL.md` |
 | proactive_agent | Check-ins | Check in with you along the way - scoping questions first, a check at each milestone, a confirmation before anything high-stakes. | `bundled_skills/proactive_agent/SKILL.md` |
 | self_reflection | Self-Reflection | Periodically review memory for contradictions, gaps, stale information, and controlled improvement proposals. | `bundled_skills/self_reflection/SKILL.md` |
@@ -8752,6 +8933,7 @@ Generated reference for launcher, access, server, and plugin command-line option
 | row-bot | --no-splash | Skip the launcher splash screen |  | `src/row_bot/launcher.py` |
 | row-bot | --no-tray | Run without a system tray icon |  | `src/row_bot/launcher.py` |
 | row-bot | --port |  | _PORT | `src/row_bot/launcher.py` |
+| row-bot | --quit |  |  | `src/row_bot/launcher.py` |
 | row-bot | --reset-db | Back up known local SQLite DBs before launch |  | `src/row_bot/launcher.py` |
 | row-bot | --reset-tasks-db | Back up and recreate tasks.db before launch |  | `src/row_bot/launcher.py` |
 | row-bot | --restore-data | Restore known SQLite DBs from a recovery backup directory or latest backup |  | `src/row_bot/launcher.py` |
