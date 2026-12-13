@@ -1,11 +1,15 @@
 import type { ReactNode } from 'react';
 import {
+  Activity,
   ArrowUpRight,
+  Brain,
   CalendarClock,
+  CalendarDays,
   CalendarHeart,
   FileText,
   Mail,
   MessageSquare,
+  MessagesSquare,
   PenLine,
   RefreshCw,
   Sparkles,
@@ -54,6 +58,28 @@ export const KIND_TILES: Record<
   date: { tone: '2', icon: <CalendarHeart size={16} aria-hidden /> },
   change: { tone: 'warning', icon: <RefreshCw size={16} aria-hidden /> },
   workflow_offer: { tone: '3', icon: <Workflow size={16} aria-hidden /> },
+};
+
+/** One line on what each kind brings up, under its name in Settings › Proactive. */
+export const KIND_LINES: Record<MomentKind, string> = {
+  follow_up:
+    'Mail that got no reply, mail waiting on you, and promises in your chats.',
+  meeting_prep: 'A short brief about ten minutes before a meeting with others.',
+  brief: 'At your first break of the day: what’s ahead and what changed.',
+  date: 'Birthdays and anniversaries a week ahead; renewals and deadlines three days.',
+  change: 'A workflow that keeps failing, or a sign-in that stopped working.',
+  workflow_offer:
+    'Something you ask for again and again, offered as a workflow.',
+};
+
+/** The icon beside each source in Settings › Proactive, as the kinds have. */
+export const SOURCE_ICONS: Record<string, ReactNode> = {
+  mail: <Mail size={16} aria-hidden />,
+  calendar: <CalendarDays size={16} aria-hidden />,
+  chats: <MessagesSquare size={16} aria-hidden />,
+  memory: <Brain size={16} aria-hidden />,
+  workflows: <Workflow size={16} aria-hidden />,
+  monitor: <Activity size={16} aria-hidden />,
 };
 
 /** The icon for an action the server offers (its label is the tooltip). */
