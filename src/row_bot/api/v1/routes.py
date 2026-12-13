@@ -6803,6 +6803,17 @@ def create_router(
         await _sandbox_call(sandboxes.delete, _row_bot_sandbox_id(sandbox_id))
         return await respond(request, dto.RowBotSandboxPage, await call(_sandbox_page))
 
+    @router.get("/appearance")
+    async def appearance_route(request: Request) -> JSONResponse:
+        """The saved appearance, read again when the ``appearance`` topic moves on; not_found before one is saved."""
+        await session(request)
+        from row_bot import appearance
+
+        saved = await call(appearance.load)
+        if saved is None:
+            raise ProtocolError("not_found", 404)
+        return await respond(request, dto.AppearancePreference, saved)
+
     @router.put("/appearance")
     async def save_appearance(request: Request) -> JSONResponse:
         """The person's appearance, kept here so every address and browser shows it (SB2)."""
