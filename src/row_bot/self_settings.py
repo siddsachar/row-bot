@@ -937,7 +937,7 @@ SETTINGS: tuple[Setting, ...] = (
     # Proactive Row-Bot: the rows of Settings › Proactive.
     Setting("proactive_level", "Proactive level", "proactive", "Proactive", "level", "preference", "off, quiet, balanced or eager",
             _proactive("level"), _proactive_now("level")),
-    Setting("proactive_quiet_hours", "Quiet hours", "proactive", "Proactive", "quiet-hours", "preference",
+    Setting("proactive_quiet_hours", "Do not disturb", "proactive", "Proactive", "quiet-hours", "preference",
             "'START-END' times, like '22:00-07:30'", _proactive("quiet_hours"), _proactive_now("quiet_hours")),
     Setting("proactive_desktop_context", "Desktop context for timing", "proactive", "Proactive", "desktop-context",
             "preference", "'on' or 'off'",
