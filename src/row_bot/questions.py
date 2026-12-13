@@ -344,7 +344,7 @@ def result(item: Mapping[str, Any], value: Any) -> str:
 
 
 DESCRIPTION = (
-    "Ask the person 1-4 multiple-choice questions (they may also write their own answer or skip). "
+    "Ask the person 1-4 multiple-choice questions. "
     "Whenever you would ask them to choose, ask here, never as questions in your reply. "
     "Only for their decisions that change what you do next; always recommend one: list it first, label "
     "ending \" (Recommended)\". Never to confirm actions (approvals do) or for what you can find out. "
@@ -360,7 +360,10 @@ class _Option(BaseModel):
 class _Question(BaseModel):
     header: str = Field(description=f"Chip, max {HEADER_CHARS} chars.")
     question: str
-    options: list[_Option] = Field(description=f"{MIN_OPTIONS}-{MAX_OPTIONS}, recommended first, no \"Other\".")
+    # Each option is picked as it is: one asking them to type ("Type your country and max budget") had no box
+    # to type in (R30). They write their own words in the card's "Other…".
+    options: list[_Option] = Field(description=f"{MIN_OPTIONS}-{MAX_OPTIONS}, recommended first; no \"Other\" or "
+                                               "\"Type X\" option: they may write their own or skip.")
     multi_select: bool = False
 
 

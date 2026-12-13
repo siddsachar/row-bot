@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { THEME_KEY } from './theme-model';
+import { THEME_KEY, type ThemePreference } from './theme-model';
 import { ThemeProvider, useTheme } from './theme';
 
 function Preference() {
@@ -164,4 +164,32 @@ it('hands a choice made before the server kept one to the server once', async ()
   );
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
   expect(save).toHaveBeenCalledWith(LOOK);
+});
+
+it('shows a look saved elsewhere at once, without saving it again', () => {
+  const save = vi.fn(async () => undefined);
+  const stop = vi.fn();
+  let show: ((preference: ThemePreference) => void) | undefined;
+  const { unmount } = render(
+    <ThemeProvider
+      saved={LOOK}
+      save={save}
+      follow={(next) => {
+        show = next;
+        return stop;
+      }}
+    >
+      <Preference />
+    </ThemeProvider>,
+  );
+
+  act(() => show!({ ...LOOK, appearance: 'light', accent: 'amber' }));
+
+  expect(screen.getByText('light')).toBeTruthy();
+  expect(document.documentElement.dataset.theme).toBe('light');
+  expect(document.documentElement.dataset.accent).toBe('amber');
+  expect(JSON.parse(localStorage.getItem(THEME_KEY)!).accent).toBe('amber');
+  expect(save).not.toHaveBeenCalled();
+  unmount();
+  expect(stop).toHaveBeenCalledTimes(1);
 });
