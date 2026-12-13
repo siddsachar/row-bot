@@ -12,8 +12,10 @@ Requests go to a scripted endpoint on loopback that records each body; nothing l
 
 from __future__ import annotations
 
+import json
+
 import pytest
-from langchain_core.messages import AIMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 
 import row_bot.providers.runtime as runtime
@@ -136,3 +138,59 @@ def test_an_empty_answer_is_asked_for_once_more_then_the_step_says_so(declared):
         with pytest.raises(RuntimeError, match=f"sent an empty answer twice for {MODEL}"):
             list(model.stream("Hi"))
     assert len(fake.agent_requests()) == 2, "asked once more, never again"
+
+
+def _request_only_messages(monkeypatch) -> dict[str, HumanMessage]:
+    """The messages Row-Bot adds to one request only, as their producers build them."""
+    import row_bot.agent as agent
+    from row_bot.browser import model_view
+
+    tool_result = ToolMessage(content="page", tool_call_id="call-2")
+    monkeypatch.setattr(model_view, "model_sees_images", lambda model=None: True)
+    model_view.keep("picture-thread", b"\xff\xd8jpeg")
+    *_, picture = model_view.with_page_picture([tool_result], "picture-thread")
+    model_view.forget("picture-thread")
+    silent = [AIMessage(content="", tool_calls=[{"name": "look", "args": {}, "id": f"c-{index}"}])
+              for index in range(agent.SILENT_ROUNDS)]
+    monkeypatch.setattr(agent, "_interactive_progress_contract", lambda surface: "on")
+    *_, note = agent._with_progress_note([tool_result], silent)
+    return {"progress note": note, "page picture": picture}
+
+
+def test_a_message_added_to_one_request_only_keeps_the_turns_reasoning_and_the_cached_prefix(monkeypatch):
+    """F1 (13 Dec): a progress note or page picture at the end of a request counted as a new turn, so that
+    request alone sent none of the turn's reasoning, and it and the request after it missed the prompt cache."""
+    from row_bot.providers.transports.openai_compatible import _openai_messages
+
+    def step(index: int) -> list:
+        return [AIMessage(content="", additional_kwargs={"reasoning_content": f"{PLAN} ({index})"},
+                          tool_calls=[{"name": "look", "args": {"path": "src"}, "id": f"call-{index}"}]),
+                ToolMessage(content="It holds three files.", tool_call_id=f"call-{index}")]
+
+    turn = [SystemMessage(content="You are Row-Bot."), HumanMessage(content="What is in src?"), *step(1), *step(2)]
+    endpoint = {"provider_id": "custom_think"}
+    plain = _openai_messages(turn, endpoint=endpoint, include_tool_fields=True)
+    for name, extra in _request_only_messages(monkeypatch).items():
+        with_extra = _openai_messages([*turn, extra], endpoint=endpoint, include_tool_fields=True)
+        assert [item.get("reasoning_content") for item in _assistant_messages({"messages": with_extra})] == [
+            f"{PLAN} (1)", f"{PLAN} (2)"], name
+        assert json.dumps(with_extra[:len(plain)]) == json.dumps(plain), name
+
+
+def test_every_request_of_a_turn_with_a_progress_note_starts_with_the_one_before_it(monkeypatch):
+    """F1 at the Agent: the request with the note and the one after it start with the bytes of the request before."""
+    script = [ScriptedReply(tool_calls=(("look", {"path": f"src/{index}"}),), reasoning=f"{PLAN} ({index})")
+              for index in range(5)] + [text("Three files in each.")]
+    with fake_chat_endpoint(script) as fake:
+        turns = AgentTurns(monkeypatch, _model("noted", fake.url, declared=True), [look])
+        turns.send("What is in each folder of src?")
+
+    requests = [body["messages"] for body in fake.agent_requests()]
+    noted = [index for index, messages in enumerate(requests)
+             if messages[-1]["role"] == "user" and str(messages[-1]["content"]).startswith("Row-Bot note")]
+    assert noted, "the silent rounds were followed by a progress note"
+    for earlier, later in zip(requests, requests[1:]):
+        kept = earlier[:-1] if any(earlier is requests[index] for index in noted) else earlier
+        assert json.dumps(later[:len(kept)]) == json.dumps(kept)
+    for index in noted:
+        assert all("reasoning_content" in item for item in _assistant_messages({"messages": requests[index]}))
