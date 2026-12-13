@@ -61,6 +61,10 @@ test('an app found in the chat connects there, names itself on its steps, and fo
   page,
   context,
 }, testInfo) => {
+  test.skip(
+    (testInfo.project.use.viewport?.width ?? 1440) < 768,
+    'Desktop only (the nightly apps lane): the phone’s + sheet names it “Use an app”',
+  );
   test.slow();
   await seed(page, '/__p5_fixture/apps');
   await blockFixtureServiceWorkers(context);
