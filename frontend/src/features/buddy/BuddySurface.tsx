@@ -27,7 +27,7 @@ export function BuddyNeedsChat() {
         </Link>
       }
     >
-      Buddy uses that chat’s profile and approvals.
+      Buddy follows the profile and approvals of the chat you start.
     </EmptyState>
   );
 }
