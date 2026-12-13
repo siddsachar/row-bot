@@ -669,7 +669,7 @@ export default function LearningSettings({
             </span>
           }
           bind={false}
-          trailing={<Link to="/settings/preferences#dream-cycle">Change</Link>}
+          trailing={<Link to="/settings/knowledge#dream-cycle">Change</Link>}
         />
       </SettingsGroup>
       <SettingsGroup title="Experimental" anchor="learning-experimental">

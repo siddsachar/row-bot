@@ -88,6 +88,7 @@ import {
   AccountsSnapshotPanel,
   DocumentEmbeddingSnapshot,
   DocumentModelSetting,
+  DreamCycleGroup,
   StartPublicLink,
   ToolConfigurationSnapshot,
   ToolSettingsUnreadable,
@@ -604,7 +605,6 @@ export default function SettingRoute() {
               showUpdateControls
               part={leaf.id}
               host={settingsSnapshot?.system.hosted_by}
-              reviewIO={reviewIO}
               onImportMemories={
                 leaf.id === 'data'
                   ? () => setImportingMemories(true)
@@ -884,6 +884,15 @@ export default function SettingRoute() {
               receipt: controller.knowledgeMaintenanceReceipt,
             }}
             settingsMutation={mutation}
+            overnight={
+              settingsSnapshot?.preferences.availability === 'available' &&
+              mutationFor('preferences') ? (
+                <DreamCycleGroup
+                  dream={settingsSnapshot.preferences.dream_cycle}
+                  mutation={mutationFor('preferences')!}
+                />
+              ) : undefined
+            }
             wikiSession={wikiOwner?.get()}
             wikiSnapshot={settingsSnapshot?.wiki}
             onMutation={() => {
