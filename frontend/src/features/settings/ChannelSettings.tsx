@@ -786,12 +786,14 @@ export default function ChannelSettings({
           {(!running || changes) && (
             <Button
               variant="primary"
+              // A channel not set up yet can't start until its fields are
+              // saved, so what was entered is enough to connect it.
               disabled={
                 locked ||
-                (running
-                  ? !changes
-                  : channel.availability.lifecycle !== 'available' ||
-                    (!changes && channel.configured !== true))
+                (!changes &&
+                  (running ||
+                    channel.availability.lifecycle !== 'available' ||
+                    channel.configured !== true))
               }
               onClick={() => void connect(channel)}
             >
