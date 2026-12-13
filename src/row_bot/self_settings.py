@@ -708,6 +708,60 @@ def _prepare_search_model(setting: Setting, value: str) -> Change:
                                   "your documents and memory on this computer."))
 
 
+_TOO_BIG = "doesn't fit this computer's memory"
+
+
+def _prepare_local_model(setting: Setting, value: str) -> Change:
+    """A model to run on this computer (Run on this computer, E1): downloaded in the background, with progress in
+    Settings › Models. 'recommended' is the one Row-Bot suggests for this computer."""
+    from row_bot.application import client_local_runtime
+    from row_bot.disk_space import TELL_THE_PERSON
+    from row_bot.disk_space import size_words
+    from row_bot.local_runtime import builds
+
+    view = client_local_runtime.snapshot()
+    if view["state"] == "unavailable":
+        raise SettingRefused("Row-Bot can't run models on this computer (no llama.cpp build for it). "
+                             "[Models](/settings/models#download-with-row-bot) says why.")
+    if view["state"] == "downloading":
+        raise SettingRefused("A download is already running: [Models](/settings/models#download-with-row-bot) "
+                             "shows its progress.")
+    rows = {row["id"]: row for row in view["models"]}
+    wanted = view["recommended"] if value.strip().lower() in {"", "recommended"} else _pick(
+        value, {row["id"]: row["name"] for row in view["models"]})
+    if not wanted:
+        raise SettingRefused("No model fits this computer well. Use one of: "
+                             + ", ".join(row["name"] for row in view["models"]) + ".")
+    row = rows[wanted]
+    if row["installed"]:
+        raise SettingRefused(f"{row['name']} is already downloaded: choose it with default_model "
+                             f"({row['model_ref']}).")
+    if row["fit"] == "too_big":
+        raise SettingRefused(f"{row['name']} {_TOO_BIG}. Choose a smaller one: "
+                             + ", ".join(item["name"] for item in view["models"]
+                                         if item["fit"] != "too_big") + ".")
+    size = size_words(int(row["download_bytes"]))
+    sources = "Hugging Face" if view["build_installed"] else f"Hugging Face, and llama.cpp {builds.RELEASE} from GitHub"
+
+    def apply() -> str:
+        after = client_local_runtime.install_model(wanted, int(row["download_bytes"]))
+        if after["failure"] is not None:
+            reason = after["failure"].get("reason", "")
+            if reason == "out_of_disk":
+                return (f"{row['name']} wasn't downloaded: there isn't enough free space. "
+                        f"{TELL_THE_PERSON}")
+            return f"{row['name']} couldn't start downloading ({reason or 'it failed'}). Try again in Models."
+        return (f"{row['name']} is downloading in the background ({size}); "
+                "[Models](/settings/models#download-with-row-bot) shows its progress. Once it's done it can be the "
+                f"main model: default_model {row['model_ref']}.")
+
+    return _download(setting, apply, title=f"Download {row['name']}",
+                     question=f"Download {row['name']} ({size}) to run on this computer?",
+                     description=(f"Row-Bot will download {row['name']} ({size}, from {sources}). It runs on this "
+                                  "computer, without sending your chats anywhere. Models in Settings shows the "
+                                  "download and can remove it."))
+
+
 # ── Choices saved through the Settings table (voice, updates, the window) ──────
 
 
@@ -1321,12 +1375,12 @@ SETTINGS: tuple[Setting, ...] = (
             "'Its own window' or 'Your browser' (from Row-Bot's next start)", _WINDOW[0], _WINDOW[1]),
     Setting("update_channel", "Update channel", "updates", "Updates", "updates.channel", "preference",
             "'Stable' or 'Beta' (the person still approves each update)", _UPDATE_CHANNEL[0], _UPDATE_CHANNEL[1]),
-    Setting("dream_cycle", "Dream Cycle", "preferences", "Preferences", "dream-cycle", "preference", "'on' or 'off'",
+    Setting("dream_cycle", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "preference", "'on' or 'off'",
             _switch_setting("preferences", "dream_cycle.enabled", ("dream_cycle", "enabled"), _dream_switch_result),
             _switch_now("preferences", "dream_cycle", "enabled")),
-    Setting("dream_window", "Dream Cycle", "preferences", "Preferences", "dream-cycle", "preference",
+    Setting("dream_window", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "preference",
             "'START-END' hours, 0–23 (e.g. '1-5')", _prepare_dream_window, _dream_window_now),
-    Setting("run_dream_cycle", "Dream Cycle", "preferences", "Preferences", "dream-cycle", "repair",
+    Setting("run_dream_cycle", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "repair",
             "'now' runs it once", _prepare_run_dream),
     Setting("talk_with", "Talk", "voice", "Voice", "talk", "preference",
             "who listens when the person talks: 'Local' (on this computer) or a cloud service whose key is saved",
@@ -1368,6 +1422,9 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("browser_runtime", "Browser and computer use", "system", "System", "browser-computer-use", "download",
             "'now' downloads Row-Bot's own browser (Chromium), for a computer without Chrome or Edge",
             _prepare_browser_runtime),
+    Setting("local_model", "On this computer", "models", "Models", "providers-local", "download",
+            "'recommended' (the model that suits this computer) or a model's name (a name it doesn't know is "
+            "answered with the list); downloads it to run here", _prepare_local_model),
     Setting("search_model", "Search model", "documents", "Documents", "embedding", "download",
             "'now' downloads the local model that searches documents and memory, when it isn't there",
             _prepare_search_model),
@@ -1405,8 +1462,47 @@ SETTINGS: tuple[Setting, ...] = (
             "'on', 'off', or 'level' to follow the level (off at Quiet, on at Balanced and Eager)",
             _proactive("wrap"), _proactive_now("wrap")),
 )
+# ── Connecting a model provider: a card, not a change ────────────────────────────────────────
+
+
+def _provider_connected(provider_id: str) -> bool:
+    from row_bot.providers.runtime import provider_status
+
+    try:
+        return bool(provider_status(provider_id, refresh_tokens=False).get("configured"))  # Local state only.
+    except Exception:
+        logger.warning("Couldn't read whether %s is connected", provider_id, exc_info=True)
+        return False
+
+
+def connect_card(value: str) -> str:
+    """A card that opens the provider's sheet in Settings › Models, where the person adds its key or signs in.
+
+    Nothing is saved and nobody approves anything here: the key or sign-in never passes through the chat.
+    """
+    from row_bot.providers.catalog import PROVIDER_DEFINITIONS
+
+    providers = {provider_id: definition.display_name for provider_id, definition in PROVIDER_DEFINITIONS.items()}
+    provider_id = _pick(value, providers)
+    if provider_id is None:
+        raise SettingRefused(f"'{value}' isn't a provider Row-Bot knows. Use one of: {', '.join(providers)}.")
+    name = providers[provider_id]
+    if _provider_connected(provider_id):
+        return (f"{name} is already connected: choose one of its models with default_model or thread_model, or "
+                f"the person manages it in [Models](/settings/models?provider={provider_id}).")
+    return json.dumps({
+        "ok": True, "kind": "connect_provider", "provider": provider_id, "label": name,
+        "display_summary": f"Connect {name}",
+        "next": (f"The person sees a card that opens {name} in Settings › Models, where they add its key or sign "
+                 "in; you never see either. Say in one sentence what you'll do once it's connected, then stop: "
+                 "they press Continue when it is."),
+    }, ensure_ascii=False)
+
+
+_CARDS: dict[str, Callable[[str], str]] = {"connect_provider": connect_card}
+
 BY_ID = {setting.id: setting for setting in SETTINGS}
-IDS = tuple(BY_ID)
+IDS = (*BY_ID, *_CARDS)
 # Names the settings had before (U2), still understood.
 ALIASES = {"context_size": "local_model_context", "cloud_context_size": "cloud_reading_limit"}
 
@@ -1511,6 +1607,8 @@ def change(setting_id: str, value: str) -> str:
             proposed = _prepare_default_model(BY_ID["default_model"], raw, legacy=True)
         elif key in BY_ID:
             proposed = BY_ID[key].prepare(BY_ID[key], raw)
+        elif key in _CARDS:
+            return _CARDS[key](raw)
         else:
             return f"Unknown setting '{setting_id}'. Supported: {', '.join(IDS)}."
     except SettingRefused as exc:
@@ -1570,6 +1668,10 @@ def describe() -> str:
                 now = f" Now: unavailable ({exc})."
         where = f" [{setting.where.removeprefix('Settings › ')}]({setting.href})" if setting.href else ""
         lines.append(f"- {setting.id}: {setting.label}{where}.{now} Takes {setting.takes}.")
+    lines.append("- connect_provider: a card that opens a model provider in [Models](/settings/models), where the "
+                 "person adds its key or signs in (never in the chat). Takes a provider id: openai, anthropic, "
+                 "google, xai, openrouter, codex (ChatGPT sign-in), claude_subscription (Claude plan), xai_oauth "
+                 "(Grok sign-in), ollama_cloud, requesty, minimax and others in Models.")
     lines.append(
         "Row-Bot never changes these, only shows where they are: approval levels, keys and sign-ins, devices and "
         "remote access (apart from whether notifications show details), install stats, Learning (apart from Create "

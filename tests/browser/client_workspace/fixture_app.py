@@ -4443,8 +4443,8 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         args = {"setting": "dream_window", "value": "2-6"}
         content = ("Approval: asked; approved by you\nDream cycle window set to 2:00–6:00.\n"
                    'Undo: row_bot_update_setting {"setting": "dream_window", "value": "1-5", "now": "2-6", '
-                   '"label": "Dream Cycle", "where": "Settings › Preferences › Dream Cycle", '
-                   '"href": "/settings/preferences#dream-cycle", "before": "1:00–5:00", "after": "2:00–6:00"}')
+                   '"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle", '
+                   '"href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00", "after": "2:00–6:00"}')
         try:
             # The change itself, saved as Settings saves it, so the card's Undo puts it back for real.
             from row_bot.application.settings_commands import apply_settings_change
@@ -4459,11 +4459,36 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
                                 "args": args, "content": content}
             final = ("Done: the Dream Cycle now runs from 2:00 to 6:00. To change it yourself:\n\n"
-                     "1. Open [Dream Cycle](/settings/preferences#dream-cycle).\n"
+                     "1. Open [Dream Cycle](/settings/knowledge#dream-cycle).\n"
                      "2. Set the start and end hours.\n\n"
                      "From the guide: [Settings: Preferences › Overnight Tidy-Up]"
                      "(/docs/settings/preferences#overnight-tidy-up)")
             yield from _natural_final(call, thread, final, "self-guide")
+        finally:
+            call["quiesced"] = True
+        return
+    if "connect provider fixture" in text:
+        # Row-Bot Self: a provider the person hasn't connected: a card opens it in Models (the key never in the chat).
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "connect-provider")
+        thread = call["conversation_id"]
+        identity = f"connect-provider:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        result_id = fixture_id(identity + ":result")
+        args = {"setting": "connect_provider", "value": "openai"}
+        content = json.dumps({"ok": True, "kind": "connect_provider", "provider": "openai", "label": "OpenAI API",
+                              "display_summary": "Connect OpenAI API"})
+        try:
+            append_checkpoint_messages(thread, [
+                AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                          tool_calls=[{"id": tool_id, "name": "row_bot_update_setting", "args": args}]),
+                ToolMessage(id=result_id, tool_call_id=tool_id, name="row_bot_update_setting", content=content)])
+            yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args}
+            yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args, "content": content}
+            yield from _natural_final(call, thread, "Once OpenAI is connected, I'll switch this chat to GPT-5.5.",
+                                      "connect-provider")
         finally:
             call["quiesced"] = True
         return
@@ -4510,8 +4535,8 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
                                  "tool": "row_bot_update_setting", "label": "Change the Dream Cycle hours",
                                  "description": "Dream Cycle: 1:00–5:00 → 2:00–6:00", "args": args,
-                                 "change": {"label": "Dream Cycle", "where": "Settings › Preferences › Dream Cycle",
-                                            "href": "/settings/preferences#dream-cycle", "before": "1:00–5:00",
+                                 "change": {"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle",
+                                            "href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00",
                                             "after": "2:00–6:00", "tier": "preference"}}]
         finally:
             call["quiesced"] = True

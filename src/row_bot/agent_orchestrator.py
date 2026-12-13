@@ -1861,13 +1861,8 @@ def _joined_terminal_events_unaccounted(orchestration_id: str) -> bool:
     return False
 
 
-def _completion_status(orchestration_id: str) -> str:
-    members = list_members(orchestration_id, include_runs=False)
-    failed = any(
-        str(member.get("status") or "") in FAILED_MEMBER_STATUSES
-        for member in members
-        if str(member.get("status") or "") != "retried"
-    )
+def _completion_status(statuses: Sequence[str]) -> str:
+    failed = any(status in FAILED_MEMBER_STATUSES for status in statuses)
     return "completed_partial" if failed else "completed"
 
 
@@ -1966,7 +1961,10 @@ def complete_parent_pass(
     attempt = int(current.get("parent_attempt") or 0)
     output_kind = "progress" if waiting else "final"
     parent_state = "waiting" if waiting else "completed"
-    status = "waiting_children" if waiting else _completion_status(orchestration_id)
+    status = "waiting_children" if waiting else _completion_status([
+        str(member.get("status") or "")
+        for member in list_members(orchestration_id, include_runs=False)
+    ])
     message_kind = f"parent_{output_kind}"
     message_id = f"orchestration:{orchestration_id}:{message_kind}:{attempt}"
     checkpoint_metadata = _checkpoint_output_metadata(
@@ -2034,6 +2032,79 @@ def complete_parent_pass(
         waiting=waiting,
         text=text,
     )
+
+
+def release_parent_pass(
+    orchestration_id: str,
+    *,
+    reason: str,
+    lease_owner: str = "",
+) -> str:
+    """Close a parent pass that ended without its answer (#1330).
+
+    The turn failed or its runner did, so nothing would ever finish the pass
+    and the chat kept showing its agents at work. Agents still working wake the
+    parent when they finish; once all have finished, a result the parent never
+    read asks for Resume, as after a restart (B220), and anything else is done.
+    Returns the new status, or "" when the pass was not open.
+    """
+
+    _ensure_schema()
+    conn = _conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM agent_orchestrations WHERE id = ? AND orchestration_version >= ? "
+            "AND parent_state = 'running' AND lease_owner = ?",
+            (orchestration_id, CURRENT_ORCHESTRATION_VERSION, lease_owner),
+        ).fetchone()
+        if row is None or row["status"] not in ACTIVE_ORCHESTRATION_STATUSES:
+            conn.commit()
+            return ""
+        row = dict(row)
+        statuses = [
+            str(member["status"] or "")
+            for member in conn.execute(
+                "SELECT COALESCE(NULLIF(r.status, ''), m.status) AS status "
+                "FROM agent_orchestration_members m LEFT JOIN agent_runs r ON r.id = m.run_id "
+                "WHERE m.orchestration_id = ? "
+                "AND m.status NOT IN ('retried', 'transferred', 'cleared')",
+                (orchestration_id,),
+            )
+        ]
+        if any(status not in TERMINAL_MEMBER_STATUSES | {"interrupted"} for status in statuses):
+            status, parent_state = "waiting_children", "waiting"
+        elif "interrupted" in statuses or _parent_work_pending(conn, row):
+            status = parent_state = "interrupted"
+        else:
+            status, parent_state = _completion_status(statuses), "completed"
+        finished = parent_state == "completed"
+        now = _now()
+        conn.execute(
+            "UPDATE agent_orchestrations SET status = ?, parent_state = ?, error_message = ?, "
+            "lease_owner = '', lease_expires_at = '', wake_requested_at = '', "
+            "completed_at = ?, updated_at = ? WHERE id = ?",
+            (
+                status,
+                parent_state,
+                "" if finished else str(reason or ""),
+                now if finished else "",
+                now,
+                orchestration_id,
+            ),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    if parent_state != "waiting":
+        _emit_orchestration_buddy_event(
+            get_orchestration(orchestration_id) or row,
+            terminal=True,
+        )
+    return status
 
 
 def arm_parent_wait(
@@ -2723,16 +2794,9 @@ def _run_parent_thread(orchestration_id: str) -> None:
                 )
     except Exception as exc:
         logger.exception("Original parent wake failed for %s", orchestration_id)
-        conn = _conn()
-        try:
-            conn.execute(
-                "UPDATE agent_orchestrations SET parent_state = 'waiting', "
-                "error_message = ?, updated_at = ? WHERE id = ?",
-                (str(exc), _now(), orchestration_id),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        if lease_owner:
+            release_parent_pass(orchestration_id, reason=str(exc), lease_owner=lease_owner)
+            lease_owner = ""
     finally:
         if lease_owner:
             _release_parent_lease(orchestration_id, lease_owner)
