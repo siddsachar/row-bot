@@ -637,6 +637,22 @@ def _n12b_readiness(*, enabled=None):
 
 _cu_readiness.readiness = _n12b_readiness
 
+from row_bot.application import settings_snapshot as _settings_snapshot  # noqa: E402
+
+_original_settings_system = _settings_snapshot._system
+
+
+def _n12b_settings_system(*args, **kwargs):
+    """Settings' System section: while the spec's fake desktop (Edge on Windows) is in place, computer use is on
+    Windows, whatever the fixture runs on, so Linux CI shows the same setup as the desktops it ships to."""
+    section = _original_settings_system(*args, **kwargs)
+    if _N12B["desktop"] is not None:
+        section["computer_use"]["platform"] = "windows"
+    return section
+
+
+_settings_snapshot._system = _n12b_settings_system
+
 
 def _n12b_font(size: int):
     from PIL import ImageFont
