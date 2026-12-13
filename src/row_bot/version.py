@@ -1,3 +1,3 @@
 """Single source of truth for the Row-Bot version number."""
 
-__version__ = "5.4.1"
+__version__ = "5.5.0"
