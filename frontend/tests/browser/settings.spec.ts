@@ -319,9 +319,12 @@ test('Owner-review Settings shell keeps every routed owner in one grouped respon
   }
 
   // Legacy ids and moved pages land on their new page and row.
-  // Accounts and channels are apps: their old links open the app.
+  // Accounts and channels are apps: their old links open the app, and one
+  // not set up yet opens straight into its setup.
   await page.goto('/app-v2/settings/google');
-  await expect(page).toHaveURL(/\/app-v2\/settings\/apps\/google$/);
+  await expect(page).toHaveURL(
+    /\/app-v2\/settings\/apps\/item\?id=builtin%3Aaccount%3Agoogle&edit=1$/,
+  );
   await page.goto('/app-v2/settings/wiki');
   await expect(page).toHaveURL(/\/app-v2\/settings\/knowledge#wiki-vault$/);
   await page.goto('/app-v2/settings/utilities');
