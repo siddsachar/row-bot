@@ -209,6 +209,7 @@ import {
   providerSheetPath,
   splitModelLabel,
 } from './model-choices';
+import { voiceReasons } from './voice-reasons';
 
 const EMPTY_ROWS: readonly TranscriptRow[] = [];
 const CONTEXT_HIDDEN_KEY = 'row-bot.context-hidden.v1';
@@ -437,8 +438,8 @@ export default function Conversation({
     dictate: false,
     talk: false,
     live: [],
-    dictateReason: 'Voice capability is unavailable.',
-    talkReason: 'Voice capability is unavailable.',
+    dictateReason: voiceReasons.checking,
+    talkReason: voiceReasons.checking,
   });
   // Read once per settled server identity, once the first screen is up, so
   // it never competes with open, subscribe or the conversation's reads (B29).
@@ -461,11 +462,9 @@ export default function Conversation({
             dictateReason:
               value.reason === 'available'
                 ? 'Dictate'
-                : 'Dictation is unavailable on this host.',
+                : voiceReasons.dictateOff,
             talkReason:
-              value.talk_reason === 'available'
-                ? 'Talk'
-                : 'Talk is unavailable on this host.',
+              value.talk_reason === 'available' ? 'Talk' : voiceReasons.talkOff,
           });
       })
       .catch(() => {
@@ -475,8 +474,8 @@ export default function Conversation({
             dictate: false,
             talk: false,
             live: [],
-            dictateReason: 'Voice capability could not be read.',
-            talkReason: 'Voice capability could not be read.',
+            dictateReason: voiceReasons.unread,
+            talkReason: voiceReasons.unread,
           });
       });
     return () => abort.abort();

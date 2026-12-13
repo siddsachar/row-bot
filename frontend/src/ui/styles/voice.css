@@ -299,6 +299,23 @@
   background: var(--surface);
   box-shadow: var(--shadow-overlay);
 }
+/* In the composer, the composer is the note's frame: it sits just above it,
+   at its inner edge by Talk (across it on a phone), never on its border. */
+.composer:has(.conversation-voice-error) {
+  position: relative;
+}
+.composer .composer-actions:has(.conversation-voice-error) {
+  position: static;
+}
+.composer .conversation-voice-error {
+  inset-inline-end: var(--chat-gutter, 12px);
+}
+@media (max-width: 767px) {
+  .composer .conversation-voice-error {
+    inset-inline-start: var(--chat-gutter, 12px);
+    width: auto;
+  }
+}
 /* Why Talk can't start, on a tap: said, not an error. */
 .conversation-voice-error.conversation-voice-reason {
   border-color: var(--border-subtle);

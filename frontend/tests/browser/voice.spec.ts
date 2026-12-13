@@ -320,12 +320,20 @@ test.describe('a Talk that can’t start, on a desktop', () => {
       const talk = page.getByRole('button', { name: 'Talk', exact: true });
       await expect(talk).toHaveAttribute(
         'title',
-        'Talk is unavailable on this host.',
+        'Talk isn’t available in this Row-Bot. Restart Row-Bot to try again.',
       );
       // Playwright waits for an aria-disabled control to enable; a click does not.
       await talk.click({ force: true });
       const why = page.getByRole('alert');
-      await expect(why).toHaveText('Talk is unavailable on this host.');
+      await expect(why).toHaveText(
+        'Talk isn’t available in this Row-Bot. Restart Row-Bot to try again.',
+      );
+      // Just above the composer, by Talk: never on its border.
+      const note = (await why.boundingBox())!;
+      const frame = (await page.locator('.composer').boundingBox())!;
+      const talkBox = (await talk.boundingBox())!;
+      expect(note.y + note.height).toBeLessThan(frame.y);
+      expect(note.x + note.width).toBeGreaterThanOrEqual(talkBox.x);
       await screenshot(page, info, `desktop-talk-why-${theme}`);
       // The next click anywhere puts it away.
       await page.mouse.click(10, 10);

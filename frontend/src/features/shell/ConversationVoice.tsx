@@ -30,6 +30,7 @@ import { useOptionalOverlay } from '../../ui/overlays';
 import { OutputThumb } from './ContextOutputs';
 import { openMediaViewer } from './MediaPreview';
 import { outputTitle } from './outputs';
+import { voiceReasons } from './voice-reasons';
 
 /**
  * What the chat had when voice began (W3): its outputs, or, while the chat's
@@ -284,11 +285,11 @@ export default function ConversationVoice(props: {
     !props.running &&
     Boolean(props.context);
   const reason = !props.available
-    ? props.unavailableReason || 'Talk is unavailable'
+    ? props.unavailableReason || voiceReasons.talkOff
     : props.running
-      ? 'Talk starts when the current reply finishes'
+      ? 'Talk starts when the current reply finishes.'
       : !props.context
-        ? 'Choose a model to talk'
+        ? 'Choose a model for this chat, then Talk.'
         : 'Talk with Row-Bot';
   // Talk that can't start says why when tapped: otherwise the reason is only a
   // tooltip, which a touch screen never shows. A busy moment needs no reason.

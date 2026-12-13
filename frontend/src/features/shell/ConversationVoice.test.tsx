@@ -246,7 +246,7 @@ it('waits for the current reply before it can start, and a tap says so', async (
   expect(talk).toHaveAttribute('aria-disabled', 'true');
   fireEvent.click(talk);
   expect(screen.getByRole('alert')).toHaveTextContent(
-    'Talk starts when the current reply finishes',
+    'Talk starts when the current reply finishes.',
   );
   expect(controller.startTalk).not.toHaveBeenCalled();
   // The next press anywhere puts it away.
@@ -258,7 +258,7 @@ it('a Talk menu that can’t start Row-Bot Voice says why on its row', async () 
   setup({ liveProviders, running: true });
   const [first] = await openMenu();
   expect(first).toHaveTextContent(
-    'Talk with Row-BotTalk starts when the current reply finishes',
+    'Talk with Row-BotTalk starts when the current reply finishes.',
   );
   expect(first).toHaveAttribute('aria-disabled', 'true');
 });

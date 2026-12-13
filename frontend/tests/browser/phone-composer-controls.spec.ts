@@ -192,13 +192,26 @@ test.describe(`${PHONE.name}: every composer control by touch`, () => {
       // Once the host's voice has been read.
       await expect(talk).toHaveAttribute(
         'title',
-        'Talk is unavailable on this host.',
+        'Talk isn’t available in this Row-Bot. Restart Row-Bot to try again.',
       );
       // Playwright waits for an aria-disabled control to enable; a finger does not.
       await talk.tap({ force: true });
       const why = page.getByRole('alert');
-      await expect(why).toHaveText('Talk is unavailable on this host.');
+      await expect(why).toHaveText(
+        'Talk isn’t available in this Row-Bot. Restart Row-Bot to try again.',
+      );
       await expect(why).toBeInViewport();
+      // Above the composer, inside its side padding: off its border and the screen's edge.
+      const note = (await why.boundingBox())!;
+      const frame = (await page.locator('.composer').boundingBox())!;
+      const gutter = await page
+        .locator('.composer')
+        .evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft));
+      expect(note.x).toBeGreaterThanOrEqual(frame.x + gutter - 1);
+      expect(note.x + note.width).toBeLessThanOrEqual(
+        frame.x + frame.width - gutter + 1,
+      );
+      expect(note.y + note.height).toBeLessThan(frame.y);
       await screenshot(page, info, `phone-talk-why-${theme}`);
       // The next tap anywhere puts it away.
       await page
