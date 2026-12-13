@@ -294,3 +294,32 @@ it('stops following devices once closed', async () => {
   await Promise.resolve();
   expect(devices.asked).toHaveLength(asked);
 });
+
+it("starts when the browser closes the voice's audio before it resumes, with no stray error (Firefox)", async () => {
+  fakeContexts(false);
+  const Base = AudioContext as unknown as new () => object;
+  vi.stubGlobal(
+    'AudioContext',
+    class extends Base {
+      state = 'suspended';
+      resume = () =>
+        Promise.reject(
+          new DOMException(
+            'Closed before resume completed',
+            'InvalidStateError',
+          ),
+        );
+    },
+  );
+  const stray: unknown[] = [];
+  const note = (reason: unknown) => stray.push(reason);
+  process.on('unhandledRejection', note);
+  try {
+    const { audio } = await started();
+    await new Promise((settle) => setTimeout(settle, 0));
+    audio.close();
+  } finally {
+    process.off('unhandledRejection', note);
+  }
+  expect(stray).toEqual([]);
+});
