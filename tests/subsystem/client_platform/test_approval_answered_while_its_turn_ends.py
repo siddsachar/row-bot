@@ -1,0 +1,54 @@
+"""An approval answered while the turn that asked is still ending goes on once it has ended.
+
+The card shows as soon as the run asks, while its run is still ending (saving, settling); until the run has
+stopped to wait, the platform's one-run-at-a-time rule refused the answer (generation_active). A tap on Approve
+in that window did nothing, and a spoken yes was dropped (13 Dec).
+"""
+# ruff: noqa: F811 -- shared fixture
+from __future__ import annotations
+
+import threading
+
+import pytest
+
+from tests.contracts.client_platform.test_headless_lifecycle import command, platform, submit  # noqa: F401
+from tests.helpers.client_platform_fakes import ScriptedAgentStream
+
+pytestmark = pytest.mark.subsystem
+
+APPROVAL = {"__interrupt_id": "synthetic-interrupt", "tool": "fixture_tool", "description": "Synthetic approval"}
+
+
+def test_an_approval_answered_while_its_turn_is_still_ending_resumes_once_it_has_ended(platform):
+    fake = ScriptedAgentStream(
+        (("interrupt", APPROVAL),),
+        (("tool_done", {"name": "fixture_tool", "tool_call_id": "call-1", "content": "Done."}),
+         ("token", "All done"),
+         ("done", "All done")))
+    asked, ended, resumed = threading.Event(), threading.Event(), threading.Event()
+
+    def stream(*args, **kwargs):
+        yield from fake.stream(*args, **kwargs)
+        asked.set()  # The card is out; the run is still ending.
+        assert ended.wait(10)
+
+    def resume(*args, **kwargs):
+        yield from fake.resume(*args, **kwargs)
+        resumed.set()
+
+    accepted = submit(platform, fake, "ending")
+    platform.stream_factory, platform.resume_factory = stream, resume
+    first = platform.registry.get(accepted["execution_id"])
+    assert asked.wait(10)
+    assert not first.producer_done.is_set()
+
+    receipt = platform.execute(owner_id="owner", idempotency_key="approve-early", target=first.approval_id,
+                               command=command("approval.resolve", "approve-early", {"decision": "approve"}))
+    assert receipt["status"] == "accepted"
+    assert not resumed.is_set()  # It waits for the turn to end; never a second run beside it.
+
+    ended.set()
+    assert resumed.wait(10)
+    assert first.status == "waiting_approval"
+    assert fake.calls[-1]["approved"] is True
+    assert platform.get_approval(first.approval_id)["status"] == "approved"
