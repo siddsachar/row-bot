@@ -294,6 +294,10 @@ it('says everything that leaves the device before first use, then Live voice run
       'Your voice, this chat’s recent messages, the agent profile’s name, a few related memories and what you share on camera or screen go to Google while you talk. About $0.02 a minute, from Google’s published prices (22 Nov 2026), billed to your Google key.',
     ),
   ).toBeVisible();
+  // No Talk tooltip over the open disclosure.
+  expect(screen.getByRole('button', { name: 'Talk' })).not.toHaveAttribute(
+    'aria-description',
+  );
   expect(controller.startRealtime).not.toHaveBeenCalled();
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start Gemini Live' }));

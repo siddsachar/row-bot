@@ -306,7 +306,8 @@ export default function ConversationVoice(props: {
             label="Talk"
             iconOnly
             variant="ghost"
-            hint={reason}
+            // No tooltip over the Live voice disclosure while it is open.
+            hint={disclosing ? undefined : reason}
             disabled={starting}
             actions={[
               {
