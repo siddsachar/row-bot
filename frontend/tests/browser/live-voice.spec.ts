@@ -140,9 +140,7 @@ for (const [size, width, height] of [
       await expect(bar).toHaveCount(0);
       // Settings › Voice: each front's price, what goes to it, and its key.
       await page.goto('/app-v2/settings/voice');
-      await page
-        .getByText('Live voice, other speech models, diagnostics')
-        .click();
+      await page.getByText('Live voice, other speech models, costs').click();
       const missing = page.getByText('Needs your xAI API key');
       await missing.scrollIntoViewIfNeeded();
       await expect(missing).toBeVisible();

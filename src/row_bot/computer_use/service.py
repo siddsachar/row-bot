@@ -117,6 +117,53 @@ class _Session:
     moved: bool = False
     answered: float = -math.inf
     last_control: policy.Control | None = None
+    # A browser titled as a Row-Bot page whose address couldn't be read: it may be this Row-Bot, so its
+    # approval cards are never decided from here (R15).
+    maybe_own: bool = False
+
+
+def _this_instance() -> tuple[int, frozenset[str]]:
+    """This Row-Bot's own port, and the remote addresses the person set up for it (host[:port])."""
+
+    from urllib.parse import urlsplit
+
+    from row_bot.app_port import get_app_port
+
+    hosts: set[str] = set()
+    try:
+        from row_bot.access.access_routes import AccessRouteConfigStore
+
+        for origin in AccessRouteConfigStore().load_or_default().configured_origins:
+            netloc = urlsplit(str(origin)).netloc.casefold()
+            if netloc:
+                hosts.add(netloc)
+    except Exception as exc:
+        logger.debug("Computer use couldn't read the remote addresses (%s)", type(exc).__name__)
+    return get_app_port(), frozenset(hosts)
+
+
+def _other_instance_pids() -> set[int]:
+    """The processes of the other Row-Bots this one started (its sandboxes and demo copies), with their children:
+    their windows are ordinary apps."""
+
+    try:
+        import psutil
+
+        from row_bot import sandboxes
+
+        pids: set[int] = set()
+        for process in list(sandboxes._PROCESSES.values()):
+            if process.poll() is not None:
+                continue
+            pids.add(process.pid)
+            try:
+                pids.update(child.pid for child in psutil.Process(process.pid).children(recursive=True))
+            except psutil.Error:
+                continue
+        return pids
+    except Exception as exc:
+        logger.debug("Computer use couldn't list the other Row-Bots (%s)", type(exc).__name__)
+        return set()
 
 
 class ComputerUseService:
@@ -143,6 +190,7 @@ class ComputerUseService:
         cursor_position: Callable[[], tuple[int, int] | None] = display.cursor_position,
         wait: Callable[[float], bool] | None = None,
         spawn: Callable[[Callable[[], None]], None] | None = None,
+        other_instances: Callable[[], set[int]] | None = None,
     ) -> None:
         from row_bot.computer_use.client import default_client
 
@@ -159,6 +207,7 @@ class ComputerUseService:
         # Waits (True: computer use stopped meanwhile), and runs the watch that ends a pause by itself.
         self._wait = wait or self._cancel.wait
         self._spawn = spawn or _spawn
+        self._other_instances = other_instances or _other_instance_pids
         self._session: _Session | None = None
         self._revision = 0
         self._names: dict[int, str] = {}
@@ -453,6 +502,7 @@ class ComputerUseService:
                 continue
             candidates.append((row, pid))
         self._app_names(session, {pid for _row, pid in candidates})
+        others = self._other_instances()
         found: list[Window] = []
         for row, pid in candidates:
             title = " ".join(str(row.get("title") or "").split())[:200]
@@ -473,8 +523,8 @@ class ComputerUseService:
             app = self._names.get(pid) or re.sub(r"\.(?:exe|app)$", "", process, flags=re.IGNORECASE) or title
             if _key(app) in _FRAME_HOSTS or _key(process) in _FRAME_HOSTS:
                 app = title  # A Store or Python app's window (Calculator, Settings) goes by its title.
-            if policy.own_window(app, title) or policy.own_window(process, title):
-                continue
+            if (policy.own_window(app, title) or policy.own_window(process, title)) and pid not in others:
+                continue  # This Row-Bot's own window; another Row-Bot's (a demo copy) is an ordinary app.
             found.append(Window(pid, window_id, app[:80], title, box, minimized, front))
         found.sort(key=lambda window: (window.minimized, -window.front))
         return found
@@ -657,7 +707,7 @@ class ComputerUseService:
 
         session = self._current()
         window = self.find(app, session)
-        reason = policy.unusable_app(window.app, window.title)
+        reason = policy.unusable_app(window.app, window.title, ours=window.pid not in self._other_instances())
         if reason:
             raise ComputerError(reason, code="not_allowed")
         self._allow(session, window.app)
@@ -694,8 +744,10 @@ class ComputerUseService:
             for window in self.windows(session):
                 if (launched and window.pid == launched) or _key(window.app) == _key(name) or (
                         _words_of(name) <= _words_of(window.title)):
-                    if policy.unusable_app(window.app, window.title):
-                        raise ComputerError(policy.unusable_app(window.app, window.title), code="not_allowed")
+                    ours = window.pid not in self._other_instances()
+                    if policy.unusable_app(window.app, window.title, ours=ours):
+                        raise ComputerError(policy.unusable_app(window.app, window.title, ours=ours),
+                                            code="not_allowed")
                     with self._lock:
                         self._allowed.setdefault(session.thread_id, {}).setdefault(
                             _key(window.app), self._allowed[session.thread_id].get(_key(name), "person"))
@@ -754,6 +806,15 @@ class ComputerUseService:
         if response.is_error or response.image_bytes is None:
             raise ComputerError(f"Row-Bot couldn't take a picture of {current.app}.", code="no_picture",
                                 fix="Make sure its window is on the screen and not minimized, then try again.")
+        port, hosts = _this_instance()
+        own = policy.own_address(response.elements, port, hosts)
+        if own:
+            # This Row-Bot's own page in a browser, whatever its title says (R15): no picture of it, no action
+            # in it. Another Row-Bot (a demo copy on its own port) is an ordinary page.
+            with self._lock:
+                session.window = session.shot = None
+                self._revision += 1
+            raise ComputerError(policy.OWN_WINDOW_REFUSAL, code="not_allowed")
         # Windows: how the window draws on its display, so a point maps to where it really is on screen.
         facts = self._window_display(current.window_id)
         shot = take(current, response.image_bytes, (response.image_width, response.image_height),
@@ -761,6 +822,7 @@ class ComputerUseService:
         with self._lock:
             if controls:
                 session.window, session.shot = current, shot
+                session.maybe_own = own is None and policy.row_bot_title(current.app, current.title)
                 if session.person_last < started:
                     session.moved = False  # Row-Bot's picture shows what the person did.
             session.live = (shot.thumbnail(), self._clock())
@@ -822,6 +884,10 @@ class ComputerUseService:
             refused = policy.refused_keys(*parsed_keys)
             if refused:
                 raise ComputerError(refused, code="not_allowed")
+        if session.maybe_own and ((control is not None and policy.approval_control(control.label))
+                                  or (parsed_keys is not None and policy.approves_by_key(*parsed_keys))):
+            # A Row-Bot page whose address couldn't be read may be this Row-Bot: its cards are the person's (R15).
+            raise ComputerError(policy.OWN_WINDOW_REFUSAL, code="not_allowed")
         terminal = policy.is_terminal(window.app)
         if terminal and policy.terminal_paste(action, parsed_keys):
             raise ComputerError(policy.TERMINAL_PASTE_REFUSAL, code="not_allowed", fix="Use action=type.")

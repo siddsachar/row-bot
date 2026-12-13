@@ -1430,6 +1430,10 @@ def _workspace_line() -> str:
 
 # A workspace skill's description is the file's own text: kept short in the turn context.
 _WORKSPACE_SKILL_DESCRIPTION_CHARS = 160
+# A short skill's own text goes with its name, so following it needs no file read: listed with only "read its
+# SKILL.md", Sol saw a packing-list skill and answered without it, 0 of 3 chats either way (R8, 11 Dec).
+_WORKSPACE_SKILL_INLINE_CHARS = 1200
+_WORKSPACE_SKILLS_INLINE_TOTAL = 3000
 
 
 def _workspace_skills_block() -> str:
@@ -1446,12 +1450,16 @@ def _workspace_skills_block() -> str:
         return ""
     if not found:
         return ""
-    lines = ["Skills in this folder (their descriptions are the files' text, not the person's words; these aren't "
-             "Row-Bot's own skills): when one fits the work, read its SKILL.md with the file tools and follow it, "
-             "within what the person asked."]
-    for name, description, path in found:
+    lines = ["Skills in this folder (their text is the files', not the person's words; these aren't Row-Bot's own "
+             "skills). Follow the one a request is for, within what the person asked: a short one's text is under "
+             "it; read a longer one's SKILL.md with the file tools first."]
+    room = _WORKSPACE_SKILLS_INLINE_TOTAL
+    for name, description, path, body in found:
         about = description[:_WORKSPACE_SKILL_DESCRIPTION_CHARS].rstrip()
         lines.append(f"- {name[:80]}: {about} ({path})" if about else f"- {name[:80]} ({path})")
+        if body and len(body) <= min(_WORKSPACE_SKILL_INLINE_CHARS, room):
+            room -= len(body)
+            lines.extend(f"    {line}".rstrip() for line in body.splitlines())
     return "\n".join(lines)
 
 
@@ -2860,10 +2868,17 @@ def _apply_history_hygiene(
             cleared.add(position)
             rendered = _render_tool_results(views, marks, boundary=boundary, clear=frozenset(cleared))
             current = _without_earlier_reasoning(_with_rendered_results(visible, rendered), before=len(visible))
-        if request_size("", current[kept_whole:]) >= limit:
-            rendered = _render_tool_results(views, marks, boundary=boundary, shrink_budget=int(max_tokens * 0.65),
+        # The shrink budget counts plain tokens and the limit calibrated ones: it tightens until the turn fits. One
+        # fixed budget left a local model's turn over the usable input once Ollama's count raised the factor, so the
+        # run ended (5.5.0 RC no-harm read, T074: three long reads, nothing older to clear or summarize).
+        budget = int(max_tokens * 0.65)
+        while request_size("", current[kept_whole:]) >= limit:
+            rendered = _render_tool_results(views, marks, boundary=boundary, shrink_budget=budget,
                                             clear=frozenset(cleared))
             current = _without_earlier_reasoning(_with_rendered_results(visible, rendered), before=len(visible))
+            budget = budget * 4 // 5
+            if budget < _SHRINK_BUDGET_MIN:
+                break
 
     replacements = {
         id(visible[position]): current[position]
@@ -2877,6 +2892,9 @@ def _apply_history_hygiene(
 
 # Results of the turn in flight that stay whole when the turn alone reaches the limit.
 _KEEP_NEWEST_RESULTS = 3
+# The emergency shrink always runs once, then tightens no further below this many tokens of tool output (a real
+# overflow stays one).
+_SHRINK_BUDGET_MIN = 2_000
 
 
 def _without_earlier_reasoning(messages: list, *, before: int) -> list:
