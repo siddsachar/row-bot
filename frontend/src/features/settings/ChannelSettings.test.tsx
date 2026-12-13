@@ -186,6 +186,47 @@ it('connects in one click: saves the write-only token, then starts (audit #3)', 
   await waitFor(() => expect(props.session.hasRetained()).toBe(false));
 });
 
+it('connects a channel not set up yet: saves what was entered, then starts once it can', async () => {
+  const props = options();
+  const fresh = {
+    ...page.items[0],
+    configured: false,
+    running: false,
+    fields: [{ ...page.items[0].fields[0], configured: false }],
+    availability: {
+      ...page.items[0].availability,
+      lifecycle: 'configuration_required' as const,
+    },
+  };
+  const ready = {
+    ...fresh,
+    revision: 'd'.repeat(64),
+    configured: true,
+    fields: [{ ...fresh.fields[0], configured: true }],
+    availability: { ...fresh.availability, lifecycle: 'available' as const },
+  };
+  props.load
+    .mockResolvedValueOnce({ ...page, items: [fresh] })
+    .mockResolvedValue({ ...page, items: [ready] });
+  render(<ChannelSettings {...props} />);
+  await openSyntheticChannel();
+  const connect = screen.getByRole('button', {
+    name: 'Connect Synthetic Slack',
+  });
+  // Nothing entered yet: nothing to connect with.
+  expect(connect).toBeDisabled();
+  fireEvent.change(await screen.findByLabelText(/Bot token/), {
+    target: { value: 'private-first-token' },
+  });
+  expect(connect).toBeEnabled();
+  fireEvent.click(connect);
+  await waitFor(() => expect(props.execute).toHaveBeenCalledTimes(2));
+  expect(props.review.mock.calls.map(([payload]) => payload)).toEqual([
+    expect.objectContaining({ operation: 'configure', field_key: 'bot_token' }),
+    expect.objectContaining({ operation: 'start', revision: 'd'.repeat(64) }),
+  ]);
+});
+
 it('keeps Stop and Clear in the ⋯ menu, and offers Save changes once running', async () => {
   const props = options();
   props.load.mockResolvedValue({
