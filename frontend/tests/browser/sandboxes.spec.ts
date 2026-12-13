@@ -1,5 +1,11 @@
 import type { Locator, Page, TestInfo } from '@playwright/test';
-import { assertNoOverflow, expect, screenshot, test } from './evidence';
+import {
+  assertNoOverflow,
+  expect,
+  onlyInChromium,
+  screenshot,
+  test,
+} from './evidence';
 import { composer, dismissNotices, newConversation } from './unified-helpers';
 
 /*
@@ -350,6 +356,7 @@ test('a running sandbox’s row brings items in, uses one of its own here after 
   page,
   context,
 }, info) => {
+  onlyInChromium('Clipboard permissions are granted in Chromium only');
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   // The busy Save is refused once (409) before the person is asked.
   test.info().annotations.push({
