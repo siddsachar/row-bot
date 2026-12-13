@@ -44,6 +44,8 @@ Topics (add one here, then publish it where its state changes):
   run out, a rule changed, or a new line in its Activity log.
 - ``skill_offers``: "Save as a skill" (C1): an offer made under a reply or dismissed, a
   draft written or edited, or a draft saved or rejected.
+- ``appearance``: the look (light or dark, accent, density, transparency) saved, from
+  Settings in any window or by Row-Bot from a chat, so every open window shows it.
 """
 from __future__ import annotations
 
@@ -57,7 +59,7 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 Topic = Literal["conversations", "runs", "approvals", "helpers", "processes", "monitor", "models", "notices",
-                "learning", "proactive", "skill_offers", "waits"]
+                "learning", "proactive", "skill_offers", "waits", "appearance"]
 TOPICS: tuple[str, ...] = get_args(Topic)
 
 

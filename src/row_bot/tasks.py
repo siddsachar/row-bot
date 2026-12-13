@@ -2235,7 +2235,7 @@ def _record_run_recall_notices(run_id: str, generation_id: str) -> None:
     for notice in notices:
         line = (
             f"{_MEMORY_FALLBACK_STATUS_PREFIX}: {notice.get('message') or ''} {notice.get('detail') or ''} "
-            f"To fix it: {notice.get('action') or ''}"
+            f"{notice.get('action') or ''}"
         ).strip()
         if line not in lines:
             lines.append(line)

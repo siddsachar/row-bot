@@ -40,6 +40,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from row_bot.channels.agent_output import break_before_tool
 from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels import commands as ch_commands
@@ -514,6 +515,7 @@ def _run_agent_sync(user_text: str, config: dict,
         if event_type == "token":
             full_answer.append(payload)
         elif event_type == "tool_call":
+            break_before_tool(full_answer)
             tool_reports.append(f"🔧 Using {payload}…")
         elif event_type == "tool_done":
             name = payload['name'] if isinstance(payload, dict) else payload
@@ -540,7 +542,8 @@ def _run_agent_sync(user_text: str, config: dict,
 
     from row_bot.channels.agent_output import assemble_agent_answer
 
-    answer = assemble_agent_answer("".join(full_answer), tool_reports, reasoning_notices)
+    answer = assemble_agent_answer("".join(full_answer), tool_reports, reasoning_notices,
+                                   paused=interrupt_data is not None)
 
     captured_images: list[bytes] = []
     captured_video_paths: list[str] = []
@@ -556,7 +559,7 @@ def _run_agent_sync(user_text: str, config: dict,
         vid_path = grab_generated_video(config)
         if vid_path:
             captured_video_paths.append(vid_path)
-    return answer or "_(No response)_", interrupt_data, captured_images, captured_video_paths
+    return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
 def _resume_agent_sync(
@@ -594,6 +597,7 @@ def _resume_agent_sync(
         if event_type == "token":
             full_answer.append(payload)
         elif event_type == "tool_call":
+            break_before_tool(full_answer)
             tool_reports.append(f"🔧 Using {payload}…")
         elif event_type == "tool_done":
             name = payload['name'] if isinstance(payload, dict) else payload
@@ -620,7 +624,8 @@ def _resume_agent_sync(
 
     from row_bot.channels.agent_output import assemble_agent_answer
 
-    answer = assemble_agent_answer("".join(full_answer), tool_reports, reasoning_notices)
+    answer = assemble_agent_answer("".join(full_answer), tool_reports, reasoning_notices,
+                                   paused=interrupt_data is not None)
 
     captured_images: list[bytes] = []
     captured_video_paths: list[str] = []
@@ -636,7 +641,7 @@ def _resume_agent_sync(
         vid_path = grab_generated_video(config)
         if vid_path:
             captured_video_paths.append(vid_path)
-    return answer or "_(No response)_", interrupt_data, captured_images, captured_video_paths
+    return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -1698,7 +1703,7 @@ class WhatsAppChannel(Channel):
             "2. Scan the **QR code** with your phone:\n"
             "   WhatsApp → Settings › Devices & remote access › Link a Device\n"
             "3. Once authenticated, messages will be bridged to Row-Bot\n"
-            "4. (Optional) Set your phone number below for auto-auth"
+            "4. (Optional) Set your phone number below so Row-Bot recognises you"
         )
 
     @property
@@ -1721,11 +1726,11 @@ class WhatsAppChannel(Channel):
         return [
             ConfigField(
                 key="user_phone",
-                label="Your Phone Number (optional)",
+                label="Your phone number (optional)",
                 field_type="text",
                 storage="env",
                 env_key="WHATSAPP_USER_PHONE",
-                help_text="Your phone in E.164 format for auto-auth (or use DM pairing)",
+                help_text="With the country code, so Row-Bot recognises you. Or pair by sending a message first.",
             ),
             voice_replies.voice_replies_field(),
         ]
