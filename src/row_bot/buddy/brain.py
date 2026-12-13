@@ -412,6 +412,12 @@ class BuddyBrain:
             return
         self._last_reconcile_at = now
         try:
+            from row_bot.agent_orchestrator import settle_finished_orchestrations
+
+            settle_finished_orchestrations()
+        except Exception:
+            logger.debug("Could not settle finished orchestrations", exc_info=True)
+        try:
             from row_bot.tasks import get_pending_approvals, get_running_tasks
             from row_bot.agent_orchestrator import get_thread_orchestration_activity
             pending = get_pending_approvals()

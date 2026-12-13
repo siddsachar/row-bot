@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 
 import pytest
 
@@ -439,9 +440,10 @@ def _turn(conversation: str, generation: str) -> None:
     admissions.finish(admitted["pass_id"], "stopped")
 
 
-def _finished_v2_work(agent_runs, orchestrator, *, thread: str, generation: str, child: str):
-    """A v2 orchestration whose only agent was stopped while queued; its
-    terminal event still waits for a parent pass that never came."""
+def _finished_v2_work(
+    agent_runs, orchestrator, *, thread: str, generation: str, child: str, status: str = "stopped"
+):
+    """A v2 orchestration whose terminal event still waits for a parent pass."""
     orchestration = orchestrator.create_or_get_orchestration(
         parent_thread_id=thread,
         parent_generation_id=generation,
@@ -453,22 +455,134 @@ def _finished_v2_work(agent_runs, orchestrator, *, thread: str, generation: str,
     )
     run = agent_runs.create_agent_run(
         run_id=child,
-        status="stopped",
+        status=status,
         parent_thread_id=thread,
-        prompt="Queued work the person stopped",
+        prompt="Review the developer surface",
         model_override="provider:model",
     )
     orchestrator.register_member(orchestration["id"], run["id"], required=True)
-    orchestrator.record_thread_event(
-        orchestration["id"],
-        kind="child_terminal",
-        content="Stopped before it started.",
-        run_id=run["id"],
-        source_event_id=f"run:{run['id']}:terminal:stopped",
-        payload={"status": "stopped"},
-        request_wake=False,
-    )
     return orchestration
+
+
+def _abandoned_pass(agent_runs, orchestrator, monkeypatch):
+    monkeypatch.setattr(orchestrator, "_now", lambda: "2026-01-01T12:00:00")
+    row = _finished_v2_work(
+        agent_runs, orchestrator, thread="parent", generation="generation",
+        child="child", status="completed",
+    )
+    with closing(orchestrator._conn()) as conn, conn:
+        conn.execute(
+            "UPDATE agent_orchestrations SET status = 'running', parent_state = 'running', "
+            "lease_owner = 'old-pass', lease_expires_at = '2026-01-01T12:02:00', "
+            "updated_at = '2026-01-01T12:00:00' WHERE id = ?",
+            (row["id"],),
+        )
+    monkeypatch.setattr(orchestrator, "_now", lambda: "2026-01-01T12:10:00")
+    return row["id"]
+
+
+def test_abandoned_parent_settles_once_without_restart(tmp_path, reload_for_data_dir, monkeypatch):
+    from row_bot.buddy import events
+
+    agent_runs, orchestrator = _modules(tmp_path, reload_for_data_dir)
+    oid = _abandoned_pass(agent_runs, orchestrator, monkeypatch)
+    emitted = []
+
+    def capture(event_type, *, payload, **kwargs):
+        emitted.append((event_type, payload["orchestration_id"]))
+
+    monkeypatch.setattr(events, "emit_buddy_event", capture)
+    [event] = orchestrator.pending_thread_events(oid)
+    assert event.kind == "child_terminal"
+    assert orchestrator.get_thread_orchestration_activity()["parent"]["state"] == "terminal"
+    assert orchestrator.get_orchestration(oid)["status"] == "running"
+
+    assert orchestrator.settle_finished_orchestrations() == 1
+    settled = orchestrator.get_orchestration(oid)
+    assert settled["status"] == settled["parent_state"] == "completed"
+    assert settled["completed_at"]
+    assert settled["lease_owner"] == settled["lease_expires_at"] == settled["wake_requested_at"] == ""
+    assert orchestrator.pending_thread_events(oid) == []
+    [message] = orchestrator.list_messages(oid, kinds=["event.child_terminal"])
+    assert message["delivery_status"] == "delivered"
+    assert message["delivered_at"] == message["consumed_at"] == settled["completed_at"]
+
+    monkeypatch.setattr(orchestrator, "_now", lambda: "2026-01-01T12:11:00")
+    assert orchestrator.settle_finished_orchestrations() == 0
+    assert orchestrator.get_orchestration(oid) == settled
+    assert orchestrator.list_messages(oid, kinds=["event.child_terminal"]) == [message]
+    assert emitted == [(events.BuddyEventType.ORCHESTRATION_DONE, oid)]
+
+
+def test_late_parent_failure_cannot_reopen_settled_pass(tmp_path, reload_for_data_dir, monkeypatch):
+    agent_runs, orchestrator = _modules(tmp_path, reload_for_data_dir)
+    monkeypatch.setattr(orchestrator, "_now", lambda: "2026-01-01T12:00:00")
+    row = _finished_v2_work(
+        agent_runs, orchestrator, thread="parent", generation="generation",
+        child="child", status="completed",
+    )
+    settlements = []
+
+    def late_failure(parent, *_args):
+        with closing(orchestrator._conn()) as conn, conn:
+            conn.execute(
+                "UPDATE agent_orchestrations SET lease_expires_at = '2026-01-01T12:02:00' "
+                "WHERE id = ?", (parent["id"],),
+            )
+        monkeypatch.setattr(orchestrator, "_now", lambda: "2026-01-01T12:10:00")
+        settlements.append(orchestrator.settle_finished_orchestrations())
+        raise RuntimeError("Late parent failure")
+
+    orchestrator.set_test_executors(parent=late_failure)
+    try:
+        orchestrator.arm_parent_wait(row["id"], continuation_state={})
+        final = orchestrator.wait_for_parent(row["id"], minimum_attempts=1)
+    finally:
+        orchestrator.set_test_executors()
+    assert settlements == [1]
+    assert final["status"] == final["parent_state"] == "completed"
+    assert final["error_message"] == ""
+
+
+@pytest.mark.parametrize("guard", [
+    "live_lease", "recent", "running_child", "parent_approval", "child_approval",
+    "parent_steering", "stop_requested", "goal_continuation", "workflow_continuation",
+])
+def test_unfinished_parent_stays_active(tmp_path, reload_for_data_dir, monkeypatch, guard):
+    import row_bot.tasks as tasks
+
+    agent_runs, orchestrator = _modules(tmp_path, reload_for_data_dir)
+    oid = _abandoned_pass(agent_runs, orchestrator, monkeypatch)
+    if guard == "live_lease":
+        with closing(orchestrator._conn()) as conn, conn:
+            conn.execute(
+                "UPDATE agent_orchestrations SET lease_expires_at = '2026-01-01T12:11:00' "
+                "WHERE id = ?", (oid,),
+            )
+    elif guard == "recent":
+        monkeypatch.setattr(orchestrator, "_now", lambda: "2026-01-01T12:04:00")
+    elif guard == "running_child":
+        with closing(orchestrator._conn()) as conn, conn:
+            conn.execute("UPDATE agent_runs SET status = 'running' WHERE id = 'child'")
+    elif guard in {"parent_approval", "child_approval"}:
+        parent = guard == "parent_approval"
+        tasks.create_approval_request(
+            run_id="parent" if parent else "child", task_id="",
+            step_id=f"orchestration:{oid}" if parent else "agent_interrupt",
+            message="Continue?", parent_thread_id="parent",
+            agent_run_id="" if parent else "child",
+            resume_kind="parent_orchestration" if parent else "agent_run",
+        )
+    else:
+        orchestrator.record_thread_event(
+            oid, kind=guard, content="Pending input", source_event_id=guard, request_wake=False,
+        )
+    before = orchestrator.get_orchestration(oid)
+    pending = orchestrator.pending_thread_events(oid)
+    assert orchestrator.settle_finished_orchestrations() == 0
+    assert orchestrator.get_orchestration(oid) == before
+    assert orchestrator.pending_thread_events(oid) == pending
+    assert orchestrator.get_thread_orchestration_activity(["parent"])["parent"]["state"] == "active"
 
 
 def test_restart_settles_finished_agent_work_the_conversation_has_moved_past(
