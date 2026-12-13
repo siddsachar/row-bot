@@ -101,7 +101,7 @@ function serverTypeName(
 ) {
   return (
     page?.profiles.find((profile) => profile.id === id)?.name ??
-    humanizeToken(id)
+    (id === 'rapid_mlx' ? 'Rapid-MLX' : humanizeToken(id))
   );
 }
 function urlHost(url: string) {
@@ -809,6 +809,9 @@ export default function ProviderConfiguration(
         {hostName ? possessive(hostName) : "your host's"} network.
       </p>
     ) : null;
+  const types = serverTypes(page);
+  const savedTypeMissing =
+    state.existing && !types.some((type) => type.value === fields.profile);
   const serverType = (
     <Field label="Server type">
       <Select
@@ -816,7 +819,12 @@ export default function ProviderConfiguration(
         disabled={locked || state.existing}
         onChange={(event) => field('profile', event.target.value)}
       >
-        {serverTypes(page).map((type) => (
+        {savedTypeMissing && (
+          <option value={fields.profile}>
+            {serverTypeName(page, fields.profile)}
+          </option>
+        )}
+        {types.map((type) => (
           <option key={type.value} value={type.value}>
             {type.label}
           </option>

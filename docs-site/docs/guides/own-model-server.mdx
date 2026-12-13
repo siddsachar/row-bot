@@ -5,7 +5,7 @@ description: "Connect Ollama, llama.cpp, vLLM or LM Studio as a custom endpoint,
 
 # Use Your Own Model Server
 
-Row-Bot can use models that run on a computer you control, such as a desktop with a good graphics card, through a **custom endpoint**. Row-Bot talks to it the way it talks to OpenAI, through the server's OpenAI-compatible API. Ollama, llama.cpp (`llama-server`), vLLM and LM Studio all have one, and so do LocalAI, LiteLLM, SGLang and oMLX.
+Row-Bot can use models that run on a computer you control, such as a desktop with a good graphics card, through a **custom endpoint**. Row-Bot talks to it the way it talks to OpenAI, through the server's OpenAI-compatible API. Ollama, llama.cpp (`llama-server`), vLLM and LM Studio all have one, and so do LocalAI, LiteLLM, SGLang, oMLX and Rapid-MLX.
 
 On this page, **your model server** is the computer that runs the models. **Your Row-Bot** may run somewhere else: the desktop app on a laptop, Docker on a home server, or a hosted Row-Bot on the internet.
 
@@ -81,6 +81,11 @@ vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --max-model-len 32768 --ap
 - Start the LiteLLM proxy with your models in its config file (`litellm --config config.yaml`). It listens on port 4000. **Base URL:** `http://127.0.0.1:4000/v1`. **Server type:** **LiteLLM**.
 - Turn on **API key required** and paste the proxy's key: its master key, or a virtual key you made for Row-Bot. It is not the key of a provider behind the proxy; those stay in LiteLLM's config.
 - The model picker lists the model names from LiteLLM's config.
+
+### Rapid-MLX and oMLX
+
+- Choose **Rapid-MLX** on macOS for an Apple Silicon server started with `rapid-mlx serve <model>` (usual base URL `http://localhost:8000/v1`), or **oMLX** for the oMLX server. The Rapid-MLX profile sends messages as OpenAI content parts, so images reach vision models; the oMLX profile sends plain text.
+- Turn on **API key required** if you started Rapid-MLX with `--api-key`. Rapid-MLX sets the model's context size on the server.
 
 ## Reach It From Anywhere
 

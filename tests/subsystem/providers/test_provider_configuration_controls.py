@@ -31,6 +31,49 @@ def execute(value, **kwargs):
         validate=kwargs.get("validate", lambda: None), validate_review=kwargs.get("validate_review", lambda _: None))
 
 
+@pytest.mark.platform
+@pytest.mark.parametrize(("platform", "offered"), [("darwin", True), ("linux", False), ("win32", False)])
+def test_rapid_mlx_picker_is_macos_only_and_saved_endpoints_still_load(store, monkeypatch, platform, offered):
+    monkeypatch.setattr(controls, "sys", SimpleNamespace(platform=platform))
+    custom.save_custom_endpoint(
+        {"id": "synthetic", "profile": "rapid_mlx", "base_url": "http://127.0.0.1:8000/v1"},
+        manage_secret=False,
+    )
+
+    page = controls.read_provider_configuration()
+    profiles = {profile["id"]: profile["name"] for profile in page.profiles}
+    assert profiles.get("rapid_mlx") == ("Rapid-MLX" if offered else None)
+    assert profiles["omlx"] == "oMLX"
+    assert page.items[0].fields.profile == "rapid_mlx"
+
+    changed = {**asdict(page.items[0].fields), "display_name": "Renamed endpoint"}
+    execute(command("provider.endpoint.save", changed))
+    saved = controls.read_provider_configuration().items[0].fields
+    assert saved.display_name == "Renamed endpoint"
+    assert saved.profile == "rapid_mlx"
+
+
+@pytest.mark.platform
+def test_create_rapid_mlx_endpoint_on_macos(store, monkeypatch):
+    monkeypatch.setattr(controls, "sys", SimpleNamespace(platform="darwin"))
+
+    result = execute(command("provider.endpoint.create", {**fields(), "profile": "rapid_mlx"}))
+
+    assert result["status"] == "completed"
+    assert custom.get_custom_endpoint("synthetic")["profile"] == "rapid_mlx"
+
+
+@pytest.mark.platform
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_create_rapid_mlx_endpoint_rejected_off_macos(store, monkeypatch, platform):
+    monkeypatch.setattr(controls, "sys", SimpleNamespace(platform=platform))
+
+    with pytest.raises(config.ProviderConfigError, match="invalid_provider_configuration"):
+        execute(command("provider.endpoint.create", {**fields(), "profile": "rapid_mlx"}))
+
+    assert custom.get_custom_endpoint("synthetic") is None
+
+
 def test_saved_editor_no_network_or_secret_reads_and_preserves_unowned_metadata(store, monkeypatch):
     import httpx
     monkeypatch.setattr(httpx, "get", lambda *_a, **_k: pytest.fail("No implicit network"))

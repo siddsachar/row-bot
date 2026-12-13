@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 import sqlite3
 import stat
+import sys
 import time
 from urllib.parse import urlsplit
 
@@ -58,6 +59,10 @@ class ProviderConfigurationPage:
     total: int
     next_cursor: str | None
     profiles: tuple[dict[str, str], ...]
+
+
+def _profile_offered(profile: str) -> bool:
+    return profile != "rapid_mlx" or sys.platform == "darwin"
 
 
 def _text(value, maximum, *, empty=False):
@@ -172,7 +177,11 @@ def read_provider_configuration(*, query: str = "", cursor: str | None = None, l
         used += size
     end = offset + len(items)
     continuation = base64.urlsafe_b64encode(json.dumps([revision, query, end]).encode()).decode() if end < len(matches) else None
-    profiles = tuple({"id": key, "name": str(value["display_name"])} for key, value in custom.CUSTOM_ENDPOINT_PROFILES.items())
+    profiles = tuple(
+        {"id": key, "name": str(value["display_name"])}
+        for key, value in custom.CUSTOM_ENDPOINT_PROFILES.items()
+        if _profile_offered(key)
+    )
     return ProviderConfigurationPage(1, revision, tuple(items), len(matches), continuation, profiles)
 
 
@@ -183,6 +192,8 @@ def review_provider_configuration(operation: str, expected_revision: str, payloa
         raise ProviderConfigError("revision_conflict")
     if operation in {"provider.endpoint.create", "provider.endpoint.save"}:
         fields, endpoint = _fields(payload)
+        if operation == "provider.endpoint.create" and not _profile_offered(fields.profile):
+            raise ProviderConfigError("invalid_provider_configuration")
         # On a hosted server, an address on the host's private network needs the owner's OK (H16).
         endpoint_addresses.check_new_address(endpoint["base_url"], allow_private=fields.allow_private_address)
         old = next((item for item in cfg["custom_endpoints"] if isinstance(item, dict) and item.get("id") == fields.endpoint_id), None)
