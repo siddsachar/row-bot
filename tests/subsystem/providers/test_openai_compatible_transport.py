@@ -1757,7 +1757,7 @@ def test_a_routers_provider_error_keeps_the_upstream_reason_and_reads_as_too_lon
         list(model.stream([HumanMessage(content="hi")])) if stream else model.invoke([HumanMessage(content="hi")])
 
     message = str(raised.value)
-    assert 'Provider returned error (CoreWeave: {"message":"Invalid request"' in message
+    assert 'Provider returned error ⟦upstream CoreWeave: {"message":"Invalid request"' in message
     assert '"details":{"type":"context_length","limit":1048576,"actual":1055622}' in message
     assert "sk-or-v1-" not in message and "user_fixture" not in message
     assert agent._is_context_overflow_error(raised.value), "Row-Bot's overflow recovery takes it"

@@ -172,6 +172,6 @@ def test_an_upstream_refusal_as_too_long_reads_as_too_long(openrouter_api):
     with pytest.raises(RuntimeError) as raised:
         _model("deepseek/deepseek-v4.1-flash").invoke([HumanMessage(content=PROMPT)])
 
-    assert str(raised.value).startswith("Provider returned error (CoreWeave: ")
+    assert str(raised.value).startswith("Provider returned error ⟦upstream CoreWeave: ")
     assert agent._is_context_overflow_error(raised.value)
     assert PROMPT not in str(raised.value)

@@ -1661,7 +1661,8 @@ def _raise_for_status(response: Any, endpoint: dict[str, Any]) -> None:
 def _upstream_reason(error: dict[str, Any]) -> str:
     """The reason a router such as OpenRouter keeps behind "Provider returned error": the upstream provider's name
     and its own reply (``error.metadata``), secrets, local paths and emails taken out (F2, 13 Dec: a request over the
-    window read only "Provider returned error", so it was not seen as too long)."""
+    window read only "Provider returned error", so it was not seen as too long). For the person and the log only:
+    a run's stored error drops it (``agent_runs.finish_agent_run``)."""
     metadata = error.get("metadata")
     if not isinstance(metadata, dict):
         return ""
@@ -1670,10 +1671,9 @@ def _upstream_reason(error: dict[str, Any]) -> str:
     provider = str(metadata.get("provider_name") or "")
     if not raw and not provider:
         return ""
-    from row_bot.evolution import redact_text
+    from row_bot.providers.transports.openrouter_errors import upstream_reason
 
-    reason = " ".join(redact_text(raw).split())[:_UPSTREAM_REASON_LIMIT]
-    return f" ({provider}: {reason})" if provider and reason else f" ({provider or reason})"
+    return upstream_reason(provider, raw, limit=_UPSTREAM_REASON_LIMIT)
 
 
 def _safe_response_text(response: Any) -> str:
