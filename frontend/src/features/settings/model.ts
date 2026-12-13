@@ -300,7 +300,7 @@ export const settingsRows: SettingsRow[] = [
     keywords: 'notify alerts sound toast workflow finished timer approval',
   },
   {
-    leaf: 'preferences',
+    leaf: 'knowledge',
     anchor: 'dream-cycle',
     label: 'Dream Cycle',
     keywords: 'overnight tidy-up background consolidation hours',
@@ -728,6 +728,13 @@ export const settingsRows: SettingsRow[] = [
     label: 'Install stats',
     keywords:
       'share install stats privacy telemetry statistics analytics install count delete what was sent',
+  },
+  {
+    leaf: 'system',
+    anchor: 'connection-checks',
+    label: 'Check connections every hour',
+    keywords:
+      'hourly connection checks network diagnosis monitor internet providers accounts privacy',
   },
   {
     leaf: 'system',
