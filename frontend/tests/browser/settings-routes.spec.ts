@@ -916,6 +916,9 @@ test('Memory says its saved settings are loading while they are slow, then shows
   });
   await expect(loading).toBeVisible();
   await screenshot(page, info, 'memory-settings-loading');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await screenshot(page, info, 'memory-settings-loading-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
   release();
   await expect(
     page.getByRole('region', { name: 'Overnight tidy-up', exact: true }),
