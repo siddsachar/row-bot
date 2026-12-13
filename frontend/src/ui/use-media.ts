@@ -18,3 +18,14 @@ export function useMedia(query: string): boolean {
   }, [query]);
   return matches;
 }
+
+/**
+ * A touch-first device: a phone, or a tablet with no trackpad or mouse. Its
+ * keyboard's Return adds a line and Send sends. A tablet with a trackpad or a
+ * touchscreen laptop has a fine pointer, so it keeps Enter to send.
+ */
+export function useTouchFirst(): boolean {
+  const coarse = useMedia('(hover: none) and (pointer: coarse)');
+  const fine = useMedia('(any-pointer: fine)');
+  return coarse && !fine;
+}

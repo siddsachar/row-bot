@@ -300,7 +300,7 @@ export const settingsRows: SettingsRow[] = [
     keywords: 'notify alerts sound toast workflow finished timer approval',
   },
   {
-    leaf: 'preferences',
+    leaf: 'knowledge',
     anchor: 'dream-cycle',
     label: 'Dream Cycle',
     keywords: 'overnight tidy-up background consolidation hours',
@@ -351,8 +351,8 @@ export const settingsRows: SettingsRow[] = [
   {
     leaf: 'proactive',
     anchor: 'quiet-hours',
-    label: 'Quiet hours',
-    keywords: 'night do not disturb focus',
+    label: 'Do not disturb',
+    keywords: 'night do not disturb focus quiet hours',
   },
   {
     leaf: 'proactive',
@@ -418,9 +418,10 @@ export const settingsRows: SettingsRow[] = [
   },
   {
     leaf: 'models',
-    anchor: 'custom-endpoints',
-    label: 'Custom endpoints',
-    keywords: 'base url openai compatible self-hosted',
+    // Added from Connected's Add a provider › Your server; saved ones list just below.
+    anchor: 'connections',
+    label: 'Your servers',
+    keywords: 'custom endpoints base url openai compatible self-hosted',
   },
   {
     leaf: 'models',
@@ -728,6 +729,13 @@ export const settingsRows: SettingsRow[] = [
     label: 'Install stats',
     keywords:
       'share install stats privacy telemetry statistics analytics install count delete what was sent',
+  },
+  {
+    leaf: 'system',
+    anchor: 'connection-checks',
+    label: 'Check connections every hour',
+    keywords:
+      'hourly connection checks network diagnosis monitor internet providers accounts privacy',
   },
   {
     leaf: 'system',
