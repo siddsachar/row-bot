@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import platform
+import re
 from typing import Any, Literal
 
 from langchain_core.tools import StructuredTool
@@ -103,6 +104,23 @@ def _setup() -> None:
     raise ComputerError(message, fix=fix, code=f"setup_{state.code.value}")
 
 
+# A Save or Save As dialog (Windows' own, macOS's sheet): browsing its folder list cost minutes (R24).
+SAVE_DIALOG_LINE = ("A Save dialog: click the File name box, type the full path, then press Enter; don't browse "
+                    "the folder list.")
+_SAVE_TITLE = re.compile(r"^\s*save(?:\s+as)?\s*$", re.IGNORECASE)
+_FILE_NAME_BOX = re.compile(r"^\s*(?:file\s*name|save\s+as)\s*:?\s*$", re.IGNORECASE)
+
+
+def _save_dialog(shot: Any) -> bool:
+    """A Save dialog: its own window ("Save As"), or a file-name box beside a Save button (macOS's sheet)."""
+
+    if _SAVE_TITLE.match(shot.window.title or ""):
+        return True
+    labels = shot.labels()
+    return (any(_FILE_NAME_BOX.match(label) for label in labels)
+            and any(label.strip().casefold() == "save" for label in labels))
+
+
 def _result(done: str, shot: Any, thread_id: str) -> str:
     """What the model reads after an action (the picture goes with it when the model sees images)."""
 
@@ -112,6 +130,8 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
     window = shot.window
     head = (f'{done}\n{window.app} · "{window.title[:90]}" · screenshot {shot.size[0]}×{shot.size[1]}'
             + ("" if sees else " (no picture: this model reads the controls below)"))
+    if _save_dialog(shot):
+        head += "\n" + SAVE_DIALOG_LINE
     budget = (TEXT_BUDGET_WITH_PICTURE if sees else TEXT_BUDGET_WITHOUT_PICTURE) - len(head) - 12
     controls = shot.controls(max(0, budget))
     if sees:
@@ -357,8 +377,11 @@ def computer_record(action: str, minutes: int = 0, beat: str = "live", note: str
 
 DESCRIPTION = (
     "Use an app on this computer with the real mouse and keyboard while the person watches (Esc stops you); only "
-    "for a task on the desktop. Start with list_apps, then screenshot or open_app with app=. Each action returns what it did, the "
-    "window's controls with their x,y and, if you see images, its picture: check it before the next step. "
+    "for a task on the desktop. Don't use it to click or read the Row-Bot you're running in (its chats, panels, "
+    "outputs or files); tell the person where to open it. Recording the screen, and driving a separate demo "
+    "copy of Row-Bot, are fine. Start with list_apps, then "
+    "screenshot or open_app with app=. Each action returns what it did, the window's controls with their x,y "
+    "and, if you see images, its picture: check it before the next step. "
     "x,y are in the latest screenshot. Click a field before you type. For websites use the browser tools "
     "unless the person asks for their own browser."
 )

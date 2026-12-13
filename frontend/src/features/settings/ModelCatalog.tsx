@@ -243,6 +243,7 @@ export default function ModelCatalog({
         </label>
         {!fixed && (
           <Select
+            className="settings-picker-select"
             aria-label="Provider"
             value={provider}
             onChange={(event) => setProvider(event.target.value)}
@@ -310,13 +311,13 @@ export default function ModelCatalog({
                 <div className="settings-catalog-row-text">
                   <strong>{item.display_name}</strong>
                   <small>
-                    {item.total} {surfaceLabel.toLowerCase()} model
-                    {item.total === 1 ? '' : 's'} · {item.ready} ready
+                    {item.ready} of {item.total} {surfaceLabel.toLowerCase()}{' '}
+                    model{item.total === 1 ? '' : 's'} ready
                     {item.pinned > 0 ? ` · ${item.pinned} starred` : ''}
                   </small>
                 </div>
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   aria-label={`Open ${item.display_name}`}
                   onClick={() => setProvider(item.provider_id)}
                 >

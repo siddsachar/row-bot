@@ -215,3 +215,8 @@ def desktop_save_and_tear_off_rounds(webview: Any, script: Any, report: dict[str
         })
     report["rounds"] = rounds
     report["windows"] = len(webview.windows)
+
+
+def opened_address(webview: Any, script: Any, report: dict[str, Any]) -> None:
+    """The address the main window opened (R5: its sign-in came in the script's pipe)."""
+    report["main_url"] = webview.windows[0].url
