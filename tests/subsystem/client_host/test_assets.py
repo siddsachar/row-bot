@@ -72,7 +72,11 @@ def test_dual_host_cache_history_and_private_manifest(build: Path) -> None:
     assert "object-src 'none'" in shell.headers["content-security-policy"]
     directives = dict(part.strip().split(' ', 1) for part in shell.headers["content-security-policy"].split(';') if part.strip())
     assert directives['media-src'].split() == ["'self'", 'blob:']
-    # Inline PDF attachments: same-origin blob frames only, no plugins.
+    # The app refuses every frame, its own origin's too: generated pages, app views and
+    # published decks are served from this origin, and must never frame approval cards.
+    assert directives['frame-ancestors'].split() == ["'none'"]
+    assert shell.headers["x-frame-options"] == "DENY"
+    # Inline PDF attachments come from their own address, framed same-origin; no plugins.
     assert directives['frame-src'].split() == ["'self'", 'blob:', 'https://www.youtube-nocookie.com']
     assert directives['object-src'].split() == ["'none'"]
     # The page reaches only its own origin: Live voice providers are relayed by the host.

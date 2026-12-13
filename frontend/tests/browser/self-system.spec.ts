@@ -31,7 +31,7 @@ test('a how-to links each setting to its row, cites its guide, and Row-Bot’s c
     'How do I change when the dream cycle runs? self guide fixture',
   );
   const chip = page.getByRole('link', {
-    name: 'Preferences › Dream Cycle',
+    name: 'Memory › Dream Cycle',
     exact: true,
   });
   await expect(chip).toBeVisible();
@@ -70,11 +70,165 @@ test('a how-to links each setting to its row, cites its guide, and Row-Bot’s c
 
   // The chip opens the row in place, as Settings' own search does.
   await chip.click();
-  await expect(page).toHaveURL(/\/app-v2\/settings\/preferences#dream-cycle$/);
+  await expect(page).toHaveURL(/\/app-v2\/settings\/knowledge#dream-cycle$/);
   await expect(
     page.locator('[data-setting-anchor="dream-cycle"]').first(),
   ).toBeVisible();
   await bothThemes(page, testInfo, 'self-chip-opened');
+});
+
+test('a cited guide opens at once while the page is busy with background reads', async ({
+  page,
+}) => {
+  await newConversation(page);
+  await send(
+    page,
+    'How do I change when the dream cycle runs? self guide fixture',
+  );
+  const card = page.getByRole('group', { name: 'Changed Dream Cycle' });
+  await expect(card).toContainText('Changed Dream Cycle to 2:00–6:00');
+  // A busy page: the shell's background reads (approvals, processes,
+  // recordings, Learning…) are asked for again and again, so they use up
+  // their budget and wait their turn.
+  await page.evaluate(async () => {
+    for (let round = 0; round < 12; round += 1) {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  });
+  // The person clicked the guide: it opens at once, never behind them.
+  await page
+    .getByRole('button', {
+      name: 'Settings: Preferences › Overnight Tidy-Up',
+      exact: true,
+    })
+    .click();
+  const sheet = page.getByRole('dialog', {
+    name: 'Settings: Preferences › Overnight Tidy-Up',
+  });
+  await expect(
+    sheet.locator('[data-guide-section="overnight-tidy-up"]'),
+  ).toBeVisible({ timeout: 3000 });
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  // The hours go back, so the next test starts from 1:00–5:00.
+  await card
+    .getByRole('button', { name: 'Undo: back to 1:00–5:00', exact: true })
+    .click();
+  await expect(
+    page.getByRole('group', { name: 'Undone: Dream Cycle' }),
+  ).toBeVisible();
+});
+
+async function lookFixture(page: Page, state: 'keep' | 'release') {
+  const token = process.env.ROW_BOT_BROWSER_CONTROL_TOKEN;
+  const base = process.env.ROW_BOT_BROWSER_BASE_URL;
+  if (!token || !base) throw new Error('Use the isolated browser runner');
+  const response = await page.request.post(`/__look_fixture/${state}`, {
+    headers: { 'X-Fixture-Token': token, Origin: new URL(base).origin },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
+test('the look changed from a chat shows at once, and Undo puts it back', async ({
+  page,
+}, testInfo) => {
+  const html = page.locator('html');
+  await lookFixture(page, 'keep');
+  try {
+    for (const [width, height, size] of [
+      [1440, 900, 'desktop'],
+      [390, 844, 'phone'],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await newConversation(page);
+      await expect(html).toHaveAttribute('data-theme', 'light');
+      await send(page, 'Switch to dark mode look change fixture');
+      const card = page.getByRole('group', { name: 'Changed Light or dark' });
+      await expect(card).toContainText('Changed Light or dark to Dark');
+      // The server's live update, not a reload: the window follows the saved look.
+      await expect(html).toHaveAttribute('data-theme', 'dark');
+      await screenshot(page, testInfo, `look-from-chat-${size}-dark`);
+
+      await card
+        .getByRole('button', { name: 'Undo: back to Light', exact: true })
+        .click();
+      await expect(
+        page.getByRole('group', { name: 'Undone: Light or dark' }),
+      ).toBeVisible();
+      await expect(html).toHaveAttribute('data-theme', 'light');
+      await screenshot(page, testInfo, `look-undone-${size}-light`);
+    }
+  } finally {
+    await lookFixture(page, 'release');
+  }
+});
+
+test('a provider not connected yet gets a Connect card that opens it in Models', async ({
+  page,
+}, testInfo) => {
+  // A shard's specs share one server: a key another spec saved would show OpenAI connected.
+  const token = process.env.ROW_BOT_BROWSER_CONTROL_TOKEN;
+  const base = process.env.ROW_BOT_BROWSER_BASE_URL;
+  if (!token || !base) throw new Error('Use the isolated browser runner');
+  const cleared = await page.request.post(
+    '/__p4_fixture/provider-credentials/none',
+    { headers: { 'X-Fixture-Token': token, Origin: new URL(base).origin } },
+  );
+  expect(cleared.ok(), await cleared.text()).toBe(true);
+  for (const [width, height, size] of [
+    [1440, 900, 'desktop'],
+    [390, 844, 'phone'],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await newConversation(page);
+    await send(page, 'Use GPT-5.5 connect provider fixture');
+    const card = page.getByRole('group', { name: 'Connect OpenAI API' });
+    await expect(card).toContainText('Your key never appears in this chat');
+    await bothThemes(page, testInfo, `connect-provider-card-${size}`);
+    await card.getByRole('button', { name: 'Connect OpenAI API' }).click();
+    await expect(page).toHaveURL(/\/settings\/models\?provider=openai$/);
+    const sheet = page.getByRole('dialog', { name: 'OpenAI API' });
+    // The form, once the key's status has loaded: never the loading bars.
+    await expect(
+      sheet.getByRole('heading', { name: 'OpenAI API key' }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(sheet.getByRole('textbox', { name: 'API key' })).toBeVisible();
+    await expect(sheet.getByRole('status', { name: /Loading/ })).toHaveCount(0);
+    await bothThemes(page, testInfo, `connect-provider-sheet-${size}`);
+  }
+});
+
+test('a chat made stricter from the chat shows its new level at once', async ({
+  page,
+}, testInfo) => {
+  for (const [width, height, size] of [
+    [1440, 900, 'desktop'],
+    [390, 844, 'phone'],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await newConversation(page);
+    if (size === 'desktop') {
+      // The chat starts on Auto, chosen in its level menu.
+      await page.getByRole('button', { name: /^Approvals: / }).click();
+      await page.getByRole('menuitem', { name: /^Auto/ }).click();
+      await expect(
+        page.getByRole('button', { name: 'Approvals: Auto' }),
+      ).toBeVisible();
+    }
+    await send(page, 'Make this chat ask first stricter level fixture');
+    await expect(
+      page.getByText('This chat is on Ask now', { exact: false }),
+    ).toBeVisible();
+    if (size === 'desktop') {
+      // The level menu follows the saved level, without a reload.
+      await expect(
+        page.getByRole('button', { name: 'Approvals: Ask' }),
+      ).toBeVisible();
+    }
+    await bothThemes(page, testInfo, `stricter-level-${size}`);
+  }
 });
 
 test('a setting change is asked in words, with its row and Not now', async ({

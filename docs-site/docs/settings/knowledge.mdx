@@ -1,6 +1,6 @@
 ---
 title: "Settings: Memory"
-description: "Turn remembering on or off, check graph health, configure the wiki vault, and delete all knowledge in Settings › Memory."
+description: "Turn remembering on or off, set the overnight Dream Cycle, check graph health, configure the wiki vault, and delete all knowledge in Settings › Memory."
 ---
 
 import Screenshot from '@site/src/components/Screenshot';
@@ -19,6 +19,10 @@ Open **Settings**, then choose **Memory** in the **Knowledge** group, or search 
 
 **Enable Memory** decides whether Row-Bot saves useful facts from conversations and recalls them later. A link opens Home › Knowledge to manage what is saved.
 
+## Overnight Tidy-Up
+
+**Dream Cycle** tidies memory while you are away: it merges duplicates, enriches thin memories and infers missing links. Choose the **Hours** it may run (start and end hour). [Learning](/docs/learning/) works in the same hours. Its runs appear in Monitor's **History**, and Home › Knowledge can run it at any time. **Review memory**, above it, is a clean-up you run yourself and approve change by change.
+
 ## Graph Health
 
 **Graph health** counts your **Memories**, how many **Connected groups** they form, and how many **Unconnected memories** stand alone. A memory graph thumbnail opens Home › Knowledge. Many unconnected memories usually means Dream Cycle or a review would help.
@@ -33,7 +37,6 @@ Open **Settings**, then choose **Memory** in the **Knowledge** group, or search 
 
 ## Related Settings
 
-- Dream Cycle's hours are in **Settings › Preferences › Overnight tidy-up**.
 - Where memory and document search runs, and its search model, are in **Settings › Documents**.
 
 ## Common Workflow
@@ -49,7 +52,7 @@ Memories live in local Row-Bot data. They are sent to a model provider only as r
 
 ## Privacy And Safety
 
-The wiki vault is a folder other software can read or sync; treat it as an export. Deleting all knowledge cannot be undone without a backup.
+Dream Cycle works on local memory and uses your chosen model when it needs one, which may be a hosted provider. The wiki vault is a folder other software can read or sync; treat it as an export. Deleting all knowledge cannot be undone without a backup.
 
 ## Control-Level Reference
 
@@ -59,4 +62,5 @@ The [generated Settings Controls reference](/docs/reference/generated/settings-c
 
 - If recall feels stale, rebuild the memory index in Settings › Documents.
 - If Row-Bot remembers something wrong, edit or archive the memory in Home › Knowledge.
-- If Dream Cycle is noisy, change its hours or turn it off in Settings › Preferences.
+- If Dream Cycle is noisy, change its hours or turn it off under **Overnight tidy-up**.
+- If Dream Cycle never runs, check that it is on and that its hours include times your computer is awake.

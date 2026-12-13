@@ -872,6 +872,9 @@ export class HttpTransport implements ClientTransport {
   saveVideoBrand(brand: VideoBrand) {
     return wire.saveVideoBrand(this.base, this.session(), brand);
   }
+  appearance(signal?: AbortSignal) {
+    return wire.getAppearance(this.base, this.session(), signal);
+  }
   saveAppearance(choice: wire.AppearancePreference) {
     return wire.saveAppearance(this.base, this.session(), choice);
   }
@@ -4096,6 +4099,14 @@ export class HttpTransport implements ClientTransport {
   }
   createSaveOffer(body: wire.SaveOfferRequest, signal?: AbortSignal) {
     return wire.createSaveOffer(this.base, this.session(), body, signal);
+  }
+  attachmentFrame(reference: string, signal?: AbortSignal) {
+    return wire.createAttachmentFrame(
+      this.base,
+      this.session(),
+      reference,
+      signal,
+    );
   }
   saveAttachmentExport(reference: string, signal?: AbortSignal) {
     return wire.saveAttachmentExport(
