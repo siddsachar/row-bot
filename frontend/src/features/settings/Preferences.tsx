@@ -1,8 +1,5 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { SettingsSnapshot } from '../../api/types';
-import MemoryReviewDialog from '../knowledge/MemoryReviewDialog';
-import type { MemoryReviewIO } from '../knowledge/memory-review-io';
-import { usePhone } from '../../ui/on-your-computer';
 import {
   PreferencesSnapshotPanel,
   type SettingsMutationIO,
@@ -19,7 +16,6 @@ export default function Preferences({
   showUpdateControls = false,
   part = 'preferences',
   host = null,
-  reviewIO,
 }: {
   snapshot?: SettingsSnapshot['preferences'];
   mutation?: SettingsMutationIO | null;
@@ -28,12 +24,7 @@ export default function Preferences({
   part?: 'preferences' | 'updates' | 'data';
   /** The hosting company that runs this Row-Bot (H13), when Row-Bot knows it. */
   host?: SettingsSnapshot['system']['hosted_by'];
-  /** Review memory, offered beside the Dream Cycle's overnight tidy-up. */
-  reviewIO?: MemoryReviewIO;
 }) {
-  const [reviewing, setReviewing] = useState(false);
-  // Review memory is clean-up, which is on the computer (B4, D12 A).
-  const review = usePhone() ? undefined : reviewIO;
   return (
     <div className={`stack settings-preferences settings-${part}`}>
       {snapshot && mutation ? (
@@ -43,17 +34,9 @@ export default function Preferences({
           showUpdateControls={showUpdateControls}
           part={part}
           host={host}
-          onReviewMemory={review ? () => setReviewing(true) : undefined}
         />
       ) : (
         snapshotState
-      )}
-      {review && (
-        <MemoryReviewDialog
-          open={reviewing}
-          onOpenChange={setReviewing}
-          io={review}
-        />
       )}
     </div>
   );

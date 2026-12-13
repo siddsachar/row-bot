@@ -90,7 +90,7 @@ it('starts with recent conversations and commands, then ranks one search across 
   const row = screen.getByRole('option', { name: /^Dream Cycle/ });
   fireEvent.click(row);
   expect(onOpenSetting).toHaveBeenLastCalledWith(
-    '/settings/preferences#dream-cycle',
+    '/settings/knowledge#dream-cycle',
   );
 
   fireEvent.change(field(), { target: { value: 'landing' } });
