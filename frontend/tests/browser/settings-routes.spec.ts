@@ -301,9 +301,9 @@ test('Settings groups list every page, and search finds pages and rows', async (
     .getByRole('link', { name: 'Dream Cycle', exact: true })
     .click();
   await expect(page).toHaveURL(
-    new RegExp(`${settingsPath('preferences')}#dream-cycle$`),
+    new RegExp(`${settingsPath('knowledge')}#dream-cycle$`),
   );
-  await waitForSettings(page, 'Preferences');
+  await waitForSettings(page, 'Memory');
   await expect(
     page.locator('[data-setting-anchor="dream-cycle"]'),
   ).toBeInViewport();
@@ -786,6 +786,85 @@ test('Leaving Tools takes its sections with it (B183)', async ({
     page.getByRole('heading', { name: 'Custom tools', exact: true }),
   ).toHaveCount(0);
   expect(duplicateKeys).toEqual([]);
+});
+
+test('links to Proactive sources, kinds and the wrap open Customise and land on the row (audit #7)', async ({
+  page,
+}, info) => {
+  for (const [anchor, region] of [
+    ['sources', 'Sources'],
+    ['kinds', 'What to bring up'],
+    ['wrap', 'What to bring up'],
+  ] as const) {
+    await page.goto(`/app-v2/settings/proactive#${anchor}`);
+    await waitForSettings(page, 'Proactive');
+    await expect(
+      page.getByRole('region', { name: region, exact: true }),
+    ).toBeInViewport();
+  }
+  await expect(
+    page.getByRole('switch', { name: 'End-of-day wrap' }),
+  ).toBeVisible();
+  await screenshot(page, info, 'proactive-customise-open');
+});
+
+test('the Dream Cycle lives in Memory, and its old address lands on a link to it (audit #9)', async ({
+  page,
+}, info) => {
+  await page.goto('/app-v2/settings/preferences#dream-cycle');
+  await waitForSettings(page, 'Preferences');
+  const link = page.getByRole('link', { name: 'Open Dream Cycle in Memory' });
+  await expect(link).toBeInViewport();
+  await screenshot(page, info, 'dream-cycle-old-address');
+  await link.click();
+  await expect(page).toHaveURL(/\/settings\/knowledge#dream-cycle$/);
+  await waitForSettings(page, 'Memory');
+  const group = page.getByRole('region', {
+    name: 'Overnight tidy-up',
+    exact: true,
+  });
+  await expect(group).toBeInViewport();
+  await expect(
+    group.getByRole('switch', { name: /Dream Cycle/ }),
+  ).toBeVisible();
+  await screenshot(page, info, 'dream-cycle-in-memory');
+});
+
+test('hourly connection checks are switched in Privacy, and Monitor links there (audit #9)', async ({
+  page,
+}, info) => {
+  // Phones have no Monitor (D5): Privacy is where a phone reaches the switch.
+  if (info.project.name.includes('phone')) {
+    await page.goto('/app-v2/settings/system#connection-checks');
+  } else {
+    await page.goto('/app-v2/?tab=monitor');
+    // Details wait behind Show details while everything passes (U38), and
+    // are open while a check needs attention.
+    const show = page.getByRole('button', { name: 'Show details' });
+    const link = page.getByRole('link', { name: 'Open Settings › Privacy' });
+    await expect(show.or(link)).toBeVisible({ timeout: 15_000 });
+    if (await show.isVisible()) await show.click();
+    await expect(
+      page.getByRole('switch', { name: 'Check connections every hour' }),
+    ).toHaveCount(0);
+    await link.scrollIntoViewIfNeeded();
+    await screenshot(page, info, 'connection-checks-monitor');
+    await link.click();
+  }
+  await expect(page).toHaveURL(/\/settings\/system#connection-checks$/);
+  await waitForSettings(page, 'System');
+  const hourly = page
+    .getByRole('region', { name: 'Privacy', exact: true })
+    .getByRole('switch', { name: 'Check connections every hour' });
+  await expect(hourly).toBeInViewport();
+  await expect(hourly).toBeChecked();
+  await screenshot(page, info, 'connection-checks-privacy');
+  await hourly.click();
+  await expect(hourly).not.toBeChecked();
+  await page.reload();
+  await expect(hourly).not.toBeChecked();
+  await hourly.click();
+  await expect(hourly).toBeChecked();
 });
 
 test('Create skills while chatting lives in Skills, and its Learning address lands on a link to it (audit #9)', async ({
