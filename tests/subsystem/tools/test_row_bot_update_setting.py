@@ -710,3 +710,75 @@ def test_a_provider_row_bot_doesnt_know_is_refused(profile, level, person):
     answer = self_settings.change("connect_provider", "acme-llm")
 
     assert answer.startswith("'acme-llm' isn't a provider Row-Bot knows") and "openai" in answer
+
+
+@pytest.fixture
+def local_models(monkeypatch):
+    """Run on this computer, with two models and the build not yet downloaded; starting records it."""
+    from row_bot.application import client_local_runtime
+
+    def row(model_id, name, fit, installed=False):
+        return {"id": model_id, "name": name, "model_ref": f"model:llamacpp:{model_id}", "fit": fit,
+                "installed": installed, "download_bytes": 6_000_000_000}
+
+    state = {"view": {"state": "not_installed", "recommended": "qwen-9b", "build_installed": False,
+                      "failure": None, "models": [row("qwen-9b", "Qwen3.5 9B", "gpu"),
+                                                  row("qwen-27b", "Qwen3.8 27B", "too_big")]},
+             "started": []}
+
+    def install(model_id, download_bytes):
+        state["started"].append((model_id, download_bytes))
+        return {**state["view"], "state": "downloading"}
+
+    monkeypatch.setattr(client_local_runtime, "snapshot", lambda: state["view"])
+    monkeypatch.setattr(client_local_runtime, "install_model", install)
+    return state
+
+
+def test_a_model_to_run_here_is_downloaded_in_the_background_on_the_persons_ok(profile, level, person, local_models):
+    answer = self_settings.change("local_model", "recommended")
+
+    [card] = person["cards"]
+    assert card["label"] == "Download Qwen3.5 9B"
+    assert card["question"].startswith("Download Qwen3.5 9B (") and card["question"].endswith("to run on this computer?")
+    assert "Hugging Face" in card["description"] and "GitHub" in card["description"]
+    assert local_models["started"] == [("qwen-9b", 6_000_000_000)]
+    assert "downloading in the background" in answer and "default_model model:llamacpp:qwen-9b" in answer
+    assert self_settings.parse_undo(answer) is None
+
+
+def test_hands_off_still_asks_the_person_before_a_model_download(profile, level, person, local_models):
+    level("full")
+
+    self_settings.change("local_model", "Qwen3.5 9B")
+
+    assert len(person["cards"]) == 1 and local_models["started"] == [("qwen-9b", 6_000_000_000)]
+
+
+@pytest.mark.parametrize(("value", "words"), [("Qwen3.8 27B", "doesn't fit this computer's memory"),
+                                               ("llama 70b", "Use one of: Qwen3.5 9B, Qwen3.8 27B")])
+def test_a_model_that_cant_run_here_is_refused_before_anyone_is_asked(profile, level, person, local_models,
+                                                                      value, words):
+    answer = self_settings.change("local_model", value)
+
+    assert words in answer and person["cards"] == [] and local_models["started"] == []
+
+
+def test_a_declined_model_download_downloads_nothing(profile, level, person, local_models):
+    person["answer"] = False
+
+    self_settings.change("local_model", "recommended")
+
+    assert local_models["started"] == []
+
+
+def test_a_model_download_without_room_says_so_and_how_to_make_room(profile, level, person, local_models,
+                                                                    monkeypatch):
+    from row_bot.application import client_local_runtime
+
+    monkeypatch.setattr(client_local_runtime, "install_model", lambda *_how: {
+        **local_models["view"], "state": "failed", "failure": {"reason": "out_of_disk"}})
+
+    answer = self_settings.change("local_model", "recommended")
+
+    assert "there isn't enough free space" in answer and "Settings › Storage" in answer
