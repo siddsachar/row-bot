@@ -180,16 +180,63 @@ def _refuse_child_model_switch() -> None:
         )
 
 
-def _resolve_chat_model(value: str) -> str:
+def _resolve_chat_model(value: str) -> tuple[str, bool]:
+    """(ref, starred): a Brain model the person named, starred or not, from a provider that is connected and
+    whose catalog lists it as able to use tools; else refused with why."""
     from row_bot.providers.selection import resolve_catalog_model_selection
 
     if not value.strip():
         raise SettingRefused("No model was given. Choose one of the pinned Brain models (row_bot_status 'model').")
     try:
         return resolve_catalog_model_selection(value, surface="chat", require_agent_ready=True,
-                                               require_pinned=True).ref
-    except Exception as exc:
-        raise SettingRefused(str(exc)) from None
+                                               require_pinned=True).ref, True
+    except Exception as starred_error:
+        try:
+            found = resolve_catalog_model_selection(value, surface="chat", require_agent_ready=True)
+        except Exception:  # Not anywhere: the pinned choices are what the person can pick from.
+            raise SettingRefused(str(starred_error)) from None
+        if found.source == "provider_ref":  # Not in any provider's catalog.
+            raise SettingRefused(str(starred_error)) from None
+    from row_bot.providers.readiness import evaluate_agent_readiness
+
+    # A catalog outlives a disconnect: the provider must still be set up and the model able to use tools.
+    ready = evaluate_agent_readiness(found.ref, refresh_provider_status=False)
+    if not ready.ready:
+        raise SettingRefused(ready.user_message())
+    return found.ref, False
+
+
+def _cost_words(provider_id: str, unit: str = "message") -> str:
+    """How a model is paid for, for its change card: a model with a price says it costs money (5.5.1)."""
+    from row_bot.providers.catalog import get_provider_definition, provider_billing
+
+    definition = get_provider_definition(provider_id)
+    name = definition.display_name if definition is not None else provider_id
+    billing = provider_billing(provider_id)
+    if billing == "pay_per_use":
+        return f" It costs money: {name} bills each {unit} to your key."
+    if billing == "credits":
+        return f" It costs money: each {unit} uses your {name} credits."
+    if billing == "subscription":
+        return f" It counts against your {name} plan."
+    return ""
+
+
+def _ref_cost_words(ref: str) -> str:
+    from row_bot.providers.selection import parse_model_ref
+
+    parsed = parse_model_ref(ref)
+    return _cost_words(parsed[0]) if parsed else ""
+
+
+_STARS_TOO = (" It isn't starred yet, so Row-Bot stars it too: it then shows in the model picker. Unstar it in "
+              "Settings › Models.")
+
+
+def _star(ref: str) -> None:
+    from row_bot.providers.model_visibility import star_model
+
+    star_model(ref)
 
 
 def _main_model_now() -> Value:
@@ -201,17 +248,21 @@ def _main_model_now() -> Value:
 
 def _prepare_default_model(setting: Setting, value: str, *, legacy: bool = False) -> Change:
     _refuse_child_model_switch()
-    ref = _resolve_chat_model(value)
+    ref, starred = _resolve_chat_model(value)
 
     def apply() -> str:
         from row_bot.models import set_model
 
+        if not starred:
+            _star(ref)
         set_model(ref)
         _clear_agent_cache()
         return f"{'Active model' if legacy else 'Global default model'} changed to: {ref}"
 
-    return _change(setting, _main_model_now(), Value(ref, chat_model_words(ref)), apply,
-                   title="Change the main model",
+    before, after = _main_model_now(), Value(ref, chat_model_words(ref))
+    return _change(setting, before, after, apply, title="Change the main model",
+                   description=(f"{setting.label}: {before.words} → {after.words}" + _ref_cost_words(ref)
+                                + ("" if starred else _STARS_TOO)),
                    cancelled="Model change cancelled." if legacy else "Default model change cancelled.")
 
 
@@ -236,12 +287,14 @@ def _prepare_thread_model(setting: Setting, value: str) -> Change:
         raise SettingRefused("Cannot change the conversation model because no active thread is in context. "
                              "Use setting='default_model' only if you want to change the global default.")
     clear = value.strip().lower() in {"", "default", "inherit", "global"}
-    ref = "" if clear else _resolve_chat_model(value)
+    ref, starred = ("", True) if clear else _resolve_chat_model(value)
 
     def apply() -> str:
         from row_bot.models import get_current_model
         from row_bot.threads import _set_thread_model_override
 
+        if not starred:
+            _star(ref)
         _set_thread_model_override(thread_id, ref)
         _clear_agent_cache()
         if clear:
@@ -249,7 +302,10 @@ def _prepare_thread_model(setting: Setting, value: str) -> Change:
         return f"Thread model override changed to: {ref}"
 
     after = Value("default", "the main model") if clear else Value(ref, chat_model_words(ref))
-    return _change(setting, _chat_model_now(), after, apply, title="Change this chat's model",
+    before = _chat_model_now()
+    return _change(setting, before, after, apply, title="Change this chat's model",
+                   description=(f"{setting.label}: {before.words} → {after.words}" + _ref_cost_words(ref)
+                                + ("" if starred else _STARS_TOO)),
                    cancelled="Thread model change cancelled.")
 
 
@@ -276,7 +332,9 @@ def _prepare_vision_model(setting: Setting, value: str) -> Change:
         return f"Vision model changed to: {model or 'the chat model'}"
 
     after = Value(model or "same as chat", model or "Same as the chat model")
-    return _change(setting, _vision_now(), after, apply)
+    before = _vision_now()
+    return _change(setting, before, after, apply,
+                   description=f"{setting.label}: {before.words} → {after.words}" + _ref_cost_words(model))
 
 
 def _media_options(setting_id: str) -> dict[str, str]:
@@ -313,7 +371,14 @@ def _prepare_media_model(setting: Setting, value: str) -> Change:
         kind = "Image" if tool == "image_gen" else "Video"
         return f"{kind} generation model set to: {chosen}"
 
-    return _change(setting, _media_now(setting.id), Value(chosen, options[chosen]), apply)
+    if tool == "image_gen":
+        from row_bot.tools.image_gen_tool import _parse_model_config
+    else:
+        from row_bot.tools.video_gen_tool import _parse_model_config
+    before, after = _media_now(setting.id), Value(chosen, options[chosen])
+    cost = _cost_words(_parse_model_config(chosen)[0], "picture" if tool == "image_gen" else "video")
+    return _change(setting, before, after, apply,
+                   description=f"{setting.label}: {before.words} → {after.words}" + cost)
 
 
 def _tokens_words(value: int | None) -> str:
@@ -1149,10 +1214,12 @@ _PROACTIVE_KINDS = "follow_up, meeting_prep, brief, date, change or workflow_off
 
 SETTINGS: tuple[Setting, ...] = (
     Setting("thread_model", "This chat's model", "", "", "", "preference",
-            "a pinned Brain model's canonical ref or exact label; 'default' uses the main model",
+            "a Brain model's canonical ref or exact label: a pinned one, or any tool-ready one a connected "
+            "provider lists (Row-Bot stars it too); 'default' uses the main model",
             _prepare_thread_model, _chat_model_now),
     Setting("default_model", "Main model", "models", "Models", "default-model", "preference",
-            "a pinned Brain model's canonical ref or exact label (row_bot_status 'model')",
+            "a Brain model's canonical ref or exact label: a pinned one (row_bot_status 'model') or any "
+            "tool-ready one a connected provider lists (Row-Bot stars it too)",
             _prepare_default_model, _main_model_now),
     Setting("vision_model", "Vision model", "models", "Models", "vision-model", "preference",
             "a Vision model's ref or label, or 'same as chat'", _prepare_vision_model, _vision_now),
