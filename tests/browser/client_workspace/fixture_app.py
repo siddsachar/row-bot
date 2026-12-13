@@ -89,22 +89,40 @@ _catalog_cache.provider_connection_changed = lambda _provider_id, **_how: None
 
 # Each spec sets its own look in its own browser. One server serves a whole shard of specs, so a look it kept
 # (SB2) would carry from one spec into the next: here it keeps none, and a look handed to it is checked and
-# returned, never kept. The theme vitests cover a browser following the look the server keeps.
+# returned, never kept. A spec of every window following the kept look (Row-Bot changing it from a chat) turns
+# keeping on for itself and off again (/__look_fixture/keep, /__look_fixture/release).
 from row_bot import appearance as _appearance  # noqa: E402
+
+_kept_look: dict = {"on": False, "look": None}
 
 
 def _fixture_appearance_save(choice: dict) -> dict:
     cleaned = _appearance._clean(choice)
     if cleaned is None:
         raise ValueError("Not an appearance Row-Bot knows.")
+    if _kept_look["on"]:
+        from row_bot.application.live_updates import publish
+
+        _kept_look["look"] = cleaned
+        publish("appearance")
     return cleaned
 
 
-_appearance.load = lambda: None
+_appearance.load = lambda: _kept_look["look"] if _kept_look["on"] else None
 _appearance.save = _fixture_appearance_save
 
 
 _capture_cards: list = []
+
+
+@app.post("/__look_fixture/{state}")
+def look_fixture(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    """``keep``: this server keeps the look handed to it, and every window hears it; ``release``: it keeps none."""
+    predecessor._authorize(x_fixture_token)
+    if state not in {"keep", "release"}:
+        raise HTTPException(status_code=404)
+    _kept_look.update(on=state == "keep", look=None)
+    return {"ok": True}
 
 
 @app.post("/__s9_fixture/claude-plan/{state}")
@@ -4425,8 +4443,8 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         args = {"setting": "dream_window", "value": "2-6"}
         content = ("Approval: asked; approved by you\nDream cycle window set to 2:00–6:00.\n"
                    'Undo: row_bot_update_setting {"setting": "dream_window", "value": "1-5", "now": "2-6", '
-                   '"label": "Dream Cycle", "where": "Settings › Preferences › Dream Cycle", '
-                   '"href": "/settings/preferences#dream-cycle", "before": "1:00–5:00", "after": "2:00–6:00"}')
+                   '"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle", '
+                   '"href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00", "after": "2:00–6:00"}')
         try:
             # The change itself, saved as Settings saves it, so the card's Undo puts it back for real.
             from row_bot.application.settings_commands import apply_settings_change
@@ -4441,11 +4459,95 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
                                 "args": args, "content": content}
             final = ("Done: the Dream Cycle now runs from 2:00 to 6:00. To change it yourself:\n\n"
-                     "1. Open [Dream Cycle](/settings/preferences#dream-cycle).\n"
+                     "1. Open [Dream Cycle](/settings/knowledge#dream-cycle).\n"
                      "2. Set the start and end hours.\n\n"
                      "From the guide: [Settings: Preferences › Overnight Tidy-Up]"
                      "(/docs/settings/preferences#overnight-tidy-up)")
             yield from _natural_final(call, thread, final, "self-guide")
+        finally:
+            call["quiesced"] = True
+        return
+    if "connect provider fixture" in text:
+        # Row-Bot Self: a provider the person hasn't connected: a card opens it in Models (the key never in the chat).
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "connect-provider")
+        thread = call["conversation_id"]
+        identity = f"connect-provider:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        result_id = fixture_id(identity + ":result")
+        args = {"setting": "connect_provider", "value": "openai"}
+        content = json.dumps({"ok": True, "kind": "connect_provider", "provider": "openai", "label": "OpenAI API",
+                              "display_summary": "Connect OpenAI API"})
+        try:
+            append_checkpoint_messages(thread, [
+                AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                          tool_calls=[{"id": tool_id, "name": "row_bot_update_setting", "args": args}]),
+                ToolMessage(id=result_id, tool_call_id=tool_id, name="row_bot_update_setting", content=content)])
+            yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args}
+            yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args, "content": content}
+            yield from _natural_final(call, thread, "Once OpenAI is connected, I'll switch this chat to GPT-5.5.",
+                                      "connect-provider")
+        finally:
+            call["quiesced"] = True
+        return
+    if "stricter level fixture" in text:
+        # Row-Bot Self: this chat made stricter from the chat; its level menu shows it at once.
+        from row_bot.application.client_platform import client_platform_service
+        from row_bot.threads import (_set_thread_approval_mode, append_checkpoint_messages,
+                                     tighten_thread_approval_mode)
+        call = predecessor._record("submit", config, "stricter-level")
+        thread = call["conversation_id"]
+        identity = f"stricter-level:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        result_id = fixture_id(identity + ":result")
+        args = {"setting": "chat_approval_level", "value": "ask first"}
+        content = ("Approval: asked; approved by you\nThis chat's approval level is now Ask (it asks before anything "
+                   "that makes changes), from the person's next message. Only the person loosens it again, in the "
+                   "chat's level menu.")
+        try:
+            _set_thread_approval_mode(thread, "auto")  # The chat was on Auto; "ask first" is Ask.
+            revision = tighten_thread_approval_mode(thread, "approve")  # As Row-Bot saves it, once the person said yes.
+            client_platform_service.projection.publish(thread, "resource.changed", {"revision": revision})
+            append_checkpoint_messages(thread, [
+                AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                          tool_calls=[{"id": tool_id, "name": "row_bot_update_setting", "args": args}]),
+                ToolMessage(id=result_id, tool_call_id=tool_id, name="row_bot_update_setting", content=content)])
+            yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args}
+            yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args, "content": content}
+            yield from _natural_final(call, thread, "This chat is on Ask now: I'll check with you before anything that makes changes.",
+                                      "stricter-level")
+        finally:
+            call["quiesced"] = True
+        return
+    if "look change fixture" in text:
+        # Row-Bot Self: the look changed from a chat, saved as Settings saves it; every open window follows at once.
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "look-change")
+        thread = call["conversation_id"]
+        identity = f"look-change:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        result_id = fixture_id(identity + ":result")
+        args = {"setting": "appearance", "value": "dark"}
+        content = ("Approval: asked; approved by you\nLight or dark is now Dark in every open Row-Bot window.\n"
+                   'Undo: row_bot_update_setting {"setting": "appearance", "value": "light", "now": "dark", '
+                   '"label": "Light or dark", "where": "Settings › Appearance › Light or dark", '
+                   '"href": "/settings/appearance#theme", "before": "Light", "after": "Dark"}')
+        try:
+            from row_bot import self_settings
+            self_settings._save_look("appearance", "dark")  # As Row-Bot saves it, once the person said yes.
+            append_checkpoint_messages(thread, [
+                AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                          tool_calls=[{"id": tool_id, "name": "row_bot_update_setting", "args": args}]),
+                ToolMessage(id=result_id, tool_call_id=tool_id, name="row_bot_update_setting", content=content)])
+            yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args}
+            yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args, "content": content}
+            yield from _natural_final(call, thread, "Done: Row-Bot is dark now, in every open window.", "look-change")
         finally:
             call["quiesced"] = True
         return
@@ -4464,8 +4566,8 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
                                  "tool": "row_bot_update_setting", "label": "Change the Dream Cycle hours",
                                  "description": "Dream Cycle: 1:00–5:00 → 2:00–6:00", "args": args,
-                                 "change": {"label": "Dream Cycle", "where": "Settings › Preferences › Dream Cycle",
-                                            "href": "/settings/preferences#dream-cycle", "before": "1:00–5:00",
+                                 "change": {"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle",
+                                            "href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00",
                                             "after": "2:00–6:00", "tier": "preference"}}]
         finally:
             call["quiesced"] = True
@@ -5841,6 +5943,19 @@ def p4_provider_credentials(x_fixture_token: str = Header(default="")) -> dict:
         os.environ.pop(name, None)
     auth_store._session_provider_secrets.clear()
     auth_store.set_provider_secret('openai', 'api_key', 'synthetic-browser-old-credential')
+    return {"ready": True}
+
+
+@app.post("/__p4_fixture/provider-credentials/none")
+def p4_provider_credentials_none(x_fixture_token: str = Header(default="")) -> dict:
+    """OpenAI with no saved key, whatever an earlier spec saved: a shard's specs share this server (CI, 13 Dec)."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import secret_store
+    from row_bot.providers import auth_store, config
+    if not Path(config.CONFIG_PATH).resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    if secret_store._backend_override is not None:  # Only the in-memory store an earlier spec put in.
+        auth_store.delete_provider_secret('openai', 'api_key')
     return {"ready": True}
 
 

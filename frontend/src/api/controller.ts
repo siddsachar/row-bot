@@ -3274,6 +3274,8 @@ export class ClientController {
   saveVideoBrand = (brand: VideoBrand) =>
     this.query(() => this.transport.saveVideoBrand?.(brand));
   /** The person's appearance, kept by the server (SB2). */
+  appearance = (signal?: AbortSignal) =>
+    this.query(() => this.transport.appearance?.(signal));
   saveAppearance = (choice: AppearancePreference) =>
     this.query(() => this.transport.saveAppearance?.(choice));
   exportVideoProject = (
@@ -6146,9 +6148,21 @@ export class ClientController {
     } as Command;
     const receipt = await this.command(target, command, identity);
     onReceipt?.(receipt);
-    if (target === this.state.selectedConversationId)
-      await this.refreshWorkspace();
-    await this.loadMoreConversations(true);
+    // A fork opens the new conversation; the original's reads follow, as they
+    // wait their turn behind the chat's live reads (a fork waited past 10 s).
+    const forked = type === 'conversation.fork';
+    if (target === this.state.selectedConversationId) {
+      const refreshed = this.refreshWorkspace();
+      if (!forked) await refreshed;
+    }
+    // A message held the composer ("Checking whether your last message went
+    // through") until the sidebar's list came back, and that background read
+    // waits its turn behind the chat's live reads: Send stayed off up to 4 s
+    // after a short reply had finished. The message is in; the list follows.
+    const listed = this.loadMoreConversations(true);
+    if (type === 'conversation.submit' || forked)
+      void listed.catch(() => undefined);
+    else await listed;
     return receipt;
   }
   // Model, mode and profile changes still saving, per conversation. A send

@@ -5,10 +5,19 @@ import {
   MessageCircle,
   MessageSquare,
   MessagesSquare,
+  MoreHorizontal,
   Send,
   type LucideIcon,
 } from 'lucide-react';
-import { Button, Field, Input, SettingRow, Toggle } from '../../ui/primitives';
+import {
+  Button,
+  Field,
+  Input,
+  Menu,
+  SettingRow,
+  Toggle,
+  type MenuAction,
+} from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
 import { QrCode } from '../../ui/QrCode';
 import { AppLink } from '../../ui/app-link';
@@ -199,15 +208,20 @@ export type ChannelSettingsProps = {
   loadLink?: (channelId: string, signal: AbortSignal) => Promise<ChannelLink>;
   /** One channel only, open, as its app's settings (Apps › Telegram › Settings). */
   only?: string;
+  /**
+   * Whether a voice can speak answers (Kokoro installed, or a cloud voice
+   * with its key). False shows the voice-note reply off until one can.
+   */
+  voiceSpeaks?: boolean;
 };
 
 const activityLabels: Record<ChannelStatus['activity'], string> = {
-  recent: 'Inbound activity just now',
-  within_hour: 'Inbound activity within the last hour',
-  within_day: 'Inbound activity within the last day',
-  older: 'Earlier inbound activity',
-  none: 'No inbound activity recorded this session',
-  unknown: 'Activity status unavailable',
+  recent: 'Last message in: just now',
+  within_hour: 'Last message in: within the last hour',
+  within_day: 'Last message in: today',
+  older: 'Last message in: earlier',
+  none: 'No messages in since Row-Bot started',
+  unknown: 'Row-Bot can’t tell when the last message came in',
 };
 
 const ownerChannelOrder = new Map(
@@ -273,10 +287,9 @@ function configuredLabel(channel: ChannelStatus): string {
 
 /** "Saved via …" in words; an environment value says so (parity row 44). */
 function savedLine(field: ChannelFieldStatus): string {
-  if (field.configured !== true)
-    return field.configured === false
-      ? 'Not saved.'
-      : 'Saved state unavailable.';
+  // An empty field already says nothing is saved.
+  if (field.configured === false) return '';
+  if (field.configured !== true) return 'Saved state unavailable.';
   if (field.source === 'environment')
     return 'Supplied by the environment. Saving a value here overrides it.';
   if (field.source === 'legacy api_keys')
@@ -354,6 +367,7 @@ export default function ChannelSettings({
   execute,
   loadLink,
   only,
+  voiceSpeaks,
 }: ChannelSettingsProps) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   // Outward or unlinking actions ask first: a test message to the person's
@@ -421,9 +435,15 @@ export default function ChannelSettings({
     field: ChannelFieldStatus | null = null,
     identityId: string | null = null,
     switchTo: boolean | null = null,
-  ) => {
+  ): Promise<boolean> => {
     const current = session.getSnapshot();
-    if (!current.active || current.busy || current.pending) return;
+    // A page read in flight doesn't stop an action (Connect's next step).
+    if (
+      !current.active ||
+      (current.busy && current.busy !== 'read') ||
+      current.pending
+    )
+      return false;
     let value: string | number | boolean | null = null;
     if (field?.field_type === 'toggle') {
       value = switchTo;
@@ -431,13 +451,13 @@ export default function ChannelSettings({
       const raw = current.drafts[`${channel.channel_id}:${field.key}`] ?? '';
       if (raw.length > 16384) {
         session.update({ message: 'The channel value is too large.' });
-        return;
+        return false;
       }
       if (field.field_type === 'number' || field.field_type === 'slider') {
         const parsed = Number(raw);
         if (!raw || !Number.isFinite(parsed)) {
           session.update({ message: 'Enter a valid number.' });
-          return;
+          return false;
         }
         value = parsed;
       } else {
@@ -466,7 +486,7 @@ export default function ChannelSettings({
     });
     try {
       const reviewed = await review(payload, abort.signal);
-      if (abort.signal.aborted) return;
+      if (abort.signal.aborted) return false;
       if (
         reviewed.channel_id !== payload.channel_id ||
         reviewed.revision !== payload.revision ||
@@ -477,7 +497,7 @@ export default function ChannelSettings({
         throw Error('review mismatch');
       const attempt = { command, review: reviewed };
       session.update({ reviewed: attempt, busy: '' });
-      void submit(attempt);
+      return await submit(attempt);
     } catch {
       if (!abort.signal.aborted)
         session.update({
@@ -485,15 +505,61 @@ export default function ChannelSettings({
           message:
             'The channel action could not be validated. Refresh and try again.',
         });
+      return false;
     } finally {
       session.endRead(abort);
     }
   };
 
-  const submit = async (attempt: Attempt | null) => {
+  const drafted = (channel: ChannelStatus) =>
+    channel.fields.filter(
+      (field) =>
+        field.field_type !== 'toggle' &&
+        Boolean(state.drafts[`${channel.channel_id}:${field.key}`]),
+    );
+
+  /**
+   * Connect (audit #3): saves each value typed in, one reviewed change at a
+   * time on the channel's latest revision, then starts the channel if it
+   * isn't running. It stops at the first change that doesn't go through.
+   */
+  const connect = async (channel: ChannelStatus) => {
+    let current = channel;
+    for (const field of drafted(channel)) {
+      const saved = current.fields.find((item) => item.key === field.key);
+      if (!saved || !(await requestReview(current, 'configure', saved))) return;
+      // The next change goes on the revision this one made.
+      const abort = session.beginRead();
+      try {
+        const page = await load(session.getSnapshot().query, abort.signal);
+        if (abort.signal.aborted || !validPage(page)) return;
+        session.update({ page });
+        current =
+          page.items.find((item) => item.channel_id === channel.channel_id) ??
+          current;
+      } catch {
+        return;
+      } finally {
+        session.endRead(abort);
+      }
+    }
+    if (
+      current.running !== true &&
+      current.availability.lifecycle === 'available'
+    )
+      await requestReview(current, 'start');
+  };
+
+  const submit = async (attempt: Attempt | null): Promise<boolean> => {
     const current = session.getSnapshot();
-    if (!attempt || !current.active || current.busy) return;
-    if (current.reviewed !== attempt && current.pending !== attempt) return;
+    if (
+      !attempt ||
+      !current.active ||
+      (current.busy && current.busy !== 'read')
+    )
+      return false;
+    if (current.reviewed !== attempt && current.pending !== attempt)
+      return false;
     session.update({
       reviewed: null,
       pending: attempt,
@@ -503,7 +569,7 @@ export default function ChannelSettings({
     });
     try {
       const receipt = await execute(attempt.command, attempt.review);
-      if (!session.getSnapshot().active) return;
+      if (!session.getSnapshot().active) return false;
       if (receipt.command_id !== attempt.command.command_id) throw Error();
       if (receipt.status === 'completed') {
         const fieldKey = attempt.command.payload.field_key;
@@ -522,6 +588,7 @@ export default function ChannelSettings({
                 ? 'Test message sent. Check the channel on your phone.'
                 : 'Channel action completed.',
         });
+        return receipt.code !== 'channel_start_failed';
       } else if (receipt.status === 'rejected') {
         session.update({
           pending: null,
@@ -535,6 +602,7 @@ export default function ChannelSettings({
             'The outcome is uncertain. Check the original action; it will not be repeated.',
         });
       }
+      return false;
     } catch {
       if (session.getSnapshot().active)
         session.update({
@@ -542,6 +610,7 @@ export default function ChannelSettings({
           message:
             'The outcome is uncertain. Check the original action before making another change.',
         });
+      return false;
     } finally {
       session.refresh();
     }
@@ -552,18 +621,28 @@ export default function ChannelSettings({
   /** An on/off setting (a voice-note reply, say): saved the moment it's switched. */
   const switchRow = (channel: ChannelStatus, field: ChannelFieldStatus) => {
     const id = `channel-${channel.channel_id}-${field.key}`;
+    const silent = field.key === 'voice_replies' && voiceSpeaks === false;
     return (
       <SettingRow
         key={field.key}
         label={field.label}
         htmlFor={id}
-        description={field.help_text || undefined}
+        description={
+          silent ? (
+            <>
+              No voice can speak yet, so answers stay text.{' '}
+              <AppLink to="/settings/voice">Install a voice</AppLink>
+            </>
+          ) : (
+            field.help_text || undefined
+          )
+        }
         control={
           <Toggle
             id={id}
             label={field.label}
-            checked={field.value === true}
-            disabled={locked || !field.writable}
+            checked={!silent && field.value === true}
+            disabled={silent || locked || !field.writable}
             onChange={(event) =>
               void requestReview(
                 channel,
@@ -579,13 +658,16 @@ export default function ChannelSettings({
     );
   };
 
-  /** One saved field: a write-only input with Save and Clear. */
+  /** One saved field: a write-only input; Connect saves it, ⋯ clears it. */
   const fieldEditor = (channel: ChannelStatus, field: ChannelFieldStatus) => {
     if (field.field_type === 'toggle') return switchRow(channel, field);
     const draftKey = `${channel.channel_id}:${field.key}`;
     return (
       <div className="stack" key={field.key}>
-        <Field label={`New ${field.label}`} hint={field.help_text || undefined}>
+        <Field
+          label={field.configured ? `Replace ${field.label}` : field.label}
+          hint={field.help_text || undefined}
+        >
           <Input
             type={
               field.field_type === 'password'
@@ -601,34 +683,12 @@ export default function ChannelSettings({
             onChange={(event) => session.setDraft(draftKey, event.target.value)}
           />
         </Field>
-        <p>
-          {savedLine(field)}
-          {field.externally_managed ? ' Managed by the server operator.' : ''}
-        </p>
-        <div className="actions">
-          <Button
-            disabled={
-              locked || !field.writable || !(state.drafts[draftKey] ?? '')
-            }
-            onClick={() => void requestReview(channel, 'configure', field)}
-          >
-            Save {field.label}
-          </Button>
-          {field.source !== 'environment' && (
-            // An environment value can't be cleared from here.
-            <Button
-              disabled={
-                locked ||
-                !field.writable ||
-                field.configured !== true ||
-                Boolean(state.drafts[draftKey])
-              }
-              onClick={() => void requestReview(channel, 'configure', field)}
-            >
-              Clear {field.label}
-            </Button>
-          )}
-        </div>
+        {(savedLine(field) || field.externally_managed) && (
+          <p>
+            {savedLine(field)}
+            {field.externally_managed ? ' Managed by the server operator.' : ''}
+          </p>
+        )}
       </div>
     );
   };
@@ -682,38 +742,76 @@ export default function ChannelSettings({
           </div>
         ),
       });
+    const changes = drafted(channel).length > 0;
+    const running = channel.running === true || linking;
+    const more: MenuAction[] = [
+      ...(running
+        ? [
+            {
+              label: `Stop ${channel.display_name}`,
+              onSelect: () => void requestReview(channel, 'stop'),
+            },
+          ]
+        : []),
+      // A value from the environment can't be cleared from here.
+      ...channel.fields
+        .filter(
+          (field) =>
+            field.field_type !== 'toggle' &&
+            field.configured === true &&
+            field.writable &&
+            field.source !== 'environment',
+        )
+        .map((field, index) => ({
+          label: `Clear ${field.label}`,
+          separatorBefore: running && index === 0,
+          onSelect: () => {
+            session.setDraft(`${channel.channel_id}:${field.key}`, '');
+            void requestReview(channel, 'configure', field);
+          },
+        })),
+    ];
     steps.push({
       id: 'start',
       text:
         START_NOTES[channel.channel_id] ??
-        `Start ${channel.display_name}. It starts again with Row-Bot until you stop it.`,
-      done: channel.running === true,
+        `Connect ${channel.display_name}: Row-Bot saves what you entered and starts it. It starts again with Row-Bot until you stop it.`,
+      done: running && !changes,
       children: (
         <div
           className="actions"
           role="group"
           aria-label={`${channel.display_name} lifecycle`}
         >
-          <Button
-            variant={
-              channel.running === true || linking ? 'secondary' : 'primary'
-            }
-            disabled={
-              locked ||
-              channel.availability.lifecycle !== 'available' ||
-              channel.running === true ||
-              linking
-            }
-            onClick={() => void requestReview(channel, 'start')}
-          >
-            Start {channel.display_name}
-          </Button>
-          <Button
-            disabled={locked || (channel.running !== true && !linking)}
-            onClick={() => void requestReview(channel, 'stop')}
-          >
-            Stop {channel.display_name}
-          </Button>
+          {(!running || changes) && (
+            <Button
+              variant="primary"
+              // A channel not set up yet can't start until its fields are
+              // saved, so what was entered is enough to connect it.
+              disabled={
+                locked ||
+                (!changes &&
+                  (running ||
+                    channel.availability.lifecycle !== 'available' ||
+                    channel.configured !== true))
+              }
+              onClick={() => void connect(channel)}
+            >
+              {running ? 'Save changes' : `Connect ${channel.display_name}`}
+            </Button>
+          )}
+          {more.length > 0 && (
+            <Menu
+              label={`More for ${channel.display_name}`}
+              actions={more}
+              disabled={locked}
+              iconOnly
+              variant="ghost"
+              className="icon-action icon-action-sm"
+            >
+              <MoreHorizontal size={16} aria-hidden />
+            </Menu>
+          )}
         </div>
       ),
     });
@@ -860,8 +958,8 @@ export default function ChannelSettings({
               </summary>
               <div className="settings-account-content stack">
                 <p>
-                  The adapter is not loaded, so lifecycle and activity status
-                  have not been inferred.
+                  Row-Bot hasn’t started this channel, so it can’t show yet
+                  whether it’s running or when a message last came in.
                 </p>
                 {channel.capabilities.length > 0 && (
                   <p>{capabilityWords(channel.capabilities)}</p>
@@ -938,10 +1036,18 @@ export default function ChannelSettings({
             />
           </summary>
           <div className="settings-account-content stack">
-            <p>
-              {activityLabels[channel.activity]}
-              {channel.source.kind === 'plugin' ? ' · Plugin channel' : ''}
-            </p>
+            {(channel.configured === true ||
+              channel.source.kind === 'plugin') && (
+              <p>
+                {channel.configured === true
+                  ? activityLabels[channel.activity]
+                  : ''}
+                {channel.configured === true && channel.source.kind === 'plugin'
+                  ? ' · '
+                  : ''}
+                {channel.source.kind === 'plugin' ? 'Plugin channel' : ''}
+              </p>
+            )}
             {channel.capabilities.length > 0 && (
               <p>{capabilityWords(channel.capabilities)}</p>
             )}
@@ -1064,25 +1170,59 @@ export default function ChannelSettings({
 }
 
 // What a channel can carry, in words (U59): never "photo_in, voice_in".
-const CAPABILITIES: Record<string, string> = {
-  text_in: 'receives messages',
-  text_out: 'sends messages',
-  photo_in: 'receives photos',
-  photo_out: 'sends photos',
-  voice_in: 'receives voice notes',
-  voice_out: 'sends voice notes',
-  document_in: 'receives files',
-  document_out: 'sends files',
-  video_in: 'receives videos',
-  video_out: 'sends videos',
-  slash_commands: 'takes slash commands',
+// One short line: what goes both ways, then what goes one way, then extras.
+const MEDIA: ReadonlyArray<readonly [string, string]> = [
+  ['photo', 'photos'],
+  ['voice', 'voice notes'],
+  ['document', 'files'],
+  ['video', 'videos'],
+];
+const EXTRAS: Record<string, string> = {
+  buttons: 'buttons',
+  reactions: 'reactions',
+  slash_commands: 'slash commands',
 };
+// How a reply is drawn, not what the channel carries: never listed.
+const UNSAID = new Set(['text_in', 'text_out', 'streaming', 'typing']);
+
+function listWords(words: string[]) {
+  return words.length > 1
+    ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
+    : words[0];
+}
+
+function capitalised(text: string) {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+}
 
 function capabilityWords(capabilities: readonly string[]) {
-  const words = capabilities.map(
-    (item) => CAPABILITIES[item] ?? humanizeToken(item).toLowerCase(),
-  );
-  if (!words.length) return 'Text messages only.';
-  const text = words.join(', ');
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+  const has = new Set(capabilities);
+  const both: string[] = [];
+  const received: string[] = [];
+  const sent: string[] = [];
+  for (const [kind, noun] of MEDIA) {
+    const inbound = has.has(`${kind}_in`);
+    const outbound = has.has(`${kind}_out`);
+    if (inbound && outbound) both.push(noun);
+    else if (inbound) received.push(noun);
+    else if (outbound) sent.push(noun);
+  }
+  const known = new Set([
+    ...MEDIA.flatMap(([kind]) => [`${kind}_in`, `${kind}_out`]),
+    ...UNSAID,
+  ]);
+  const extras = capabilities
+    .filter((item) => !known.has(item))
+    .map((item) => EXTRAS[item] ?? humanizeToken(item).toLowerCase());
+  const parts = [
+    both.length && `${listWords(both)} both ways`,
+    received.length && `receives ${listWords(received)}`,
+    sent.length && `sends ${listWords(sent)}`,
+  ].filter(Boolean) as string[];
+  const media = parts.length
+    ? `Messages, plus ${parts.join('; ')}.`
+    : 'Text messages only.';
+  return extras.length
+    ? `${media} ${capitalised(listWords(extras))} too.`
+    : media;
 }
