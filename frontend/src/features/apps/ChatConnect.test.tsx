@@ -328,3 +328,71 @@ it('offers to allow changes for a ready app that only looks things up', async ()
   );
   expect(onContinue).not.toHaveBeenCalled();
 });
+
+it('names a channel as one, beside connecting the same app', async () => {
+  const slack = { ...entry().app!, id: 'slack', name: 'Slack' };
+  const details: Record<string, IntegrationDetail> = {
+    'mcp:curated:slack-mcp': detail(
+      entry({
+        id: 'mcp:curated:slack-mcp',
+        name: 'slack-mcp',
+        description: 'Read and post in Slack.',
+        app: slack,
+      }),
+    ),
+    'builtin:channel:slack': detail(
+      entry({
+        id: 'builtin:channel:slack',
+        kind: 'builtin',
+        name: 'Slack channel',
+        description: 'Talk to Row-Bot from Slack.',
+        app: slack,
+        next_action: { kind: 'set_up', label: 'Set up' },
+      }),
+    ),
+  };
+  const fake = {
+    integrationIcons: vi.fn(async () => ({ schema_version: 1, items: [] })),
+    integrationDetail: vi.fn(
+      async ({ item_id }: { item_id: string }) => details[item_id],
+    ),
+  } as unknown as ClientController;
+  render(
+    <RuntimeContext.Provider
+      value={{ controller: fake, platform: {} as ClientPlatform }}
+    >
+      <MemoryRouter>
+        <ChatConnect
+          apps={[
+            {
+              item_id: 'mcp:curated:slack-mcp',
+              name: 'Slack',
+              icon: 'letter:S',
+            },
+            {
+              item_id: 'builtin:channel:slack',
+              name: 'Slack channel',
+              icon: 'letter:S',
+            },
+          ]}
+          onContinue={vi.fn()}
+        />
+      </MemoryRouter>
+    </RuntimeContext.Provider>,
+  );
+  const app = await screen.findByRole('listitem', { name: 'Slack' });
+  // One of a choice: each says what it does, and neither is pushed as the answer.
+  expect(app).toHaveTextContent('Read and post in Slack.');
+  expect(within(app).getByRole('button', { name: 'Connect' })).not.toHaveClass(
+    'primary',
+  );
+  const channel = await screen.findByRole('listitem', {
+    name: 'Slack channel',
+  });
+  expect(channel).toHaveTextContent('Talk to Row-Bot from Slack.');
+  // Part of Row-Bot: set up in its own settings, never through a plan here.
+  expect(within(channel).getByRole('link', { name: 'Set up' })).toHaveAttribute(
+    'href',
+    '/settings/apps/item?id=builtin%3Achannel%3Aslack&edit=1',
+  );
+});
