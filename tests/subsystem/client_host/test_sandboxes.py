@@ -267,6 +267,25 @@ def test_settings_list_create_start_and_delete_sandboxes_but_a_sandbox_starts_no
         assert (refused.status_code, refused.json()["code"]) == (409, "row_bot_sandbox_refused")
 
 
+def test_a_sandbox_card_reads_its_sandbox_while_background_reads_wait(service, fake_process):  # noqa: F811
+    """The chat's sandbox card (and its re-reads while it starts) is a view: never behind a busy page's reads."""
+    from row_bot.api.v1.routes import create_client_platform_app
+    from row_bot.api.v1.security import ClientSecurity, ProtocolError
+    from tests.helpers.access import person_window
+
+    security = ClientSecurity("fixture-instance", clock=lambda: 10)
+    app = create_client_platform_app(service, security=security, choices=lambda: {"models": [], "capabilities": []},
+                                     session_authenticator=person_window)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234)) as client:
+        handshake, headers = bootstrap(client)
+        current = security._sessions[handshake["client_session_id"]]
+        with pytest.raises(ProtocolError, match="rate_limited"):
+            for _ in range(1000):
+                security.rate(current, "query")
+        page = client.get("/api/v1/row-bot-sandboxes", headers=headers)
+        assert page.status_code == 200, page.text
+
+
 def test_a_sandboxs_windows_carry_its_mark(service, monkeypatch):  # noqa: F811
     with _client(service) as client:
         handshake, _headers = bootstrap(client)

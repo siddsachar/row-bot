@@ -6192,7 +6192,7 @@ def create_router(
     async def video_scene_frame_route(request: Request, project_id: str, scene_id: str,
                                       version: int | None = None) -> Response:
         """A storyboard card's frame (C1): a still of the scene's footage, read here, loaded as the card shows."""
-        current = await session(request, lane="view")
+        current = await session(request, lane="media")
         from row_bot.application.video_project_views import video_scene_frame
         from row_bot.video_projects import SCENE_ID
 
@@ -6664,7 +6664,8 @@ def create_router(
 
     @router.get("/row-bot-sandboxes")
     async def row_bot_sandboxes(request: Request) -> JSONResponse:
-        await session(request)
+        # Read as a sandbox's card in a chat shows, and again while it starts: never behind background reads.
+        await session(request, lane="view")
         return await respond(request, dto.RowBotSandboxPage, await call(_sandbox_page))
 
     @router.post("/row-bot-sandboxes")
@@ -7051,7 +7052,7 @@ def create_router(
     async def product_image(conversation_id: str, product_id: str, number: int, request: Request) -> Response:
         """A photo of a product Row-Bot read in this chat (J3): fetched through the safe fetcher as a card shows
         it, for this chat only, and served only as PNG, JPEG, WebP or GIF."""
-        current = await session(request, lane="view")
+        current = await session(request, lane="media")
         await readable_conversation(conversation_id)
         from row_bot import product_reader
 
@@ -9465,7 +9466,7 @@ def create_router(
         revision: str,
         request: Request,
     ) -> Response:
-        current = await session(request, lane="view")
+        current = await session(request, lane="media")
         from row_bot.buddy.client_service import read_buddy_media
 
         validate = dispatch_validation(request, current)
@@ -9573,7 +9574,7 @@ def create_router(
         revision: str,
         request: Request,
     ) -> Response:
-        current = await session(request, lane="view")
+        current = await session(request, lane="media")
         from row_bot.buddy.client_service import read_buddy_media
 
         data, content_type = await call(
@@ -10647,7 +10648,7 @@ def create_router(
         request: Request,
     ) -> Response:
         """A small picture of one of the design's images, for the panel's pickers."""
-        await session(request, lane="view")
+        await session(request, lane="media")
         if len(asset_id) > 128:
             raise ProtocolError("invalid_command", 422)
         from row_bot.designer.client_design_controls import read_asset_thumbnail
@@ -13140,7 +13141,7 @@ def create_router(
     @router.get("/attachments/{reference}/thumbnail")
     async def attachment_thumbnail(reference: str, request: Request) -> Response:
         """A small picture of an image attachment, for the composer's tiles (B232)."""
-        current = await session(request, lane="view")
+        current = await session(request, lane="media")
         from row_bot.application.attachments import read_attachment_thumbnail
 
         data = await call(read_attachment_thumbnail, reference)
@@ -13158,7 +13159,7 @@ def create_router(
     @router.get("/attachments/{reference}/webm")
     async def attachment_webm(reference: str, request: Request) -> Response:
         """A video attachment as WebM, for a player that can't play its H.264 (G1); made once, then kept."""
-        current = await session(request, lane="view")
+        current = await session(request, lane="media")
         from row_bot.application.attachments import read_attachment_webm
 
         data = await call(read_attachment_webm, reference)
@@ -13237,7 +13238,7 @@ def create_router(
 
     @router.get("/attachments/{reference}")
     async def attachment(reference: str, request: Request) -> Response:
-        current = await session(request)
+        current = await session(request, lane="media")
         from urllib.parse import quote
 
         metadata, data = await call(_saveable, reference, current.id)
