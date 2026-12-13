@@ -556,6 +556,13 @@
 .genui-breakdown-total strong {
   font-variant-numeric: tabular-nums;
 }
+.genui-breakdown-moved {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
 
 .genui-timeline {
   display: grid;

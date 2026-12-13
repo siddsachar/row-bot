@@ -31,7 +31,7 @@ test('a how-to links each setting to its row, cites its guide, and Row-Bot’s c
     'How do I change when the dream cycle runs? self guide fixture',
   );
   const chip = page.getByRole('link', {
-    name: 'Preferences › Dream Cycle',
+    name: 'Memory › Dream Cycle',
     exact: true,
   });
   await expect(chip).toBeVisible();
@@ -70,7 +70,7 @@ test('a how-to links each setting to its row, cites its guide, and Row-Bot’s c
 
   // The chip opens the row in place, as Settings' own search does.
   await chip.click();
-  await expect(page).toHaveURL(/\/app-v2\/settings\/preferences#dream-cycle$/);
+  await expect(page).toHaveURL(/\/app-v2\/settings\/knowledge#dream-cycle$/);
   await expect(
     page.locator('[data-setting-anchor="dream-cycle"]').first(),
   ).toBeVisible();
@@ -168,6 +168,15 @@ test('the look changed from a chat shows at once, and Undo puts it back', async 
 test('a provider not connected yet gets a Connect card that opens it in Models', async ({
   page,
 }, testInfo) => {
+  // A shard's specs share one server: a key another spec saved would show OpenAI connected.
+  const token = process.env.ROW_BOT_BROWSER_CONTROL_TOKEN;
+  const base = process.env.ROW_BOT_BROWSER_BASE_URL;
+  if (!token || !base) throw new Error('Use the isolated browser runner');
+  const cleared = await page.request.post(
+    '/__p4_fixture/provider-credentials/none',
+    { headers: { 'X-Fixture-Token': token, Origin: new URL(base).origin } },
+  );
+  expect(cleared.ok(), await cleared.text()).toBe(true);
   for (const [width, height, size] of [
     [1440, 900, 'desktop'],
     [390, 844, 'phone'],
@@ -188,6 +197,37 @@ test('a provider not connected yet gets a Connect card that opens it in Models',
     await expect(sheet.getByRole('textbox', { name: 'API key' })).toBeVisible();
     await expect(sheet.getByRole('status', { name: /Loading/ })).toHaveCount(0);
     await bothThemes(page, testInfo, `connect-provider-sheet-${size}`);
+  }
+});
+
+test('a chat made stricter from the chat shows its new level at once', async ({
+  page,
+}, testInfo) => {
+  for (const [width, height, size] of [
+    [1440, 900, 'desktop'],
+    [390, 844, 'phone'],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await newConversation(page);
+    if (size === 'desktop') {
+      // The chat starts on Auto, chosen in its level menu.
+      await page.getByRole('button', { name: /^Approvals: / }).click();
+      await page.getByRole('menuitem', { name: /^Auto/ }).click();
+      await expect(
+        page.getByRole('button', { name: 'Approvals: Auto' }),
+      ).toBeVisible();
+    }
+    await send(page, 'Make this chat ask first stricter level fixture');
+    await expect(
+      page.getByText('This chat is on Ask now', { exact: false }),
+    ).toBeVisible();
+    if (size === 'desktop') {
+      // The level menu follows the saved level, without a reload.
+      await expect(
+        page.getByRole('button', { name: 'Approvals: Ask' }),
+      ).toBeVisible();
+    }
+    await bothThemes(page, testInfo, `stricter-level-${size}`);
   }
 });
 

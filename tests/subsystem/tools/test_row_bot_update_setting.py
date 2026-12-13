@@ -107,15 +107,15 @@ def test_ask_shows_the_change_in_words_with_its_row_then_saves_it_with_its_undo(
 
     [card] = person["cards"]
     assert card["label"] == "Change the Dream Cycle hours"
-    assert card["change"] == {"label": "Dream Cycle", "where": "Settings › Preferences › Dream Cycle",
-                              "href": "/settings/preferences#dream-cycle", "before": "1:00–5:00",
+    assert card["change"] == {"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle",
+                              "href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00",
                               "after": "2:00–6:00", "tier": "preference"}
     assert card["args"] == {"setting": "dream_window", "value": "2-6"}
     assert (_dream(profile)["window_start"], _dream(profile)["window_end"]) == (2, 6)
     assert answer.splitlines()[0] == "Dream cycle window set to 2:00–6:00."
     assert self_settings.parse_undo(answer) == {
         "setting": "dream_window", "value": "1-5", "now": "2-6", "label": "Dream Cycle",
-        "where": "Settings › Preferences › Dream Cycle", "href": "/settings/preferences#dream-cycle",
+        "where": "Settings › Memory › Dream Cycle", "href": "/settings/knowledge#dream-cycle",
         "before": "1:00–5:00", "after": "2:00–6:00"}
 
 
@@ -348,7 +348,7 @@ def test_running_the_dream_cycle_needs_it_on(profile, level, person):
 def test_settings_lists_what_row_bot_can_change_and_what_it_never_does(profile):
     text = self_settings.describe()
 
-    assert "- dream_window: Dream Cycle [Preferences › Dream Cycle](/settings/preferences#dream-cycle). Now: 1:00–5:00." in text
+    assert "- dream_window: Dream Cycle [Memory › Dream Cycle](/settings/knowledge#dream-cycle). Now: 1:00–5:00." in text
     assert "- log_detail: Log detail [System › Log detail](/settings/system#logging.level)." in text
     assert "never changes these" in text and "approval levels" in text and "Learning" in text
 
@@ -710,3 +710,128 @@ def test_a_provider_row_bot_doesnt_know_is_refused(profile, level, person):
     answer = self_settings.change("connect_provider", "acme-llm")
 
     assert answer.startswith("'acme-llm' isn't a provider Row-Bot knows") and "openai" in answer
+
+
+@pytest.fixture
+def local_models(monkeypatch):
+    """Run on this computer, with two models and the build not yet downloaded; starting records it."""
+    from row_bot.application import client_local_runtime
+
+    def row(model_id, name, fit, installed=False):
+        return {"id": model_id, "name": name, "model_ref": f"model:llamacpp:{model_id}", "fit": fit,
+                "installed": installed, "download_bytes": 6_000_000_000}
+
+    state = {"view": {"state": "not_installed", "recommended": "qwen-9b", "build_installed": False,
+                      "failure": None, "models": [row("qwen-9b", "Qwen3.5 9B", "gpu"),
+                                                  row("qwen-27b", "Qwen3.8 27B", "too_big")]},
+             "started": []}
+
+    def install(model_id, download_bytes):
+        state["started"].append((model_id, download_bytes))
+        return {**state["view"], "state": "downloading"}
+
+    monkeypatch.setattr(client_local_runtime, "snapshot", lambda: state["view"])
+    monkeypatch.setattr(client_local_runtime, "install_model", install)
+    return state
+
+
+def test_a_model_to_run_here_is_downloaded_in_the_background_on_the_persons_ok(profile, level, person, local_models):
+    answer = self_settings.change("local_model", "recommended")
+
+    [card] = person["cards"]
+    assert card["label"] == "Download Qwen3.5 9B"
+    assert card["question"].startswith("Download Qwen3.5 9B (") and card["question"].endswith("to run on this computer?")
+    assert "Hugging Face" in card["description"] and "GitHub" in card["description"]
+    assert local_models["started"] == [("qwen-9b", 6_000_000_000)]
+    assert "downloading in the background" in answer and "default_model model:llamacpp:qwen-9b" in answer
+    assert self_settings.parse_undo(answer) is None
+
+
+def test_hands_off_still_asks_the_person_before_a_model_download(profile, level, person, local_models):
+    level("full")
+
+    self_settings.change("local_model", "Qwen3.5 9B")
+
+    assert len(person["cards"]) == 1 and local_models["started"] == [("qwen-9b", 6_000_000_000)]
+
+
+@pytest.mark.parametrize(("value", "words"), [("Qwen3.8 27B", "doesn't fit this computer's memory"),
+                                               ("llama 70b", "Use one of: Qwen3.5 9B, Qwen3.8 27B")])
+def test_a_model_that_cant_run_here_is_refused_before_anyone_is_asked(profile, level, person, local_models,
+                                                                      value, words):
+    answer = self_settings.change("local_model", value)
+
+    assert words in answer and person["cards"] == [] and local_models["started"] == []
+
+
+def test_a_declined_model_download_downloads_nothing(profile, level, person, local_models):
+    person["answer"] = False
+
+    self_settings.change("local_model", "recommended")
+
+    assert local_models["started"] == []
+
+
+def test_a_model_download_without_room_says_so_and_how_to_make_room(profile, level, person, local_models,
+                                                                    monkeypatch):
+    from row_bot.application import client_local_runtime
+
+    monkeypatch.setattr(client_local_runtime, "install_model", lambda *_how: {
+        **local_models["view"], "state": "failed", "failure": {"reason": "out_of_disk"}})
+
+    answer = self_settings.change("local_model", "recommended")
+
+    assert "there isn't enough free space" in answer and "Settings › Storage" in answer
+
+
+@pytest.fixture
+def speech_models(monkeypatch):
+    """Faster speech models for Talk, none downloaded yet; starting records it."""
+    from row_bot.application import client_speech_models
+
+    def row(model_id, name, installed=False):
+        return {"id": model_id, "name": name, "installed": installed, "download_bytes": 250_000_000,
+                "source": "Hugging Face", "licence": "MIT"}
+
+    state = {"view": {"state": "not_installed", "recommended": "moonshine-base-en", "failure": None,
+                      "models": [row("moonshine-base-en", "Moonshine Base"),
+                                 row("nemotron-streaming-en", "Nemotron Streaming", installed=True)]},
+             "started": []}
+
+    def install(model_id, download_bytes):
+        state["started"].append((model_id, download_bytes))
+        return {**state["view"], "state": "downloading"}
+
+    monkeypatch.setattr(client_speech_models, "snapshot", lambda: state["view"])
+    monkeypatch.setattr(client_speech_models, "install", install)
+    return state
+
+
+def test_talks_speech_model_is_downloaded_in_the_background_on_the_persons_ok(profile, level, person,
+                                                                              speech_models):
+    level("full")
+
+    answer = self_settings.change("speech_model", "recommended")
+
+    [card] = person["cards"]  # Hands-off still asks: only the person approves a download.
+    assert card["question"].startswith("Download Moonshine Base (") and card["question"].endswith("for Talk?")
+    assert "Hugging Face" in card["description"] and "MIT" in card["description"]
+    assert speech_models["started"] == [("moonshine-base-en", 250_000_000)]
+    assert "Talk listens with it" in answer and self_settings.parse_undo(answer) is None
+
+
+@pytest.mark.parametrize(("value", "words"), [("Nemotron Streaming", "already downloaded"),
+                                               ("whisper", "Use 'recommended' or one of")])
+def test_a_speech_model_already_here_or_unknown_is_said_before_anyone_is_asked(profile, level, person,
+                                                                               speech_models, value, words):
+    answer = self_settings.change("speech_model", value)
+
+    assert words in answer and person["cards"] == [] and speech_models["started"] == []
+
+
+def test_a_declined_speech_model_download_downloads_nothing(profile, level, person, speech_models):
+    person["answer"] = False
+
+    self_settings.change("speech_model", "recommended")
+
+    assert speech_models["started"] == []

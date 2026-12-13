@@ -381,15 +381,16 @@ it('names a channel as one, beside connecting the same app', async () => {
     </RuntimeContext.Provider>,
   );
   const app = await screen.findByRole('listitem', { name: 'Slack' });
-  // One of a choice: each says what it does, and neither is pushed as the answer.
-  expect(app).toHaveTextContent('Read and post in Slack.');
+  // One of a choice: each says what it does, once its detail is read (after
+  // the list shows), and neither is pushed as the answer.
+  await within(app).findByText('Read and post in Slack.');
   expect(within(app).getByRole('button', { name: 'Connect' })).not.toHaveClass(
     'primary',
   );
   const channel = await screen.findByRole('listitem', {
     name: 'Slack channel',
   });
-  expect(channel).toHaveTextContent('Talk to Row-Bot from Slack.');
+  await within(channel).findByText('Talk to Row-Bot from Slack.');
   // Part of Row-Bot: set up in its own settings, never through a plan here.
   expect(within(channel).getByRole('link', { name: 'Set up' })).toHaveAttribute(
     'href',
