@@ -666,7 +666,12 @@ export class ClientController {
   private failed(error: unknown): void {
     if (aborted(error) || this.disposed) return;
     const safe = clientError(error);
-    const status = failureStatus(safe);
+    // Row-Bot not answering while this device is online is an outage that
+    // mends itself (SB9): reconnecting, not the red banner kept for an
+    // offline device (R12).
+    const failure = failureStatus(safe);
+    const status =
+      failure === 'disconnected' && this.online ? 'reconnecting' : failure;
     if (status === 'unauthorized' || status === 'incompatible') {
       this.recoverySelection =
         this.state.selectedConversationId ?? this.recoverySelection;
@@ -740,7 +745,7 @@ export class ClientController {
       this.disposed ||
       !this.online ||
       this.recoveryTimer ||
-      (status !== 'unauthorized' && status !== 'disconnected') ||
+      (status !== 'unauthorized' && status !== 'reconnecting') ||
       (status === 'unauthorized' &&
         this.sessionRecoveries >= SESSION_RECOVERY_ATTEMPTS)
     )
@@ -761,7 +766,7 @@ export class ClientController {
         this.disposed ||
         !this.online ||
         !this.visible ||
-        (current !== 'unauthorized' && current !== 'disconnected')
+        (current !== 'unauthorized' && current !== 'reconnecting')
       )
         return;
       void this.reconnect();

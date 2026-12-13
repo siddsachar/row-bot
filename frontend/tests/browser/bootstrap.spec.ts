@@ -154,11 +154,18 @@ for (const scenario of [
         counters: fixture.transport.counters,
       };
     });
-    expect(state.snapshot.status).toBe(scenario);
     expect(state.snapshot.error?.message).toBeTruthy();
-    await expect(
-      page.getByText(state.snapshot.error!.message, { exact: true }),
-    ).toBeVisible();
+    if (scenario === 'disconnected') {
+      // A server that doesn't answer while this device is online mends itself:
+      // the calm notice, not the error (R12).
+      expect(state.snapshot.status).toBe('reconnecting');
+      await expect(page.getByText('Reconnecting…')).toBeVisible();
+    } else {
+      expect(state.snapshot.status).toBe(scenario);
+      await expect(
+        page.getByText(state.snapshot.error!.message, { exact: true }),
+      ).toBeVisible();
+    }
     expect(state.counters.commands).toBe(0);
     expect(state.counters.active).toBe(0);
     if (scenario !== 'disconnected') {
