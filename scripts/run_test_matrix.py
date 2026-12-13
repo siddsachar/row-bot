@@ -103,8 +103,6 @@ BROWSER_SMOKE_SPECS = (
     "workflow-review",
     "watches",
     "pages",
-    # A published deck runs sandboxed: it can't script the Row-Bot window that opened it.
-    "published-isolation",
     "answer-components",
     "library-media",
     "video-panel",
@@ -194,6 +192,8 @@ BROWSER_SMOKE_SPECS = (
     # Generative UI (G1): a reply's interface drawn from Row-Bot's controls, edited, pressed, kept on reload.
     # Appended likewise.
     "generative-ui",
+    # A published deck runs sandboxed: it can't script the Row-Bot window that opened it. Appended likewise.
+    "published-isolation",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (
