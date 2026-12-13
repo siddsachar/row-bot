@@ -788,6 +788,26 @@ test('Leaving Tools takes its sections with it (B183)', async ({
   expect(duplicateKeys).toEqual([]);
 });
 
+test('links to Proactive sources, kinds and the wrap open Customise and land on the row (audit #7)', async ({
+  page,
+}, info) => {
+  for (const [anchor, region] of [
+    ['sources', 'Sources'],
+    ['kinds', 'What to bring up'],
+    ['wrap', 'What to bring up'],
+  ] as const) {
+    await page.goto(`/app-v2/settings/proactive#${anchor}`);
+    await waitForSettings(page, 'Proactive');
+    await expect(
+      page.getByRole('region', { name: region, exact: true }),
+    ).toBeInViewport();
+  }
+  await expect(
+    page.getByRole('switch', { name: 'End-of-day wrap' }),
+  ).toBeVisible();
+  await screenshot(page, info, 'proactive-customise-open');
+});
+
 test('the Dream Cycle lives in Memory, and its old address lands on a link to it (audit #9)', async ({
   page,
 }, info) => {
