@@ -16,6 +16,7 @@ export default function Preferences({
   showUpdateControls = false,
   part = 'preferences',
   host = null,
+  onImportMemories,
 }: {
   snapshot?: SettingsSnapshot['preferences'];
   mutation?: SettingsMutationIO | null;
@@ -24,6 +25,8 @@ export default function Preferences({
   part?: 'preferences' | 'updates' | 'data';
   /** The hosting company that runs this Row-Bot (H13), when Row-Bot knows it. */
   host?: SettingsSnapshot['system']['hosted_by'];
+  /** Data: opens Import memories, beside the import from Hermes or OpenClaw. */
+  onImportMemories?: () => void;
 }) {
   return (
     <div className={`stack settings-preferences settings-${part}`}>
@@ -34,6 +37,7 @@ export default function Preferences({
           showUpdateControls={showUpdateControls}
           part={part}
           host={host}
+          onImportMemories={onImportMemories}
         />
       ) : (
         snapshotState
