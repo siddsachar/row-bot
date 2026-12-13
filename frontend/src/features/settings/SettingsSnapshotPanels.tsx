@@ -39,6 +39,7 @@ import {
   RotateCw,
   Search,
   ShieldCheck,
+  ShieldQuestion,
   SlidersHorizontal,
   Smartphone,
   SquarePen,
@@ -3174,6 +3175,15 @@ export function SystemSnapshotPanel({
         title="What Row-Bot may do"
         note="Risky actions still ask first, as set per chat."
       >
+        {/* Not a setting: a row so Settings search finds where the level is
+            chosen (audit #9). */}
+        <SettingsItem
+          anchor="approval-level"
+          icon={<ShieldQuestion size={18} aria-hidden />}
+          tone="neutral"
+          label="Approval level"
+          help="Chosen in each chat, with the shield beside the message box: Ask (the default), Auto, Hands-off or Block. Actions you always allow are listed in Settings › Activity."
+        />
         {shellAvailable ? (
           <SwitchSetting
             mutation={mutation}
