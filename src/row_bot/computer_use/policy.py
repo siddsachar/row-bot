@@ -68,6 +68,87 @@ def own_window(app: str, title: str = "") -> bool:
     return app_key in {"python", "pythonw"} and "rowbot" in _key(title)
 
 
+OWN_WINDOW_REFUSAL = ("Row-Bot can't control its own window. To open something in Row-Bot, tell the person "
+                      "where it is.")
+
+_BROWSERS = frozenset({
+    "msedge", "microsoftedge", "chrome", "googlechrome", "chromium", "firefox", "mozillafirefox", "safari",
+    "brave", "bravebrowser", "arc", "opera", "vivaldi", "librewolf", "waterfox", "zen", "orion", "duckduckgo",
+})
+# Where a browser's window title ends its page's title: "Row-Bot - Microsoft Edge", "Row-Bot — Mozilla Firefox",
+# "Row-Bot and 3 more pages - Personal - Microsoft Edge".
+_PAGE_TITLE_END = re.compile(r"\s+(?:-|\u2013|\u2014)\s+|\s+and\s+\d+\s+more\s+pages?\b", re.IGNORECASE)
+# An address as a browser's address bar shows it: "127.0.0.1:8197/app-v2/", "https://example.com/…".
+_ADDRESS = re.compile(r"^(?:[a-z][a-z0-9+.-]*://)?(?:\[[0-9a-f:.]+\]|[a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::\d+)?(?:[/?#]|$)",
+                      re.IGNORECASE)
+# The buttons that decide one of Row-Bot's approval cards ("Approve", "Pay £60.00", "Always allow…", "Deny").
+_APPROVAL_CONTROL = re.compile(
+    r"^\s*(?:approve(?:\s+for\s+then)?|deny|pay\b.*|i[\u2019']ve checked, pay again|always allow.*|allow\b.*)\s*$",
+    re.IGNORECASE)
+
+
+def row_bot_title(app: str, title: str = "") -> bool:
+    """A browser whose tab is titled as a Row-Bot page is ("Row-Bot", "Row-Bot presentation"): this Row-Bot or
+    another one (a demo copy); only its address says which."""
+
+    if _key(app) not in _BROWSERS:
+        return False
+    return _key(_PAGE_TITLE_END.split(_words(title), maxsplit=1)[0]) in {"rowbot", "rowbotpresentation"}
+
+
+def _addresses(elements: Iterable[Any]) -> list[str]:
+    """The addresses a window's own controls show (a browser's address bar), never the page's text."""
+
+    found = []
+    for element in elements:
+        value = _words(getattr(element, "value", ""))
+        if (value and not getattr(element, "in_web_content", False) and " " not in value
+                and _ADDRESS.match(value) and ("." in value or ":" in value or value.casefold().startswith("localhost"))):
+            found.append(value)
+    return found
+
+
+def own_address(elements: Iterable[Any], port: int, hosts: Iterable[str] = ()) -> bool | None:
+    """Whether a window's address bar shows THIS Row-Bot, the one running the agent (R15): its own port on this
+    computer (or on its own network address), or the remote address the person set up for it. Another Row-Bot
+    (a demo copy on its own port) is an ordinary page. None when no address can be read."""
+
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    addresses = _addresses(elements)
+    if not addresses:
+        return None
+    remote = {str(host).casefold() for host in hosts if host}
+    for value in addresses:
+        parsed = urlsplit(value if "://" in value else "http://" + value)
+        try:
+            host, at = (parsed.hostname or "").casefold(), parsed.port
+        except ValueError:
+            continue
+        if parsed.netloc.casefold() in remote:
+            return True
+        try:
+            local = host == "localhost" or ipaddress.ip_address(host).is_private
+        except ValueError:
+            local = False
+        if local and at == port:
+            return True
+    return False
+
+
+def approval_control(label: str) -> bool:
+    """A button that decides one of Row-Bot's approval cards."""
+
+    return bool(_APPROVAL_CONTROL.match(_words(label)))
+
+
+def approves_by_key(modifiers: tuple[str, ...], key: str) -> bool:
+    """Ctrl+Enter or Cmd+Enter: an approval card's Approve."""
+
+    return key == "return" and set(modifiers) in ({"ctrl"}, {"cmd"})
+
+
 def is_terminal(app: str) -> bool:
     return _key(app) in _TERMINALS
 
@@ -88,12 +169,13 @@ def terminal_paste(action: str, keys: tuple[tuple[str, ...], str] | None) -> boo
             or (key == "insert" and modifiers == {"shift"}))
 
 
-def unusable_app(app: str, title: str = "") -> str:
-    """Why Row-Bot doesn't use this app, in plain words; empty when it may."""
+def unusable_app(app: str, title: str = "", *, ours: bool = True) -> str:
+    """Why Row-Bot doesn't use this app, in plain words; empty when it may. Not *ours*: the window is another
+    Row-Bot's (a demo copy), an ordinary app."""
 
     app_key = _key(app)
-    if own_window(app, title):
-        return "Row-Bot can't control its own window."
+    if ours and own_window(app, title):
+        return OWN_WINDOW_REFUSAL
     if app_key in _PASSWORD_MANAGERS:
         return "Row-Bot doesn't use password managers: the person signs in themselves."
     if _PROTECTED_TITLES.match(_words(title)):

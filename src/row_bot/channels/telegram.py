@@ -3025,7 +3025,7 @@ class TelegramChannel(Channel):
         return [
             ConfigField(
                 key="bot_token",
-                label="Bot Token",
+                label="Bot token",
                 field_type="password",
                 storage="env",
                 env_key="TELEGRAM_BOT_TOKEN",
@@ -3033,11 +3033,11 @@ class TelegramChannel(Channel):
             ),
             ConfigField(
                 key="user_id",
-                label="Your Telegram User ID",
+                label="Your Telegram user ID",
                 field_type="text",
                 storage="env",
                 env_key="TELEGRAM_USER_ID",
-                help_text="Your numeric user ID (access control)",
+                help_text="The number @userinfobot gives you. Only this account can talk to Row-Bot.",
             ),
             voice_replies.voice_replies_field(),
         ]
