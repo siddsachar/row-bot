@@ -183,6 +183,13 @@ describe('settings navigation metadata', () => {
       expect(resolveSetting(row.leaf)?.id).toBe(row.leaf);
   });
 
+  it('finds where the approval level is chosen, before the Activity log (audit #9)', () => {
+    for (const words of ['approval level', 'hands-off', 'approvals'])
+      expect(
+        searchSettingsRows(words).map((row) => [row.leaf, row.anchor])[0],
+      ).toEqual(['system', 'approval-level']);
+  });
+
   it('finds settings by the words people use, not only their names', () => {
     const found = (query: string) =>
       searchSettingsRows(query).map((row) => row.label);
