@@ -467,6 +467,25 @@ class _EnvironmentShim:
         os.environ[name] = value
 
 
+# A published page that tries what a prompt-injected deck would: script the Row-Bot window that
+# opened it, and read the origin's storage. It reports what it reached in its title.
+_PUBLISHED_PROBE = """<!doctype html><html><head><meta charset="utf-8"><title>probe</title></head><body><script>
+var out = {origin: self.origin};
+try { out.opener = window.opener ? (window.opener.document.title, 'reached') : 'none'; } catch (e) { out.opener = 'blocked'; }
+try { window.localStorage.getItem('row-bot'); out.storage = 'open'; } catch (e) { out.storage = 'blocked'; }
+document.title = 'probe:' + JSON.stringify(out);
+</script></body></html>"""
+
+
+@app.post("/__published_fixture/probe")
+def published_probe(x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    from row_bot.designer.publish import ensure_published_dir
+
+    (ensure_published_dir() / "isolation-probe.html").write_text(_PUBLISHED_PROBE, encoding="utf-8")
+    return {"path": "/published/isolation-probe.html"}
+
+
 @app.post("/__pay4_fixture/preview")
 def pay4_preview(body: dict, x_fixture_token: str = Header(default="")) -> dict:
     """Turn the Payments preview on with a fresh payments folder, history and (optionally) Link; or off."""
@@ -4443,8 +4462,8 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         args = {"setting": "dream_window", "value": "2-6"}
         content = ("Approval: asked; approved by you\nDream cycle window set to 2:00–6:00.\n"
                    'Undo: row_bot_update_setting {"setting": "dream_window", "value": "1-5", "now": "2-6", '
-                   '"label": "Dream Cycle", "where": "Settings › Preferences › Dream Cycle", '
-                   '"href": "/settings/preferences#dream-cycle", "before": "1:00–5:00", "after": "2:00–6:00"}')
+                   '"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle", '
+                   '"href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00", "after": "2:00–6:00"}')
         try:
             # The change itself, saved as Settings saves it, so the card's Undo puts it back for real.
             from row_bot.application.settings_commands import apply_settings_change
@@ -4459,11 +4478,67 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
                                 "args": args, "content": content}
             final = ("Done: the Dream Cycle now runs from 2:00 to 6:00. To change it yourself:\n\n"
-                     "1. Open [Dream Cycle](/settings/preferences#dream-cycle).\n"
+                     "1. Open [Dream Cycle](/settings/knowledge#dream-cycle).\n"
                      "2. Set the start and end hours.\n\n"
                      "From the guide: [Settings: Preferences › Overnight Tidy-Up]"
                      "(/docs/settings/preferences#overnight-tidy-up)")
             yield from _natural_final(call, thread, final, "self-guide")
+        finally:
+            call["quiesced"] = True
+        return
+    if "connect provider fixture" in text:
+        # Row-Bot Self: a provider the person hasn't connected: a card opens it in Models (the key never in the chat).
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "connect-provider")
+        thread = call["conversation_id"]
+        identity = f"connect-provider:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        result_id = fixture_id(identity + ":result")
+        args = {"setting": "connect_provider", "value": "openai"}
+        content = json.dumps({"ok": True, "kind": "connect_provider", "provider": "openai", "label": "OpenAI API",
+                              "display_summary": "Connect OpenAI API"})
+        try:
+            append_checkpoint_messages(thread, [
+                AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                          tool_calls=[{"id": tool_id, "name": "row_bot_update_setting", "args": args}]),
+                ToolMessage(id=result_id, tool_call_id=tool_id, name="row_bot_update_setting", content=content)])
+            yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args}
+            yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args, "content": content}
+            yield from _natural_final(call, thread, "Once OpenAI is connected, I'll switch this chat to GPT-5.5.",
+                                      "connect-provider")
+        finally:
+            call["quiesced"] = True
+        return
+    if "stricter level fixture" in text:
+        # Row-Bot Self: this chat made stricter from the chat; its level menu shows it at once.
+        from row_bot.application.client_platform import client_platform_service
+        from row_bot.threads import (_set_thread_approval_mode, append_checkpoint_messages,
+                                     tighten_thread_approval_mode)
+        call = predecessor._record("submit", config, "stricter-level")
+        thread = call["conversation_id"]
+        identity = f"stricter-level:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        result_id = fixture_id(identity + ":result")
+        args = {"setting": "chat_approval_level", "value": "ask first"}
+        content = ("Approval: asked; approved by you\nThis chat's approval level is now Ask (it asks before anything "
+                   "that makes changes), from the person's next message. Only the person loosens it again, in the "
+                   "chat's level menu.")
+        try:
+            _set_thread_approval_mode(thread, "auto")  # The chat was on Auto; "ask first" is Ask.
+            revision = tighten_thread_approval_mode(thread, "approve")  # As Row-Bot saves it, once the person said yes.
+            client_platform_service.projection.publish(thread, "resource.changed", {"revision": revision})
+            append_checkpoint_messages(thread, [
+                AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                          tool_calls=[{"id": tool_id, "name": "row_bot_update_setting", "args": args}]),
+                ToolMessage(id=result_id, tool_call_id=tool_id, name="row_bot_update_setting", content=content)])
+            yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args}
+            yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args, "content": content}
+            yield from _natural_final(call, thread, "This chat is on Ask now: I'll check with you before anything that makes changes.",
+                                      "stricter-level")
         finally:
             call["quiesced"] = True
         return
@@ -4510,8 +4585,8 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
                                  "tool": "row_bot_update_setting", "label": "Change the Dream Cycle hours",
                                  "description": "Dream Cycle: 1:00–5:00 → 2:00–6:00", "args": args,
-                                 "change": {"label": "Dream Cycle", "where": "Settings › Preferences › Dream Cycle",
-                                            "href": "/settings/preferences#dream-cycle", "before": "1:00–5:00",
+                                 "change": {"label": "Dream Cycle", "where": "Settings › Memory › Dream Cycle",
+                                            "href": "/settings/knowledge#dream-cycle", "before": "1:00–5:00",
                                             "after": "2:00–6:00", "tier": "preference"}}]
         finally:
             call["quiesced"] = True
@@ -5191,15 +5266,19 @@ def advance_orchestration(conversation_id: str, action: str, x_fixture_token: st
 
 
 @app.post("/__p3_fixture/named-conversation/{title}")
-def named_conversation(title: str, x_fixture_token: str = Header(default="")) -> dict:
-    """One ordinary conversation with a test-owned title, found by name in the sidebar."""
+def named_conversation(title: str, pinned: bool = False, x_fixture_token: str = Header(default="")) -> dict:
+    """One ordinary conversation with a test-owned title, found by name in the sidebar. Pinned, it is the
+    newest pin, so it leads every recent list whatever other specs pinned before it."""
     predecessor._authorize(x_fixture_token)
     import re
     from row_bot import threads
 
     if not re.fullmatch(r"[A-Za-z0-9 -]{1,60}", title):
         raise HTTPException(status_code=422, detail="Invalid synthetic title")
-    return {"conversation_id": threads.create_thread(title, name_source="manual", seed_default_skills=False)}
+    conversation_id = threads.create_thread(title, name_source="manual", seed_default_skills=False)
+    if pinned:
+        threads.pin_thread(conversation_id)
+    return {"conversation_id": conversation_id}
 
 
 _A2_SEEDED: dict = {}
@@ -5887,6 +5966,19 @@ def p4_provider_credentials(x_fixture_token: str = Header(default="")) -> dict:
         os.environ.pop(name, None)
     auth_store._session_provider_secrets.clear()
     auth_store.set_provider_secret('openai', 'api_key', 'synthetic-browser-old-credential')
+    return {"ready": True}
+
+
+@app.post("/__p4_fixture/provider-credentials/none")
+def p4_provider_credentials_none(x_fixture_token: str = Header(default="")) -> dict:
+    """OpenAI with no saved key, whatever an earlier spec saved: a shard's specs share this server (CI, 13 Dec)."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import secret_store
+    from row_bot.providers import auth_store, config
+    if not Path(config.CONFIG_PATH).resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    if secret_store._backend_override is not None:  # Only the in-memory store an earlier spec put in.
+        auth_store.delete_provider_secret('openai', 'api_key')
     return {"ready": True}
 
 

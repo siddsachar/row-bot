@@ -1,3 +1,4 @@
+import type { APIRequestContext } from '@playwright/test';
 import {
   test,
   expect,
@@ -12,6 +13,21 @@ import {
   openSeedConversation,
   publicHandshake,
 } from './surface-helpers';
+
+type FixtureState = { calls: unknown[]; external_calls: number };
+
+/**
+ * The model calls this server has seen. A shard's specs share one server, and
+ * an earlier spec's calls stay in the list, so a test compares against the
+ * count before it starts (CI, 13 Dec).
+ */
+async function fixtureState(request: APIRequestContext): Promise<FixtureState> {
+  const response = await request.get('/__p1_fixture/state', {
+    headers: { 'x-fixture-token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN! },
+  });
+  expect(response.ok()).toBe(true);
+  return (await response.json()) as FixtureState;
+}
 
 for (const appearance of ['light', 'dark'] as const) {
   test(`shell bootstrap, accessible hierarchy and blue ${appearance}`, async ({
@@ -167,6 +183,7 @@ test('real host bootstrap uses the accepted API and causes no provider work', as
   page,
   request,
 }, testInfo) => {
+  const callsBefore = (await fixtureState(request)).calls.length;
   await page.goto('/app-v2/');
   await expect(
     page.getByRole('heading', { name: 'Home', exact: true }),
@@ -190,15 +207,8 @@ test('real host bootstrap uses the accepted API and causes no provider work', as
   expect(await page.evaluate(() => '__ROW_BOT_FIXTURE__' in window)).toBe(
     false,
   );
-  const response = await request.get('/__p1_fixture/state', {
-    headers: { 'x-fixture-token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN! },
-  });
-  expect(response.ok()).toBe(true);
-  const state = (await response.json()) as {
-    calls: unknown[];
-    external_calls: number;
-  };
-  expect(state.calls).toEqual([]);
+  const state = await fixtureState(request);
+  expect(state.calls.slice(callsBefore)).toEqual([]);
   expect(state.external_calls).toBe(0);
   await writeEvidence(testInfo, 'real-host-no-provider-calls', state);
   await assertNoOverflow(page);
@@ -211,6 +221,7 @@ test('real host on this computer stays connected when the browser goes offline (
   context,
   request,
 }, testInfo) => {
+  const callsBefore = (await fixtureState(request)).calls.length;
   let realEventRequests = 0;
   let acceptedSubscriptions = 0;
   let acknowledgements = 0;
@@ -305,15 +316,8 @@ test('real host on this computer stays connected when the browser goes offline (
     page.getByRole('button', { name: 'Phase 1 conversation B', exact: true }),
   ).toBeVisible();
   if (compact) await page.keyboard.press('Escape');
-  const response = await request.get('/__p1_fixture/state', {
-    headers: { 'x-fixture-token': process.env.ROW_BOT_BROWSER_CONTROL_TOKEN! },
-  });
-  expect(response.ok()).toBe(true);
-  const state = (await response.json()) as {
-    calls: unknown[];
-    external_calls: number;
-  };
-  expect(state.calls).toEqual([]);
+  const state = await fixtureState(request);
+  expect(state.calls.slice(callsBefore)).toEqual([]);
   expect(state.external_calls).toBe(0);
   await writeEvidence(testInfo, 'real-host-recovery-no-producer-work', {
     state,

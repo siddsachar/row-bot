@@ -58,6 +58,7 @@ function actions(resource: ResourceView | null = view): CardActions {
     remove: vi.fn(async () => {}),
     connect: vi.fn(),
     continueWith: vi.fn(),
+    notNow: vi.fn(),
   };
 }
 
@@ -251,6 +252,20 @@ it('offers Connect for an account the work needs', () => {
   ]);
   fireEvent.click(screen.getByRole('button', { name: 'Connect Google' }));
   expect(value.connect).toHaveBeenCalledWith('accounts', 'google');
+});
+
+it('offers to connect a model provider, or Not now', () => {
+  const value = actions();
+  renderCards(value, [
+    { kind: 'connect', target: 'openai', label: 'OpenAI API', page: 'models' },
+  ]);
+  const card = screen.getByRole('group', { name: 'Connect OpenAI API' });
+  expect(card).toHaveTextContent('Your key never appears in this chat');
+  fireEvent.click(screen.getByRole('button', { name: 'Connect OpenAI API' }));
+  expect(value.connect).toHaveBeenCalledWith('models', 'openai');
+  fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+  expect(value.notNow).toHaveBeenCalledTimes(1);
+  expect(value.continueWith).not.toHaveBeenCalled();
 });
 
 const specialization = {

@@ -13,7 +13,7 @@ approval level decides who approves it (``tools.approval_gate``):
 - **download** (setting up voice, Row-Bot's browser, the search model): only the person approves it, under every
   level, Hands-off included; Block refuses. Nothing is undone by Undo: removing a download stays in Settings.
 
-Everything else (approval levels, keys and sign-ins, devices and remote access apart from whether phone
+Everything else (approval levels apart from making a chat stricter, keys and sign-ins, devices and remote access apart from whether phone
 notifications show details, install stats, Learning apart from Create skills while chatting and pausing
 or turning it off,
 data-folder access, updates, the workspace folder, other downloads and installs, anything that
@@ -290,12 +290,15 @@ def _prepare_thread_model(setting: Setting, value: str) -> Change:
     ref, starred = ("", True) if clear else _resolve_chat_model(value)
 
     def apply() -> str:
+        from row_bot.application.client_platform import client_platform_service
         from row_bot.models import get_current_model
         from row_bot.threads import _set_thread_model_override
 
         if not starred:
             _star(ref)
-        _set_thread_model_override(thread_id, ref)
+        revision = _set_thread_model_override(thread_id, ref)
+        # The chat's model menu shows it at once, as when the person picks it there.
+        client_platform_service.projection.publish(thread_id, "resource.changed", {"revision": revision})
         _clear_agent_cache()
         if clear:
             return f"Thread model override cleared; using global default: {get_current_model()}"
@@ -708,6 +711,103 @@ def _prepare_search_model(setting: Setting, value: str) -> Change:
                                   "your documents and memory on this computer."))
 
 
+_TOO_BIG = "doesn't fit this computer's memory"
+
+
+def _prepare_local_model(setting: Setting, value: str) -> Change:
+    """A model to run on this computer (Run on this computer, E1): downloaded in the background, with progress in
+    Settings › Models. 'recommended' is the one Row-Bot suggests for this computer."""
+    from row_bot.application import client_local_runtime
+    from row_bot.disk_space import TELL_THE_PERSON
+    from row_bot.disk_space import size_words
+    from row_bot.local_runtime import builds
+
+    view = client_local_runtime.snapshot()
+    if view["state"] == "unavailable":
+        raise SettingRefused("Row-Bot can't run models on this computer (no llama.cpp build for it). "
+                             "[Models](/settings/models#download-with-row-bot) says why.")
+    if view["state"] == "downloading":
+        raise SettingRefused("A download is already running: [Models](/settings/models#download-with-row-bot) "
+                             "shows its progress.")
+    rows = {row["id"]: row for row in view["models"]}
+    wanted = view["recommended"] if value.strip().lower() in {"", "recommended"} else _pick(
+        value, {row["id"]: row["name"] for row in view["models"]})
+    if not wanted:
+        raise SettingRefused("No model fits this computer well. Use one of: "
+                             + ", ".join(row["name"] for row in view["models"]) + ".")
+    row = rows[wanted]
+    if row["installed"]:
+        raise SettingRefused(f"{row['name']} is already downloaded: choose it with default_model "
+                             f"({row['model_ref']}).")
+    if row["fit"] == "too_big":
+        raise SettingRefused(f"{row['name']} {_TOO_BIG}. Choose a smaller one: "
+                             + ", ".join(item["name"] for item in view["models"]
+                                         if item["fit"] != "too_big") + ".")
+    size = size_words(int(row["download_bytes"]))
+    sources = "Hugging Face" if view["build_installed"] else f"Hugging Face, and llama.cpp {builds.RELEASE} from GitHub"
+
+    def apply() -> str:
+        after = client_local_runtime.install_model(wanted, int(row["download_bytes"]))
+        if after["failure"] is not None:
+            reason = after["failure"].get("reason", "")
+            if reason == "out_of_disk":
+                return (f"{row['name']} wasn't downloaded: there isn't enough free space. "
+                        f"{TELL_THE_PERSON}")
+            return f"{row['name']} couldn't start downloading ({reason or 'it failed'}). Try again in Models."
+        return (f"{row['name']} is downloading in the background ({size}); "
+                "[Models](/settings/models#download-with-row-bot) shows its progress. Once it's done it can be the "
+                f"main model: default_model {row['model_ref']}.")
+
+    return _download(setting, apply, title=f"Download {row['name']}",
+                     question=f"Download {row['name']} ({size}) to run on this computer?",
+                     description=(f"Row-Bot will download {row['name']} ({size}, from {sources}). It runs on this "
+                                  "computer, without sending your chats anywhere. Models in Settings shows the "
+                                  "download and can remove it."))
+
+
+def _prepare_speech_model(setting: Setting, value: str) -> Change:
+    """A faster speech-to-text model for Talk (Settings › Voice): downloaded in the background; once it's in,
+    Talk listens with it, as Settings' Download does. 'recommended' is the one that suits this computer."""
+    from row_bot.application import client_speech_models
+    from row_bot.disk_space import TELL_THE_PERSON
+    from row_bot.disk_space import size_words
+
+    view = client_speech_models.snapshot()
+    if view["state"] == "unavailable":
+        raise SettingRefused("Faster speech models can't run on this computer. Talk keeps its own model: "
+                             "[Voice](/settings/voice#talk).")
+    if view["state"] == "downloading":
+        raise SettingRefused("A speech model is already downloading: [Voice](/settings/voice#talk) shows its "
+                             "progress.")
+    rows = {row["id"]: row for row in view["models"]}
+    wanted = view["recommended"] if value.strip().lower() in {"", "recommended"} else _pick(
+        value, {row["id"]: row["name"] for row in view["models"]})
+    if not wanted:
+        raise SettingRefused("Use 'recommended' or one of: " + ", ".join(row["name"] for row in view["models"]) + ".")
+    row = rows[wanted]
+    if row["installed"]:
+        raise SettingRefused(f"{row['name']} is already downloaded: [Voice](/settings/voice#talk) chooses which "
+                             "model Talk listens with.")
+    size = size_words(int(row["download_bytes"]))
+
+    def apply() -> str:
+        after = client_speech_models.install(wanted, int(row["download_bytes"]))
+        if after["failure"] is not None:
+            reason = after["failure"].get("reason", "")
+            if reason == "out_of_disk":
+                return f"{row['name']} wasn't downloaded: there isn't enough free space. {TELL_THE_PERSON}"
+            return f"{row['name']} couldn't start downloading ({reason or 'it failed'}). Try again in Voice."
+        return (f"{row['name']} is downloading in the background ({size}); [Voice](/settings/voice#talk) shows its "
+                "progress. Once it's in, Talk listens with it.")
+
+    return _download(setting, apply, title=f"Download {row['name']}",
+                     question=f"Download {row['name']} ({size}) for Talk?",
+                     description=(f"Row-Bot will download {row['name']} ({size}, from {row['source']}; licence "
+                                  f"{row['licence']}). It listens on this computer, so what you say stays here. "
+                                  "Once it's in, Talk uses it. Voice in Settings shows the download and can "
+                                  "remove it."))
+
+
 # ── Choices saved through the Settings table (voice, updates, the window) ──────
 
 
@@ -899,6 +999,122 @@ def _prepare_learning(setting: Setting, value: str) -> Change:
 
     after = Value("off", "Off") if off else Value("paused", "Paused")
     return _change(setting, before, after, apply, title="Turn off Learning" if off else "Pause Learning")
+
+
+# Row-Bot only makes a chat stricter; loosening it (Hands-off above all) is the person's own, in its level menu.
+_STRICTER = {"block": "Block", "approve": "Ask", "auto": "Auto"}
+# What each level does, as the level picker says it under its name.
+_LEVEL_DOES = {"block": "nothing that makes changes runs", "approve": "it asks before anything that makes changes",
+               "auto": "a reviewer approves what the person asked for; the rest asks"}
+# How people say the level they want, as the picker names it: "ask first" is Ask; Block changes nothing at all.
+_LEVEL_WORDS = {
+    "approve": ("ask", "ask first", "ask me first", "ask before", "ask me before", "ask before anything",
+                "ask me before anything", "ask before changing anything", "check with me", "check with me first",
+                "confirm first", "approve", "approval"),
+    "block": ("block", "blocked", "don't change anything", "dont change anything", "change nothing",
+              "nothing at all", "read only", "read-only", "hands off everything"),
+    "auto": ("auto", "automatic", "reviewer"),
+}
+
+
+def _chat_level_named(value: str) -> str | None:
+    """The level *value* names: the picker's words or how people say it ("ask me first" is Ask)."""
+    wanted = normalize_lookup_token(value.strip().rstrip(".!"))
+    for key, phrases in _LEVEL_WORDS.items():
+        if wanted in {normalize_lookup_token(phrase) for phrase in phrases}:
+            return key
+    return _pick(value, _STRICTER)
+
+
+def _chat_level_now() -> Value:
+    from row_bot.approval_policy import APPROVAL_MODE_LABELS
+    from row_bot.threads import _get_thread_approval_mode
+
+    mode = _get_thread_approval_mode(_thread_id())
+    return Value(mode, APPROVAL_MODE_LABELS[mode])  # type: ignore[index]
+
+
+def _prepare_chat_level(setting: Setting, value: str) -> Change:
+    from row_bot.approval_policy import stricter_approval_mode
+
+    thread_id = _thread_id()
+    if not thread_id:
+        raise SettingRefused("This isn't a chat, so it has no approval level to change.")
+    key = _chat_level_named(value)
+    if key is None:
+        raise SettingRefused("Row-Bot can only make this chat stricter: 'Ask' or 'Block' ('Auto' from Hands-off). "
+                             "Loosening it is the person's own, in the chat's approval level menu.")
+    before = _chat_level_now()
+    if before.canonical == key:
+        raise SettingRefused(f"{setting.label} is already {before.words}.")
+    if stricter_approval_mode(key, before.canonical) != key:
+        raise SettingRefused(f"{_STRICTER[key]} is less strict than {before.words}: only the person loosens a "
+                             "chat's approval level, in its menu.")
+
+    def apply() -> str:
+        from row_bot.application.client_platform import client_platform_service
+        from row_bot.threads import tighten_thread_approval_mode
+
+        revision = tighten_thread_approval_mode(thread_id, key)
+        client_platform_service.projection.publish(thread_id, "resource.changed", {"revision": revision})
+        return (f"This chat's approval level is now {_STRICTER[key]} ({_LEVEL_DOES[key]}), from the person's next "
+                "message. Only the person loosens it again, in the chat's level menu.")
+
+    # No Undo (no 'before'): putting the looser level back is the person's own, in the chat's level menu.
+    return _change(setting, None, Value(key, _STRICTER[key]), apply, title="Make this chat stricter",
+                   description=f"{setting.label}: {before.words} → {_STRICTER[key]}")
+
+
+def _chat_model_ref() -> str:
+    from row_bot.models import get_current_model
+    from row_bot.providers.selection import model_choice_value
+    from row_bot.threads import _get_thread_model_override
+
+    # As the chat's controls read it, so the choice lands on the model its thinking menu shows.
+    return model_choice_value(_get_thread_model_override(_thread_id()) or get_current_model())
+
+
+def _thinking_choices(model_ref: str) -> dict[str, str]:
+    """This model's thinking choices (their JSON → words), or none when it has no control for it."""
+    from row_bot.providers.reasoning import reasoning_choices, resolve_reasoning_capabilities_for_ref
+
+    return {json.dumps(choice.to_json(), sort_keys=True): choice.label
+            for choice in reasoning_choices(resolve_reasoning_capabilities_for_ref(model_ref))}
+
+
+def _thinking_now() -> Value:
+    from row_bot.application.reasoning_controls import reasoning_view
+
+    model_ref = _chat_model_ref()
+    choices = _thinking_choices(model_ref)
+    chosen = json.dumps(reasoning_view(_thread_id(), model_ref)["selection"], sort_keys=True)
+    return Value(chosen, choices.get(chosen, "Provider default"))
+
+
+def _prepare_thinking(setting: Setting, value: str) -> Change:
+    thread_id = _thread_id()
+    if not thread_id:
+        raise SettingRefused("This isn't a chat, so it has no thinking to change.")
+    model_ref = _chat_model_ref()
+    choices = _thinking_choices(model_ref)
+    if not choices:
+        raise SettingRefused(f"{chat_model_words(model_ref)} has no thinking choice to make.")
+    key = _pick(value, choices) or _pick(value.replace("default", "provider default"), choices)
+    if key is None:
+        raise SettingRefused(f"'{value}' isn't one of this model's choices. Use one of: {', '.join(choices.values())}.")
+
+    def apply() -> str:
+        from row_bot.application.client_platform import client_platform_service
+        from row_bot.threads import set_thread_reasoning_choice
+
+        from row_bot.providers.reasoning import clear_reasoning_suppression
+
+        revision = set_thread_reasoning_choice(thread_id, model_ref, json.loads(key))
+        clear_reasoning_suppression(thread_id, model_ref)  # A choice made now is tried again, as the menu's is.
+        client_platform_service.projection.publish(thread_id, "resource.changed", {"revision": revision})
+        return f"This chat thinks at {choices[key]} with {chat_model_words(model_ref)}, from the next message."
+
+    return _change(setting, _thinking_now(), Value(key, choices[key]), apply)
 
 
 def _prepare_open_logs(setting: Setting, value: str) -> Change:
@@ -1270,6 +1486,13 @@ _PROACTIVE_KINDS = "follow_up, meeting_prep, brief, date, change or workflow_off
 
 
 SETTINGS: tuple[Setting, ...] = (
+    Setting("chat_approval_level", "This chat's approval level", "", "", "", "preference",
+            "'Ask' (ask first) or 'Block' (change nothing) ('Auto' from Hands-off): stricter only; loosening is "
+            "the person's own",
+            _prepare_chat_level, _chat_level_now),
+    Setting("chat_thinking", "This chat's thinking", "", "", "", "preference",
+            "one of the chat model's thinking choices, such as 'Low', 'High', 'Off' or 'Provider default'",
+            _prepare_thinking, _thinking_now),
     Setting("thread_model", "This chat's model", "", "", "", "preference",
             "a Brain model's canonical ref or exact label: a pinned one, or any tool-ready one a connected "
             "provider lists (Row-Bot stars it too); 'default' uses the main model",
@@ -1321,12 +1544,12 @@ SETTINGS: tuple[Setting, ...] = (
             "'Its own window' or 'Your browser' (from Row-Bot's next start)", _WINDOW[0], _WINDOW[1]),
     Setting("update_channel", "Update channel", "updates", "Updates", "updates.channel", "preference",
             "'Stable' or 'Beta' (the person still approves each update)", _UPDATE_CHANNEL[0], _UPDATE_CHANNEL[1]),
-    Setting("dream_cycle", "Dream Cycle", "preferences", "Preferences", "dream-cycle", "preference", "'on' or 'off'",
+    Setting("dream_cycle", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "preference", "'on' or 'off'",
             _switch_setting("preferences", "dream_cycle.enabled", ("dream_cycle", "enabled"), _dream_switch_result),
             _switch_now("preferences", "dream_cycle", "enabled")),
-    Setting("dream_window", "Dream Cycle", "preferences", "Preferences", "dream-cycle", "preference",
+    Setting("dream_window", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "preference",
             "'START-END' hours, 0–23 (e.g. '1-5')", _prepare_dream_window, _dream_window_now),
-    Setting("run_dream_cycle", "Dream Cycle", "preferences", "Preferences", "dream-cycle", "repair",
+    Setting("run_dream_cycle", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "repair",
             "'now' runs it once", _prepare_run_dream),
     Setting("talk_with", "Talk", "voice", "Voice", "talk", "preference",
             "who listens when the person talks: 'Local' (on this computer) or a cloud service whose key is saved",
@@ -1368,6 +1591,12 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("browser_runtime", "Browser and computer use", "system", "System", "browser-computer-use", "download",
             "'now' downloads Row-Bot's own browser (Chromium), for a computer without Chrome or Edge",
             _prepare_browser_runtime),
+    Setting("local_model", "On this computer", "models", "Models", "providers-local", "download",
+            "'recommended' (the model that suits this computer) or a model's name (a name it doesn't know is "
+            "answered with the list); downloads it to run here", _prepare_local_model),
+    Setting("speech_model", "Talk", "voice", "Voice", "talk", "download",
+            "'recommended' (the faster model that suits this computer) or a model's name; downloads it and Talk "
+            "listens with it", _prepare_speech_model),
     Setting("search_model", "Search model", "documents", "Documents", "embedding", "download",
             "'now' downloads the local model that searches documents and memory, when it isn't there",
             _prepare_search_model),
@@ -1405,8 +1634,47 @@ SETTINGS: tuple[Setting, ...] = (
             "'on', 'off', or 'level' to follow the level (off at Quiet, on at Balanced and Eager)",
             _proactive("wrap"), _proactive_now("wrap")),
 )
+# ── Connecting a model provider: a card, not a change ────────────────────────────────────────
+
+
+def _provider_connected(provider_id: str) -> bool:
+    from row_bot.providers.runtime import provider_status
+
+    try:
+        return bool(provider_status(provider_id, refresh_tokens=False).get("configured"))  # Local state only.
+    except Exception:
+        logger.warning("Couldn't read whether %s is connected", provider_id, exc_info=True)
+        return False
+
+
+def connect_card(value: str) -> str:
+    """A card that opens the provider's sheet in Settings › Models, where the person adds its key or signs in.
+
+    Nothing is saved and nobody approves anything here: the key or sign-in never passes through the chat.
+    """
+    from row_bot.providers.catalog import PROVIDER_DEFINITIONS
+
+    providers = {provider_id: definition.display_name for provider_id, definition in PROVIDER_DEFINITIONS.items()}
+    provider_id = _pick(value, providers)
+    if provider_id is None:
+        raise SettingRefused(f"'{value}' isn't a provider Row-Bot knows. Use one of: {', '.join(providers)}.")
+    name = providers[provider_id]
+    if _provider_connected(provider_id):
+        return (f"{name} is already connected: choose one of its models with default_model or thread_model, or "
+                f"the person manages it in [Models](/settings/models?provider={provider_id}).")
+    return json.dumps({
+        "ok": True, "kind": "connect_provider", "provider": provider_id, "label": name,
+        "display_summary": f"Connect {name}",
+        "next": (f"The person sees a card that opens {name} in Settings › Models, where they add its key or sign "
+                 "in; you never see either. Say in one sentence what you'll do once it's connected, then stop: "
+                 "they press Continue when it is."),
+    }, ensure_ascii=False)
+
+
+_CARDS: dict[str, Callable[[str], str]] = {"connect_provider": connect_card}
+
 BY_ID = {setting.id: setting for setting in SETTINGS}
-IDS = tuple(BY_ID)
+IDS = (*BY_ID, *_CARDS)
 # Names the settings had before (U2), still understood.
 ALIASES = {"context_size": "local_model_context", "cloud_context_size": "cloud_reading_limit"}
 
@@ -1511,6 +1779,8 @@ def change(setting_id: str, value: str) -> str:
             proposed = _prepare_default_model(BY_ID["default_model"], raw, legacy=True)
         elif key in BY_ID:
             proposed = BY_ID[key].prepare(BY_ID[key], raw)
+        elif key in _CARDS:
+            return _CARDS[key](raw)
         else:
             return f"Unknown setting '{setting_id}'. Supported: {', '.join(IDS)}."
     except SettingRefused as exc:
@@ -1570,11 +1840,16 @@ def describe() -> str:
                 now = f" Now: unavailable ({exc})."
         where = f" [{setting.where.removeprefix('Settings › ')}]({setting.href})" if setting.href else ""
         lines.append(f"- {setting.id}: {setting.label}{where}.{now} Takes {setting.takes}.")
+    lines.append("- connect_provider: a card that opens a model provider in [Models](/settings/models), where the "
+                 "person adds its key or signs in (never in the chat). Takes a provider id: openai, anthropic, "
+                 "google, xai, openrouter, codex (ChatGPT sign-in), claude_subscription (Claude plan), xai_oauth "
+                 "(Grok sign-in), ollama_cloud, requesty, minimax and others in Models.")
     lines.append(
-        "Row-Bot never changes these, only shows where they are: approval levels, keys and sign-ins, devices and "
+        "Row-Bot never changes these, only shows where they are: approval levels (apart from making this chat "
+        "stricter), keys and sign-ins, devices and "
         "remote access (apart from whether notifications show details), install stats, Learning (apart from Create "
         "skills while chatting and pausing or turning it off), data-folder access, the workspace folder, downloads and installs "
-        "other than voice_setup, browser_runtime and search_model, and anything that deletes. Updates have their "
+        "other than voice_setup, speech_model, browser_runtime, search_model and local_model, and anything that deletes. Updates have their "
         "own tools (row_bot_check_for_updates, row_bot_install_update)."
     )
     return "\n".join(lines)
