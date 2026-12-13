@@ -747,6 +747,40 @@ def test_a_terminal_takes_commands_checked_as_the_shell_tool_checks_them(turn, d
     assert [text for _window, text in desktop.typed] == ["git status", "npm test\n"]
 
 
+USER_FOLDER_SEARCH = ("Blocked: Row-Bot doesn't search the person's whole user folder or drive from a terminal. "
+                      "What Row-Bot made is in Row-Bot's Outputs: tell the person to open it there. For their own "
+                      "file, use workspace_find or ask them where it is.")
+
+
+@pytest.mark.parametrize("command", [
+    # The R15 qwen check, word for word.
+    "Get-ChildItem -Path C:\\Users -Recurse -Include *storyboard* -ErrorAction SilentlyContinue | Select-Object FullName",
+    "gci $env:USERPROFILE -rec -Filter *.mp4",
+    "dir /s C:\\Users\\*storyboard*",
+    "find ~ -name '*storyboard*'",
+    "ls -R /Users/me",
+    "where /r C:\\ launch.mp4",
+])
+def test_a_terminal_search_of_the_whole_user_folder_is_refused_before_it_is_typed(turn, desktop, command):
+    turn.mode = "full"
+    turn.call("screenshot", app="Terminal")
+
+    assert turn.call("type", text=command) == USER_FOLDER_SEARCH
+    assert desktop.typed == []
+
+
+@pytest.mark.parametrize("command", [
+    "Get-ChildItem -Recurse C:\\Users\\me\\Documents\\launch -Filter *.md",
+    "Get-ChildItem C:\\Users",
+    "rg storyboard src",
+])
+def test_a_terminal_search_in_one_folder_runs_as_before(turn, desktop, command):
+    turn.mode = "full"
+    turn.call("screenshot", app="Terminal")
+
+    assert turn.call("type", text=command).startswith(f"Typed {len(command)} characters.")
+
+
 def test_row_bot_doesnt_use_keys_that_open_other_apps(turn, desktop):
     turn.mode = "full"
     assert turn.call("screenshot", app="Row-Bot").startswith('Error: No window of "Row-Bot" is open.')

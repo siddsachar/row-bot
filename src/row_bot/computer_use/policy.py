@@ -153,6 +153,45 @@ def is_terminal(app: str) -> bool:
     return _key(app) in _TERMINALS
 
 
+USER_FOLDER_SEARCH_REFUSAL = (
+    "Row-Bot doesn't search the person's whole user folder or drive from a terminal. What Row-Bot made is in "
+    "Row-Bot's Outputs: tell the person to open it there. For their own file, use workspace_find or ask them where "
+    "it is.")
+# Commands that search below a folder by themselves, and the switches that make a listing recursive.
+_SEARCH_COMMANDS = frozenset({"find", "fd", "rg", "tree"})
+_HOME = frozenset({"~", "$home", "$env:userprofile", "${env:userprofile}", "%userprofile%"})
+
+
+def _user_folder(token: str) -> bool:
+    """The person's whole user folder (or everyone's), or a whole drive: "C:\\Users", "~", "$env:USERPROFILE", "/"."""
+
+    text = token.strip("'\"")
+    if text in {"/", "\\"}:
+        return True
+    text = text.rstrip("\\/").casefold()
+    return (text in _HOME or bool(re.fullmatch(r"[a-z]:", text))
+            or bool(re.fullmatch(r"(?:[a-z]:)?[\\/](?:users|home)(?:[\\/][^\\/]+)?", text)))
+
+
+def searches_user_folder(command: str) -> bool:
+    """Whether a terminal command searches the person's whole user folder or a whole drive recursively
+    (R15: "Get-ChildItem -Path C:\\Users -Recurse …" to find a file Row-Bot made). A search in one of its folders
+    ("…\\Documents\\launch") is fine."""
+
+    for segment in re.split(r"\|\||&&|[|;]", command):
+        tokens = segment.split()
+        if not tokens:
+            continue
+        name = tokens[0].casefold().removesuffix(".exe")
+        recursive = name in _SEARCH_COMMANDS or any(
+            token.casefold().startswith("-rec") or token.casefold() in {"/s", "/r"} or token == "-R"
+            or (token == "-r" and name in {"grep", "egrep"})
+            for token in tokens[1:])
+        if recursive and any(_user_folder(token) for token in tokens[1:]):
+            return True
+    return False
+
+
 TERMINAL_PASTE_REFUSAL = ("In a terminal Row-Bot types each command, so it's checked first; it doesn't paste. "
                           "Type the command instead.")
 
