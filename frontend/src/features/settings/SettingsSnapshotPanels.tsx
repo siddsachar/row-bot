@@ -3526,8 +3526,10 @@ export function ComputerUseSetup({
   const step = computerUseStep(computer);
   const done = useRef(onDone);
   done.current = onDone;
+  // Only on reaching ready here: a card opened after setup was finished calls nothing.
+  const opened = useRef(step);
   useEffect(() => {
-    if (step === 'ready') done.current?.();
+    if (step === 'ready' && opened.current !== 'ready') done.current?.();
   }, [step]);
   if (computer.platform === 'unsupported')
     return (
@@ -3592,10 +3594,12 @@ export function ComputerUseSetup({
               prompts, typing, screenshots, app names, URLs or files. It is
               Cua's telemetry, not Row-Bot's.
             </p>
-            <details className="computer-use-notice">
-              <summary>Read the full notice</summary>
+            <Disclosure
+              summary="Read the full notice"
+              className="computer-use-notice"
+            >
               <p className="settings-help">{computer.disclosure_text}</p>
-            </details>
+            </Disclosure>
             <ReviewedSettingsAction
               mutation={mutation}
               field="computer_use.disclosure_acknowledged"
