@@ -3626,9 +3626,11 @@ it('renders a folded create_chart result with its parent message (B4)', async ()
   const message = screen.getByRole('article', { name: 'Row-Bot message' });
   expect(
     within(message).getByText('Sample revenue vs costs', {
-      selector: 'figcaption',
+      selector: '.rich-block-title',
     }),
   ).toBeVisible();
+  // Named once: the header, not a caption repeating it under the chart.
+  expect(message.querySelector('figcaption')).toBeNull();
   expect(
     screen.queryByRole('article', { name: 'Tool result message' }),
   ).toBeNull();

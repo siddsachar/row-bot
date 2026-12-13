@@ -11,6 +11,28 @@ from row_bot.mcp_client import requirements
 pytestmark = pytest.mark.platform
 
 
+def _real_client(monkeypatch, doctor) -> None:
+    """Diagnostics build the real CuaClient (R23: a removed argument made Check setup fail before it checked
+    anything); only its transport is fake, answering health_report as *doctor* does."""
+    import row_bot.computer_use.client as client_module
+    from row_bot.mcp_client.results import RawCallContent, RawCallResult
+
+    report = doctor("cua-driver").call_internal("health_report").structured
+
+    class _Transport:
+        def open(self):
+            pass
+
+        def close(self):
+            pass
+
+        def call_raw(self, name, _arguments=None):
+            return RawCallResult((RawCallContent(kind="text", text="ok"),),
+                                 report if name == "health_report" else {}, False)
+
+    monkeypatch.setattr(client_module.CuaClient, "_default_transport", lambda _self, *_args: _Transport())
+
+
 def test_the_settings_test_opens_calculator_as_the_persons_own_action(tmp_path, monkeypatch) -> None:
     from row_bot.computer_use import service as service_module
     from row_bot.computer_use.client import CuaClient
@@ -190,9 +212,7 @@ def test_successful_managed_diagnostics_do_not_require_calculator_test(tmp_path,
         def close(self):
             return None
 
-    import row_bot.computer_use.client as client_module
-
-    monkeypatch.setattr(client_module, "CuaClient", _HealthyDoctor)
+    _real_client(monkeypatch, _HealthyDoctor)
     result = readiness_module.run_cua_diagnostics()
     stored = requirements._read_manifest("cua-driver")
 
@@ -249,9 +269,7 @@ def test_failed_managed_doctor_rolls_back_to_retained_known_good(tmp_path, monke
         def close(self):
             return None
 
-    import row_bot.computer_use.client as client_module
-
-    monkeypatch.setattr(client_module, "CuaClient", _FailingDoctor)
+    _real_client(monkeypatch, _FailingDoctor)
     result = readiness_module.run_cua_diagnostics()
     assert result.code is ReadinessCode.FAILED
     assert requirements._read_manifest("cua-driver")["version"] == "0.7.1"
@@ -368,9 +386,7 @@ def test_macos_permission_diagnostics_do_not_expose_upstream_internal_hints(
         def close(self):
             return None
 
-    import row_bot.computer_use.client as client_module
-
-    monkeypatch.setattr(client_module, "CuaClient", _PermissionDoctor)
+    _real_client(monkeypatch, _PermissionDoctor)
 
     result = readiness_module.run_cua_diagnostics()
 
