@@ -10926,7 +10926,7 @@ class TraceSpecialization(WireModel):
     binding_id: str = Field(default="", max_length=256)
     # setup_needed: a Connect card for an account or channel (chats from before apps joined it).
     setup_target: str = Field(default="", max_length=64)
-    settings_page: Literal["", "accounts", "channels"] = ""
+    settings_page: Literal["", "accounts", "channels", "models"] = ""
     # connect_apps: apps from Row-Bot's catalog the person may connect; nothing is installed by the card.
     apps: list[TraceAppRef] = Field(default_factory=list, max_length=3)
     # background_process: the process the card follows live, re-read by id (F1, F6).

@@ -31,7 +31,7 @@ test('a how-to links each setting to its row, cites its guide, and Row-Bot’s c
     'How do I change when the dream cycle runs? self guide fixture',
   );
   const chip = page.getByRole('link', {
-    name: 'Preferences › Dream Cycle',
+    name: 'Memory › Dream Cycle',
     exact: true,
   });
   await expect(chip).toBeVisible();
@@ -70,7 +70,7 @@ test('a how-to links each setting to its row, cites its guide, and Row-Bot’s c
 
   // The chip opens the row in place, as Settings' own search does.
   await chip.click();
-  await expect(page).toHaveURL(/\/app-v2\/settings\/preferences#dream-cycle$/);
+  await expect(page).toHaveURL(/\/app-v2\/settings\/knowledge#dream-cycle$/);
   await expect(
     page.locator('[data-setting-anchor="dream-cycle"]').first(),
   ).toBeVisible();
@@ -118,6 +118,32 @@ test('the look changed from a chat shows at once, and Undo puts it back', async 
     }
   } finally {
     await lookFixture(page, 'release');
+  }
+});
+
+test('a provider not connected yet gets a Connect card that opens it in Models', async ({
+  page,
+}, testInfo) => {
+  for (const [width, height, size] of [
+    [1440, 900, 'desktop'],
+    [390, 844, 'phone'],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await newConversation(page);
+    await send(page, 'Use GPT-5.5 connect provider fixture');
+    const card = page.getByRole('group', { name: 'Connect OpenAI API' });
+    await expect(card).toContainText('Your key never appears in this chat');
+    await bothThemes(page, testInfo, `connect-provider-card-${size}`);
+    await card.getByRole('button', { name: 'Connect OpenAI API' }).click();
+    await expect(page).toHaveURL(/\/settings\/models\?provider=openai$/);
+    const sheet = page.getByRole('dialog', { name: 'OpenAI API' });
+    // The form, once the key's status has loaded: never the loading bars.
+    await expect(
+      sheet.getByRole('heading', { name: 'OpenAI API key' }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(sheet.getByRole('textbox', { name: 'API key' })).toBeVisible();
+    await expect(sheet.getByRole('status', { name: /Loading/ })).toHaveCount(0);
+    await bothThemes(page, testInfo, `connect-provider-sheet-${size}`);
   }
 });
 
