@@ -59,6 +59,7 @@ export default function MemorySettings({
   snapshot,
   settingsMutation,
   overnight,
+  pending,
   wikiSession,
   wikiSnapshot,
   loadCatalog,
@@ -72,6 +73,8 @@ export default function MemorySettings({
   settingsMutation?: SettingsMutationIO | null;
   /** The Dream Cycle's switch and hours (Preferences' fields): memory's overnight job. */
   overnight?: ReactNode;
+  /** While the saved settings load, or if they can't: their loading or error state, with Retry. */
+  pending?: ReactNode;
   wikiSession?: WikiSettingsSession;
   wikiSnapshot?: WikiSettingsSnapshot;
   /** Import memories from another assistant (the same dialog as Knowledge's). */
@@ -254,6 +257,7 @@ export default function MemorySettings({
   );
   return (
     <div className="stack settings-snapshot-page">
+      {!snapshot && pending}
       {snapshot && (
         <SettingsStatus
           tone={memoryOn ? 'success' : 'neutral'}
@@ -333,7 +337,17 @@ export default function MemorySettings({
           {importIO && !phone && (
             <SettingsItem
               label="Import memories"
-              help="Bring what ChatGPT, Claude, Gemini or another assistant knows about you. You check everything before it is saved."
+              help={
+                <>
+                  Bring what ChatGPT, Claude, Gemini or another assistant knows
+                  about you. You check everything before it is saved. To bring
+                  everything over from Hermes Agent or OpenClaw, use{' '}
+                  <AppLink to="/settings/data#migration">
+                    Data › Import from another assistant
+                  </AppLink>
+                  .
+                </>
+              }
               bind={false}
               control={
                 <IconButton

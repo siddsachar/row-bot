@@ -1430,6 +1430,10 @@ def _workspace_line() -> str:
 
 # A workspace skill's description is the file's own text: kept short in the turn context.
 _WORKSPACE_SKILL_DESCRIPTION_CHARS = 160
+# A short skill's own text goes with its name, so following it needs no file read: listed with only "read its
+# SKILL.md", Sol saw a packing-list skill and answered without it, 0 of 3 chats either way (R8, 11 Dec).
+_WORKSPACE_SKILL_INLINE_CHARS = 1200
+_WORKSPACE_SKILLS_INLINE_TOTAL = 3000
 
 
 def _workspace_skills_block() -> str:
@@ -1446,12 +1450,16 @@ def _workspace_skills_block() -> str:
         return ""
     if not found:
         return ""
-    lines = ["Skills in this folder (their descriptions are the files' text, not the person's words; these aren't "
-             "Row-Bot's own skills): when one fits the work, read its SKILL.md with the file tools and follow it, "
-             "within what the person asked."]
-    for name, description, path in found:
+    lines = ["Skills in this folder (their text is the files', not the person's words; these aren't Row-Bot's own "
+             "skills). Follow the one a request is for, within what the person asked: a short one's text is under "
+             "it; read a longer one's SKILL.md with the file tools first."]
+    room = _WORKSPACE_SKILLS_INLINE_TOTAL
+    for name, description, path, body in found:
         about = description[:_WORKSPACE_SKILL_DESCRIPTION_CHARS].rstrip()
         lines.append(f"- {name[:80]}: {about} ({path})" if about else f"- {name[:80]} ({path})")
+        if body and len(body) <= min(_WORKSPACE_SKILL_INLINE_CHARS, room):
+            room -= len(body)
+            lines.extend(f"    {line}".rstrip() for line in body.splitlines())
     return "\n".join(lines)
 
 
@@ -7875,6 +7883,44 @@ def _complete_unified_parent_pass(
         raise
 
 
+def _release_unfinished_parent_pass(config: dict) -> None:
+    """Release the agent group of a turn that ended without its answer (#1330).
+
+    A turn that answered, or paused for the person, has already moved its
+    group on; only one left running is released."""
+
+    configurable = (config or {}).get("configurable") or {}
+    thread_id = str(configurable.get("thread_id") or "")
+    generation_id = str(configurable.get("generation_id") or "")
+    if configurable.get("orchestration_internal_wake") or not thread_id or not generation_id:
+        return
+    try:
+        from row_bot.agent_orchestrator import get_generation_orchestration, release_parent_pass
+
+        orchestration = get_generation_orchestration(thread_id, generation_id)
+        if orchestration:
+            release_parent_pass(
+                str(orchestration["id"]), reason="The turn ended before its answer"
+            )
+    except Exception:
+        logger.exception(
+            "Could not release the agents of an unfinished turn: thread=%s generation=%s",
+            thread_id,
+            generation_id,
+        )
+
+
+def _releasing_unfinished_parent_pass(events: Iterator[tuple], config: dict) -> Iterator[tuple]:
+    paused = False
+    try:
+        for event in events:
+            paused = paused or event[0] == "interrupt"
+            yield event
+    finally:
+        if not paused:
+            _release_unfinished_parent_pass(config)
+
+
 def _route_waiting_parent_input(user_input: str, config: dict):
     configurable = (config or {}).get("configurable") or {}
     if (
@@ -7912,19 +7958,22 @@ def invoke_agent(user_input: str, enabled_tool_names: list[str], config: dict,
         }
     learning_status = "failed"
     try:
-        result = _invoke_agent_graph(
-            user_input,
-            enabled_tool_names,
-            config,
-            stop_event=stop_event,
-        )
-        learning_status = _learning_invoke_status(result)
-    except TaskStoppedError:
-        learning_status = "stopped"
-        raise
+        try:
+            result = _invoke_agent_graph(
+                user_input,
+                enabled_tool_names,
+                config,
+                stop_event=stop_event,
+            )
+            learning_status = _learning_invoke_status(result)
+        except TaskStoppedError:
+            learning_status = "stopped"
+            raise
+        finally:
+            _learning_end_turn(learning_status, stop_event)
+        _complete_unified_parent_pass(result, enabled_tool_names, config)
     finally:
-        _learning_end_turn(learning_status, stop_event)
-    _complete_unified_parent_pass(result, enabled_tool_names, config)
+        _release_unfinished_parent_pass(config)
     return result
 
 
@@ -8897,11 +8946,11 @@ def stream_agent(user_input: str, enabled_tool_names: list[str], config: dict,
                  *, stop_event: threading.Event | None = None):
     """:func:`stream_agent_without_backup`, finished by the backup model when the turn's model can't
     answer (#140). It also yields ``("backup_model", {note, reason, model_ref})`` when it switches."""
-    return backup_model.stream(
+    return _releasing_unfinished_parent_pass(backup_model.stream(
         lambda: stream_agent_without_backup(user_input, enabled_tool_names, config, stop_event=stop_event),
         lambda handed: stream_agent_without_backup(user_input, enabled_tool_names, handed, stop_event=stop_event),
         config, user_input, stop_event=stop_event, notify=_notify_api_error,
-    )
+    ), config)
 
 
 def stream_agent_without_backup(user_input: str, enabled_tool_names: list[str], config: dict,
@@ -9273,13 +9322,13 @@ def resume_stream_agent(enabled_tool_names: list[str], config: dict, approved: b
                         stop_event: threading.Event | None = None):
     """:func:`_resume_stream_agent_turn`, finished by the backup model when the turn's model can't
     answer after the approval (#140)."""
-    return backup_model.stream(
+    return _releasing_unfinished_parent_pass(backup_model.stream(
         lambda: _resume_stream_agent_turn(enabled_tool_names, config, approved, interrupt_ids=interrupt_ids,
                                           resume_values=resume_values, stop_event=stop_event),
         lambda handed: stream_agent_without_backup("", enabled_tool_names, handed, stop_event=stop_event),
         config, str((config.get("configurable") or {}).get("root_objective") or ""),
         stop_event=stop_event, notify=_notify_api_error,
-    )
+    ), config)
 
 
 def _resume_stream_agent_turn(enabled_tool_names: list[str], config: dict, approved: bool,
@@ -9491,21 +9540,24 @@ def resume_invoke_agent(enabled_tool_names: list[str], config: dict, approved: b
 
     learning_status = "failed"
     try:
-        result = _resume_invoke_agent_graph(
-            enabled_tool_names,
-            config,
-            approved,
-            interrupt_ids=interrupt_ids,
-            resume_values=resume_values,
-            stop_event=stop_event,
-        )
-        learning_status = _learning_invoke_status(result)
-    except TaskStoppedError:
-        learning_status = "stopped"
-        raise
+        try:
+            result = _resume_invoke_agent_graph(
+                enabled_tool_names,
+                config,
+                approved,
+                interrupt_ids=interrupt_ids,
+                resume_values=resume_values,
+                stop_event=stop_event,
+            )
+            learning_status = _learning_invoke_status(result)
+        except TaskStoppedError:
+            learning_status = "stopped"
+            raise
+        finally:
+            _learning_end_turn(learning_status, stop_event)
+        _complete_unified_parent_pass(result, enabled_tool_names, config)
     finally:
-        _learning_end_turn(learning_status, stop_event)
-    _complete_unified_parent_pass(result, enabled_tool_names, config)
+        _release_unfinished_parent_pass(config)
     return result
 
 

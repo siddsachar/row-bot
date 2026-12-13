@@ -647,3 +647,149 @@ def test_restart_stops_background_helpers_of_a_chat_that_already_answered(
 
     assert agent_runs.get_agent_run(helper["id"])["status"] == "stopped"
     assert orchestrator.get_thread_orchestration_activity(["parent"])["parent"]["state"] == "terminal"
+
+
+def _group_with_helper(agent_runs, orchestrator, *, helper_status: str):
+    orchestration = orchestrator.create_or_get_orchestration(
+        parent_thread_id="parent",
+        parent_generation_id="generation",
+        root_objective="Check the release notes with a helper.",
+        model_ref="provider:model",
+        approval_mode="block",
+        runtime_surface="normal_chat",
+        orchestration_version=2,
+    )
+    helper = agent_runs.create_agent_run(
+        run_id="helper",
+        status="running",
+        parent_thread_id="parent",
+        thread_id="helper-thread",
+        prompt="Check the release notes",
+        model_override="provider:model",
+    )
+    orchestrator.register_member(orchestration["id"], helper["id"], required=True)
+    if helper_status != "running":
+        agent_runs.finish_agent_run(helper["id"], helper_status, summary="The notes are fine.")
+    return orchestration["id"]
+
+
+def _stream_turn(monkeypatch, *events):
+    import row_bot.agent as agent
+
+    monkeypatch.setattr(agent, "get_agent_graph", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(
+        agent, "_new_agent_graph_input", lambda _text, config, **_kwargs: (config, {"messages": []})
+    )
+    monkeypatch.setattr(agent, "_stream_graph", lambda *_args, **_kwargs: iter(events))
+    monkeypatch.setattr(agent, "_memory_recall_warning_events", lambda _config: iter(()))
+    config = {
+        "configurable": {
+            "thread_id": "parent",
+            "generation_id": "generation",
+            "root_objective": "Check the release notes with a helper.",
+            "runtime_mode": "agent",
+            "runtime_surface": "normal_chat",
+            "model_override": "model:fixture:model",
+        }
+    }
+    return list(agent.stream_agent("Check the release notes", ["agents"], config))
+
+
+def test_turn_that_fails_after_its_helper_finished_asks_for_resume(
+    tmp_path, reload_for_data_dir, monkeypatch,
+):
+    """#1330: the chat showed its agents working for good once the turn failed."""
+    agent_runs, orchestrator = _modules(tmp_path, reload_for_data_dir)
+    oid = _group_with_helper(agent_runs, orchestrator, helper_status="completed")
+
+    _stream_turn(monkeypatch, ("token", "Let me check"), ("error", "The model stopped answering."))
+
+    assert orchestrator.get_orchestration(oid)["status"] == "interrupted"
+    activity = orchestrator.get_thread_orchestration_activity(["parent"])["parent"]
+    assert (activity["state"], activity["phase"]) == ("attention", "resume_required")
+    # The helper's result is kept for Resume, never dropped.
+    assert [event.kind for event in orchestrator.pending_thread_events(oid)] == ["child_terminal"]
+
+
+def test_turn_that_fails_while_its_helper_works_hands_the_result_to_the_parent(
+    tmp_path, reload_for_data_dir, monkeypatch,
+):
+    agent_runs, orchestrator = _modules(tmp_path, reload_for_data_dir)
+    oid = _group_with_helper(agent_runs, orchestrator, helper_status="running")
+    _stream_turn(monkeypatch, ("error", "The model stopped answering."))
+    assert orchestrator.get_orchestration(oid)["parent_state"] == "waiting"
+
+    orchestrator.set_test_executors(
+        parent=lambda *_args: "The helper found the notes fine.",
+        delivery=lambda *_args: True,
+    )
+    try:
+        agent_runs.finish_agent_run("helper", "completed", summary="The notes are fine.")
+        final = orchestrator.wait_for_parent(oid, timeout=2)
+    finally:
+        orchestrator.set_test_executors()
+
+    assert final["status"] == "completed"
+    assert orchestrator.pending_thread_events(oid) == []
+    assert orchestrator.get_thread_orchestration_activity(["parent"])["parent"]["state"] == "terminal"
+
+
+def test_turn_paused_for_approval_keeps_its_helpers(tmp_path, reload_for_data_dir, monkeypatch):
+    agent_runs, orchestrator = _modules(tmp_path, reload_for_data_dir)
+    oid = _group_with_helper(agent_runs, orchestrator, helper_status="completed")
+    before = orchestrator.get_orchestration(oid)
+
+    _stream_turn(monkeypatch, ("interrupt", [{"id": "approve-write"}]))
+
+    assert orchestrator.get_orchestration(oid) == before
+
+
+def test_task_turn_that_raises_closes_a_group_with_nothing_left(
+    tmp_path, reload_for_data_dir, monkeypatch,
+):
+    import row_bot.agent as agent
+
+    _agent_runs, orchestrator = _modules(tmp_path, reload_for_data_dir)
+    orchestration = orchestrator.create_or_get_orchestration(
+        parent_thread_id="parent",
+        parent_generation_id="generation",
+        root_objective="Started a group, then failed.",
+        model_ref="provider:model",
+        approval_mode="block",
+        runtime_surface="workflow",
+        orchestration_version=2,
+    )
+
+    def failing_graph(*_args, **_kwargs):
+        raise RuntimeError("provider unavailable")
+
+    monkeypatch.setattr(agent, "_invoke_agent_graph", failing_graph)
+    with pytest.raises(RuntimeError):
+        agent.invoke_agent("Run it", ["agents"], {
+            "configurable": {"thread_id": "parent", "generation_id": "generation"},
+        })
+
+    settled = orchestrator.get_orchestration(orchestration["id"])
+    assert (settled["status"], settled["parent_state"]) == ("completed", "completed")
+
+
+def test_failed_parent_wake_with_every_helper_done_asks_for_resume(
+    tmp_path, reload_for_data_dir,
+):
+    agent_runs, orchestrator = _modules(tmp_path, reload_for_data_dir)
+    oid = _group_with_helper(agent_runs, orchestrator, helper_status="running")
+    orchestrator.arm_parent_wait(oid, continuation_state={})
+
+    def failing_parent(*_args):
+        raise RuntimeError("provider unavailable")
+
+    orchestrator.set_test_executors(parent=failing_parent, delivery=lambda *_args: True)
+    try:
+        agent_runs.finish_agent_run("helper", "completed", summary="The notes are fine.")
+        final = orchestrator.wait_for_parent(oid, timeout=2, minimum_attempts=1)
+    finally:
+        orchestrator.set_test_executors()
+
+    assert (final["status"], final["error_message"]) == ("interrupted", "provider unavailable")
+    activity = orchestrator.get_thread_orchestration_activity(["parent"])["parent"]
+    assert (activity["state"], activity["phase"]) == ("attention", "resume_required")

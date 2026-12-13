@@ -894,3 +894,34 @@ test('Create skills while chatting lives in Skills, and its Learning address lan
   ).toBeChecked();
   await screenshot(page, info, 'skill-offers-in-skills');
 });
+
+test('Memory says its saved settings are loading while they are slow, then shows them', async ({
+  page,
+}, info) => {
+  // A slow snapshot never leaves Memory with only the wiki vault and no word.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/v1/settings/snapshot', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/app-v2/settings/knowledge#dream-cycle');
+  await expect(
+    page.getByRole('heading', { name: 'Memory', exact: true }).first(),
+  ).toBeVisible();
+  const loading = page.getByRole('status', {
+    name: 'Loading saved Settings',
+  });
+  await expect(loading).toBeVisible();
+  await screenshot(page, info, 'memory-settings-loading');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await screenshot(page, info, 'memory-settings-loading-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  release();
+  await expect(
+    page.getByRole('region', { name: 'Overnight tidy-up', exact: true }),
+  ).toBeVisible();
+  await expect(loading).toHaveCount(0);
+});

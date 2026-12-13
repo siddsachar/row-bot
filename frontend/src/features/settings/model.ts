@@ -418,9 +418,10 @@ export const settingsRows: SettingsRow[] = [
   },
   {
     leaf: 'models',
-    anchor: 'custom-endpoints',
-    label: 'Custom endpoints',
-    keywords: 'base url openai compatible self-hosted',
+    // Added from Connected's Add a provider › Your server; saved ones list just below.
+    anchor: 'connections',
+    label: 'Your servers',
+    keywords: 'custom endpoints base url openai compatible self-hosted',
   },
   {
     leaf: 'models',
@@ -721,6 +722,13 @@ export const settingsRows: SettingsRow[] = [
     anchor: 'logging.level',
     label: 'Log detail',
     keywords: 'log level logging logs diagnostics debug',
+  },
+  {
+    leaf: 'system',
+    anchor: 'approval-level',
+    label: 'Approval level',
+    keywords:
+      'approvals ask auto hands-off block shield per chat autonomy default level reviewer',
   },
   {
     leaf: 'system',

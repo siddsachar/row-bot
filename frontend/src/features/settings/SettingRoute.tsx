@@ -47,6 +47,7 @@ import ToolCatalog from './ToolCatalog';
 import CustomToolsSettings from './CustomToolsSettings';
 import MemorySettings from './MemorySettings';
 import { memoryImportIO } from '../knowledge/memory-import-io';
+import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
 import DocumentsCatalog from './DocumentsCatalog';
 import ProviderConfiguration from './ProviderConfiguration';
@@ -94,6 +95,7 @@ import {
   ToolSettingsUnreadable,
   TrackerDangerAction,
   UtilitiesSnapshotPanel,
+  voiceCanSpeak,
   type SettingsMutationIO,
   type SettingsPage,
   SettingsDraftOwner,
@@ -159,6 +161,8 @@ export default function SettingRoute() {
   const state = useClientState();
   const learningIo = useLearning();
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
+  // Data's Import memories (audit #9): the same dialog as Memory's.
+  const [importingMemories, setImportingMemories] = useState(false);
   const reviewIO = useMemo(() => memoryReviewIO(controller), [controller]);
   const session = state.handshake?.client_session_id ?? '';
   const settingsDrafts = useRef({
@@ -436,6 +440,11 @@ export default function SettingRoute() {
           }
           loadLink={controller.channelLink}
           only={builtIn[2]}
+          voiceSpeaks={
+            settingsSnapshot?.voice
+              ? voiceCanSpeak(settingsSnapshot.voice)
+              : undefined
+          }
         />
       );
     if (kind === 'skill' && skillsOwner?.get())
@@ -602,7 +611,19 @@ export default function SettingRoute() {
               showUpdateControls
               part={leaf.id}
               host={settingsSnapshot?.system.hosted_by}
+              onImportMemories={
+                leaf.id === 'data'
+                  ? () => setImportingMemories(true)
+                  : undefined
+              }
             />
+            {leaf.id === 'data' && (
+              <MemoryImportDialog
+                open={importingMemories}
+                onOpenChange={setImportingMemories}
+                io={importIO}
+              />
+            )}
             {leaf.id === 'data' && <SandboxSettings />}
             {leaf.id === 'data' && settingsSnapshot && (
               <DataDangerZone
@@ -638,6 +659,7 @@ export default function SettingRoute() {
                     onSubscriptionOption={setSelectedSubscriptionOption}
                     hideCustom={Boolean(providerConfigurationOwner?.get())}
                     hideLocal={Boolean(settingsSnapshot?.system.hosted_by)}
+                    localAbove
                     models={models}
                     openProvider={search.get('provider') ?? ''}
                     onDownload={() =>
@@ -661,6 +683,7 @@ export default function SettingRoute() {
                   {providerConfigurationOwner?.get() && (
                     <ProviderConfiguration
                       compact
+                      addFromGallery
                       hostName={settingsSnapshot?.system.hosted_by?.name}
                       autoAdd={
                         addServer > 0 || search.get('add') === 'custom-endpoint'
@@ -897,6 +920,7 @@ export default function SettingRoute() {
               void wikiOwner?.get()?.load();
             }}
             snapshot={settingsSnapshot?.knowledge}
+            pending={snapshotState}
             refreshToken={knowledgeRefresh}
             importIO={importIO}
             reviewIO={reviewIO}
