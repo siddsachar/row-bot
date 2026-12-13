@@ -126,7 +126,7 @@ test('on a phone the levels sit under + › Chat settings and Hands-off still sh
     (document.activeElement as HTMLElement | null)?.blur(),
   );
   await expect(
-    page.getByRole('status').filter({ hasText: 'Hands-off' }),
+    page.getByRole('button', { name: 'Approvals: Hands-off' }),
   ).toBeVisible();
   await views(page, info, 'hands-off-on-phone');
 });

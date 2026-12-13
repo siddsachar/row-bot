@@ -195,6 +195,9 @@ BROWSER_SMOKE_SPECS = (
     # The composer's Markdown keys (lists, nesting, code blocks, paste) and a phone's Return for a new line.
     # Appended likewise.
     "composer-formatting",
+    # Every control a phone's composer opens, by touch: approvals (the Hands-off mark too), agent, mode, apps,
+    # skills, Talk, Dictate, Send above the keyboard and Stop. Appended likewise.
+    "phone-composer-controls",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (

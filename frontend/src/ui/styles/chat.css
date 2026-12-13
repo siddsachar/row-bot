@@ -4348,9 +4348,21 @@ button.attachment-tile-face:hover {
   border-radius: var(--radius-control);
   background: var(--status-warning-background);
   color: var(--status-warning-text);
+  font: inherit;
   font-size: var(--type-size-metadata);
   font-weight: var(--weight-medium);
   white-space: nowrap;
+  position: relative;
+  cursor: pointer;
+}
+/* A finger-sized target around the small chip. */
+.composer-full-autonomy::after {
+  content: '';
+  position: absolute;
+  inset: -10px -4px;
+}
+.composer-full-autonomy:disabled {
+  cursor: default;
 }
 .full-autonomy-notice p {
   margin: 0;
