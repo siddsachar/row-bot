@@ -3274,6 +3274,8 @@ export class ClientController {
   saveVideoBrand = (brand: VideoBrand) =>
     this.query(() => this.transport.saveVideoBrand?.(brand));
   /** The person's appearance, kept by the server (SB2). */
+  appearance = (signal?: AbortSignal) =>
+    this.query(() => this.transport.appearance?.(signal));
   saveAppearance = (choice: AppearancePreference) =>
     this.query(() => this.transport.saveAppearance?.(choice));
   exportVideoProject = (
@@ -6146,14 +6148,20 @@ export class ClientController {
     } as Command;
     const receipt = await this.command(target, command, identity);
     onReceipt?.(receipt);
-    if (target === this.state.selectedConversationId)
-      await this.refreshWorkspace();
+    // A fork opens the new conversation; the original's reads follow, as they
+    // wait their turn behind the chat's live reads (a fork waited past 10 s).
+    const forked = type === 'conversation.fork';
+    if (target === this.state.selectedConversationId) {
+      const refreshed = this.refreshWorkspace();
+      if (!forked) await refreshed;
+    }
     // A message held the composer ("Checking whether your last message went
     // through") until the sidebar's list came back, and that background read
     // waits its turn behind the chat's live reads: Send stayed off up to 4 s
     // after a short reply had finished. The message is in; the list follows.
     const listed = this.loadMoreConversations(true);
-    if (type === 'conversation.submit') void listed.catch(() => undefined);
+    if (type === 'conversation.submit' || forked)
+      void listed.catch(() => undefined);
     else await listed;
     return receipt;
   }
@@ -6499,6 +6507,16 @@ export class ClientController {
       signal,
     );
   }
+  /**
+   * A PDF attachment's preview address. A blob: frame inherits this page's
+   * frame-ancestors 'none', which Safari applies, so a PDF is framed from here.
+   */
+  attachmentFrame = (reference: string, signal?: AbortSignal) =>
+    this.authenticatedResult((current) => {
+      if (!this.transport.attachmentFrame)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.attachmentFrame(reference, current);
+    }, signal);
   /** One file to save, offered by the server for the one save path (5.3.3). */
   saveOffer = (source: SaveOfferRequest['source'], signal?: AbortSignal) =>
     this.query(() => {
