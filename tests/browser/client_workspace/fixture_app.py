@@ -5247,15 +5247,19 @@ def advance_orchestration(conversation_id: str, action: str, x_fixture_token: st
 
 
 @app.post("/__p3_fixture/named-conversation/{title}")
-def named_conversation(title: str, x_fixture_token: str = Header(default="")) -> dict:
-    """One ordinary conversation with a test-owned title, found by name in the sidebar."""
+def named_conversation(title: str, pinned: bool = False, x_fixture_token: str = Header(default="")) -> dict:
+    """One ordinary conversation with a test-owned title, found by name in the sidebar. Pinned, it is the
+    newest pin, so it leads every recent list whatever other specs pinned before it."""
     predecessor._authorize(x_fixture_token)
     import re
     from row_bot import threads
 
     if not re.fullmatch(r"[A-Za-z0-9 -]{1,60}", title):
         raise HTTPException(status_code=422, detail="Invalid synthetic title")
-    return {"conversation_id": threads.create_thread(title, name_source="manual", seed_default_skills=False)}
+    conversation_id = threads.create_thread(title, name_source="manual", seed_default_skills=False)
+    if pinned:
+        threads.pin_thread(conversation_id)
+    return {"conversation_id": conversation_id}
 
 
 _A2_SEEDED: dict = {}

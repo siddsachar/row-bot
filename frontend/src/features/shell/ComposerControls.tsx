@@ -1141,11 +1141,21 @@ export default function ComposerControls({
         </Menu>
       )}
       {(singleLine || phone) && mode === 'full' && (
-        // Unmistakable while on, even when the control sits in the + menu.
-        <span className="composer-full-autonomy" role="status">
+        // Unmistakable while on, even when the control sits in the + menu,
+        // and a tap on it opens the levels: it looks like a control.
+        <button
+          type="button"
+          className="composer-full-autonomy"
+          aria-label="Approvals: Hands-off"
+          disabled={blocked}
+          onClick={() => {
+            if (phone) goTo('approvals');
+            plusMenu.onOpenChange(true);
+          }}
+        >
           <Shield size={14} aria-hidden data-mode={mode} />
           Hands-off
-        </span>
+        </button>
       )}
       {saving && (
         <small className="visually-hidden" role="status">

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { Button, CompactAction, CopyGlyph, Hint, Menu } from './primitives';
@@ -61,6 +61,27 @@ it('dismisses a focused hint when its action is activated without swallowing the
   await user.keyboard('{Enter}');
   expect(activate).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+});
+
+it('opens no hint when focus comes back to its button after a finger press, but does after a key', async () => {
+  render(
+    <Hint label="Add files and more">
+      <Button>+</Button>
+    </Hint>,
+  );
+  const button = screen.getByRole('button', { name: '+' });
+  // A tap closed a sheet elsewhere and the app hands focus back.
+  const press = new Event('pointerdown', { bubbles: true });
+  Object.defineProperty(press, 'pointerType', { value: 'touch' });
+  act(() => void document.body.dispatchEvent(press));
+  act(() => button.focus());
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  act(() => button.blur());
+  fireEvent.keyDown(document.body, { key: 'Tab' });
+  act(() => button.focus());
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(
+    'Add files and more',
+  );
 });
 
 it('forwards compact menu styling and disabled state to its actual trigger', () => {
