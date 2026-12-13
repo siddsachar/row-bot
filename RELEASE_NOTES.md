@@ -2,6 +2,206 @@
 
 ---
 
+## v5.5.0 - Answers You Can Use, Computer Use That Keeps Going, And Room To Breathe
+
+Row-Bot 5.5 answers with something you can use. A reply can draw a small interface right in the chat: a chart, a
+table, a timeline, a form, or cards for the products it found, with their photos, prices and a comparison. Pages are
+made only when you ask for one.
+
+Computer use no longer stops when you touch the mouse. It waits while you work and carries on when you stop. Anything
+that moves money now always asks you, whatever your approval level.
+
+Everything Row-Bot downloads lives in one folder you can move. Settings › Storage shows what Row-Bot keeps and frees
+space with one tap, and Row-Bot tidies its own leftovers. Sandboxes start with your preferences and can be opened from
+the thing you want to try. A lost connection reconnects by itself.
+
+Payments arrive as a preview, off unless you turn it on. 5.5 arrives through background updates.
+
+### Interfaces In The Chat
+
+- **Answers you can use** - when the answer is numbers, a plan, a comparison or a set of choices, Row-Bot draws it in
+  the reply with its own controls: charts, tables, metrics, timelines, inputs and buttons. Open one bigger, or pin it
+  to Home. Nothing in it loads from the internet.
+- **In your chat apps too** - Telegram, Slack and Discord get an interface's buttons, and a press answers the chat.
+- **Pages when you ask** - Row-Bot makes a page only when you ask for one. To keep an interface as a page, tap the
+  page icon on it once.
+- **Drawn, never raw** - an interface a model writes without its usual wrapper is still drawn, never shown to you as
+  code. Cards it forgets to place still appear.
+
+### Shopping
+
+- **Product cards** - when Row-Bot reads a shop's product page, it takes the name, price, availability, rating and
+  photos from the page's own data. A was-price appears only when the shop marks one. Ask for products and you get
+  cards, a side-by-side comparison of up to four, and a short pick.
+- **Photos stay in the chat** - product photos come through Row-Bot and are kept only with that chat. Deleting the
+  chat deletes them, and a forked chat keeps them. Your chat apps get the photos as an album.
+- **Shopping that fits you** - Row-Bot uses what it knows of your size and taste. If it doesn't know, it asks you one
+  question rather than guessing. It does a search or two and reads the best pages, skipping any shop that refuses.
+- **Show me pictures** - asking for pictures redraws the products' cards, with every photo. Nothing is downloaded.
+- **Stop means stop** - "stop it" ends a helper Row-Bot sent off to research, in one step.
+
+### Computer Use Keeps Going
+
+- **You can use your computer too** - move the mouse or type while Row-Bot works and it pauses, showing "Paused while
+  you use the computer". About two seconds after you stop, it takes a fresh look and carries on by itself. There's no
+  "Carry on?" to answer. Only Esc or Stop end it.
+- **Steps it asks you for** - when Row-Bot asks you to sign in, enter a code or allow a permission, your typing is
+  expected and doesn't pause it.
+- **Check setup works** - Check setup for computer use no longer always fails, and says so when it couldn't check.
+
+### Safer By Default
+
+- **Money always asks** - paying, a booking that charges, a pay button on a website or on screen, and an app's money
+  tools always ask you first. That holds on Ask, Auto and Hands-off. The only exception is an allowance you set by hand
+  in the Payments preview; no rule Row-Bot suggests or saves can cover them. The card says "Only you can approve
+  payments."
+- **Approved in Row-Bot only** - a payment is approved only in the Row-Bot app, never from a chat app. A payment card
+  in Telegram, Slack or Discord says it waits in the app.
+- **Auto reads the whole script** - on Auto, the reviewer reads the whole script a command runs, not just the
+  command. That covers `python tidy.py`, an `npm run` or `pnpm`/`yarn`/`bun` script, or a Makefile. Anything too long
+  or unreadable to review comes to you.
+- **Your workspace stays put** - Row-Bot's file tools never delete or move the workspace folder itself, whatever
+  the approval level. It deletes or moves the files you mean by name.
+
+### Storage
+
+- **One place for downloads** - every model and runtime Row-Bot downloads lives in one folder, and you can move it in
+  **Settings › Storage**. Sandboxes use the same copy, so nothing downloads twice.
+- **Space checked first** - every big download, install, update, backup or render checks for room first. If there
+  isn't enough, it says so plainly, for example "Needs 9.4 GB, 3.1 GB free on C:".
+- **See what Row-Bot keeps** - Settings › Storage lists chats and files, Learning, sandboxes, videos, backups, and logs
+  and caches, each with its size. **Free up** shows what goes before it deletes anything.
+- **Tidier by itself** - when idle, Row-Bot deletes its own leftovers that are over 30 days old: crash reports,
+  restore copies and unfinished temporary files. It always keeps the newest 3 of each, and never touches your files or
+  your backups (**Free up** clears old backups when you choose). A sandbox unused for 30 days is removed after a week's
+  notice, and databases give back unused space.
+- **Space comes back** - deleting a plugin frees its space, deleting a document frees its search index, and each
+  attached file is kept once in its chat.
+- **Voice models** - each voice model can be removed in Settings › Voice.
+- **Uninstalling on Windows** - the uninstaller says what stays on your computer.
+
+### Sandboxes
+
+- **Try it from where it lives** - **Try in a sandbox…** sits on your workflows, skills, MCP servers and agents. New
+  chat ▾ lists your running sandboxes.
+- **Starts like you** - a new sandbox starts with your appearance, voice and model choices. It never copies your keys,
+  chats or memory, and it starts empty.
+- **Its own models** - a new sandbox's model menu lists the models on this computer, and those of the sign-ins you
+  gave it.
+- **Lends nothing unless you say** - on a new sandbox, every sign-in switch (your Claude plan, ChatGPT, Grok and each
+  API key) starts off. Switch on what it may use. Models on this computer work without any.
+- **Steadier** - a sandbox keeps its address, so tabs and bookmarks still work. Saving while a chat in it is working
+  asks first, and deleting a sandbox removes the keys it saved.
+- **More on its row** - the row's More menu has **Bring items in**, **Use an item in your Row-Bot** and **Copy
+  diagnostics**.
+- **Knows it's a sandbox** - Row-Bot inside a sandbox knows that its files and outbox are made up, and that the
+  sign-ins you lent it are yours to use there.
+
+### Chats, Runs And Answers
+
+- **Checks before "done"** - Row-Bot checks a result against what you asked before it says a job is done. It takes
+  the least destructive way to do it, unless you ask otherwise.
+- **No silent stops** - Row-Bot no longer stops after saying "Let me …", or after an empty reply following a tool
+  result.
+- **Workspace skills** - Row-Bot now sees skills kept in a workspace's `skills/` folder and can open the one that fits the work.
+- **Long attachments** - when an attached document is too long to send whole, the cut ends on a page or line. It
+  says what's missing and how to read the rest.
+- **Reconnects by itself** - a chat that loses its connection keeps trying again, every 30 seconds at most, and never
+  gives up. A notice offers **Try now**.
+- **Faster long replies** - long streamed replies draw much faster.
+- **Stop stops everything** - Stop on a chat also stops the helpers its turn started, including their browsing.
+- **Search** - a chat found by its title is listed once.
+- **Keys stay out** - a key kept out of your message shows as a quiet chip where it was. Pasted keys stay out of
+  chat-app messages and voice.
+- **Workflows** - workflows no longer fail with "database is locked" just after their store is created.
+- **Python for your projects** - the first time a command needs Python on a computer without it, Row-Bot asks once
+  to install it (about 70 MB). Then it runs the command.
+- **Guidance** - Row-Bot finishes what it said it would start, never suggests turning off a security setting to get
+  work done, and, when a saved preference comes up that a request goes against, asks one question first.
+- **Workflow channels** - a workflow set to deliver to a channel that isn't set up is told which channels are.
+- **Very long chats** - very large context windows summarise older turns at about 400K tokens, so a long chat no
+  longer sends hundreds of thousands of tokens on every turn. Local models through Ollama leave room for their reply.
+- **`row-bot run`** - `row-bot run` no longer offers to present results it has nowhere to show. A command's wait
+  ends a minute before the run's `--timeout`, and the command carries on in the background. A run stopped by SIGTERM
+  still writes its trajectory, answer and summary. A run that ends on work it promised for later no longer reports
+  "done". A custom endpoint that states no context window logs that Row-Bot assumes 32,768 tokens, and how to set the
+  real one. A run is told never to fetch a published benchmark or coding exercise's tests or reference solution;
+  docs, libraries and the tests in its workspace are fine.
+
+### Video
+
+- **Music and shots** - the storyboard's Music row lets you choose the music, including your own track. Each scene
+  takes a shot: wide, medium, close, pan or push in.
+- **Versions** - a project keeps the videos of its 3 newest versions.
+- **Plays anywhere** - generated videos play in the browser even without H.264.
+
+### Providers
+
+- **OpenCode** - OpenCode works with its own routes and keys and is named **OpenCode Console**. One OpenCode key
+  serves Console and Go. Free models, which OpenCode serves only to its own app, are no longer listed.
+- **Clearer checks** - a refused key says why and where to check it. A slow or timed-out model check ends and says
+  so, instead of holding up Row-Bot's own models.
+- **Downloads** - a model download that slows to a crawl continues on a new connection.
+- **LiteLLM** - the docs show how to use LiteLLM through a custom endpoint.
+- **MiniMax-M4** - MiniMax-M4 is recognised as a model that sees images and video, so it can be picked for vision.
+  Thanks to @octo-patch.
+- **ChatGPT sign-in** - a ChatGPT sign-in finishes even if the page that started it is closed.
+
+### Voice
+
+- **Your first words** - a cold Talk start keeps what you said straight after pressing Talk.
+- **Set-up first** - Talk before a speech model is set up says so, with a button to Voice settings.
+- **Hidden mic prompt** - if the microphone hasn't opened after a second, Talk says to allow it in the prompt, then
+  starts as soon as you do.
+- **Prices** - Live voice prices in the Talk menu say when they were checked.
+- **Quit on Windows** - `row-bot --quit` (or `Row-Bot.exe --quit`) quits Row-Bot without the tray, and a normal
+  `taskkill` or sign-out closes it cleanly.
+- **Open in Browser** - the tray's Open in Browser opens the running Row-Bot and never restarts it.
+
+### Payments (Preview)
+
+Payments is off for everyone. It needs `ROW_BOT_PAYMENTS_PREVIEW=1` and then your own switch in Settings › Payments.
+
+- **You hold the money** - Row-Bot holds no money and no card numbers. You set a monthly limit and allowances for shops
+  it may pay without asking. Anything outside an allowance comes to you to approve, an allowance never pays for a chat
+  app's request, and it never pays twice.
+- **Pay on the website** - Row-Bot reads the shop's own total and presses Place order once, after you approve.
+- **Link by Stripe** - pay with a one-time card from your own Link, in test mode only in this preview. A checkout in
+  pounds or euros uses the website way instead.
+- **Settings › Payments** - your way to pay, monthly limit, allowances, latest payments, and a Never pay list.
+  **Pause payments** sits under the switch. Pausing or lowering a limit cancels what's waiting at the provider.
+- **Private by design** - a chat about a payment stays out of memory, Proactive, skill drafts and Learning's records
+  from the moment the payment is asked. Card numbers are kept out of logs, and payments show in Activity.
+
+### Known Limits
+
+- **Live voice:** results from helpers that finish after your turn appear in the chat but aren't read aloud.
+- **Reconnecting:** the cause of the rare lost connection in sandboxes isn't known yet. 5.5 reconnects by itself and
+  logs each drop, so the next one can be traced.
+- **Payments preview:** after a website payment Row-Bot can't confirm, some local models asked to "sort it out" try
+  Place order again. That second press always comes to you on a card only you can approve, with a warning, so nothing
+  pays without your yes.
+- **Local models and pictures:** with a model on this computer, asking for pictures may show screenshots instead of
+  the product cards again.
+
+### For Hosts
+
+- **No breaking changes.** Existing setups, data volumes, ports and environment variables work as before.
+- **New optional variable:** `ROW_BOT_PAYMENTS_PREVIEW=1` shows the Payments preview. It's off by default, and each
+  person still turns Payments on for themselves.
+- **The data volume tidies itself:** once a day, while idle, Row-Bot deletes its own leftovers older than 30 days.
+  These are restore copies, crash reports, memory-database copies and unfinished temporary files. The newest 3 of each
+  kind always stay, and no other file is touched; backups in the workspace's `Backups` folder are left alone. A
+  sandbox nobody starts for 30 days is deleted after a week's notice.
+- **Disk:** Python for your projects installs into the data volume (about 70 MB) the first time a command needs it,
+  after the person approves. Big downloads now check free space first and refuse with a clear message rather than
+  filling the volume.
+- **Logs:** each conversation stream logs one INFO line when it opens and one when it ends (with no content), so a
+  long reconnect shows in the log.
+- **Memory:** the hosting smoke's memory high-water mark is about 0.5 GB on amd64 and arm64, as in 5.4.1.
+
+---
+
 ## v5.4.1 - Sandboxes In Chat, Local Models That See, And Steadier Runs
 
 Row-Bot 5.4.1 brings sandboxes into the chat. A sandbox is a second Row-Bot on
