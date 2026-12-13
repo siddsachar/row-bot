@@ -297,6 +297,8 @@ def suggest_apps(need: str, changes: bool = False) -> str:
     if new:
         offer.append("The person sees a card to connect " + ", ".join(new) + ". Nothing is "
                      "installed or connected unless they choose to, and they see what each app can do first.")
+    offer += [f"{app['name']} is for talking to Row-Bot from there." for app in found
+              if app["item_id"].startswith("builtin:channel:")]
     return _json({
         "ok": True,
         "kind": "connect_apps",

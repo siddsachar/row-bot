@@ -13,6 +13,16 @@ import {
 import { signInPage } from './sign-in-helpers';
 import type { BrowserContext, Page, TestInfo } from '@playwright/test';
 
+// One desktop pass, as CI runs it: these journeys connect and remove apps on
+// one shared fixture server, so a phone pass after it would find the desktop
+// pass's apps. The phone's Apps pages are covered in capability-surfaces.
+test.beforeEach(({ page: _page }, info) => {
+  test.skip(
+    info.project.name !== 'chromium-desktop',
+    'One desktop pass over the shared apps fixture',
+  );
+});
+
 /** Phase 3 journeys: every network effect is a local fake; clicks and dialogs are counted. */
 function headers() {
   const origin = new URL(process.env.ROW_BOT_BROWSER_BASE_URL!).origin;
@@ -455,6 +465,23 @@ test('Apps works with the keyboard and names everything for screen readers', asy
   await assertNoOverflow(page);
   await screenshot(page, info, 'apps-home-320');
   await page.setViewportSize(viewport);
+});
+
+test('Chat apps lists the apps Row-Bot can chat through, and nothing else', async ({
+  page,
+  context,
+}, info) => {
+  await openApps(page, context);
+  await page
+    .getByRole('group', { name: 'Categories' })
+    .getByRole('button', { name: 'Chat apps' })
+    .click();
+  await expect(page).toHaveURL(/category=chat/);
+  const all = page.getByRole('region', { name: 'All apps' });
+  await expect(all.getByRole('link', { name: /^Telegram/ })).toBeVisible();
+  await expect(all.getByRole('link', { name: /^Discord/ })).toBeVisible();
+  await expect(all.getByRole('link', { name: /^GitHub/ })).toHaveCount(0);
+  await views(page, info, 'apps-chat-apps');
 });
 
 /** Light and dark evidence of one view, and 320 px where the view is a page of its own. */

@@ -77,6 +77,50 @@ test('a how-to links each setting to its row, cites its guide, and Row-Bot’s c
   await bothThemes(page, testInfo, 'self-chip-opened');
 });
 
+async function lookFixture(page: Page, state: 'keep' | 'release') {
+  const token = process.env.ROW_BOT_BROWSER_CONTROL_TOKEN;
+  const base = process.env.ROW_BOT_BROWSER_BASE_URL;
+  if (!token || !base) throw new Error('Use the isolated browser runner');
+  const response = await page.request.post(`/__look_fixture/${state}`, {
+    headers: { 'X-Fixture-Token': token, Origin: new URL(base).origin },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
+test('the look changed from a chat shows at once, and Undo puts it back', async ({
+  page,
+}, testInfo) => {
+  const html = page.locator('html');
+  await lookFixture(page, 'keep');
+  try {
+    for (const [width, height, size] of [
+      [1440, 900, 'desktop'],
+      [390, 844, 'phone'],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await newConversation(page);
+      await expect(html).toHaveAttribute('data-theme', 'light');
+      await send(page, 'Switch to dark mode look change fixture');
+      const card = page.getByRole('group', { name: 'Changed Light or dark' });
+      await expect(card).toContainText('Changed Light or dark to Dark');
+      // The server's live update, not a reload: the window follows the saved look.
+      await expect(html).toHaveAttribute('data-theme', 'dark');
+      await screenshot(page, testInfo, `look-from-chat-${size}-dark`);
+
+      await card
+        .getByRole('button', { name: 'Undo: back to Light', exact: true })
+        .click();
+      await expect(
+        page.getByRole('group', { name: 'Undone: Light or dark' }),
+      ).toBeVisible();
+      await expect(html).toHaveAttribute('data-theme', 'light');
+      await screenshot(page, testInfo, `look-undone-${size}-light`);
+    }
+  } finally {
+    await lookFixture(page, 'release');
+  }
+});
+
 test('a setting change is asked in words, with its row and Not now', async ({
   page,
 }, testInfo) => {

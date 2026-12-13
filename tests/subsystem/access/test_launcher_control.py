@@ -15,6 +15,7 @@ from row_bot.access.launcher_control import (
     _is_loopback,
     request_launcher_relaunch,
     request_launcher_restart,
+    request_open_browser,
     request_open_window,
     request_quit,
 )
@@ -222,6 +223,47 @@ def test_quit_is_refused_without_its_token_or_from_a_web_page() -> None:
         assert not quit_asked.is_set()
     finally:
         server.stop()
+
+
+def test_open_browser_needs_the_open_token_and_only_opens_the_browser() -> None:
+    """R31: the macOS menu-bar app's Open in Browser asks the launcher, which alone can sign the tab in."""
+    browsed = threading.Event()
+    windowed = threading.Event()
+    quit_asked = threading.Event()
+    server = LauncherControlServer(
+        lambda: None,
+        open_window=lambda: windowed.set() or True,
+        open_browser=lambda: browsed.set() or True,
+        quit_launcher=quit_asked.set,
+        secret="s" * 43,
+    )
+    port = server.start()
+    try:
+        for index, token in enumerate((server.secret, server.quit_token, "w" * 43)):
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                _post(port, token, f"b{index}" * 12, "/v1/open-browser")
+            assert refused.value.code == 403
+        assert not browsed.is_set()
+        assert request_open_browser(port, server.open_token) is LauncherControlStatus.ACCEPTED
+        assert browsed.is_set()
+        assert not (windowed.is_set() or quit_asked.is_set())
+    finally:
+        server.stop()
+
+
+def test_open_browser_is_refused_while_quitting_and_unavailable_in_server_mode() -> None:
+    quitting = LauncherControlServer(lambda: None, open_browser=lambda: False)
+    port = quitting.start()
+    try:
+        assert request_open_browser(port, quitting.open_token) is LauncherControlStatus.REJECTED
+    finally:
+        quitting.stop()
+    server_mode = LauncherControlServer(lambda: None)
+    port = server_mode.start()
+    try:
+        assert request_open_browser(port, server_mode.open_token) is LauncherControlStatus.UNAVAILABLE
+    finally:
+        server_mode.stop()
 
 
 def test_open_window_is_refused_while_the_launcher_quits() -> None:
