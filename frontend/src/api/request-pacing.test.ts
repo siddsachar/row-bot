@@ -11,6 +11,7 @@ import {
   getGlobalBuddy,
   getGlobalBuddyPack,
   getDelivery,
+  getGuidePage,
   getPage,
   getScheduledPosts,
   getVideoEdits,
@@ -754,6 +755,45 @@ it('reads Home’s scheduled posts at once while background reads wait (G3)', as
   );
   const posts = await getScheduledPosts('', proof);
   expect(posts.items).toEqual([]);
+  expect(fetcher).toHaveBeenCalledTimes(21);
+  abort.abort();
+  await vi.runAllTimersAsync();
+  await queries;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('opens a cited guide at once while background reads wait', async () => {
+  vi.useFakeTimers();
+  const fetcher = vi.fn(async (url: string) => ({
+    ok: true,
+    json: async () =>
+      url.includes('/guides/page')
+        ? {
+            schema_version: 1,
+            route: '/docs/settings/preferences',
+            title: 'Settings: Preferences',
+            description: '',
+            markdown: '## Overnight Tidy-Up\n\nWhen the Dream Cycle runs.',
+            web_url: 'https://row-bot.ai/docs/settings/preferences',
+            sections: [
+              { anchor: 'overnight-tidy-up', heading: 'Overnight Tidy-Up' },
+            ],
+          }
+        : { items: [], has_more: false, next_cursor: null },
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  const proof: SessionProof = {
+    client_session_id: crypto.randomUUID(),
+    csrf_token: 'synthetic'.repeat(8),
+  };
+  const abort = new AbortController();
+  const queries = Promise.allSettled(
+    Array.from({ length: 25 }, () =>
+      listConversations('', proof, 50, undefined, abort.signal),
+    ),
+  );
+  const page = await getGuidePage('', proof, '/docs/settings/preferences');
+  expect(page.sections[0]?.anchor).toBe('overnight-tidy-up');
   expect(fetcher).toHaveBeenCalledTimes(21);
   abort.abort();
   await vi.runAllTimersAsync();

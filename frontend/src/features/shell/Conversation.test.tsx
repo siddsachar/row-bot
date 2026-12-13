@@ -23,6 +23,7 @@ import type {
 } from '../../api/types';
 import { AgentAvatar, agentSeed } from '../../ui/AgentAvatar';
 import { commandReceipts } from './command-receipts';
+import { sendPrompt } from './composer-bridge';
 import { ContextHostContext, useContextHostOwner } from './context-host';
 import ConversationView, { isNarrowChat, Media } from './Conversation';
 import useNewChat from './useNewChat';
@@ -1491,6 +1492,45 @@ function idleConversation() {
     'submit',
   );
 }
+
+it('takes a card’s or panel’s words only once a turn has ended, never mid-answer (R30)', async () => {
+  idleConversation();
+  mock.intent.mockResolvedValue({ status: 'accepted' });
+  // Row-Bot is answering: the server would refuse a new message, so a
+  // product card's Compare is not sent (its buttons wait, disabled).
+  mock.state.projection = {
+    rows: [],
+    generation: {
+      generation_id: 'run-a',
+      quiesced: false,
+      can_stop: true,
+      status: 'running',
+    },
+  } as unknown as Snapshot;
+  const rendered = render(<Conversation onPanel={vi.fn()} />);
+  await act(async () => {});
+  let taken = true;
+  act(() => {
+    taken = sendPrompt('conversation-a', 'Compare the Teapot with the others.');
+  });
+  expect(taken).toBe(false);
+  expect(mock.intent).not.toHaveBeenCalledWith(
+    'conversation-a',
+    'conversation.submit',
+    expect.anything(),
+    expect.anything(),
+    expect.anything(),
+    expect.anything(),
+  );
+
+  mock.state.projection = { rows: [], generation: null } as unknown as Snapshot;
+  rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  await act(async () => {});
+  act(() => {
+    taken = sendPrompt('conversation-a', 'Compare the Teapot with the others.');
+  });
+  expect(taken).toBe(true);
+});
 
 function waitingItem(text = 'Waiting follow-up') {
   return {

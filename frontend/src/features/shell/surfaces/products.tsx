@@ -5,6 +5,7 @@ import {
   Columns3,
   ExternalLink,
   ImageOff,
+  LoaderCircle,
   ShoppingCart,
   Sparkles,
   Star,
@@ -58,6 +59,9 @@ function useProduct(conversationId: string, productId: string): Loaded {
   return product;
 }
 
+/** A photo that hasn't come in this long is given up on, so its slot never waits for ever. */
+const PHOTO_WAIT_MS = 20_000;
+
 /** Photo n of a product as an object URL; '' while loading, null when it can't be shown. */
 function useProductImage(
   conversationId: string,
@@ -74,9 +78,14 @@ function useProductImage(
     const abort = new AbortController();
     let made = '';
     setUrl('');
+    const giveUp = window.setTimeout(() => {
+      abort.abort();
+      setUrl(null);
+    }, PHOTO_WAIT_MS);
     controller
       .productImage(conversationId, productId, number, abort.signal)
       .then((blob) => {
+        window.clearTimeout(giveUp);
         if (abort.signal.aborted) return;
         if (!blob) return setUrl(null);
         made = URL.createObjectURL(blob);
@@ -84,6 +93,7 @@ function useProductImage(
       })
       .catch(() => !abort.signal.aborted && setUrl(null));
     return () => {
+      window.clearTimeout(giveUp);
       abort.abort();
       if (made) URL.revokeObjectURL(made);
     };
@@ -111,12 +121,15 @@ function Photo({
   product,
   number,
   name,
+  place,
   onOpen,
 }: {
   conversationId: string;
   product: string;
   number: number;
   name: string;
+  /** Where this photo sits in a gallery ("2 of 8"), said while it loads or when it can't be shown. */
+  place?: string;
   onOpen?: () => void;
 }) {
   const url = useProductImage(conversationId, product, number);
@@ -125,9 +138,23 @@ function Photo({
       <span
         className="genui-product-photo"
         data-state={url === '' ? 'loading' : 'missing'}
-        aria-hidden
+        role="img"
+        aria-busy={url === ''}
+        aria-label={
+          url === ''
+            ? place
+              ? `Loading picture ${place}`
+              : `Loading the picture of ${name}`
+            : place
+              ? `Picture ${place} couldn’t be loaded`
+              : `No picture of ${name}`
+        }
       >
-        {url === null && <ImageOff size={20} />}
+        {url === '' ? (
+          <LoaderCircle size={20} aria-hidden />
+        ) : (
+          <ImageOff size={20} aria-hidden />
+        )}
       </span>
     );
   const image = <img src={url} alt={name} loading="lazy" decoding="async" />;
@@ -167,6 +194,7 @@ function Gallery({
         product={product.id}
         number={shown}
         name={`${product.name}, photo ${shown} of ${product.images}`}
+        place={`${shown} of ${product.images}`}
       />
       {product.images > 1 && (
         <div className="genui-gallery-nav">
@@ -191,6 +219,19 @@ function Checked({ product }: { product: ProductView }) {
       Checked {product.checked} at {product.retailer}
     </span>
   );
+}
+
+const ANSWERING = 'Row-Bot is answering — wait a moment';
+
+/**
+ * A card button while Row-Bot answers: a press would be refused (R30), so it
+ * waits, dimmed, and its tooltip says why. It stays hoverable and focusable
+ * (aria-disabled, not disabled) so that the tooltip can show.
+ */
+function held(waiting: boolean, act: () => void) {
+  return waiting
+    ? { 'aria-disabled': true as const, hint: ANSWERING }
+    : { onClick: act };
 }
 
 export function ProductCard({ component, context }: Props) {
@@ -223,7 +264,8 @@ export function ProductCard({ component, context }: Props) {
         <p>This product’s details aren’t here any more. Ask again to see it.</p>
       </div>
     );
-  const say = context.ready ? context.say : undefined;
+  const say = context.say;
+  const waiting = !context.ready;
   const openGallery = () =>
     overlay.open({
       title: product.name,
@@ -318,7 +360,7 @@ export function ProductCard({ component, context }: Props) {
               size="sm"
               variant="ghost"
               label="Select"
-              onClick={() => say(`I'll go with the ${product.name}.`)}
+              {...held(waiting, () => say(`I'll go with the ${product.name}.`))}
             >
               <CircleCheck size={14} aria-hidden />
             </IconButton>
@@ -326,7 +368,9 @@ export function ProductCard({ component, context }: Props) {
               size="sm"
               variant="ghost"
               label="More like this"
-              onClick={() => say(`Show me more like the ${product.name}.`)}
+              {...held(waiting, () =>
+                say(`Show me more like the ${product.name}.`),
+              )}
             >
               <Sparkles size={14} aria-hidden />
             </IconButton>
@@ -334,9 +378,9 @@ export function ProductCard({ component, context }: Props) {
               size="sm"
               variant="ghost"
               label="Compare"
-              onClick={() =>
-                say(`Compare the ${product.name} with the others.`)
-              }
+              {...held(waiting, () =>
+                say(`Compare the ${product.name} with the others.`),
+              )}
             >
               <Columns3 size={14} aria-hidden />
             </IconButton>
@@ -346,10 +390,10 @@ export function ProductCard({ component, context }: Props) {
               label={
                 sizes.length && !size ? 'Buy (choose a size first)' : 'Buy'
               }
-              disabled={sizes.length > 0 && !size}
-              onClick={() =>
-                say(`Buy the ${product.name}${size ? `, size ${size}` : ''}.`)
-              }
+              disabled={!waiting && sizes.length > 0 && !size}
+              {...held(waiting, () =>
+                say(`Buy the ${product.name}${size ? `, size ${size}` : ''}.`),
+              )}
             >
               <ShoppingCart size={14} aria-hidden />
             </IconButton>
@@ -403,7 +447,8 @@ export function Compare({ component, context }: Props) {
   const products = ids
     .map((id) => loaded[id])
     .filter((product): product is ProductView => !!product);
-  const say = context.ready ? context.say : undefined;
+  const say = context.say;
+  const waiting = !context.ready;
   const rows = ROWS.map(([label, value]) => {
     const values = products.map(value);
     return { label, values, differs: new Set(values).size > 1 };
@@ -482,7 +527,9 @@ export function Compare({ component, context }: Props) {
                         size="sm"
                         variant="ghost"
                         label={`Select the ${product.name}`}
-                        onClick={() => say(`I'll go with the ${product.name}.`)}
+                        {...held(waiting, () =>
+                          say(`I'll go with the ${product.name}.`),
+                        )}
                       >
                         <CircleCheck size={14} aria-hidden />
                       </IconButton>

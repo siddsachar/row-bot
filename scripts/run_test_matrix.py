@@ -198,6 +198,8 @@ BROWSER_SMOKE_SPECS = (
     # Every control a phone's composer opens, by touch: approvals (the Hands-off mark too), agent, mode, apps,
     # skills, Talk, Dictate, Send above the keyboard and Stop. Appended likewise.
     "phone-composer-controls",
+    # A published deck runs sandboxed: it can't script the Row-Bot window that opened it. Appended likewise.
+    "published-isolation",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (
