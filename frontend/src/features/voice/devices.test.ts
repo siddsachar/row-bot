@@ -317,6 +317,7 @@ it("starts when the browser closes the voice's audio before it resumes, with no 
   try {
     const { audio } = await started();
     await new Promise((settle) => setTimeout(settle, 0));
+    expect(devices.tracks).toHaveLength(1); // The microphone still opens.
     audio.close();
   } finally {
     process.off('unhandledRejection', note);
