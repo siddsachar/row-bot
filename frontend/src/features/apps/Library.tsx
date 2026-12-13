@@ -1,4 +1,10 @@
-import { useEffect, useEffectEvent, useId, useState } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { useRuntime } from '../../runtime';
@@ -28,6 +34,7 @@ import {
 import {
   attentionOrder,
   categories,
+  CHAT_APPS,
   fromApp,
   ItemCard,
   useAppCatalog,
@@ -86,7 +93,13 @@ function Cards({
 const single = (items: IntegrationEntry[]) => items.map((entry) => [entry]);
 
 /** Apps home and the Skills library: yours first, then featured, then everything, all searched locally. */
-export default function Library({ kind }: { kind: 'app' | 'skill' }) {
+export default function Library({
+  kind,
+  setting,
+}: {
+  kind: 'app' | 'skill';
+  setting?: ReactNode;
+}) {
   const { controller } = useRuntime();
   const [params, setParams] = useSearchParams();
   const query = params.get('q') ?? '';
@@ -234,9 +247,16 @@ export default function Library({ kind }: { kind: 'app' | 'skill' }) {
   const have = new Set(
     kind === 'app' ? mine.flat().map((entry) => entry.app?.id) : [],
   );
+  const catalog = useAppCatalog();
   const shown = (page?.items ?? []).filter(
     (entry) =>
-      (!category || entry.app?.category === category) &&
+      (!category ||
+        (category === CHAT_APPS
+          ? Boolean(
+              entry.app &&
+              catalog.get(entry.app.id)?.variants.includes('channel'),
+            )
+          : entry.app?.category === category)) &&
       !(entry.app && have.has(entry.app.id)),
   );
   const isFeatured = (entry: IntegrationEntry) =>
@@ -268,7 +288,6 @@ export default function Library({ kind }: { kind: 'app' | 'skill' }) {
   const onlyYours =
     Boolean(page) && !rest.length && !featured.length && mine.length > 0;
   const about = ABOUT[kind];
-  const catalog = useAppCatalog();
   const changeFilters = (next: Filters) => {
     if (next.backed !== filters.backed) rememberBacked(next.backed);
     setFilters(next);
@@ -327,6 +346,7 @@ export default function Library({ kind }: { kind: 'app' | 'skill' }) {
         </ErrorState>
       )}
       {/* Skills drafted from chats wait here for the person's review (C1). */}
+      {!query && setting}
       {kind === 'skill' && !query && <SkillDrafts />}
       {mine.length > 0 && (
         <section aria-labelledby={`${headingId}-yours`}>

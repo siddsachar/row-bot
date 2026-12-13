@@ -7588,6 +7588,11 @@ class PageFrame(WireModel):
     page: PageView
 
 
+class AttachmentFrame(WireModel):
+    """A PDF attachment's preview address, framed only by Row-Bot's own pages (Safari, 5.5.1)."""
+    frame_url: Annotated[str, StringConstraints(pattern=r"^/api/v1/attachment-frames/[0-9a-f]{32}$")]
+
+
 class PageStateWrite(WireModel):
     """The page's whole new state (an object, up to 256 KB), from its bridge."""
     state: dict[str, Any]
@@ -10926,7 +10931,7 @@ class TraceSpecialization(WireModel):
     binding_id: str = Field(default="", max_length=256)
     # setup_needed: a Connect card for an account or channel (chats from before apps joined it).
     setup_target: str = Field(default="", max_length=64)
-    settings_page: Literal["", "accounts", "channels"] = ""
+    settings_page: Literal["", "accounts", "channels", "models"] = ""
     # connect_apps: apps from Row-Bot's catalog the person may connect; nothing is installed by the card.
     apps: list[TraceAppRef] = Field(default_factory=list, max_length=3)
     # background_process: the process the card follows live, re-read by id (F1, F6).

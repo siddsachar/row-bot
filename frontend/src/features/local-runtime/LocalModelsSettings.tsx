@@ -22,8 +22,7 @@ import LocalWays from './LocalWays';
 import RunOnThisComputer from './RunOnThisComputer';
 import { useLocalModelRuntime } from './useLocalModelRuntime';
 import { modelLabel, readsWords, repairWords, sizeWords } from './words';
-
-const MANAGED = 'custom_openai_llamacpp';
+import { shownInLocal } from './local-cards';
 
 /** One status line for Row-Bot's download: what runs, what is downloaded, what it takes on disk. */
 function statusWords(view: LocalModelRuntimeView): {
@@ -68,13 +67,7 @@ function useLocalRuntimes(controller: ClientController) {
       stopped = true;
     };
   }, [controller]);
-  return cards?.filter(
-    (card) =>
-      card.billing === 'local' &&
-      card.configured &&
-      card.provider_id !== MANAGED &&
-      !card.provider_id.includes('row-bot-personal'),
-  );
+  return cards?.filter(shownInLocal);
 }
 
 /**
@@ -325,8 +318,9 @@ export default function LocalModelsSettings({
           key={card.provider_id}
           label={card.display_name}
           help={
+            // What is on the computer; the Catalog counts what is ready.
             card.model_count != null
-              ? `${card.model_count} model${card.model_count === 1 ? '' : 's'}`
+              ? `${card.model_count} installed`
               : 'On this computer'
           }
           icon={<Server size={16} aria-hidden />}
@@ -336,7 +330,7 @@ export default function LocalModelsSettings({
           control={
             // Its sheet on this page: /settings/providers only led back here (F11).
             <Link
-              className="button ghost small"
+              className="button secondary"
               to={providerSheetPath(card.provider_id)}
               aria-label={`Manage ${card.display_name}`}
             >

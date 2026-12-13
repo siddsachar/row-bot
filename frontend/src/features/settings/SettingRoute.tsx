@@ -68,6 +68,7 @@ import { SETTINGS_CHANGED } from '../shell/palette-switches';
 import PluginSettings from './PluginSettings';
 import SkillsSettings from './SkillsSettings';
 import AppsArea from '../apps/AppsArea';
+import SkillsWhileChatting from './SkillsWhileChatting';
 import { resolveSettingsConversation } from './SettingsConversationPicker';
 import Phase4RetainedSettings, {
   type Phase4RetainedSetting,
@@ -87,11 +88,13 @@ import {
   AccountsSnapshotPanel,
   DocumentEmbeddingSnapshot,
   DocumentModelSetting,
+  DreamCycleGroup,
   StartPublicLink,
   ToolConfigurationSnapshot,
   ToolSettingsUnreadable,
   TrackerDangerAction,
   UtilitiesSnapshotPanel,
+  voiceCanSpeak,
   type SettingsMutationIO,
   type SettingsPage,
   SettingsDraftOwner,
@@ -434,6 +437,11 @@ export default function SettingRoute() {
           }
           loadLink={controller.channelLink}
           only={builtIn[2]}
+          voiceSpeaks={
+            settingsSnapshot?.voice
+              ? voiceCanSpeak(settingsSnapshot.voice)
+              : undefined
+          }
         />
       );
     if (kind === 'skill' && skillsOwner?.get())
@@ -562,7 +570,6 @@ export default function SettingRoute() {
             <LearningSettings
               io={learningIo}
               preferences={settingsSnapshot.preferences}
-              preferencesMutation={mutationFor('preferences')!}
               learning={settingsSnapshot.learning}
               learningMutation={mutationFor('learning')!}
               onSettingsChanged={() =>
@@ -601,7 +608,6 @@ export default function SettingRoute() {
               showUpdateControls
               part={leaf.id}
               host={settingsSnapshot?.system.hosted_by}
-              reviewIO={reviewIO}
             />
             {leaf.id === 'data' && <SandboxSettings />}
             {leaf.id === 'data' && settingsSnapshot && (
@@ -638,6 +644,7 @@ export default function SettingRoute() {
                     onSubscriptionOption={setSelectedSubscriptionOption}
                     hideCustom={Boolean(providerConfigurationOwner?.get())}
                     hideLocal={Boolean(settingsSnapshot?.system.hosted_by)}
+                    localAbove
                     models={models}
                     openProvider={search.get('provider') ?? ''}
                     onDownload={() =>
@@ -661,6 +668,7 @@ export default function SettingRoute() {
                   {providerConfigurationOwner?.get() && (
                     <ProviderConfiguration
                       compact
+                      addFromGallery
                       hostName={settingsSnapshot?.system.hosted_by?.name}
                       autoAdd={
                         addServer > 0 || search.get('add') === 'custom-endpoint'
@@ -815,6 +823,16 @@ export default function SettingRoute() {
             kind={leaf.id === 'apps' ? 'app' : 'skill'}
             item={item}
             editor={editor}
+            setting={
+              leaf.id === 'skills' &&
+              settingsSnapshot?.preferences.availability === 'available' &&
+              mutationFor('preferences') ? (
+                <SkillsWhileChatting
+                  preferences={settingsSnapshot.preferences}
+                  mutation={mutationFor('preferences')!}
+                />
+              ) : undefined
+            }
           />
         ) : leaf.id === 'tools' ? (
           <>
@@ -869,6 +887,15 @@ export default function SettingRoute() {
               receipt: controller.knowledgeMaintenanceReceipt,
             }}
             settingsMutation={mutation}
+            overnight={
+              settingsSnapshot?.preferences.availability === 'available' &&
+              mutationFor('preferences') ? (
+                <DreamCycleGroup
+                  dream={settingsSnapshot.preferences.dream_cycle}
+                  mutation={mutationFor('preferences')!}
+                />
+              ) : undefined
+            }
             wikiSession={wikiOwner?.get()}
             wikiSnapshot={settingsSnapshot?.wiki}
             onMutation={() => {

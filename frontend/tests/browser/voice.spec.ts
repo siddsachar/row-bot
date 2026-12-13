@@ -294,3 +294,49 @@ test('Denied browser microphone permission keeps the draft and permits recovery'
     page.getByRole('button', { name: 'Dictate', exact: true }),
   ).toBeEnabled();
 });
+
+test.describe('a Talk that can’t start, on a desktop', () => {
+  test.skip(({ hasTouch }) => hasTouch, 'The phone has its own spec');
+  for (const theme of ['light', 'dark'] as const)
+    test(`a Talk that can't start says why when clicked, not only on hover (${theme})`, async ({
+      page,
+    }, info) => {
+      // A host with no Talk and no Live voice: Talk is the one button.
+      await page.route('**/voice/dictation/capability', async (route) => {
+        const response = await route.fetch();
+        const view = await response.json();
+        await route.fulfill({
+          response,
+          json: {
+            ...view,
+            talk_available: false,
+            talk_reason: 'host_unavailable',
+            live_providers: [],
+          },
+        });
+      });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await newConversation(page);
+      const talk = page.getByRole('button', { name: 'Talk', exact: true });
+      await expect(talk).toHaveAttribute(
+        'title',
+        'Talk isn’t available in this Row-Bot. Restart Row-Bot to try again.',
+      );
+      // Playwright waits for an aria-disabled control to enable; a click does not.
+      await talk.click({ force: true });
+      const why = page.getByRole('alert');
+      await expect(why).toHaveText(
+        'Talk isn’t available in this Row-Bot. Restart Row-Bot to try again.',
+      );
+      // Just above the composer, by Talk: never on its border.
+      const note = (await why.boundingBox())!;
+      const frame = (await page.locator('.composer').boundingBox())!;
+      const talkBox = (await talk.boundingBox())!;
+      expect(note.y + note.height).toBeLessThan(frame.y);
+      expect(note.x + note.width).toBeGreaterThanOrEqual(talkBox.x);
+      await screenshot(page, info, `desktop-talk-why-${theme}`);
+      // The next click anywhere puts it away.
+      await page.mouse.click(10, 10);
+      await expect(why).toHaveCount(0);
+    });
+});

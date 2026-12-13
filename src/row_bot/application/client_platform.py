@@ -472,6 +472,8 @@ class ClientPlatformService:
         self.voice_admission = None
         # A live Row-Bot Voice session hears its conversation's run events.
         self.voice_listeners: dict[str, Callable[[tuple, Any], None]] = {}
+        # Answers to a card given while the run that asked was still ending, by its pass: they go on once it ends.
+        self._answers_after_end: dict[str, tuple[str, dict, str]] = {}
         self._voice_binding: tuple[Any, ...] | None = None
         self._voice_binding_lock = threading.Lock()
         from row_bot.application.subscription_controls import SubscriptionFlows
@@ -732,6 +734,13 @@ class ClientPlatformService:
             if handle.followups:
                 from row_bot.application import conversation_followups
                 conversation_followups.after_finish(self, handle, status)
+            answered = self._answers_after_end.pop(handle.pass_id, None)
+            if answered is not None:
+                approval_id, payload, surface = answered
+                try:
+                    self._resolve_approval_locked(approval_id, payload, runtime_surface=surface)
+                except ClientPlatformError as exc:  # Stopped or withdrawn meanwhile: the card says so.
+                    _LOG.info("An approval answered while its turn ended did not go on: %s", exc.code)
 
     def _keep_stopped_reply(self, handle: Any) -> None:
         """Stop keeps the reply streamed so far (B149).
@@ -2468,6 +2477,14 @@ class ClientPlatformService:
                                                                          or row["resume_kind"] != "conversation")):
             raise ClientPlatformError("approval_edit_invalid")
         answer = _question_answer(asked, payload)
+        if row["resume_kind"] == "conversation" and (ending := self._run_still_ending(row)) is not None:
+            # The card shows while the run that asked is still ending, and only one run goes at a time: the
+            # answer goes on as soon as that run has ended (finish_execution), never refused.
+            if ending.pass_id in self._answers_after_end:
+                raise ClientPlatformError("approval_already_resolved")
+            self._answers_after_end[ending.pass_id] = (approval_id, dict(payload), runtime_surface)
+            return {"approval_id": approval_id, "conversation_id": str(row["source_thread_id"]),
+                    "status": "accepted"}
         if row["resume_kind"] == "conversation" and asked is not None:
             return self._answer_question_locked(approval_id, row, asked, answer, runtime_surface=runtime_surface)
         if row["resume_kind"] == "conversation":
@@ -2517,6 +2534,15 @@ class ClientPlatformService:
                                    source=APP_SOURCE):
             raise ClientPlatformError("approval_already_resolved")
         return {"approval_id": approval_id, "status": "completed"}
+
+    def _run_still_ending(self, row: Any) -> Any | None:
+        """The run that asked for this card, when it has not yet ended."""
+        try:
+            pass_id = str(json.loads(row["approval_payload_json"] or "{}").get("pass_id") or "")
+        except ValueError:
+            return None
+        return next((handle for handle in self.registry.active(str(row["source_thread_id"]))
+                     if pass_id and handle.pass_id == pass_id), None)
 
     def _answer_question_locked(self, approval_id: str, row: Any, asked: dict, answer: dict, *,
                                 runtime_surface: str) -> dict:
