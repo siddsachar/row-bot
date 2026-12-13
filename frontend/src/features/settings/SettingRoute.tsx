@@ -920,6 +920,7 @@ export default function SettingRoute() {
               void wikiOwner?.get()?.load();
             }}
             snapshot={settingsSnapshot?.knowledge}
+            pending={snapshotState}
             refreshToken={knowledgeRefresh}
             importIO={importIO}
             reviewIO={reviewIO}
