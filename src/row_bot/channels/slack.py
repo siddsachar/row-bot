@@ -2245,27 +2245,27 @@ class SlackChannel(Channel):
         return [
             ConfigField(
                 key="bot_token",
-                label="Bot Token (xoxb-…)",
+                label="Bot token (starts xoxb-)",
                 field_type="password",
                 storage="env",
                 env_key="SLACK_BOT_TOKEN",
-                help_text="Bot user OAuth token from Slack app settings",
+                help_text="From your Slack app's OAuth & Permissions page.",
             ),
             ConfigField(
                 key="app_token",
-                label="App Token (xapp-…)",
+                label="App token (starts xapp-)",
                 field_type="password",
                 storage="env",
                 env_key="SLACK_APP_TOKEN",
-                help_text="App-level token for Socket Mode",
+                help_text="From your Slack app's Basic Information page, with Socket Mode on.",
             ),
             ConfigField(
                 key="user_id",
-                label="Your Slack User ID (optional)",
+                label="Your Slack user ID (optional)",
                 field_type="text",
                 storage="env",
                 env_key="SLACK_USER_ID",
-                help_text="Your Slack user ID for auto-auth (or use DM pairing)",
+                help_text="Lets Row-Bot recognise you straight away. Or pair by sending the bot a direct message.",
             ),
         ]
 

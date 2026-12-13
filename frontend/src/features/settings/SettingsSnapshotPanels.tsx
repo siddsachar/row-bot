@@ -2676,7 +2676,7 @@ export function VoiceSnapshotPanel({
         )}
       </SettingsGroup>
       <VoiceLanguageGroup snapshot={snapshot} mutation={mutation} />
-      <SettingsAdvanced meta="Live voice, other speech models, diagnostics">
+      <SettingsAdvanced meta="Live voice, other speech models, costs">
         {/* Live voice: a cloud speech-to-speech front per provider, chosen from a chat's Talk menu. */}
         <SettingsGroup
           title="Live voice"
@@ -2684,7 +2684,7 @@ export function VoiceSnapshotPanel({
           note="A cloud voice that talks with you and hands real work to Row-Bot. Pick it from a chat's Talk menu."
           meta={
             <Link className="settings-link" to="/settings/models#providers-api">
-              Open Providers
+              Add a key in Models
             </Link>
           }
         >
@@ -2740,8 +2740,8 @@ export function VoiceSnapshotPanel({
         <SettingsGroup
           title="Voice models"
           meta={
-            <Link className="settings-link" to="/settings/models">
-              Open Providers
+            <Link className="settings-link" to="/settings/models#model-catalog">
+              Model catalog
             </Link>
           }
         >
@@ -2818,19 +2818,21 @@ export function VoiceSnapshotPanel({
             }
           />
         </SettingsGroup>
-        <SettingsGroup title="Diagnostics">
+        <SettingsGroup title="Costs">
           <SettingsItem
-            label="Settings availability"
-            help={snapshot.availability}
+            label="What Talk costs"
+            help="Talk can call models and tools, like a chat. Live voice is billed by its provider for each minute you talk."
           />
-          <SettingsItem
-            label="Microphone and provider readiness"
-            help="Not checked. Opening Settings never probes a device or provider."
-          />
-          <SettingsItem
-            label="Costs"
-            help="Talk can call models and tools. Live voice is billed by its provider for each minute you talk."
-          />
+          {snapshot.availability !== 'available' && (
+            <SettingsItem
+              label="Some voice settings can’t change here"
+              status={
+                <StatusLine tone="warning">
+                  {humanizeToken(String(snapshot.availability))}
+                </StatusLine>
+              }
+            />
+          )}
         </SettingsGroup>
       </SettingsAdvanced>
       <ModalTask
@@ -3588,7 +3590,7 @@ const fileAccessWords: Record<FileAccess, string> = {
   off: 'off',
   read: 'read only',
   write: 'read and write',
-  all: 'everything',
+  all: 'all, including move and delete',
   custom: 'chosen each',
 };
 const operationVerbs: Record<string, string> = {
@@ -6214,7 +6216,7 @@ export function ToolConfigurationSnapshot({
   if (snapshot.availability !== 'available')
     return (
       <Section
-        title="Search & Knowledge Tools"
+        title="Search and knowledge tools"
         description="Saved research-tool settings are unavailable."
         icon={BookOpen}
       >
@@ -6269,7 +6271,7 @@ export function ToolConfigurationSnapshot({
         </p>
       </Section>
       <Section
-        title="Search & Knowledge Tools"
+        title="Search and knowledge tools"
         description="Research tools the assistant can use. Some need a key."
         icon={BookOpen}
         anchor="search-tools"
@@ -6446,8 +6448,8 @@ export function PreferencesSnapshotPanel({
           )}
           {showUpdateControls && !phone && (
             <Disclosure
-              summary="Import…"
-              meta={snapshot.migration.sources.join(' and ')}
+              summary="Import from another assistant"
+              meta={`From ${snapshot.migration.sources.join(' or ')}`}
             >
               <ConnectedMigrationControls />
             </Disclosure>
