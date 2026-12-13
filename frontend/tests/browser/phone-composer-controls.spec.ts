@@ -166,6 +166,47 @@ test.describe(`${PHONE.name}: every composer control by touch`, () => {
     await expect(composer(page)).toHaveValue('Browser dictated fixture text.');
   });
 
+  for (const theme of ['light', 'dark'] as const)
+    test(`a Talk that can't start says why on a tap (${theme})`, async ({
+      page,
+    }, info) => {
+      // A host with no Talk and no Live voice: Talk is the one button.
+      await page.route('**/voice/dictation/capability', async (route) => {
+        const response = await route.fetch();
+        const view = await response.json();
+        await route.fulfill({
+          response,
+          json: {
+            ...view,
+            talk_available: false,
+            talk_reason: 'host_unavailable',
+            live_providers: [],
+          },
+        });
+      });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await asPairedPhone(page);
+      await newConversation(page);
+      const talk = page.getByRole('button', { name: 'Talk', exact: true });
+      await expect(talk).toHaveAttribute('aria-disabled', 'true');
+      // Once the host's voice has been read.
+      await expect(talk).toHaveAttribute(
+        'title',
+        'Talk is unavailable on this host.',
+      );
+      // Playwright waits for an aria-disabled control to enable; a finger does not.
+      await talk.tap({ force: true });
+      const why = page.getByRole('alert');
+      await expect(why).toHaveText('Talk is unavailable on this host.');
+      await expect(why).toBeInViewport();
+      await screenshot(page, info, `phone-talk-why-${theme}`);
+      // The next tap anywhere puts it away.
+      await page
+        .getByRole('heading', { name: 'What would you like to work on?' })
+        .tap();
+      await expect(why).toHaveCount(0);
+    });
+
   test('Send sits above the keyboard, and Stop stops a running reply', async ({
     page,
   }) => {

@@ -239,9 +239,28 @@ it('the wake word starts Row-Bot Voice in the open chat, and waits while voice r
   }
 });
 
-it('waits for the current reply before it can start', () => {
-  setup({ running: true });
-  expect(screen.getByRole('button', { name: 'Talk' })).toBeDisabled();
+it('waits for the current reply before it can start, and a tap says so', async () => {
+  const { controller } = setup({ running: true });
+  const talk = screen.getByRole('button', { name: 'Talk' });
+  // It can't start, but it still takes a tap: a touch screen shows no tooltip.
+  expect(talk).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(talk);
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Talk starts when the current reply finishes',
+  );
+  expect(controller.startTalk).not.toHaveBeenCalled();
+  // The next press anywhere puts it away.
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('a Talk menu that can’t start Row-Bot Voice says why on its row', async () => {
+  setup({ liveProviders, running: true });
+  const [first] = await openMenu();
+  expect(first).toHaveTextContent(
+    'Talk with Row-BotTalk starts when the current reply finishes',
+  );
+  expect(first).toHaveAttribute('aria-disabled', 'true');
 });
 
 it('the Talk menu offers each Live voice provider with its price, or why it can’t be used', async () => {
