@@ -124,6 +124,15 @@ test('the look changed from a chat shows at once, and Undo puts it back', async 
 test('a provider not connected yet gets a Connect card that opens it in Models', async ({
   page,
 }, testInfo) => {
+  // A shard's specs share one server: a key another spec saved would show OpenAI connected.
+  const token = process.env.ROW_BOT_BROWSER_CONTROL_TOKEN;
+  const base = process.env.ROW_BOT_BROWSER_BASE_URL;
+  if (!token || !base) throw new Error('Use the isolated browser runner');
+  const cleared = await page.request.post(
+    '/__p4_fixture/provider-credentials/none',
+    { headers: { 'X-Fixture-Token': token, Origin: new URL(base).origin } },
+  );
+  expect(cleared.ok(), await cleared.text()).toBe(true);
   for (const [width, height, size] of [
     [1440, 900, 'desktop'],
     [390, 844, 'phone'],
