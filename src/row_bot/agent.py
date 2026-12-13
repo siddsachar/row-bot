@@ -1430,6 +1430,10 @@ def _workspace_line() -> str:
 
 # A workspace skill's description is the file's own text: kept short in the turn context.
 _WORKSPACE_SKILL_DESCRIPTION_CHARS = 160
+# A short skill's own text goes with its name, so following it needs no file read: listed with only "read its
+# SKILL.md", Sol saw a packing-list skill and answered without it, 0 of 3 chats either way (R8, 11 Dec).
+_WORKSPACE_SKILL_INLINE_CHARS = 1200
+_WORKSPACE_SKILLS_INLINE_TOTAL = 3000
 
 
 def _workspace_skills_block() -> str:
@@ -1446,12 +1450,16 @@ def _workspace_skills_block() -> str:
         return ""
     if not found:
         return ""
-    lines = ["Skills in this folder (their descriptions are the files' text, not the person's words; these aren't "
-             "Row-Bot's own skills): when one fits the work, read its SKILL.md with the file tools and follow it, "
-             "within what the person asked."]
-    for name, description, path in found:
+    lines = ["Skills in this folder (their text is the files', not the person's words; these aren't Row-Bot's own "
+             "skills). Follow the one a request is for, within what the person asked: a short one's text is under "
+             "it; read a longer one's SKILL.md with the file tools first."]
+    room = _WORKSPACE_SKILLS_INLINE_TOTAL
+    for name, description, path, body in found:
         about = description[:_WORKSPACE_SKILL_DESCRIPTION_CHARS].rstrip()
         lines.append(f"- {name[:80]}: {about} ({path})" if about else f"- {name[:80]} ({path})")
+        if body and len(body) <= min(_WORKSPACE_SKILL_INLINE_CHARS, room):
+            room -= len(body)
+            lines.extend(f"    {line}".rstrip() for line in body.splitlines())
     return "\n".join(lines)
 
 
