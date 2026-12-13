@@ -497,21 +497,18 @@ def run_cua_diagnostics() -> CuaReadiness:
             rollback_pinned_archive_runtime(RUNTIME_ID)
 
     manifest = load_cua_manifest()
-    client = CuaClient(
-        state.executable,
-        contract_version=str(manifest["version"]),
-        capabilities=frozenset(
-            str(value) for value in manifest.get("reviewed_service_capabilities") or []
-        ),
-    )
+    client: CuaClient | None = None
     try:
+        # Built inside the try: a client that can't even be made rolls a new install back too (R23).
+        client = CuaClient(state.executable, contract_version=str(manifest["version"]))
         client.start()
         response = client.call_internal("health_report")
     except Exception:
         _rollback_managed_candidate()
         raise
     finally:
-        client.close()
+        if client is not None:
+            client.close()
     report = response.structured
     if str(report.get("schema_version")) != "1":
         _rollback_managed_candidate()

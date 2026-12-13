@@ -281,3 +281,35 @@ def test_what_row_bot_does_on_the_screen_while_it_records_is_logged_where_it_is_
         assert action[3:7] == pytest.approx(seven, abs=1e-3)
     assert capture.trail and capture.trail[-1][1:] == pytest.approx((seven[0] + seven[2] / 2, seven[1] + seven[3] / 2),
                                                                     abs=1e-3)
+
+
+@pytest.mark.parametrize("front", ["page", "app"])
+def test_a_screen_recording_of_row_bot_records_normally_while_computer_use_stays_off_it(screen, turn, desktop, front):
+    """R15 keeps computer use off Row-Bot's own page; a recording of the screen showing Row-Bot (a demo video) is
+    another tool on its own Cua client, and nothing of R15 stops, pauses or blanks it."""
+    from row_bot.application.attachments import read_attachment
+    from tests.subsystem.computer_use.test_task_suite import OWN_PAGE, _edge
+
+    turn.monkeypatch.setattr("row_bot.computer_use.service._this_instance", lambda: (8197, frozenset()))
+    turn.thread_id, turn.mode, screen.mode = screen.chat, "full", "full"
+    turn._patch_turn()
+    if front == "page":
+        _edge(desktop, "Row-Bot - Personal - Microsoft Edge", address="127.0.0.1:8197/app-v2/#/chat/1")
+    else:
+        desktop.front = 901  # Row-Bot's own app window.
+
+    assert _computer("start_recording", minutes=2).startswith("Recording rec-")
+    record = recordings.active_for(screen.chat, "screen")
+    refused = turn.call("screenshot", app="Microsoft Edge" if front == "page" else "Row-Bot")
+
+    assert refused == OWN_PAGE if front == "page" else refused.startswith("Error: No window")
+    # The recording ran on through it: still recording, and its Cua was told nothing after the start.
+    assert recordings.active_for(screen.chat, "screen") is record and record.status == "recording"
+    assert [name for name, _args in screen.transport.calls][-1] == "start_recording"
+    assert "stop_recording" not in [name for name, _args in screen.transport.calls]
+
+    _computer("stop_recording")
+
+    assert (record.status, record.stopped_by) == ("saved", "agent")
+    assert read_attachment(record.media_ref)[1] == _MP4
+
