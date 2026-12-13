@@ -190,6 +190,10 @@ class _Approval:
     # spoken answer counts only when it starts after that, never while Row-Bot is talking.
     sent: bool = False
     armed_ms: float | None = None
+    # The card shows while its run is still ending, and until the run has stopped to wait for it, an answer
+    # cannot resume it (the run is still active). A yes or no heard before then waits for that: (yes, utterance).
+    stopped: bool = False
+    held: tuple[bool, str] | None = None
 
 
 class _BargeIn:
@@ -247,9 +251,6 @@ class DuplexSession:
         self._audible = False
         self._current_pass = ""
         self._current_segment = ""
-        # Passes a later one replaced. A pass's own thread can report its end after the next pass began (an
-        # approved card's run goes on in a new pass): that late news must not reset the new pass's answer.
-        self._past_passes: set[str] = set()
         # A barge-in silences the answer being spoken: its pass, from the segment it was in. Once the
         # person's next words are admitted (a steer, say), that pass's later segments are its new answer.
         self._silenced_pass = ""
@@ -675,15 +676,20 @@ class DuplexSession:
             if not pending.voice:
                 self._enqueue(NEEDS_A_TAP, "control")
                 return
-            result = await asyncio.to_thread(self.host.answer_approval, pending.approval_id, answer == "yes",
-                                             utterance_id)
-            if result == "tap":
-                self._enqueue(NEEDS_A_TAP, "control")
-            else:
-                await self._clear_approval(pending)
+            if not pending.stopped:
+                pending.held = (answer == "yes", utterance_id)
+                return
+            await self._send_answer(pending, answer == "yes", utterance_id)
         finally:
             self._thinking = False
             await self._publish_state()
+
+    async def _send_answer(self, pending: _Approval, approve: bool, utterance_id: str) -> None:
+        result = await asyncio.to_thread(self.host.answer_approval, pending.approval_id, approve, utterance_id)
+        if result == "tap":
+            self._enqueue(NEEDS_A_TAP, "control")
+        else:
+            await self._clear_approval(pending)
 
     async def _ask_approval(self, notice: Mapping[str, Any]) -> None:
         approval = _Approval(str(notice["approval_id"]), bool(notice.get("voice")), str(notice.get("fallback") or ""))
@@ -777,12 +783,10 @@ class DuplexSession:
     async def _on_agent_event(self, kind: str, payload: Any, pass_id: str, segment_id: str = "") -> None:
         terminal = kind in {"done", "interrupt", "error", "finished"}
         silenced = self._silenced(pass_id, segment_id)
-        if self.closed or (silenced and not terminal) or pass_id in self._past_passes:
+        if self.closed or (silenced and not terminal):
             return
         if not silenced:
             if pass_id and pass_id != self._current_pass:
-                if self._current_pass:
-                    self._past_passes.add(self._current_pass)
                 self._current_pass = pass_id
                 self._aggregator.reset()
             elif kind == "token" and segment_id != self._current_segment:
@@ -827,6 +831,11 @@ class DuplexSession:
             self._open_tools.clear()
         if kind == "interrupt" and isinstance(payload, Mapping) and payload.get("approval_id"):
             await self._ask_approval(payload)
+        elif kind == "finished" and payload == "waiting_approval" and self._approval is not None:
+            pending = self._approval
+            pending.stopped = True
+            if pending.held is not None:
+                await self._send_answer(pending, *pending.held)
         self._idle_from_ms = self.tracker.now_ms
         await self._publish_state()
 
