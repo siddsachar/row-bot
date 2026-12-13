@@ -504,7 +504,7 @@ test('Channels Plugins and Skills keep reviewed local settings through the real 
   await expect(channel).toBeVisible();
   // Scoped to this one channel, its settings are open already.
   await expect(channel).toHaveJSProperty('open', true);
-  await channel.getByLabel(/^New Local label/).fill('browser-local');
+  await channel.getByLabel(/^Local label/).fill('browser-local');
   await channel
     .getByRole('button', { name: 'Save Local label', exact: true })
     .click();
@@ -615,7 +615,7 @@ test('Wiki uses an authorized vault and imports only the explicitly reviewed ext
   ).toBeVisible();
   await wiki.getByRole('button', { name: 'Browse', exact: true }).click();
   await expect(wiki.getByText(/Folder chosen/)).toBeVisible();
-  const enabled = wiki.getByRole('switch', { name: 'Enable Wiki Vault' });
+  const enabled = wiki.getByRole('switch', { name: 'Publish to a wiki vault' });
   if (!(await enabled.isChecked())) await enabled.check();
   // "Use selected vault" is reviewed by the server and applied in one step.
   await wiki
@@ -1745,9 +1745,14 @@ async function expectSession(page: Page, present: boolean) {
     name: 'MCP diagnostics',
     exact: true,
   });
-  await expect(diagnostics).toContainText(`${SYNTHETIC_MCP}: `);
-  if (present) await expect(diagnostics).toContainText('connection present');
-  else await expect(diagnostics).not.toContainText('connection present');
+  // Its own line: other servers a run connected earlier (an app found in a
+  // chat) are listed here too.
+  const own = diagnostics
+    .locator('p')
+    .filter({ hasText: `${SYNTHETIC_MCP}: ` });
+  await expect(own).toHaveCount(1);
+  if (present) await expect(own).toContainText('connection present');
+  else await expect(own).not.toContainText('connection present');
   await page.getByRole('link', { name: 'Back', exact: true }).click();
   await expect(
     page.getByRole('article', { name: SYNTHETIC_MCP, exact: true }),
