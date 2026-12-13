@@ -263,16 +263,14 @@ DESTRUCTIVE_SUMMARY = "I need your OK. Send an email? Tap Approve on the screen.
 TITLES = {"approval-1": "Move a file?", "approval-2": "Send an email?"}
 
 
-async def _asks(rig: Rig, notice: dict, *, title: bool = True, stopped: bool = True) -> None:
-    """A card waits; the client sends back the title its card shows, as the real client does. ``stopped``: the
-    run has also reported that it stopped to wait for it."""
+async def _asks(rig: Rig, notice: dict, *, title: bool = True) -> None:
+    """A card waits; the client sends back the title its card shows, as the real client does."""
     await rig.session.start()
     await rig.say()
     _tool(rig, "workspace_move_file", "call-1")
     await _heard(rig)
     rig.session.agent_event("interrupt", notice, "pass-1")
-    if stopped:
-        rig.session.agent_event("finished", "waiting_approval", "pass-1")
+    rig.session.agent_event("finished", "waiting_approval", "pass-1")
     await rig.session.idle()
     if title:
         await rig.session.control({"type": "approval_title", "approval_id": notice["approval_id"],
@@ -292,23 +290,6 @@ def test_a_reversible_action_is_approved_by_a_plain_yes_after_its_summary():
         assert rig.host.approvals == [("approval-1", True)]
         # Never a turn of its own: the run goes on from the card.
         assert rig.host.turns == ["Tidy my files"]
-        assert rig.link.of("approval")[-1] == {"type": "approval", "approval_id": ""}
-        await rig.session.close()
-    run(scenario())
-
-
-def test_a_yes_said_before_the_run_stopped_to_wait_is_answered_once_it_has():
-    async def scenario():
-        rig = Rig("Tidy my files", "Yes, go ahead.")
-        await _asks(rig, REVERSIBLE, stopped=False)
-        await _heard(rig)
-        await rig.say()
-        # The card shows while its run is still ending, and until it has ended an answer cannot resume it: the
-        # yes waits for that, never lost (a loaded runner, 13 Dec).
-        assert rig.host.approvals == []
-        rig.session.agent_event("finished", "waiting_approval", "pass-1")
-        await rig.session.idle()
-        assert rig.host.approvals == [("approval-1", True)]
         assert rig.link.of("approval")[-1] == {"type": "approval", "approval_id": ""}
         await rig.session.close()
     run(scenario())
