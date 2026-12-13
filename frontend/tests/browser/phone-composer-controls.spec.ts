@@ -195,21 +195,19 @@ test.describe(`${PHONE.name}: every composer control by touch`, () => {
     }, info) => {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await asPairedPhone(page);
-      // A first message whose title can never fit on one line, with a word
-      // too long to break.
-      await newConversation(page);
-      await composer(page).fill(
-        `Release notes ${theme} Releasestepsplandraftreviewshipannounce and then the follow-up notes for everyone`,
+      // A chat whose title can never fit on one line, with a word too long to
+      // break. Pinned last, it leads Recent whatever earlier specs pinned.
+      const title = `Wide ${theme} Releasestepsplandraftreviewshipannounce notes`;
+      const named = await page.request.post(
+        `/__p3_fixture/named-conversation/${encodeURIComponent(title)}?pinned=true`,
+        { headers: fixtureHeaders() },
       );
-      await page.getByRole('button', { name: 'Send', exact: true }).tap();
-      await expect(
-        page.getByRole('article', { name: 'You message' }),
-      ).toHaveCount(1);
+      expect(named.ok()).toBe(true);
 
       await newConversation(page);
       const recent = page
         .getByRole('navigation', { name: 'Recent conversations' })
-        .getByRole('link', { name: new RegExp(`^Release notes ${theme}`) });
+        .getByRole('link', { name: new RegExp(`^${title}`) });
       await expect(recent).toBeVisible();
       await composer(page).fill('Pack for the trip:\n- passport\n- charger');
       // Nothing scrolls sideways, and nothing is cut off at the right edge
