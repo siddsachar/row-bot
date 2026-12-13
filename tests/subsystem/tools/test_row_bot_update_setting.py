@@ -782,3 +782,56 @@ def test_a_model_download_without_room_says_so_and_how_to_make_room(profile, lev
     answer = self_settings.change("local_model", "recommended")
 
     assert "there isn't enough free space" in answer and "Settings › Storage" in answer
+
+
+@pytest.fixture
+def speech_models(monkeypatch):
+    """Faster speech models for Talk, none downloaded yet; starting records it."""
+    from row_bot.application import client_speech_models
+
+    def row(model_id, name, installed=False):
+        return {"id": model_id, "name": name, "installed": installed, "download_bytes": 250_000_000,
+                "source": "Hugging Face", "licence": "MIT"}
+
+    state = {"view": {"state": "not_installed", "recommended": "moonshine-base-en", "failure": None,
+                      "models": [row("moonshine-base-en", "Moonshine Base"),
+                                 row("nemotron-streaming-en", "Nemotron Streaming", installed=True)]},
+             "started": []}
+
+    def install(model_id, download_bytes):
+        state["started"].append((model_id, download_bytes))
+        return {**state["view"], "state": "downloading"}
+
+    monkeypatch.setattr(client_speech_models, "snapshot", lambda: state["view"])
+    monkeypatch.setattr(client_speech_models, "install", install)
+    return state
+
+
+def test_talks_speech_model_is_downloaded_in_the_background_on_the_persons_ok(profile, level, person,
+                                                                              speech_models):
+    level("full")
+
+    answer = self_settings.change("speech_model", "recommended")
+
+    [card] = person["cards"]  # Hands-off still asks: only the person approves a download.
+    assert card["question"].startswith("Download Moonshine Base (") and card["question"].endswith("for Talk?")
+    assert "Hugging Face" in card["description"] and "MIT" in card["description"]
+    assert speech_models["started"] == [("moonshine-base-en", 250_000_000)]
+    assert "Talk listens with it" in answer and self_settings.parse_undo(answer) is None
+
+
+@pytest.mark.parametrize(("value", "words"), [("Nemotron Streaming", "already downloaded"),
+                                               ("whisper", "Use 'recommended' or one of")])
+def test_a_speech_model_already_here_or_unknown_is_said_before_anyone_is_asked(profile, level, person,
+                                                                               speech_models, value, words):
+    answer = self_settings.change("speech_model", value)
+
+    assert words in answer and person["cards"] == [] and speech_models["started"] == []
+
+
+def test_a_declined_speech_model_download_downloads_nothing(profile, level, person, speech_models):
+    person["answer"] = False
+
+    self_settings.change("speech_model", "recommended")
+
+    assert speech_models["started"] == []
