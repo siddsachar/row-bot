@@ -94,6 +94,7 @@ import {
   ToolSettingsUnreadable,
   TrackerDangerAction,
   UtilitiesSnapshotPanel,
+  voiceCanSpeak,
   type SettingsMutationIO,
   type SettingsPage,
   SettingsDraftOwner,
@@ -436,6 +437,11 @@ export default function SettingRoute() {
           }
           loadLink={controller.channelLink}
           only={builtIn[2]}
+          voiceSpeaks={
+            settingsSnapshot?.voice
+              ? voiceCanSpeak(settingsSnapshot.voice)
+              : undefined
+          }
         />
       );
     if (kind === 'skill' && skillsOwner?.get())
@@ -638,6 +644,7 @@ export default function SettingRoute() {
                     onSubscriptionOption={setSelectedSubscriptionOption}
                     hideCustom={Boolean(providerConfigurationOwner?.get())}
                     hideLocal={Boolean(settingsSnapshot?.system.hosted_by)}
+                    localAbove
                     models={models}
                     openProvider={search.get('provider') ?? ''}
                     onDownload={() =>
@@ -661,6 +668,7 @@ export default function SettingRoute() {
                   {providerConfigurationOwner?.get() && (
                     <ProviderConfiguration
                       compact
+                      addFromGallery
                       hostName={settingsSnapshot?.system.hosted_by?.name}
                       autoAdd={
                         addServer > 0 || search.get('add') === 'custom-endpoint'

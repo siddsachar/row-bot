@@ -215,3 +215,39 @@ it('shows a quote of nothing but empty lines as nothing, and keeps code exactly'
   expect(container.querySelector('blockquote')).toBeNull();
   expect(container.querySelector('pre')?.textContent).toContain('a\n\n\n\n\nb');
 });
+
+it('nests indented list items, mixing numbered and bulleted lists', () => {
+  render(
+    <SafeMarkdown
+      text={[
+        '1. Plan',
+        '   - Draft',
+        '   - Review',
+        '     1. Notes',
+        '2. Ship',
+        '   with care',
+      ].join('\n')}
+    />,
+  );
+  const outer = screen.getAllByRole('list')[0];
+  expect(outer.tagName).toBe('OL');
+  const steps = within(outer).getAllByRole('listitem', { hidden: false });
+  const [plan] = steps;
+  const bullets = within(plan).getAllByRole('list')[0];
+  expect(bullets.tagName).toBe('UL');
+  expect(within(bullets).getByText('Draft')).toBeInTheDocument();
+  const notes = within(bullets).getByRole('list');
+  expect(notes.tagName).toBe('OL');
+  expect(notes).toHaveTextContent('Notes');
+  // The indented line goes on with its item, not as a paragraph of its own.
+  expect(outer.lastElementChild).toHaveTextContent('Shipwith care');
+  expect(outer.children).toHaveLength(2);
+});
+
+it('keeps a numbered list and a bullet list that follow each other apart', () => {
+  render(<SafeMarkdown text={'1. one\n2. two\n- three'} />);
+  expect(screen.getAllByRole('list').map((list) => list.tagName)).toEqual([
+    'OL',
+    'UL',
+  ]);
+});

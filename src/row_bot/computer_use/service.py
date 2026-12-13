@@ -676,6 +676,8 @@ class ComputerUseService:
 
         shell = registry.get_tool("shell")
         command = text.strip()
+        if policy.searches_user_folder(command):
+            raise ComputerError(policy.USER_FOLDER_SEARCH_REFUSAL, code="not_allowed")
         kind = classify_command(command, shell._get_extra_blocked() if shell is not None else None)
         if kind == "blocked":
             raise ComputerError(f"BLOCKED: that command matches a blocked pattern, in a terminal as with the "
