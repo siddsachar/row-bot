@@ -165,7 +165,7 @@ export function Privacy({ io }: { io: PrivacyIo }) {
           status={
             snapshot.turned_off_here ? (
               <StatusLine tone="neutral">
-                Off on this server (ROW_BOT_INSTALL_COUNT=0)
+                Off for this installation, by whoever set it up
               </StatusLine>
             ) : snapshot.enabled ? (
               <StatusLine
