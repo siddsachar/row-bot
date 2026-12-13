@@ -84,7 +84,7 @@ vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --max-model-len 32768 --ap
 
 ### Rapid-MLX and oMLX
 
-- Choose **Rapid-MLX** on macOS for an Apple Silicon server started with `rapid-mlx serve <model>` (usual base URL `http://localhost:8000/v1`), or **oMLX** for the oMLX server. The Rapid-MLX profile sends messages as OpenAI content parts, so images reach vision models; the oMLX profile sends plain text.
+- Choose **Rapid-MLX** for a Rapid-MLX server, which runs on an Apple Silicon Mac and starts with `rapid-mlx serve <model>` (usual base URL `http://localhost:8000/v1`), or **oMLX** for the oMLX server. The Rapid-MLX profile sends messages as OpenAI content parts, so images reach vision models; the oMLX profile sends plain text.
 - Turn on **API key required** if you started Rapid-MLX with `--api-key`. Rapid-MLX sets the model's context size on the server.
 
 ## Reach It From Anywhere

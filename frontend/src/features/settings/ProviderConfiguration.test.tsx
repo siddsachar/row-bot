@@ -241,20 +241,6 @@ it('reads saved status without implicit probes, secrets or configuration changes
   expect(props.onCredentials).toHaveBeenCalledOnce();
 });
 
-it('shows the saved server type when it is unavailable for new endpoints', async () => {
-  const props = options();
-  props.load.mockResolvedValue({
-    ...page,
-    items: [{ ...page.items[0], fields: { ...fields, profile: 'rapid_mlx' } }],
-  });
-  render(<ProviderConfiguration {...props} />);
-  await edit();
-  const type = screen.getByLabelText('Server type');
-  expect(type).toBeDisabled();
-  expect(type).toHaveValue('rapid_mlx');
-  expect(type).toHaveDisplayValue('Rapid-MLX');
-});
-
 it('creates through the distinct collision-safe action with editable endpoint fields', async () => {
   const props = options();
   render(<ProviderConfiguration {...props} />);
