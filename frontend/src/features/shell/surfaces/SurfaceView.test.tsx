@@ -427,6 +427,35 @@ it('shows a column of amounts as the file wrote them, and heads an untitled char
   expect(screen.queryByText(/^Rent: /)).toBeNull();
 });
 
+it("doesn't repeat the surface's title over a chart of the same name (R30)", () => {
+  const { container } = render(
+    <OverlayProvider>
+      <TranscriptBlocks
+        blocks={[
+          surface({
+            components: [
+              {
+                id: 'root',
+                component: 'Chart',
+                kind: 'line',
+                title: 'Lisbon Trip',
+                x: ['Day 1', 'Day 2'],
+                series: [{ name: 'Spend', values: [120, 80] }],
+              },
+            ],
+          }),
+        ]}
+        conversationId="conversation-s"
+        messageId="reply-1"
+      />
+    </OverlayProvider>,
+  );
+  expect(container.querySelector('.genui-title')).toHaveTextContent(
+    'Lisbon trip',
+  );
+  expect(container.querySelector('.rich-block-title')).toBeEmptyDOMElement();
+});
+
 it('leaves what this computer filled in out of a press', () => {
   const sent = composer();
   show(
