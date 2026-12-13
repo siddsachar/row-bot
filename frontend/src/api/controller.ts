@@ -6148,14 +6148,20 @@ export class ClientController {
     } as Command;
     const receipt = await this.command(target, command, identity);
     onReceipt?.(receipt);
-    if (target === this.state.selectedConversationId)
-      await this.refreshWorkspace();
+    // A fork opens the new conversation; the original's reads follow, as they
+    // wait their turn behind the chat's live reads (a fork waited past 10 s).
+    const forked = type === 'conversation.fork';
+    if (target === this.state.selectedConversationId) {
+      const refreshed = this.refreshWorkspace();
+      if (!forked) await refreshed;
+    }
     // A message held the composer ("Checking whether your last message went
     // through") until the sidebar's list came back, and that background read
     // waits its turn behind the chat's live reads: Send stayed off up to 4 s
     // after a short reply had finished. The message is in; the list follows.
     const listed = this.loadMoreConversations(true);
-    if (type === 'conversation.submit') void listed.catch(() => undefined);
+    if (type === 'conversation.submit' || forked)
+      void listed.catch(() => undefined);
     else await listed;
     return receipt;
   }
