@@ -23,7 +23,8 @@ def test_computer_static_guidance_is_tool_bound_deduplicated_and_within_budget()
         for line in _AGENT_GUIDELINES.splitlines()
         if "Interaction preference order" in line
     )
-    assert len(description.split()) <= 120
+    # 120, and R15's words that keep it off the Row-Bot it runs in (the orchestrator's wording, 11 Dec): 124.
+    assert len(description.split()) <= 125
     # Raised on purpose to the measured count, only with a rule that shipped on its measured effect:
     # 2,183 + T2's least-destructive rule = 2,218. Generative UI's INTERFACES and abilities line add 97
     # (kept rather than trimmed under the owner's 7 Dec rule that a cut must never regress; Learning agreed).
