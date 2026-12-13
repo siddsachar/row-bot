@@ -374,6 +374,22 @@ def test_an_approval_waiting_shows_waiting_for_you():
     run(scenario())
 
 
+def test_a_run_reporting_its_end_after_the_next_pass_began_leaves_that_pass_s_answer_spoken():
+    async def scenario():
+        rig = Rig("Tidy my files")
+        await rig.session.start()
+        await rig.say()
+        rig.session.agent_event("interrupt", None, "pass-1")
+        # Approved, the run goes on in a new pass; the first pass's own thread reports its end only now (CI, 13 Dec).
+        rig.session.agent_event("token", "Moved it.", "pass-2")
+        rig.session.agent_event("finished", "waiting_approval", "pass-1")
+        rig.session.agent_event("done", None, "pass-2")
+        await rig.session.idle()
+        assert rig.tts.spoken[-1] == "Moved it."
+        await rig.session.close()
+    run(scenario())
+
+
 def test_oversized_or_odd_audio_messages_are_refused():
     async def scenario():
         rig = Rig()

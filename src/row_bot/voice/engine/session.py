@@ -247,6 +247,9 @@ class DuplexSession:
         self._audible = False
         self._current_pass = ""
         self._current_segment = ""
+        # Passes a later one replaced. A pass's own thread can report its end after the next pass began (an
+        # approved card's run goes on in a new pass): that late news must not reset the new pass's answer.
+        self._past_passes: set[str] = set()
         # A barge-in silences the answer being spoken: its pass, from the segment it was in. Once the
         # person's next words are admitted (a steer, say), that pass's later segments are its new answer.
         self._silenced_pass = ""
@@ -774,10 +777,12 @@ class DuplexSession:
     async def _on_agent_event(self, kind: str, payload: Any, pass_id: str, segment_id: str = "") -> None:
         terminal = kind in {"done", "interrupt", "error", "finished"}
         silenced = self._silenced(pass_id, segment_id)
-        if self.closed or (silenced and not terminal):
+        if self.closed or (silenced and not terminal) or pass_id in self._past_passes:
             return
         if not silenced:
             if pass_id and pass_id != self._current_pass:
+                if self._current_pass:
+                    self._past_passes.add(self._current_pass)
                 self._current_pass = pass_id
                 self._aggregator.reset()
             elif kind == "token" and segment_id != self._current_segment:
