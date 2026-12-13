@@ -15,6 +15,10 @@ const sentMessage = (page: Page, text: string) =>
   page.getByRole('article', { name: 'You message' }).filter({ hasText: text });
 
 test.describe('desktop keys', () => {
+  test.skip(
+    ({ hasTouch }) => hasTouch,
+    'A touch device keeps Return for a new line',
+  );
   for (const theme of ['light', 'dark'] as const) {
     test(`lists, nesting and a code block type as Markdown and send formatted (${theme})`, async ({
       page,
