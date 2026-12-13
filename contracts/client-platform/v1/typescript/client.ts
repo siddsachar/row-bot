@@ -1429,12 +1429,13 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     // A surface's values filled in on this computer, and the Home Board, are read as they are shown.
     || method === 'POST' && /^\/conversations\/[^/]+\/surface-data$/.test(path)
     // A product card's facts and photos (J3), read as the card shows.
-    || method === 'GET' && /^\/conversations\/[^/]+\/products\/prod-[0-9a-f]{10}(?:\/images\/\d+)?$/.test(path)
+    || method === 'GET' && /^\/conversations\/[^/]+\/products\/prod-[0-9a-f]{10}$/.test(path)
     || method === 'GET' && path === '/boards'
     // A guide Row-Bot cited, the rest of a reply, a memory, a file or a workflow's runs: what the
     // person's click opened in place (OPENED_BY_CLICK in the generator).
-    || method === 'GET' && /^(?:\/guides\/page|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/editor|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/proactive\/moments\/[^\/?]+|\/workspace\-folders|\/settings\/models\/local\-model|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes\/[^\/?]+\/items)(?:\?|$)/.test(path)
-    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts)(?:\?|$)/.test(path)
+    || method === 'GET' && /^(?:\/guides\/page|\/conversations\/[^\/?]+\/text\/[^\/?]+|\/knowledge\/entities\/[^\/?]+|\/knowledge\/entities\/editor|\/knowledge\/relations|\/knowledge\/review\/overview|\/knowledge\/import\/sources|\/conversations\/[^\/?]+\/artifacts\/[^\/?]+\/preview|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/directory|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/file|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/diff|\/conversations\/[^\/?]+\/workspaces\/[^\/?]+\/change\-sets\/[^\/?]+|\/tasks\/[^\/?]+\/run\-review|\/tasks\/[^\/?]+\/runs|\/tasks\/[^\/?]+\/editing|\/tasks\/[^\/?]+\/settings|\/proactive\/moments\/[^\/?]+|\/workspace\-folders|\/settings\/models\/local\-model|\/storage\/areas\/[^\/?]+\/free\-up|\/row\-bot\-sandboxes\/[^\/?]+\/items|\/settings\/snapshot)(?:\?|$)/.test(path)
+    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5).
+    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
   // Following a computer-use session (about once a second) is observation.
   const observation = path.startsWith('/events') || path.startsWith('/live') || /^\/conversations\/[^/]+\/subscriptions$/.test(path) || /^\/subscriptions\/[^/]+$/.test(path)
@@ -1452,10 +1453,14 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // The desktop terminal sends each typed key and reads its echo (B248); the Browser pane sends the person's keys.
   const terminal = method !== 'DELETE' && /^\/native\/terminals\/[^/?]+(?:\/(?:input|resize))?(?:\?|$)/.test(path)
     || method === 'POST' && /^\/conversations\/[^/]+\/browser\/input$/.test(path);
-  const lane = terminal ? 'terminal' : observation ? 'observation' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
+  // Pictures and media a screen shows (a storyboard's frames, a chat's thumbnails, a product's photos): many at
+  // once as a page opens, so they have their own lane and never hold up a card's read. The server counts
+  // them in the same lane, so what the client lets through it also answers.
+  const media = method === 'GET' && /^(?:\/attachments\/[^/?]+(?:\/(?:thumbnail|webm))?|\/video-projects\/[^/?]+\/scenes\/[^/?]+\/frame|\/conversations\/[^/?]+\/(?:products\/[^/?]+\/images\/\d+|artifacts\/[^/?]+\/assets\/[^/?]+\/thumbnail)|(?:\/conversations\/[^/?]+)?\/buddy\/packs\/[^/?]+\/media\/[^/?]+)(?:\?|$)/.test(path);
+  const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
   let lanes = budgets.get(proof);
   if (!lanes) { lanes = new Map(); budgets.set(proof, lanes); }
-  const [capacity, rate] = lane === 'terminal' ? [200, 100] : lane === 'query' ? [20, 2] : lane === 'view' ? [50, 4] : lane === 'observation' ? [100, 10] : [8, 1];
+  const [capacity, rate] = lane === 'terminal' ? [200, 100] : lane === 'query' ? [20, 2] : lane === 'view' ? [50, 4] : lane === 'media' ? [100, 20] : lane === 'observation' ? [100, 10] : [8, 1];
   let bucket = lanes.get(lane);
   if (!bucket) { bucket = {tokens:capacity,at:performance.now(),waiting:0,queue:[]}; lanes.set(lane,bucket); }
   if (bucket.waiting >= 128) throw {code:'rate_limited'};
@@ -1800,7 +1805,9 @@ export const getProduct = (base: string, proof: SessionProof, conversation: stri
   jsonRequest(base, `/conversations/${id(conversation)}/products/${id(product)}`, 'ProductView', proof, 'GET', undefined, undefined, signal);
 /** A product's photo n (from 1), fetched by Row-Bot for this chat only: PNG, JPEG, WebP or GIF. */
 export async function readProductImage(base: string, proof: SessionProof, conversation: string, product: string, number: number, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/conversations/${id(conversation)}/products/${id(product)}/images/${number}`, {
+  const path = `/conversations/${id(conversation)}/products/${id(product)}/images/${number}`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -1810,7 +1817,9 @@ export async function readProductImage(base: string, proof: SessionProof, conver
 }
 /** A storyboard card's frame (C1): a small JPEG, loaded as the card shows. */
 export async function readVideoSceneFrame(base: string, proof: SessionProof, project: string, scene: string, version?: number, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/video-projects/${id(project)}/scenes/${id(scene)}/frame` + query({version: version === undefined ? undefined : String(version)}), {
+  const path = `/video-projects/${id(project)}/scenes/${id(scene)}/frame` + query({version: version === undefined ? undefined : String(version)});
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2406,7 +2415,9 @@ export type DesignControlOptions = {page_id?: string; element_id?: string; secti
 export const getDesignControls = (base: string, proof: SessionProof, conversation: string, binding: string, options: DesignControlOptions, signal?: AbortSignal): Promise<DesignControlsState> =>
   jsonRequest(base, `/conversations/${id(conversation)}/artifacts/${id(binding)}/design-controls` + query(options), 'DesignControlsState', proof, 'GET', undefined, undefined, signal);
 export async function getDesignAssetThumbnail(base: string, proof: SessionProof, conversation: string, binding: string, asset: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/conversations/${id(conversation)}/artifacts/${id(binding)}/assets/${id(asset)}/thumbnail`, {
+  const path = `/conversations/${id(conversation)}/artifacts/${id(binding)}/assets/${id(asset)}/thumbnail`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2615,7 +2626,9 @@ export const getBuddyReceipt = (base: string, proof: SessionProof, conversation:
 export const sendBuddy = (base: string, proof: SessionProof, conversation: string, command: Command, signal?: AbortSignal): Promise<BuddyReceipt> =>
   jsonRequest(base, `/conversations/${id(conversation)}/buddy/commands`, 'BuddyReceipt', proof, 'POST', command, command.command_id, signal);
 export async function getBuddyMedia(base: string, proof: SessionProof, conversation: string, pack: string, asset: string, revision: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/conversations/${id(conversation)}/buddy/packs/${id(pack)}/media/${id(asset)}${query({revision})}`, {
+  const path = `/conversations/${id(conversation)}/buddy/packs/${id(pack)}/media/${id(asset)}${query({revision})}`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2635,7 +2648,9 @@ export async function getBuddyMedia(base: string, proof: SessionProof, conversat
   return new Blob(chunks, {type: response.headers.get('content-type') ?? 'application/octet-stream'});
 }
 export async function getGlobalBuddyMedia(base: string, proof: SessionProof, pack: string, asset: string, revision: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/buddy/packs/${id(pack)}/media/${id(asset)}${query({revision})}`, {
+  const path = `/buddy/packs/${id(pack)}/media/${id(asset)}${query({revision})}`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2748,7 +2763,9 @@ export async function uploadChunk(base: string, proof: SessionProof, upload: str
   return validateWire<UploadView>('UploadView', value);
 }
 export async function readAttachment(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/attachments/${id(reference)}`, {
+  const path = `/attachments/${id(reference)}`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2757,7 +2774,9 @@ export async function readAttachment(base: string, proof: SessionProof, referenc
   return data;
 }
 export async function readAttachmentThumbnail(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/attachments/${id(reference)}/thumbnail`, {
+  const path = `/attachments/${id(reference)}/thumbnail`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2767,7 +2786,9 @@ export async function readAttachmentThumbnail(base: string, proof: SessionProof,
 }
 /** A video attachment as WebM, for a player that can't play its H.264 (G1). */
 export async function readAttachmentWebm(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/attachments/${id(reference)}/webm`, {
+  const path = `/attachments/${id(reference)}/webm`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
