@@ -39,6 +39,7 @@ import {
   RotateCw,
   Search,
   ShieldCheck,
+  ShieldQuestion,
   SlidersHorizontal,
   Smartphone,
   SquarePen,
@@ -3174,6 +3175,15 @@ export function SystemSnapshotPanel({
         title="What Row-Bot may do"
         note="Risky actions still ask first, as set per chat."
       >
+        {/* Not a setting: a row so Settings search finds where the level is
+            chosen (audit #9). */}
+        <SettingsItem
+          anchor="approval-level"
+          icon={<ShieldQuestion size={18} aria-hidden />}
+          tone="neutral"
+          label="Approval level"
+          help="Chosen in each chat, with the shield beside the message box: Ask (the default), Auto, Hands-off or Block. Actions you always allow are listed in Settings › Activity."
+        />
         {shellAvailable ? (
           <SwitchSetting
             mutation={mutation}
@@ -3526,8 +3536,10 @@ export function ComputerUseSetup({
   const step = computerUseStep(computer);
   const done = useRef(onDone);
   done.current = onDone;
+  // Only on reaching ready here: a card opened after setup was finished calls nothing.
+  const opened = useRef(step);
   useEffect(() => {
-    if (step === 'ready') done.current?.();
+    if (step === 'ready' && opened.current !== 'ready') done.current?.();
   }, [step]);
   if (computer.platform === 'unsupported')
     return (
@@ -3592,10 +3604,12 @@ export function ComputerUseSetup({
               prompts, typing, screenshots, app names, URLs or files. It is
               Cua's telemetry, not Row-Bot's.
             </p>
-            <details className="computer-use-notice">
-              <summary>Read the full notice</summary>
+            <Disclosure
+              summary="Read the full notice"
+              className="computer-use-notice"
+            >
               <p className="settings-help">{computer.disclosure_text}</p>
-            </details>
+            </Disclosure>
             <ReviewedSettingsAction
               mutation={mutation}
               field="computer_use.disclosure_acknowledged"

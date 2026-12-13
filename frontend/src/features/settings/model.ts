@@ -725,6 +725,13 @@ export const settingsRows: SettingsRow[] = [
   },
   {
     leaf: 'system',
+    anchor: 'approval-level',
+    label: 'Approval level',
+    keywords:
+      'approvals ask auto hands-off block shield per chat autonomy default level reviewer',
+  },
+  {
+    leaf: 'system',
     anchor: 'install-stats',
     label: 'Install stats',
     keywords:
