@@ -503,6 +503,15 @@ def _delete_retired_index(document_id: str, result: dict) -> None:
                                  if item != {"kind": "document_index", "path": str(retired)}]
 
 
+def _delete_work_copy(service: Any, document_id: str) -> None:
+    """R11: a removed document's processing folder goes once the removal is complete. It held a full copy of the
+    source taken for parsing, which nothing reads again: the retained copy is the recoverable one."""
+    try:
+        service._remove_owned_tree(service.work_root / document_id, service.work_root)
+    except (OSError, ValueError, RuntimeError) as exc:
+        logger.warning("A removed document's processing copy couldn't be deleted (%s)", type(exc).__name__)
+
+
 def _contained_file(root: pathlib.Path, path: pathlib.Path) -> pathlib.Path:
     root, path = root.absolute(), path.absolute()
     if root == path or root not in path.parents:
@@ -834,6 +843,7 @@ def _remove_document_details(document_id: str, *, removal_id: str | None, retire
             result["removed"] = True
             result["status"] = "complete"
             _delete_retired_index(document_id, result)
+            _delete_work_copy(service, document_id)
             service.save_removal_result(result["removal_id"], result)
         except Exception as exc:
             result["status"] = "partial"
