@@ -10,10 +10,12 @@ approval level decides who approves it (``tools.approval_gate``):
 - **security** (turning on Shell, file tools, Browser, Computer use or the MCP client): under Auto only the
   person approves it, whatever the reviewer would say.
 - **repair** (running the Dream Cycle now): as a preference.
+- **download** (setting up voice, Row-Bot's browser, the search model): only the person approves it, under every
+  level, Hands-off included; Block refuses. Nothing is undone by Undo: removing a download stays in Settings.
 
 Everything else (approval levels, keys and sign-ins, devices and remote access apart from whether phone
 notifications show details, install stats, Learning apart from Create skills while chatting,
-data-folder access, updates, the workspace folder, appearance, downloads and installs, anything that
+data-folder access, updates, the workspace folder, appearance, other downloads and installs, anything that
 deletes) is not here: Row-Bot shows the row instead.
 
 A saved change's result ends with the call that undoes it, so the person's Undo and Row-Bot itself
@@ -31,7 +33,7 @@ from typing import Literal
 
 logger = logging.getLogger(__name__)
 
-Tier = Literal["preference", "capability", "security", "repair"]
+Tier = Literal["preference", "capability", "security", "repair", "download"]
 TOOL = "row_bot_update_setting"
 UNDO_PREFIX = f"Undo: {TOOL} "
 BLOCKED = "BLOCKED: Changing Row-Bot settings is disabled in Block approval mode."
@@ -76,6 +78,7 @@ class Change:
     apply: Callable[[], str]
     cancelled: str
     setup: dict | None = None
+    question: str = ""  # A download's card asks this, as Row-Bot's other download cards do.
 
 
 @dataclass(frozen=True)
@@ -525,6 +528,120 @@ def _prepare_log_detail(setting: Setting, value: str) -> Change:
     return _change(setting, _log_now(), Value(level.lower(), level.capitalize()), apply)
 
 
+# ── Downloads the person asks for (only the person approves them, under every level) ──
+
+
+def _now_only(value: str, what: str) -> None:
+    if value.strip().lower() not in {"now", "", "download", "yes", "on"}:
+        raise SettingRefused(f"Use 'now' to download {what}.")
+
+
+def _download(setting: Setting, apply: Callable[[], str], *, title: str, question: str, description: str) -> Change:
+    from dataclasses import replace
+
+    proposed = _change(setting, None, Value("now", "Download now"), apply, title=title, description=description,
+                       cancelled="The person didn't allow the download; nothing was downloaded. Don't ask again "
+                                 "unless they ask.")
+    return replace(proposed, question=question)
+
+
+def _failed(what: str, error: Exception) -> str:
+    from row_bot import disk_space
+
+    if isinstance(error, disk_space.NotEnoughSpace):
+        return f"{what} couldn't be downloaded: {error} {disk_space.TELL_THE_PERSON}"
+    return f"{what} couldn't be downloaded: {error}"
+
+
+def _prepare_voice_setup(setting: Setting, value: str) -> Change:
+    from row_bot.data_paths import models_folder_words
+    from row_bot.voice import setup as voice_setup
+
+    _now_only(value, "what voice needs")
+    parts = voice_setup.missing()
+    if not parts:
+        raise SettingRefused("Voice is already set up: Talk, Dictate and spoken replies have what they need. If "
+                             "Talk still fails, row_bot_status 'voice' says why.")
+
+    def apply() -> str:
+        try:
+            done = voice_setup.run()
+        except Exception as error:  # A network, fingerprint or disk problem: said in words.
+            logger.warning("Setting up voice failed", exc_info=True)
+            return _failed("Voice", error)
+        return " ".join(done) + " The person can press Talk now."
+
+    return _download(setting, apply, title="Set up voice",
+                     question="Set up voice? Row-Bot downloads " + " and ".join(
+                         f"the {part.name} ({part.size})" for part in parts) + ".",
+                     description=(f"Row-Bot will download {voice_setup.describe(parts)}, and keep "
+                                  f"{'it' if len(parts) == 1 else 'them'} in {models_folder_words()}. "
+                                  "Voice then runs on this computer, so what you say never leaves it."))
+
+
+def _prepare_browser_runtime(setting: Setting, value: str) -> Change:
+    from row_bot.browser.runtime import check_managed_browser_runtime
+    from row_bot.tools.browser_tool import OWN_BROWSER_DISK, OWN_BROWSER_HOST, OWN_BROWSER_SIZE
+
+    _now_only(value, "Row-Bot's browser")
+    if check_managed_browser_runtime().ready:
+        raise SettingRefused("Row-Bot's own browser is already installed.")
+
+    def apply() -> str:
+        from row_bot.browser.runtime import install_managed_browser_runtime
+
+        try:
+            result = install_managed_browser_runtime()
+        except Exception as error:
+            logger.warning("Installing Row-Bot's browser failed", exc_info=True)
+            return _failed("Row-Bot's browser", error)
+        if not result.ok:
+            return f"Row-Bot's browser couldn't be downloaded: {result.message}"
+        return "Row-Bot's browser is installed: websites work in the next step."
+
+    return _download(setting, apply, title="Download Row-Bot's browser",
+                     question=f"Download Row-Bot's own browser ({OWN_BROWSER_SIZE}) now?",
+                     description=(f"Row-Bot will download Chromium, the open-source browser Chrome is built on: "
+                                  f"{OWN_BROWSER_SIZE} from {OWN_BROWSER_HOST}, {OWN_BROWSER_DISK} once unpacked in "
+                                  "Row-Bot's data folder. Row-Bot uses it when this computer has no Chrome or "
+                                  "Edge, or when you choose it."))
+
+
+def _prepare_search_model(setting: Setting, value: str) -> Change:
+    from row_bot.data_paths import models_folder_words
+    from row_bot.disk_space import size_words
+    from row_bot.embedding_config import LOCAL_MODELS, get_embedding_config
+    from row_bot.embedding_providers import get_local_embedding_status
+
+    _now_only(value, "the search model")
+    config = get_embedding_config()
+    if config.get("provider") != "local":
+        raise SettingRefused("Documents and memory are searched with a cloud model, so there's nothing to "
+                             "download. [Search model](/settings/documents#embedding) chooses.")
+    status = get_local_embedding_status(config=config)
+    if status["state"] in {"ready", "cached", "loading"}:
+        raise SettingRefused(f"The search model ({status['label']}) is already downloaded.")
+    key = str(status["model_key"])
+    model = LOCAL_MODELS[key]
+    size = "about " + size_words(int(model["download_size_mb"]) * 1_000_000)  # Every download card says its size.
+
+    def apply() -> str:
+        from row_bot.embedding_providers import download_local_embedding_model
+
+        try:
+            download_local_embedding_model(key)
+        except Exception as error:
+            logger.warning("Downloading the search model failed", exc_info=True)
+            return _failed("The search model", error)
+        return f"The search model ({status['label']}) is downloaded."
+
+    return _download(setting, apply, title="Download the search model",
+                     question=f"Download the search model ({status['label']}, {size}) now?",
+                     description=(f"Row-Bot will download {status['label']} ({size}, from Hugging Face, "
+                                  f"{model['model']}) and keep it in {models_folder_words()}. It finds things in "
+                                  "your documents and memory on this computer."))
+
+
 # ── Phone notifications (saved by the push store, as Settings › Devices does) ──
 
 
@@ -922,6 +1039,16 @@ SETTINGS: tuple[Setting, ...] = (
             _switch_setting("preferences", "desktop_notifications", ("desktop_notifications",),
                             lambda on: f"Desktop notifications are {'on' if on else 'off'}."),
             _switch_now("preferences", "desktop_notifications")),
+    # Downloads the person asks for: only the person approves them, under every level.
+    Setting("voice_setup", "Talk", "voice", "Voice", "talk", "download",
+            "'now' downloads what Talk, Dictate and spoken replies still need (row_bot_status 'voice' lists it)",
+            _prepare_voice_setup),
+    Setting("browser_runtime", "Browser and computer use", "system", "System", "browser-computer-use", "download",
+            "'now' downloads Row-Bot's own browser (Chromium), for a computer without Chrome or Edge",
+            _prepare_browser_runtime),
+    Setting("search_model", "Search model", "documents", "Documents", "embedding", "download",
+            "'now' downloads the local model that searches documents and memory, when it isn't there",
+            _prepare_search_model),
     Setting("log_detail", "Log detail", "system", "System", "logging.level", "preference",
             "debug, info, warning or error", _prepare_log_detail, _log_now),
     Setting("notification_details", "Show details in notifications", "access", "Devices & remote access",
@@ -964,10 +1091,11 @@ ALIASES = {"context_size": "local_model_context", "cloud_context_size": "cloud_r
 
 
 def _risks(tier: Tier) -> tuple[str, ...]:
-    from row_bot.tools.approval_gate import SECURITY_CAPABILITY_RISK
+    from row_bot.tools.approval_gate import ASKED_DOWNLOAD_RISK, SECURITY_CAPABILITY_RISK
 
     return {"preference": (_PREFERENCE_RISK,), "capability": (_CAPABILITY_RISK,),
-            "security": (SECURITY_CAPABILITY_RISK,), "repair": (_REPAIR_RISK,)}[tier]
+            "security": (SECURITY_CAPABILITY_RISK,), "repair": (_REPAIR_RISK,),
+            "download": (ASKED_DOWNLOAD_RISK,)}[tier]
 
 
 def approval_payload(change: Change) -> dict:
@@ -977,10 +1105,14 @@ def approval_payload(change: Change) -> dict:
         "label": change.title,
         "description": change.description,
         "args": {"setting": change.setting, "value": change.after.canonical},
-        "change": {"label": change.label, "where": change.where, "href": change.href,
-                   "before": change.before.words if change.before else "", "after": change.after.words,
-                   "tier": change.tier},
     }
+    if change.question:
+        # A download reads as Row-Bot's other download cards do: what, how big, from where, kept where.
+        payload.update(question=change.question, risk_class="medium")
+        return payload
+    payload["change"] = {"label": change.label, "where": change.where, "href": change.href,
+                         "before": change.before.words if change.before else "", "after": change.after.words,
+                         "tier": change.tier}
     if change.setup:
         payload["setup"] = change.setup
     return payload
@@ -1104,7 +1236,7 @@ def turn_on(name: str, label: str, why: str) -> bool:
 def describe() -> str:
     """What Row-Bot can change, what each is now, and where it is (row_bot_status 'settings')."""
     lines = ["**Settings Row-Bot can change** (row_bot_update_setting; the chat's approval level decides who "
-             "approves, and each change can be undone)"]
+             "approves, and each change can be undone; a download is approved only by the person and isn't undone)"]
     for setting in SETTINGS:
         now = ""
         if setting.current is not None:
@@ -1117,7 +1249,8 @@ def describe() -> str:
     lines.append(
         "Row-Bot never changes these, only shows where they are: approval levels, keys and sign-ins, devices and "
         "remote access (apart from whether notifications show details), install stats, Learning (apart from Create "
-        "skills while chatting), data-folder access, updates, the workspace folder, appearance, "
-        "downloads and installs, and anything that deletes."
+        "skills while chatting), data-folder access, the workspace folder, appearance, downloads and installs "
+        "other than voice_setup, browser_runtime and search_model, and anything that deletes. Updates have their "
+        "own tools (row_bot_check_for_updates, row_bot_install_update)."
     )
     return "\n".join(lines)
