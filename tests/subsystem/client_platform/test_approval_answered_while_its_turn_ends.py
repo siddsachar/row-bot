@@ -19,13 +19,14 @@ pytestmark = pytest.mark.subsystem
 APPROVAL = {"__interrupt_id": "synthetic-interrupt", "tool": "fixture_tool", "description": "Synthetic approval"}
 
 
-def test_an_approval_answered_while_its_turn_is_still_ending_resumes_once_it_has_ended(platform):
+def test_an_approval_answered_while_its_turn_is_still_ending_resumes_once_it_has_ended(platform, request):
     fake = ScriptedAgentStream(
         (("interrupt", APPROVAL),),
         (("tool_done", {"name": "fixture_tool", "tool_call_id": "call-1", "content": "Done."}),
          ("token", "All done"),
          ("done", "All done")))
     asked, ended, resumed = threading.Event(), threading.Event(), threading.Event()
+    request.addfinalizer(ended.set)  # A failure never leaves the run paused.
 
     def stream(*args, **kwargs):
         yield from fake.stream(*args, **kwargs)
@@ -50,5 +51,41 @@ def test_an_approval_answered_while_its_turn_is_still_ending_resumes_once_it_has
     ended.set()
     assert resumed.wait(10)
     assert first.status == "waiting_approval"
+    assert fake.calls[-1]["approved"] is True
+    assert platform.get_approval(first.approval_id)["status"] == "approved"
+
+
+def test_a_chat_app_s_approve_in_that_window_goes_on_the_same_way(platform, monkeypatch, request):
+    from row_bot import tasks
+    from row_bot.application import client_platform
+    monkeypatch.setattr(client_platform, "client_platform_service", platform)  # One service, as in the app.
+    fake = ScriptedAgentStream(
+        (("interrupt", APPROVAL),),
+        (("token", "All done"), ("done", "All done")))
+    asked, ended, resumed = threading.Event(), threading.Event(), threading.Event()
+    request.addfinalizer(ended.set)  # A failure never leaves the run paused.
+
+    def stream(*args, **kwargs):
+        yield from fake.stream(*args, **kwargs)
+        asked.set()
+        assert ended.wait(10)
+
+    def resume(*args, **kwargs):
+        yield from fake.resume(*args, **kwargs)
+        resumed.set()
+
+    accepted = submit(platform, fake, "ending-channel")
+    platform.stream_factory, platform.resume_factory = stream, resume
+    first = platform.registry.get(accepted["execution_id"])
+    assert asked.wait(10)
+    with tasks._get_conn() as conn:
+        token = conn.execute("SELECT resume_token FROM approval_requests WHERE id=?",
+                             (first.approval_id,)).fetchone()["resume_token"]
+
+    # Telegram's (or Slack's) Approve, tapped while the run that asked is still ending.
+    assert tasks.respond_to_approval(token, True, source="telegram") is True
+
+    ended.set()
+    assert resumed.wait(10)
     assert fake.calls[-1]["approved"] is True
     assert platform.get_approval(first.approval_id)["status"] == "approved"
