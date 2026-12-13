@@ -8118,7 +8118,9 @@ def create_router(
 
     @router.get("/settings/snapshot")
     async def settings_snapshot(request: Request) -> JSONResponse:
-        current = await session(request)
+        # Read when a screen the person opened shows (Settings, a setup card): a view read, never behind
+        # background reads.
+        current = await session(request, lane="view")
         from row_bot.application.settings_snapshot import read_settings_snapshot
 
         result = await call(

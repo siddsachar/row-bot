@@ -706,6 +706,8 @@ OPENED_BY_CLICK = (
     "/settings/models/local-model",
     "/storage/areas/{area_id}/free-up",
     "/row-bot-sandboxes/{sandbox_id}/items",
+    # Settings' own page and the screens that open on it: opening one is the person's click.
+    "/settings/snapshot",
 )
 
 
