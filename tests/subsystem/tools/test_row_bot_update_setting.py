@@ -686,3 +686,27 @@ def test_a_declined_look_stays_as_it_was(profile, level, person):
     self_settings.change("density", "compact")
 
     assert appearance.load() is None
+
+
+def test_connect_a_provider_shows_a_card_and_asks_nothing(profile, level, person, monkeypatch):
+    """The key or sign-in never passes through the chat: the card opens the provider's sheet in Models."""
+    monkeypatch.setattr("row_bot.providers.runtime.provider_status", lambda _provider_id, **_how: {"configured": False})
+
+    answer = json.loads(self_settings.change("connect_provider", "OpenAI API"))
+
+    assert (answer["kind"], answer["provider"], answer["label"]) == ("connect_provider", "openai", "OpenAI API")
+    assert "never see" in answer["next"] and person["cards"] == []
+
+
+def test_a_provider_already_connected_is_said_without_a_card(profile, level, person, monkeypatch):
+    monkeypatch.setattr("row_bot.providers.runtime.provider_status", lambda _provider_id, **_how: {"configured": True})
+
+    answer = self_settings.change("connect_provider", "anthropic")
+
+    assert answer.startswith("Anthropic API is already connected") and person["cards"] == []
+
+
+def test_a_provider_row_bot_doesnt_know_is_refused(profile, level, person):
+    answer = self_settings.change("connect_provider", "acme-llm")
+
+    assert answer.startswith("'acme-llm' isn't a provider Row-Bot knows") and "openai" in answer
