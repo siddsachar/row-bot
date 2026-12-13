@@ -158,3 +158,20 @@ def test_the_chat_says_a_free_model_is_busy_and_names_the_free_models_router(
     final = [payload for kind, payload in published if kind == "generation.state"][-1]
     assert final["status"] == "interrupted"
     assert final["failure_reason"] == error["message"]
+
+
+def test_an_upstream_refusal_as_too_long_reads_as_too_long(openrouter_api):
+    """F2 on OpenRouter's own provider: "Provider returned error" alone was not seen as a request over the window."""
+    from row_bot import agent
+
+    raw = json.dumps({"type": "Bad Request", "details": {"type": "context_length", "limit": 1048576,
+                                                         "actual": 1055622}})
+    openrouter_api["answers"] = [(400, {"error": {"message": "Provider returned error", "code": 400,
+                                                  "metadata": {"provider_name": "CoreWeave", "raw": raw}}})]
+
+    with pytest.raises(RuntimeError) as raised:
+        _model("deepseek/deepseek-v4.1-flash").invoke([HumanMessage(content=PROMPT)])
+
+    assert str(raised.value).startswith("Provider returned error (CoreWeave: ")
+    assert agent._is_context_overflow_error(raised.value)
+    assert PROMPT not in str(raised.value)

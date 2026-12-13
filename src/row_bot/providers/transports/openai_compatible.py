@@ -1638,6 +1638,9 @@ def _chat_url(base_url: str) -> str:
     return f"{str(base_url or '').rstrip('/')}/chat/completions"
 
 
+_UPSTREAM_REASON_LIMIT = 600
+
+
 def _raise_for_status(response: Any, endpoint: dict[str, Any]) -> None:
     status_code = int(getattr(response, "status_code", 0) or 0)
     if 200 <= status_code < 300 or status_code == 0:
@@ -1655,12 +1658,30 @@ def _raise_for_status(response: Any, endpoint: dict[str, Any]) -> None:
     raise RuntimeError(f"{name} request failed with HTTP {status_code}.{suffix}")
 
 
+def _upstream_reason(error: dict[str, Any]) -> str:
+    """The reason a router such as OpenRouter keeps behind "Provider returned error": the upstream provider's name
+    and its own reply (``error.metadata``), secrets, local paths and emails taken out (F2, 13 Dec: a request over the
+    window read only "Provider returned error", so it was not seen as too long)."""
+    metadata = error.get("metadata")
+    if not isinstance(metadata, dict):
+        return ""
+    raw = metadata.get("raw")
+    raw = raw if isinstance(raw, str) else json.dumps(raw) if raw is not None else ""
+    provider = str(metadata.get("provider_name") or "")
+    if not raw and not provider:
+        return ""
+    from row_bot.evolution import redact_text
+
+    reason = " ".join(redact_text(raw).split())[:_UPSTREAM_REASON_LIMIT]
+    return f" ({provider}: {reason})" if provider and reason else f" ({provider or reason})"
+
+
 def _safe_response_text(response: Any) -> str:
     def _message_from_payload(payload: Any) -> str:
         if isinstance(payload, dict):
             error = payload.get("error")
             if isinstance(error, dict) and error.get("message"):
-                return str(error.get("message"))[:300]
+                return str(error.get("message"))[:300] + _upstream_reason(error)
             for key in ("message", "detail"):
                 if payload.get(key):
                     return str(payload.get(key))[:300]

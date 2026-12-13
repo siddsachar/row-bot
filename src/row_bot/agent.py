@@ -1142,8 +1142,11 @@ def _friendly_api_error(exc_str: str, model_name: str | None = None) -> str:
         return "⚠️ Authentication failed — please verify your API key in Settings › Models."
     if "billing" in s:
         return "⚠️ Billing limit reached — please review your plan at the provider dashboard."
-    if "context_length_exceeded" in s or "context length" in s or "maximum context" in s:
-        return "⚠️ Context too long — try starting a new conversation or a model with a larger context window."
+    if "context_length_exceeded" in s or "context length" in s or "maximum context" in s or (
+            _UPSTREAM_CONTEXT_LENGTH.search(s)):
+        said = exc_str.split("Details: ", 1)[1].strip() if "Details: " in exc_str else ""
+        return ("⚠️ Context too long — try starting a new conversation or a model with a larger context window."
+                + (f" The provider said: {said[:700]}" if said else ""))
     if "server_error" in s or "internal server error" in s or "status code: 500" in s:
         return "⚠️ The AI provider had a server error — please try again shortly."
     if "bad gateway" in s or "status code: 502" in s:
@@ -1163,10 +1166,17 @@ _RATE_LIMIT_MARKERS = ("http 429", "status code: 429", "error code: 429", "rate 
                        "per minute", "too many requests")
 
 
+# A provider's own reply kept behind a router's "Provider returned error", e.g. CoreWeave's
+# {"details": {"type": "context_length", "limit": 1048576, "actual": 1055622}} through OpenRouter (F2).
+_UPSTREAM_CONTEXT_LENGTH = re.compile(r'"type"\s*:\s*"context_length"')
+
+
 def _is_context_overflow_error(exc: object) -> bool:
     text = str(exc or "").lower()
     if any(marker in text for marker in _RATE_LIMIT_MARKERS):
         return False
+    if _UPSTREAM_CONTEXT_LENGTH.search(text):
+        return True
     return any(marker in text for marker in (
         "context_length_exceeded",
         "context length",

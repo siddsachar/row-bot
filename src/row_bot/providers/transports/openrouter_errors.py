@@ -98,6 +98,19 @@ def is_free_model_busy(details: OpenRouterErrorDetails, model_id: str) -> bool:
     return details.status == 429 or details.code == "429" or any(word in words for word in _BUSY_WORDS)
 
 
+# The upstream reply of a request over the model's window, e.g. CoreWeave's {"details": {"type": "context_length"}}.
+_CONTEXT_LENGTH = re.compile(r'"type"\s*:\s*"context_length"')
+
+
+def overflow_failure(exc: BaseException) -> RuntimeError | None:
+    """A request the upstream provider refused as over the window, said only in ``raw`` (F2, 13 Dec): an error that
+    says so, with the provider and its reply, in place of the bare "Provider returned error"; None for any other."""
+    details = error_details(exc)
+    if details is None or not _CONTEXT_LENGTH.search(details.raw):
+        return None
+    return RuntimeError(f"{details.message} ({details.provider or 'provider'}: {_shown(details.raw)})")
+
+
 def described_failure(exc: BaseException, model_id: str) -> FreeModelBusy | None:
     """Log OpenRouter's details of ``exc``; a busy free model's failure to raise in its place."""
     details = error_details(exc)
