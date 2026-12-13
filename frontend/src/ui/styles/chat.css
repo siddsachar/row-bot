@@ -3338,7 +3338,24 @@ button.conversation-waiting-chip:hover {
     padding-inline-end: 12px;
   }
 }
-/* A phone scrolls a wide table sideways with its first column kept in view. */
+/* A table wider than its box (a phone, a narrow panel or window) scrolls
+   sideways with its first column kept in view (R30). */
+.markdown-table-scroll[data-sideways] th:first-child,
+.markdown-table-scroll[data-sideways] td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  box-shadow: inset -1px 0 0 var(--border-hairline);
+}
+.markdown-table-scroll[data-sideways] tbody tr:hover td:first-child {
+  background: color-mix(in srgb, var(--surface-hover) 55%, var(--surface));
+}
+.markdown-table-scroll[data-sideways] th:first-child {
+  z-index: 2;
+  background: var(--surface-raised);
+}
+/* A table measured by nothing (a chart's data) does the same on a phone. */
 @media (max-width: 767px) {
   .markdown-table-scroll th:first-child,
   .markdown-table-scroll td:first-child {
@@ -3671,6 +3688,9 @@ button.conversation-waiting-chip:hover {
 
 .chat-empty {
   display: grid;
+  /* One column no wider than the screen: a Recent title that never wraps
+     would widen an auto column, and the cards with it. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   max-width: 640px;
   margin: clamp(24px, 12vh, 112px) auto 24px;
@@ -3864,6 +3884,7 @@ button.conversation-waiting-chip:hover {
 }
 .chat-empty-recent ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   margin: 0;
   padding: 0;
@@ -4348,9 +4369,21 @@ button.attachment-tile-face:hover {
   border-radius: var(--radius-control);
   background: var(--status-warning-background);
   color: var(--status-warning-text);
+  font: inherit;
   font-size: var(--type-size-metadata);
   font-weight: var(--weight-medium);
   white-space: nowrap;
+  position: relative;
+  cursor: pointer;
+}
+/* A finger-sized target around the small chip. */
+.composer-full-autonomy::after {
+  content: '';
+  position: absolute;
+  inset: -10px -4px;
+}
+.composer-full-autonomy:disabled {
+  cursor: default;
 }
 .full-autonomy-notice p {
   margin: 0;

@@ -192,6 +192,12 @@ BROWSER_SMOKE_SPECS = (
     # Generative UI (G1): a reply's interface drawn from Row-Bot's controls, edited, pressed, kept on reload.
     # Appended likewise.
     "generative-ui",
+    # The composer's Markdown keys (lists, nesting, code blocks, paste) and a phone's Return for a new line.
+    # Appended likewise.
+    "composer-formatting",
+    # Every control a phone's composer opens, by touch: approvals (the Hands-off mark too), agent, mode, apps,
+    # skills, Talk, Dictate, Send above the keyboard and Stop. Appended likewise.
+    "phone-composer-controls",
     # A published deck runs sandboxed: it can't script the Row-Bot window that opened it. Appended likewise.
     "published-isolation",
 )
