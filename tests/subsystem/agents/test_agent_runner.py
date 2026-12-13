@@ -592,7 +592,7 @@ def test_child_skill_snapshot_starts_profile_skills_and_loads_others_task_locall
     assert discoverable is True
     search_payload = json.loads(search.invoke({"query": "deferred"}))
     assert search_payload["results"][0]["skill_id"] == "plugin:demo:deferred"
-    assert "cannot grant tools" in search.description
+    assert "cannot grant tools" in load.description
     load_payload = json.loads(load.invoke({"name": "deferred"}))
     assert load_payload["newly_active"] is True
     assert activation.get_auto_loaded_skill_ids("child-thread") == ["plugin:demo:deferred"]
