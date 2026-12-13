@@ -28,26 +28,16 @@ def test_buddy_reconstructs_and_clears_durable_orchestration_lane(monkeypatch):
             "failed_members": 0,
         }
     }
-    calls = []
-
-    def settle():
-        calls.append("settle")
-        if len(calls) == 1:
-            raise RuntimeError("Settlement unavailable")
-        return 0
-
-    def read_activity():
-        calls.append("read")
-        return dict(activity)
-
-    monkeypatch.setattr(orchestrator, "settle_finished_orchestrations", settle)
-    monkeypatch.setattr(orchestrator, "get_thread_orchestration_activity", read_activity)
+    monkeypatch.setattr(
+        orchestrator,
+        "get_thread_orchestration_activity",
+        lambda parent_thread_ids=None: dict(activity),
+    )
     brain = BuddyBrain()
 
     now = 1003.0
     busy = brain.resolve(None)
 
-    assert calls == ["settle", "read"]
     assert busy.details["event_type"] == BuddyEventType.ORCHESTRATION_ACTIVE.value
     assert busy.message == "Child Agents working"
     assert busy.animation == "think_loop"
@@ -57,7 +47,6 @@ def test_buddy_reconstructs_and_clears_durable_orchestration_lane(monkeypatch):
     now = 1009.0
     idle = brain.resolve(None)
 
-    assert calls == ["settle", "read", "settle", "read"]
     assert idle.message == "Idle"
     assert idle.animation == "idle_breathe"
 

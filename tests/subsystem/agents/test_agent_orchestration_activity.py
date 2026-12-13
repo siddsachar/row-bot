@@ -126,41 +126,6 @@ def test_activity_query_tracks_joined_approval_retry_and_later_parent_phase(
     ]["phase"] == "later_wave_parent"
 
 
-def test_expired_parent_with_failed_run_is_terminal_before_settlement(
-    tmp_path, reload_for_data_dir, monkeypatch,
-):
-    _tasks, agent_runs, orchestrator = _fresh_modules(tmp_path, reload_for_data_dir)
-    monkeypatch.setattr(orchestrator, "_now", lambda: "2026-01-01T12:00:00")
-    row = _orchestration(orchestrator, "parent", "generation")
-    child = _run(agent_runs, "parent", "child")
-    orchestrator.register_member(row["id"], child["id"], required=True)
-    conn = orchestrator._conn()
-    try:
-        # The run finished before its member record caught up.
-        conn.execute("UPDATE agent_runs SET status = 'failed' WHERE id = 'child'")
-        conn.execute(
-            "UPDATE agent_orchestrations SET status = 'waiting_children' WHERE id = ?",
-            (row["id"],),
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-    monkeypatch.setattr(orchestrator, "_now", lambda: "2026-01-01T12:10:00")
-    assert orchestrator.get_thread_orchestration_activity(["parent"])["parent"] == {
-        "orchestration_id": row["id"],
-        "state": "terminal",
-        "blocking": False,
-        "background": False,
-        "phase": "completed_partial",
-        "active_members": 0,
-        "failed_members": 1,
-    }
-    assert orchestrator.get_orchestration(row["id"])["status"] == "waiting_children"
-    assert orchestrator.settle_finished_orchestrations() == 1
-    assert orchestrator.get_orchestration(row["id"])["status"] == "completed_partial"
-
-
 def test_activity_query_requires_pending_approval_and_never_animates_interrupted_stop(
     tmp_path,
     reload_for_data_dir,

@@ -16,7 +16,7 @@ import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -110,7 +110,6 @@ _PARENT_EXECUTOR: Callable[
 _RETRY_EXECUTOR: Callable[[dict[str, Any], dict[str, Any], bool], dict[str, Any]] | None = None
 _DELIVERY_EXECUTOR: Callable[[dict[str, Any], str, str, str], bool] | None = None
 CURRENT_ORCHESTRATION_VERSION = 2
-_PARENT_PASS_GRACE = timedelta(minutes=5)
 THREAD_EVENT_KINDS = {
     "child_terminal",
     "child_approval_requested",
@@ -653,131 +652,6 @@ def list_orchestrations(
     ]
 
 
-@dataclass
-class _OrchestrationWork:
-    has_members: bool = False
-    current_members: list[tuple[dict[str, Any], str]] = field(default_factory=list)
-    has_pending_approval: bool = False
-    pending_event_kinds: set[str] = field(default_factory=set)
-
-
-def _load_orchestration_work(
-    conn: Any, rows: Sequence[Mapping[str, Any]],
-) -> dict[str, _OrchestrationWork]:
-    """Batch the same durable inputs for activity reads and parent recovery."""
-    threads = {row["id"]: row["parent_thread_id"] for row in rows}
-    work = {oid: _OrchestrationWork() for oid in threads}
-    if not work:
-        return work
-    orchestration_ids = list(work)
-    placeholders = ", ".join("?" for _ in orchestration_ids)
-    pending_runs: set[tuple[str, str]] = set()
-    pending_steps: set[tuple[str, str]] = set()
-    for approval in conn.execute(
-        "SELECT parent_thread_id, step_id, agent_run_id FROM approval_requests "
-        f"WHERE status = 'pending' AND parent_thread_id IN ({placeholders})",
-        list(threads.values()),
-    ):
-        pending_steps.add((approval["parent_thread_id"], approval["step_id"]))
-        if approval["agent_run_id"]:
-            pending_runs.add((approval["parent_thread_id"], approval["agent_run_id"]))
-    for oid, parent in work.items():
-        parent.has_pending_approval = (threads[oid], f"orchestration:{oid}") in pending_steps
-    for member in conn.execute(
-        "SELECT m.orchestration_id, m.run_id, m.required, m.status, r.stop_requested, "
-        "COALESCE(NULLIF(r.status, ''), m.status) AS effective_status "
-        "FROM agent_orchestration_members m LEFT JOIN agent_runs r ON r.id = m.run_id "
-        f"WHERE m.orchestration_id IN ({placeholders})",
-        orchestration_ids,
-    ):
-        oid = member["orchestration_id"]
-        parent = work[oid]
-        parent.has_members = True
-        if member["status"] in {"retried", "transferred", "cleared"}:
-            continue
-        parent.current_members.append((dict(member), member["effective_status"]))
-        if (threads[oid], member["run_id"]) in pending_runs:
-            parent.has_pending_approval = True
-    for event in conn.execute(
-        "SELECT DISTINCT orchestration_id, kind FROM agent_orchestration_messages "
-        f"WHERE orchestration_id IN ({placeholders}) AND kind LIKE 'event.%' AND consumed_at = ''",
-        orchestration_ids,
-    ):
-        parent = work[event["orchestration_id"]]
-        parent.pending_event_kinds.add(event["kind"].removeprefix("event."))
-    return work
-
-
-def _parent_pass_abandoned(
-    row: Mapping[str, Any], work: _OrchestrationWork, now: str, cutoff: str,
-) -> bool:
-    return (
-        _is_unified_parent(row)
-        and row["status"] in {"running", "waiting_children"}
-        and not (row["lease_owner"] and row["lease_expires_at"] > now)
-        and row["updated_at"] < cutoff
-        and work.has_members
-        and all(status in TERMINAL_MEMBER_STATUSES for _, status in work.current_members)
-        and not work.has_pending_approval
-        and work.pending_event_kinds <= CHILD_LIFECYCLE_EVENT_KINDS
-    )
-
-
-def settle_finished_orchestrations(*, limit: int = 20) -> int:
-    """Close stale parent passes with no work left except child receipts."""
-    _ensure_schema()
-    settled = []
-    child_kinds = tuple(f"event.{kind}" for kind in CHILD_LIFECYCLE_EVENT_KINDS)
-    conn = _conn()
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        now = _now()
-        cutoff = (datetime.fromisoformat(now) - _PARENT_PASS_GRACE).isoformat()
-        candidates = conn.execute(
-            "SELECT id, parent_thread_id, orchestration_version, status, updated_at, "
-            "lease_owner, lease_expires_at FROM agent_orchestrations "
-            "WHERE orchestration_version >= 2 AND status IN ('running', 'waiting_children') "
-            "AND updated_at < ? AND (lease_owner = '' OR lease_expires_at <= ?) "
-            "ORDER BY updated_at, id LIMIT ?",
-            (cutoff, now, max(0, min(100, limit))),
-        )
-        rows = [dict(row) for row in candidates]
-        work = _load_orchestration_work(conn, rows)
-        for row in rows:
-            oid = row["id"]
-            parent = work[oid]
-            if not _parent_pass_abandoned(row, parent, now, cutoff):
-                continue
-            status = _completion_status([status for _, status in parent.current_members])
-            changed = conn.execute(
-                "UPDATE agent_orchestrations SET status = ?, parent_state = 'completed', "
-                "completed_at = ?, updated_at = ?, lease_owner = '', lease_expires_at = '', "
-                "wake_requested_at = '', error_message = '' "
-                "WHERE id = ? AND status IN ('running', 'waiting_children') "
-                "AND (lease_owner = '' OR lease_expires_at <= ?)",
-                (status, now, now, oid, now),
-            ).rowcount
-            if not changed:
-                continue
-            conn.execute(
-                "UPDATE agent_orchestration_messages SET delivery_status = 'delivered', "
-                "delivered_at = COALESCE(NULLIF(delivered_at, ''), ?), consumed_at = ? "
-                "WHERE orchestration_id = ? AND consumed_at = '' "
-                f"AND kind IN ({', '.join('?' for _ in child_kinds)})",
-                (now, now, oid, *child_kinds),
-            )
-            settled.append(row)
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
-    for orchestration in settled:
-        _emit_orchestration_buddy_event(orchestration, terminal=True)
-    return len(settled)
-
-
 def get_thread_orchestration_activity(
     parent_thread_ids: Sequence[str] | None = None,
 ) -> dict[str, dict[str, Any]]:
@@ -800,7 +674,6 @@ def get_thread_orchestration_activity(
     active_placeholders = ", ".join("?" for _ in active_statuses)
     conn = _conn()
     try:
-        conn.execute("BEGIN")
         rows = conn.execute(
             "WITH ranked AS ("
             "SELECT *, ROW_NUMBER() OVER (PARTITION BY parent_thread_id ORDER BY "
@@ -815,17 +688,53 @@ def get_thread_orchestration_activity(
             for row in rows
             if (parsed := _orchestration_row(row)) is not None
         ]
-        work = _load_orchestration_work(conn, orchestration_rows)
+        orchestration_ids = [str(row.get("id") or "") for row in orchestration_rows]
+        member_rows: list[Any] = []
+        approval_rows: list[Any] = []
         parent_work = {
             str(row.get("id") or "")
             for row in orchestration_rows
             if row.get("status") == "interrupted" and _parent_work_pending(conn, row)
         }
+        if orchestration_ids:
+            member_rows = conn.execute(
+                "SELECT m.orchestration_id, m.run_id, m.required, "
+                "m.status AS member_status, "
+                "r.status AS run_status, r.stop_requested "
+                "FROM agent_orchestration_members m "
+                "LEFT JOIN agent_runs r ON r.id = m.run_id "
+                f"WHERE m.orchestration_id IN ({', '.join('?' for _ in orchestration_ids)})",
+                orchestration_ids,
+            ).fetchall()
+            approval_thread_ids = [
+                str(row.get("parent_thread_id") or "")
+                for row in orchestration_rows
+                if str(row.get("parent_thread_id") or "")
+            ]
+            if approval_thread_ids:
+                approval_rows = conn.execute(
+                    "SELECT id, status, parent_thread_id, agent_run_id, step_id "
+                    "FROM approval_requests WHERE status = 'pending' "
+                    f"AND parent_thread_id IN ({', '.join('?' for _ in approval_thread_ids)})",
+                    approval_thread_ids,
+                ).fetchall()
     finally:
         conn.close()
 
-    now = _now()
-    cutoff = (datetime.fromisoformat(now) - _PARENT_PASS_GRACE).isoformat()
+    members_by_orchestration: dict[str, list[dict[str, Any]]] = {}
+    for row in member_rows:
+        member = dict(row)
+        members_by_orchestration.setdefault(
+            str(member.get("orchestration_id") or ""), []
+        ).append(member)
+
+    pending_by_thread: dict[str, list[dict[str, Any]]] = {}
+    for row in approval_rows:
+        approval = dict(row)
+        pending_by_thread.setdefault(
+            str(approval.get("parent_thread_id") or ""), []
+        ).append(approval)
+
     activity_by_thread: dict[str, dict[str, Any]] = {}
     inactive_member_statuses = TERMINAL_MEMBER_STATUSES | {
         "cleared",
@@ -833,8 +742,15 @@ def get_thread_orchestration_activity(
     }
     for orchestration in orchestration_rows:
         orchestration_id = str(orchestration.get("id") or "")
-        parent = work[orchestration_id]
-        current_members = parent.current_members
+        members = members_by_orchestration.get(orchestration_id, [])
+        current_members: list[tuple[dict[str, Any], str]] = []
+        for member in members:
+            member_status = str(member.get("member_status") or "")
+            if member_status in {"retried", "transferred", "cleared"}:
+                continue
+            run_status = str(member.get("run_status") or "")
+            effective_status = run_status or member_status
+            current_members.append((member, effective_status))
 
         active_members = [
             (member, status)
@@ -859,11 +775,21 @@ def get_thread_orchestration_activity(
         orchestration_status = str(orchestration.get("status") or "")
         parent_state = str(orchestration.get("parent_state") or "")
         parent_thread_id = str(orchestration.get("parent_thread_id") or "")
-        has_pending_approval = parent.has_pending_approval
-        effective_statuses = [status for _member, status in current_members]
-        if _parent_pass_abandoned(orchestration, parent, now, cutoff):
-            orchestration_status = _completion_status(effective_statuses)
-            parent_state = "completed"
+        current_run_ids = {
+            str(member.get("run_id") or "")
+            for member, _status in current_members
+            if str(member.get("run_id") or "")
+        }
+        pending_approvals = [
+            approval
+            for approval in pending_by_thread.get(parent_thread_id, [])
+            if (
+                str(approval.get("step_id") or "")
+                == f"orchestration:{orchestration_id}"
+                or str(approval.get("agent_run_id") or "") in current_run_ids
+            )
+        ]
+        has_pending_approval = bool(pending_approvals)
         missing_parent_approval = (
             orchestration_status == "waiting_approval"
             or parent_state == "waiting_approval"
@@ -879,6 +805,7 @@ def get_thread_orchestration_activity(
             and not missing_parent_approval
         )
         active = blocking or background
+        effective_statuses = [status for _member, status in current_members]
         if interrupted or missing_parent_approval:
             state = "attention"
             # Resume only while it would run something (B220); otherwise the
@@ -2035,7 +1962,8 @@ def complete_parent_pass(
     output_kind = "progress" if waiting else "final"
     parent_state = "waiting" if waiting else "completed"
     status = "waiting_children" if waiting else _completion_status([
-        member["status"] for member in list_members(orchestration_id, include_runs=False)
+        str(member.get("status") or "")
+        for member in list_members(orchestration_id, include_runs=False)
     ])
     message_kind = f"parent_{output_kind}"
     message_id = f"orchestration:{orchestration_id}:{message_kind}:{attempt}"
@@ -2104,6 +2032,79 @@ def complete_parent_pass(
         waiting=waiting,
         text=text,
     )
+
+
+def release_parent_pass(
+    orchestration_id: str,
+    *,
+    reason: str,
+    lease_owner: str = "",
+) -> str:
+    """Close a parent pass that ended without its answer (#1330).
+
+    The turn failed or its runner did, so nothing would ever finish the pass
+    and the chat kept showing its agents at work. Agents still working wake the
+    parent when they finish; once all have finished, a result the parent never
+    read asks for Resume, as after a restart (B220), and anything else is done.
+    Returns the new status, or "" when the pass was not open.
+    """
+
+    _ensure_schema()
+    conn = _conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM agent_orchestrations WHERE id = ? AND orchestration_version >= ? "
+            "AND parent_state = 'running' AND lease_owner = ?",
+            (orchestration_id, CURRENT_ORCHESTRATION_VERSION, lease_owner),
+        ).fetchone()
+        if row is None or row["status"] not in ACTIVE_ORCHESTRATION_STATUSES:
+            conn.commit()
+            return ""
+        row = dict(row)
+        statuses = [
+            str(member["status"] or "")
+            for member in conn.execute(
+                "SELECT COALESCE(NULLIF(r.status, ''), m.status) AS status "
+                "FROM agent_orchestration_members m LEFT JOIN agent_runs r ON r.id = m.run_id "
+                "WHERE m.orchestration_id = ? "
+                "AND m.status NOT IN ('retried', 'transferred', 'cleared')",
+                (orchestration_id,),
+            )
+        ]
+        if any(status not in TERMINAL_MEMBER_STATUSES | {"interrupted"} for status in statuses):
+            status, parent_state = "waiting_children", "waiting"
+        elif "interrupted" in statuses or _parent_work_pending(conn, row):
+            status = parent_state = "interrupted"
+        else:
+            status, parent_state = _completion_status(statuses), "completed"
+        finished = parent_state == "completed"
+        now = _now()
+        conn.execute(
+            "UPDATE agent_orchestrations SET status = ?, parent_state = ?, error_message = ?, "
+            "lease_owner = '', lease_expires_at = '', wake_requested_at = '', "
+            "completed_at = ?, updated_at = ? WHERE id = ?",
+            (
+                status,
+                parent_state,
+                "" if finished else str(reason or ""),
+                now if finished else "",
+                now,
+                orchestration_id,
+            ),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    if parent_state != "waiting":
+        _emit_orchestration_buddy_event(
+            get_orchestration(orchestration_id) or row,
+            terminal=True,
+        )
+    return status
 
 
 def arm_parent_wait(
@@ -2793,17 +2794,9 @@ def _run_parent_thread(orchestration_id: str) -> None:
                 )
     except Exception as exc:
         logger.exception("Original parent wake failed for %s", orchestration_id)
-        conn = _conn()
-        try:
-            conn.execute(
-                "UPDATE agent_orchestrations SET parent_state = 'waiting', "
-                "error_message = ?, updated_at = ? WHERE id = ? "
-                "AND status NOT IN ('completed', 'completed_partial', 'failed', 'stopped', 'interrupted')",
-                (str(exc), _now(), orchestration_id),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        if lease_owner:
+            release_parent_pass(orchestration_id, reason=str(exc), lease_owner=lease_owner)
+            lease_owner = ""
     finally:
         if lease_owner:
             _release_parent_lease(orchestration_id, lease_owner)
