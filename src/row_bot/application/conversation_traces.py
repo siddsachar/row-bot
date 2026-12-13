@@ -686,6 +686,16 @@ def _card_specialization(name: str, payload: dict[str, Any] | None) -> TraceSpec
         if not re.fullmatch(r"[0-9a-f]{32}", link_id) or not title:
             return None
         return TraceSpecialization(kind="linked_conversation", display_name=title, link_id=link_id)
+    if name == "row_bot_update_setting" and payload.get("kind") == "connect_provider":
+        # Connect a model provider: the card opens its sheet in Settings › Models.
+        from row_bot.providers.catalog import get_provider_definition
+
+        target = _clean_text(payload.get("provider"), 64)
+        definition = get_provider_definition(target)
+        if definition is None:
+            return None
+        return TraceSpecialization(kind="setup_needed", display_name=definition.display_name, setup_target=target,
+                                   settings_page="models")
     if name == "request_connection" and payload.get("kind") == "setup_needed":  # Chats from before Phase 5.
         target = _clean_text(payload.get("target"), 64)
         page = _CONNECTION_PAGES.get(target, "")
