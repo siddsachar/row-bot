@@ -92,6 +92,7 @@ import { useWaits, waitHow } from '../shell/Waits';
 import { When, greeting, plural } from './home-format';
 import { useProactive, useProactiveOn } from '../proactive/proactive-state';
 import { daysAhead, forYouLead } from '../proactive/words';
+import { voiceReasons } from '../shell/voice-reasons';
 
 export type OverviewHomeProps = {
   conversations: readonly ConversationView[];
@@ -368,7 +369,7 @@ function AskBox({
                 label={
                   voice?.dictate
                     ? 'Dictate in a new chat'
-                    : 'Dictation is unavailable on this host.'
+                    : voiceReasons.dictateOff
                 }
                 disabled={asking || !voice?.dictate}
                 onClick={() => onAsk(text, { send: false, voice: 'dictate' })}
@@ -376,9 +377,7 @@ function AskBox({
                 <Mic size={20} aria-hidden />
               </IconButton>
               <IconButton
-                label={
-                  voice?.talk ? 'Talk' : 'Talk is unavailable on this host.'
-                }
+                label={voice?.talk ? 'Talk' : voiceReasons.talkOff}
                 variant="primary"
                 className="phone-ask-voice"
                 disabled={asking || !voice?.talk}
@@ -423,11 +422,7 @@ function AskBox({
             </IconButton>
           )}
           <IconButton
-            label={
-              voice.talk
-                ? 'Talk in a new chat'
-                : 'Talk is unavailable on this host.'
-            }
+            label={voice.talk ? 'Talk in a new chat' : voiceReasons.talkOff}
             variant="primary"
             className="overview-ask-send"
             disabled={asking || !voice.talk}

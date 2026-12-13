@@ -92,6 +92,31 @@ def _without_local_font_faces(html: str, families: list[str]) -> str:
     return _FONT_FACE_RE.sub(local, html)
 
 
+def _carried_font_link(href: str, families: list[str]) -> bool:
+    """A Google Fonts stylesheet whose every family Row-Bot has offline, adding them to *families*.
+
+    Those faces are embedded from Row-Bot's own files, so nothing from the web is missing (R19).
+    """
+    from urllib.parse import parse_qs, urlsplit
+
+    from row_bot.designer.fonts import available_offline
+
+    url = urlsplit(href.strip())
+    if url.scheme != 'https' or url.hostname != 'fonts.googleapis.com' or not url.path.startswith('/css'):
+        return False
+    names = [part.split(':', 1)[0].strip()
+             for value in parse_qs(url.query).get('family', []) for part in value.split('|')]
+    if not names or not all(names):
+        return False
+    for name in names:
+        if name in families:
+            continue
+        if len(families) >= _MAX_PAGE_FONT_FAMILIES or not available_offline(name):
+            return False
+        families.append(name)
+    return True
+
+
 def _offline_export_html(html: str, project: DesignerProject) -> str:
     state = _STRICT_EXPORT.get()
     if state is None:
@@ -108,7 +133,7 @@ def _offline_export_html(html: str, project: DesignerProject) -> str:
     # Bundled and cached faces are embedded below from the files, so they are not web assets.
     checked = _without_local_font_faces(html, families)
     soup = BeautifulSoup(html, 'html.parser')
-    if (soup.find('link', href=True)
+    if (any(not _carried_font_link(str(link['href']), families) for link in soup.find_all('link', href=True))
             or any(str(tag.get(attr, '')).strip() and not str(tag.get(attr, '')).startswith('data:')
                    for tag in soup.find_all(True) for attr in ('src', 'poster', 'srcset'))
             or re.search(r'@import\b', html, re.IGNORECASE)

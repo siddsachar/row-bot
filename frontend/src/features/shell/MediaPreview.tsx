@@ -260,6 +260,8 @@ export const MediaPreview = memo(function MediaPreview({
     url: string;
     kind: PreviewKind;
     text?: string;
+    /** A PDF's frame address: its own, which only Row-Bot's pages may frame. */
+    frame?: string;
     bytes: number;
   } | null>(null);
   const [error, setError] = useState<{
@@ -317,11 +319,16 @@ export const MediaPreview = memo(function MediaPreview({
         let kind = previewKind(mime, blob.type);
         let body: Blob = blob;
         let text: string | undefined;
+        let frame: string | undefined;
         if (kind === 'pdf') {
-          // A PDF frame only ever shows bytes that are a PDF, typed as one.
-          if (await isPdf(blob))
+          // A PDF frame only ever shows bytes that are a PDF, typed as one. It is
+          // framed from its own address: a blob: frame inherits this page's
+          // frame-ancestors 'none', and Safari then shows it blank.
+          if (await isPdf(blob)) {
             body = new Blob([blob], { type: 'application/pdf' });
-          else kind = 'download';
+            frame = (await controller.attachmentFrame(reference, abort.signal))
+              .frame_url;
+          } else kind = 'download';
         } else if (kind === 'text') {
           if (blob.size <= TEXT_LIMIT) text = await blob.text();
           else kind = 'download';
@@ -334,6 +341,7 @@ export const MediaPreview = memo(function MediaPreview({
           url: owned,
           kind,
           text,
+          frame,
           bytes: blob.size,
         });
       })
@@ -546,7 +554,7 @@ export const MediaPreview = memo(function MediaPreview({
       {!decodeFailed && current.kind === 'pdf' && (
         <iframe
           className="media-pdf"
-          src={current.url}
+          src={current.frame}
           title={`${accessibleLabel} (PDF)`}
           referrerPolicy="no-referrer"
         />

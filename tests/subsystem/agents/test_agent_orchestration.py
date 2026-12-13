@@ -1611,7 +1611,7 @@ def test_v2_parent_lease_serializes_one_thread_runner(tmp_path, reload_for_data_
     orchestrator._release_parent_lease(orchestration["id"], lease_owner)
 
 
-def test_v2_provider_failure_keeps_event_for_bounded_retry(tmp_path, reload_for_data_dir):
+def test_v2_provider_failure_keeps_event_for_resume(tmp_path, reload_for_data_dir, monkeypatch):
     _tasks, _agent_runs, orchestrator = _fresh_modules(tmp_path, reload_for_data_dir)
     orchestration = _orchestration(orchestrator, version=2)
     orchestrator.arm_parent_wait(
@@ -1639,12 +1639,16 @@ def test_v2_provider_failure_keeps_event_for_bounded_retry(tmp_path, reload_for_
         terminal_only=False,
         minimum_attempts=1,
     )
-    assert failed["parent_state"] == "waiting"
+    # Nothing else would wake it, so it asks for Resume instead of looking busy (#1330).
+    assert failed["parent_state"] == "interrupted"
     assert "provider outage" in failed["error_message"]
     assert len(orchestrator.pending_thread_events(orchestration["id"])) == 1
 
+    monkeypatch.setattr("row_bot.agent.repair_orphaned_tool_calls", lambda *_args, **_kwargs: 0)
+    monkeypatch.setattr("row_bot.tools.registry.is_enabled", lambda name: name == "agents")
+    monkeypatch.setattr("row_bot.providers.readiness.ensure_agent_ready", lambda _model: object())
     orchestrator.set_test_executors(parent=lambda *_args: "Recovered parent final.")
-    assert orchestrator.request_parent_wake(orchestration["id"])
+    orchestrator.resume_orchestration(orchestration["id"])
     recovered = orchestrator.wait_for_parent(
         orchestration["id"],
         minimum_attempts=2,

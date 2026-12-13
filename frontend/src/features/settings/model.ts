@@ -300,7 +300,7 @@ export const settingsRows: SettingsRow[] = [
     keywords: 'notify alerts sound toast workflow finished timer approval',
   },
   {
-    leaf: 'preferences',
+    leaf: 'knowledge',
     anchor: 'dream-cycle',
     label: 'Dream Cycle',
     keywords: 'overnight tidy-up background consolidation hours',
@@ -418,9 +418,10 @@ export const settingsRows: SettingsRow[] = [
   },
   {
     leaf: 'models',
-    anchor: 'custom-endpoints',
-    label: 'Custom endpoints',
-    keywords: 'base url openai compatible self-hosted',
+    // Added from Connected's Add a provider › Your server; saved ones list just below.
+    anchor: 'connections',
+    label: 'Your servers',
+    keywords: 'custom endpoints base url openai compatible self-hosted',
   },
   {
     leaf: 'models',
@@ -738,6 +739,13 @@ export const settingsRows: SettingsRow[] = [
   },
   {
     leaf: 'system',
+    anchor: 'connection-checks',
+    label: 'Check connections every hour',
+    keywords:
+      'hourly connection checks network diagnosis monitor internet providers accounts privacy',
+  },
+  {
+    leaf: 'system',
     anchor: 'contacts',
     label: 'What else Row-Bot contacts',
     keywords:
@@ -824,7 +832,7 @@ export const settingsRows: SettingsRow[] = [
   // Learning's rows come last, so a search that also finds another page's
   // row ("skills", "model", "limit") lists that page's row first.
   {
-    leaf: 'learning',
+    leaf: 'skills',
     anchor: 'identity.self_improvement_enabled',
     label: 'Create skills while chatting',
     keywords: 'learn new skills self-improvement improve',

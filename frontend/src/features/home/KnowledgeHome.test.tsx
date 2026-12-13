@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { EntitySummary, EntitySummaryPage } from '../../api/types';
@@ -515,6 +522,27 @@ describe('knowledge exploration', () => {
       await screen.findByRole('dialog', { name: 'Quiet preference' }),
     ).toBeInTheDocument();
     expect(loadDetail).toHaveBeenLastCalledWith('quiet');
+  });
+
+  it('suggestions typed soon after leaving the search stay open when its delayed close comes due', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    render(<KnowledgeHome {...props()} />);
+    const search = screen.getByRole('combobox', { name: 'Search memories' });
+    // Leaving the search closes its suggestions a moment later; coming back and typing first keeps them open.
+    act(() => search.focus());
+    act(() => search.blur());
+    act(() => search.focus());
+    fireEvent.change(search, { target: { value: 'alpha' } });
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(search).toHaveAttribute('aria-expanded', 'true');
+    expect(
+      screen.getByRole('option', { name: /Alpha project/ }),
+    ).toBeInTheDocument();
   });
 
   it('search says when nothing matches and reveals memories hidden by filters', async () => {
