@@ -645,17 +645,19 @@ export function applyComposerEdit(
 ) {
   field.focus();
   field.setSelectionRange(edit.from, edit.to);
-  let typed = false;
-  try {
-    typed =
-      typeof document.execCommand === 'function' &&
-      (edit.insert
-        ? document.execCommand('insertText', false, edit.insert)
-        : edit.from === edit.to || document.execCommand('delete'));
-  } catch {
-    typed = false;
-  }
-  if (!typed) {
+  const typed = () => {
+    try {
+      return (
+        typeof document.execCommand === 'function' &&
+        (edit.insert
+          ? document.execCommand('insertText', false, edit.insert)
+          : edit.from === edit.to || document.execCommand('delete'))
+      );
+    } catch {
+      return false;
+    }
+  };
+  if (!typed()) {
     field.setRangeText(edit.insert, edit.from, edit.to, 'end');
     field.dispatchEvent(new Event('input', { bubbles: true }));
   }

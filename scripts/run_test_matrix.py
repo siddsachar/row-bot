@@ -192,6 +192,9 @@ BROWSER_SMOKE_SPECS = (
     # Generative UI (G1): a reply's interface drawn from Row-Bot's controls, edited, pressed, kept on reload.
     # Appended likewise.
     "generative-ui",
+    # The composer's Markdown keys (lists, nesting, code blocks, paste) and a phone's Return for a new line.
+    # Appended likewise.
+    "composer-formatting",
 )
 # Nightly at desktop width, in four fixture runs (each run starts a fresh backend).
 BROWSER_NIGHTLY_SPECS = (
