@@ -6298,6 +6298,19 @@ def sb4_chatgpt_sign_in(on: int = 1, x_fixture_token: str = Header(default="")) 
     return {"ready": True}
 
 
+@app.post("/__sb4_fixture/sandboxes/clear")
+def sb4_sandboxes_clear(x_fixture_token: str = Header(default="")) -> dict:
+    """No sandbox left: each sandboxes spec makes its own, and one a failed test left would show twice in the next."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import sandboxes
+
+    if not sandboxes.sandboxes_root().resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    for sandbox in sandboxes.list_sandboxes():
+        sandboxes.delete(sandbox.sandbox_id)
+    return {"ready": True}
+
+
 @app.post("/__r1_fixture/chatgpt-unreadable")
 def r1_chatgpt_unreadable(x_fixture_token: str = Header(default="")) -> dict:
     """A saved ChatGPT sign-in whose secrets can't be read here, as in a copied profile folder (5.4.1 R1): the
