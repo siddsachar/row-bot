@@ -40,3 +40,20 @@ def test_only_an_appearance_row_bot_knows_is_kept(service, tmp_path, monkeypatch
         refused = client.put("/api/v1/appearance", headers=headers, json={**_LOOK, **change})
         assert refused.status_code == 422, refused.text
         assert bootstrap(client)[0]["appearance"] is None
+
+
+def test_a_look_saved_in_one_window_is_read_again_by_every_other(service, tmp_path, monkeypatch):  # noqa: F811
+    from row_bot.application.live_updates import live_updates
+
+    monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "data"))
+    with _client(service) as client:
+        _, headers = bootstrap(client)
+        assert client.get("/api/v1/appearance", headers=headers).status_code == 404, "nothing chosen here yet"
+        heard = live_updates.frame()["topics"]["appearance"]
+
+        assert client.put("/api/v1/appearance", headers=headers, json=_LOOK).status_code == 200
+
+        assert live_updates.frame()["topics"]["appearance"] == heard + 1
+        again = client.get("/api/v1/appearance", headers=headers)
+        assert again.status_code == 200, again.text
+        assert again.json() == _LOOK

@@ -16,7 +16,7 @@ approval level decides who approves it (``tools.approval_gate``):
 Everything else (approval levels, keys and sign-ins, devices and remote access apart from whether phone
 notifications show details, install stats, Learning apart from Create skills while chatting and pausing
 or turning it off,
-data-folder access, updates, the workspace folder, appearance, other downloads and installs, anything that
+data-folder access, updates, the workspace folder, other downloads and installs, anything that
 deletes) is not here: Row-Bot shows the row instead.
 
 A saved change's result ends with the call that undoes it, so the person's Undo and Row-Bot itself
@@ -180,16 +180,63 @@ def _refuse_child_model_switch() -> None:
         )
 
 
-def _resolve_chat_model(value: str) -> str:
+def _resolve_chat_model(value: str) -> tuple[str, bool]:
+    """(ref, starred): a Brain model the person named, starred or not, from a provider that is connected and
+    whose catalog lists it as able to use tools; else refused with why."""
     from row_bot.providers.selection import resolve_catalog_model_selection
 
     if not value.strip():
         raise SettingRefused("No model was given. Choose one of the pinned Brain models (row_bot_status 'model').")
     try:
         return resolve_catalog_model_selection(value, surface="chat", require_agent_ready=True,
-                                               require_pinned=True).ref
-    except Exception as exc:
-        raise SettingRefused(str(exc)) from None
+                                               require_pinned=True).ref, True
+    except Exception as starred_error:
+        try:
+            found = resolve_catalog_model_selection(value, surface="chat", require_agent_ready=True)
+        except Exception:  # Not anywhere: the pinned choices are what the person can pick from.
+            raise SettingRefused(str(starred_error)) from None
+        if found.source == "provider_ref":  # Not in any provider's catalog.
+            raise SettingRefused(str(starred_error)) from None
+    from row_bot.providers.readiness import evaluate_agent_readiness
+
+    # A catalog outlives a disconnect: the provider must still be set up and the model able to use tools.
+    ready = evaluate_agent_readiness(found.ref, refresh_provider_status=False)
+    if not ready.ready:
+        raise SettingRefused(ready.user_message())
+    return found.ref, False
+
+
+def _cost_words(provider_id: str, unit: str = "message") -> str:
+    """How a model is paid for, for its change card: a model with a price says it costs money (5.5.1)."""
+    from row_bot.providers.catalog import get_provider_definition, provider_billing
+
+    definition = get_provider_definition(provider_id)
+    name = definition.display_name if definition is not None else provider_id
+    billing = provider_billing(provider_id)
+    if billing == "pay_per_use":
+        return f" It costs money: {name} bills each {unit} to your key."
+    if billing == "credits":
+        return f" It costs money: each {unit} uses your {name} credits."
+    if billing == "subscription":
+        return f" It counts against your {name} plan."
+    return ""
+
+
+def _ref_cost_words(ref: str) -> str:
+    from row_bot.providers.selection import parse_model_ref
+
+    parsed = parse_model_ref(ref)
+    return _cost_words(parsed[0]) if parsed else ""
+
+
+_STARS_TOO = (" It isn't starred yet, so Row-Bot stars it too: it then shows in the model picker. Unstar it in "
+              "Settings › Models.")
+
+
+def _star(ref: str) -> None:
+    from row_bot.providers.model_visibility import star_model
+
+    star_model(ref)
 
 
 def _main_model_now() -> Value:
@@ -201,17 +248,21 @@ def _main_model_now() -> Value:
 
 def _prepare_default_model(setting: Setting, value: str, *, legacy: bool = False) -> Change:
     _refuse_child_model_switch()
-    ref = _resolve_chat_model(value)
+    ref, starred = _resolve_chat_model(value)
 
     def apply() -> str:
         from row_bot.models import set_model
 
+        if not starred:
+            _star(ref)
         set_model(ref)
         _clear_agent_cache()
         return f"{'Active model' if legacy else 'Global default model'} changed to: {ref}"
 
-    return _change(setting, _main_model_now(), Value(ref, chat_model_words(ref)), apply,
-                   title="Change the main model",
+    before, after = _main_model_now(), Value(ref, chat_model_words(ref))
+    return _change(setting, before, after, apply, title="Change the main model",
+                   description=(f"{setting.label}: {before.words} → {after.words}" + _ref_cost_words(ref)
+                                + ("" if starred else _STARS_TOO)),
                    cancelled="Model change cancelled." if legacy else "Default model change cancelled.")
 
 
@@ -236,12 +287,14 @@ def _prepare_thread_model(setting: Setting, value: str) -> Change:
         raise SettingRefused("Cannot change the conversation model because no active thread is in context. "
                              "Use setting='default_model' only if you want to change the global default.")
     clear = value.strip().lower() in {"", "default", "inherit", "global"}
-    ref = "" if clear else _resolve_chat_model(value)
+    ref, starred = ("", True) if clear else _resolve_chat_model(value)
 
     def apply() -> str:
         from row_bot.models import get_current_model
         from row_bot.threads import _set_thread_model_override
 
+        if not starred:
+            _star(ref)
         _set_thread_model_override(thread_id, ref)
         _clear_agent_cache()
         if clear:
@@ -249,7 +302,10 @@ def _prepare_thread_model(setting: Setting, value: str) -> Change:
         return f"Thread model override changed to: {ref}"
 
     after = Value("default", "the main model") if clear else Value(ref, chat_model_words(ref))
-    return _change(setting, _chat_model_now(), after, apply, title="Change this chat's model",
+    before = _chat_model_now()
+    return _change(setting, before, after, apply, title="Change this chat's model",
+                   description=(f"{setting.label}: {before.words} → {after.words}" + _ref_cost_words(ref)
+                                + ("" if starred else _STARS_TOO)),
                    cancelled="Thread model change cancelled.")
 
 
@@ -276,7 +332,9 @@ def _prepare_vision_model(setting: Setting, value: str) -> Change:
         return f"Vision model changed to: {model or 'the chat model'}"
 
     after = Value(model or "same as chat", model or "Same as the chat model")
-    return _change(setting, _vision_now(), after, apply)
+    before = _vision_now()
+    return _change(setting, before, after, apply,
+                   description=f"{setting.label}: {before.words} → {after.words}" + _ref_cost_words(model))
 
 
 def _media_options(setting_id: str) -> dict[str, str]:
@@ -313,7 +371,14 @@ def _prepare_media_model(setting: Setting, value: str) -> Change:
         kind = "Image" if tool == "image_gen" else "Video"
         return f"{kind} generation model set to: {chosen}"
 
-    return _change(setting, _media_now(setting.id), Value(chosen, options[chosen]), apply)
+    if tool == "image_gen":
+        from row_bot.tools.image_gen_tool import _parse_model_config
+    else:
+        from row_bot.tools.video_gen_tool import _parse_model_config
+    before, after = _media_now(setting.id), Value(chosen, options[chosen])
+    cost = _cost_words(_parse_model_config(chosen)[0], "picture" if tool == "image_gen" else "video")
+    return _change(setting, before, after, apply,
+                   description=f"{setting.label}: {before.words} → {after.words}" + cost)
 
 
 def _tokens_words(value: int | None) -> str:
@@ -725,6 +790,63 @@ _UPDATE_CHANNEL = _choice("preferences", "updates.channel", ("updates", "channel
                           lambda: {"stable": "Stable", "beta": "Beta"})
 _WINDOW = _choice("preferences", "window_mode", ("window_mode",),
                   lambda: {"native": "Its own window", "browser": "Your browser"})
+
+
+# ── The look (SB2): saved by the server, so every open window shows a change at once ──────────
+
+_LOOKS = {
+    "appearance": {"system": "System (follows the device)", "light": "Light", "dark": "Dark"},
+    "accent": {"blue": "Blue", "teal": "Teal", "violet": "Violet", "amber": "Amber"},
+    "density": {"comfortable": "Comfortable", "compact": "Compact"},
+}
+
+
+def _look_saved() -> dict:
+    from row_bot import appearance
+
+    return appearance.load() or {"version": 1, "appearance": "system", "accent": "blue", "density": "comfortable",
+                                 "reduce_transparency": False}
+
+
+def _save_look(name: str, value: object) -> None:
+    from row_bot import appearance
+
+    appearance.save({**_look_saved(), name: value})
+
+
+def _look(name: str) -> tuple[Callable[[Setting, str], Change], Callable[[], Value]]:
+    options = _LOOKS[name]
+
+    def now() -> Value:
+        current = str(_look_saved()[name])
+        return Value(current, options.get(current, current))
+
+    def prepare(setting: Setting, value: str) -> Change:
+        key = _pick(value, options)
+        if key is None:
+            raise SettingRefused(f"'{value}' isn't one of the choices. Use one of: {', '.join(options.values())}.")
+
+        def apply() -> str:
+            _save_look(name, key)
+            return f"{setting.label} is now {options[key]} in every open Row-Bot window."
+
+        return _change(setting, now(), Value(key, options[key]), apply)
+
+    return prepare, now
+
+
+def _transparency_now() -> Value:
+    return _switch(_look_saved()["reduce_transparency"] is True)
+
+
+def _prepare_transparency(setting: Setting, value: str) -> Change:
+    on = _on_off(value)
+
+    def apply() -> str:
+        _save_look("reduce_transparency", on)
+        return f"Reduce transparency is now {'on' if on else 'off'} in every open Row-Bot window."
+
+    return _change(setting, _transparency_now(), _switch(on), apply)
 
 
 def _speed_now() -> Value:
@@ -1149,10 +1271,12 @@ _PROACTIVE_KINDS = "follow_up, meeting_prep, brief, date, change or workflow_off
 
 SETTINGS: tuple[Setting, ...] = (
     Setting("thread_model", "This chat's model", "", "", "", "preference",
-            "a pinned Brain model's canonical ref or exact label; 'default' uses the main model",
+            "a Brain model's canonical ref or exact label: a pinned one, or any tool-ready one a connected "
+            "provider lists (Row-Bot stars it too); 'default' uses the main model",
             _prepare_thread_model, _chat_model_now),
     Setting("default_model", "Main model", "models", "Models", "default-model", "preference",
-            "a pinned Brain model's canonical ref or exact label (row_bot_status 'model')",
+            "a Brain model's canonical ref or exact label: a pinned one (row_bot_status 'model') or any "
+            "tool-ready one a connected provider lists (Row-Bot stars it too)",
             _prepare_default_model, _main_model_now),
     Setting("vision_model", "Vision model", "models", "Models", "vision-model", "preference",
             "a Vision model's ref or label, or 'same as chat'", _prepare_vision_model, _vision_now),
@@ -1185,6 +1309,14 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("learning", "Learning", "learning", "Learning", "", "preference",
             "'pause' or 'off' only; resuming or turning Learning on is the person's own", _prepare_learning,
             _learning_now),
+    Setting("appearance", "Light or dark", "appearance", "Appearance", "theme", "preference",
+            "'Light', 'Dark' or 'System' (follows the device)", *_look("appearance")),
+    Setting("accent", "Colour theme", "appearance", "Appearance", "accent", "preference",
+            "'Blue', 'Teal', 'Violet' or 'Amber'", *_look("accent")),
+    Setting("density", "Density", "appearance", "Appearance", "density", "preference",
+            "'Comfortable' or 'Compact'", *_look("density")),
+    Setting("reduce_transparency", "Reduce transparency", "appearance", "Appearance", "transparency",
+            "preference", "'on' (solid surfaces) or 'off' (frosted glass)", _prepare_transparency, _transparency_now),
     Setting("window_mode", "Open Row-Bot in", "preferences", "Preferences", "window_mode", "preference",
             "'Its own window' or 'Your browser' (from Row-Bot's next start)", _WINDOW[0], _WINDOW[1]),
     Setting("update_channel", "Update channel", "updates", "Updates", "updates.channel", "preference",
@@ -1273,8 +1405,47 @@ SETTINGS: tuple[Setting, ...] = (
             "'on', 'off', or 'level' to follow the level (off at Quiet, on at Balanced and Eager)",
             _proactive("wrap"), _proactive_now("wrap")),
 )
+# ── Connecting a model provider: a card, not a change ────────────────────────────────────────
+
+
+def _provider_connected(provider_id: str) -> bool:
+    from row_bot.providers.runtime import provider_status
+
+    try:
+        return bool(provider_status(provider_id, refresh_tokens=False).get("configured"))  # Local state only.
+    except Exception:
+        logger.warning("Couldn't read whether %s is connected", provider_id, exc_info=True)
+        return False
+
+
+def connect_card(value: str) -> str:
+    """A card that opens the provider's sheet in Settings › Models, where the person adds its key or signs in.
+
+    Nothing is saved and nobody approves anything here: the key or sign-in never passes through the chat.
+    """
+    from row_bot.providers.catalog import PROVIDER_DEFINITIONS
+
+    providers = {provider_id: definition.display_name for provider_id, definition in PROVIDER_DEFINITIONS.items()}
+    provider_id = _pick(value, providers)
+    if provider_id is None:
+        raise SettingRefused(f"'{value}' isn't a provider Row-Bot knows. Use one of: {', '.join(providers)}.")
+    name = providers[provider_id]
+    if _provider_connected(provider_id):
+        return (f"{name} is already connected: choose one of its models with default_model or thread_model, or "
+                f"the person manages it in [Models](/settings/models?provider={provider_id}).")
+    return json.dumps({
+        "ok": True, "kind": "connect_provider", "provider": provider_id, "label": name,
+        "display_summary": f"Connect {name}",
+        "next": (f"The person sees a card that opens {name} in Settings › Models, where they add its key or sign "
+                 "in; you never see either. Say in one sentence what you'll do once it's connected, then stop: "
+                 "they press Continue when it is."),
+    }, ensure_ascii=False)
+
+
+_CARDS: dict[str, Callable[[str], str]] = {"connect_provider": connect_card}
+
 BY_ID = {setting.id: setting for setting in SETTINGS}
-IDS = tuple(BY_ID)
+IDS = (*BY_ID, *_CARDS)
 # Names the settings had before (U2), still understood.
 ALIASES = {"context_size": "local_model_context", "cloud_context_size": "cloud_reading_limit"}
 
@@ -1379,6 +1550,8 @@ def change(setting_id: str, value: str) -> str:
             proposed = _prepare_default_model(BY_ID["default_model"], raw, legacy=True)
         elif key in BY_ID:
             proposed = BY_ID[key].prepare(BY_ID[key], raw)
+        elif key in _CARDS:
+            return _CARDS[key](raw)
         else:
             return f"Unknown setting '{setting_id}'. Supported: {', '.join(IDS)}."
     except SettingRefused as exc:
@@ -1438,10 +1611,14 @@ def describe() -> str:
                 now = f" Now: unavailable ({exc})."
         where = f" [{setting.where.removeprefix('Settings › ')}]({setting.href})" if setting.href else ""
         lines.append(f"- {setting.id}: {setting.label}{where}.{now} Takes {setting.takes}.")
+    lines.append("- connect_provider: a card that opens a model provider in [Models](/settings/models), where the "
+                 "person adds its key or signs in (never in the chat). Takes a provider id: openai, anthropic, "
+                 "google, xai, openrouter, codex (ChatGPT sign-in), claude_subscription (Claude plan), xai_oauth "
+                 "(Grok sign-in), ollama_cloud, requesty, minimax and others in Models.")
     lines.append(
         "Row-Bot never changes these, only shows where they are: approval levels, keys and sign-ins, devices and "
         "remote access (apart from whether notifications show details), install stats, Learning (apart from Create "
-        "skills while chatting and pausing or turning it off), data-folder access, the workspace folder, appearance, downloads and installs "
+        "skills while chatting and pausing or turning it off), data-folder access, the workspace folder, downloads and installs "
         "other than voice_setup, browser_runtime and search_model, and anything that deletes. Updates have their "
         "own tools (row_bot_check_for_updates, row_bot_install_update)."
     )
