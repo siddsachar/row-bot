@@ -829,3 +829,68 @@ test('the Dream Cycle lives in Memory, and its old address lands on a link to it
   ).toBeVisible();
   await screenshot(page, info, 'dream-cycle-in-memory');
 });
+
+test('hourly connection checks are switched in Privacy, and Monitor links there (audit #9)', async ({
+  page,
+}, info) => {
+  // Phones have no Monitor (D5): Privacy is where a phone reaches the switch.
+  if (info.project.name.includes('phone')) {
+    await page.goto('/app-v2/settings/system#connection-checks');
+  } else {
+    await page.goto('/app-v2/?tab=monitor');
+    // Details wait behind Show details while everything passes (U38), and
+    // are open while a check needs attention.
+    const show = page.getByRole('button', { name: 'Show details' });
+    const link = page.getByRole('link', { name: 'Open Settings › Privacy' });
+    await expect(show.or(link)).toBeVisible({ timeout: 15_000 });
+    if (await show.isVisible()) await show.click();
+    await expect(
+      page.getByRole('switch', { name: 'Check connections every hour' }),
+    ).toHaveCount(0);
+    await link.scrollIntoViewIfNeeded();
+    await screenshot(page, info, 'connection-checks-monitor');
+    await link.click();
+  }
+  await expect(page).toHaveURL(/\/settings\/system#connection-checks$/);
+  await waitForSettings(page, 'System');
+  const hourly = page
+    .getByRole('region', { name: 'Privacy', exact: true })
+    .getByRole('switch', { name: 'Check connections every hour' });
+  await expect(hourly).toBeInViewport();
+  await expect(hourly).toBeChecked();
+  await screenshot(page, info, 'connection-checks-privacy');
+  await hourly.click();
+  await expect(hourly).not.toBeChecked();
+  await page.reload();
+  await expect(hourly).not.toBeChecked();
+  await hourly.click();
+  await expect(hourly).toBeChecked();
+});
+
+test('Create skills while chatting lives in Skills, and its Learning address lands on a link to it (audit #9)', async ({
+  page,
+}, info) => {
+  await page.goto(
+    '/app-v2/settings/learning#identity.self_improvement_enabled',
+  );
+  await waitForSettings(page, 'Learning');
+  const link = page.getByRole('link', {
+    name: 'Open Create skills while chatting in Skills',
+  });
+  await expect(link).toBeInViewport();
+  await screenshot(page, info, 'skill-offers-old-address');
+  await link.click();
+  await expect(page).toHaveURL(
+    /\/settings\/skills#identity\.self_improvement_enabled$/,
+  );
+  await waitForSettings(page, 'Skills');
+  const group = page.getByRole('region', {
+    name: 'While chatting',
+    exact: true,
+  });
+  await expect(group).toBeInViewport();
+  await expect(
+    group.getByRole('switch', { name: 'Create skills while chatting' }),
+  ).toBeChecked();
+  await screenshot(page, info, 'skill-offers-in-skills');
+});

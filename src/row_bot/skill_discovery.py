@@ -432,11 +432,10 @@ def build_skill_discovery_tools(
         if child_boundaries
         else " Skills teach workflows and never grant tools or relax runtime policy."
     )
-    search_description = (
-        "Find a skill (a workflow or expertise) to load with skill_load. Results are metadata only." + boundary
-    )
+    # What skills may not do is said once, on skill_load, where a skill's instructions arrive.
+    search_description = "Find a skill (a workflow or expertise) to load with skill_load; results are metadata only."
     if manifest:
-        search_description += "\nEnabled skill catalog:\n" + manifest
+        search_description += "\nSkills:\n" + manifest
     return (
         StructuredTool.from_function(
             func=_search,

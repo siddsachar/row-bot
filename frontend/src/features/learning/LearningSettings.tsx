@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { GraduationCap } from 'lucide-react';
+import { GraduationCap, Sparkles } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type {
   LearningHardware,
@@ -17,6 +17,7 @@ import {
   StatusLine,
 } from '../settings/anatomy';
 import {
+  NotificationsLink,
   SavedSetting,
   SegmentedSetting,
   SelectSetting,
@@ -60,25 +61,26 @@ const PENDING = {
   turn_off: 'Turning Learning off…',
 } as const;
 
-/** "Create skills while chatting": the same setting as Preferences' old "Learn new skills" (D29). */
+/**
+ * "Create skills while chatting" lives in Settings › Skills (audit #9); this
+ * row says whether it is on and opens it, so old links still land here.
+ */
 function SkillsWhileChatting({
   preferences,
-  mutation,
 }: {
   preferences: SettingsSnapshot['preferences'];
-  mutation: SettingsMutationIO;
 }) {
   return (
     <SettingsGroup
       title="While chatting"
       anchor="identity.self_improvement_enabled"
     >
-      <SwitchSetting
-        mutation={mutation}
-        field="identity.self_improvement_enabled"
+      <NotificationsLink
+        icon={<Sparkles size={18} aria-hidden />}
         label="Create skills while chatting"
-        hint={`${preferences.identity.name || 'Row-Bot'} offers to save multi-step work as a skill, and suggests improvements to the skills it uses. Nothing is saved until you approve. This works with Learning on or off.`}
-        value={preferences.identity.self_improvement_enabled}
+        help={`${preferences.identity.self_improvement_enabled ? 'On' : 'Off'}. It works with Learning on or off, so it lives in Skills, with the skills it drafts.`}
+        to="/settings/skills#identity.self_improvement_enabled"
+        where="Create skills while chatting in Skills"
       />
     </SettingsGroup>
   );
@@ -112,7 +114,8 @@ function HowItWorks() {
 
 /**
  * Settings › Learning (designs/learning-ux.md §1, §8). Off: the card with Turn on
- * Learning. On: its settings. "Create skills while chatting" lives here either way.
+ * Learning. On: its settings. Either way, a row links to "Create skills while
+ * chatting" in Skills.
  */
 /** Settings › Learning › Personal model while it trains on Hugging Face (C1): account, model, monthly cap. */
 function HuggingFaceSettings({
@@ -255,7 +258,6 @@ function HuggingFaceSettings({
 export default function LearningSettings({
   io,
   preferences,
-  preferencesMutation,
   learning,
   learningMutation,
   onSettingsChanged,
@@ -263,7 +265,6 @@ export default function LearningSettings({
 }: {
   io: LearningIO;
   preferences: SettingsSnapshot['preferences'];
-  preferencesMutation: SettingsMutationIO;
   learning: SettingsSnapshot['learning'];
   learningMutation: SettingsMutationIO;
   /** Learning's commands changed saved settings: read them again. */
@@ -437,10 +438,7 @@ export default function LearningSettings({
             )}
           </div>
         </section>
-        <SkillsWhileChatting
-          preferences={preferences}
-          mutation={preferencesMutation}
-        />
+        <SkillsWhileChatting preferences={preferences} />
       </div>
     );
 
@@ -823,10 +821,7 @@ export default function LearningSettings({
           />
         )}
       </SettingsGroup>
-      <SkillsWhileChatting
-        preferences={preferences}
-        mutation={preferencesMutation}
-      />
+      <SkillsWhileChatting preferences={preferences} />
       <SettingsGroup title="Learning data" anchor="learning-data">
         <SettingsItem
           label="Kept on this computer"
