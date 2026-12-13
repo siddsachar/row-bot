@@ -1449,6 +1449,7 @@ _QUERY_HANDLERS = {
     "health": _query_health,
     "settings": _query_settings,
     "usage": lambda: _query_usage(),
+    "storage": lambda: _query_storage(),
 }
 
 
@@ -1458,6 +1459,23 @@ class _StatusQueryInput(BaseModel):
     category: Literal[tuple(_QUERY_HANDLERS)] = Field(  # type: ignore[valid-type]
         description="'overview' summarises every area."
     )
+
+
+def _query_storage() -> str:
+    """What Row-Bot keeps on this computer and how much room is left (Settings › Storage), read only."""
+    from row_bot import storage_areas
+    from row_bot.disk_space import size_words
+
+    try:
+        view = storage_areas.view()
+    except Exception as exc:  # pragma: no cover - defensive
+        return f"**Storage**\nUnavailable: {exc}"
+    lines = ["**Storage** ([Storage](/settings/storage#storage-areas); freeing up or moving is the person's own)",
+             f"- Free: {size_words(view['free_bytes'])} on {view['drive']}"]
+    for area in view["areas"]:
+        size = area["size_bytes"]
+        lines.append(f"- {area['label']}: {'still counting' if size is None else size_words(size)}")
+    return "\n".join(lines)
 
 
 def _query_updates() -> str:
@@ -1863,8 +1881,8 @@ class RowBotStatusTool(BaseTool):
                 func=_row_bot_status,
                 name="row_bot_status",
                 description=(
-                    "Row-Bot's live state, one area at a time: version, model, providers, tools, skills, the "
-                    "settings Row-Bot can change ('settings'), what needs attention ('health')…"
+                    "Row-Bot's live state by area: version, model, providers, tools, skills, settings it can "
+                    "change ('settings'), what needs attention ('health')…"
                 ),
                 args_schema=_StatusQueryInput,
             ),
