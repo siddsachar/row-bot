@@ -122,6 +122,31 @@ def test_a_sandbox_read_while_its_file_is_being_replaced_is_still_there(home, mo
     assert len(refused) == 2 and sandboxes.get(made.sandbox_id).problem == "checked"
 
 
+def test_a_sandbox_windows_keeps_refusing_to_read_is_an_error_not_gone(home, monkeypatch, caplog):
+    """Past its tries, a read Windows still refuses fails loudly: the sandbox isn't taken for missing, and a status
+    change made then raises instead of being dropped; a sandbox that isn't there is still None."""
+    made = sandboxes.create("Shop", "shop")
+    real_read = Path.read_text
+
+    def held(self, *args, **kwargs):
+        if self.name == "sandbox.json":
+            denied = PermissionError(13, "The process cannot access the file")
+            denied.winerror = 32
+            raise denied
+        return real_read(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", held)
+    monkeypatch.setattr(sandboxes.time, "sleep", lambda _seconds: None)
+    with pytest.raises(PermissionError):
+        sandboxes.get(made.sandbox_id)
+    with pytest.raises(PermissionError):
+        sandboxes._set(made.sandbox_id, status="running")
+    assert f"Couldn't read sandbox {made.sandbox_id} (winerror 32)" in caplog.text
+    monkeypatch.setattr(Path, "read_text", real_read)
+    assert sandboxes.get(made.sandbox_id).status == "stopped", "the refused change wasn't half-made"
+    assert sandboxes.get("box-00000000") is None, "one that is not there is still none"
+
+
 def test_a_sandbox_gets_none_of_this_row_bots_keys_settings_or_folders(home):
     sandbox = sandboxes.create("Demo shop", "shop")
     env = sandboxes.environment(sandbox, 51234, "x" * 43, base={
