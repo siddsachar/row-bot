@@ -117,4 +117,4 @@ def with_page_picture(messages: list[Any], thread_id: str, *, model: str | None 
     return [*messages, HumanMessage(content=[
         {"type": "text", "text": caption},
         {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{encoded}"}},
-    ])]
+    ], additional_kwargs={"ephemeral": True})]

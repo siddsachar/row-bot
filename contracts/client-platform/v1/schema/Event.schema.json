@@ -3263,7 +3263,8 @@
             "setting_change",
             "pinned_surface",
             "row_bot_sandbox",
-            "sandbox_reply"
+            "sandbox_reply",
+            "computer_use_setup"
           ],
           "title": "Kind",
           "type": "string"
@@ -3392,7 +3393,8 @@
           "enum": [
             "",
             "accounts",
-            "channels"
+            "channels",
+            "models"
           ],
           "title": "Settings Page",
           "type": "string"

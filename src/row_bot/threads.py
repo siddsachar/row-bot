@@ -1276,16 +1276,54 @@ def _set_thread_name(thread_id: str, name: str) -> None:
                      (_normalize_thread_name(name, fallback="Untitled"), thread_id))
 
 
-def _set_thread_model_override(thread_id: str, model_name: str) -> None:
-    """Set or clear the model override for a thread."""
+def tighten_thread_approval_mode(thread_id: str, mode: str) -> str:
+    """Save a stricter approval level for a conversation (Row-Bot's own change, never a looser one): its controls
+    move on a revision, as when the person changes them. Returns the new revision."""
+    from row_bot.approval_policy import normalize_approval_mode, stricter_approval_mode
+
     _ensure_thread_db()
-    conn = sqlite3.connect(DB_PATH)
-    conn.execute(
-        "UPDATE thread_meta SET model_override = ? WHERE thread_id = ?",
-        (model_name, thread_id),
-    )
-    conn.commit()
-    conn.close()
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT approval_mode, client_revision FROM thread_meta WHERE thread_id=?",
+                           (thread_id,)).fetchone()
+        if row is None:
+            raise ValueError("No such conversation.")
+        if stricter_approval_mode(mode, row[0]) != normalize_approval_mode(mode):
+            raise ValueError("Only a stricter approval level can be saved here.")
+        conn.execute("UPDATE thread_meta SET approval_mode=?, client_revision=client_revision+1 WHERE thread_id=?",
+                     (normalize_approval_mode(mode), thread_id))
+        return str(int(row[1] or 0) + 1)
+
+
+def set_thread_reasoning_choice(thread_id: str, model_ref: str, selection: dict) -> str:
+    """Save this conversation's thinking for *model_ref* (``{"kind": "provider_default"}`` clears it), as the
+    chat's controls do: they move on a revision. Returns the new revision."""
+    from row_bot.application.reasoning_controls import merged_selection
+    from row_bot.providers.reasoning import ReasoningSelection
+
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT COALESCE(reasoning_selections_json, ''), client_revision FROM thread_meta "
+                           "WHERE thread_id=?", (thread_id,)).fetchone()
+        if row is None:
+            raise ValueError("No such conversation.")
+        merged = merged_selection(row[0], model_ref, ReasoningSelection.from_json(selection))
+        conn.execute("UPDATE thread_meta SET reasoning_selections_json=?, client_revision=client_revision+1 "
+                     "WHERE thread_id=?", (merged, thread_id))
+        return str(int(row[1] or 0) + 1)
+
+
+def _set_thread_model_override(thread_id: str, model_name: str) -> str:
+    """Set or clear the model override for a thread: its controls move on a revision, which this returns."""
+    _ensure_thread_db()
+    with closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        conn.execute(
+            "UPDATE thread_meta SET model_override = ?, client_revision = client_revision + 1 WHERE thread_id = ?",
+            (model_name, thread_id),
+        )
+        row = conn.execute("SELECT client_revision FROM thread_meta WHERE thread_id = ?", (thread_id,)).fetchone()
+    return str(int(row[0] or 0)) if row else "0"
 
 
 def get_thread_reasoning_selections(thread_id: str) -> dict[str, dict]:
