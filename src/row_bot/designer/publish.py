@@ -8,6 +8,10 @@ import pathlib
 from html import escape
 from collections.abc import Callable
 
+from starlette.responses import Response
+from starlette.staticfiles import StaticFiles
+from starlette.types import Scope
+
 from row_bot.designer.export import build_html_export
 from row_bot.designer.preview import (
     INTERACTIVE_MODES,
@@ -22,12 +26,33 @@ from row_bot.tunnel import tunnel_manager
 logger = logging.getLogger(__name__)
 
 PUBLISHED_DIR = DESIGNER_DIR / "published"
+# A published deck is generated HTML with script, served from the app's own origin. Sandboxed,
+# it runs in an opaque origin: it can't script a Row-Bot window (its opener, say) or read the
+# origin's storage, cookies or responses. Decks are self-contained (fonts and pictures inline,
+# routes in-page), so they need nothing of the origin.
+PUBLISHED_HEADERS = {
+    "Content-Security-Policy": "sandbox allow-scripts",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
 
 
 def ensure_published_dir() -> pathlib.Path:
     """Create and return the published deck directory."""
     PUBLISHED_DIR.mkdir(parents=True, exist_ok=True)
     return PUBLISHED_DIR
+
+
+class _PublishedFiles(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        response.headers.update(PUBLISHED_HEADERS)
+        return response
+
+
+def published_files() -> StaticFiles:
+    """The /published route: each deck sandboxed in its own opaque origin."""
+    return _PublishedFiles(directory=ensure_published_dir())
 
 
 def resolve_publish_path(project: DesignerProject) -> pathlib.Path:

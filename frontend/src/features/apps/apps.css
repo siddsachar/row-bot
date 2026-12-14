@@ -524,6 +524,31 @@ a.app-way:hover {
 .chat-connect-text strong {
   overflow-wrap: anywhere;
 }
+/* What each choice does, when the card offers more than one. */
+.chat-connect-about {
+  color: var(--text-muted);
+  font-size: var(--type-size-metadata);
+  line-height: var(--type-line-metadata);
+}
+/* A channel's tile carries a chat badge: talking to Row-Bot from the app. */
+.chat-connect-icon {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+.chat-connect-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface-raised);
+  box-shadow: 0 0 0 1px var(--border-hairline);
+  color: var(--accent-solid);
+}
 /* + → Apps: logo, name, then the check at the end, like the menu it opens from. */
 .composer-apps-menu .menu-item {
   justify-content: flex-start;

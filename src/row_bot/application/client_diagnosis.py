@@ -68,7 +68,7 @@ _PLACES: dict[str, tuple[str, str]] = {
     "workflows": ("/?tab=workflows", "Workflows"),
     "knowledge": ("/settings/knowledge#memory-graph", "Memory"),
     "faiss-index": ("/settings/knowledge#memory-graph", "Memory"),
-    "dream-cycle": ("/settings/preferences#dream-cycle", "Dream Cycle"),
+    "dream-cycle": ("/settings/knowledge#dream-cycle", "Dream Cycle"),
     "tts": ("/settings/voice#read-aloud", "Read aloud"),
     "wiki-vault": ("/settings/knowledge#wiki-vault", "Wiki vault"),
     "logging": ("/settings/system#logging.level", "Logging"),
