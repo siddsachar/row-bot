@@ -49,6 +49,25 @@ def test_browser_smoke_shards_run_every_spec_once(monkeypatch) -> None:
         shard_specs("3/2")
 
 
+@pytest.mark.parametrize("engine", ["firefox", "webkit"])
+def test_the_weekly_engines_run_every_spec_once_in_their_shards(monkeypatch, engine: str) -> None:
+    def specs(spec) -> list[str]:
+        return [arg for arg in spec.argv if arg.endswith(r"\.spec\.ts")]
+
+    shards = []
+    for shard in ("1/3", "2/3", "3/3"):
+        monkeypatch.setenv("ROW_BOT_TEST_SHARD", shard)
+        (spec,) = matrix.commands_for_tier(f"browser-{engine}")
+        assert f"--project={engine}-desktop" in spec.argv
+        shards.append(specs(spec))
+    monkeypatch.delenv("ROW_BOT_TEST_SHARD")
+    (whole,) = matrix.commands_for_tier(f"browser-{engine}")
+
+    assert sorted(sum(shards, [])) == sorted(specs(whole))
+    assert len(set(sum(shards, []))) == len(specs(whole))
+    assert all(shards)
+
+
 def test_changed_tier_selects_tests_by_convention(tmp_path) -> None:
     for folder in ("tests/subsystem/providers", "tests/integration/providers"):
         (tmp_path / folder).mkdir(parents=True)

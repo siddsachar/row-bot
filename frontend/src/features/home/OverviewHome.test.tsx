@@ -28,6 +28,7 @@ import { provideLive } from '../../live';
 import { OverlayProvider } from '../../ui/overlays';
 import OverviewHome, { type OverviewHomeProps } from './OverviewHome';
 import AttentionIndicator from '../shell/AttentionIndicator';
+import { voiceReasons } from '../shell/voice-reasons';
 
 const runtime = vi.hoisted(() => ({
   approval: vi.fn(),
@@ -2094,11 +2095,11 @@ it('the docked Ask box says when this host has no dictation or Talk', () => {
   show({ voice: { dictate: false, talk: false } });
   expect(
     screen.getByRole('button', {
-      name: 'Dictation is unavailable on this host.',
+      name: voiceReasons.dictateOff,
     }),
   ).toBeDisabled();
   expect(
-    screen.getByRole('button', { name: 'Talk is unavailable on this host.' }),
+    screen.getByRole('button', { name: voiceReasons.talkOff }),
   ).toBeDisabled();
 });
 
@@ -2186,7 +2187,7 @@ it('the desktop Ask box talks or dictates in a new chat, as the phone’s does, 
 it('the desktop Ask box says when this host can’t talk, and offers no dictation it lacks', () => {
   show({ voice: { dictate: false, talk: false } });
   expect(
-    screen.getByRole('button', { name: 'Talk is unavailable on this host.' }),
+    screen.getByRole('button', { name: voiceReasons.talkOff }),
   ).toBeDisabled();
   expect(
     screen.queryByRole('button', { name: 'Dictate in a new chat' }),

@@ -73,7 +73,7 @@ const SWITCHES: readonly SwitchDefinition[] = [
     label: 'Dream Cycle',
     verb: 'is',
     phrases: ['dream cycle', 'dreaming', 'overnight memory'],
-    href: '/settings/preferences#dream-cycle',
+    href: '/settings/knowledge#dream-cycle',
     page: 'preferences',
     field: 'dream_cycle.enabled',
     read: (snapshot) =>
@@ -105,7 +105,7 @@ const SWITCHES: readonly SwitchDefinition[] = [
       'learning skills',
     ],
     // Its row is Settings › Learning's (D29); Preferences still saves it.
-    href: '/settings/learning#identity.self_improvement_enabled',
+    href: '/settings/skills#identity.self_improvement_enabled',
     page: 'preferences',
     field: 'identity.self_improvement_enabled',
     read: (snapshot) =>

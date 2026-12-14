@@ -49,14 +49,12 @@ for (const appearance of ['light', 'dark'] as const) {
         page.getByRole('region', { name: 'Importing from another assistant' }),
       ).toContainText('Open this on your computer');
       await expect(
-        page.locator('summary', { hasText: 'Import from another assistant' }),
+        page.locator('summary', { hasText: 'Everything from' }),
       ).toHaveCount(0);
       await shoot(page, info, 'hermes-import-on-your-computer', appearance);
       return;
     }
-    await page
-      .locator('summary', { hasText: 'Import from another assistant' })
-      .click();
+    await page.locator('summary', { hasText: 'Everything from' }).click();
     await page.getByLabel('Source folder').fill(source);
     await page.getByRole('button', { name: 'Scan folders' }).click();
 

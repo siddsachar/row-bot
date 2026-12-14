@@ -252,9 +252,12 @@ test('Settings › Learning: on, its experimental parts and the personal model o
   await fixture(page, 'gpu');
   await openSettings(page, 'learning');
   await expect(page.getByText('Learning on', { exact: true })).toBeVisible();
+  // Its switch is in Skills (audit #9); this row opens it.
   await expect(
-    page.getByRole('switch', { name: 'Create skills while chatting' }),
-  ).toBeChecked();
+    page.getByRole('link', {
+      name: 'Open Create skills while chatting in Skills',
+    }),
+  ).toBeVisible();
   await expect(
     page.getByRole('switch', { name: 'Try experimental learning' }),
   ).not.toBeChecked();
@@ -456,12 +459,14 @@ test('a graphics card too small to train offers Hugging Face, and training there
   ).toBeVisible();
   await shoot(page, info, 'model-small-gpu');
   await page.getByRole('button', { name: 'Learning settings' }).click();
-  await page.getByRole('radio', { name: 'Hugging Face' }).click();
-  await expect(notice(page, /^Where to train/)).toBeVisible();
+  // Where to train shows once training is on; this computer can't train, so
+  // turning it on asks nothing.
   await page.getByRole('switch', { name: 'Train during quiet hours' }).click();
   await expect(
     notice(page, 'Train during quiet hours turned on'),
   ).toBeVisible();
+  await page.getByRole('radio', { name: 'Hugging Face' }).click();
+  await expect(notice(page, /^Where to train/)).toBeVisible();
   await expect(page.getByRole('dialog', { name: /^Download/ })).toHaveCount(0);
   await page.goto('/app-v2/?tab=learning&view=model');
   await expect(
