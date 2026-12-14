@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/row_bot_glyph_256.png" alt="Row-Bot" width="140">
+  <img src="docs/row_bot_glyph_256.png" alt="Row-Bot" width="110">
 </p>
 
 <h1 align="center">Row-Bot</h1>
@@ -10,6 +10,13 @@
 <p align="center"><sub>formerly Thoth</sub></p>
 
 <p align="center">
+  <a href="https://row-bot.ai/#install-desktop"><img src="https://img.shields.io/badge/Download-Windows-4F78A4?style=for-the-badge" alt="Download for Windows"></a>
+  <a href="https://row-bot.ai/#install-desktop"><img src="https://img.shields.io/badge/Download-macOS-4F78A4?style=for-the-badge" alt="Download for macOS"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/Install-Linux-4F78A4?style=for-the-badge" alt="Install on Linux"></a>
+  <a href="https://row-bot.ai/docs/operations/docker"><img src="https://img.shields.io/badge/Run-Docker-4F78A4?style=for-the-badge" alt="Run with Docker"></a>
+</p>
+
+<p align="center">
    <a href="https://github.com/siddsachar/row-bot/releases"><img src="https://img.shields.io/github/v/release/siddsachar/row-bot?style=flat&label=release&color=4F78A4" alt="Release"></a>
    <a href="https://github.com/siddsachar/row-bot/actions/workflows/ci.yml"><img src="https://github.com/siddsachar/row-bot/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
    <a href="LICENSE"><img src="https://img.shields.io/github/license/siddsachar/row-bot?style=flat" alt="License"></a>
@@ -18,13 +25,6 @@
 <!-- VIDEO TBD: a 60-second demo (GIF or MP4) goes here. Until then the screenshot stands in. -->
 <p align="center">
   <img src="docs-site/static/img/screenshots/real-ui/app-shell-overview.png" alt="Row-Bot on Home › Overview" width="900">
-</p>
-
-<p align="center">
-  <a href="https://row-bot.ai/#install-desktop"><img src="https://img.shields.io/badge/Download-Windows-4F78A4?style=for-the-badge" alt="Download for Windows"></a>
-  <a href="https://row-bot.ai/#install-desktop"><img src="https://img.shields.io/badge/Download-macOS-4F78A4?style=for-the-badge" alt="Download for macOS"></a>
-  <a href="#install"><img src="https://img.shields.io/badge/Install-Linux-4F78A4?style=for-the-badge" alt="Install on Linux"></a>
-  <a href="https://row-bot.ai/docs/operations/docker"><img src="https://img.shields.io/badge/Run-Docker-4F78A4?style=for-the-badge" alt="Run with Docker"></a>
 </p>
 
 Row-Bot is a desktop AI assistant that does the work, not just the talking:
