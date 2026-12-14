@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import types
 from dataclasses import replace
@@ -91,6 +92,56 @@ def test_custom_fake_provider_runtime_uses_fake_transport(tmp_path, monkeypatch)
     assert isinstance(chat_model, FakeChatModel)
     assert chat_model.model == "fake-chat"
     assert chat_model.kwargs["base_url"] == "http://127.0.0.1:65535/v1"
+
+
+def test_rapid_mlx_chat_preserves_openai_content_parts_and_native_tool_history() -> None:
+    import httpx
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+
+    from row_bot.providers.custom import normalize_custom_endpoint
+    from row_bot.providers.transports.openai_compatible import ChatOpenAICompatible
+
+    endpoint = normalize_custom_endpoint({
+        "id": "rapid-mlx",
+        "profile": "rapid_mlx",
+        "base_url": "http://localhost:8000/v1",
+        "supports_runtime_context_override": True,
+        "context_param_name": "context_length",
+    })
+    tool = {"type": "function", "function": {"name": "describe", "parameters": {"type": "object"}}}
+    text_part = {"type": "text", "text": "Describe this image"}
+    image_part = {"type": "image_url", "image_url": {"url": "https://example.invalid/image.png"}}
+    call = {"name": "describe", "args": {}, "id": "call_describe"}
+
+    def complete(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "http://localhost:8000/v1/chat/completions"
+        assert "Authorization" not in request.headers
+        body = json.loads(request.content)
+        assert body["tools"] == [tool]
+        assert "context_length" not in body
+        assert body["messages"] == [
+            {"role": "system", "content": "Describe images"},
+            {"role": "user", "content": [text_part, image_part]},
+            {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "call_describe", "type": "function",
+                "function": {"name": "describe", "arguments": "{}"},
+            }]},
+            {"role": "tool", "content": "A square", "tool_call_id": "call_describe"},
+        ]
+        return httpx.Response(200, json={"choices": [{"message": {"content": "A square"}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(complete)) as client:
+        chat = ChatOpenAICompatible(
+            model_name="contract-vision", base_url=endpoint["base_url"], endpoint=endpoint,
+            api_key="", http_client=client, context_captured=True, captured_context_size=8192,
+        )
+        reply = chat.bind_tools([tool]).invoke([
+            SystemMessage(content="Describe images"),
+            HumanMessage(content=[text_part, image_part]),
+            AIMessage(content="", tool_calls=[call]),
+            ToolMessage(content="A square", tool_call_id="call_describe"),
+        ])
+    assert reply.content == "A square"
 
 
 def test_provider_error_contract_normalizes_common_failures() -> None:
