@@ -533,11 +533,12 @@
   background: var(--surface);
 }
 .first-run-command code {
-  /* Shrinks to its box and scrolls there, on a phone too. */
+  /* Wraps in its box, on a phone too: a scrolling box would need a keyboard
+     stop of its own, and the copy button copies the whole command. */
   min-width: 0;
-  overflow-x: auto;
   font: var(--text-13) / 1.5 var(--font-mono);
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .first-run-models ul,
 .first-run-providers {
