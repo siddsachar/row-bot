@@ -81,7 +81,7 @@ export default function LocalWays({
   const inDocker = useInDocker();
   const leading = lead && !inDocker;
   const [own, setOwn] = useState<Way['id'] | null>(null);
-  // Opened once, when setup learns nothing runs here; closing it stays closed.
+  // Opened once, when setup learns nothing runs here.
   useEffect(() => {
     if (leading) setOwn((was) => was ?? 'row_bot');
   }, [leading]);
@@ -152,6 +152,7 @@ export default function LocalWays({
                     <ExternalLink size={14} aria-hidden /> Get it
                   </a>
                 )}
+                {/* Open as setup's lead, its Download is the action: no Set up beside it. */}
                 {notHere ? (
                   <Link
                     className="button secondary small"
@@ -159,7 +160,7 @@ export default function LocalWays({
                   >
                     <Server size={14} aria-hidden /> Add a model server
                   </Link>
-                ) : details != null ? (
+                ) : first && expanded ? null : details != null ? (
                   <Button
                     className="small"
                     aria-expanded={expanded}

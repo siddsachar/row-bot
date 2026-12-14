@@ -810,16 +810,14 @@ it('with nothing running here, setup leads with Row-Bot’s download, open and r
     'vLLM',
     'llama.cpp server (your own)',
   ]);
-  const lead = within(rows[0]).getByRole('button', {
-    name: 'Set up Download with Row-Bot (llama.cpp)',
-  });
-  expect(lead).toHaveAttribute('aria-expanded', 'true');
+  // Open, its Download is the action: no Set up beside it to repeat it.
+  expect(
+    within(rows[0]).queryByRole('button', {
+      name: 'Set up Download with Row-Bot (llama.cpp)',
+    }),
+  ).toBeNull();
   // The others stay as they were, secondary.
   expect(ways.querySelectorAll('.primary')).toHaveLength(1);
-
-  // Closed, it stays closed.
-  fireEvent.click(lead);
-  expect(screen.queryByRole('button', { name: 'Download 10.5 GB' })).toBeNull();
 });
 
 it('in Docker, setup looks on the computer that runs Docker and says what works there (P0-2)', async () => {
