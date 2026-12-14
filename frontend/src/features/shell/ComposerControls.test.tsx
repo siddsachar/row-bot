@@ -669,13 +669,20 @@ it.each([
   },
 );
 
-it('keeps Hands-off on view in a one-line composer too', () => {
+it('keeps Hands-off on view in a one-line composer too, opening the + menu', async () => {
   withApproval('full', {
     full_autonomy_confirmed: true,
     full_autonomy_available: true,
   });
   render(<ComposerControls onError={vi.fn()} singleLine contextUsage={null} />);
-  expect(screen.getByRole('status')).toHaveTextContent('Hands-off');
+  const chip = screen.getByRole('button', { name: 'Approvals: Hands-off' });
+  expect(chip).toHaveTextContent('Hands-off');
+  await act(async () => fireEvent.click(chip));
+  expect(
+    within(screen.getByRole('menu')).getByRole('menuitem', {
+      name: /^Approvals/,
+    }),
+  ).toHaveTextContent('Hands-off');
 });
 
 it('does not offer Hands-off in a conversation other people share', async () => {
@@ -929,14 +936,28 @@ it("changes Approvals from the phone's Chat settings, asking once before Hands-o
   });
 });
 
-it("keeps Hands-off on view beside a phone's + while it is on", () => {
+it("keeps Hands-off on view beside a phone's +, and a tap on it opens the levels", async () => {
   withApproval('full', {
     full_autonomy_confirmed: true,
     full_autonomy_available: true,
   });
-  render(<ComposerControls onError={vi.fn()} phone />);
-  expect(screen.queryByRole('button', { name: /^Approvals/ })).toBeNull();
-  expect(screen.getByRole('status')).toHaveTextContent('Hands-off');
+  render(<ComposerControls onError={vi.fn()} phone singleLine />);
+  const chip = screen.getByRole('button', { name: 'Approvals: Hands-off' });
+  expect(chip).toHaveTextContent('Hands-off');
+  await act(async () => fireEvent.click(chip));
+  const levels = within(screen.getByRole('menu', { name: 'Approvals' }));
+  expect(
+    levels.getByRole('menuitemradio', { name: /^Hands-off/ }),
+  ).toHaveAttribute('aria-checked', 'true');
+  await act(async () =>
+    fireEvent.click(levels.getByRole('menuitemradio', { name: /^Ask/ })),
+  );
+  expect(mock.controller.intent).toHaveBeenLastCalledWith(
+    'conversation-a',
+    'conversation.controls',
+    expect.objectContaining({ approval_mode: 'approve' }),
+    '17',
+  );
 });
 
 it("switches Incognito in place from the phone's Chat settings", async () => {

@@ -23,7 +23,7 @@ from row_bot.prompt_cache import content_has_cache_control, conversation_cache_t
 from row_bot.providers.cache_affinity import conversation_cache_key
 from row_bot.providers.capabilities import PROMPT_CACHE_ROUTE_OPENROUTER, prompt_cache_route
 from row_bot.providers.transports import prompt_cache_breakpoints as cache_breakpoints
-from row_bot.providers.transports.openrouter_errors import described_failure
+from row_bot.providers.transports.openrouter_errors import described_failure, overflow_failure
 from row_bot.providers.transports.cancellable_http import (
     cancellable_async_http_client,
     cancellable_http_client,
@@ -174,6 +174,9 @@ class CancellableChatOpenRouter(ChatOpenRouter):
             busy = described_failure(exc, str(self.model_name or ""))
             if busy is not None:
                 raise busy from exc
+            too_long = overflow_failure(exc)
+            if too_long is not None:
+                raise too_long from exc
             raise
 
     # ── Transport ───────────────────────────────────────────────────────────

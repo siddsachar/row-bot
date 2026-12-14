@@ -50,7 +50,7 @@ PRESETS: dict[str, dict[str, dict[str, float | int]]] = {"qwen3.5": _QWEN35, "qw
 _FAMILY = re.compile(r"^(qwen3\.[58])(?:$|[-_]\d+(?:\.\d+)?b)")
 
 # OpenAI-compatible servers the person runs on their own machine (or their own GPU server).
-LOCAL_PROFILES = frozenset({"llama_cpp", "lmstudio", "vllm", "sglang", "localai", "omlx"})
+LOCAL_PROFILES = frozenset({"llama_cpp", "lmstudio", "vllm", "sglang", "localai", "omlx", "rapid_mlx"})
 # Fields a server's documentation doesn't list are left out: LM Studio's chat API lists top_k but not
 # min_p (https://lmstudio.ai/docs/developer/openai-compat/chat-completions).
 _UNLISTED_FIELDS = {"lmstudio": frozenset({"min_p"})}
@@ -123,7 +123,7 @@ def _request_thinks(body: Mapping[str, Any]) -> bool | None:
 
 def apply_to_openai_compatible(body: dict[str, Any], endpoint: Mapping[str, Any], model_id: str) -> None:
     """Fill in the family's values on a chat request to a local OpenAI-compatible server, as top-level
-    fields (llama.cpp, vLLM, SGLang, LocalAI and oMLX read ``top_k`` and ``min_p`` there)."""
+    fields (llama.cpp, vLLM, SGLang, LocalAI, oMLX and Rapid-MLX read ``top_k`` and ``min_p`` there)."""
     if not is_local_endpoint(endpoint) or endpoint.get("managed") == "learning":
         return
     if withheld(endpoint.get("provider_id") or endpoint.get("id"), model_id):

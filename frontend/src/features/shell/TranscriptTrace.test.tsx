@@ -637,6 +637,70 @@ it('shows no time for a step this client saw only as it finished, never "0.0s"',
   expect(screen.queryByText('0.0s')).toBeNull();
 });
 
+it('says on a computer step that Row-Bot paused while you used the computer (R24)', () => {
+  const step = (call_id: string, safe_summary: string) =>
+    command({
+      call_id,
+      // The canonical name a settled computer step carries.
+      canonical_name: 'Computer activity',
+      safe_input: '{"action": "click", "x": 120, "y": 80}',
+      safe_summary,
+    })[0].items[0];
+  render(
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[
+        {
+          ...command({})[0],
+          counts: { succeeded: 3 },
+          items: [
+            step(
+              'call-paused',
+              'Paused 3 s while the person used the computer. Clicked at 120,80.',
+            ),
+            {
+              ...step(
+                'call-looked',
+                'Paused 2 s while the person used the computer. Nothing was done for this call; this is the window now.',
+              ),
+              item_id: 'item-3',
+              call_order: 2,
+            },
+            {
+              ...step('call-plain', 'Clicked at 120,80.'),
+              item_id: 'item-2',
+              call_order: 1,
+            },
+          ],
+        },
+      ]}
+    />,
+  );
+  openRow();
+
+  const steps = screen
+    .getAllByText('Used the computer')
+    .map((verb) => verb.closest('li')!);
+  expect(steps).toHaveLength(3);
+  // The pause in the person's words, and what the step did after it, never hidden.
+  expect(
+    within(steps[0]).getByText(
+      'Paused 3 s while you used the computer · Clicked at 120,80.',
+    ),
+  ).toBeVisible();
+  expect(steps[0].querySelector('summary')).not.toHaveTextContent(
+    /the person used/,
+  );
+  expect(within(steps[1]).queryByText(/Paused/)).toBeNull();
+  // A step that did nothing after the pause: the pause alone, never the model's "Nothing was done …".
+  expect(
+    within(steps[2]).getByText('Paused 2 s while you used the computer'),
+  ).toBeVisible();
+  expect(steps[2].querySelector('summary')).not.toHaveTextContent(
+    /Nothing was done/,
+  );
+});
+
 it('shows the approval apart from the result, and the wait apart from the run (B235)', () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(0);

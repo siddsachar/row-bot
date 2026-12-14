@@ -3,6 +3,7 @@ import {
   accessibility,
   assertNoOverflow,
   expect,
+  notOn,
   screenshot,
   test,
 } from './evidence';
@@ -19,12 +20,13 @@ import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
  * loopback, the computer's own address). Turning it on is remembered.
  */
 async function stagePush(page: Page) {
-  // A phone's browser that hasn't been asked yet.
-  await page.addInitScript(() =>
-    Object.defineProperty(Notification, 'permission', {
-      get: () => 'default',
-    }),
-  );
+  // A phone's browser that hasn't been asked yet (where it has notifications).
+  await page.addInitScript(() => {
+    if ('Notification' in window)
+      Object.defineProperty(Notification, 'permission', {
+        get: () => 'default',
+      });
+  });
   let subscribed = false;
   await page.route('**/api/access/devices/push', (route: Route) => {
     const method = route.request().method();
@@ -52,6 +54,10 @@ async function stagePush(page: Page) {
 
 /** The browser grants push without a real push service (staged). */
 async function grantPush(page: Page) {
+  notOn(
+    'webkit',
+    'This WebKit build has no Notification API, so push can’t be staged',
+  );
   await page.addInitScript(() => {
     Notification.requestPermission = async () => 'granted';
     Object.defineProperty(ServiceWorkerContainer.prototype, 'ready', {
@@ -127,6 +133,10 @@ for (const phone of PHONES)
     test('one list: This phone’s switch and theme, Row-Bot’s six pages, More settings; Dark is two taps', async ({
       page,
     }, info) => {
+      notOn(
+        'webkit',
+        'This WebKit build has no Notification API, so push can’t be staged',
+      );
       await openHome(page);
       expect(await tapPath(page, [settingsTab(page)])).toBe(1);
       await expect(page).toHaveURL(/\/app-v2\/settings$/);

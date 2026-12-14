@@ -1,4 +1,10 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Table } from 'lucide-react';
 import { copyUnavailableMessage } from '../../platform/clipboard';
 import { CopyGlyph, Hint, IconButton } from '../../ui/primitives';
@@ -13,6 +19,28 @@ import {
 } from './sortable-table';
 
 const COPIED = 'Table copied as CSV.';
+
+/**
+ * Whether a box's content is wider than the box, kept current as either
+ * changes size: a table that scrolls sideways keeps its first column in view.
+ */
+export function useScrollsSideways<T extends HTMLElement>() {
+  const box = useRef<T>(null);
+  const [sideways, setSideways] = useState(false);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const measure = () =>
+      setSideways(element.scrollWidth > element.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
+    return () => observer.disconnect();
+  });
+  return [box, sideways] as const;
+}
 
 /**
  * A table in an answer: a scrolling frame with a sticky header, every column
@@ -36,6 +64,7 @@ export function SortableTable({
 }) {
   const [sort, setSort] = useState<TableSort>(null);
   const [status, setStatus] = useState('');
+  const [scroller, sideways] = useScrollsSideways<HTMLDivElement>();
   const types = useMemo(
     () =>
       headers.map((_, column) =>
@@ -61,7 +90,9 @@ export function SortableTable({
   return (
     <div className="markdown-table" data-tools={copyText ? 'true' : undefined}>
       <div
+        ref={scroller}
         className="markdown-table-scroll"
+        data-sideways={sideways || undefined}
         tabIndex={0}
         role={label ? 'region' : undefined}
         aria-label={label || undefined}

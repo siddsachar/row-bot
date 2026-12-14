@@ -189,6 +189,27 @@ export function Field({
     </label>
   );
 }
+// Whether the last press was a finger. Focus then comes from the app (back to
+// a button once its sheet closes), not from the keyboard, and a label opened
+// by it would sit over the composer until the next tap.
+let touchedLast = false;
+if (typeof document !== 'undefined') {
+  document.addEventListener(
+    'pointerdown',
+    (event) => {
+      touchedLast = event.pointerType === 'touch';
+    },
+    true,
+  );
+  document.addEventListener(
+    'keydown',
+    () => {
+      touchedLast = false;
+    },
+    true,
+  );
+}
+
 export function Hint({
   label,
   shortcut,
@@ -218,13 +239,14 @@ export function Hint({
           // Native focus can scroll a compact drawer after Radix opens the
           // tooltip. Its ancestor-scroll dismissal must not erase a keyboard
           // user's full label while that trigger still owns focus.
+          if (next && touchedLast) return;
           if (next || !focusOwned.current) setOpen(next);
         }}
       >
         <Tooltip.Trigger
           asChild
           onFocus={() => {
-            if (!pointerDown.current) {
+            if (!pointerDown.current && !touchedLast) {
               focusOwned.current = true;
               setFromFocus(true);
               setOpen(true);
@@ -727,6 +749,8 @@ export type IconButtonProps = Omit<
   pressed?: boolean;
   /** Set false only when a surrounding control already shows the label. */
   tooltip?: boolean;
+  /** The tooltip's words when they differ from the name (why a held button waits). */
+  hint?: string;
 };
 
 /** 28px (sm) or 32px (md) icon action on fine pointers, 44px on touch. */
@@ -739,6 +763,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
       variant = 'ghost',
       pressed,
       tooltip = true,
+      hint,
       className = '',
       children,
       ...props
@@ -760,7 +785,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
       </Button>
     );
     return tooltip ? (
-      <Hint label={label} shortcut={shortcut}>
+      <Hint label={hint ?? label} shortcut={shortcut}>
         {button}
       </Hint>
     ) : (

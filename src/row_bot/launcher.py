@@ -59,6 +59,7 @@ from row_bot.brand import (
     APP_STARTUP_TIMEOUT_ENV,
     DEFAULT_DATA_DIR_NAME,
     LAUNCHER_APP_LOG_FILENAME,
+    default_data_dir,
 )
 from row_bot.data_folder_lock import IN_USE_MESSAGE, RESET_IN_USE_MESSAGE, FolderInUse, alone
 from row_bot.data_paths import (
@@ -150,6 +151,18 @@ def _is_ollama_running() -> bool:
 
 def _row_bot_data_dir() -> Path:
     return get_row_bot_data_dir()
+
+
+def _tray_title(state: str) -> str:
+    """The tray icon's tooltip: "Row-Bot — running", naming the profile (its data folder) when it isn't the
+    default one, so several Row-Bots side by side can be told apart."""
+    data = get_row_bot_data_dir(create=False)
+    try:
+        default = data.resolve() == default_data_dir().resolve()
+    except OSError:
+        default = False
+    name = APP_DISPLAY_NAME if default or not data.name else f"{APP_DISPLAY_NAME} ({data.name})"
+    return f"{name} — {state}"
 
 
 # S4: launcher.log starts afresh once it passes this size, the last copies kept as launcher.log.1 (newest) on.
@@ -364,7 +377,9 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
 
 
 def _quit_from_control() -> None:
-    """Quit as the tray's Quit does: `row-bot --quit`, or Windows closing Row-Bot.exe (VF8)."""
+    """Quit as the tray's Quit does: `row-bot --quit`, or Windows closing Row-Bot.exe (VF8). It quits the
+    whole app, so the macOS menu-bar host goes too, as after the window's Quit (R20)."""
+    _APP_QUIT_REQUESTED.set()
     _EXIT_REQUESTED.set()
     tray = _ACTIVE_TRAY
     if tray is not None:
@@ -773,7 +788,7 @@ class _PystrayTrayBackend:
         self._icon = pystray.Icon(
             name=APP_DISPLAY_NAME,
             icon=_get_icon("stopped"),
-            title=f"{APP_DISPLAY_NAME} - stopped",
+            title=_tray_title("stopped"),
             menu=self._build_menu(menu_entries),
         )
         _launch_event("tray_backend_ready", backend=self.backend_name)
@@ -904,7 +919,7 @@ class _MacStatusItemBackend:
         self._menu = self._create_menu(menu_entries)
         self._nsimage = None
         self._icon = _get_icon("stopped")
-        self._title = f"{APP_DISPLAY_NAME} - stopped"
+        self._title = _tray_title("stopped")
 
         try:
             activation_policy = getattr(
@@ -1169,10 +1184,15 @@ def _signed_in_client_url(port: int) -> str:
     Row-Bot starts can't act as the person. Without a sign-in (another launcher's server,
     or the server not answering) the page opens view-only and says how to sign in.
     """
-    url = _client_url_for_port(port)
+    token = _window_sign_in(port)
+    return _client_url_for_port(port) + "#sign-in=" + token if token else _client_url_for_port(port)
+
+
+def _window_sign_in(port: int) -> str:
+    """A one-time sign-in from this launcher's server, quoted for an address; "" without one."""
     secret = _LAUNCH_SECRETS.get(int(port), "")
     if not secret:
-        return url
+        return ""
     request = urllib.request.Request(
         f"{_url_for_port(port)}/api/launcher/sign-in",
         data=b"",
@@ -1186,9 +1206,9 @@ def _signed_in_client_url(port: int) -> str:
             answer = json.loads(response.read(4096).decode("utf-8"))
     except (OSError, ValueError, urllib.error.URLError):
         logger.warning("Could not get a sign-in for the window; it opens view-only")
-        return url
+        return ""
     token = str(answer.get("invitation") or "") if isinstance(answer, dict) else ""
-    return url + "#sign-in=" + quote(token, safe="") if token else url
+    return quote(token, safe="") if token else ""
 
 
 def _warn_deprecated_client_flags(args: object) -> None:
@@ -1237,14 +1257,6 @@ def _is_row_bot_server(
     except (OSError, urllib.error.URLError, TimeoutError):
         return False
     return f'"app":"{APP_PING_ID}"' in data.replace(" ", "").lower()
-
-
-def _find_existing_row_bot_port(start: int = _PORT, max_tries: int = 50) -> int | None:
-    """Return an already-running Row-Bot port in the session range, if any."""
-    for port in range(start, start + max_tries):
-        if _is_port_in_use(port) and _is_row_bot_server(port):
-            return port
-    return None
 
 
 def _find_free_port(start: int = _PORT, max_tries: int = 50) -> int:
@@ -1392,20 +1404,11 @@ def _log_startup_failure_hints(
     logger.error("--- end recovery hints ---")
 
 
-def _select_app_port(preferred: int = _PORT, max_tries: int = 50) -> tuple[int, bool]:
-    """Choose the app port and whether it belongs to an existing Row-Bot."""
-    if not _is_port_in_use(preferred):
-        return preferred, False
-    if _is_row_bot_server(preferred):
-        return preferred, True
-    for port in range(preferred + 1, preferred + max_tries):
-        if not _is_port_in_use(port):
-            return port, False
-        if _is_row_bot_server(port):
-            return port, True
-    raise RuntimeError(
-        f"No free {APP_DISPLAY_NAME} app port found in {preferred}-{preferred + max_tries - 1}"
-    )
+def _select_app_port(preferred: int = _PORT, max_tries: int = 50) -> int:
+    """The app's port: the first free one at or above *preferred*. A port in use is never taken over: its
+    server answers only the launcher that started it (#300) and may be another profile's, and a second start
+    on this data folder is handed to its running launcher before this (``_hand_off_to_running_instance``)."""
+    return _find_free_port(preferred, max_tries)
 
 
 # ── Server subprocess management ───────────────────────────────────────────
@@ -2353,6 +2356,9 @@ def _start_control_server(control_port):
     threading.Thread(target=server.serve_forever, daemon=True, name="buddy-window-control").start()
 
 url, title = sys.argv[1], sys.argv[2]
+# The launcher's one-time sign-in comes in this script's pipe, not on the command line (R5).
+if globals().get("SIGN_IN"):
+    url += "#sign-in=" + SIGN_IN
 _APP_PORT = _port_from_url(url)
 w, h = int(sys.argv[3]), int(sys.argv[4])
 _ICON_PATH = sys.argv[5] if len(sys.argv) > 5 else ""
@@ -2778,10 +2784,13 @@ def _open_window(
         return None
     proc = None
     try:
+        # The one-time sign-in goes in the script's pipe, never on the command line, where any account on
+        # this computer could read it while the window starts (R5).
+        sign_in = _window_sign_in(port)
         args = [
             *_gui_python(),
             "-",
-            _signed_in_client_url(port),
+            _client_url_for_port(port),
             APP_DISPLAY_NAME,
             "1280",
             "900",
@@ -2814,7 +2823,7 @@ def _open_window(
         _end_with_this_launcher(proc)
         if proc.stdin is None:
             raise RuntimeError("Native window script pipe is unavailable")
-        proc.stdin.write(_WINDOW_SCRIPT)
+        proc.stdin.write(f"SIGN_IN = {sign_in!r}\n" + _WINDOW_SCRIPT)
         proc.stdin.close()
         failure = _wait_for_window_ready(proc, ready_file)
         if failure:
@@ -2960,6 +2969,7 @@ class RowBotTray:
             self._restart_child_from_control,
             shutdown_launcher=self._on_quit,
             open_window=self._open_for_second_start,
+            open_browser=self._open_browser_from_control,
             relaunch_launcher=quit_for_relaunch,
             quit_launcher=_quit_from_control,
         )
@@ -2970,6 +2980,13 @@ class RowBotTray:
             control.child_environment(),
         )
         atexit.register(control.stop)
+
+    def _open_browser_from_control(self) -> bool:
+        """The macOS menu-bar app's Open in Browser (R31): as the tray's own; refused while quitting."""
+        if self._quitting:
+            return False
+        threading.Thread(target=self._on_open_browser, daemon=True, name="row-bot-open-browser").start()
+        return True
 
     def _open_for_second_start(self) -> bool:
         """Show Row-Bot for a second start (a shortcut); refuse while quitting."""
@@ -3245,14 +3262,14 @@ class RowBotTray:
             self._refresh_update_ready()
             if self._owns_server and self._server.is_alive:
                 self._icon.icon = _get_icon("running")
-                self._icon.title = f"{APP_DISPLAY_NAME} — running"
+                self._icon.title = _tray_title("running")
                 _crash_logged = False
             elif not self._owns_server and _is_row_bot_server(self._port):
                 self._icon.icon = _get_icon("running")
-                self._icon.title = f"{APP_DISPLAY_NAME} — running"
+                self._icon.title = _tray_title("running")
             else:
                 self._icon.icon = _get_icon("stopped")
-                self._icon.title = f"{APP_DISPLAY_NAME} — stopped"
+                self._icon.title = _tray_title("stopped")
                 # Log once when the server process dies unexpectedly
                 if self._owns_server and not _crash_logged:
                     _crash_logged = True
@@ -3301,39 +3318,35 @@ class RowBotTray:
             duration_ms=round((time.perf_counter() - ollama_started) * 1000.0, 1),
         )
 
-        self._port, already_running = _select_app_port(self._preferred_port)
+        self._port = _select_app_port(self._preferred_port)
         self._server.port = self._port
 
-        if already_running:
-            logger.info("%s already running on port %s", APP_DISPLAY_NAME, self._port)
-            _launch_event("server_already_running", port=self._port)
-        else:
-            server_started = time.perf_counter()
-            self._ensure_launcher_control()
-            self._server.start(self._port, self._host)
-            _launch_event(
-                "server_spawned",
-                port=self._port,
-                host=self._host,
-                pid=self._server._proc.pid if self._server._proc else 0,
-                duration_ms=round((time.perf_counter() - server_started) * 1000.0, 1),
-            )
-            self._owns_server = True
-            _verify_install_when_ready(self._port, self._server)
-            # Register cleanup in case launcher crashes
-            atexit.register(self._server.stop)
+        server_started = time.perf_counter()
+        self._ensure_launcher_control()
+        self._server.start(self._port, self._host)
+        _launch_event(
+            "server_spawned",
+            port=self._port,
+            host=self._host,
+            pid=self._server._proc.pid if self._server._proc else 0,
+            duration_ms=round((time.perf_counter() - server_started) * 1000.0, 1),
+        )
+        self._owns_server = True
+        _verify_install_when_ready(self._port, self._server)
+        # Register cleanup in case launcher crashes
+        atexit.register(self._server.stop)
 
-            # Show splash screen while the server starts up
-            if splash_proc is None and not self._no_splash and _has_display_server():
-                splash_started = time.perf_counter()
-                splash_proc = _show_splash(self._port)
-                _launch_event(
-                    "splash_requested",
-                    port=self._port,
-                    duration_ms=round(
-                        (time.perf_counter() - splash_started) * 1000.0, 1
-                    ),
-                )
+        # Show splash screen while the server starts up
+        if splash_proc is None and not self._no_splash and _has_display_server():
+            splash_started = time.perf_counter()
+            splash_proc = _show_splash(self._port)
+            _launch_event(
+                "splash_requested",
+                port=self._port,
+                duration_ms=round(
+                    (time.perf_counter() - splash_started) * 1000.0, 1
+                ),
+            )
 
         # Start the status-polling thread
         poller = threading.Thread(target=self._poll_loop, daemon=True, name="tray-poll")
@@ -3591,7 +3604,7 @@ def _run_direct(args: argparse.Namespace) -> None:
     )
 
     preferred = parse_app_port(args.port, default=_PORT)
-    port, already_running = _select_app_port(preferred)
+    port = _select_app_port(preferred)
     server = _RowBotProcess(port, host=resolved_host)
     _set_process_launch_environment(
         server,
@@ -3638,6 +3651,14 @@ def _run_direct(args: argparse.Namespace) -> None:
         threading.Thread(target=_show_window, daemon=True, name="row-bot-open-again").start()
         return True
 
+    def _browser_again() -> bool:
+        # Signed in: only this launcher holds the server's secret (R31). Refused while quitting.
+        if _EXIT_REQUESTED.is_set():
+            return False
+        threading.Thread(target=_open_in_browser, args=(port,), daemon=True,
+                         name="row-bot-open-browser").start()
+        return True
+
     def _restart_direct_child() -> None:
         if not owns_server or not restart_lock.acquire(blocking=False):
             return
@@ -3657,47 +3678,43 @@ def _run_direct(args: argparse.Namespace) -> None:
         finally:
             restart_lock.release()
 
-    if already_running:
-        logger.info("%s already running on port %s", APP_DISPLAY_NAME, port)
-        _launch_event("server_already_running", port=port)
-    else:
-        server_started = time.perf_counter()
-        launcher_control = LauncherControlServer(
-            _restart_direct_child,
-            open_window=None if (args.server or args.no_open) else _show_again,
-            relaunch_launcher=quit_for_relaunch,
-            quit_launcher=_quit_from_control,
-        )
-        launcher_control.start()
-        _set_process_launch_environment(server, launcher_control.child_environment())
-        server.start(port, resolved_host)
+    server_started = time.perf_counter()
+    launcher_control = LauncherControlServer(
+        _restart_direct_child,
+        open_window=None if (args.server or args.no_open) else _show_again,
+        open_browser=None if args.server else _browser_again,
+        relaunch_launcher=quit_for_relaunch,
+        quit_launcher=_quit_from_control,
+    )
+    launcher_control.start()
+    _set_process_launch_environment(server, launcher_control.child_environment())
+    server.start(port, resolved_host)
+    _launch_event(
+        "server_spawned",
+        port=port,
+        host=resolved_host,
+        pid=server._proc.pid if server._proc else 0,
+        duration_ms=round((time.perf_counter() - server_started) * 1000.0, 1),
+    )
+    owns_server = True
+    _verify_install_when_ready(port, server)
+    atexit.register(server.stop)
+    if (
+        splash_proc is None
+        and not args.no_splash
+        and _has_display_server()
+        and not args.server
+    ):
+        splash_started = time.perf_counter()
+        splash_proc = _show_splash(port)
         _launch_event(
-            "server_spawned",
+            "splash_requested",
             port=port,
-            host=resolved_host,
-            pid=server._proc.pid if server._proc else 0,
-            duration_ms=round((time.perf_counter() - server_started) * 1000.0, 1),
+            duration_ms=round((time.perf_counter() - splash_started) * 1000.0, 1),
         )
-        owns_server = True
-        _verify_install_when_ready(port, server)
-        atexit.register(server.stop)
-        if (
-            splash_proc is None
-            and not args.no_splash
-            and _has_display_server()
-            and not args.server
-        ):
-            splash_started = time.perf_counter()
-            splash_proc = _show_splash(port)
-            _launch_event(
-                "splash_requested",
-                port=port,
-                duration_ms=round((time.perf_counter() - splash_started) * 1000.0, 1),
-            )
 
-    wait_process = server if owns_server else None
     wait_started = time.perf_counter()
-    if not _wait_for_server(port, server=wait_process):
+    if not _wait_for_server(port, server=server):
         if launcher_control is not None:
             launcher_control.stop()
         _stop_launcher_helper(splash_proc, name="splash_tk")

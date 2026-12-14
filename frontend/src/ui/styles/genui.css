@@ -13,6 +13,8 @@
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-panel);
   background: var(--surface);
+  /* What a sticky cell is filled with, so scrolled cells don't show through. */
+  --genui-fill: var(--surface);
   box-shadow: var(--shadow-raised);
   color: var(--text-primary);
   font-size: var(--type-size-body);
@@ -74,6 +76,7 @@
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--surface-raised);
+  --genui-fill: var(--surface-raised);
 }
 /* A card in a card stays flat: one level of chrome is enough. */
 .genui-card .genui-card {
@@ -556,6 +559,13 @@
 .genui-breakdown-total strong {
   font-variant-numeric: tabular-nums;
 }
+.genui-breakdown-moved {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-13);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
 
 .genui-timeline {
   display: grid;
@@ -792,6 +802,32 @@
 button.genui-product-photo {
   cursor: zoom-in;
 }
+/* A photo on its way shimmers, with a turning mark, so it reads as loading, not as a blank box (R29). */
+.genui-product-photo[data-state='loading'] {
+  background: linear-gradient(
+    90deg,
+    var(--surface-sunken) 20%,
+    var(--surface-pressed) 50%,
+    var(--surface-sunken) 80%
+  );
+  background-size: 200% 100%;
+  animation: genui-shimmer 1.4s linear infinite;
+}
+.genui-product-photo[data-state='loading'] > svg {
+  color: var(--text-muted);
+  animation: genui-photo-spin 0.9s linear infinite;
+}
+@keyframes genui-photo-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .genui-product-photo[data-state='loading'],
+  .genui-product-photo[data-state='loading'] > svg {
+    animation: none;
+  }
+}
 button.genui-product-photo:focus-visible {
   outline: 2px solid var(--accent-solid);
   outline-offset: 2px;
@@ -880,6 +916,10 @@ button.genui-product-photo:focus-visible {
 }
 .genui-gallery .genui-product-photo {
   width: min(100%, 72vh);
+}
+/* A photo shown takes its own shape; one still loading, or that couldn't be fetched, keeps the card's
+   square and its fill instead of an empty line. */
+.genui-gallery .genui-product-photo:not([data-state]) {
   aspect-ratio: auto;
   background: transparent;
 }
@@ -943,6 +983,22 @@ button.genui-product-photo:focus-visible {
   border-radius: 50%;
   background: var(--accent-solid);
   vertical-align: middle;
+}
+/* Scrolling sideways, the row names stay in view (R30). */
+.genui-compare[data-sideways] tbody th,
+.genui-compare[data-sideways] thead td {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--genui-fill, var(--surface));
+  box-shadow: inset -1px 0 0 var(--border-hairline);
+}
+.genui-compare[data-sideways] tr[data-differs] th {
+  background: color-mix(
+    in srgb,
+    var(--accent-solid) 9%,
+    var(--genui-fill, var(--surface))
+  );
 }
 .genui-compare-wrap {
   display: grid;

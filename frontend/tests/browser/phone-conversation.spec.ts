@@ -1,5 +1,11 @@
 import type { Locator, Page } from '@playwright/test';
-import { assertNoOverflow, expect, screenshot, test } from './evidence';
+import {
+  assertNoOverflow,
+  expect,
+  onlyInChromium,
+  screenshot,
+  test,
+} from './evidence';
 import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
 import { fixtureHeaders } from './surface-helpers';
 
@@ -18,6 +24,9 @@ const CHAT = '/app-v2/conversations/b1-workshop-chat';
 
 /** A finger resting on the element, or moving `drift` px as it would to scroll. */
 async function press(page: Page, target: Locator, drift = 0): Promise<void> {
+  onlyInChromium(
+    'Touch gestures go through a CDP session, which only Chromium has',
+  );
   const box = (await target.boundingBox())!;
   const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const touch = await page.context().newCDPSession(page);
@@ -173,6 +182,7 @@ for (const phone of PHONES)
     test('only the newest answer and your last message keep icons; an older one opens its actions with a long-press', async ({
       page,
     }, info) => {
+      onlyInChromium('Clipboard permissions are granted in Chromium only');
       await page
         .context()
         .grantPermissions(['clipboard-read', 'clipboard-write']);
