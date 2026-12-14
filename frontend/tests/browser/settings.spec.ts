@@ -319,9 +319,12 @@ test('Owner-review Settings shell keeps every routed owner in one grouped respon
   }
 
   // Legacy ids and moved pages land on their new page and row.
-  // Accounts and channels are apps: their old links open the app.
+  // Accounts and channels are apps: their old links open the app, and one
+  // not set up yet opens straight into its setup.
   await page.goto('/app-v2/settings/google');
-  await expect(page).toHaveURL(/\/app-v2\/settings\/apps\/google$/);
+  await expect(page).toHaveURL(
+    /\/app-v2\/settings\/apps\/item\?id=builtin%3Aaccount%3Agoogle&edit=1$/,
+  );
   await page.goto('/app-v2/settings/wiki');
   await expect(page).toHaveURL(/\/app-v2\/settings\/knowledge#wiki-vault$/);
   await page.goto('/app-v2/settings/utilities');
@@ -504,12 +507,20 @@ test('Channels Plugins and Skills keep reviewed local settings through the real 
   await expect(channel).toBeVisible();
   // Scoped to this one channel, its settings are open already.
   await expect(channel).toHaveJSProperty('open', true);
+  // One Connect saves what was entered, then starts it once it can (audit #3).
   await channel.getByLabel(/^Local label/).fill('browser-local');
   await channel
-    .getByRole('button', { name: 'Save Local label', exact: true })
+    .getByRole('button', {
+      name: 'Connect Synthetic local channel',
+      exact: true,
+    })
     .click();
+  // The label is saved; the fixture's synthetic adapter can't start, and says so.
   await expect(
-    channels.getByText('Channel action completed.', { exact: true }),
+    channels.getByText(
+      'The adapter reported that it did not start. Review its configuration.',
+      { exact: true },
+    ),
   ).toBeVisible();
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });

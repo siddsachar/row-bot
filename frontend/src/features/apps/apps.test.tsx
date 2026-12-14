@@ -2011,7 +2011,7 @@ it('says an Outlook account works through the person’s own Microsoft app, neve
   expect(screen.queryByText(/sign-in or key/)).toBeNull();
 });
 
-it('sets up a built-in way in its own settings, scoped to it, with no plan of its own', async () => {
+it('opens a built-in way not set up yet straight into its own settings, with no plan of its own, and Back to the library', async () => {
   const google = entry({
     id: 'builtin:account:google',
     kind: 'builtin',
@@ -2056,12 +2056,14 @@ it('sets up a built-in way in its own settings, scoped to it, with no plan of it
       reviewInstallPlan: vi.fn(),
     },
   );
-  expect(await screen.findByText('Built in')).toBeVisible();
-  expect(screen.getByText('Built in · Row-Bot · Recommended')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Set up' }));
+  // Its page would hold only Overview and Set up: setup opens at once.
   expect(
     await screen.findByText('Editor for builtin:account:google'),
   ).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Back' })).toHaveAttribute(
+    'href',
+    '/settings/apps',
+  );
   expect(controller.reviewInstallPlan).not.toHaveBeenCalled();
 });
 

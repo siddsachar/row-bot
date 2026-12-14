@@ -265,3 +265,15 @@ def test_the_title_call_is_counted_as_a_title_for_its_conversation(platform, nam
     with closing(sqlite3.connect(tmp_path / "ledger" / "usage.db")) as connection:
         rows = connection.execute("SELECT purpose, thread_id, input_tokens, output_tokens FROM model_usage").fetchall()
     assert rows == [("title", CONVERSATION, 90, 6)]
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("1. Plan\n1. Draft\n1. Review", "Plan Draft Review"),
+    ("## Release notes\n- [x] Fix the menu\n* Ship it", "Release notes Fix the menu Ship it"),
+    ("```python\nprint('hi')\n```\n> Why does this print?", "print('hi') Why does this print?"),
+    ("2026 was a good year", "2026 was a good year"),
+])
+def test_the_first_words_name_leaves_out_the_markdown_that_starts_lines(platform, naming, text, expected):
+    naming.error = RuntimeError("Synthetic provider failure")  # the first-words name stays
+    settle(platform, submit(platform, ScriptedAgentStream(reply("An answer.")), "first", text))
+    assert title(platform) == expected

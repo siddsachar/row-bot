@@ -5,6 +5,7 @@ import type { ContextType } from 'react';
 import { RuntimeContext } from '../../runtime';
 import {
   CardActionsContext,
+  cardOf,
   liveCards,
   TranscriptCards,
   tracedCards,
@@ -58,6 +59,8 @@ function actions(resource: ResourceView | null = view): CardActions {
     remove: vi.fn(async () => {}),
     connect: vi.fn(),
     continueWith: vi.fn(),
+    notNow: vi.fn(),
+    computerUseReady: vi.fn(),
   };
 }
 
@@ -244,6 +247,19 @@ it('a folder the person had reads Using, and Undo only takes it out of the chat 
   ).toBeVisible();
 });
 
+it('shows computer use’s setup as its own card, with nothing pressed for the person', () => {
+  const card = cardOf(
+    { kind: 'computer_use_setup' } as Parameters<typeof cardOf>[0],
+    'call-7',
+  );
+  expect(card).toEqual({ kind: 'computer_use', callId: 'call-7' });
+  const value = actions();
+  renderCards(value, [card!]);
+  const shown = screen.getByRole('region', { name: 'Set up computer use' });
+  expect(shown).toHaveTextContent('Only you can do these steps');
+  expect(value.computerUseReady).not.toHaveBeenCalled();
+});
+
 it('offers Connect for an account the work needs', () => {
   const value = actions();
   renderCards(value, [
@@ -251,6 +267,20 @@ it('offers Connect for an account the work needs', () => {
   ]);
   fireEvent.click(screen.getByRole('button', { name: 'Connect Google' }));
   expect(value.connect).toHaveBeenCalledWith('accounts', 'google');
+});
+
+it('offers to connect a model provider, or Not now', () => {
+  const value = actions();
+  renderCards(value, [
+    { kind: 'connect', target: 'openai', label: 'OpenAI API', page: 'models' },
+  ]);
+  const card = screen.getByRole('group', { name: 'Connect OpenAI API' });
+  expect(card).toHaveTextContent('Your key never appears in this chat');
+  fireEvent.click(screen.getByRole('button', { name: 'Connect OpenAI API' }));
+  expect(value.connect).toHaveBeenCalledWith('models', 'openai');
+  fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+  expect(value.notNow).toHaveBeenCalledTimes(1);
+  expect(value.continueWith).not.toHaveBeenCalled();
 });
 
 const specialization = {
