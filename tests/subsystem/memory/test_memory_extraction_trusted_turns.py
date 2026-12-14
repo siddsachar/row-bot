@@ -82,7 +82,10 @@ def _web_search(call_id: str, text: str) -> list:
 
 
 def _saved(kg) -> str:
-    return json.dumps(kg.list_entities(limit=1000), default=str)
+    """What was saved, without the ids and times the store makes up: a random id once held "4321" (CI, 13 Dec)."""
+    made_up = {"id", "created_at", "updated_at"}
+    return json.dumps([{key: value for key, value in entity.items() if key not in made_up}
+                       for entity in kg.list_entities(limit=1000)], default=str)
 
 
 # ── The rule, end to end ─────────────────────────────────────────────────────

@@ -93,7 +93,7 @@ _VIEW_ONLY_CHANGES = re.compile(
     r"|conversations/[^/]+/subscriptions"
     r"|subscriptions/[^/]+(?:/ack)?"
     r"|native/(?:attest|authorize|revoke|selections/complete|terminal/open|terminal/external"
-    r"|attachments/[^/]+))"
+    r"|attachments/[^/]+)|attachments/[^/]+/frame)"
 )
 PLUGIN_WEBHOOK_PATH = re.compile(
     r"/plugin-webhooks/[a-z][a-z0-9\-]{1,63}/[a-z0-9][a-z0-9_-]{0,63}"

@@ -1931,6 +1931,54 @@ it('lists two skills for one app by their own names, never twice as the app', as
   expect(screen.queryByRole('link', { name: /^GitHub/ })).toBeNull();
 });
 
+it('folds ready built-in skills into one row after your own, and keeps one needing attention in view', async () => {
+  const mineSkill = (id: string, name: string, fields = {}) =>
+    entry({
+      id: `skill:${id}`,
+      kind: 'skill',
+      name,
+      method: '',
+      installed: true,
+      enabled: true,
+      lifecycle: 'installed',
+      readiness: 'ready',
+      next_action: { kind: 'none', label: '' },
+      ...fields,
+    });
+  show('/settings/skills', {
+    integrationItems: vi.fn(async (options: { scope?: string }) =>
+      page(
+        options.scope === 'installed'
+          ? [
+              mineSkill('weekly', 'Weekly review', { source: 'user' }),
+              mineSkill('pdf', 'PDF', { source: 'builtin' }),
+              mineSkill('docx', 'Word documents', { source: 'bundled' }),
+              mineSkill('xlsx', 'Spreadsheets', {
+                source: 'builtin',
+                readiness: 'needs_setup',
+              }),
+            ]
+          : [],
+      ),
+    ),
+  });
+  const yours = await screen.findByRole('region', { name: 'Your skills' });
+  expect(
+    within(yours).getByRole('link', { name: /^Weekly review/ }),
+  ).toBeVisible();
+  // One needing setup stays among yours; the ready built-ins fold away.
+  expect(
+    within(yours).getByRole('link', { name: /^Spreadsheets/ }),
+  ).toBeVisible();
+  expect(within(yours).queryByRole('link', { name: /^PDF/ })).toBeNull();
+  const fold = screen.getByText('2 built-in skills').closest('details')!;
+  expect(fold).not.toHaveAttribute('open');
+  expect(within(fold).getByRole('link', { name: /^PDF/ })).toBeInTheDocument();
+  expect(
+    within(fold).getByRole('link', { name: /^Word documents/ }),
+  ).toBeInTheDocument();
+});
+
 it('names a built-in way as itself, not as the app it is one way to', async () => {
   const account = entry({
     id: 'builtin:account:github',
@@ -2011,7 +2059,7 @@ it('says an Outlook account works through the person’s own Microsoft app, neve
   expect(screen.queryByText(/sign-in or key/)).toBeNull();
 });
 
-it('sets up a built-in way in its own settings, scoped to it, with no plan of its own', async () => {
+it('opens a built-in way not set up yet straight into its own settings, with no plan of its own, and Back to the library', async () => {
   const google = entry({
     id: 'builtin:account:google',
     kind: 'builtin',
@@ -2056,12 +2104,14 @@ it('sets up a built-in way in its own settings, scoped to it, with no plan of it
       reviewInstallPlan: vi.fn(),
     },
   );
-  expect(await screen.findByText('Built in')).toBeVisible();
-  expect(screen.getByText('Built in · Row-Bot · Recommended')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Set up' }));
+  // Its page would hold only Overview and Set up: setup opens at once.
   expect(
     await screen.findByText('Editor for builtin:account:google'),
   ).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Back' })).toHaveAttribute(
+    'href',
+    '/settings/apps',
+  );
   expect(controller.reviewInstallPlan).not.toHaveBeenCalled();
 });
 

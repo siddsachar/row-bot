@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import contextvars
+import json
 from dataclasses import replace
 
 import pytest
@@ -255,6 +256,81 @@ def test_an_overflow_with_nothing_to_compact_is_not_retried(monkeypatch) -> None
         _model_call(conversation, model)
 
     assert len(model.seen) == 1 and summaries == []
+
+
+# F2 (13 Dec): OpenRouter's "Provider returned error" over CoreWeave's own reply. The request plus the reply it
+# asked for was over the window, while Row-Bot, calibrated low from billed usage, never compacted.
+UPSTREAM_WINDOW = 200_000
+UPSTREAM_REPLY = 60_000  # the reply the request asks for, more than the 20,000 Row-Bot keeps free for it
+
+
+class _UpstreamWindow(FakeMessagesListChatModel):
+    """A router's upstream that counts every token Row-Bot estimates, plus the reply asked for, against its window;
+    refuses as CoreWeave did through OpenRouter, in the words the custom-endpoint transport raises."""
+
+    seen: list = []
+    reply: int = UPSTREAM_REPLY
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        from types import SimpleNamespace
+
+        from row_bot.providers.transports.openai_compatible import _raise_for_status
+
+        self.seen.append(list(messages))
+        actual = agent._count_prepared_tokens(list(messages), ()) + self.reply
+        if actual > UPSTREAM_WINDOW:
+            raw = json.dumps({"message": "Invalid request", "type": "Bad Request", "code": 400, "details": {
+                "type": "context_length", "limit": UPSTREAM_WINDOW, "actual": actual}}, separators=(",", ":"))
+            body = {"error": {"message": "Provider returned error", "code": 400,
+                              "metadata": {"raw": raw, "provider_name": "CoreWeave"}}}
+            _raise_for_status(SimpleNamespace(status_code=400, json=lambda: body), {"display_name": "row-bot run"})
+        return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+
+def _calibrated_low_conversation(monkeypatch, *, questions: int = 4) -> AgentConversation:
+    """Long turns behind a policy that compacts near a 200K window, its estimate calibrated at half."""
+    from row_bot import context_calibration
+
+    context_calibration.reset_for_tests()
+    context_calibration.observe("openai", MODEL_REF, estimated=100_000, reported=50_000)
+    conversation = AgentConversation(agent, monkeypatch, context_window=UPSTREAM_WINDOW, usable=180_000,
+                                     compact_at=167_000)
+    for number in range(1, questions + 1):
+        conversation.say(f"Question {number}: " + "detail " * 34_000)
+        conversation.request()
+        conversation.answer(f"Answer {number}.")
+    conversation.say("Question 5: and the totals?")
+    return conversation
+
+
+def test_an_upstream_refusal_as_too_long_is_recovered_with_a_request_that_fits(monkeypatch) -> None:
+    conversation = _calibrated_low_conversation(monkeypatch)
+    summaries = _summarizer(monkeypatch)
+    model = _UpstreamWindow(responses=[AIMessage(content="The totals are 42.", id="ai-answer")], seen=[])
+
+    answer = _model_call(conversation, model)
+
+    assert answer.content == "The totals are 42."
+    first, retry = model.seen
+    assert not _summarized(first), "calibrated at half, Row-Bot sent it whole"
+    assert agent._count_prepared_tokens(first, ()) + UPSTREAM_REPLY > UPSTREAM_WINDOW
+    assert len(summaries) == 1 and _summarized(retry)
+    assert agent._count_prepared_tokens(retry, ()) + UPSTREAM_REPLY < UPSTREAM_WINDOW, "the turn and its reply fit"
+    assert "Question 5: and the totals?" in str(retry[-1].content)
+
+
+def test_an_upstream_refusal_that_stays_too_long_ends_with_the_providers_reason(monkeypatch) -> None:
+    conversation = _calibrated_low_conversation(monkeypatch)
+    summaries = _summarizer(monkeypatch)
+    # Asks for a reply as large as the window: no compaction makes room.
+    model = _UpstreamWindow(responses=[AIMessage(content="unused")], seen=[], reply=UPSTREAM_WINDOW)
+
+    with pytest.raises(RuntimeError) as raised:
+        _model_call(conversation, model)
+
+    assert len(model.seen) == 2 and len(summaries) == 1, "one recovery, no loop"
+    assert '"type":"context_length"' in str(raised.value) and "CoreWeave" in str(raised.value)
+    assert '"type":"context_length"' in agent._friendly_api_error(str(raised.value))
 
 
 def test_chat_only_compacts_and_asks_again_after_an_overflow(monkeypatch) -> None:

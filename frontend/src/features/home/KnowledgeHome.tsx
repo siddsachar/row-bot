@@ -343,6 +343,12 @@ function KnowledgeSearch({
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  // Leaving the search closes its suggestions a moment later (a click on one lands first); coming back cancels it.
+  const closing = useRef<number | undefined>(undefined);
+  const reopen = () => {
+    window.clearTimeout(closing.current);
+    setOpen(true);
+  };
   const [saved, setSaved] = useState<{
     query: string;
     items: EntitySummary[];
@@ -460,10 +466,12 @@ function KnowledgeSearch({
         onChange={(event) => {
           setQuery(event.currentTarget.value);
           setActive(0);
-          setOpen(true);
+          reopen();
         }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => window.setTimeout(() => setOpen(false), 120)}
+        onFocus={reopen}
+        onBlur={() => {
+          closing.current = window.setTimeout(() => setOpen(false), 120);
+        }}
         onKeyDown={keyDown}
       />
       {query && matches.length === 0 && open && (
