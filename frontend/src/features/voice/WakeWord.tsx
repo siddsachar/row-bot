@@ -5,11 +5,13 @@ import { useOptionalRuntime, useRuntime } from '../../runtime';
 import { useBackgroundReady } from '../../shell-settled';
 import { usePhone } from '../../ui/on-your-computer';
 import { Button, Hint, IconButton } from '../../ui/primitives';
+import { answerBuddyTalk } from '../buddy/talk';
 import {
   WakeListener,
   announceWakeWord,
   setWakeListener,
   useWakeWord,
+  openChatVoice,
   useWakeWordEnabled,
   wakeOpenChat,
   type WakeSnapshot,
@@ -78,6 +80,8 @@ function WakeWordListening({
   }, [available, controller]);
   const newChat = useRef(startInNewChat);
   newChat.current = startInNewChat;
+  // The desktop pet's Talk starts voice in the chat this window shows.
+  useEffect(() => answerBuddyTalk(openChatVoice), []);
   useEffect(() => {
     if (!available || !enabled) return;
     const listener = new WakeListener({

@@ -1,4 +1,4 @@
-"""Hold a desktop hotkey to talk (push to talk), in the Windows desktop app.
+"""Hold a desktop hotkey to talk (push to talk), in the Windows and macOS desktop apps.
 
 Off by default. The page arms it only while a push-to-talk voice session is
 open in a desktop window and the person chose a key on this computer; the
@@ -9,15 +9,18 @@ apps.
 Windows: ``RegisterHotKey`` for exactly the chosen combination, on its own
 thread with its own message queue (no keyboard hook, so no other keystroke is
 ever seen), then ``GetAsyncKeyState`` of that one key until it is released.
-macOS is not offered yet: its permission-free hotkey (Carbon's
-``RegisterEventHotKey``) needs the app's main run loop, which a follow-up
-wires and checks on a Mac.
+
+macOS: Carbon's ``RegisterEventHotKey`` for exactly that combination, which
+needs no permission and sees no other keystroke. It is registered on the app's
+main run loop (where Carbon delivers it), and its pressed and released events
+say when the key is held.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import queue
 import sys
 import threading
 import time
@@ -104,6 +107,184 @@ class _Windows:
     def wake(self) -> None:
         if self._thread:
             self._user32.PostThreadMessageW(self._thread, _WM_QUIT, 0, 0)
+
+
+# macOS: the same keys as Carbon key codes and modifier flags.
+_MAC_KEYS = {_VK_SPACE: 49, _VK_F13: 105}
+_MAC_MODIFIERS = ((_MOD_CONTROL, 0x1000), (_MOD_ALT, 0x0800), (_MOD_SHIFT, 0x0200))
+_MAC_PRESSED = 5  # kEventHotKeyPressed
+_MAC_RELEASED = 6  # kEventHotKeyReleased
+
+
+class Carbon(Protocol):
+    """The few Carbon calls a hotkey needs (``_CarbonLibrary``, or a fake in tests)."""
+
+    def install(self, on_event: Callable[[int], None]) -> Any: ...
+    def register(self, code: int, modifiers: int) -> Any: ...
+    def unregister(self, hotkey: Any) -> None: ...
+    def remove(self, handler: Any) -> None: ...
+
+
+class _MacOS:
+    """A Carbon hotkey: registered on the main run loop, its pressed and released events queued here."""
+
+    def __init__(self, on_main: Callable[[Callable[[], Any]], Any], carbon: Carbon | None = None) -> None:
+        self._on_main = on_main
+        self._carbon = carbon if carbon is not None else _CarbonLibrary()
+        self._events: queue.Queue[str] = queue.Queue()
+        self._down = False
+        self._handler: Any = None
+        self._hotkey: Any = None
+
+    def _heard(self, kind: int) -> None:
+        if kind == _MAC_PRESSED:
+            self._events.put("pressed")
+        elif kind == _MAC_RELEASED:
+            self._events.put("released")
+
+    def register(self, modifiers: int, key: int) -> bool:
+        code = _MAC_KEYS.get(key)
+        if code is None:
+            return False
+        flags = sum(mac for windows, mac in _MAC_MODIFIERS if modifiers & windows)
+
+        def work() -> bool:
+            self._handler = self._carbon.install(self._heard)
+            self._hotkey = self._carbon.register(code, flags)
+            if self._hotkey is None:
+                self._carbon.remove(self._handler)
+                self._handler = None
+            return self._hotkey is not None
+
+        return bool(self._on_main(work))
+
+    def wait_pressed(self) -> bool:
+        while True:
+            event = self._events.get()
+            if event == "wake":
+                return False
+            if event == "pressed":
+                self._down = True
+                return True
+
+    def is_down(self, key: int) -> bool:
+        while True:
+            try:
+                event = self._events.get_nowait()
+            except queue.Empty:
+                return self._down
+            if event == "released":
+                self._down = False
+            elif event == "wake":
+                self._events.put("wake")
+                return False
+
+    def unregister(self) -> None:
+        hotkey, handler = self._hotkey, self._handler
+        self._hotkey = self._handler = None
+
+        def work() -> None:
+            if hotkey is not None:
+                self._carbon.unregister(hotkey)
+            if handler is not None:
+                self._carbon.remove(handler)
+
+        self._on_main(work)
+
+    def wake(self) -> None:
+        self._events.put("wake")
+
+
+class _CarbonLibrary:
+    """Carbon through ctypes (macOS only; checked on a Mac, not in the deterministic lanes)."""
+
+    _KEYBOARD = 0x6B657962  # 'keyb'
+    _SIGNATURE = 0x52424F54  # 'RBOT'
+
+    def __init__(self) -> None:
+        import ctypes
+
+        self._ctypes = ctypes
+        self._lib = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+
+        class EventTypeSpec(ctypes.Structure):
+            _fields_ = [("eventClass", ctypes.c_uint32), ("eventKind", ctypes.c_uint32)]
+
+        class EventHotKeyID(ctypes.Structure):
+            _fields_ = [("signature", ctypes.c_uint32), ("id", ctypes.c_uint32)]
+
+        self._spec = EventTypeSpec
+        self._id = EventHotKeyID
+        self._callback_type = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+        self._lib.GetApplicationEventTarget.restype = ctypes.c_void_p
+        self._lib.GetEventKind.argtypes = [ctypes.c_void_p]
+        self._lib.GetEventKind.restype = ctypes.c_uint32
+        self._lib.InstallEventHandler.argtypes = [ctypes.c_void_p, self._callback_type, ctypes.c_ulong,
+                                                  ctypes.POINTER(EventTypeSpec), ctypes.c_void_p,
+                                                  ctypes.POINTER(ctypes.c_void_p)]
+        self._lib.RegisterEventHotKey.argtypes = [ctypes.c_uint32, ctypes.c_uint32, EventHotKeyID, ctypes.c_void_p,
+                                                  ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
+        self._lib.UnregisterEventHotKey.argtypes = [ctypes.c_void_p]
+        self._lib.RemoveEventHandler.argtypes = [ctypes.c_void_p]
+        self._callbacks: dict[int, Any] = {}
+
+    def install(self, on_event: Callable[[int], None]) -> Any:
+        ctypes = self._ctypes
+
+        def handle(_call: Any, event: Any, _data: Any) -> int:
+            try:
+                on_event(int(self._lib.GetEventKind(event)))
+            except Exception:
+                logger.debug("Voice hotkey event failed", exc_info=True)
+            return 0
+
+        callback = self._callback_type(handle)
+        specs = (self._spec * 2)(self._spec(self._KEYBOARD, _MAC_PRESSED), self._spec(self._KEYBOARD, _MAC_RELEASED))
+        handler = ctypes.c_void_p()
+        status = self._lib.InstallEventHandler(self._lib.GetApplicationEventTarget(), callback, 2, specs, None,
+                                               ctypes.byref(handler))
+        if status != 0:
+            return None
+        self._callbacks[handler.value or 0] = callback  # Kept alive while installed.
+        return handler.value
+
+    def register(self, code: int, modifiers: int) -> Any:
+        ctypes = self._ctypes
+        hotkey = ctypes.c_void_p()
+        status = self._lib.RegisterEventHotKey(code, modifiers, self._id(self._SIGNATURE, 1),
+                                               self._lib.GetApplicationEventTarget(), 0, ctypes.byref(hotkey))
+        return hotkey.value if status == 0 else None
+
+    def unregister(self, hotkey: Any) -> None:
+        self._lib.UnregisterEventHotKey(hotkey)
+
+    def remove(self, handler: Any) -> None:
+        if handler is not None:
+            self._lib.RemoveEventHandler(handler)
+            self._callbacks.pop(handler, None)
+
+
+def _on_cocoa_main(work: Callable[[], Any]) -> Any:
+    """Run *work* on the app's main thread (Cocoa's run loop) and return what it returned."""
+
+    from Foundation import NSThread  # type: ignore[import-not-found]
+    from PyObjCTools import AppHelper  # type: ignore[import-not-found]
+
+    if NSThread.isMainThread():
+        return work()
+    done = threading.Event()
+    result: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            result["value"] = work()
+        except Exception:
+            logger.warning("Voice hotkey could not be set on the main thread", exc_info=True)
+        finally:
+            done.set()
+
+    AppHelper.callAfter(run)
+    return result.get("value") if done.wait(ARM_WAIT_SECONDS) else None
 
 
 class HoldHotkey:
@@ -195,17 +376,17 @@ _SHARED: HoldHotkey | None = None
 
 
 def supported() -> bool:
-    return sys.platform == "win32"
+    return sys.platform in {"win32", "darwin"}
 
 
 def shared_hotkey() -> HoldHotkey | None:
-    """The process's hotkey on Windows; None where it isn't offered."""
+    """The process's hotkey on Windows and macOS; None where it isn't offered."""
 
     global _SHARED
     if not supported():
         return None
     if _SHARED is None:
-        _SHARED = HoldHotkey(_Windows)
+        _SHARED = HoldHotkey(_Windows if sys.platform == "win32" else (lambda: _MacOS(_on_cocoa_main)))
     return _SHARED
 
 

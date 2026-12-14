@@ -12,6 +12,8 @@ import {
   ArrowUp,
   CircleStop,
   EyeOff,
+  Mic,
+  MicOff,
   PanelLeft,
   Play,
   ShieldAlert,
@@ -28,6 +30,8 @@ import { resolveApproval } from '../features/shell/resolve-approval';
 import { approvalQuestion, keyArgument } from '../features/shell/tool-activity';
 import { IconButton } from '../ui/primitives';
 import { useGlobalBuddy } from '../features/buddy/use-global-buddy';
+import { buddyListening } from '../features/buddy/living/voice';
+import { askToTalk } from '../features/buddy/talk';
 import {
   avatarActivity,
   isLive,
@@ -99,6 +103,7 @@ export default function BuddyOverlay({
   }, [controller, ready, target]);
 
   const id = state.selectedConversationId;
+  const listening = useListening();
   const conversation =
     (state.conversation?.id === id ? state.conversation : null) ??
     state.conversations.find((row) => row.id === id) ??
@@ -347,6 +352,20 @@ export default function BuddyOverlay({
         'noopener',
       );
   }
+  // Talk where Buddy is (WP7): Row-Bot's window starts Row-Bot Voice in this chat with its own
+  // microphone and checks; when it shows another chat, it opens this one and starts there.
+  async function talk() {
+    if (!id) return;
+    if (listening) {
+      await askToTalk(id, 'end');
+      return;
+    }
+    const answer = await askToTalk(id);
+    if (answer === 'started') return;
+    await openFullThread();
+    await new Promise((resolve) => window.setTimeout(resolve, 800));
+    await askToTalk(id);
+  }
   async function placement(action: 'dock' | 'hide') {
     const result = await platform.buddyPlacement(action);
     if (result.status !== 'ok')
@@ -586,6 +605,19 @@ export default function BuddyOverlay({
           role="toolbar"
           aria-label="Buddy actions"
         >
+          <IconButton
+            size="sm"
+            label={listening ? 'End voice' : 'Talk to Row-Bot'}
+            pressed={listening}
+            disabled={!id}
+            onClick={() => void talk()}
+          >
+            {listening ? (
+              <MicOff size={15} aria-hidden />
+            ) : (
+              <Mic size={15} aria-hidden />
+            )}
+          </IconButton>
           <IconButton
             size="sm"
             label="Open full thread"
@@ -844,4 +876,14 @@ export default function BuddyOverlay({
       {card}
     </main>
   );
+}
+
+/** Whether Row-Bot Voice listens (told by the main window), for the Talk button's state. */
+function useListening(): boolean {
+  const [listening, setListening] = useState(buddyListening);
+  useEffect(() => {
+    const timer = window.setInterval(() => setListening(buddyListening()), 500);
+    return () => window.clearInterval(timer);
+  }, []);
+  return listening;
 }
