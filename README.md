@@ -4,8 +4,7 @@
 
 <h1 align="center">Row-Bot</h1>
 
-<!-- PITCH LINE TBD: one line, chosen from the candidates in the README hero PR. -->
-<p align="center"><b>[Pitch line to come]</b></p>
+<p align="center"><b>The local-first AI agent that gets real work done.</b></p>
 
 <p align="center"><sub>formerly Thoth</sub></p>
 
