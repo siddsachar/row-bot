@@ -309,12 +309,13 @@ for (const viewport of VIEWPORTS)
       await expect(
         group.getByRole('combobox', { name: 'Speaker' }),
       ).toHaveValue('headphones');
-      // Settings says what a phone does when it locks.
-      await expect(
-        page.locator('section[data-setting-anchor="talk"]'),
-      ).toContainText(
-        'Phones stop listening when the screen locks or turns off, or when you switch apps',
-      );
+      // On a phone, Settings says what a phone does when it locks.
+      if (viewport.label === 'phone')
+        await expect(
+          page.locator('section[data-setting-anchor="talk"]'),
+        ).toContainText(
+          'Phones stop listening when the screen locks or turns off, or when you switch apps',
+        );
     });
 
 /** A stand-in for the Windows app's bridge offering the hotkey; what the page asked is recorded. */

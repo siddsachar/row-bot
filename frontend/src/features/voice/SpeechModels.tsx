@@ -225,11 +225,11 @@ export default function SpeechModels({
 
   return (
     <SettingsItem
-      label="Faster speech models"
+      label="Faster Talk (optional)"
       help={
         recommended
-          ? `${recommended.name} is recommended for ${place.name}: ${reasonWords(view.reason)}.`
-          : undefined
+          ? `${recommended.name} suits ${place.name}: ${reasonWords(view.reason)}. It shows your words as you speak in Talk; Dictate keeps Whisper.`
+          : 'They show your words as you speak in Talk; Dictate keeps Whisper.'
       }
       layout="stacked"
       bind={false}
@@ -244,7 +244,7 @@ export default function SpeechModels({
         ) : undefined
       }
     >
-      <ul className="voice-speech-model-list" aria-label="Faster speech models">
+      <ul className="voice-speech-model-list" aria-label="Faster Talk models">
         {rows.map((model) => {
           const here = download?.model_id === model.id ? download : null;
           const checking = here?.phase === 'checking';
@@ -262,7 +262,7 @@ export default function SpeechModels({
                 <span className="voice-speech-model-name">
                   <strong>{model.name}</strong>
                   {model.id === view.recommended && (
-                    <span className="status-chip">Recommended</span>
+                    <span className="status-chip">Best fit here</span>
                   )}
                   {inUse && <span className="status-chip success">In use</span>}
                 </span>
