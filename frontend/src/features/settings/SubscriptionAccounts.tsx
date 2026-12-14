@@ -79,6 +79,8 @@ export type SubscriptionAccountsProps = {
    */
   remote?: boolean;
   onClose?: () => void;
+  /** The close button's words: "Back" where it returns to a list of choices. */
+  closeLabel?: string;
   session?: SubscriptionAccountsSession;
   load: (signal?: AbortSignal) => Promise<SubscriptionAccountsSnapshot>;
   review: (
@@ -636,7 +638,7 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
             </Button>
           </div>
         )}
-        <Button onClick={props.onClose}>Close</Button>
+        <Button onClick={props.onClose}>{props.closeLabel ?? 'Close'}</Button>
       </section>
     );
   if (props.compact)
@@ -821,7 +823,7 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
           )}
           {!props.quiet && (
             <Button disabled={!!busy || !!pending} onClick={props.onClose}>
-              Close
+              {props.closeLabel ?? 'Close'}
             </Button>
           )}
         </div>

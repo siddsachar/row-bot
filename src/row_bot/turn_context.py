@@ -111,6 +111,12 @@ def is_person_message(message: Any) -> bool:
     return _type_of(message) in {"human", "user"} and not is_turn_context_message(message)
 
 
+def is_request_only(message: Any) -> bool:
+    """A human-role message Row-Bot adds to one request only (a note to the model, a page picture), marked
+    ``ephemeral`` in ``additional_kwargs``: never stored, and never where a turn starts."""
+    return _type_of(message) in {"human", "user"} and bool(_kwargs_of(message).get("ephemeral"))
+
+
 def without_turn_contexts(messages: Iterable[Any]) -> list[Any]:
     return [message for message in messages if not is_turn_context_message(message)]
 

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, screenshot, test } from './evidence';
+import { expect, onlyInChromium, screenshot, test } from './evidence';
 import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
 
 // The phone's navigation (A1, D1 and D15): four tabs and no drawer, ‹ in a
@@ -8,6 +8,9 @@ import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
 
 /** A swipe in from the screen's left edge, as a thumb does. */
 async function swipeFromLeftEdge(page: Page): Promise<void> {
+  onlyInChromium(
+    'Touch gestures go through a CDP session, which only Chromium has',
+  );
   const touch = await page.context().newCDPSession(page);
   const y = Math.round(page.viewportSize()!.height / 2);
   await touch.send('Input.dispatchTouchEvent', {

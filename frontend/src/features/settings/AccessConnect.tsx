@@ -32,6 +32,7 @@ import type { ClientPlatform } from '../../platform';
 import { writeClipboardText } from '../../platform/clipboard';
 import { AppLink } from '../../ui/app-link';
 import { useOverlay } from '../../ui/overlays';
+import { SettingsGroup, SettingsItem } from './anatomy';
 import {
   Button,
   CopyGlyph,
@@ -348,41 +349,44 @@ export default function AccessConnect({
   );
 
   return (
-    <section
-      className="settings-section-flat access-connect"
-      aria-labelledby="access-connect-title"
-      data-setting-anchor="connect"
-    >
-      <header className="settings-section-head">
-        <span className="settings-section-icon" aria-hidden>
-          <Smartphone size={16} aria-hidden />
-        </span>
-        <div className="settings-section-text">
-          <h3 id="access-connect-title">Connect a phone or computer</h3>
-          <p>
-            Scan a code with the other device’s camera. It signs in once and
-            stays signed in.
-          </p>
-        </div>
-        {open && (
-          <div className="settings-section-actions">
-            <Button
-              iconOnly
-              variant="ghost"
-              aria-label="Close connect a phone or computer"
-              title="Close"
-              onClick={close}
-            >
-              <X size={16} aria-hidden />
-            </Button>
-          </div>
-        )}
-      </header>
-      {!open ? (
-        <div className="access-connect-start">
-          <Button variant="primary" onClick={() => setOpen(true)}>
-            <QrIcon size={16} aria-hidden /> Connect a phone or computer
+    <SettingsGroup
+      title="Connect a phone or computer"
+      anchor="connect"
+      surface={false}
+      className="access-connect"
+      meta={
+        open ? (
+          <Button
+            iconOnly
+            variant="ghost"
+            aria-label="Close connect a phone or computer"
+            title="Close"
+            onClick={close}
+          >
+            <X size={16} aria-hidden />
           </Button>
+        ) : undefined
+      }
+    >
+      {!open ? (
+        <div className="settings-group-surface">
+          <SettingsItem
+            icon={<Smartphone size={16} aria-hidden />}
+            tone="neutral"
+            label="Scan a code with its camera"
+            help="It signs in once and stays signed in."
+            layout="inline"
+            bind={false}
+            control={
+              <Button
+                variant="primary"
+                aria-label="Connect a phone or computer"
+                onClick={() => setOpen(true)}
+              >
+                <QrIcon size={16} aria-hidden /> Connect
+              </Button>
+            }
+          />
         </div>
       ) : !routes ? (
         error ? (
@@ -391,7 +395,7 @@ export default function AccessConnect({
           <Skeleton label={`Looking for ways to reach ${place.name}`} />
         )
       ) : (
-        <ol className="access-steps">
+        <ol className="access-steps settings-group-surface">
           {!hosted && (
             <li className="access-step">
               <h4>How will it reach {place.name}?</h4>
@@ -708,6 +712,6 @@ export default function AccessConnect({
       )}
       {notice && <p role="status">{notice}</p>}
       {open && routes && error && <p role="alert">{error}</p>}
-    </section>
+    </SettingsGroup>
   );
 }
