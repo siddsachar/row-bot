@@ -315,7 +315,7 @@ def _buddy_pack_rows(root: Path, selected_id: str) -> list[dict[str, Any]]:
     for pack_id, directory in sorted(pack_dirs.items()):
         manifest = _mapping(_read_json(directory / "manifest.json", default={}))
         runtime = _text(manifest.get("runtime"), 64)
-        if runtime not in {"living", "generated_still", "generated_motion_pack"}:
+        if runtime not in {"living", "orb", "generated_still", "generated_motion_pack"}:
             runtime = (
                 "living"
                 if manifest.get("rig") or (directory / "rig.json").is_file()

@@ -838,7 +838,7 @@ class BuddySettingsPack(WireModel):
     pack_id: str = Field(min_length=1, max_length=128)
     name: str = Field(max_length=256)
     version: str = Field(max_length=64)
-    runtime: Literal["living", "generated_still", "generated_motion_pack"]
+    runtime: Literal["living", "orb", "generated_still", "generated_motion_pack"]
     status: str = Field(max_length=64)
     message: str = Field(max_length=512)
     motion_clip_count: int = Field(ge=0, le=128)
