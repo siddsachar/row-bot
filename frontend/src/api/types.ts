@@ -398,6 +398,11 @@ export interface ClientTransport {
     body: Wire.SaveOfferRequest,
     signal?: AbortSignal,
   ): Promise<Wire.SaveOffer>;
+  /** A PDF attachment's preview address, for a frame only Row-Bot's own pages may show. */
+  attachmentFrame?(
+    reference: string,
+    signal?: AbortSignal,
+  ): Promise<Wire.AttachmentFrame>;
   /** Write a conversation export into Exports when the desktop app can't show its Save dialog (B238). */
   saveAttachmentExport?(
     reference: string,
@@ -1366,6 +1371,7 @@ export interface ClientTransport {
     binding?: string,
   ): Promise<Wire.RowBotSandboxKeepView>;
   saveVideoBrand?(brand: Wire.VideoBrand): Promise<Wire.VideoBrand>;
+  appearance?(signal?: AbortSignal): Promise<Wire.AppearancePreference>;
   saveAppearance?(
     choice: Wire.AppearancePreference,
   ): Promise<Wire.AppearancePreference>;

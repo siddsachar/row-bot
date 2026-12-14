@@ -31,6 +31,19 @@ def execute(value, **kwargs):
         validate=kwargs.get("validate", lambda: None), validate_review=kwargs.get("validate_review", lambda _: None))
 
 
+def test_rapid_mlx_is_a_server_type_and_its_endpoints_save(store):
+    page = controls.read_provider_configuration()
+    assert {"id": "rapid_mlx", "name": "Rapid-MLX"} in page.profiles
+
+    execute(command("provider.endpoint.create", {**fields(), "profile": "rapid_mlx"}))
+    saved = controls.read_provider_configuration().items[0].fields
+    assert saved.profile == "rapid_mlx"
+
+    execute(command("provider.endpoint.save", {**asdict(saved), "display_name": "Renamed endpoint"}))
+    renamed = controls.read_provider_configuration().items[0].fields
+    assert (renamed.display_name, renamed.profile) == ("Renamed endpoint", "rapid_mlx")
+
+
 def test_saved_editor_no_network_or_secret_reads_and_preserves_unowned_metadata(store, monkeypatch):
     import httpx
     monkeypatch.setattr(httpx, "get", lambda *_a, **_k: pytest.fail("No implicit network"))

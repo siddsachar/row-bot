@@ -65,7 +65,7 @@ def test_a_qwen_model_on_llama_cpp_gets_its_cards_values_for_the_mode_it_runs_in
 
 
 def test_every_local_server_gets_the_values_lm_studio_without_min_p():
-    for profile in ("vllm", "sglang", "localai", "omlx"):
+    for profile in ("vllm", "sglang", "localai", "omlx", "rapid_mlx"):
         assert _sampling(_sent("Qwen/Qwen3.5-27B", profile=profile, execution_location="remote")) \
             == QWEN35_THINKING
     lm_studio = _sent("qwen/qwen3.5-9b", profile="lmstudio")
