@@ -4026,6 +4026,17 @@ export class ClientController {
     this.query(() =>
       this.transport.computerUsePreview?.(conversation, revision, signal),
     );
+  /**
+   * Buddy's stage (WP1): the scene, then each presence event in order, while
+   * the stage or pill page shows them. The caller reconnects when it ends.
+   */
+  presenceLive = (surface: 'stage' | 'pill', signal: AbortSignal) => {
+    if (!this.state.handshake || !this.online || this.disposed)
+      throw clientError({ code: 'authentication_required' });
+    const stream = this.transport.presenceLive?.(surface, signal);
+    if (!stream) throw clientError({ code: 'capability_unavailable' });
+    return stream;
+  };
   /** Stop. Sending the same command id again only reads what the first one did. */
   computerUseCommand = async (
     conversation: string,

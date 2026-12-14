@@ -1,0 +1,185 @@
+{
+  "additionalProperties": false,
+  "description": "Buddy's stage, on this computer only: what Row-Bot is doing and about to do, in screen coordinates.\n\n``state`` events carry the pill's words, the app and its window's box (and the point an approval waits\non); ``point``, ``type`` and ``carry`` come before the input they announce; ``caption``, ``card`` and\n``annotate`` are what Row-Bot shows beside a window; ``clear`` takes everything but the state away.",
+  "properties": {
+    "app": {
+      "default": "",
+      "maxLength": 80,
+      "title": "App",
+      "type": "string"
+    },
+    "body": {
+      "default": "",
+      "maxLength": 280,
+      "title": "Body",
+      "type": "string"
+    },
+    "conversation_id": {
+      "default": "",
+      "maxLength": 256,
+      "title": "Conversation Id",
+      "type": "string"
+    },
+    "kind": {
+      "enum": [
+        "state",
+        "point",
+        "type",
+        "carry",
+        "caption",
+        "card",
+        "annotate",
+        "clear"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "label": {
+      "default": "",
+      "maxLength": 80,
+      "title": "Label",
+      "type": "string"
+    },
+    "points": {
+      "anyOf": [
+        {
+          "items": {
+            "items": {
+              "maximum": 1000000,
+              "minimum": -1000000,
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Points"
+    },
+    "rect": {
+      "anyOf": [
+        {
+          "items": {
+            "maximum": 1000000,
+            "minimum": -1000000,
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Rect"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "seq": {
+      "minimum": 1,
+      "title": "Seq",
+      "type": "integer"
+    },
+    "shape": {
+      "anyOf": [
+        {
+          "enum": [
+            "circle",
+            "arrow",
+            "box",
+            "label"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Shape"
+    },
+    "state": {
+      "anyOf": [
+        {
+          "enum": [
+            "listening",
+            "thinking",
+            "acting",
+            "paused",
+            "waiting",
+            "done"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "State"
+    },
+    "text": {
+      "default": "",
+      "maxLength": 200,
+      "title": "Text",
+      "type": "string"
+    },
+    "title": {
+      "default": "",
+      "maxLength": 80,
+      "title": "Title",
+      "type": "string"
+    },
+    "why": {
+      "default": "",
+      "maxLength": 80,
+      "title": "Why",
+      "type": "string"
+    },
+    "x": {
+      "anyOf": [
+        {
+          "maximum": 1000000,
+          "minimum": -1000000,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "X"
+    },
+    "y": {
+      "anyOf": [
+        {
+          "maximum": 1000000,
+          "minimum": -1000000,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Y"
+    }
+  },
+  "required": [
+    "schema_version",
+    "seq",
+    "kind"
+  ],
+  "title": "PresenceEvent",
+  "type": "object"
+}

@@ -1,0 +1,179 @@
+"""Buddy's stage hears computer use before it acts (WP1): where it will click, what it will type, its state.
+
+Security-sensitive ordering stays in the pull request lane: an intent is never published after its input,
+Esc during the spark's lead means no input at all, and a secret is never shown as ghost text.
+"""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from row_bot.buddy.presence import MOTION_LEAD, PresenceBus
+from tests.fixtures.fake_desktop import FakeBar
+from tests.subsystem.computer_use.test_task_suite import click, controls
+
+pytestmark = [pytest.mark.subsystem]
+
+
+@pytest.fixture
+def stage(computer, clock) -> PresenceBus:
+    """The bus computer use publishes to, with a stage page showing it (Motion: Normal).
+
+    Each event is kept with the (fake) time it was published at.
+    """
+
+    motion = {"value": "normal"}
+    bus = PresenceBus(motion=lambda: motion["value"])
+    bus.motion = motion  # type: ignore[attr-defined]
+    bus.times = {}  # type: ignore[attr-defined]
+    publish = bus.publish
+
+    def timed(event):
+        stored = publish(event)
+        bus.times[stored["seq"]] = clock.now  # type: ignore[attr-defined]
+        return stored
+
+    bus.publish = timed  # type: ignore[method-assign]
+    computer._presence = bus
+    with bus.showing("stage"):
+        yield bus
+
+
+def events(bus: PresenceBus, kind: str) -> list[dict]:
+    return [event for event in bus.after(0) or [] if event["kind"] == kind]
+
+
+def sent_at(desktop, clock, name: str) -> list[tuple[float, int]]:
+    """When each *name* call reached the driver: (time, the bus's latest event then)."""
+
+    times: list[tuple[float, int]] = []
+    sent = desktop.call_raw
+
+    def watch(tool, arguments=None):
+        if tool == name:
+            times.append(clock.now)
+        return sent(tool, arguments)
+
+    desktop.call_raw = watch
+    return times
+
+
+def test_a_click_is_shown_at_its_screen_point_before_the_input_and_waits_the_motion_lead(turn, desktop, stage,
+                                                                                            clock):
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Microsoft Edge")
+    clicked = sent_at(desktop, clock, "click")
+
+    click(turn, result, "Sign out")
+
+    [aimed] = events(stage, "point")
+    landed = desktop.inputs[-1]["screen"]
+    assert math.dist((aimed["x"], aimed["y"]), landed) <= 1.5
+    # The control's own box comes with it, so the spark's ring fits the button.
+    assert aimed["rect"] is not None and aimed["why"] == 'Clicked "Sign out"'
+    # Published first; the click went one Motion lead later.
+    assert clicked == [stage.times[aimed["seq"]] + MOTION_LEAD["normal"]]
+
+
+def test_calm_motion_gives_the_spark_longer_and_no_stage_means_no_wait(turn, desktop, computer, stage, clock):
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Microsoft Edge")
+    clicked = sent_at(desktop, clock, "click")
+    stage.motion["value"] = "quiet"  # type: ignore[attr-defined]
+    click(turn, result, "Sign out")
+    [aimed] = events(stage, "point")
+    assert clicked[0] - stage.times[aimed["seq"]] == pytest.approx(MOTION_LEAD["quiet"])
+    assert MOTION_LEAD["quiet"] > MOTION_LEAD["normal"] > MOTION_LEAD["expressive"]
+
+    quiet = PresenceBus()  # Nothing shows the events: the action doesn't wait for a spark nobody sees.
+    computer._presence = quiet
+    before = clock.now
+    click(turn, turn.call("screenshot", app="Microsoft Edge"), "Sign out")
+    assert clicked[1] == before and len(events(quiet, "point")) == 1
+
+
+def test_esc_while_the_spark_flies_means_no_click_at_all(turn, desktop, computer, stage, clock, stopped_turns):
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Microsoft Edge")
+    clicks = len(desktop.inputs)
+    [bar] = FakeBar.instances
+
+    def press_esc(_now: float) -> None:
+        clock.meanwhile = None
+        bar.press("esc")
+        clock.cancelled = True
+
+    clock.meanwhile = press_esc
+    x, y = controls(result)["Sign out"]
+    with pytest.raises(BaseException):
+        computer.act("click", x=x, y=y)
+
+    assert len(desktop.inputs) == clicks
+    assert stopped_turns == ["chat-1"]
+    assert not events(stage, "point")[1:] and events(stage, "state")[-1]["state"] == "done"
+
+
+def test_typing_shows_its_words_at_the_field_before_typing_but_never_a_secret(turn, desktop, stage):
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Mail")
+    click(turn, result, "Email address")
+    turn.call("type", text="me@example.com")
+    [ghost] = events(stage, "type")
+    assert ghost["text"] == "me@example.com"
+    field = events(stage, "point")[-1]
+    assert ghost["rect"] == field["rect"] and (ghost["x"], ghost["y"]) == (field["x"], field["y"])
+
+    click(turn, result, "Message")
+    turn.call("type", text="token: sk-abcdefghijklmnop1234")
+    assert events(stage, "type")[-1]["text"] == "[redacted-secret]"
+
+    click(turn, result, "Password")
+    before = events(stage, "type")
+    turn.call("type", text="hunter2")
+    assert events(stage, "type") == before
+    assert all("hunter2" not in str(event) for event in stage.after(0) or [])
+
+
+def test_the_stage_follows_the_session_state_acting_paused_waiting_and_done(turn, desktop, computer, stage,
+                                                                           clock):
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Mail")
+    acting = events(stage, "state")[-1]
+    assert (acting["state"], acting["app"], acting["conversation_id"]) == ("acting", "Mail", "chat-1")
+    assert acting["rect"] == [100.0, 100.0, 900.0, 700.0]
+
+    turn.mode, turn.answers = "approve", [False]
+    seen = []
+    turn.while_asked = lambda _card: seen.append(events(stage, "state")[-1])
+    click(turn, result, "Send")
+    waiting = seen[0]
+    assert (waiting["state"], waiting["label"]) == ("waiting", "Row-Bot is waiting for your OK in the chat")
+    send = desktop.window(601).screen_point(desktop.window(601).control("Send").centre())
+    # The ring on the stage marks the button the approval is about.
+    assert math.dist((waiting["x"], waiting["y"]), send) <= 1.5
+    assert events(stage, "state")[-1]["state"] == "acting"  # The person said no: back to work.
+
+    turn.mode = "full"
+    turn.call("screenshot", app="Mail")
+    clock.now += 5
+    FakeBar.instances[0].person_moves_the_mouse()
+    paused = events(stage, "state")[-1]
+    assert (paused["state"], paused["label"]) == ("paused", "Paused while you use the computer")
+
+    computer.stop()
+    done = events(stage, "state")[-1]
+    assert (done["state"], done["conversation_id"]) == ("done", "chat-1")
+
+
+def test_buddys_stage_and_pill_are_never_apps_row_bot_can_use(turn, desktop):
+    from tests.fixtures.fake_desktop import FakeWindow
+
+    desktop.windows += [
+        FakeWindow(pid=4003, window_id=906, process="python.exe", title="Row-Bot stage", bounds=(0, 0, 2560, 1440)),
+        FakeWindow(pid=4003, window_id=907, process="python.exe", title="Row-Bot pill", bounds=(1040, 12, 480, 64)),
+    ]
+    listed = turn.call("list_apps")
+    assert "Row-Bot stage" not in listed and "Row-Bot pill" not in listed
+    assert "Notepad" in listed

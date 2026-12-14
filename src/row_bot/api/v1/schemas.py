@@ -617,6 +617,35 @@ class ComputerUseReceipt(WireModel):
     computer_use: ComputerUseSnapshot | None
 
 
+PresenceCoordinate = Annotated[float, Field(ge=-1_000_000, le=1_000_000)]
+
+
+class PresenceEvent(WireModel):
+    """Buddy's stage, on this computer only: what Row-Bot is doing and about to do, in screen coordinates.
+
+    ``state`` events carry the pill's words, the app and its window's box (and the point an approval waits
+    on); ``point``, ``type`` and ``carry`` come before the input they announce; ``caption``, ``card`` and
+    ``annotate`` are what Row-Bot shows beside a window; ``clear`` takes everything but the state away.
+    """
+
+    schema_version: Literal[1]
+    seq: int = Field(ge=1)
+    kind: Literal["state", "point", "type", "carry", "caption", "card", "annotate", "clear"]
+    state: Literal["listening", "thinking", "acting", "paused", "waiting", "done"] | None = None
+    conversation_id: str = Field(default="", max_length=256)
+    label: str = Field(default="", max_length=80)
+    app: str = Field(default="", max_length=80)
+    why: str = Field(default="", max_length=80)
+    text: str = Field(default="", max_length=200)
+    title: str = Field(default="", max_length=80)
+    body: str = Field(default="", max_length=280)
+    shape: Literal["circle", "arrow", "box", "label"] | None = None
+    x: PresenceCoordinate | None = None
+    y: PresenceCoordinate | None = None
+    rect: list[PresenceCoordinate] | None = Field(default=None, min_length=4, max_length=4)
+    points: list[list[PresenceCoordinate]] | None = Field(default=None, max_length=16)
+
+
 class StopPayload(WireModel):
     generation_id: OpaqueId | None = None
 

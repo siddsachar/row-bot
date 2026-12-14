@@ -381,6 +381,11 @@ export interface ClientTransport {
     command: Wire.ComputerUseCommand,
     signal?: AbortSignal,
   ): Promise<Wire.ComputerUseReceipt>;
+  /** Buddy's stage: the scene, then each presence event (this computer's desktop app only). */
+  presenceLive?(
+    surface: 'stage' | 'pill',
+    signal: AbortSignal,
+  ): AsyncGenerator<Wire.PresenceEvent>;
   artifactExport?(
     conversation: string,
     binding: string,

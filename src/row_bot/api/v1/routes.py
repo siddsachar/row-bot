@@ -3381,6 +3381,56 @@ def create_router(
         )
         return await respond(request, dto.ComputerUseReceipt, result)
 
+    @router.get("/presence/live")
+    async def presence_live(request: Request, surface: str = "stage") -> StreamingResponse:
+        """Buddy's stage (WP1): presence events as server-sent events, in the desktop app on this computer only.
+
+        The stream starts with the scene (everything since the latest state) and goes on with each event in
+        order; a reader that fell behind gets the scene again. While it is open its page counts as showing
+        (``surface``: the full-screen stage or the pill), so computer use gives the spark its lead, and the Tk
+        Stop bar stays away only while the pill is up.
+        """
+
+        current = await session(request, lane="observation")
+        if surface not in {"stage", "pill"}:
+            raise ProtocolError("invalid_computer_use_command", 422)
+        if not on_this_computer(await _context(request)):
+            raise ProtocolError("computer_use_local_only", 403)
+        from row_bot.buddy import presence
+
+        bus = presence.bus()
+        watch = bus.watch(asyncio.get_running_loop())
+
+        async def stream() -> Any:
+            sent = 0
+            opened = heartbeat = security.clock()
+            try:
+                with bus.showing(surface):
+                    yield ": connected\n\n"
+                    batch: list[dict[str, Any]] | None = bus.scene()
+                    while not await request.is_disconnected():
+                        security.session(await _context(request), current.id, current.csrf)
+                        for event in batch or ():
+                            sent = event["seq"]
+                            yield ("event: presence\ndata: "
+                                   + dto.PresenceEvent.model_validate(event).model_dump_json() + "\n\n")
+                        left = presence.STREAM_SECONDS - (security.clock() - opened)
+                        if left <= 0:
+                            return
+                        changed = await watch.changed(timeout=min(5.0, left))
+                        batch = bus.after(sent)
+                        if batch is None:
+                            batch = bus.scene()
+                        if not changed and security.clock() - heartbeat >= 15:
+                            yield ": heartbeat\n\n"
+                            heartbeat = security.clock()
+            except ProtocolError:
+                return
+            finally:
+                watch.close()
+
+        return StreamingResponse(stream(), media_type="text/event-stream", headers=HEADERS)
+
     @router.get("/conversations/{conversation_id}/open")
     async def open_conversation(conversation_id: str, request: Request) -> JSONResponse:
         await session(request, lane="view")
