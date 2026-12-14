@@ -102,6 +102,14 @@ test('On this computer: what is running first, every way to run models as an equ
     ),
   ).toBeVisible();
   const row = page.locator('[data-way="row_bot"]');
+  // How long it takes, and a quicker start beside the 27B build (P1-4).
+  await expect(row).toContainText(
+    /Takes about 15 min at 100 Mbit\/s, or about \d+ min for the quicker start/,
+  );
+  await expect(
+    row.getByRole('button', { name: /^Quicker start: Qwen3\.5 9B · / }),
+  ).toBeVisible();
+  await assertNoOverflow(page);
   await reviewShots(page, '3-download-consent-with-size', row);
 
   // Every pinned model, with how it would run here.

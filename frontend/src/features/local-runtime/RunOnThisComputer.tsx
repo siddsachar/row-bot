@@ -6,6 +6,7 @@ import {
   Loader2,
   Pause,
   SlidersHorizontal,
+  Zap,
 } from 'lucide-react';
 import type { LocalModelOption, LocalModelRuntimeView } from '../../api/types';
 import { clientError } from '../../api/errors';
@@ -21,8 +22,10 @@ import {
   fitWords,
   modelLabel,
   pickedModel,
+  quickStartModel,
   remainingWords,
   sizeWords,
+  downloadTimeWords,
 } from './words';
 
 type Props = {
@@ -155,6 +158,10 @@ export default function RunOnThisComputer({
         pickedModel(view, null));
   const ready = Boolean(model?.installed && view.build_installed);
   const failure = failureWords(view);
+  // Offered beside the recommendation only, never over the person's own pick.
+  const quick = !chosen && !stopped ? quickStartModel(view, model) : null;
+  const fetchModel = (item: LocalModelOption) =>
+    void act(() => controller.installLocalModel(item.id, item.download_bytes));
 
   return (
     <div className="local-model">
@@ -205,19 +212,36 @@ export default function RunOnThisComputer({
               Use {modelLabel(model)}
             </Button>
           ) : (
-            <Button
-              disabled={busy || model.fit === 'too_big'}
-              onClick={() =>
-                void act(() =>
-                  controller.installLocalModel(model.id, model.download_bytes),
-                )
-              }
-            >
-              <Download size={16} aria-hidden /> Download{' '}
-              {sizeWords(model.download_bytes)}
-            </Button>
+            <>
+              <Button
+                disabled={busy || model.fit === 'too_big'}
+                onClick={() => fetchModel(model)}
+              >
+                <Download size={16} aria-hidden /> Download{' '}
+                {sizeWords(model.download_bytes)}
+              </Button>
+              {quick && (
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => fetchModel(quick)}
+                >
+                  <Zap size={16} aria-hidden /> Quicker start:{' '}
+                  {modelLabel(quick)} · {sizeWords(quick.download_bytes)}
+                </Button>
+              )}
+            </>
           )}
         </div>
+      )}
+      {model && !ready && model.fit !== 'too_big' && (
+        <p className="local-model-note">
+          Takes {downloadTimeWords(model.download_bytes, speed)}{' '}
+          {speed ? 'at your speed' : 'at 100 Mbit/s'}
+          {quick &&
+            `, or ${downloadTimeWords(quick.download_bytes, speed)} for the quicker start (smaller, for shorter tasks)`}
+          . You can stop it and carry on later.
+        </p>
       )}
     </div>
   );
