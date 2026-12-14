@@ -5,8 +5,13 @@ is using the computer and ends with that turn. The session:
 
 - brings the chosen window to the front and acts on it with real input
   (Cua Driver's foreground delivery), one action at a time;
-- shows the Stop bar ("Row-Bot is using Microsoft Edge · Stop (Esc)"); Esc or
-  Stop end the turn at once, as the chat's own Stop does from any device;
+- says where it is about to act before it does, on Buddy's stage (presence
+  events: the spark, the ring, the words it will type), with Buddy's pill in
+  place of the Stop bar, or the Tk Stop bar when the pill can't show
+  (``stage_bar``); Esc or Stop end the turn at once, as the chat's own Stop
+  does from any device. The stage is never in the model's pictures (they are
+  of one window) but is on the screen, so screen recordings show it;
+- teach mode (``show``): marks a place for the person and sends no input;
 - pauses while the person uses their own mouse and keyboard ("Paused while
   you use the computer"); once they stop for a moment it goes on by itself,
   from a fresh picture of the window. Only Esc or Stop end it;

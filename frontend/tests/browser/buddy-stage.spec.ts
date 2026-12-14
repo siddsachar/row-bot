@@ -148,3 +148,25 @@ for (const mode of ['light', 'dark'] as const) {
     await accessibility(page, testInfo, `pill-axe-${mode}`);
   });
 }
+
+test("Buddy's stage costs next to nothing once its spark has landed", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', "Chromium's own task timings");
+  // The stage sits over the whole desktop for the length of a run: at rest it must not keep drawing.
+  await stage(page, 'sheet', 2);
+  await expect(page.locator('.stage-target')).toBeVisible();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const busy = async () => {
+    const { metrics } = await cdp.send('Performance.getMetrics');
+    return metrics.find((metric) => metric.name === 'TaskDuration')!.value;
+  };
+  await page.waitForTimeout(1000); // the glide and the ring's entrance end
+  const before = await busy();
+  await page.waitForTimeout(2000);
+  const spent = (await busy()) - before;
+  // Under 3% of one core over two seconds.
+  expect(spent).toBeLessThan(0.06);
+});
