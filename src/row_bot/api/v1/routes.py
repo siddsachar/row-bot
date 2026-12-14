@@ -87,6 +87,12 @@ def _hosted() -> bool:
     return hosted_by() is not None
 
 
+def _in_docker() -> bool:
+    from row_bot.hosting import docker_host
+
+    return docker_host() is not None
+
+
 # Settings actions that act on this computer's screen (Computer Use's test
 # opens Calculator; the others open macOS System Settings): desktop app only.
 _SCREEN_SETTINGS_ACTIONS = frozenset({
@@ -1760,6 +1766,8 @@ def create_router(
                     *(_LOCAL_APPLICATION_CAPABILITIES if local_owner else ()),
                     # A known host runs this Row-Bot (H13): its first chat and phone card (U3, U10).
                     *(("hosted",) if _hosted() else ()),
+                    # Row-Bot's own Docker container: model servers run on the computer around it.
+                    *(("docker",) if _in_docker() else ()),
                     # Settings › Payments, only in a build with the Payments preview.
                     *(("payments",) if _payments_preview() else ()),
                 ],
@@ -7479,7 +7487,8 @@ def create_router(
 
     @router.get("/setup/local-servers")
     async def setup_local_servers(request: Request) -> JSONResponse:
-        # Asked only when "On this computer" opens: 127.0.0.1 on each runtime's usual port, nowhere else.
+        # Asked only when "On this computer" opens: each runtime's usual port on 127.0.0.1 (in Docker,
+        # on the computer that runs Docker), nowhere else.
         await session(request)
         from row_bot.application.client_local_servers import detect
 
