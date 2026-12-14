@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { GraduationCap } from 'lucide-react';
+import { GraduationCap, Sparkles } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import type {
   LearningHardware,
@@ -17,9 +17,9 @@ import {
   StatusLine,
 } from '../settings/anatomy';
 import {
+  NotificationsLink,
   SavedSetting,
   SegmentedSetting,
-  SelectSetting,
   SwitchSetting,
   type SettingsMutationIO,
 } from '../settings/SettingsSnapshotPanels';
@@ -60,25 +60,26 @@ const PENDING = {
   turn_off: 'Turning Learning off…',
 } as const;
 
-/** "Create skills while chatting": the same setting as Preferences' old "Learn new skills" (D29). */
+/**
+ * "Create skills while chatting" lives in Settings › Skills (audit #9); this
+ * row says whether it is on and opens it, so old links still land here.
+ */
 function SkillsWhileChatting({
   preferences,
-  mutation,
 }: {
   preferences: SettingsSnapshot['preferences'];
-  mutation: SettingsMutationIO;
 }) {
   return (
     <SettingsGroup
       title="While chatting"
       anchor="identity.self_improvement_enabled"
     >
-      <SwitchSetting
-        mutation={mutation}
-        field="identity.self_improvement_enabled"
+      <NotificationsLink
+        icon={<Sparkles size={18} aria-hidden />}
         label="Create skills while chatting"
-        hint={`${preferences.identity.name || 'Row-Bot'} offers to save multi-step work as a skill, and suggests improvements to the skills it uses. Nothing is saved until you approve. This works with Learning on or off.`}
-        value={preferences.identity.self_improvement_enabled}
+        help={`${preferences.identity.self_improvement_enabled ? 'On' : 'Off'}. It works with Learning on or off, so it lives in Skills, with the skills it drafts.`}
+        to="/settings/skills#identity.self_improvement_enabled"
+        where="Create skills while chatting in Skills"
       />
     </SettingsGroup>
   );
@@ -112,7 +113,8 @@ function HowItWorks() {
 
 /**
  * Settings › Learning (designs/learning-ux.md §1, §8). Off: the card with Turn on
- * Learning. On: its settings. "Create skills while chatting" lives here either way.
+ * Learning. On: its settings. Either way, a row links to "Create skills while
+ * chatting" in Skills.
  */
 /** Settings › Learning › Personal model while it trains on Hugging Face (C1): account, model, monthly cap. */
 function HuggingFaceSettings({
@@ -255,7 +257,6 @@ function HuggingFaceSettings({
 export default function LearningSettings({
   io,
   preferences,
-  preferencesMutation,
   learning,
   learningMutation,
   onSettingsChanged,
@@ -263,7 +264,6 @@ export default function LearningSettings({
 }: {
   io: LearningIO;
   preferences: SettingsSnapshot['preferences'];
-  preferencesMutation: SettingsMutationIO;
   learning: SettingsSnapshot['learning'];
   learningMutation: SettingsMutationIO;
   /** Learning's commands changed saved settings: read them again. */
@@ -437,10 +437,7 @@ export default function LearningSettings({
             )}
           </div>
         </section>
-        <SkillsWhileChatting
-          preferences={preferences}
-          mutation={preferencesMutation}
-        />
+        <SkillsWhileChatting preferences={preferences} />
       </div>
     );
 
@@ -451,6 +448,13 @@ export default function LearningSettings({
   const view = downloadView(model);
   const running = transfer.state === 'downloading';
   const here = learning.train_where === 'this_computer';
+  const modelDetails =
+    learning.train_in_quiet_hours ||
+    learning.train_where === 'hugging_face' ||
+    model.engine !== 'not_downloaded' ||
+    model.starting_model_state !== 'not_downloaded' ||
+    running ||
+    Boolean(view);
   const openAsk = () => {
     setAskHardware(null);
     void io.hardware().then(setAskHardware, () => undefined);
@@ -588,12 +592,14 @@ export default function LearningSettings({
           mutation={mutation}
           field="sources.workflows_and_goals"
           label="Workflows and goals"
+          hint="The work your workflows and goals do, run by run."
           value={learning.sources.workflows_and_goals}
         />
         <SwitchSetting
           mutation={mutation}
           field="sources.past_chats"
           label="Also learn from the last 30 days of chats"
+          hint="Read once in the background, and only while you’re not chatting."
           value={learning.sources.past_chats}
           row={{
             status:
@@ -611,7 +617,7 @@ export default function LearningSettings({
         ))}
       </SettingsGroup>
       <SettingsGroup title="Changes and spending" anchor="learning-apply">
-        <SelectSetting
+        <SegmentedSetting
           mutation={mutation}
           field="apply_mode"
           label="Using changes"
@@ -669,7 +675,7 @@ export default function LearningSettings({
             </span>
           }
           bind={false}
-          trailing={<Link to="/settings/preferences#dream-cycle">Change</Link>}
+          trailing={<Link to="/settings/knowledge#dream-cycle">Change</Link>}
         />
       </SettingsGroup>
       <SettingsGroup title="Experimental" anchor="learning-experimental">
@@ -681,152 +687,162 @@ export default function LearningSettings({
           value={learning.experimental}
         />
       </SettingsGroup>
+      {/* Off with nothing on this computer, the training details wait (audit:
+          disclose them only when it is on); anything downloaded or under
+          way keeps them, so it can be removed or followed. */}
       <SettingsGroup title="Personal model" anchor="personal-model">
         <SwitchSetting
           mutation={mutation}
           field="train_in_quiet_hours"
           label="Train during quiet hours"
-          hint="Trains a model of your own on your work while you’re away."
+          hint={
+            modelDetails
+              ? 'Trains a model of your own on your work while you’re away.'
+              : 'Trains a model of your own on your work while you’re away. Where it trains and what it downloads show when this is on.'
+          }
           value={learning.train_in_quiet_hours}
         />
-        <SegmentedSetting
-          mutation={mutation}
-          field="train_where"
-          label="Where to train"
-          hint="Hugging Face uses your own account, priced before each run."
-          value={learning.train_where}
-          options={[
-            { value: 'this_computer', label: 'This computer' },
-            { value: 'hugging_face', label: 'Hugging Face' },
-          ]}
-        />
-        {learning.train_where === 'hugging_face' && model.hugging_face && (
-          <HuggingFaceSettings io={io} hugging={model.hugging_face} />
-        )}
-        <SettingsItem
-          label="Training engine"
-          anchor="learning-engine"
-          help={
-            model.engine === 'installed'
-              ? 'Trains your personal model on this computer.'
-              : `About ${sizeWords(model.engine_download_bytes)} to download.`
-          }
-          status={
-            <StatusLine
-              tone={model.engine === 'damaged' ? 'warning' : undefined}
-              pulse={running && transfer.phase !== 'model'}
-            >
-              {engineStatus}
-            </StatusLine>
-          }
-          trailing={
-            model.engine === 'installed' ? (
-              <Button
-                className="small"
-                disabled={busy || running}
-                onClick={(event) => removeEngine(event.currentTarget)}
-              >
-                Remove
-              </Button>
-            ) : showDownload && model.engine === 'not_downloaded' ? (
-              <Button className="small" onClick={openAsk}>
-                Download…
-              </Button>
-            ) : undefined
-          }
-        />
-        <SettingsItem
-          label="Starting model"
-          anchor="learning-starting-model"
-          help={`${model.starting_model.name} · ${model.starting_model.licence} · from Hugging Face${
-            model.starting_model_state === 'downloaded'
-              ? ''
-              : ` · ${sizeWords(model.starting_model.download_bytes)}`
-          }`}
-          status={
-            <StatusLine
-              tone={
-                model.starting_model_state === 'damaged' ? 'warning' : undefined
+        {modelDetails && (
+          <>
+            <SegmentedSetting
+              mutation={mutation}
+              field="train_where"
+              label="Where to train"
+              hint="Hugging Face uses your own account, priced before each run."
+              value={learning.train_where}
+              options={[
+                { value: 'this_computer', label: 'This computer' },
+                { value: 'hugging_face', label: 'Hugging Face' },
+              ]}
+            />
+            {learning.train_where === 'hugging_face' && model.hugging_face && (
+              <HuggingFaceSettings io={io} hugging={model.hugging_face} />
+            )}
+            <SettingsItem
+              label="Training engine"
+              anchor="learning-engine"
+              help={
+                model.engine === 'installed'
+                  ? 'Trains your personal model on this computer.'
+                  : `About ${sizeWords(model.engine_download_bytes)} to download.`
               }
-              pulse={running && transfer.phase === 'model'}
-            >
-              {modelStatus}
-            </StatusLine>
-          }
-          trailing={
-            <span className="learning-actions-inline">
-              {here && (
-                <Button
-                  className="small"
-                  disabled={busy || running}
-                  aria-label="Change the starting model"
-                  onClick={() => setModelOpen(true)}
+              status={
+                <StatusLine
+                  tone={model.engine === 'damaged' ? 'warning' : undefined}
+                  pulse={running && transfer.phase !== 'model'}
                 >
-                  Change…
-                </Button>
-              )}
-              {model.starting_model_state === 'downloaded' ? (
-                <Button
-                  className="small"
-                  disabled={busy || running}
-                  onClick={(event) => deleteModel(event.currentTarget)}
-                >
-                  Delete
-                </Button>
-              ) : showDownload &&
-                model.engine === 'installed' &&
-                model.starting_model_state === 'not_downloaded' ? (
-                <Button className="small" onClick={openAsk}>
-                  Download…
-                </Button>
-              ) : null}
-            </span>
-          }
-        />
-        {view && here && (
-          <SettingsItem
-            label="Download"
-            anchor="learning-download"
-            help={[view.detail, view.note].filter(Boolean).join(' ')}
-            status={
-              <StatusLine
-                tone={
-                  transfer.state === 'failed' ||
-                  transfer.state === 'not_enough_disk'
-                    ? 'warning'
-                    : undefined
-                }
-                pulse={running}
-              >
-                {view.title}
-              </StatusLine>
-            }
-            trailing={
-              <span className="learning-actions-inline">
-                {view.actions.map((item) => (
+                  {engineStatus}
+                </StatusLine>
+              }
+              trailing={
+                model.engine === 'installed' ? (
                   <Button
-                    key={`${item.action}-${item.label}`}
                     className="small"
-                    variant={item.primary ? 'primary' : undefined}
-                    disabled={busy}
-                    onClick={() =>
-                      item.action === 'cancel_download'
-                        ? setCancelling(true)
-                        : void download(item.action)
-                    }
+                    disabled={busy || running}
+                    onClick={(event) => removeEngine(event.currentTarget)}
                   >
-                    {item.label}
+                    Remove
                   </Button>
-                ))}
-              </span>
-            }
-          />
+                ) : showDownload && model.engine === 'not_downloaded' ? (
+                  <Button className="small" onClick={openAsk}>
+                    Download…
+                  </Button>
+                ) : undefined
+              }
+            />
+            <SettingsItem
+              label="Starting model"
+              anchor="learning-starting-model"
+              help={`${model.starting_model.name} · ${model.starting_model.licence} · from Hugging Face${
+                model.starting_model_state === 'downloaded'
+                  ? ''
+                  : ` · ${sizeWords(model.starting_model.download_bytes)}`
+              }`}
+              status={
+                <StatusLine
+                  tone={
+                    model.starting_model_state === 'damaged'
+                      ? 'warning'
+                      : undefined
+                  }
+                  pulse={running && transfer.phase === 'model'}
+                >
+                  {modelStatus}
+                </StatusLine>
+              }
+              trailing={
+                <span className="learning-actions-inline">
+                  {here && (
+                    <Button
+                      className="small"
+                      disabled={busy || running}
+                      aria-label="Change the starting model"
+                      onClick={() => setModelOpen(true)}
+                    >
+                      Change…
+                    </Button>
+                  )}
+                  {model.starting_model_state === 'downloaded' ? (
+                    <Button
+                      className="small"
+                      disabled={busy || running}
+                      onClick={(event) => deleteModel(event.currentTarget)}
+                    >
+                      Delete
+                    </Button>
+                  ) : showDownload &&
+                    model.engine === 'installed' &&
+                    model.starting_model_state === 'not_downloaded' ? (
+                    <Button className="small" onClick={openAsk}>
+                      Download…
+                    </Button>
+                  ) : null}
+                </span>
+              }
+            />
+            {view && here && (
+              <SettingsItem
+                label="Download"
+                anchor="learning-download"
+                help={[view.detail, view.note].filter(Boolean).join(' ')}
+                status={
+                  <StatusLine
+                    tone={
+                      transfer.state === 'failed' ||
+                      transfer.state === 'not_enough_disk'
+                        ? 'warning'
+                        : undefined
+                    }
+                    pulse={running}
+                  >
+                    {view.title}
+                  </StatusLine>
+                }
+                trailing={
+                  <span className="learning-actions-inline">
+                    {view.actions.map((item) => (
+                      <Button
+                        key={`${item.action}-${item.label}`}
+                        className="small"
+                        variant={item.primary ? 'primary' : undefined}
+                        disabled={busy}
+                        onClick={() =>
+                          item.action === 'cancel_download'
+                            ? setCancelling(true)
+                            : void download(item.action)
+                        }
+                      >
+                        {item.label}
+                      </Button>
+                    ))}
+                  </span>
+                }
+              />
+            )}
+          </>
         )}
       </SettingsGroup>
-      <SkillsWhileChatting
-        preferences={preferences}
-        mutation={preferencesMutation}
-      />
+      <SkillsWhileChatting preferences={preferences} />
       <SettingsGroup title="Learning data" anchor="learning-data">
         <SettingsItem
           label="Kept on this computer"

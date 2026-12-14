@@ -44,6 +44,10 @@ _INSTRUCTION = (
 _LABEL = re.compile(r"^title\s*:\s*", re.IGNORECASE)
 _WRAPPING = "\"'`“”‘’«»*_# "
 _TRAILING = ".!?,;:。！？…"
+# Markdown that starts a line and means nothing in a title: a heading's hashes, a
+# quote, a list item's bullet, number or checkbox. A code fence line goes whole.
+_LINE_MARKUP = re.compile(r"^\s*(?:#{1,6}\s+|>\s*|(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?)+")
+_FENCE = re.compile(r"^\s*(?:```|~~~)")
 
 # The first message of each conversation still waiting for its first finished reply.
 _AWAITING_REPLY: dict[str, str] = {}
@@ -59,8 +63,10 @@ def _at_word(text: str) -> str:
 
 
 def _first_words(text: str) -> str:
-    """The instant name: the message's first words, at most 60 characters."""
-    return _at_word(text).rstrip(" ,;:-")
+    """The instant name: the message's first words, at most 60 characters, without the
+    Markdown that starts its lines ("1. Plan" names it "Plan")."""
+    lines = (_LINE_MARKUP.sub("", line) for line in str(text or "").splitlines() if not _FENCE.match(line))
+    return _at_word(" ".join(lines)).rstrip(" ,;:-")
 
 
 def _clean_title(raw: str) -> str:

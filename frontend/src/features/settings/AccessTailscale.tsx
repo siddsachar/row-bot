@@ -343,7 +343,7 @@ export default function AccessTailscale({
   return (
     <div className="access-option-detail" aria-busy={busy || undefined}>
       {status === undefined && !error && <Skeleton label="Reading Tailscale" />}
-      {status === null && !busy && (
+      {status === null && !busy && !error && (
         <p className="settings-help">Tailscale hasn’t been checked yet.</p>
       )}
       {busy && !status && <p className="settings-help">Checking Tailscale…</p>}

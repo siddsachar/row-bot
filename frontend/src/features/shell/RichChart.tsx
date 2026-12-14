@@ -11,8 +11,14 @@ import { saveProblem, useSaveFile } from './save-file';
  * An inline Plotly chart: the app's theme, a data-table view, full screen and
  * saving as a picture. Used by a reply's chart blocks and by surfaces.
  */
-function ChartTable({ data }: { data: unknown[] }) {
-  const table = figureTable(data);
+function ChartTable({
+  data,
+  layout,
+}: {
+  data: unknown[];
+  layout: Record<string, unknown>;
+}) {
+  const table = figureTable(data, layout);
   if (!table) return <p>This chart has no tabular data.</p>;
   return (
     <div className="markdown-table-scroll chart-table" tabIndex={0}>
@@ -79,7 +85,11 @@ function Plot({
         await window.Plotly.newPlot(
           element,
           chartTraces(value.data),
-          chartLayout(value.layout, getComputedStyle(document.documentElement)),
+          chartLayout(
+            value.layout,
+            getComputedStyle(document.documentElement),
+            value.data,
+          ),
           { responsive: true, displaylogo: false, displayModeBar: false },
         );
         if (!active) return;
@@ -120,7 +130,23 @@ function Plot({
   );
 }
 
-export function Chart({ figure, label }: { figure: string; label: string }) {
+/** The chart tool's line under its figure, "Chart created: Name (7 data points)". */
+const TOOL_LINE =
+  /^Chart created(?::\s*(.*?))?(?:\s*\([\d,]+ data points?\))?$/;
+
+/**
+ * ``titled`` false leaves the header's name out where the chart's own surface
+ * already shows the same title above it (R30, R32).
+ */
+export function Chart({
+  figure,
+  label,
+  titled = true,
+}: {
+  figure: string;
+  label: string;
+  titled?: boolean;
+}) {
   const overlay = useOverlay();
   const saveFile = useSaveFile();
   const [plot, setPlot] = useState<{
@@ -128,21 +154,30 @@ export function Chart({ figure, label }: { figure: string; label: string }) {
     root: HTMLElement;
   } | null>(null);
   const [showTable, setShowTable] = useState(false);
-  const title = (() => {
+  const layout = (() => {
     try {
-      const layout = (JSON.parse(figure) as { layout?: { title?: unknown } })
-        .layout;
-      const value = layout?.title;
-      return typeof value === 'string'
-        ? value
-        : typeof (value as { text?: unknown })?.text === 'string'
-          ? (value as { text: string }).text
-          : '';
+      const value = (JSON.parse(figure) as { layout?: unknown }).layout;
+      return value && typeof value === 'object'
+        ? (value as Record<string, unknown>)
+        : {};
     } catch {
-      return '';
+      return {};
     }
   })();
-  const caption = label.split('\n')[0] || 'Chart';
+  const title = (() => {
+    const value = layout.title;
+    return typeof value === 'string'
+      ? value
+      : typeof (value as { text?: unknown })?.text === 'string'
+        ? (value as { text: string }).text
+        : '';
+  })();
+  const first = label.split('\n')[0] ?? '';
+  // The tool's own line is a log of what it did, not a caption: its name heads
+  // the chart when the figure has no title, and nothing is shown under it.
+  const tool = TOOL_LINE.exec(first.trim());
+  const caption = tool ? '' : first;
+  const name = title || (tool ? (tool[1] ?? '') : first) || 'Chart';
   // The chart as a PNG, saved the one way every download saves (5.3.3).
   async function savePicture() {
     if (!plot || !saveFile || !window.Plotly?.toImage) return;
@@ -168,7 +203,7 @@ export function Chart({ figure, label }: { figure: string; label: string }) {
   return (
     <figure className="rich-block rich-chart">
       <div className="rich-block-header">
-        <span className="rich-block-title">{title || caption}</span>
+        <span className="rich-block-title">{titled ? name : ''}</span>
         <span className="rich-block-tools">
           <IconButton
             size="sm"
@@ -195,7 +230,7 @@ export function Chart({ figure, label }: { figure: string; label: string }) {
             disabled={!plot}
             onClick={() =>
               overlay.open({
-                title: title || caption,
+                title: name,
                 description: '',
                 className: 'chart-dialog',
                 content: <Plot figure={figure} className="rich-chart-large" />,
@@ -209,9 +244,9 @@ export function Chart({ figure, label }: { figure: string; label: string }) {
       <div hidden={showTable}>
         <Plot figure={figure} onFigure={setPlot} />
       </div>
-      {showTable && plot && <ChartTable data={plot.data} />}
+      {showTable && plot && <ChartTable data={plot.data} layout={layout} />}
       {/* The text's first line; the rest is the data, for copying. */}
-      {caption !== title && (
+      {caption && caption !== name && (
         <figcaption className="rich-block-caption">{caption}</figcaption>
       )}
     </figure>

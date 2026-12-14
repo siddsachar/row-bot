@@ -99,11 +99,11 @@ export function TryInSandbox(props: {
       if (item?.status === 'running') return;
       if (!item || item.status === 'failed')
         throw new Error(
-          'The sandbox didn’t start. Try again from Settings › Sandboxes.',
+          'The sandbox didn’t start. Try again from Settings › Data › Sandboxes.',
         );
       if (Date.now() > deadline)
         throw new Error(
-          'The sandbox is taking long to start. Open it from Settings › Sandboxes.',
+          'The sandbox is taking long to start. Open it from Settings › Data › Sandboxes.',
         );
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }

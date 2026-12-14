@@ -1,6 +1,9 @@
 import { SandboxSettings } from './SandboxSettings';
 import { StorageSettings } from './StorageSettings';
-import BuddySurface, { BuddyStatusCard } from '../buddy/BuddySurface';
+import BuddySurface, {
+  BuddyNeedsChat,
+  BuddyStatusCard,
+} from '../buddy/BuddySurface';
 import { Lightbulb } from 'lucide-react';
 import { usePhone } from '../../ui/on-your-computer';
 import { PhoneLinkRow } from './PhoneSettingsList';
@@ -23,7 +26,7 @@ import {
 import { useClientState, useOnThisComputer, useRuntime } from '../../runtime';
 import type { SettingsSnapshot } from '../../api/types';
 import { clientError } from '../../api/errors';
-import { Button, EmptyState, ErrorState, Skeleton } from '../../ui/primitives';
+import { Button, ErrorState, Skeleton } from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
 import {
   AGENT_PROFILE_SETTINGS,
@@ -47,6 +50,7 @@ import ToolCatalog from './ToolCatalog';
 import CustomToolsSettings from './CustomToolsSettings';
 import MemorySettings from './MemorySettings';
 import { memoryImportIO } from '../knowledge/memory-import-io';
+import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
 import DocumentsCatalog from './DocumentsCatalog';
 import ProviderConfiguration from './ProviderConfiguration';
@@ -68,6 +72,7 @@ import { SETTINGS_CHANGED } from '../shell/palette-switches';
 import PluginSettings from './PluginSettings';
 import SkillsSettings from './SkillsSettings';
 import AppsArea from '../apps/AppsArea';
+import SkillsWhileChatting from './SkillsWhileChatting';
 import { resolveSettingsConversation } from './SettingsConversationPicker';
 import Phase4RetainedSettings, {
   type Phase4RetainedSetting,
@@ -87,11 +92,14 @@ import {
   AccountsSnapshotPanel,
   DocumentEmbeddingSnapshot,
   DocumentModelSetting,
+  DreamCycleGroup,
   StartPublicLink,
   ToolConfigurationSnapshot,
+  ToolOffering,
   ToolSettingsUnreadable,
   TrackerDangerAction,
   UtilitiesSnapshotPanel,
+  voiceCanSpeak,
   type SettingsMutationIO,
   type SettingsPage,
   SettingsDraftOwner,
@@ -157,6 +165,8 @@ export default function SettingRoute() {
   const state = useClientState();
   const learningIo = useLearning();
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
+  // Data's Import memories (audit #9): the same dialog as Memory's.
+  const [importingMemories, setImportingMemories] = useState(false);
   const reviewIO = useMemo(() => memoryReviewIO(controller), [controller]);
   const session = state.handshake?.client_session_id ?? '';
   const settingsDrafts = useRef({
@@ -434,6 +444,11 @@ export default function SettingRoute() {
           }
           loadLink={controller.channelLink}
           only={builtIn[2]}
+          voiceSpeaks={
+            settingsSnapshot?.voice
+              ? voiceCanSpeak(settingsSnapshot.voice)
+              : undefined
+          }
         />
       );
     if (kind === 'skill' && skillsOwner?.get())
@@ -552,9 +567,7 @@ export default function SettingRoute() {
                 initialPrompt={settingsSnapshot?.buddy.hatch_prompt}
               />
             ) : (
-              <EmptyState title="Open a conversation for Buddy">
-                Buddy uses that conversation’s current profile and approvals.
-              </EmptyState>
+              <BuddyNeedsChat />
             )}
           </>
         ) : leaf.id === 'learning' ? (
@@ -562,7 +575,6 @@ export default function SettingRoute() {
             <LearningSettings
               io={learningIo}
               preferences={settingsSnapshot.preferences}
-              preferencesMutation={mutationFor('preferences')!}
               learning={settingsSnapshot.learning}
               learningMutation={mutationFor('learning')!}
               onSettingsChanged={() =>
@@ -601,8 +613,19 @@ export default function SettingRoute() {
               showUpdateControls
               part={leaf.id}
               host={settingsSnapshot?.system.hosted_by}
-              reviewIO={reviewIO}
+              onImportMemories={
+                leaf.id === 'data'
+                  ? () => setImportingMemories(true)
+                  : undefined
+              }
             />
+            {leaf.id === 'data' && (
+              <MemoryImportDialog
+                open={importingMemories}
+                onOpenChange={setImportingMemories}
+                io={importIO}
+              />
+            )}
             {leaf.id === 'data' && <SandboxSettings />}
             {leaf.id === 'data' && settingsSnapshot && (
               <DataDangerZone
@@ -638,6 +661,7 @@ export default function SettingRoute() {
                     onSubscriptionOption={setSelectedSubscriptionOption}
                     hideCustom={Boolean(providerConfigurationOwner?.get())}
                     hideLocal={Boolean(settingsSnapshot?.system.hosted_by)}
+                    localAbove
                     models={models}
                     openProvider={search.get('provider') ?? ''}
                     onDownload={() =>
@@ -661,6 +685,7 @@ export default function SettingRoute() {
                   {providerConfigurationOwner?.get() && (
                     <ProviderConfiguration
                       compact
+                      addFromGallery
                       hostName={settingsSnapshot?.system.hosted_by?.name}
                       autoAdd={
                         addServer > 0 || search.get('add') === 'custom-endpoint'
@@ -815,6 +840,16 @@ export default function SettingRoute() {
             kind={leaf.id === 'apps' ? 'app' : 'skill'}
             item={item}
             editor={editor}
+            setting={
+              leaf.id === 'skills' &&
+              settingsSnapshot?.preferences.availability === 'available' &&
+              mutationFor('preferences') ? (
+                <SkillsWhileChatting
+                  preferences={settingsSnapshot.preferences}
+                  mutation={mutationFor('preferences')!}
+                />
+              ) : undefined
+            }
           />
         ) : leaf.id === 'tools' ? (
           <>
@@ -839,6 +874,12 @@ export default function SettingRoute() {
               key={`tool-catalog:${session}`}
               load={controller.cachedTools}
             />
+            {settingsSnapshot && mutation && (
+              <ToolOffering
+                snapshot={settingsSnapshot.tools}
+                mutation={mutation}
+              />
+            )}
           </>
         ) : leaf.id === 'knowledge' ? (
           // B264: settings only; memories are browsed and edited in Knowledge.
@@ -869,6 +910,15 @@ export default function SettingRoute() {
               receipt: controller.knowledgeMaintenanceReceipt,
             }}
             settingsMutation={mutation}
+            overnight={
+              settingsSnapshot?.preferences.availability === 'available' &&
+              mutationFor('preferences') ? (
+                <DreamCycleGroup
+                  dream={settingsSnapshot.preferences.dream_cycle}
+                  mutation={mutationFor('preferences')!}
+                />
+              ) : undefined
+            }
             wikiSession={wikiOwner?.get()}
             wikiSnapshot={settingsSnapshot?.wiki}
             onMutation={() => {
@@ -878,6 +928,7 @@ export default function SettingRoute() {
               void wikiOwner?.get()?.load();
             }}
             snapshot={settingsSnapshot?.knowledge}
+            pending={snapshotState}
             refreshToken={knowledgeRefresh}
             importIO={importIO}
             reviewIO={reviewIO}

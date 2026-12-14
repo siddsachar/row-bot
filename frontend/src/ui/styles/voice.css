@@ -299,6 +299,37 @@
   background: var(--surface);
   box-shadow: var(--shadow-overlay);
 }
+/* In the composer, the composer is the note's frame: it sits just above it,
+   at its inner edge by Talk (across it on a phone), never on its border. */
+.composer:has(.conversation-voice-error) {
+  position: relative;
+}
+.composer .composer-actions:has(.conversation-voice-error) {
+  position: static;
+}
+.composer .conversation-voice-error {
+  inset-inline-end: var(--chat-gutter, 12px);
+}
+@media (max-width: 767px) {
+  .composer .conversation-voice-error {
+    inset-inline-start: var(--chat-gutter, 12px);
+    width: auto;
+  }
+}
+/* Why Talk can't start, on a tap: said, not an error. */
+.conversation-voice-error.conversation-voice-reason {
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+/* Talk that can't start still takes a tap, to say why; it looks disabled. */
+.conversation-voice .button[aria-disabled='true'],
+.conversation-voice .button[aria-disabled='true']:hover {
+  background: var(--surface-disabled);
+  color: var(--text-disabled);
+  border-color: var(--border-subtle);
+  box-shadow: none;
+  cursor: not-allowed;
+}
 /* With the setting that fixes it (R26): the words, then the button under them. */
 .conversation-voice-error:has(.error-fix) {
   display: grid;
