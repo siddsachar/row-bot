@@ -259,8 +259,10 @@ it('creates and imports from one explicit click per action', async () => {
   render(<SkillsSettings session={createSkillsSettingsSession()} io={api} />);
   await screen.findByText('✨ Sample skill');
   fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
-  await user.type(screen.getByLabelText('Skill name'), 'new_skill');
+  // Its name is made from the display name.
   await user.type(screen.getByLabelText('Display name'), 'New skill');
+  expect(screen.getByText('new_skill')).toBeVisible();
+  expect(screen.queryByLabelText('Skill name')).toBeNull();
   await user.type(
     screen.getByLabelText('Instructions'),
     'Review this workflow.',
@@ -293,9 +295,12 @@ it('explains the skill name rule before review instead of failing it', async () 
   render(<SkillsSettings session={createSkillsSettingsSession()} io={api} />);
   await screen.findByText('✨ Sample skill');
   fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
-  const name = screen.getByLabelText('Skill name');
-  await user.type(name, 'weekly-review');
   await user.type(screen.getByLabelText('Display name'), 'Weekly review');
+  fireEvent.click(screen.getByRole('button', { name: 'Change skill name' }));
+  const name = screen.getByLabelText('Skill name');
+  expect(name).toHaveValue('weekly_review');
+  await user.clear(name);
+  await user.type(name, 'weekly-review');
   await user.type(screen.getByLabelText('Instructions'), 'Review.');
   expect(name).toHaveAttribute('aria-invalid', 'true');
   expect(name).toHaveAccessibleDescription(/^Not a valid name\. Lowercase/);
@@ -311,6 +316,20 @@ it('explains the skill name rule before review instead of failing it', async () 
   );
 });
 
+it('asks for a skill name when none comes from the display name', async () => {
+  const user = typist();
+  render(<SkillsSettings session={createSkillsSettingsSession()} io={io()} />);
+  await screen.findByText('✨ Sample skill');
+  fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
+  await user.type(screen.getByLabelText('Display name'), '日本');
+  const name = screen.getByLabelText('Skill name');
+  expect(name).toHaveValue('');
+  await user.type(name, 'japan_notes');
+  // A name typed by hand stays when the display name changes.
+  await user.type(screen.getByLabelText('Display name'), ' notes');
+  expect(screen.getByLabelText('Skill name')).toHaveValue('japan_notes');
+});
+
 it('says which field to fix when the server refuses a new skill', async () => {
   const user = typist();
   const api = io({
@@ -321,7 +340,6 @@ it('says which field to fix when the server refuses a new skill', async () => {
   render(<SkillsSettings session={createSkillsSettingsSession()} io={api} />);
   await screen.findByText('✨ Sample skill');
   fireEvent.click(screen.getByRole('button', { name: 'Create skill' }));
-  await user.type(screen.getByLabelText('Skill name'), 'weekly_review');
   await user.type(screen.getByLabelText('Display name'), 'Weekly review');
   await user.type(screen.getByLabelText('Instructions'), 'Review.');
   fireEvent.click(screen.getByRole('button', { name: 'Save new skill' }));
