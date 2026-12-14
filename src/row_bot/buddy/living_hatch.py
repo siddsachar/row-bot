@@ -22,7 +22,9 @@ from .living_art import CutOut, CutOutError, cut_out, free_rig
 
 Family = Literal["floater", "biped", "winged", "free"]
 FAMILIES: tuple[Family, ...] = ("floater", "biped", "winged")
-EXPRESSIONS = ("blink", "talk", "happy", "worried", "focused", "surprised")
+#: The painted mouths "mouth_o" ("oo") and "mouth_e" ("ee") come last (rig schema 3), so a model that stops
+#: early still leaves the expressions older packs have; without them the one open mouth ("talk") lip-syncs.
+EXPRESSIONS = ("blink", "talk", "happy", "worried", "focused", "surprised", "mouth_o", "mouth_e")
 #: Painted images in a full hatch (the character, then each expression).
 FULL_STEPS = 1 + len(EXPRESSIONS)
 KEY_COLOUR = (255, 0, 255)
@@ -165,6 +167,10 @@ EXPRESSION_PROMPTS = {
     "focused": ("Change only the face: concentrating, eyes slightly narrowed, brows a little lowered, mouth neutral. "
                 + _KEEP),
     "surprised": "Change only the face: surprised, eyes wide open, brows raised, a small round open mouth. " + _KEEP,
+    "mouth_o": ("Change only the mouth: round it as if saying 'oo', the lips pushed forward around a small round "
+                "opening. If the character shows no mouth, add a small one in the same style. " + _KEEP),
+    "mouth_e": ("Change only the mouth: stretch it wide as if saying 'ee', a wide, narrow opening. If the character "
+                "shows no mouth, add a small one in the same style. " + _KEEP),
 }
 
 REPAINT_PROMPT = (
@@ -441,6 +447,8 @@ def fit_rig(cut: CutOut, family: Family, patches: dict[str, Patch], description:
     talk = patches.get("talk")
     if talk and talk.mask_boxes:
         rig["mouth"] = _ellipse(talk.mask_boxes[0])
+    if "mouth_o" in patches or "mouth_e" in patches:
+        rig["schema"] = 3
     rig["personality"] = personality_for(description)
     return rig
 

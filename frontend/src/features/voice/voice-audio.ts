@@ -14,6 +14,11 @@
  * switched off) gives way to the default at once, and comes back when it is
  * connected again; `device` tells the bar either way.
  */
+import {
+  NEUTRAL_MOUTH,
+  shapeReader,
+  type MouthShape,
+} from '../buddy/living/viseme';
 import captureWorkletUrl from './capture.worklet.ts?worker&url';
 import {
   canChooseOutput,
@@ -34,7 +39,8 @@ export type CaptureCallbacks = {
 export type PlaybackCallbacks = {
   started(segment: number, delayMs: number): void;
   idle(): void;
-  level(level: number): void;
+  /** Loudness and the mouth's shape, for Buddy's lip sync. */
+  level(level: number, shape?: MouthShape): void;
 };
 
 export interface VoiceAudio {
@@ -130,7 +136,7 @@ async function loopbackOutput(context: AudioContext): Promise<Loopback> {
  */
 export function followStreamLevel(
   stream: MediaStream,
-  level: (value: number) => void,
+  level: (value: number, shape: MouthShape) => void,
 ): () => void {
   if (typeof AudioContext === 'undefined') return () => undefined;
   const context = new AudioContext();
@@ -138,18 +144,19 @@ export function followStreamLevel(
   analyser.fftSize = 512;
   context.createMediaStreamSource(stream).connect(analyser);
   const samples = new Float32Array(analyser.fftSize);
+  const shape = shapeReader(analyser);
   let frame = 0;
   const measure = () => {
     analyser.getFloatTimeDomainData(samples);
     let sum = 0;
     for (const sample of samples) sum += sample * sample;
-    level(Math.min(1, Math.sqrt(sum / samples.length) * 5));
+    level(Math.min(1, Math.sqrt(sum / samples.length) * 5), shape());
     frame = requestAnimationFrame(measure);
   };
   frame = requestAnimationFrame(measure);
   return () => {
     cancelAnimationFrame(frame);
-    level(0);
+    level(0, NEUTRAL_MOUTH);
     void context.close().catch(() => undefined);
   };
 }
@@ -208,6 +215,7 @@ export class BrowserVoiceAudio implements VoiceAudio {
   private sources = new Set<AudioBufferSourceNode>();
   private started = new Set<number>();
   private meter = 0;
+  private shape: (() => MouthShape) | null = null;
   private closed = false;
   private micEnabled = true;
   // The microphone it was opened for, and whether the default stands in.
@@ -355,6 +363,7 @@ export class BrowserVoiceAudio implements VoiceAudio {
     this.playback = context;
     this.output = output;
     this.analyser = analyser;
+    this.shape = shapeReader(analyser);
     // Firefox rejects a resume the page's close overtook ("Closed before resume
     // completed"); the voice is ending then, so there is nothing to do.
     if (context.state === 'suspended')
@@ -371,7 +380,8 @@ export class BrowserVoiceAudio implements VoiceAudio {
     let sum = 0;
     for (const sample of samples) sum += sample * sample;
     const level = Math.min(1, Math.sqrt(sum / samples.length) * 5);
-    if (level > 0.01 || this.meter > 0.01) this.callbacks?.level(level);
+    if (level > 0.01 || this.meter > 0.01)
+      this.callbacks?.level(level, level > 0.01 ? this.shape?.() : undefined);
     this.meter = level;
     requestAnimationFrame(this.measure);
   };

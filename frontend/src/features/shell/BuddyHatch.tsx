@@ -23,7 +23,7 @@ const families = [
   { value: 'winged', label: 'Winged', icon: <Bird size={15} aria-hidden /> },
 ] satisfies { value: BuddyFamily; label: string; icon: React.ReactNode }[];
 
-/** Where a Hatch is, in plain words; counts are painted images (the character, then six expressions). */
+/** Where a Hatch is, in plain words; counts are painted images (the character, then six expressions and two mouths). */
 export function hatchProgress(result: HatchResult): string {
   const expressions = 6;
   const painted =
