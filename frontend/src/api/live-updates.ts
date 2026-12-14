@@ -195,15 +195,18 @@ export class LiveUpdates {
     this.seen = frame;
     this.failures = 0;
     this.receiving = true;
-    const everything = this.resync || previous?.epoch !== frame.epoch;
-    this.resync = false;
     // The window's first frame is where things stand: its screens read as
-    // they open.
-    if (!previous) return;
+    // they open. Only what moved on since the window signed in (its
+    // baseline, before any screen read) is read again.
+    const since = previous ?? frame.baseline;
+    const everything =
+      Boolean(previous) && (this.resync || previous?.epoch !== frame.epoch);
+    this.resync = false;
+    if (!since) return;
     for (const [topic, listeners] of this.listeners) {
       if (
         !everything &&
-        (frame.topics[topic] ?? 0) === (previous?.topics[topic] ?? 0)
+        (frame.topics[topic] ?? 0) === (since.topics[topic] ?? 0)
       )
         continue;
       for (const listener of [...listeners]) {
