@@ -135,6 +135,17 @@ export default function Surface({
     void platform.buddyPet({ action: 'stage_pill', side, display: onDisplay });
   }, [surface, connected, side, onDisplay, display, platform]);
 
+  // The desktop pet hops clear of where Row-Bot is about to act (one window says so: the pill).
+  const aim = surface === 'pill' && connected ? scene.spark : null;
+  useEffect(() => {
+    if (!aim) return;
+    void platform.buddyPet({
+      action: 'stage_target',
+      x: aim.at.x,
+      y: aim.at.y,
+    });
+  }, [aim?.since, platform]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const [stopping, setStopping] = useState(false);
   useEffect(() => setStopping(false), [scene.conversationId]);
 

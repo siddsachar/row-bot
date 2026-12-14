@@ -116,7 +116,9 @@ export type BuddyPetRequest =
       side: 'top' | 'bottom';
       display: [number, number, number, number];
     }
-  | { action: 'stage_done' };
+  | { action: 'stage_done' }
+  // Where Row-Bot is about to act, in screen units: the desktop pet hops clear of it.
+  | { action: 'stage_target'; x: number; y: number };
 export type BuddyPetState = {
   side: 'left' | 'right';
   expanded: boolean;

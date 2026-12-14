@@ -19,6 +19,7 @@ what Row-Bot did.
 
 from __future__ import annotations
 
+import math
 import sys
 import threading
 from typing import Any, Callable, Iterable
@@ -77,6 +78,7 @@ class StageHost:
         log: Callable[[str], None] = lambda _message: None,
         platform: str | None = None,
         on_ui_thread: Callable[..., Any] | None = None,
+        pet: Any = None,
     ) -> None:
         self._create_window = create_window
         self._screens = screens
@@ -90,6 +92,15 @@ class StageHost:
         self._windows: dict[Any, tuple[str, ScreenArea]] = {}
         self._displays: list[ScreenArea] = []
         self._side = "top"
+        # The desktop pet, which gets out of Row-Bot's way while the stage is up (acting, clear_of).
+        self._pet = pet
+
+    def _tell_pet(self, method: str, *args: Any) -> None:
+        if self._pet is not None:
+            try:
+                getattr(self._pet, method)(*args)
+            except Exception as exc:
+                self._log(f"stage couldn't move Buddy aside: {exc}")
 
     @property
     def open(self) -> bool:
@@ -111,6 +122,7 @@ class StageHost:
         opened = [self._open("stage", display) for display in displays]
         pill = self._open("pill", displays[0])
         if pill and any(opened):
+            self._tell_pet("acting", True)
             return True
         self.hide()
         return False
@@ -155,6 +167,7 @@ class StageHost:
                 window.destroy()
             except Exception:
                 pass
+        self._tell_pet("acting", False)
         return True
 
     def _frame(self, window: Any, surface: str, display: ScreenArea) -> Rect:
@@ -189,6 +202,11 @@ class StageHost:
                 self._side = payload["side"]
                 self._windows[window] = (surface, target)
             native.place(window, self._frame(window, surface, target))
+            return {"accepted": True}
+        if (action == "stage_target" and surface == "pill" and set(payload) == {"action", "x", "y"}
+                and all(isinstance(payload[key], (int, float)) and not isinstance(payload[key], bool)
+                        and math.isfinite(payload[key]) for key in ("x", "y"))):
+            self._tell_pet("clear_of", float(payload["x"]), float(payload["y"]))
             return {"accepted": True}
         if action == "stage_done" and set(payload) == {"action"}:
             self.hide()

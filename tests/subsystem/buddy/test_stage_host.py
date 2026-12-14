@@ -115,3 +115,34 @@ def test_without_the_os_helpers_or_a_display_there_is_no_stage_so_the_tk_bar_sta
     assert host.show() is False and made == []
     host, made, _ = make(Native(), displays=())
     assert host.show() is False and made == []
+
+
+class Pet:
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def acting(self, on: bool) -> None:
+        self.calls.append(("acting", on))
+
+    def clear_of(self, x: float, y: float) -> None:
+        self.calls.append(("clear_of", x, y))
+
+
+def test_buddy_stands_aside_while_the_stage_is_up_and_only_the_pill_says_where_row_bot_acts():
+    made: list[Window] = []
+    buddy = Pet()
+
+    def create(**options):
+        made.append(Window(options))
+        return made[-1]
+
+    host = StageHost(create_window=create, screens=lambda: [MAIN], attach=None, port=8476, native=Native(),
+                     on_ui_thread=lambda function, *args: function(*args), pet=buddy)
+    assert host.show()
+    stage, pill = made
+    assert host.page(pill, {"action": "stage_target", "x": 1200, "y": 900}) == {"accepted": True}
+    assert host.page(stage, {"action": "stage_target", "x": 1200, "y": 900}) is None
+    assert host.page(pill, {"action": "stage_target", "x": float("nan"), "y": 900}) is None
+    assert host.page(pill, {"action": "stage_target", "x": True, "y": 900}) is None
+    host.hide()
+    assert buddy.calls == [("acting", True), ("clear_of", 1200.0, 900.0), ("acting", False)]

@@ -7,6 +7,11 @@ direction feeds Buddy's gaze, eased moves step the window, and ten times a
 second the follower decides whether Buddy rides with its window, falls to the
 floor or hops to the window you are using. The page reports its hit mask and
 its layout, and reads the state, through the attested bridge.
+
+Buddy gets out of the way (WP9): while Row-Bot uses the computer the whole
+window lets clicks through, so none of Row-Bot's lands on Buddy, and Buddy
+hops clear of each place Row-Bot is about to act on; while another app has
+the whole screen (a video, a game, a presentation) the window hides.
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ from .pet import (
     OtherWindow,
     Rect,
     fall,
+    clear_of,
     floor_position,
     hop,
     perch_position,
@@ -66,8 +72,11 @@ class PetController:
         self._cursor: tuple[float, float] | None = None
         self._cursor_moved = -1e9
         self._last_decide = -1e9
+        self._last_quiet = -1e9
         self._following_enabled = True
         self._config_read = -1e9
+        self._acting = False
+        self._hidden = False
         self._running = False
         self._thread: threading.Thread | None = None
 
@@ -83,6 +92,7 @@ class PetController:
             self._follower = Follower()
             self._move = None
             self._dragging = False
+            self._hidden = False
             self._place()
             if drop:
                 self._drop(by_hand=False)
@@ -162,6 +172,28 @@ class PetController:
             return  # already resting there: no landing to replay
         self._move = fall(self._pet, spot, self._clock()) if spot[1] >= y else hop(self._pet, spot, self._clock())
 
+    # Row-Bot at work (from the stage) -------------------------------------
+    def acting(self, on: bool) -> None:
+        """Row-Bot started or stopped using the computer: no click of its lands on Buddy meanwhile."""
+        with self._lock:
+            self._acting = bool(on)
+            if on and self._window is not None and self._native is not None:
+                if self._native.set_click_through(self._window, True):
+                    self._through = True
+
+    def clear_of(self, x: float, y: float) -> bool:
+        """Row-Bot is about to act at (x, y) in screen pixels: hop clear if Buddy is over it."""
+        with self._lock:
+            if self._window is None or self._dragging or self._expanded or self._hidden:
+                return False
+            factor = self._factor()
+            spot = clear_of(self._pet, (x / factor, y / factor), self._screens())
+            if spot is None:
+                return False
+            self._follower.dropped(None, spot[0], by_hand=False)
+            self._move = hop(self._pet, spot, self._clock())
+            return True
+
     # Page-facing --------------------------------------------------------
     def layout(self, expanded: bool) -> dict[str, Any]:
         """Grow the window for the bubble or menu (toward the side with room) or shrink it back."""
@@ -236,6 +268,8 @@ class PetController:
                     self._landed += 1
                     self._move = None
                     self._host.pet_rest(*self._pet)
+            if self._stand_down(now):
+                return
             self._track_cursor(now)
             if now - self._config_read >= CONFIG_EVERY:
                 self._config_read = now
@@ -243,9 +277,22 @@ class PetController:
                     self._following_enabled = self._host._load_config().get("follow_windows", True) is not False
                 except Exception:
                     pass
-            if self._move is None and not self._dragging and now - self._last_decide >= DECIDE_EVERY:
+            if (self._move is None and not self._dragging and not self._acting
+                    and now - self._last_decide >= DECIDE_EVERY):
                 self._last_decide = now
                 self._decide(now)
+
+    def _stand_down(self, now: float) -> bool:
+        """Hide while another app has the whole screen, and come back when it ends; whether hidden."""
+        native = self._native
+        if native is None or now - self._last_quiet < DECIDE_EVERY:
+            return self._hidden
+        self._last_quiet = now
+        hide = not self._dragging and native.full_screen()
+        if hide != self._hidden:
+            self._hidden = hide
+            self._host._on_ui(self._window.hide if hide else self._window.show)
+        return self._hidden
 
     def _track_cursor(self, now: float) -> None:
         native = self._native
@@ -262,8 +309,8 @@ class PetController:
         if self._cursor is None or abs(relative[0] - self._cursor[0]) + abs(relative[1] - self._cursor[1]) > 0.5:
             self._cursor_moved = now
         self._cursor = relative
-        # Only Buddy's silhouette (and its open bubble) take clicks; a drag keeps them.
-        inside = self._dragging or self._mask is None or self._mask.hit(*local)
+        # Only Buddy's silhouette (and its open bubble) take clicks; a drag keeps them; none while Row-Bot acts.
+        inside = not self._acting and (self._dragging or self._mask is None or self._mask.hit(*local))
         through = not inside
         if through != self._through and native.set_click_through(self._window, through):
             self._through = through

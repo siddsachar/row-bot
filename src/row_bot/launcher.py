@@ -2397,6 +2397,7 @@ _STAGE = StageHost(
     port=_APP_PORT,
     native=pet_native(sys.platform),
     log=_buddy_window_log,
+    pet=_BUDDY.pet,
 )
 enable_windows_per_monitor_dpi(sys.platform)
 _install_windows_app_icon()

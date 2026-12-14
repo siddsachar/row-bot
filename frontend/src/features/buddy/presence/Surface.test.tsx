@@ -138,6 +138,10 @@ describe("Buddy's stage and pill pages", () => {
       side: 'bottom',
       display,
     });
+    // The desktop pet hops clear of where Row-Bot acts: told once, in screen units.
+    expect(
+      requests.filter((request) => request.action === 'stage_target'),
+    ).toEqual([{ action: 'stage_target', x: 640, y: 40 }]);
     vi.unstubAllGlobals();
   });
 

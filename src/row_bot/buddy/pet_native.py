@@ -30,6 +30,9 @@ class PetNative(Protocol):
     def scale(self, window: Any) -> float: ...
     def windows(self) -> list[OtherWindow]: ...
     def foreground(self) -> OtherWindow | None: ...
+    def full_screen(self) -> bool:
+        """Another app has the whole screen: a video, a game or a presentation."""
+        ...
 
 
 class _Windows:
@@ -56,6 +59,8 @@ class _Windows:
         u.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
         u.GetDpiForWindow.argtypes = [wt.HWND]
         u.GetDpiForWindow.restype = ctypes.c_uint
+        self.shell32 = ctypes.windll.shell32
+        self.shell32.SHQueryUserNotificationState.argtypes = [ctypes.POINTER(ctypes.c_int)]
         self.pid = os.getpid()
 
     def _hwnd(self, window: Any):
@@ -173,6 +178,19 @@ class _Windows:
         except Exception:
             logger.debug("Buddy pet: window list unavailable", exc_info=True)
         return found
+
+    #: SHQueryUserNotificationState: a full-screen app, a Direct3D full-screen game, presentation mode,
+    #: a full-screen Store app. The shell's own answer, as for its notifications.
+    _FULL_SCREEN_STATES = frozenset({2, 3, 4, 7})
+
+    def full_screen(self) -> bool:
+        state = self.ctypes.c_int(0)
+        try:
+            if self.shell32.SHQueryUserNotificationState(self.ctypes.byref(state)) != 0:
+                return False
+        except Exception:
+            return False
+        return state.value in self._FULL_SCREEN_STATES
 
 
 class _Mac:
@@ -302,6 +320,10 @@ class _Mac:
 
     def windows(self) -> list[OtherWindow]:
         return [window for pid, window in self._listed(48) if pid != self.pid][:32]
+
+    def full_screen(self) -> bool:
+        # A full-screen app's own Space holds no other app's windows, Buddy's included.
+        return False
 
     def foreground(self) -> OtherWindow | None:
         return window_in_use(self._listed(1), self.pid)
