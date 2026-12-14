@@ -1555,7 +1555,7 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("window_mode", "Open Row-Bot in", "preferences", "Preferences", "window_mode", "preference",
             "'Its own window' or 'Your browser' (from Row-Bot's next start)", _WINDOW[0], _WINDOW[1]),
     Setting("update_channel", "Update channel", "updates", "Updates", "updates.channel", "preference",
-            "'Stable' or 'Beta' (the person still approves each update)", _UPDATE_CHANNEL[0], _UPDATE_CHANNEL[1]),
+            "'Stable' or 'Beta' (only which releases are offered; installing follows their update settings)", _UPDATE_CHANNEL[0], _UPDATE_CHANNEL[1]),
     Setting("dream_cycle", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "preference", "'on' or 'off'",
             _switch_setting("preferences", "dream_cycle.enabled", ("dream_cycle", "enabled"), _dream_switch_result),
             _switch_now("preferences", "dream_cycle", "enabled")),
