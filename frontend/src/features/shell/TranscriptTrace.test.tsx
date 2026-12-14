@@ -6,7 +6,10 @@ import type {
   TranscriptTraceGroup,
   TranscriptTraceItem,
 } from '../../api/types';
-import TranscriptTrace, { type LiveActivity } from './TranscriptTrace';
+import TranscriptTrace, {
+  LOADING_MS,
+  type LiveActivity,
+} from './TranscriptTrace';
 import { writingLabel } from './tool-activity';
 import { answerStreaming } from './transcript-model';
 import { TeachContext } from '../learning/chat-learning';
@@ -773,6 +776,44 @@ function answer(text: string, revision: string, segment = 'one') {
     render_revision: revision,
   } as TranscriptRow;
 }
+
+it('a local model says it loads, then reads, until its first thought or word (P1-6)', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(0);
+  const view = (live: Partial<LiveActivity> = {}) => (
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[]}
+      live={{ running: true, startedAt: 0, local: true, ...live }}
+    />
+  );
+  const { rerender } = render(view());
+  expect(screen.getByText('Loading the model…')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent(/^Loading the model$/);
+
+  act(() => vi.advanceTimersByTime(LOADING_MS));
+  expect(screen.getByText('Reading your message…')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent(
+    /^Reading your message$/,
+  );
+
+  // Its first thought: the line says it thinks, as any model's does.
+  rerender(view({ thinking: true }));
+  expect(screen.getByText('Thinking…')).toBeVisible();
+  expect(screen.queryByText(/Reading your message/)).toBeNull();
+});
+
+it('a model elsewhere still says Thinking while nothing has come back (P1-6)', () => {
+  render(
+    <TranscriptTrace
+      conversation="conversation-a"
+      groups={[]}
+      live={{ running: true, startedAt: Date.now() }}
+    />,
+  );
+  expect(screen.getByText('Thinking…')).toBeVisible();
+  expect(screen.queryByText('Loading the model…')).toBeNull();
+});
 
 it('thinks only until the answer starts, then settles without ticking under the text (B233)', () => {
   vi.useFakeTimers();
