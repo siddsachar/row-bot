@@ -809,6 +809,29 @@ def n12b_settings(x_fixture_token: str = Header(default="")) -> dict:
     return {"ready": True}
 
 
+_CU_SETUP: dict[str, tuple[bool, bool] | None] = {"before": None}
+
+
+@app.post("/__cu_setup_fixture/{action}")
+def cu_setup_fixture(action: str, x_fixture_token: str = Header(default="")) -> dict:
+    """'fresh': computer use not set up (its notice not accepted, off), for the chat's setup card; 'restore': as before."""
+    import row_bot.tools.computer_use_tool  # noqa: F401  (registers the Computer use tool)
+
+    predecessor._authorize(x_fixture_token)
+    if action == "fresh":
+        if _CU_SETUP["before"] is None:
+            _CU_SETUP["before"] = (_cu_readiness.disclosure_acknowledged(), _original_tool_enabled("computer_use"))
+        _cu_readiness.cancel_disclosure()
+        _tool_registry.set_enabled("computer_use", False)
+    elif _CU_SETUP["before"] is not None:
+        acknowledged, enabled = _CU_SETUP["before"]
+        if acknowledged:
+            _cu_readiness.acknowledge_disclosure()
+        _tool_registry.set_enabled("computer_use", enabled)
+        _CU_SETUP["before"] = None
+    return {"ok": True}
+
+
 @app.post("/__n12b_fixture/release")
 def n12b_release(body: dict, x_fixture_token: str = Header(default="")) -> dict:
     """Let a held computer turn go on."""
@@ -4466,6 +4489,30 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         finally:
             call["quiesced"] = True
         return
+    if "computer use setup fixture" in text:
+        # Row-Bot Self: computer use isn't set up, so the chat shows its setup steps; only the person presses them.
+        from row_bot.threads import append_checkpoint_messages
+        call = predecessor._record("submit", config, "computer-use-setup")
+        thread = call["conversation_id"]
+        identity = f"computer-use-setup:{call['generation_id']}"
+        tool_id = fixture_id(identity + ":tool")
+        result_id = fixture_id(identity + ":result")
+        args = {"setting": "tool_toggle", "value": "computer_use:on"}
+        content = json.dumps({"ok": True, "kind": "computer_use_setup", "display_summary": "Set up computer use"})
+        try:
+            append_checkpoint_messages(thread, [
+                AIMessage(id=fixture_id(identity + ":tool-call"), content="",
+                          tool_calls=[{"id": tool_id, "name": "row_bot_update_setting", "args": args}]),
+                ToolMessage(id=result_id, tool_call_id=tool_id, name="row_bot_update_setting", content=content)])
+            yield "tool_call", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args}
+            yield "tool_done", {"tool_call_id": tool_id, "message_id": result_id, "name": "row_bot_update_setting",
+                                "args": args, "content": content}
+            yield from _natural_final(call, thread, "Once computer use is set up, I'll open Calculator for you.",
+                                      "computer-use-setup")
+        finally:
+            call["quiesced"] = True
+        return
     if "self guide fixture" in text:
         # Row-Bot Self: a how-to answered from the guides (steps, Settings chips, a citation) after a setting
         # change it made, whose result ends with its Undo line (the step's card offers Undo).
@@ -6295,6 +6342,19 @@ def sb4_chatgpt_sign_in(on: int = 1, x_fixture_token: str = Header(default="")) 
     else:  # As before: no ChatGPT entry at all, so a later sign-in starts from scratch.
         from row_bot.providers.config import update_provider_config
         update_provider_config(lambda cfg: cfg.setdefault("providers", {}).pop("codex", None))
+    return {"ready": True}
+
+
+@app.post("/__sb4_fixture/sandboxes/clear")
+def sb4_sandboxes_clear(x_fixture_token: str = Header(default="")) -> dict:
+    """No sandbox left: each sandboxes spec makes its own, and one a failed test left would show twice in the next."""
+    predecessor._authorize(x_fixture_token)
+    from row_bot import sandboxes
+
+    if not sandboxes.sandboxes_root().resolve().is_relative_to(predecessor.DATA.resolve()):
+        raise HTTPException(status_code=403, detail="Synthetic data scope required")
+    for sandbox in sandboxes.list_sandboxes():
+        sandboxes.delete(sandbox.sandbox_id)
     return {"ready": True}
 
 

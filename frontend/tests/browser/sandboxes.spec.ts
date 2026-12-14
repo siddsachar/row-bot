@@ -42,6 +42,11 @@ async function fixture(page: Page, path: string) {
   expect(response.ok(), await response.text()).toBe(true);
 }
 
+// Each test makes its own sandbox; one a failed test left would show beside the next one's.
+test.afterEach(async ({ page }) => {
+  await fixture(page, '/__sb4_fixture/sandboxes/clear');
+});
+
 test('Settings › Data makes an empty sandbox, with no pack to choose, and deletes it after asking', async ({
   page,
 }, info) => {

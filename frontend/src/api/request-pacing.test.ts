@@ -13,6 +13,7 @@ import {
   getDelivery,
   getGuidePage,
   getPage,
+  getRowBotSandboxes,
   getScheduledPosts,
   getVideoEdits,
   saveDraft,
@@ -21,6 +22,7 @@ import {
   cancelSubscriptionProbe,
   reviewMcpRuntime,
   readNativeTerminal,
+  readVideoSceneFrame,
   writeNativeTerminal,
   sendBrowserInput,
   type ConversationRenameCommand,
@@ -492,6 +494,93 @@ it('follows a running video edit every second while background reads wait', asyn
   abort.abort();
   await vi.runAllTimersAsync();
   await queries;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('reads a sandbox card at once, and while it starts, while background reads wait', async () => {
+  vi.useFakeTimers();
+  const fetcher = vi.fn(async (url: string) => ({
+    ok: Boolean(url),
+    json: async () => ({ items: [], has_more: false, next_cursor: null }),
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  const proof: SessionProof = {
+    client_session_id: crypto.randomUUID(),
+    csrf_token: 'synthetic'.repeat(8),
+  };
+  const abort = new AbortController();
+  // A busy chat page's reads: far more than the query budget lets through meanwhile.
+  const queries = Promise.allSettled(
+    Array.from({ length: 60 }, () =>
+      listConversations('', proof, 50, undefined, abort.signal),
+    ),
+  );
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(fetcher).toHaveBeenCalledTimes(20);
+  // The card's first read, then one every 1.5 s while the sandbox starts: none waits.
+  for (let read = 0; read < 8; read++) {
+    const pending = getRowBotSandboxes('', proof);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(
+      fetcher.mock.calls.filter(([url]) =>
+        String(url).startsWith('/api/v1/row-bot-sandboxes'),
+      ),
+    ).toHaveLength(read + 1);
+    await pending.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(1500);
+  }
+  abort.abort();
+  await vi.runAllTimersAsync();
+  await queries;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('paces a screen’s pictures in their own lane, as the server counts them, never ahead of a card’s read', async () => {
+  vi.useFakeTimers();
+  const fetcher = vi.fn(async (url: string) => ({
+    ok: true,
+    blob: async () => new Blob(['jpeg']),
+    json: async () =>
+      url.includes('/video-projects/')
+        ? { items: [] }
+        : { items: [], has_more: false, next_cursor: null },
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  const proof: SessionProof = {
+    client_session_id: crypto.randomUUID(),
+    csrf_token: 'synthetic'.repeat(8),
+  };
+  const sent = (part: string) =>
+    fetcher.mock.calls.filter(([url]) => String(url).includes(part)).length;
+  const abort = new AbortController();
+  // A long storyboard's frames: more than the media lane lets through at once.
+  const frames = Promise.allSettled(
+    Array.from({ length: 130 }, (_, index) =>
+      readVideoSceneFrame(
+        '',
+        proof,
+        'vid-00000001',
+        `s${index}`,
+        1,
+        abort.signal,
+      ),
+    ),
+  );
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  // The server's media budget answers what the client lets through: the rest wait their turn.
+  expect(sent('/frame')).toBe(100);
+  // The card's own read is not behind them.
+  const card = getVideoEdits('', proof, 'conversation-a');
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(sent('/video-edits')).toBe(1);
+  await card.catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(sent('/frame')).toBe(120);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(sent('/frame')).toBe(130);
+  abort.abort();
+  await vi.runAllTimersAsync();
+  await frames;
   expect(vi.getTimerCount()).toBe(0);
 });
 

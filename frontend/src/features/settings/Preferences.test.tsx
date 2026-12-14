@@ -301,3 +301,35 @@ it('leaves a link where the Dream Cycle was; its switch and hours are in Memory 
   );
   expect(within(group).getByLabelText('Start hour')).toHaveValue('1');
 });
+
+it('Data imports from another assistant in one place: memories from a chat assistant, or everything from Hermes or OpenClaw (audit #9)', () => {
+  const onImportMemories = vi.fn();
+  render(
+    <MemoryRouter>
+      <OverlayProvider>
+        <Preferences
+          snapshot={{
+            ...SNAPSHOT,
+            migration: {
+              available: true,
+              sources: ['Hermes Agent', 'OpenClaw'],
+            },
+          }}
+          mutation={savingMutation()}
+          part="data"
+          onImportMemories={onImportMemories}
+        />
+      </OverlayProvider>
+    </MemoryRouter>,
+  );
+  const section = screen.getByRole('region', {
+    name: 'Import from another assistant',
+  });
+  expect(section).toHaveTextContent('Memories from ChatGPT, Claude or Gemini');
+  fireEvent.click(
+    within(section).getByRole('button', { name: 'Import memories' }),
+  );
+  expect(onImportMemories).toHaveBeenCalled();
+  expect(section).toHaveTextContent('Works with');
+  expect(section).toHaveTextContent('Hermes Agent and OpenClaw');
+});

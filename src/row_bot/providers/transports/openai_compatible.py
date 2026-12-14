@@ -26,6 +26,7 @@ from row_bot.providers.tool_schema import gemini_openai_tool, is_gemini_model
 from row_bot.providers.transports import local_silence
 from row_bot.providers.transports import prompt_cache_breakpoints as cache_breakpoints
 from row_bot.providers.transports.local_silence import LocalModelSilentError
+from row_bot.turn_context import is_request_only
 
 logger = logging.getLogger(__name__)
 
@@ -865,8 +866,11 @@ class ChatOpenAICompatible(BaseChatModel):
 def _openai_messages(messages: list[BaseMessage], *, endpoint: dict[str, Any], include_tool_fields: bool,
                      replay: bool = True) -> list[dict[str, Any]]:
     ordered = _system_first(messages) if endpoint.get("system_message_mode") == "system_first" else list(messages)
-    # The turn still at work: everything after the person's last message (its tool calls and their results).
-    turn = next((index + 1 for index in range(len(ordered) - 1, -1, -1) if isinstance(ordered[index], HumanMessage)), 0)
+    # The turn still at work: everything after the person's last message (its tool calls and their results). A
+    # message Row-Bot adds to one request only (a note, a page picture) starts no turn: counted as one, it left the
+    # turn's reasoning out of that request alone, so the request after it no longer matched the cached prefix.
+    turn = next((index + 1 for index in range(len(ordered) - 1, -1, -1)
+                 if isinstance(ordered[index], HumanMessage) and not is_request_only(ordered[index])), 0)
     return [_openai_message(message, endpoint=endpoint, include_tool_fields=include_tool_fields,
                             replay=replay and (index >= turn or bool(endpoint.get("supports_reasoning_replay"))))
             for index, message in enumerate(ordered)]
