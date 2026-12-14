@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
 import type {
@@ -108,9 +109,10 @@ export default function ConversationVoice(props: {
     outputsBefore: OutputsBefore;
   } | null>(null);
   const overlay = useOptionalOverlay();
+  const navigate = useNavigate();
   const [starting, setStarting] = useState(false);
   const [typing, setTyping] = useState(false);
-  // The Live voice provider whose disclosure (or missing key) is showing.
+  // The Live voice provider whose first-use disclosure is showing.
   const [disclosing, setDisclosing] = useState<LiveVoiceProvider | null>(null);
   // Why voice couldn't start, and the setting that fixes it when there is one (R26).
   const [error, setError] = useState<{ text: string; fix?: ErrorAction }>({
@@ -236,8 +238,7 @@ export default function ConversationVoice(props: {
   }
 
   function chooseLive(provider: LiveVoiceProvider) {
-    if (provider.available && liveVoiceDisclosed(provider.id))
-      void startLive(provider);
+    if (liveVoiceDisclosed(provider.id)) void startLive(provider);
     else setDisclosing(provider);
   }
 
@@ -320,7 +321,8 @@ export default function ConversationVoice(props: {
             label="Talk"
             iconOnly
             variant="ghost"
-            hint={reason}
+            // No tooltip over the Live voice disclosure while it is open.
+            hint={disclosing ? undefined : reason}
             disabled={starting}
             actions={[
               {
@@ -329,7 +331,12 @@ export default function ConversationVoice(props: {
                 disabled: !canStart,
                 onSelect: () => void startVoice(),
               },
-              ...liveVoiceActions(live, chooseLive, !canStart),
+              ...liveVoiceActions(
+                live,
+                chooseLive,
+                () => navigate('/settings/models#providers-api'),
+                !canStart,
+              ),
             ]}
           >
             {glyph}

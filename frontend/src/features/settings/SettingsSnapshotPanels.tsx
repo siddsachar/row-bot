@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
+  Brain,
   AtSign,
   BarChart3,
   BookOpen,
@@ -26,6 +27,7 @@ import {
   Code2,
   Hammer,
   Import,
+  Laptop,
   Lightbulb,
   ListChecks,
   Mail,
@@ -40,12 +42,13 @@ import {
   Search,
   ShieldCheck,
   ShieldQuestion,
-  SlidersHorizontal,
   Smartphone,
   SquarePen,
   SquareTerminal,
   Square,
   Play,
+  GraduationCap,
+  Sigma,
   Power,
   Plus,
   Trash2,
@@ -78,7 +81,7 @@ import { appPwaClient } from '../../pwa/client';
 import type { ClientPlatform } from '../../platform';
 import { writeClipboardText } from '../../platform/clipboard';
 import { ModalTask, useNotify } from '../../ui/overlays';
-import { OnYourComputer, usePhone } from '../../ui/on-your-computer';
+import { usePhone } from '../../ui/on-your-computer';
 import ConnectedUpdateControls from './UpdateControls';
 import ConnectedMigrationControls from './MigrationControls';
 import ConnectedDataBackup from './DataBackup';
@@ -2101,6 +2104,46 @@ type CloudSpeech = NonNullable<
   SettingsSnapshot['voice']['cloud_speech']
 >[number];
 
+const SPEECH_SPEEDS = [0.75, 1, 1.25, 1.5];
+
+/** Kokoro's pace in four steps, Normal at 1; a speed saved before keeps its own step. */
+function SpeechSpeedSetting({
+  mutation,
+  value,
+}: {
+  mutation: SettingsMutationIO;
+  value: number;
+}) {
+  const speeds = SPEECH_SPEEDS.includes(value)
+    ? SPEECH_SPEEDS
+    : [...SPEECH_SPEEDS, value].sort((left, right) => left - right);
+  return (
+    <SavedSetting
+      mutation={mutation}
+      field="tts.speed"
+      label="Speech speed"
+      hint="How fast Row-Bot speaks."
+      value={value}
+      row={{ bind: false }}
+    >
+      {({ value: draft, setValue, disabled }) => (
+        <Segmented
+          label="Speech speed"
+          value={String(draft)}
+          onChange={(next) => {
+            if (!disabled) setValue(Number(next));
+          }}
+          options={speeds.map((speed) => ({
+            value: String(speed),
+            label: speed === 1 ? 'Normal' : `${speed}×`,
+            disabled,
+          }))}
+        />
+      )}
+    </SavedSetting>
+  );
+}
+
 function cloudSpeech(snapshot: SettingsSnapshot['voice'], id: string) {
   return snapshot.cloud_speech?.find((option) => option.id === id) ?? null;
 }
@@ -2330,6 +2373,10 @@ export function VoiceSnapshotPanel({
   const talkOnly = !remoteTalk && streamingTalk && missingSpeech;
   // Elsewhere the person talks on their own device; only the speech model runs where Row-Bot runs (U7).
   const here = place.kind === 'this_computer';
+  const phone = usePhone();
+  // Set up voice (audit #1): what Talk, Dictate and Read aloud still need, in one place at the top.
+  const setupSpeech = missingSpeech && !talkOnly;
+  const setupVoice = !snapshot.tts.installed && !cloudSpeak?.key_saved;
   // A server too small for local speech-to-text (U8): its size ("2 GB"); '' with room or no limit.
   const small = useSmallServer();
   const needsBigger = small
@@ -2361,9 +2408,6 @@ export function VoiceSnapshotPanel({
               : `dictation transcribed on ${place.name}`
             : '',
           talkOnly ? 'dictation needs Whisper' : '',
-          snapshot.tts.installed || cloudSpeak?.key_saved
-            ? ''
-            : 'read aloud needs Kokoro',
         ]}
       >
         {talkOnly
@@ -2371,9 +2415,11 @@ export function VoiceSnapshotPanel({
             ? 'Talk on this computer'
             : `Talk transcribed on ${place.name}`
           : missingSpeech
-            ? here
-              ? 'Download the speech model to talk on this computer'
-              : `Download the speech model to ${place.name} to talk`
+            ? setupVoice
+              ? 'Set up voice to talk and hear replies'
+              : here
+                ? 'Download the speech model to talk on this computer'
+                : `Download the speech model to ${place.name} to talk`
             : cloudListen?.key_saved
               ? `Talk listens with ${cloudListen.company}`
               : localDictation
@@ -2384,6 +2430,58 @@ export function VoiceSnapshotPanel({
                   ? 'Talk on this computer'
                   : `Talk transcribed on ${place.name}`}
       </SettingsStatus>
+      {(setupSpeech || setupVoice) && (
+        <SettingsGroup
+          title="Set up voice"
+          anchor="voice-setup"
+          note={
+            here
+              ? 'Each downloads once, then works offline.'
+              : `Each downloads once to ${place.noun}.`
+          }
+        >
+          {setupSpeech && (
+            <SettingsItem
+              label="Speech model"
+              help={`Whisper ${size}, so Row-Bot hears you in Talk and Dictate. Pick another size under Speech models.`}
+              icon={<Mic size={16} aria-hidden />}
+              bind={false}
+              control={
+                <ReviewedSettingsAction
+                  mutation={mutation}
+                  field="whisper.install"
+                  label={`Install Whisper ${size}`}
+                  text="Install"
+                  variant="primary"
+                  busyText={`Downloading Whisper ${size}…`}
+                  description={`Downloads the speech recognition model from Hugging Face (Systran) once and keeps it ${place.onAgain}; Talk and Dictate then ${here ? 'work offline' : 'need no speech service'}. This action uses network access.`}
+                  presentation="button"
+                />
+              }
+            />
+          )}
+          {setupVoice && (
+            <SettingsItem
+              label="Voice"
+              help="Kokoro, so Row-Bot can answer out loud and read replies to you."
+              icon={<Volume2 size={16} aria-hidden />}
+              bind={false}
+              control={
+                <ReviewedSettingsAction
+                  mutation={mutation}
+                  field="tts.install"
+                  label="Install Kokoro TTS"
+                  text="Install"
+                  variant={setupSpeech ? undefined : 'primary'}
+                  busyText="Downloading Kokoro…"
+                  description="Downloads the Kokoro model and voices, then keeps speech generation local. This action uses network access."
+                  presentation="button"
+                />
+              }
+            />
+          )}
+        </SettingsGroup>
+      )}
       <SettingsGroup
         title="Talk"
         anchor="talk"
@@ -2448,14 +2546,14 @@ export function VoiceSnapshotPanel({
           hint="Show your words while you speak."
           value={snapshot.runtime.captions_enabled}
         />
-        <SelectSetting
+        <SegmentedSetting
           mutation={mutation}
           field="runtime.turn_eagerness"
           label="When you pause"
           hint="How soon Row-Bot answers after you stop speaking."
           value={snapshot.runtime.turn_eagerness ?? 'normal'}
           options={[
-            { value: 'relaxed', label: 'Give me time to think' },
+            { value: 'relaxed', label: 'Give me time' },
             { value: 'normal', label: 'Balanced' },
             { value: 'eager', label: 'Answer quickly' },
           ]}
@@ -2478,20 +2576,12 @@ export function VoiceSnapshotPanel({
             options={talkEngines}
           />
         )}
-        {!cloudListen && controller && speech.view && (
-          <SpeechModels
-            controller={controller}
-            place={place}
-            view={speech.view}
-            speed={speech.speed}
-            update={speech.update}
-            onTalkChanged={readSettings}
+        {phone && (
+          <SettingsItem
+            label="On a phone"
+            help="Phones stop listening when the screen locks or turns off, or when you switch apps (an iPhone home-screen app too). Row-Bot keeps the screen on while you talk."
           />
         )}
-        <SettingsItem
-          label="On a phone"
-          help="Phones stop listening when the screen locks or turns off, or when you switch apps (an iPhone home-screen app too). Row-Bot keeps the screen on while you talk."
-        />
         <SettingsItem
           label="Try it"
           help="Talk starts from a conversation’s microphone."
@@ -2545,7 +2635,7 @@ export function VoiceSnapshotPanel({
           mutation={mutation}
           field="runtime.dictation_provider"
           label="Dictate with"
-          hint="Uses the same speech model as Talk."
+          hint={`Can differ from Talk: dictate ${place.on} while Talk listens in the cloud, for example.`}
           value={snapshot.runtime.dictation_provider}
           row={localDictation ? needsBigger : undefined}
           options={snapshot.dictation_providers.map((option) => ({
@@ -2553,15 +2643,23 @@ export function VoiceSnapshotPanel({
             label: voiceProviderLabel('listen', option, place),
           }))}
         />
-        {/* Dictate needs the chosen Whisper model on this computer (B140). */}
+      </SettingsGroup>
+      <SettingsGroup
+        title="Speech models"
+        anchor="speech-models"
+        note={`What turns your voice into text ${place.on}. Each downloads once.`}
+      >
+        {/* Dictate needs the chosen Whisper model on this computer (B140); until it has one, Set up voice installs the size picked here. */}
         <SelectSetting
           mutation={mutation}
           field="local.whisper_model"
           label="Speech model"
           hint={
-            here
-              ? 'Downloads once from Hugging Face (Systran), then works offline.'
-              : `Downloads once from Hugging Face (Systran), then runs ${place.onAgain}.`
+            setupSpeech
+              ? 'Set up voice, above, installs the size picked here.'
+              : here
+                ? 'Downloads once from Hugging Face (Systran), then works offline.'
+                : `Downloads once from Hugging Face (Systran), then runs ${place.onAgain}.`
           }
           value={snapshot.local.whisper_model}
           options={snapshot.whisper_options.map((option) => ({
@@ -2572,22 +2670,76 @@ export function VoiceSnapshotPanel({
           row={{
             status: snapshot.local.whisper_installed ? (
               <StatusLine tone="success">Whisper {size} installed</StatusLine>
-            ) : (
+            ) : setupSpeech ? undefined : (
               <StatusLine tone="warning">Not installed</StatusLine>
             ),
-            trailing: snapshot.local.whisper_installed ? undefined : (
-              <ReviewedSettingsAction
-                mutation={mutation}
-                field="whisper.install"
-                label={`Install Whisper ${size}`}
-                text="Install"
-                busyText={`Downloading Whisper ${size}…`}
-                description={`Downloads the speech recognition model from Hugging Face (Systran) once and keeps it ${place.onAgain}; Dictate then ${here ? 'works offline' : 'needs no speech service'}. This action uses network access.`}
-                presentation="button"
-              />
-            ),
+            trailing:
+              snapshot.local.whisper_installed || setupSpeech ? undefined : (
+                <ReviewedSettingsAction
+                  mutation={mutation}
+                  field="whisper.install"
+                  label={`Install Whisper ${size}`}
+                  busyText={`Downloading Whisper ${size}…`}
+                  description={`Downloads the speech recognition model from Hugging Face (Systran) once and keeps it ${place.onAgain}; Dictate then ${here ? 'works offline' : 'needs no speech service'}. This action uses network access.`}
+                  presentation="icon"
+                />
+              ),
           }}
         />
+        {!cloudListen && controller && speech.view && (
+          <SpeechModels
+            controller={controller}
+            place={place}
+            view={speech.view}
+            speed={speech.speed}
+            update={speech.update}
+            onTalkChanged={readSettings}
+          />
+        )}
+        {!snapshot.local.sensevoice_path_configured && (
+          // The same model row as Moonshine and Nemotron: size, languages,
+          // licence, and the download icon beside them.
+          <SettingsItem
+            label="More languages (optional)"
+            help="For Talk and Dictation, in the languages Whisper hears less well."
+            layout="stacked"
+            bind={false}
+            className="voice-speech-models"
+          >
+            <ul
+              className="voice-speech-model-list"
+              aria-label="More language models"
+            >
+              <li>
+                <div className="voice-speech-model-text">
+                  <span className="voice-speech-model-name">
+                    <strong>SenseVoice Small</strong>
+                  </span>
+                  <small>
+                    About 940 MB download · Chinese, English, Japanese and
+                    Korean ·{' '}
+                    <a
+                      href="https://modelscope.cn/models/iic/SenseVoiceSmall"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Apache-2.0
+                    </a>
+                  </small>
+                </div>
+                <span className="voice-speech-model-actions">
+                  <ReviewedSettingsAction
+                    mutation={mutation}
+                    field="sensevoice.install"
+                    label="Install SenseVoice Small"
+                    description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope. No audio, prompts, or usage data are sent."
+                    presentation="icon"
+                  />
+                </span>
+              </li>
+            </ul>
+          </SettingsItem>
+        )}
       </SettingsGroup>
       <SettingsGroup
         title="Read aloud"
@@ -2598,29 +2750,6 @@ export function VoiceSnapshotPanel({
             : `Replies you read aloud, Talk’s answers and voice-note replies speak with Kokoro, ${place.onAgain}.`
         }
       >
-        {!snapshot.tts.installed && !cloudSpeak?.key_saved && (
-          <SettingsItem
-            label="Kokoro voice"
-            help="Installing downloads the model and voices once."
-            status={
-              <StatusLine
-                tone="warning"
-                action={
-                  <ReviewedSettingsAction
-                    mutation={mutation}
-                    field="tts.install"
-                    label="Install Kokoro TTS"
-                    text="Install"
-                    description="Downloads the Kokoro model and voices, then keeps speech generation local. This action uses network access."
-                    presentation="link"
-                  />
-                }
-              >
-                Kokoro isn’t installed yet
-              </StatusLine>
-            }
-          />
-        )}
         {snapshot.speech_output_providers.length > 1 && (
           <SelectSetting
             mutation={mutation}
@@ -2665,15 +2794,9 @@ export function VoiceSnapshotPanel({
               options={snapshot.tts_voice_options}
               row={{ trailing: <TestVoiceButton /> }}
             />
-            <NumberSetting
+            <SpeechSpeedSetting
               mutation={mutation}
-              field="tts.speed"
-              label="Speech speed"
-              hint="1 is normal; 0.5 to 2."
               value={snapshot.tts.speed}
-              min={0.5}
-              max={2}
-              step={0.1}
             />
           </>
         )}
@@ -2740,87 +2863,71 @@ export function VoiceSnapshotPanel({
             />
           </SettingsGroup>
         )}
-        <SettingsGroup
-          title="Voice models"
-          meta={
-            <Link className="settings-link" to="/settings/models#model-catalog">
-              Model catalog
-            </Link>
-          }
-        >
-          <VoiceModelRow
-            title={`Whisper ${snapshot.local.whisper_model}`}
-            description={`Dictation and local Talk transcription · on ${place.name}`}
-            status={savedStateLabel(snapshot.local.runtime_state)}
-            action={
-              snapshot.local.whisper_installed ? (
-                <RemoveVoiceModel
-                  mutation={mutation}
-                  field="whisper.remove"
-                  name="the Whisper speech models"
-                />
-              ) : undefined
+        {/* What's downloaded, to remove; installing is Set up voice's and Speech models' job. */}
+        {(snapshot.local.whisper_installed ||
+          snapshot.local.sensevoice_path_configured ||
+          snapshot.tts.installed) && (
+          <SettingsGroup
+            title="Voice models"
+            meta={
+              <Link
+                className="settings-link"
+                to="/settings/models#model-catalog"
+              >
+                Model catalog
+              </Link>
             }
-          />
-          <VoiceModelRow
-            title="SenseVoice"
-            description={`Talk and Dictation multilingual transcription · on ${place.name}`}
-            status={
-              snapshot.local.sensevoice_path_configured
-                ? 'Configured'
-                : 'Setup needed'
-            }
-            ready={snapshot.local.sensevoice_path_configured}
-            action={
-              snapshot.local.sensevoice_path_configured ? (
-                <RemoveVoiceModel
-                  mutation={mutation}
-                  field="sensevoice.remove"
-                  name="SenseVoice Small"
-                />
-              ) : (
-                <ReviewedSettingsAction
-                  mutation={mutation}
-                  field="sensevoice.install"
-                  label="Install SenseVoice Small"
-                  text="Install"
-                  description="Downloads the Apache-2.0 SenseVoice Small model from ModelScope. No audio, prompts, or usage data are sent."
-                  presentation="button"
-                />
-              )
-            }
-            note={
-              snapshot.local.sensevoice_path_configured ? undefined : (
-                <a
-                  href="https://modelscope.cn/models/iic/SenseVoiceSmall"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  SenseVoice Small model and Apache-2.0 license
-                </a>
-              )
-            }
-          />
-          <VoiceModelRow
-            title="Kokoro"
-            description={`Speech output · ${
-              snapshot.tts_voice_options.find(
-                (option) => option.value === snapshot.tts.voice,
-              )?.label ?? humanizeToken(snapshot.tts.voice)
-            } · on ${place.name}`}
-            status={snapshot.tts.installed ? 'Installed' : 'Not installed'}
-            ready={snapshot.tts.installed}
-            action={
-              snapshot.tts.installed ? (
-                <RemoveVoiceModel
-                  mutation={mutation}
-                  field="tts.remove"
-                  name="the Kokoro voices"
-                />
-              ) : undefined
-            }
-          />
-        </SettingsGroup>
+          >
+            {snapshot.local.whisper_installed && (
+              <VoiceModelRow
+                title={`Whisper ${snapshot.local.whisper_model}`}
+                description={`Dictation and local Talk transcription · on ${place.name}`}
+                status={savedStateLabel(snapshot.local.runtime_state)}
+                action={
+                  <RemoveVoiceModel
+                    mutation={mutation}
+                    field="whisper.remove"
+                    name="the Whisper speech models"
+                  />
+                }
+              />
+            )}
+            {snapshot.local.sensevoice_path_configured && (
+              <VoiceModelRow
+                title="SenseVoice"
+                description={`Talk and Dictation multilingual transcription · on ${place.name}`}
+                status="Configured"
+                ready
+                action={
+                  <RemoveVoiceModel
+                    mutation={mutation}
+                    field="sensevoice.remove"
+                    name="SenseVoice Small"
+                  />
+                }
+              />
+            )}
+            {snapshot.tts.installed && (
+              <VoiceModelRow
+                title="Kokoro"
+                description={`Speech output · ${
+                  snapshot.tts_voice_options.find(
+                    (option) => option.value === snapshot.tts.voice,
+                  )?.label ?? humanizeToken(snapshot.tts.voice)
+                } · on ${place.name}`}
+                status="Installed"
+                ready
+                action={
+                  <RemoveVoiceModel
+                    mutation={mutation}
+                    field="tts.remove"
+                    name="the Kokoro voices"
+                  />
+                }
+              />
+            )}
+          </SettingsGroup>
+        )}
         <SettingsGroup title="Costs">
           <SettingsItem
             label="What Talk costs"
@@ -5788,49 +5895,46 @@ export function UtilitiesSnapshotPanel({
       </Section>
     );
   return (
-    <Section
+    <SettingsGroup
       title="Built-in tools"
-      description={`Small tools for everyday tasks · ${utilities.filter((item) => item.enabled).length} of ${utilities.length} on.`}
-      icon={Wrench}
+      note={`Small tools for everyday tasks · ${utilities.filter((item) => item.enabled).length} of ${utilities.length} on.`}
       anchor="built-in-tools"
     >
-      <ul className="settings-row-list settings-utility-list">
-        {utilities.map((utility) => {
-          const UtilityIcon = icons[utility.utility_id] ?? Wrench;
-          const presentation = utilityPresentation[utility.utility_id] ?? {
-            label: utility.label,
-            description: utility.description,
-          };
-          return (
-            <li key={utility.utility_id}>
-              <span className="settings-row-list-icon" aria-hidden>
-                <UtilityIcon size={16} aria-hidden />
-              </span>
-              <div className="settings-row-list-text">
-                <strong>{presentation.label}</strong>
-                <small>
-                  {typeof presentation.description === 'function'
-                    ? presentation.description(place)
-                    : presentation.description}
-                </small>
-              </div>
-              <div className="settings-utility-toggle">
-                <SwitchSetting
-                  mutation={mutation}
-                  field={`${utility.utility_id}.enabled`}
-                  label={`Enable ${presentation.label}`}
-                  value={Boolean(utility.enabled)}
-                  bare
-                />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      {utilities.map((utility) => {
+        const UtilityIcon = icons[utility.utility_id] ?? Wrench;
+        const presentation = utilityPresentation[utility.utility_id] ?? {
+          label: utility.label,
+          description: utility.description,
+        };
+        return (
+          <SettingsItem
+            key={utility.utility_id}
+            icon={<UtilityIcon size={16} aria-hidden />}
+            tone="neutral"
+            label={presentation.label}
+            help={
+              typeof presentation.description === 'function'
+                ? presentation.description(place)
+                : presentation.description
+            }
+            layout="inline"
+            bind={false}
+            control={
+              <SwitchSetting
+                mutation={mutation}
+                field={`${utility.utility_id}.enabled`}
+                label={`Enable ${presentation.label}`}
+                value={Boolean(utility.enabled)}
+                bare
+              />
+            }
+          />
+        );
+      })}
       {!utilities.length && (
-        <p className="settings-help">No built-in tools are available.</p>
+        <SettingsItem label="No built-in tools are available." />
       )}
-    </Section>
+    </SettingsGroup>
   );
 }
 
@@ -6185,6 +6289,15 @@ export function ToolConfigurationSnapshot({
   /** One tool's switch and key only, as its app's settings (Apps › Tavily › Settings). */
   only?: string;
 }) {
+  // An icon tile on each row, as Built-in tools have (one row pattern).
+  const toolIcons: Record<string, Icon> = {
+    arxiv: GraduationCap,
+    duckduckgo: Search,
+    web_search: Globe2,
+    wikipedia: BookOpen,
+    wolfram_alpha: Sigma,
+    youtube: Play,
+  };
   const toolPresentation: Record<
     string,
     { label: string; order: number; description: string; setupUrl?: string }
@@ -6223,8 +6336,9 @@ export function ToolConfigurationSnapshot({
       description: 'Search videos and retrieve available transcripts.',
     },
   };
-  const [toolQuery, setToolQuery] = useState('');
-  const normalizedQuery = toolQuery.trim().toLocaleLowerCase();
+  const [keysOpen, setKeysOpen] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const tools = snapshot.items
     .map((tool) => ({
       ...tool,
@@ -6234,14 +6348,7 @@ export function ToolConfigurationSnapshot({
         'Saved research capability.',
       setupUrl: toolPresentation[tool.tool_id]?.setupUrl,
     }))
-    .filter(
-      (tool) =>
-        (!only || tool.tool_id === only) &&
-        (!normalizedQuery ||
-          `${tool.displayLabel} ${tool.description}`
-            .toLocaleLowerCase()
-            .includes(normalizedQuery)),
-    )
+    .filter((tool) => !only || tool.tool_id === only)
     .sort(
       (left, right) =>
         (toolPresentation[left.tool_id]?.order ?? Number.MAX_SAFE_INTEGER) -
@@ -6249,94 +6356,130 @@ export function ToolConfigurationSnapshot({
         left.displayLabel.localeCompare(right.displayLabel),
     );
   const toolList = (expanded = false) => (
-    <ul className="settings-toggle-list settings-row-list">
+    <>
       {tools.map((tool) => {
-        // A tool that needs a key says so before it is turned on (U50).
+        // A tool that needs a key says so before it is turned on (U50); its
+        // key field opens on Add key rather than standing open (audit).
         const missingKey =
           tool.credentials.length > 0 &&
           tool.credentials.some((credential) => !credential.configured);
+        const keysShown = expanded || keysOpen.has(tool.tool_id);
+        const showKeys = (open: boolean) =>
+          setKeysOpen((current) => {
+            const next = new Set(current);
+            if (open) next.add(tool.tool_id);
+            else next.delete(tool.tool_id);
+            return next;
+          });
+        const ToolIcon = toolIcons[tool.tool_id] ?? Wrench;
         return (
-          <li key={tool.tool_id}>
-            <div className="settings-row-list-text">
-              <strong>{tool.displayLabel}</strong>
-              <small>
-                {tool.description}
-                {!tool.available ? ' · Unavailable' : ''}
-                {tool.configured_fields.length
-                  ? ` · ${tool.configured_fields.length} configured fields`
-                  : ''}
-              </small>
-              {missingKey && (
-                <small className="settings-tool-needs-key">
-                  {tool.enabled
-                    ? 'On, but it has no key yet: it fails until you add one below.'
-                    : 'Needs its key first: add it under Credentials & setup.'}
-                </small>
-              )}
-            </div>
-            {tool.available && tool.enabled != null ? (
-              <SwitchSetting
-                mutation={mutation}
-                field={`${tool.tool_id}.enabled`}
-                label={`Enable ${tool.displayLabel}`}
-                value={tool.enabled}
-                bare
-              />
-            ) : (
-              <StateChip warning>Unavailable</StateChip>
-            )}
-            {(tool.credentials.length > 0 || tool.setupUrl) && (
-              <details
-                className="settings-snapshot-disclosure settings-tool-detail"
-                open={expanded || missingKey || undefined}
-              >
-                <summary>Credentials &amp; setup</summary>
-                {tool.setupUrl && (
-                  <p className="settings-help">
-                    Get a key at{' '}
-                    <a href={tool.setupUrl} target="_blank" rel="noreferrer">
-                      {new URL(tool.setupUrl).hostname}
-                    </a>
-                    , then add it below. A saved key is never shown in full
-                    again.
-                  </p>
-                )}
-                {tool.credentials.map((credential) =>
-                  tool.tool_id === 'web_search' ||
-                  tool.tool_id === 'wolfram_alpha' ? (
-                    <SecretSetting
-                      key={credential.name}
-                      mutation={mutation}
-                      field={`${tool.tool_id}.credential`}
-                      label={credential.label}
-                      configured={credential.configured}
-                      source={credential.source}
-                      fingerprint={credential.fingerprint}
-                    />
-                  ) : (
-                    <div
-                      className="settings-secret-summary"
-                      key={credential.name}
+          <SettingsItem
+            key={tool.tool_id}
+            // While its key field waits for Add key, a search for the key
+            // lands on this row.
+            anchor={
+              missingKey && !keysShown
+                ? `${tool.tool_id}.credential`
+                : undefined
+            }
+            icon={<ToolIcon size={16} aria-hidden />}
+            tone="neutral"
+            label={tool.displayLabel}
+            help={`${tool.description}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
+            status={
+              !tool.available ? (
+                <StatusLine tone="warning">Unavailable</StatusLine>
+              ) : missingKey ? (
+                <span className="settings-tool-needs-key">
+                  <StatusLine tone="warning">
+                    {tool.enabled
+                      ? 'On, but it has no key yet: it fails until you add one'
+                      : 'Needs a key'}
+                  </StatusLine>
+                  {!keysShown && (
+                    <Button
+                      variant="ghost"
+                      className="small"
+                      onClick={() => showKeys(true)}
                     >
-                      <div className="settings-secret-text">
-                        <span className="settings-secret-label">
-                          {credential.label}
-                        </span>
-                        <span className="settings-secret-state">
-                          {credential.configured
-                            ? `Saved${credential.fingerprint ? ` · ${maskedTail(credential.fingerprint)}` : ''}`
-                            : 'Not set'}
-                        </span>
+                      Add key
+                    </Button>
+                  )}
+                </span>
+              ) : undefined
+            }
+            layout="inline"
+            bind={false}
+            control={
+              tool.available && tool.enabled != null ? (
+                <SwitchSetting
+                  mutation={mutation}
+                  field={`${tool.tool_id}.enabled`}
+                  label={`Enable ${tool.displayLabel}`}
+                  value={tool.enabled}
+                  bare
+                />
+              ) : undefined
+            }
+          >
+            {/* A missing key shows only Add key until it is pressed. */}
+            {(tool.credentials.length > 0 || tool.setupUrl) &&
+              (keysShown || !missingKey) && (
+                <details
+                  className="settings-snapshot-disclosure settings-tool-detail"
+                  open={keysShown}
+                  onToggle={(event) => {
+                    const open = event.currentTarget.open;
+                    if (open !== keysShown) showKeys(open);
+                  }}
+                >
+                  <summary>Key and setup</summary>
+                  {tool.setupUrl && (
+                    <p className="settings-help">
+                      Get a key at{' '}
+                      <a href={tool.setupUrl} target="_blank" rel="noreferrer">
+                        {new URL(tool.setupUrl).hostname}
+                      </a>
+                      , then add it below. A saved key is never shown in full
+                      again.
+                    </p>
+                  )}
+                  {tool.credentials.map((credential) =>
+                    tool.tool_id === 'web_search' ||
+                    tool.tool_id === 'wolfram_alpha' ? (
+                      <SecretSetting
+                        key={credential.name}
+                        mutation={mutation}
+                        field={`${tool.tool_id}.credential`}
+                        label={credential.label}
+                        configured={credential.configured}
+                        source={credential.source}
+                        fingerprint={credential.fingerprint}
+                      />
+                    ) : (
+                      <div
+                        className="settings-secret-summary"
+                        key={credential.name}
+                      >
+                        <div className="settings-secret-text">
+                          <span className="settings-secret-label">
+                            {credential.label}
+                          </span>
+                          <span className="settings-secret-state">
+                            {credential.configured
+                              ? `Saved${credential.fingerprint ? ` · ${maskedTail(credential.fingerprint)}` : ''}`
+                              : 'Not set'}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  ),
-                )}
-              </details>
-            )}
-          </li>
+                    ),
+                  )}
+                </details>
+              )}
+          </SettingsItem>
         );
       })}
-    </ul>
+    </>
   );
   if (snapshot.availability !== 'available')
     return (
@@ -6356,7 +6499,7 @@ export function ToolConfigurationSnapshot({
           description="Turn it on, and save the key it uses. Keys stay in your system keychain."
           icon={BookOpen}
         >
-          {toolList(true)}
+          <div className="settings-group-surface">{toolList(true)}</div>
         </Section>
       </div>
     );
@@ -6371,12 +6514,33 @@ export function ToolConfigurationSnapshot({
           research tools on
         </SummaryChip>
       </SettingsSummary>
-      <Section
-        title="How tools are offered"
-        description="How tools from your apps and plugins reach the model."
-        icon={SlidersHorizontal}
-        anchor="capability-loading"
+      <SettingsGroup
+        title="Search and knowledge tools"
+        note="Research tools the assistant can use. Some need a key."
+        anchor="search-tools"
       >
+        {toolList()}
+      </SettingsGroup>
+    </div>
+  );
+}
+
+/** How tools from apps and plugins reach the model: rarely changed, so last
+ *  on the Tools page, under Advanced (audit). */
+export function ToolOffering({
+  snapshot,
+  mutation,
+}: {
+  snapshot: SettingsSnapshot['tools'];
+  mutation: SettingsMutationIO;
+}) {
+  if (snapshot.availability !== 'available') return null;
+  return (
+    <SettingsAdvanced
+      anchor="capability-loading"
+      meta="How tools from apps and plugins reach the model"
+    >
+      <SettingsGroup label="How tools are offered">
         <RadioSetting
           mutation={mutation}
           field="external_loading_mode"
@@ -6390,33 +6554,12 @@ export function ToolConfigurationSnapshot({
             { value: 'eager', label: 'All of them, every time' },
           ]}
         />
-        <p className="settings-help">
-          Built-in tools are always offered. Offering every tool at once can
-          slow replies when many apps are connected.
-        </p>
-      </Section>
-      <Section
-        title="Search and knowledge tools"
-        description="Research tools the assistant can use. Some need a key."
-        icon={BookOpen}
-        anchor="search-tools"
-      >
-        <label className="settings-inline-search">
-          <span className="visually-hidden">Search research tools</span>
-          <Search size={14} aria-hidden />
-          <Input
-            type="search"
-            value={toolQuery}
-            onChange={(event) => setToolQuery(event.target.value)}
-            placeholder="Filter by name or purpose"
-          />
-        </label>
-        {toolList()}
-        {!tools.length && (
-          <p className="settings-help">No research tools match this search.</p>
-        )}
-      </Section>
-    </div>
+      </SettingsGroup>
+      <p className="settings-help">
+        Built-in tools are always offered. Offering every tool at once can slow
+        replies when many apps are connected.
+      </p>
+    </SettingsAdvanced>
   );
 }
 
@@ -6442,6 +6585,7 @@ export function PreferencesSnapshotPanel({
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
   const place = usePlace();
   const phone = usePhone();
+  const importId = useId();
   const lastCheck = checkedAt ?? snapshot.updates.last_check;
   // The host picks the release and installs it: no channel, check time or
   // download details, only the version and who updates it.
@@ -6529,82 +6673,121 @@ export function PreferencesSnapshotPanel({
   if (part === 'data')
     return (
       <div className="stack settings-snapshot-page settings-data-page">
+        {/* Rows in cards, as on every other page (audit J). */}
         {showUpdateControls && (
-          <Section
+          <SettingsGroup
             title="Back up and restore"
-            description={
+            note={
               place.kind === 'this_computer'
                 ? 'A copy of your Row-Bot on this computer, without passwords or sign-ins.'
                 : 'A copy of your conversations, memories, workflows, designs and settings, without passwords or sign-ins.'
             }
-            icon={HardDrive}
             anchor="backup"
           >
             <ConnectedDataBackup host={host} />
-          </Section>
+          </SettingsGroup>
         )}
-        <Section
+        <SettingsGroup
           title="Import from another assistant"
-          description="Bring what another assistant knows about you, or everything it kept. Nothing is written until you confirm."
-          icon={Import}
+          note="Bring what another assistant knows about you, or everything it kept. Nothing is written until you confirm."
           anchor="migration"
         >
           {/* One place to import (audit #9): memories from a chat assistant
               open the same dialog as Memory's Import memories. */}
+          {/* A row that opens its sheet, with a chevron, as Everything
+              from … under it. */}
           {onImportMemories && !phone && (
-            <div
-              className="settings-inline-row"
+            <button
+              type="button"
+              className="settings-divided settings-row-open"
               data-setting-anchor="import-memories"
+              aria-labelledby={`${importId}-memories-name`}
+              aria-describedby={`${importId}-memories`}
+              onClick={onImportMemories}
             >
-              <div>
-                <strong>Memories from ChatGPT, Claude or Gemini</strong>
-                <p>
+              <span
+                className="settings-row-icon"
+                data-tone="neutral"
+                aria-hidden
+              >
+                <Brain size={16} />
+              </span>
+              <span className="settings-row-text">
+                <span
+                  className="settings-row-label"
+                  id={`${importId}-memories-name`}
+                >
+                  Memories from ChatGPT, Claude or Gemini
+                </span>
+                <span className="settings-row-help" id={`${importId}-memories`}>
                   What they know about you, from their export or an answer you
                   paste. You check each one before it is saved.
-                </p>
-              </div>
-              <Hint label="Import memories">
-                <IconButton
-                  label="Import memories"
-                  variant="secondary"
-                  onClick={onImportMemories}
-                >
-                  <Import size={16} aria-hidden />
-                </IconButton>
-              </Hint>
-            </div>
+                </span>
+              </span>
+              <ChevronRight size={16} aria-hidden />
+            </button>
+          )}
+          {/* A phone keeps memory import on the computer, as Memory does
+              (B4); the row says so rather than vanish. */}
+          {onImportMemories && phone && (
+            <SettingsItem
+              icon={<Laptop size={16} aria-hidden />}
+              tone="neutral"
+              label="Memories from ChatGPT, Claude or Gemini"
+              help="Import them on your computer, where you check each one before it is saved."
+              anchor="import-memories"
+            />
           )}
           {/* The import form names the apps it reads from; this line is
               for when there is no form. */}
           {(!showUpdateControls || !snapshot.migration.available) && (
-            <div className="settings-inline-row">
-              <div>
-                <strong>Works with</strong>
-                <p>
-                  {snapshot.migration.available
-                    ? snapshot.migration.sources.join(' and ')
-                    : 'Migration is unavailable on this installation.'}
-                </p>
-              </div>
-            </div>
+            <SettingsItem
+              label="Works with"
+              help={
+                snapshot.migration.available
+                  ? snapshot.migration.sources.join(' and ')
+                  : 'Migration is unavailable on this installation.'
+              }
+            />
           )}
           {/* Most people never import: the form opens on request (U14). It
               reads another assistant's folder on the computer, so a phone
               says to open it there (C3, like Memory's import). */}
           {showUpdateControls && phone && snapshot.migration.available && (
-            <OnYourComputer what="Importing from another assistant">
-              Importing reads another assistant’s folder on the computer.
-            </OnYourComputer>
+            <SettingsItem
+              icon={<Laptop size={16} aria-hidden />}
+              tone="neutral"
+              label={`Everything from ${snapshot.migration.sources.join(' or ')}`}
+              help="Importing reads another assistant’s folder, so it’s on your computer."
+            />
           )}
           {showUpdateControls && !phone && (
             <Disclosure
-              summary={`Everything from ${snapshot.migration.sources.join(' or ')}`}
-              meta="Personality, memories, past chats and more"
+              className="settings-divided settings-row-disclosure"
+              summary={
+                <>
+                  <span
+                    className="settings-row-icon"
+                    data-tone="neutral"
+                    aria-hidden
+                  >
+                    <Import size={16} />
+                  </span>
+                  <span className="settings-row-text">
+                    <span className="settings-row-label">
+                      Everything from {snapshot.migration.sources.join(' or ')}
+                    </span>
+                    <span className="settings-row-help">
+                      Personality, memories, past chats and more
+                    </span>
+                  </span>
+                </>
+              }
             >
               <ConnectedMigrationControls />
             </Disclosure>
           )}
-        </Section>
+        </SettingsGroup>
       </div>
     );
   return <PreferencesPage snapshot={snapshot} mutation={mutation} />;

@@ -263,20 +263,45 @@ it('a Talk menu that can’t start Row-Bot Voice says why on its row', async () 
   expect(first).toHaveAttribute('aria-disabled', 'true');
 });
 
-it('the Talk menu offers each Live voice provider with its price, or why it can’t be used', async () => {
-  setup({ liveProviders });
+it('the Talk menu lists each ready Live voice in one short line, and folds the rest into one row (R28)', async () => {
+  setup({ liveProviders }, ({ children }) => (
+    <MemoryRouter>
+      <Routes>
+        <Route
+          path="*"
+          element={
+            <>
+              {children}
+              <Place />
+            </>
+          }
+        />
+      </Routes>
+    </MemoryRouter>
+  ));
   const items = await openMenu();
   expect(items.map((item) => item.textContent)).toEqual([
     'Talk with Row-BotRow-Bot Voice, with this chat’s model',
-    'Live voice · OpenAI RealtimeAbout $0.10 a minute (prices checked 22 Nov 2026) · audio goes to OpenAI',
-    'Live voice · Gemini LiveAbout $0.02 a minute (prices checked 22 Nov 2026) · audio goes to Google',
-    'Live voice · Grok VoiceNeeds your xAI API key',
+    'OpenAI RealtimeLive voice · about $0.10 a minute',
+    'Gemini LiveLive voice · about $0.02 a minute',
+    'Add a Live voiceGrok Voice needs your xAI API key',
   ]);
   fireEvent.click(items[3]);
-  expect(screen.getByText(/Add your xAI API key in/)).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Providers' })).toHaveAttribute(
-    'href',
+  expect(screen.getByRole('status', { name: 'Place' })).toHaveTextContent(
     '/settings/models#providers-api',
+  );
+});
+
+it('names every voice still waiting for a key in the one Add row', async () => {
+  setup({
+    liveProviders: liveProviders.map((provider) => ({
+      ...provider,
+      available: provider.id === 'openai',
+    })),
+  });
+  const items = await openMenu();
+  expect(items.at(-1)).toHaveTextContent(
+    'Add a Live voiceGemini Live and Grok Voice need an API key',
   );
 });
 
@@ -288,6 +313,10 @@ it('says everything that leaves the device before first use, then Live voice run
       'Your voice, this chat’s recent messages, the agent profile’s name, a few related memories and what you share on camera or screen go to Google while you talk. About $0.02 a minute, from Google’s published prices (22 Nov 2026), billed to your Google key.',
     ),
   ).toBeVisible();
+  // No Talk tooltip over the open disclosure.
+  expect(screen.getByRole('button', { name: 'Talk' })).not.toHaveAttribute(
+    'aria-description',
+  );
   expect(controller.startRealtime).not.toHaveBeenCalled();
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start Gemini Live' }));
@@ -387,7 +416,7 @@ it('Talk before a speech model is set up says what to set up and opens Voice set
   expect(alert).not.toHaveTextContent('Voice stopped working');
   fireEvent.click(screen.getByRole('button', { name: 'Open Voice settings' }));
   expect(screen.getByRole('status', { name: 'Place' })).toHaveTextContent(
-    '/settings/voice#dictation',
+    '/settings/voice#voice-setup',
   );
 });
 

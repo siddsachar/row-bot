@@ -75,7 +75,7 @@ async function menu(page: Page) {
 
 async function startLive(page: Page, label: string, first: boolean) {
   await menu(page);
-  await page.getByRole('menuitem', { name: `Live voice · ${label}` }).click();
+  await page.getByRole('menuitem', { name: label }).click();
   if (first)
     await page
       .getByRole('region', { name: 'Live voice' })
@@ -108,25 +108,23 @@ for (const [size, width, height] of [
       });
       await newConversation(page);
       await menu(page);
+      // One short line per ready voice; those without a key fold into one row (R28).
       await expect(
-        page.getByRole('menuitem', { name: 'Live voice · Grok Voice' }),
-      ).toContainText('Needs your xAI API key');
-      // The price says when it was checked (VF5).
+        page.getByRole('menuitem', { name: 'Gemini Live' }),
+      ).toContainText('Live voice · about');
       await expect(
-        page.getByRole('menuitem', { name: 'Live voice · Gemini Live' }),
-      ).toContainText(/a minute \(prices checked \d{1,2} \w{3} \d{4}\)/);
+        page.getByRole('menuitem', { name: 'Add a Live voice' }),
+      ).toContainText('Grok Voice needs your xAI API key');
+      await expect(
+        page.getByRole('menuitem', { name: /Grok Voice$/ }),
+      ).toHaveCount(0);
       await screenshot(page, info, `live-voice-menu-${size}-${scheme}`);
-      await page
-        .getByRole('menuitem', { name: 'Live voice · Grok Voice' })
-        .click();
+      await page.getByRole('menuitem', { name: 'Gemini Live' }).click();
       const panel = page.getByRole('region', { name: 'Live voice' });
-      await expect(panel).toContainText('Add your xAI API key in Providers');
-      await screenshot(page, info, `live-voice-no-key-${size}-${scheme}`);
-      await panel.getByRole('button', { name: 'Close' }).click();
-      await menu(page);
-      await page
-        .getByRole('menuitem', { name: 'Live voice · Gemini Live' })
-        .click();
+      // The price says when it was checked (VF5), before first use.
+      await expect(panel).toContainText(
+        /published prices \(\d{1,2} \w{3} \d{4}\)/,
+      );
       await expect(panel).toContainText(
         'Your voice, this chat’s recent messages, the agent profile’s name, a few related memories and what you share on camera or screen go to Google while you talk.',
       );

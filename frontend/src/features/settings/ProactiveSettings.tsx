@@ -29,6 +29,7 @@ import type {
 import { clientError } from '../../api/errors';
 import {
   Button,
+  Disclosure,
   ErrorState,
   IconButton,
   Input,
@@ -365,9 +366,10 @@ function activityRows(
 /**
  * The Activity log: every check, silent ones too, newest first, by day; the
  * planned moments (waiting for a break) with Take over and Cancel. Under All,
- * a run of checks folds into one line ("Checked workflows: nothing new. 34
- * checks since 2:00 PM"), so what was shown or done stands out; Silent lists
- * each one.
+ * a run of checks folds into one summary line ("Checked workflows: nothing
+ * new · 34 checks since 2:00 PM", or "34 checks since 2:00 PM, nothing shown"
+ * when they said different things) that opens to each check, so what was
+ * shown or done stands out; Silent lists each one.
  */
 function Activity({
   store,
@@ -523,19 +525,40 @@ function Activity({
                   </li>
                 );
               }
-              const said = [...new Set(row.checks.map((c) => c.summary))];
+              const said = new Set(row.checks.map((c) => c.summary));
               const first = row.checks[row.checks.length - 1];
+              const since = `${row.checks.length} checks since ${clock(first.at)}`;
               return (
                 <li key={row.key} data-kind="pass" data-folded="true">
                   <span className="proactive-activity-time">
                     {clock(row.checks[0].at)}
                   </span>
-                  <span className="proactive-activity-text">
-                    {said.join(' ')}{' '}
-                    <span className="proactive-activity-count">
-                      {row.checks.length} checks since {clock(first.at)}
-                    </span>
-                  </span>
+                  <Disclosure
+                    className="proactive-activity-run"
+                    summary={
+                      <span className="proactive-activity-text">
+                        {said.size === 1
+                          ? `${row.checks[0].summary.replace(/\.$/, '')} · ${since}`
+                          : `${since}, nothing shown`}
+                      </span>
+                    }
+                  >
+                    <ul
+                      className="proactive-activity-checks"
+                      aria-label="Each check"
+                    >
+                      {row.checks.map((check) => (
+                        <li key={check.entry_id}>
+                          <span className="proactive-activity-time">
+                            {clock(check.at)}
+                          </span>
+                          <span className="proactive-activity-text">
+                            {check.summary}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </Disclosure>
                 </li>
               );
             })}
