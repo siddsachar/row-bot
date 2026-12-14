@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -15,6 +16,7 @@ import {
   Copy,
   Cpu,
   Download,
+  Eye,
   HardDrive,
   Image,
   KeyRound,
@@ -106,6 +108,53 @@ export const CODE_COPIED =
   'Paste the code (it’s copied) and approve. Row-Bot notices when you’re done.';
 export const CODE_NOT_COPIED =
   'Enter this code on OpenAI’s page and approve. Row-Bot notices when you’re done.';
+
+const unsubscribe = () => {};
+const nothing = () => unsubscribe;
+
+/** False in a window on this computer that isn't signed in: it can only look (A0). */
+function useMayAct(): boolean {
+  const { controller } = useRuntime();
+  return useSyncExternalStore(
+    controller.subscribe ?? nothing,
+    // A page's test controller may stand in without the client state.
+    () => controller.getSnapshot?.()?.handshake?.may_act !== false,
+  );
+}
+
+/**
+ * Said before the choices, not at the last click (launch P1-5): a window that
+ * isn't signed in can look through setup, but Download, a sign-in or a pick is
+ * refused. The one step that opens a signed-in Row-Bot here, for this computer.
+ */
+function ViewOnlySetupNote({
+  platform,
+}: {
+  platform: LocalRuntimeSnapshot['platform'] | undefined;
+}) {
+  const step =
+    platform === 'macos' ? (
+      'open Row-Bot from Applications, or choose Open in Browser from its menu-bar icon'
+    ) : platform === 'linux' ? (
+      <>
+        run <code>row-bot</code> in a terminal, or choose Open in Browser from
+        its tray icon
+      </>
+    ) : platform === 'windows' ? (
+      'open Row-Bot from the Start menu, or choose Open in Browser from its tray icon'
+    ) : (
+      'open Row-Bot again, or choose Open in Browser from its icon'
+    );
+  return (
+    <p className="first-run-view-only" role="note">
+      <Eye size={16} aria-hidden />
+      <span>
+        <strong>This window can only look.</strong> To download a model or sign
+        in, {step}.
+      </span>
+    </p>
+  );
+}
 
 /** A ChatGPT plan makes pictures too (paid plans; codex_media). */
 function ChatGptPicturesNote() {
@@ -1273,6 +1322,7 @@ export default function FirstRun({
   const navigate = useNavigate();
   const workspace = useWorkspaceActions();
   const place = usePlace();
+  const mayAct = useMayAct();
   // A known host runs this Row-Bot (U3): two big buttons, and no local runtime.
   const host = snapshot.host_name ?? null;
   const runtime = useLocalRuntime(!host);
@@ -1533,6 +1583,9 @@ export default function FirstRun({
           can add others later.
         </p>
       </header>
+      {!mayAct && place.kind === 'this_computer' && (
+        <ViewOnlySetupNote platform={runtime?.platform} />
+      )}
       <div
         className="first-run-choices"
         role="group"
