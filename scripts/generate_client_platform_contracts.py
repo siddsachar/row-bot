@@ -711,10 +711,34 @@ OPENED_BY_CLICK = (
 )
 
 
+# What a design's panel reads as it shows, beside its preview (OPENED_BY_CLICK): its editing state, palette,
+# lifecycle, controls, review, presentation and publication. The server counts each as a view; paced as
+# queries, a design opened again and again sends more than the server's view lane takes (429s).
+ARTIFACT_PANEL_READS = (
+    "/conversations/{conversation_id}/artifacts/{binding_id}/editing",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/palette",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/lifecycle",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/design-controls",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/design-review",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/presentation",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/publication",
+)
+
+
+def _paths_pattern(listed: tuple[str, ...]) -> str:
+    """One regular expression for these routes, matching a path with or without its query."""
+    paths = [re.sub(r"\\\{[a-z_]+\\\}", "[^/?]+", re.escape(path)).replace("/", "\\/") for path in listed]
+    return "/^(?:" + "|".join(paths) + ")(?:\\?|$)/"
+
+
 def opened_by_click_pattern() -> str:
     """One regular expression for OPENED_BY_CLICK, matching a path with or without its query."""
-    paths = [re.sub(r"\\\{[a-z_]+\\\}", "[^/?]+", re.escape(path)).replace("/", "\\/") for path in OPENED_BY_CLICK]
-    return "/^(?:" + "|".join(paths) + ")(?:\\?|$)/"
+    return _paths_pattern(OPENED_BY_CLICK)
+
+
+def artifact_panel_pattern() -> str:
+    """One regular expression for ARTIFACT_PANEL_READS, matching a path with or without its query."""
+    return _paths_pattern(ARTIFACT_PANEL_READS)
 
 
 # Byte responses that carry synthesized speech for the browser to play.
@@ -846,6 +870,8 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     // A guide Row-Bot cited, the rest of a reply, a memory, a file or a workflow's runs: what the
     // person's click opened in place (OPENED_BY_CLICK in the generator).
     || method === 'GET' && __OPENED_BY_CLICK__.test(path)
+    // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
+    || method === 'GET' && __ARTIFACT_PANEL_READS__.test(path)
     // A sandbox's card in a chat reads its sandbox, and again while it starts (§5).
     || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
@@ -2441,7 +2467,8 @@ export async function sendApprovalCommand(base: string, approval: string, comman
   if (!isCommand(command) || command.type !== 'approval.resolve') throw new Error('invalid_command');
   return jsonRequest(base, `/approvals/${id(approval)}/commands`, 'CommandReceipt', proof, 'POST', command, key, signal);
 }
-'''.strip().replace("__OPENED_BY_CLICK__", opened_by_click_pattern()))
+'''.strip().replace("__OPENED_BY_CLICK__", opened_by_click_pattern())
+          .replace("__ARTIFACT_PANEL_READS__", artifact_panel_pattern()))
     return "\n".join(lines) + "\n"
 
 
