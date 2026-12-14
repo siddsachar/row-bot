@@ -29,7 +29,7 @@ async function openVoice(page: Page) {
   await page.goto('/app-v2/settings/voice');
   // Another spec on the shared fixture may have left Talk on Realtime.
   await page.getByLabel('Listen with', { exact: true }).selectOption('local');
-  const list = page.getByRole('list', { name: 'Faster speech models' });
+  const list = page.getByRole('list', { name: 'Faster Talk models' });
   await expect(list).toBeVisible();
   return list;
 }
@@ -45,13 +45,13 @@ test('the recommended speech model downloads only when asked and can be removed'
   const list = await openVoice(page);
   await expect(
     page.getByText(
-      'Moonshine Base is recommended for this computer: fast on the processor',
+      'Moonshine Base suits this computer: fast on the processor',
       { exact: false },
     ),
   ).toBeVisible();
   const first = list.getByRole('listitem').first();
   await expect(first).toContainText('Moonshine Base');
-  await expect(first).toContainText('Recommended');
+  await expect(first).toContainText('Best fit here');
   await first
     .getByRole('button', {
       name: 'Download Moonshine Base (111 MB) and listen with it',
@@ -101,7 +101,9 @@ for (const viewport of [
         const list = await openVoice(page);
         await list.scrollIntoViewIfNeeded();
         await assertNoOverflow(page);
-        const card = page.locator('.voice-speech-models');
+        const card = page.locator('.voice-speech-models').filter({
+          has: page.getByRole('list', { name: 'Faster Talk models' }),
+        });
         await card.screenshot({
           path: info.outputPath(
             `speech-models-${viewport.label}-${scheme}-${state}-card.png`,
