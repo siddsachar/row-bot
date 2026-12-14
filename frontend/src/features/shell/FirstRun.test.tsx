@@ -759,6 +759,30 @@ it('On this computer shows what is running first, then every way to run models a
   );
 });
 
+it('looks for Ollama every 3 s only while Setup is open, and stops when it closes', async () => {
+  const { unmount } = render(
+    <MemoryRouter>
+      <FirstRun
+        snapshot={snapshot}
+        actions={{ choose: vi.fn(), finish: vi.fn() }}
+      />
+    </MemoryRouter>,
+  );
+  await waitFor(() =>
+    expect(mock.controller.localRuntime).toHaveBeenCalledTimes(1),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3100);
+  });
+  expect(mock.controller.localRuntime).toHaveBeenCalledTimes(2);
+
+  unmount();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(mock.controller.localRuntime).toHaveBeenCalledTimes(2);
+});
+
 it('in Docker, setup looks on the computer that runs Docker and says what works there (P0-2)', async () => {
   setPlace({ kind: 'server' });
   mock.controller.getSnapshot.mockReturnValue({
