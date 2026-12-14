@@ -24,7 +24,7 @@ import logging
 import re
 import threading
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from row_bot import sandbox_outbox
 
@@ -193,6 +193,17 @@ def _send(task: Mapping[str, Any], thread_id: str, run_id: str, index: int, *, t
     return True
 
 
+def run_answer(earlier: Sequence[str], last: str) -> str:
+    """A run's answer: what it wrote after its last tool call (*last*) or, when that only says what it does next
+    ("Verified. Now I'll update the task notes…", launch clips 14 Dec), the latest of what it wrote before a tool
+    call (*earlier*) that doesn't. With none, *last* as it is."""
+    from row_bot.application.conversation_followups import stopped_on_next_step
+
+    if not stopped_on_next_step(last):
+        return last
+    return next((text for text in reversed(earlier) if text.strip() and not stopped_on_next_step(text)), last)
+
+
 def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str = "", answer: str = "") -> None:
     """A turn in a conversation ended: move its workflow run on, if one is going there.
 
@@ -308,8 +319,8 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
         if task is not None:
             _note_denial(task, denied, done)
     elif status == "completed":
-        notice = ("; ".join(item["result"] for item in done) or _first_line(answer) or _first_line(reply)
-                  or "Finished.")
+        notice = ("; ".join(item["result"] for item in done) or _saved_unless_answered(answer or reply, run)
+                  or _first_line(answer) or _first_line(reply) or "Finished.")
     elif status == "stopped":
         notice = "You stopped it."
     else:
@@ -398,18 +409,13 @@ def _outbound_names() -> set[str]:
 
 def actions(conversation_id: str, first_message_id: str) -> list[dict[str, Any]]:
     """What this run's turns did outside Row-Bot, read from the tool results in its conversation."""
-    if not first_message_id:
-        return []
-    from row_bot import threads
     from row_bot.tools.x_posting import _NOT_SURE
-    saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": conversation_id, "checkpoint_ns": ""}})
-    history = list(saved.checkpoint.get("channel_values", {}).get("messages", []) or []) if saved else []
-    ids = [str(getattr(message, "id", "") or "") for message in history]
-    if first_message_id not in ids:
+    messages = _run_messages(conversation_id, first_message_id)
+    if not messages:
         return []
     outbound = _outbound_names()
     found: list[dict[str, Any]] = []
-    for message in history[ids.index(first_message_id):]:
+    for message in messages:
         name = str(getattr(message, "name", "") or "")
         if getattr(message, "type", "") != "tool" or name not in outbound:
             continue
@@ -421,6 +427,44 @@ def actions(conversation_id: str, first_message_id: str) -> list[dict[str, Any]]
         found.append({"tool": name, "title": _title(name), "result": _first_line(said) or "Done.",
                       "link": link.group(0).rstrip(".,") if link else "", "unsure": _NOT_SURE in content})
     return found
+
+
+# A file tool's result says where it saved a file: "Saved receipts.csv in the workspace (…)" (filesystem_tool).
+_SAVED = re.compile(r"^(?:Saved|Added to|Copied .+? to|Moved .+? to) (?P<name>.+?) (?:in|outside) the workspace\b")
+
+
+def _saved_unless_answered(answer: str, run: Mapping[str, Any]) -> str:
+    """For a run whose answer only says what it does next: the files it saved ("Finished: saved
+    receipts.csv."), so its notice says what it did; "" for any other answer, or a run that saved none."""
+    from row_bot.application.conversation_followups import stopped_on_next_step
+
+    if not stopped_on_next_step(answer):
+        return ""
+    names = list(dict.fromkeys(_saved_files(str(run["thread_id"]), str(run.get("first_message_id") or ""))))
+    return f"Finished: saved {', '.join(names)}." if names else ""
+
+
+def _saved_files(conversation_id: str, first_message_id: str) -> list[str]:
+    """The files this run's turns saved, by the names their tool results give."""
+    found = []
+    for message in _run_messages(conversation_id, first_message_id):
+        content = getattr(message, "content", "")
+        if getattr(message, "type", "") == "tool" and isinstance(content, str):
+            match = _SAVED.match(content.partition("\n")[2] if content.startswith("Approval: ") else content)
+            if match:
+                found.append(match.group("name"))
+    return found
+
+
+def _run_messages(conversation_id: str, first_message_id: str) -> list[Any]:
+    """The messages of this run's turns, from its first; none when it doesn't say where it started."""
+    if not first_message_id:
+        return []
+    from row_bot import threads
+    saved = threads.checkpointer.get_tuple({"configurable": {"thread_id": conversation_id, "checkpoint_ns": ""}})
+    history = list(saved.checkpoint.get("channel_values", {}).get("messages", []) or []) if saved else []
+    ids = [str(getattr(message, "id", "") or "") for message in history]
+    return history[ids.index(first_message_id):] if first_message_id in ids else []
 
 
 def _title(name: str) -> str:

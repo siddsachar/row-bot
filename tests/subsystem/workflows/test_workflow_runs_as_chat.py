@@ -180,6 +180,48 @@ def test_a_runs_channels_get_its_answer_not_the_lines_it_worked_through(workflow
     assert delivered == [f"Finished · nothing was posted or sent\n\n{answer}\n\n{notes}"]
 
 
+VERIFIED = "Verified. The file is correct. Now I'll update the task notes for the next run."
+
+
+def _receipts_run(*before_check):
+    """A receipts run as the launch clips saw it (14 Dec): it saves the CSV, says what it found, reads the file
+    back, says it's right and that it will keep its notes, then keeps them and stops."""
+    from row_bot.agent import ToolCallPayload
+    write = ToolCallPayload("Write file", raw_name="workspace_write_file", call_id="write-1")
+    check = ToolCallPayload("Read file", raw_name="workspace_read_file", call_id="read-1")
+    keep = ToolCallPayload("Update workflow", raw_name="task_update", call_id="notes-1")
+    call = AIMessage(content="", id=fixture_id("receipts:call"), tool_calls=[
+        {"name": "workspace_write_file", "args": {"file_path": "receipts-2026-12.csv"}, "id": "write-1"}])
+    saved = ToolMessage(content="Saved receipts-2026-12.csv in the workspace (~/Row-Bot/receipts-2026-12.csv).",
+                        name="workspace_write_file", tool_call_id="write-1", id=fixture_id("receipts:saved"))
+    final = AIMessage(content=VERIFIED, id=fixture_id("receipts:assistant"))
+    return (("tool_call", write), ("tool_done", {"tool_call_id": "write-1", "name": "Write file"}), *before_check,
+            ("tool_call", check), ("tool_done", {"tool_call_id": "read-1", "name": "Read file"}), ("token", VERIFIED),
+            ("tool_call", keep), ("tool_done", {"tool_call_id": "notes-1", "name": "Update workflow"}),
+            CheckpointCommit((call, saved, final), final.id), ("done", VERIFIED))
+
+
+def test_a_runs_notice_is_its_result_not_the_line_saying_it_will_keep_its_notes(workflows, platform):  # noqa: F811
+    """Launch clips, 14 Dec: the "Nightly receipts" notice was "Verified. … Now I'll update the task notes for the
+    next run.", the line before its notes, not what the run found."""
+    result = "December total: 312.40 across 14 receipts, in receipts-2026-12.csv."
+    fake = Recording(_receipts_run(("token", result)))
+    task = create(workflows, "Total this month's receipts into a CSV.", name="Nightly receipts")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", result)
+
+
+def test_a_run_that_only_says_what_it_does_next_is_noticed_by_the_files_it_saved(workflows, platform):  # noqa: F811
+    fake = Recording(_receipts_run())
+    task = create(workflows, "Total this month's receipts into a CSV.", name="Nightly receipts")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", "Finished: saved receipts-2026-12.csv.")
+
+
 @pytest.mark.parametrize("heading", ["## Meetings & schedule", "**Meetings & schedule**"])
 def test_a_runs_notice_skips_an_answer_that_opens_with_a_heading(workflows, platform, heading):  # noqa: F811
     """A3: a morning brief's notice said only "Meetings & schedule", its first section's title."""

@@ -1977,6 +1977,7 @@ class ClientPlatformService:
             final_text = ""
             last_reply = ""  # What the model wrote after its last tool call.
             run_answer: list[str] = []  # The same for a workflow's run, which its notes for the next run don't end (F4).
+            run_earlier: list[str] = []  # What the run wrote before each later tool call, latest last.
             notes_calls: set[str] = set()
             after_notes = False  # The words after its notes are a new step, a new paragraph.
             used_tools = False
@@ -2086,6 +2087,8 @@ class ClientPlatformService:
                             last_reply = ""  # A progress line before a tool isn't how the turn ended (F7).
                             after_notes = _keeps_notes(event, notes_calls)
                             if not after_notes:
+                                if "".join(run_answer).strip():
+                                    run_earlier.append("".join(run_answer))
                                 run_answer = []
                             used_tools = True
                         if event[0] == "done":
@@ -2135,9 +2138,9 @@ class ClientPlatformService:
                                         used_tools=used_tools, service=self)
                 with _turn_end_step(conversation_id, "the workflow's run"):
                     # A workflow's run moves on when its turn ends: its next message, or its outcome (F31).
-                    from row_bot.workflow_turns import after_turn as after_workflow_turn
+                    from row_bot.workflow_turns import after_turn as after_workflow_turn, run_answer as answer_of
                     after_workflow_turn(conversation_id, status=status, reply=final_text, error_text=error_text,
-                                        answer="".join(run_answer))
+                                        answer=answer_of(run_earlier, "".join(run_answer)))
                 self.finish_execution(handle, status)
                 with _turn_end_step(conversation_id, "linked conversations"):
                     # The reply to a message from another conversation goes back to it, and the next waiting
