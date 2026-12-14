@@ -8,7 +8,9 @@ out, and a was-price only appears when the store marks one.
 A product is kept with its chat only (the chat's own record, so its cards outlive a restart and go with it): the client
 asks ``image`` for photo n of a product of that chat, and it is fetched then through the safe fetcher
 (https, public addresses only, each redirect checked, no cookies) and kept briefly. Only PNG, JPEG, WebP and
-GIF are served, by their bytes, never by what the server claims, and never SVG.
+GIF are served, by their bytes, never by what the server claims, and never SVG. A photo bigger than a card
+or a phone's screen needs is drawn again at most ``PHOTO_PIXELS`` across (a shop's 5000 px originals reached a phone
+one at a time, if at all); a GIF stays as it is, in case it moves.
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import hashlib
 import html as entities
+import io
 import json
 import logging
 import re
@@ -32,6 +35,8 @@ PRODUCT_ID = re.compile(r"prod-[0-9a-f]{10}")
 MAX_IMAGES = 8
 MAX_KEPT = 64  # products kept per chat; the oldest go first
 IMAGE_MAX_BYTES = 5 * 1024 * 1024
+PHOTO_PIXELS = 1600
+_PHOTO_SOURCE_PIXELS = 64_000_000  # never decoded beyond this (a decompression bomb)
 _JSON_LD_MAX = 1024 * 1024
 _SHOPIFY_MAX = 512 * 1024
 _SHOPIFY_PATH = re.compile(r"/products/([A-Za-z0-9][A-Za-z0-9._%-]{0,200})/?$")
@@ -92,6 +97,9 @@ def read(soup: Any, html: bytes, source: str, chat: str) -> Product | None:
     if shopify is not None:  # The store's own data comes first; the page's tags fill its gaps (the currency).
         _fill(shopify, product)
         product = shopify
+    if product.name and not product.images:
+        # Its product data names no photo, but the page has one for sharing it (R29: a card without a picture).
+        product.images = list(dict.fromkeys(_shared_images(_meta(soup), source)))
     if not product.name or not (product.price or product.images):
         return None
     product.url = source.split("#", 1)[0]
@@ -179,8 +187,33 @@ def image(chat: str, product_id: str, number: int) -> tuple[bytes, str] | None:
     kind = image_type(data)
     if kind is None:
         return None
+    data, kind = _fitted(data, kind)
     _IMAGES.put(key, (data, kind))
     return data, kind
+
+
+def _fitted(data: bytes, kind: str) -> tuple[bytes, str]:
+    """The photo at most ``PHOTO_PIXELS`` across, drawn again upright without its metadata; as it was when it already
+    fits, is a GIF, or doesn't decode (the browser then judges it as before)."""
+
+    if kind == "image/gif":
+        return data, kind
+    from PIL import Image, ImageOps
+    try:
+        with Image.open(io.BytesIO(data)) as source:
+            if max(source.size) <= PHOTO_PIXELS or source.width * source.height > _PHOTO_SOURCE_PIXELS:
+                return data, kind
+            source.draft("RGB", (PHOTO_PIXELS, PHOTO_PIXELS))  # A JPEG decodes at a fraction of its size.
+            picture = ImageOps.exif_transpose(source)
+            picture.thumbnail((PHOTO_PIXELS, PHOTO_PIXELS))
+            output = io.BytesIO()
+            if picture.mode in {"RGBA", "LA", "PA"} or "transparency" in picture.info:
+                picture.save(output, format="PNG", optimize=True)
+                return output.getvalue(), "image/png"
+            picture.convert("RGB").save(output, format="JPEG", quality=85, optimize=True)
+            return output.getvalue(), "image/jpeg"
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return data, kind
 
 
 def _failure(exc: Exception) -> str:
@@ -309,12 +342,24 @@ def _from_json_ld(soup: Any, source: str) -> Product | None:
     return found
 
 
-def _from_meta(soup: Any, source: str) -> Product | None:
+def _meta(soup: Any) -> dict[str, list[str]]:
     meta: dict[str, list[str]] = {}
     for tag in soup.find_all("meta"):
         key = str(tag.get("property") or tag.get("name") or "").strip().lower()
         if key and tag.get("content"):
             meta.setdefault(key, []).append(str(tag["content"]))
+    return meta
+
+
+def _shared_images(meta: dict[str, list[str]], source: str) -> list[str]:
+    """The pictures a page names for sharing it (og:image, twitter:image)."""
+
+    return _image_urls(meta.get("og:image:secure_url", []) + meta.get("og:image", []) + meta.get("twitter:image", [])
+                       + meta.get("twitter:image:src", []), source)
+
+
+def _from_meta(soup: Any, source: str) -> Product | None:
+    meta = _meta(soup)
 
     def one(*keys: str) -> str:
         return next((meta[key][0] for key in keys if key in meta), "")
@@ -327,7 +372,7 @@ def _from_meta(soup: Any, source: str) -> Product | None:
                    currency=one("product:price:currency", "og:price:currency").upper()[:3],
                    availability=_AVAILABILITY.get(availability.rsplit("/", 1)[-1], ""),
                    retailer=_text(one("og:site_name")), brand=_text(one("product:brand")),
-                   images=_image_urls(meta.get("og:image:secure_url", []) + meta.get("og:image", []), source))
+                   images=_shared_images(meta, source))
 
 
 def _from_shopify(html: bytes, source: str) -> Product | None:

@@ -104,8 +104,23 @@ describe('Settings › Proactive', () => {
       }),
     });
     show(io);
-    expect(await screen.findByRole('switch', { name: 'Mail' })).toBeVisible();
+    // Sources and kinds wait under Customise, which says what is on (audit #7).
+    const customise = await screen.findByText(
+      'Customise what Row-Bot brings up',
+    );
+    expect(
+      screen.getByText(/1 of 1 sources · \d+ of \d+ kinds on/),
+    ).toBeVisible();
+    expect(screen.getByRole('switch', { name: 'Mail' })).not.toBeVisible();
+    await userEvent.click(customise);
+    expect(screen.getByRole('switch', { name: 'Mail' })).toBeVisible();
     expect(screen.queryByRole('switch', { name: 'Calendar' })).toBeNull();
+    // Each kind says in one line what it brings up, as End-of-day wrap does.
+    expect(
+      screen.getByText(
+        'Mail that got no reply, mail waiting on you, and promises in your chats.',
+      ),
+    ).toBeVisible();
     expect(
       screen.getByText('Last 30 days: 9 shown · 7 opened · 1 dismissed'),
     ).toBeVisible();
@@ -118,8 +133,11 @@ describe('Settings › Proactive', () => {
   it('turns a source off, and brings a quieted kind back', async () => {
     const io = fakeIO();
     show(io);
+    await userEvent.click(
+      await screen.findByText('Customise what Row-Bot brings up'),
+    );
     expect(
-      await screen.findByText(/Quieted: you left the last few alone/),
+      screen.getByText(/Quieted: you left the last few alone/),
     ).toBeVisible();
     await userEvent.click(screen.getByRole('switch', { name: 'Mail' }));
     expect(io.changeSettings).toHaveBeenCalledWith({
@@ -214,7 +232,7 @@ describe('Settings › Proactive', () => {
       'Shown on Home: Priya hasn’t replied',
     );
     const log = shown.closest('ul')!;
-    const lines = within(log).getAllByRole('listitem');
+    const lines = Array.from(log.children) as HTMLElement[];
     // What was shown stands out between the checks; the four in a row are one line.
     expect(lines).toHaveLength(3);
     expect(lines[1]).toHaveTextContent('Shown on Home: Priya hasn’t replied');
@@ -223,8 +241,15 @@ describe('Settings › Proactive', () => {
         hour: 'numeric',
         minute: '2-digit',
       });
-    expect(lines[2].textContent).toBe(
-      `${clock(15)}Checked workflows: nothing new. 4 checks since ${clock(0)}`,
+    // One summary line for the run, opening to each check.
+    const run = within(lines[2]).getByText(
+      `Checked workflows: nothing new · 4 checks since ${clock(0)}`,
+    );
+    await userEvent.click(run);
+    const each = within(lines[2]).getByRole('list', { name: 'Each check' });
+    expect(within(each).getAllByRole('listitem')).toHaveLength(4);
+    expect(within(each).getAllByRole('listitem')[3]).toHaveTextContent(
+      `${clock(0)}Checked workflows: nothing new.`,
     );
     await userEvent.click(screen.getByRole('radio', { name: 'Silent' }));
     expect(

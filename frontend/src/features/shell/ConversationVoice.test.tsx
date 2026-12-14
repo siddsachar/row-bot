@@ -239,25 +239,69 @@ it('the wake word starts Row-Bot Voice in the open chat, and waits while voice r
   }
 });
 
-it('waits for the current reply before it can start', () => {
-  setup({ running: true });
-  expect(screen.getByRole('button', { name: 'Talk' })).toBeDisabled();
+it('waits for the current reply before it can start, and a tap says so', async () => {
+  const { controller } = setup({ running: true });
+  const talk = screen.getByRole('button', { name: 'Talk' });
+  // It can't start, but it still takes a tap: a touch screen shows no tooltip.
+  expect(talk).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(talk);
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Talk starts when the current reply finishes.',
+  );
+  expect(controller.startTalk).not.toHaveBeenCalled();
+  // The next press anywhere puts it away.
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it('the Talk menu offers each Live voice provider with its price, or why it can’t be used', async () => {
-  setup({ liveProviders });
+it('a Talk menu that can’t start Row-Bot Voice says why on its row', async () => {
+  setup({ liveProviders, running: true });
+  const [first] = await openMenu();
+  expect(first).toHaveTextContent(
+    'Talk with Row-BotTalk starts when the current reply finishes.',
+  );
+  expect(first).toHaveAttribute('aria-disabled', 'true');
+});
+
+it('the Talk menu lists each ready Live voice in one short line, and folds the rest into one row (R28)', async () => {
+  setup({ liveProviders }, ({ children }) => (
+    <MemoryRouter>
+      <Routes>
+        <Route
+          path="*"
+          element={
+            <>
+              {children}
+              <Place />
+            </>
+          }
+        />
+      </Routes>
+    </MemoryRouter>
+  ));
   const items = await openMenu();
   expect(items.map((item) => item.textContent)).toEqual([
     'Talk with Row-BotRow-Bot Voice, with this chat’s model',
-    'Live voice · OpenAI RealtimeAbout $0.10 a minute (prices checked 22 Nov 2026) · audio goes to OpenAI',
-    'Live voice · Gemini LiveAbout $0.02 a minute (prices checked 22 Nov 2026) · audio goes to Google',
-    'Live voice · Grok VoiceNeeds your xAI API key',
+    'OpenAI RealtimeLive voice · about $0.10 a minute',
+    'Gemini LiveLive voice · about $0.02 a minute',
+    'Add a Live voiceGrok Voice needs your xAI API key',
   ]);
   fireEvent.click(items[3]);
-  expect(screen.getByText(/Add your xAI API key in/)).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Providers' })).toHaveAttribute(
-    'href',
+  expect(screen.getByRole('status', { name: 'Place' })).toHaveTextContent(
     '/settings/models#providers-api',
+  );
+});
+
+it('names every voice still waiting for a key in the one Add row', async () => {
+  setup({
+    liveProviders: liveProviders.map((provider) => ({
+      ...provider,
+      available: provider.id === 'openai',
+    })),
+  });
+  const items = await openMenu();
+  expect(items.at(-1)).toHaveTextContent(
+    'Add a Live voiceGemini Live and Grok Voice need an API key',
   );
 });
 
@@ -269,6 +313,10 @@ it('says everything that leaves the device before first use, then Live voice run
       'Your voice, this chat’s recent messages, the agent profile’s name, a few related memories and what you share on camera or screen go to Google while you talk. About $0.02 a minute, from Google’s published prices (22 Nov 2026), billed to your Google key.',
     ),
   ).toBeVisible();
+  // No Talk tooltip over the open disclosure.
+  expect(screen.getByRole('button', { name: 'Talk' })).not.toHaveAttribute(
+    'aria-description',
+  );
   expect(controller.startRealtime).not.toHaveBeenCalled();
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start Gemini Live' }));

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import type { ClientController } from '../../api/controller';
 import { clientError } from '../../api/errors';
 import type {
@@ -30,6 +31,7 @@ import { useOptionalOverlay } from '../../ui/overlays';
 import { OutputThumb } from './ContextOutputs';
 import { openMediaViewer } from './MediaPreview';
 import { outputTitle } from './outputs';
+import { voiceReasons } from './voice-reasons';
 
 /**
  * What the chat had when voice began (W3): its outputs, or, while the chat's
@@ -107,14 +109,17 @@ export default function ConversationVoice(props: {
     outputsBefore: OutputsBefore;
   } | null>(null);
   const overlay = useOptionalOverlay();
+  const navigate = useNavigate();
   const [starting, setStarting] = useState(false);
   const [typing, setTyping] = useState(false);
-  // The Live voice provider whose disclosure (or missing key) is showing.
+  // The Live voice provider whose first-use disclosure is showing.
   const [disclosing, setDisclosing] = useState<LiveVoiceProvider | null>(null);
   // Why voice couldn't start, and the setting that fixes it when there is one (R26).
   const [error, setError] = useState<{ text: string; fix?: ErrorAction }>({
     text: '',
   });
+  // Why Talk can't start, once a tap on it asked.
+  const [asked, setAsked] = useState('');
 
   function failed(failure: unknown) {
     const code = (failure as { code?: string })?.code ?? '';
@@ -233,8 +238,7 @@ export default function ConversationVoice(props: {
   }
 
   function chooseLive(provider: LiveVoiceProvider) {
-    if (provider.available && liveVoiceDisclosed(provider.id))
-      void startLive(provider);
+    if (liveVoiceDisclosed(provider.id)) void startLive(provider);
     else setDisclosing(provider);
   }
 
@@ -282,12 +286,24 @@ export default function ConversationVoice(props: {
     !props.running &&
     Boolean(props.context);
   const reason = !props.available
-    ? props.unavailableReason || 'Talk is unavailable'
+    ? props.unavailableReason || voiceReasons.talkOff
     : props.running
-      ? 'Talk starts when the current reply finishes'
+      ? 'Talk starts when the current reply finishes.'
       : !props.context
-        ? 'Choose a model to talk'
+        ? 'Choose a model for this chat, then Talk.'
         : 'Talk with Row-Bot';
+  // Talk that can't start says why when tapped: otherwise the reason is only a
+  // tooltip, which a touch screen never shows. A busy moment needs no reason.
+  const why = !props.available || props.running || !props.context ? reason : '';
+  // Shown while it is still the reason, gone once Talk can start.
+  const said = asked && asked === why ? asked : '';
+  // The next press anywhere puts it away.
+  useEffect(() => {
+    if (!said) return;
+    const away = () => setAsked('');
+    document.addEventListener('pointerdown', away, true);
+    return () => document.removeEventListener('pointerdown', away, true);
+  }, [said]);
   const portal = (node: ReactNode) =>
     barHost ? createPortal(node, barHost) : node;
   const glyph = <AudioLines size={props.compact ? 18 : 17} aria-hidden />;
@@ -305,16 +321,22 @@ export default function ConversationVoice(props: {
             label="Talk"
             iconOnly
             variant="ghost"
-            hint={reason}
+            // No tooltip over the Live voice disclosure while it is open.
+            hint={disclosing ? undefined : reason}
             disabled={starting}
             actions={[
               {
                 label: 'Talk with Row-Bot',
-                description: 'Row-Bot Voice, with this chat’s model',
+                description: why || 'Row-Bot Voice, with this chat’s model',
                 disabled: !canStart,
                 onSelect: () => void startVoice(),
               },
-              ...liveVoiceActions(live, chooseLive, !canStart),
+              ...liveVoiceActions(
+                live,
+                chooseLive,
+                () => navigate('/settings/models#providers-api'),
+                !canStart,
+              ),
             ]}
           >
             {glyph}
@@ -326,9 +348,10 @@ export default function ConversationVoice(props: {
             className={props.chevron ? 'conversation-voice-toggle' : undefined}
             aria-label="Talk"
             title={reason}
-            disabled={!canStart || starting}
+            aria-disabled={why ? true : undefined}
+            disabled={(!canStart && !why) || starting}
             aria-busy={starting}
-            onClick={() => void startVoice()}
+            onClick={() => (why ? setAsked(why) : void startVoice())}
           >
             {props.compact || props.chevron ? glyph : 'Talk'}
           </Button>
@@ -369,10 +392,13 @@ export default function ConversationVoice(props: {
             onEnded={() => setVoice(null)}
           />,
         )}
-      {error.text && !voice && (
-        <div role="alert" className="voice-error conversation-voice-error">
-          <span>{error.text}</span>
-          {error.fix && <ErrorFix action={error.fix} />}
+      {(error.text || said) && !voice && (
+        <div
+          role="alert"
+          className={`voice-error conversation-voice-error${error.text ? '' : ' conversation-voice-reason'}`}
+        >
+          <span>{error.text || said}</span>
+          {error.text && error.fix && <ErrorFix action={error.fix} />}
         </div>
       )}
       {disclosing && !voice && (

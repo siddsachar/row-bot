@@ -33,7 +33,7 @@ function open(leaf: string, label: string, anchor?: string): ErrorAction {
   };
 }
 const PROVIDERS = open('models', 'Models', 'connections');
-const CUSTOM_ENDPOINTS = open('models', 'Custom endpoints', 'custom-endpoints');
+const CUSTOM_ENDPOINTS = open('models', 'Your servers', 'custom-endpoints');
 const IMAGE_MODEL = open('models', 'Image model', 'image-model');
 const VOICE = open('voice', 'Voice settings', 'dictation');
 // What voice still needs, installed from the card at the top of Voice.
@@ -51,7 +51,7 @@ const RUNTIMES = open('apps?view=advanced', 'Runtimes', 'runtimes');
 const SKILLS = open('skills', 'Skills');
 const TOOLS = open('tools', 'Built-in tools', 'built-in-tools');
 const WIKI = open('knowledge', 'Wiki vault', 'wiki-vault');
-const DREAM = open('preferences', 'Dream Cycle', 'dream-cycle');
+const DREAM = open('knowledge', 'Dream Cycle', 'dream-cycle');
 const DOCUMENTS = open('documents', 'Documents', 'document-upload');
 const BUDDY = open('buddy', 'Buddy', 'buddy-look');
 const MIGRATION = open('data', 'Import', 'migration');
@@ -473,7 +473,16 @@ const CATALOG: Record<string, Entry> = {
   ],
 
   // Connection and access
-  action_denied: ["This device isn't allowed to do that.", 'none'],
+  // A refusal with no sentence of its own still says where it can be done.
+  action_denied: [
+    (place) =>
+      place.kind === 'this_computer'
+        ? 'This window can only look, so it can’t do that. Open Row-Bot from its own window, or choose Open in Browser from its tray icon.'
+        : place.kind === 'hosted'
+          ? "This device isn't allowed to do that."
+          : `This device isn't allowed to do that. Do it ${place.on}.`,
+    'none',
+  ],
   sign_in_required: [
     "This window isn't signed in, so it can only look. Open Row-Bot from its app, or a sandbox from Settings › Data › Sandboxes, to change things.",
     'none',

@@ -168,8 +168,8 @@ export default function ToolCatalog({
           <strong>All tools</strong>
           <small>
             {page
-              ? `${page.total.toLocaleString()} as last saved`
-              : 'As last saved'}
+              ? `${page.total.toLocaleString()} ${page.total === 1 ? 'tool' : 'tools'}`
+              : 'Every tool Row-Bot knows'}
           </small>
         </span>
       </summary>

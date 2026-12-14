@@ -377,7 +377,9 @@ def _hand_off_to_running_instance(args: argparse.Namespace) -> int | None:
 
 
 def _quit_from_control() -> None:
-    """Quit as the tray's Quit does: `row-bot --quit`, or Windows closing Row-Bot.exe (VF8)."""
+    """Quit as the tray's Quit does: `row-bot --quit`, or Windows closing Row-Bot.exe (VF8). It quits the
+    whole app, so the macOS menu-bar host goes too, as after the window's Quit (R20)."""
+    _APP_QUIT_REQUESTED.set()
     _EXIT_REQUESTED.set()
     tray = _ACTIVE_TRAY
     if tray is not None:
@@ -1182,10 +1184,15 @@ def _signed_in_client_url(port: int) -> str:
     Row-Bot starts can't act as the person. Without a sign-in (another launcher's server,
     or the server not answering) the page opens view-only and says how to sign in.
     """
-    url = _client_url_for_port(port)
+    token = _window_sign_in(port)
+    return _client_url_for_port(port) + "#sign-in=" + token if token else _client_url_for_port(port)
+
+
+def _window_sign_in(port: int) -> str:
+    """A one-time sign-in from this launcher's server, quoted for an address; "" without one."""
     secret = _LAUNCH_SECRETS.get(int(port), "")
     if not secret:
-        return url
+        return ""
     request = urllib.request.Request(
         f"{_url_for_port(port)}/api/launcher/sign-in",
         data=b"",
@@ -1199,9 +1206,9 @@ def _signed_in_client_url(port: int) -> str:
             answer = json.loads(response.read(4096).decode("utf-8"))
     except (OSError, ValueError, urllib.error.URLError):
         logger.warning("Could not get a sign-in for the window; it opens view-only")
-        return url
+        return ""
     token = str(answer.get("invitation") or "") if isinstance(answer, dict) else ""
-    return url + "#sign-in=" + quote(token, safe="") if token else url
+    return quote(token, safe="") if token else ""
 
 
 def _warn_deprecated_client_flags(args: object) -> None:
@@ -2349,6 +2356,9 @@ def _start_control_server(control_port):
     threading.Thread(target=server.serve_forever, daemon=True, name="buddy-window-control").start()
 
 url, title = sys.argv[1], sys.argv[2]
+# The launcher's one-time sign-in comes in this script's pipe, not on the command line (R5).
+if globals().get("SIGN_IN"):
+    url += "#sign-in=" + SIGN_IN
 _APP_PORT = _port_from_url(url)
 w, h = int(sys.argv[3]), int(sys.argv[4])
 _ICON_PATH = sys.argv[5] if len(sys.argv) > 5 else ""
@@ -2774,10 +2784,13 @@ def _open_window(
         return None
     proc = None
     try:
+        # The one-time sign-in goes in the script's pipe, never on the command line, where any account on
+        # this computer could read it while the window starts (R5).
+        sign_in = _window_sign_in(port)
         args = [
             *_gui_python(),
             "-",
-            _signed_in_client_url(port),
+            _client_url_for_port(port),
             APP_DISPLAY_NAME,
             "1280",
             "900",
@@ -2810,7 +2823,7 @@ def _open_window(
         _end_with_this_launcher(proc)
         if proc.stdin is None:
             raise RuntimeError("Native window script pipe is unavailable")
-        proc.stdin.write(_WINDOW_SCRIPT)
+        proc.stdin.write(f"SIGN_IN = {sign_in!r}\n" + _WINDOW_SCRIPT)
         proc.stdin.close()
         failure = _wait_for_window_ready(proc, ready_file)
         if failure:
@@ -2956,6 +2969,7 @@ class RowBotTray:
             self._restart_child_from_control,
             shutdown_launcher=self._on_quit,
             open_window=self._open_for_second_start,
+            open_browser=self._open_browser_from_control,
             relaunch_launcher=quit_for_relaunch,
             quit_launcher=_quit_from_control,
         )
@@ -2966,6 +2980,13 @@ class RowBotTray:
             control.child_environment(),
         )
         atexit.register(control.stop)
+
+    def _open_browser_from_control(self) -> bool:
+        """The macOS menu-bar app's Open in Browser (R31): as the tray's own; refused while quitting."""
+        if self._quitting:
+            return False
+        threading.Thread(target=self._on_open_browser, daemon=True, name="row-bot-open-browser").start()
+        return True
 
     def _open_for_second_start(self) -> bool:
         """Show Row-Bot for a second start (a shortcut); refuse while quitting."""
@@ -3630,6 +3651,14 @@ def _run_direct(args: argparse.Namespace) -> None:
         threading.Thread(target=_show_window, daemon=True, name="row-bot-open-again").start()
         return True
 
+    def _browser_again() -> bool:
+        # Signed in: only this launcher holds the server's secret (R31). Refused while quitting.
+        if _EXIT_REQUESTED.is_set():
+            return False
+        threading.Thread(target=_open_in_browser, args=(port,), daemon=True,
+                         name="row-bot-open-browser").start()
+        return True
+
     def _restart_direct_child() -> None:
         if not owns_server or not restart_lock.acquire(blocking=False):
             return
@@ -3653,6 +3682,7 @@ def _run_direct(args: argparse.Namespace) -> None:
     launcher_control = LauncherControlServer(
         _restart_direct_child,
         open_window=None if (args.server or args.no_open) else _show_again,
+        open_browser=None if args.server else _browser_again,
         relaunch_launcher=quit_for_relaunch,
         quit_launcher=_quit_from_control,
     )

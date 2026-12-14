@@ -69,6 +69,17 @@ def voice(service):
     service.close_voice()
 
 
+def _end(socket) -> None:
+    """End the session and wait for the server to close it, so its clean-up (the lease's end) has run.
+
+    Leaving the socket's block without waiting closes it from this side and cancels the server's task, which can
+    still be cleaning up: what the test checks next would race it (macOS nightly, 13 Dec).
+    """
+    socket.send_text(json.dumps({"type": "end"}))
+    while socket.receive()["type"] != "websocket.close":
+        pass
+
+
 def _until(socket, kind: str, *, limit: int = 400) -> dict:
     for _ in range(limit):
         message = socket.receive()
@@ -94,7 +105,7 @@ def test_the_socket_needs_a_live_single_use_ticket(voice):
         socket.send_text(json.dumps({"type": "hello", "ticket": started["ticket"]}))
         ready = _until(socket, "ready")
         assert ready["input_sample_rate"] == 16000 and ready["captions"] is True
-        socket.send_text(json.dumps({"type": "end"}))
+        _end(socket)
     # Used once: the same ticket never opens a second socket.
     assert _refused(voice.client, started["ticket"]) == 1008
     # Ending from the bar stops the lease, and its ticket route refuses afterwards.
@@ -155,7 +166,7 @@ def test_speech_sent_while_the_host_loads_its_models_is_heard_from_its_first_fra
         warming.set()
         _until(socket, "ready")
         assert _caption(socket, role="user", final=True)["text"] == "Synthetic spoken request"
-        socket.send_text(json.dumps({"type": "end"}))
+        _end(socket)
     assert bytes(voice.stt.streams[0].audio).startswith(b"".join(speech))
 
 
@@ -191,7 +202,7 @@ def test_a_spoken_turn_runs_the_normal_agent_and_its_answer_comes_back_as_speech
                     captions.append((event["role"], event["text"]))
                 if ("assistant", "How can I help?") in captions:
                     break
-        socket.send_text(json.dumps({"type": "end"}))
+        _end(socket)
     assert ("user", "Synthetic spoken request") in captions
     assert [text for role, text in captions if role == "assistant"] == ["Hello there.", "How can I help?"]
     assert audio > 0
@@ -228,7 +239,7 @@ def _spoken_turn(voice, *steps, last: str):
                     said.append(event["text"])
                     if event["text"] == last:
                         break
-        socket.send_text(json.dumps({"type": "end"}))
+        _end(socket)
     return said, configs
 
 
@@ -291,7 +302,7 @@ def test_typed_turns_while_voice_listens_run_in_voice_mode_and_are_spoken(voice)
         while caption.get("role") != "assistant":
             caption = _until(socket, "caption", limit=2000)
         assert caption["text"] == "Typed answer, heard aloud."
-        socket.send_text(json.dumps({"type": "end"}))
+        _end(socket)
     assert voice.service.registry.conversation_generation(voice.conversation, first).producer_done.wait(5)
     assert configs[-1].get("voice_mode") is True
     # With voice ended, a typed turn is text only again.
@@ -358,7 +369,7 @@ def test_a_spoken_yes_after_the_summary_approves_an_undoable_action_through_the_
                 socket.send_bytes(frame)
             assert _until(socket, "approval", limit=2000)["approval_id"] == ""
             assert _caption(socket, role="assistant")["text"] == "Moved it."
-            socket.send_text(json.dumps({"type": "end"}))
+            _end(socket)
     assert answers == [True]
     assert [text for text, _ in stt.finished] == ["Tidy my files", "Yes, go ahead."]
     service.close_voice()
@@ -418,7 +429,7 @@ def test_a_spoken_turn_while_sharing_carries_the_still_as_an_image_of_the_person
         caption = _until(socket, "caption", limit=2000)
         while caption.get("role") != "assistant":
             caption = _until(socket, "caption", limit=2000)
-        socket.send_text(json.dumps({"type": "end"}))
+        _end(socket)
     # The agent read the still as an attached image, already described for it.
     assert looked == [still]
     assert heard and "[Attached image: Live camera.jpg" in heard[0]
@@ -441,4 +452,4 @@ def test_a_model_known_not_to_see_images_is_never_sent_a_still(voice, monkeypatc
         assert _until(socket, "ready")["sees_images"] is False
         socket.send_text(json.dumps({"type": "share", "source": "screen"}))
         assert _until(socket, "error")["code"] == "voice_share_unavailable"
-        socket.send_text(json.dumps({"type": "end"}))
+        _end(socket)

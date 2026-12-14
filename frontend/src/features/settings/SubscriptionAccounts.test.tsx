@@ -721,3 +721,24 @@ it('opens the sign-in page from the window that pressed Connect, and clears one 
     vi.useRealTimers();
   }
 });
+
+it('says Back, not Close, where it returns to a list of choices (first run)', async () => {
+  const session = new SubscriptionAccountsSession();
+  const onClose = vi.fn();
+  render(
+    <SubscriptionAccounts
+      {...props({
+        session,
+        compact: true,
+        initialProvider: 'codex',
+        initialAction: 'connect',
+      })}
+      onClose={onClose}
+      closeLabel="Back"
+    />,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+  session.dispose();
+});

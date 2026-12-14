@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ClientController } from '../../../api/controller';
 import type { ProductView, TranscriptRow } from '../../../api/types';
@@ -133,6 +133,37 @@ it('a card shows the facts Row-Bot read, and its buttons answer the chat as the 
   );
 });
 
+it('while Row-Bot answers, a card keeps its buttons but they wait (R30)', async () => {
+  show([{ component: 'Product', product: KETTLE.id }]);
+  const card = await screen.findByRole('article', { name: 'Glass Kettle' });
+  act(() => setPromptReady(`chat-${made}`, false));
+  const compare = within(card).getByRole('button', { name: 'Compare' });
+  // Held, not disabled, so it can still be hovered or focused to say why it waits.
+  expect(compare).toHaveAttribute('aria-disabled', 'true');
+  expect(within(card).getByRole('button', { name: 'Buy' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  fireEvent.click(compare);
+  expect(sent).not.toHaveBeenCalled();
+  fireEvent.focus(compare);
+  expect(
+    await screen.findAllByText('Row-Bot is answering — wait a moment'),
+  ).not.toHaveLength(0);
+  // Opening the shop's page never sends anything, so it stays.
+  expect(
+    within(card).getByRole('button', { name: 'Open at Kettle Corner' }),
+  ).not.toHaveAttribute('aria-disabled');
+
+  act(() => setPromptReady(`chat-${made}`, true));
+  expect(compare).not.toHaveAttribute('aria-disabled');
+  fireEvent.click(compare);
+  expect(sent).toHaveBeenLastCalledWith(
+    'Compare the Glass Kettle with the others.',
+    undefined,
+  );
+});
+
 it('the photos open as a gallery that steps between them', async () => {
   show([{ component: 'Product', product: TEAPOT.id }]);
 
@@ -149,6 +180,38 @@ it('the photos open as a gallery that steps between them', async () => {
   expect(within(dialog).getByText('3 of 3')).toBeTruthy();
   fireEvent.keyDown(within(dialog).getByText('3 of 3'), { key: 'ArrowRight' });
   expect(within(dialog).getByText('1 of 3')).toBeTruthy();
+});
+
+it('a gallery photo on its way says so, and one that never comes shows as missing', async () => {
+  const controller = show([{ component: 'Product', product: TEAPOT.id }]);
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Show the photos of Stoneware Teapot',
+    }),
+  );
+  const dialog = await screen.findByRole('dialog');
+  // Photo 2's request never answers.
+  (controller as unknown as { productImage: unknown }).productImage = vi.fn(
+    (_chat: string, _id: string, number: number) =>
+      number === 2
+        ? new Promise(() => {})
+        : Promise.resolve(new Blob(['png'], { type: 'image/png' })),
+  );
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next photo' }));
+    expect(
+      within(dialog).getByRole('img', { name: 'Loading picture 2 of 3' }),
+    ).toHaveAttribute('aria-busy', 'true');
+    act(() => vi.advanceTimersByTime(20_000));
+    expect(
+      within(dialog).getByRole('img', {
+        name: 'Picture 2 of 3 couldn’t be loaded',
+      }),
+    ).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('a product no longer kept says so instead of showing anything made up', async () => {
