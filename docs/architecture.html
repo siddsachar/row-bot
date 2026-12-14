@@ -5,19 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <script>document.documentElement.classList.add('js');</script>
     <title>Row-Bot &mdash; Architecture</title>
-    <meta name="description" content="Explore Row-Bot's local-first architecture: one React client and a local server, parent-led agent orchestration, durable documents, authenticated owner access, explicit model and tool routes, workflows, design and code panels, extensions, and safety boundaries.">
+    <meta name="description" content="Row-Bot's architecture in ten simple maps: one agent on your computer, with memory, workflows, chat apps, design, code, skills and safety around it.">
     <link rel="canonical" href="https://row-bot.ai/architecture.html">
     <meta name="theme-color" content="#080b0f">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://row-bot.ai/architecture.html">
     <meta property="og:title" content="Row-Bot Architecture">
-    <meta property="og:description" content="Visual subsystem maps and 5.0 architectural principles for Row-Bot's local-first AI workbench.">
+    <meta property="og:description" content="Ten simple maps of how Row-Bot, the local-first AI agent, works: the agent, context, memory, workflows, chat apps, design, code, skills, safety and self-evolution.">
     <meta property="og:image" content="https://row-bot.ai/marketing/core-agent-architecture.png">
     <meta property="og:image:width" content="1024">
     <meta property="og:image:height" content="1024">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Row-Bot Architecture">
-    <meta name="twitter:description" content="Visual subsystem maps and 5.0 architectural principles for Row-Bot's local-first AI workbench.">
+    <meta name="twitter:description" content="Ten simple maps of how Row-Bot, the local-first AI agent, works: the agent, context, memory, workflows, chat apps, design, code, skills, safety and self-evolution.">
     <meta name="twitter:image" content="https://row-bot.ai/marketing/core-agent-architecture.png">
     <link rel="icon" href="favicon.ico">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -53,10 +53,10 @@
         <header class="page-hero page-hero--visual architecture-page-hero">
             <div class="shell page-hero__grid">
                 <div class="page-hero__content">
-                    <a class="release-pill" href="https://github.com/siddsachar/row-bot/releases" target="_blank" rel="noopener noreferrer">Row-Bot 5.0 architecture overview</a>
+                    <a class="release-pill" href="https://github.com/siddsachar/row-bot/releases" target="_blank" rel="noopener noreferrer">Row-Bot architecture overview</a>
                     <p class="eyebrow">Architecture</p>
                     <h1>How Row-Bot stays <em>local-first.</em></h1>
-                    <p class="page-hero__copy">These high-level subsystem maps show Row-Bot's 5.0 control plane: one React client, in the desktop window, a browser, or on a phone, talks to a local FastAPI server; one checkpointed parent coordinates agent work; conversations, documents, memory, workflows, and project assets stay durable with the host; and exact-model reasoning, context metering, and recoverable compaction remain provider-aware. Designs and code folders belong to the conversation that works on them, tools and skills can load progressively without expanding approval boundaries, OpenCode routes through native model protocols, every signed-in device shares one owner authority, and models, network routes, and optional runtimes remain explicit.</p>
+                    <p class="page-hero__copy">Row-Bot is one agent with the systems around it, running on your computer. Your chats, memory, workflows and settings stay in your data folder. It works on its own with the model you choose, on this computer, a subscription or an API provider, and you decide what needs your OK.</p>
                     <div class="hero-actions">
                         <a href="#diagrams" class="button button--primary">Explore diagrams</a>
                         <a href="https://github.com/siddsachar/row-bot/blob/main/docs/ARCHITECTURE.md" class="button button--secondary" target="_blank" rel="noopener noreferrer">Read technical reference</a>
@@ -74,20 +74,20 @@
             <div class="container">
                 <div class="overview-grid">
                     <div class="overview-item">
-                        <span>Durable local state</span>
-                        <p>Conversations, orchestration checkpoints, documents, memory, tasks, access records, and project assets live with the Row-Bot host, served to one React client by a local FastAPI server.</p>
+                        <span>Your data folder</span>
+                        <p>Chats, memory, documents, workflows and settings live in Row-Bot's data folder on your computer; secrets go in the system keychain.</p>
                     </div>
                     <div class="overview-item">
-                        <span>Parent-led work</span>
-                        <p>One authoritative parent joins required results, tracks dependencies and later waves, and finalizes once across retries, approvals, and restarts.</p>
+                        <span>One agent, with helpers</span>
+                        <p>The agent plans each task, uses your tools and apps, hands parts to helper agents, and writes one answer.</p>
                     </div>
                     <div class="overview-item">
-                        <span>One owner authority</span>
-                        <p>The desktop app, a browser on another computer, and a phone expose the same owner capability behind invitations, revocable device sessions, exact saved addresses, and host checks.</p>
+                        <span>Every device, one owner</span>
+                        <p>Use it from the desktop app, a browser or your phone; another device joins with a one-time invitation and a session you can revoke.</p>
                     </div>
                     <div class="overview-item">
-                        <span>Explicit external routes</span>
-                        <p>Hosted models, tools, channels, MCP, Computer Use, Tailscale, and reverse proxies remain separately configured, reviewable, and approval-aware.</p>
+                        <span>Connections you choose</span>
+                        <p>Models, apps, chat apps, MCP servers and remote access each connect only when you set them up.</p>
                     </div>
                 </div>
             </div>
@@ -97,7 +97,7 @@
             <div class="container">
                 <div class="section-head">
                     <h2>Subsystem maps</h2>
-                    <p>Open any high-level diagram for a larger view. The gallery starts with the core-agent map, then moves through specialized subsystems; the technical reference documents the current 5.0 runtime and security contracts in detail.</p>
+                    <p>Open any diagram for a larger view. The gallery starts with the core agent, then moves through the systems around it; the technical reference documents the current runtime and security contracts in detail.</p>
                 </div>
                 <div class="diagram-grid">
                     <a class="diagram-card" href="#core-agent" data-lightbox-open>
