@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Calculator,
   CalendarClock,
+  Check,
   CheckCircle2,
   ChevronRight,
   Cloud,
@@ -38,12 +39,15 @@ import {
   RotateCw,
   Search,
   ShieldCheck,
-  SlidersHorizontal,
+  ShieldQuestion,
   Smartphone,
   SquarePen,
   SquareTerminal,
   Square,
   Play,
+  GraduationCap,
+  Sigma,
+  Power,
   Plus,
   Trash2,
   Unlink,
@@ -319,13 +323,6 @@ function RemoveVoiceModel({
   );
 }
 
-function configuredLabel(value: boolean | null | undefined) {
-  return value == null
-    ? 'Saved state unavailable'
-    : value
-      ? 'Configured'
-      : 'Not configured';
-}
 function savedStateLabel(value: string | null | undefined) {
   if (!value || value === 'cached_unknown' || value === 'not_checked')
     return 'Not checked';
@@ -2109,6 +2106,13 @@ function cloudSpeech(snapshot: SettingsSnapshot['voice'], id: string) {
   return snapshot.cloud_speech?.find((option) => option.id === id) ?? null;
 }
 
+/** A voice can speak answers: Kokoro installed, or the chosen cloud voice with its key. */
+export function voiceCanSpeak(snapshot: SettingsSnapshot['voice']): boolean {
+  const provider = snapshot.runtime.speech_output_provider;
+  if (provider === 'local') return snapshot.tts.installed;
+  return Boolean(cloudSpeech(snapshot, provider)?.key_saved);
+}
+
 /** "About $0.005 a minute (Deepgram’s prices, 23 Nov 2026)". */
 function cloudPrice(option: CloudSpeech) {
   return `${option.price.charAt(0).toUpperCase()}${option.price.slice(1)} (${option.company}’s prices, ${option.price_checked})`;
@@ -2445,14 +2449,14 @@ export function VoiceSnapshotPanel({
           hint="Show your words while you speak."
           value={snapshot.runtime.captions_enabled}
         />
-        <SelectSetting
+        <SegmentedSetting
           mutation={mutation}
           field="runtime.turn_eagerness"
           label="When you pause"
           hint="How soon Row-Bot answers after you stop speaking."
           value={snapshot.runtime.turn_eagerness ?? 'normal'}
           options={[
-            { value: 'relaxed', label: 'Give me time to think' },
+            { value: 'relaxed', label: 'Give me time' },
             { value: 'normal', label: 'Balanced' },
             { value: 'eager', label: 'Answer quickly' },
           ]}
@@ -3172,6 +3176,15 @@ export function SystemSnapshotPanel({
         title="What Row-Bot may do"
         note="Risky actions still ask first, as set per chat."
       >
+        {/* Not a setting: a row so Settings search finds where the level is
+            chosen (audit #9). */}
+        <SettingsItem
+          anchor="approval-level"
+          icon={<ShieldQuestion size={18} aria-hidden />}
+          tone="neutral"
+          label="Approval level"
+          help="Chosen in each chat, with the shield beside the message box: Ask (the default), Auto, Hands-off or Block. Actions you always allow are listed in Settings › Activity."
+        />
         {shellAvailable ? (
           <SwitchSetting
             mutation={mutation}
@@ -3437,27 +3450,7 @@ function BrowserComputerSetup({
           </SettingsGroup>
           <SettingsGroup title="Desktop apps">
             {computerAvailable ? (
-              <SettingsItem
-                label="Computer use"
-                help={cu.status_message}
-                layout="inline"
-                bind={false}
-                control={
-                  cu.disclosure_acknowledged ? (
-                    <SwitchSetting
-                      mutation={mutation}
-                      field="computer_use.enabled"
-                      label="Computer use"
-                      value={cu.enabled === true}
-                      bare
-                    />
-                  ) : (
-                    <StatusLine tone="warning">
-                      Review the notice below first
-                    </StatusLine>
-                  )
-                }
-              />
+              <ComputerUseSetup computer={cu} mutation={mutation} />
             ) : (
               <SettingsItem
                 label="Computer use"
@@ -3468,117 +3461,248 @@ function BrowserComputerSetup({
                 }
               />
             )}
-            {cu.available && !cu.disclosure_acknowledged && (
-              <SwitchSetting
-                mutation={mutation}
-                field="computer_use.disclosure_acknowledged"
-                label="Accept Cua Driver telemetry notice"
-                hint={cu.disclosure_text}
-                value={false}
-              />
-            )}
             {cu.available && cu.disclosure_acknowledged && (
-              <div className="settings-divided settings-system-detail">
-                {cu.remediation && (
-                  <p className="settings-help">{cu.remediation}</p>
-                )}
-                <ReviewedSettingsAction
-                  mutation={mutation}
-                  field="computer_use.check"
-                  label="Check setup"
-                  description="Checks Cua Driver and the permissions it needs."
-                />
-                {!cu.screen_actions_available && (
-                  <p className="settings-help">
-                    Testing and the macOS privacy settings open on the computer
-                    Row-Bot runs on, so they’re in the Row-Bot desktop app
-                    there.
-                  </p>
-                )}
-                {cu.platform === 'macos' && cu.screen_actions_available && (
-                  <details>
-                    <summary>macOS permission recovery</summary>
-                    <p className="settings-help">
-                      Switch on Row-Bot in Accessibility and Screen Recording,
-                      then check setup again. macOS may ask you to reopen
-                      Row-Bot.
-                    </p>
-                    <ReviewedSettingsAction
-                      mutation={mutation}
-                      field="computer_use.open_accessibility"
-                      label="Open Accessibility settings"
-                      description="Open the local macOS Privacy & Security pane."
-                    />
-                    <ReviewedSettingsAction
-                      mutation={mutation}
-                      field="computer_use.open_screen_recording"
-                      label="Open Screen Recording settings"
-                      description="Open the local macOS Privacy & Security pane."
-                    />
-                  </details>
-                )}
-                {cu.runtime_state === 'ready' &&
-                  cu.screen_actions_available && (
-                    <ReviewedSettingsAction
-                      mutation={mutation}
-                      field="computer_use.test"
-                      label="Test with Calculator"
-                      description="Opens Calculator and takes a picture of it, to show computer use works."
-                    />
-                  )}
-                <ReviewedSettingsAction
-                  mutation={mutation}
-                  field="computer_use.install"
-                  label="Install Cua Driver"
-                  description={`Downloads the reviewed version of Cua Driver for ${place.again}.`}
-                />
-                <details>
-                  <summary>Use your own Cua Driver</summary>
-                  <p className="settings-help">
-                    Verifying starts the executable you select on this host. Use
-                    only a separately reviewed Cua Driver binary.
-                  </p>
-                  <TextSetting
-                    mutation={mutation}
-                    field="computer_use.system_binary_verify"
-                    label="Verify system Cua executable"
-                    value=""
-                    maxLength={4096}
-                  />
-                  {cu.system_binary_configured && (
-                    <ReviewedSettingsAction
-                      mutation={mutation}
-                      field="computer_use.use_managed_runtime"
-                      label="Use Row-Bot's Cua Driver"
-                      description="Go back to the reviewed copy Row-Bot installs."
-                    />
-                  )}
-                </details>
-              </div>
-            )}
-            {cu.available && (
               <details className="settings-divided settings-system-detail">
-                <summary>Setup details</summary>
-                <Facts>
-                  <Fact
-                    label="Disclosure"
-                    value={
-                      cu.disclosure_acknowledged
-                        ? 'Acknowledged'
-                        : 'Not acknowledged'
-                    }
+                <summary>Use your own Cua Driver</summary>
+                <p className="settings-help">
+                  Verifying starts the executable you select on this host. Use
+                  only a separately reviewed Cua Driver binary.
+                </p>
+                <TextSetting
+                  mutation={mutation}
+                  field="computer_use.system_binary_verify"
+                  label="Verify system Cua executable"
+                  value=""
+                  maxLength={4096}
+                />
+                {cu.system_binary_configured && (
+                  <ReviewedSettingsAction
+                    mutation={mutation}
+                    field="computer_use.use_managed_runtime"
+                    label="Use Row-Bot's Cua Driver"
+                    description="Go back to the reviewed copy Row-Bot installs."
                   />
-                  <Fact
-                    label="System Cua executable"
-                    value={configuredLabel(cu.system_binary_configured)}
-                  />
-                </Facts>
+                )}
               </details>
             )}
           </SettingsGroup>
         </div>
       </ModalTask>
     </>
+  );
+}
+
+type ComputerUse = SettingsSnapshot['system']['computer_use'];
+/** Where computer use's setup stands, read from the snapshot alone. */
+export type ComputerUseStep =
+  'accept' | 'turn_on' | 'install' | 'check' | 'ready';
+const NEEDS_INSTALL = new Set([
+  'not_installed',
+  'version_mismatch',
+  'hash_mismatch',
+]);
+export function computerUseStep(computer: ComputerUse): ComputerUseStep {
+  if (!computer.disclosure_acknowledged) return 'accept';
+  // Readiness says "off" before it looks for Cua, so turning on comes first.
+  if (computer.enabled !== true) return 'turn_on';
+  if (NEEDS_INSTALL.has(computer.runtime_state)) return 'install';
+  return computer.runtime_state === 'ready' ? 'ready' : 'check';
+}
+const STEP_ORDER: ComputerUseStep[] = [
+  'accept',
+  'turn_on',
+  'install',
+  'check',
+  'ready',
+];
+
+/**
+ * Computer use as three steps (audit #2): accept Cua's notice, turn on and
+ * install, check. Each step is the existing reviewed action, run only by the
+ * person's click; the full notice is the reviewed text, word for word. Once
+ * ready it is the Computer use switch and a test. Shared with the chat's
+ * setup card, so it needs nothing from the Settings page but its mutation.
+ */
+export function ComputerUseSetup({
+  computer,
+  mutation,
+  onDone,
+}: {
+  computer: ComputerUse;
+  mutation: SettingsMutationIO;
+  /** Called once when setup reaches ready. */
+  onDone?: () => void;
+}) {
+  const place = usePlace();
+  const step = computerUseStep(computer);
+  const done = useRef(onDone);
+  done.current = onDone;
+  // Only on reaching ready here: a card opened after setup was finished calls nothing.
+  const opened = useRef(step);
+  useEffect(() => {
+    if (step === 'ready' && opened.current !== 'ready') done.current?.();
+  }, [step]);
+  if (computer.platform === 'unsupported')
+    return (
+      <SettingsItem
+        label="Computer use"
+        status={
+          <StatusLine tone="warning">
+            Computer use works on Windows and macOS only
+          </StatusLine>
+        }
+      />
+    );
+  if (step === 'ready')
+    return (
+      <>
+        <SwitchSetting
+          mutation={mutation}
+          field="computer_use.enabled"
+          label="Computer use"
+          hint={computer.status_message}
+          value
+        />
+        {computer.screen_actions_available && (
+          <SettingsItem
+            label="Try it"
+            help="Opens Calculator and takes a picture of it."
+            bind={false}
+            control={
+              <ReviewedSettingsAction
+                mutation={mutation}
+                field="computer_use.test"
+                label="Test with Calculator"
+                text="Test"
+                description="Opens Calculator and takes a picture of it, to show computer use works."
+                presentation="button"
+              />
+            }
+          />
+        )}
+      </>
+    );
+  const at = STEP_ORDER.indexOf(step);
+  const state = (own: ComputerUseStep, until: ComputerUseStep = own) =>
+    at > STEP_ORDER.indexOf(until)
+      ? 'done'
+      : at >= STEP_ORDER.indexOf(own)
+        ? 'current'
+        : 'next';
+  const installing = state('turn_on', 'install');
+  return (
+    <ol
+      className="access-steps computer-use-steps"
+      aria-label="Set up computer use"
+    >
+      <li className="access-step" data-state={state('accept')}>
+        <h4>Accept Cua's notice</h4>
+        {step === 'accept' && (
+          <>
+            <p className="settings-help">
+              Computer use runs on the open-source Cua Driver. Cua's own
+              telemetry sends it pseudonymous usage analytics, never your
+              prompts, typing, screenshots, app names, URLs or files. It is
+              Cua's telemetry, not Row-Bot's.
+            </p>
+            <Disclosure
+              summary="Read the full notice"
+              className="computer-use-notice"
+            >
+              <p className="settings-help">{computer.disclosure_text}</p>
+            </Disclosure>
+            <ReviewedSettingsAction
+              mutation={mutation}
+              field="computer_use.disclosure_acknowledged"
+              label="Accept Cua Driver telemetry notice"
+              text="Accept"
+              icon={<Check size={16} aria-hidden />}
+              variant="primary"
+              description="Accepts the reviewed Cua Driver telemetry notice."
+              presentation="button"
+            />
+          </>
+        )}
+      </li>
+      <li className="access-step" data-state={installing}>
+        <h4>Turn on and install</h4>
+        {step === 'turn_on' && (
+          <ReviewedSettingsAction
+            mutation={mutation}
+            field="computer_use.enabled"
+            label="Turn on computer use"
+            text="Turn on"
+            icon={<Power size={16} aria-hidden />}
+            variant="primary"
+            description="Turns computer use on; Row-Bot then looks for Cua Driver."
+            presentation="button"
+          />
+        )}
+        {step === 'install' && (
+          <>
+            <p className="settings-help">{computer.status_message}</p>
+            <ReviewedSettingsAction
+              mutation={mutation}
+              field="computer_use.install"
+              label="Install Cua Driver"
+              text="Install"
+              variant="primary"
+              busyText="Installing Cua Driver…"
+              description={`Downloads the reviewed version of Cua Driver for ${place.again}.`}
+              presentation="button"
+            />
+          </>
+        )}
+      </li>
+      <li className="access-step" data-state={state('check')}>
+        <h4>Check setup</h4>
+        {step === 'check' && (
+          <>
+            <p className="settings-help">
+              {[computer.status_message, computer.remediation]
+                .filter(Boolean)
+                .join(' ')}
+            </p>
+            {computer.platform === 'macos' &&
+              computer.screen_actions_available && (
+                <div className="button-row">
+                  <ReviewedSettingsAction
+                    mutation={mutation}
+                    field="computer_use.open_accessibility"
+                    label="Open Accessibility settings"
+                    text="Accessibility"
+                    description="Open the local macOS Privacy & Security pane."
+                    presentation="button"
+                  />
+                  <ReviewedSettingsAction
+                    mutation={mutation}
+                    field="computer_use.open_screen_recording"
+                    label="Open Screen Recording settings"
+                    text="Screen Recording"
+                    description="Open the local macOS Privacy & Security pane."
+                    presentation="button"
+                  />
+                </div>
+              )}
+            {!computer.screen_actions_available && (
+              <p className="settings-help">
+                The macOS privacy settings open on the computer Row-Bot runs on,
+                so they're in the Row-Bot desktop app there.
+              </p>
+            )}
+            <ReviewedSettingsAction
+              mutation={mutation}
+              field="computer_use.check"
+              label="Check setup"
+              text="Check"
+              variant="primary"
+              description="Checks Cua Driver and the permissions it needs."
+              presentation="button"
+            />
+          </>
+        )}
+      </li>
+    </ol>
   );
 }
 
@@ -3888,14 +4012,16 @@ function WorkspaceFolderSetting({
     >
       {({ setValue, disabled }) => (
         <>
-          <span className="settings-folder-chip">
-            <Folder size={14} aria-hidden />
-            <span>
-              {configured
-                ? currentName || 'Selected local folder'
-                : 'No folder chosen'}
+          {/* A chip only for a chosen folder; "none" is plain words, so it
+              does not read as a second button beside Choose… */}
+          {configured ? (
+            <span className="settings-folder-chip">
+              <Folder size={14} aria-hidden />
+              <span>{currentName || 'Selected local folder'}</span>
             </span>
-          </span>
+          ) : (
+            <span className="muted">No folder chosen</span>
+          )}
           <Button
             aria-label={
               configured ? 'Change workspace folder' : 'Choose workspace folder'
@@ -5663,49 +5789,46 @@ export function UtilitiesSnapshotPanel({
       </Section>
     );
   return (
-    <Section
+    <SettingsGroup
       title="Built-in tools"
-      description={`Small tools for everyday tasks · ${utilities.filter((item) => item.enabled).length} of ${utilities.length} on.`}
-      icon={Wrench}
+      note={`Small tools for everyday tasks · ${utilities.filter((item) => item.enabled).length} of ${utilities.length} on.`}
       anchor="built-in-tools"
     >
-      <ul className="settings-row-list settings-utility-list">
-        {utilities.map((utility) => {
-          const UtilityIcon = icons[utility.utility_id] ?? Wrench;
-          const presentation = utilityPresentation[utility.utility_id] ?? {
-            label: utility.label,
-            description: utility.description,
-          };
-          return (
-            <li key={utility.utility_id}>
-              <span className="settings-row-list-icon" aria-hidden>
-                <UtilityIcon size={16} aria-hidden />
-              </span>
-              <div className="settings-row-list-text">
-                <strong>{presentation.label}</strong>
-                <small>
-                  {typeof presentation.description === 'function'
-                    ? presentation.description(place)
-                    : presentation.description}
-                </small>
-              </div>
-              <div className="settings-utility-toggle">
-                <SwitchSetting
-                  mutation={mutation}
-                  field={`${utility.utility_id}.enabled`}
-                  label={`Enable ${presentation.label}`}
-                  value={Boolean(utility.enabled)}
-                  bare
-                />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      {utilities.map((utility) => {
+        const UtilityIcon = icons[utility.utility_id] ?? Wrench;
+        const presentation = utilityPresentation[utility.utility_id] ?? {
+          label: utility.label,
+          description: utility.description,
+        };
+        return (
+          <SettingsItem
+            key={utility.utility_id}
+            icon={<UtilityIcon size={16} aria-hidden />}
+            tone="neutral"
+            label={presentation.label}
+            help={
+              typeof presentation.description === 'function'
+                ? presentation.description(place)
+                : presentation.description
+            }
+            layout="inline"
+            bind={false}
+            control={
+              <SwitchSetting
+                mutation={mutation}
+                field={`${utility.utility_id}.enabled`}
+                label={`Enable ${presentation.label}`}
+                value={Boolean(utility.enabled)}
+                bare
+              />
+            }
+          />
+        );
+      })}
       {!utilities.length && (
-        <p className="settings-help">No built-in tools are available.</p>
+        <SettingsItem label="No built-in tools are available." />
       )}
-    </Section>
+    </SettingsGroup>
   );
 }
 
@@ -5874,8 +5997,8 @@ export function DocumentEmbeddingSnapshot({
           label="Search runs"
           hint={
             local
-              ? `On ${place.noun}, your documents never leave it.`
-              : 'In the cloud, document text goes to the embedding provider.'
+              ? `On ${place.noun}, your documents never leave it. Cloud sends the text of your documents and memories to the search model’s provider to index them.`
+              : 'In the cloud, the text of your documents and memories goes to the search model’s provider to be indexed.'
           }
           value={embedding.provider}
           onDraftChange={setProvider}
@@ -6060,6 +6183,15 @@ export function ToolConfigurationSnapshot({
   /** One tool's switch and key only, as its app's settings (Apps › Tavily › Settings). */
   only?: string;
 }) {
+  // An icon tile on each row, as Built-in tools have (one row pattern).
+  const toolIcons: Record<string, Icon> = {
+    arxiv: GraduationCap,
+    duckduckgo: Search,
+    web_search: Globe2,
+    wikipedia: BookOpen,
+    wolfram_alpha: Sigma,
+    youtube: Play,
+  };
   const toolPresentation: Record<
     string,
     { label: string; order: number; description: string; setupUrl?: string }
@@ -6098,8 +6230,9 @@ export function ToolConfigurationSnapshot({
       description: 'Search videos and retrieve available transcripts.',
     },
   };
-  const [toolQuery, setToolQuery] = useState('');
-  const normalizedQuery = toolQuery.trim().toLocaleLowerCase();
+  const [keysOpen, setKeysOpen] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const tools = snapshot.items
     .map((tool) => ({
       ...tool,
@@ -6109,14 +6242,7 @@ export function ToolConfigurationSnapshot({
         'Saved research capability.',
       setupUrl: toolPresentation[tool.tool_id]?.setupUrl,
     }))
-    .filter(
-      (tool) =>
-        (!only || tool.tool_id === only) &&
-        (!normalizedQuery ||
-          `${tool.displayLabel} ${tool.description}`
-            .toLocaleLowerCase()
-            .includes(normalizedQuery)),
-    )
+    .filter((tool) => !only || tool.tool_id === only)
     .sort(
       (left, right) =>
         (toolPresentation[left.tool_id]?.order ?? Number.MAX_SAFE_INTEGER) -
@@ -6124,94 +6250,130 @@ export function ToolConfigurationSnapshot({
         left.displayLabel.localeCompare(right.displayLabel),
     );
   const toolList = (expanded = false) => (
-    <ul className="settings-toggle-list settings-row-list">
+    <>
       {tools.map((tool) => {
-        // A tool that needs a key says so before it is turned on (U50).
+        // A tool that needs a key says so before it is turned on (U50); its
+        // key field opens on Add key rather than standing open (audit).
         const missingKey =
           tool.credentials.length > 0 &&
           tool.credentials.some((credential) => !credential.configured);
+        const keysShown = expanded || keysOpen.has(tool.tool_id);
+        const showKeys = (open: boolean) =>
+          setKeysOpen((current) => {
+            const next = new Set(current);
+            if (open) next.add(tool.tool_id);
+            else next.delete(tool.tool_id);
+            return next;
+          });
+        const ToolIcon = toolIcons[tool.tool_id] ?? Wrench;
         return (
-          <li key={tool.tool_id}>
-            <div className="settings-row-list-text">
-              <strong>{tool.displayLabel}</strong>
-              <small>
-                {tool.description}
-                {!tool.available ? ' · Unavailable' : ''}
-                {tool.configured_fields.length
-                  ? ` · ${tool.configured_fields.length} configured fields`
-                  : ''}
-              </small>
-              {missingKey && (
-                <small className="settings-tool-needs-key">
-                  {tool.enabled
-                    ? 'On, but it has no key yet: it fails until you add one below.'
-                    : 'Needs its key first: add it under Credentials & setup.'}
-                </small>
-              )}
-            </div>
-            {tool.available && tool.enabled != null ? (
-              <SwitchSetting
-                mutation={mutation}
-                field={`${tool.tool_id}.enabled`}
-                label={`Enable ${tool.displayLabel}`}
-                value={tool.enabled}
-                bare
-              />
-            ) : (
-              <StateChip warning>Unavailable</StateChip>
-            )}
-            {(tool.credentials.length > 0 || tool.setupUrl) && (
-              <details
-                className="settings-snapshot-disclosure settings-tool-detail"
-                open={expanded || missingKey || undefined}
-              >
-                <summary>Credentials &amp; setup</summary>
-                {tool.setupUrl && (
-                  <p className="settings-help">
-                    Get a key at{' '}
-                    <a href={tool.setupUrl} target="_blank" rel="noreferrer">
-                      {new URL(tool.setupUrl).hostname}
-                    </a>
-                    , then add it below. A saved key is never shown in full
-                    again.
-                  </p>
-                )}
-                {tool.credentials.map((credential) =>
-                  tool.tool_id === 'web_search' ||
-                  tool.tool_id === 'wolfram_alpha' ? (
-                    <SecretSetting
-                      key={credential.name}
-                      mutation={mutation}
-                      field={`${tool.tool_id}.credential`}
-                      label={credential.label}
-                      configured={credential.configured}
-                      source={credential.source}
-                      fingerprint={credential.fingerprint}
-                    />
-                  ) : (
-                    <div
-                      className="settings-secret-summary"
-                      key={credential.name}
+          <SettingsItem
+            key={tool.tool_id}
+            // While its key field waits for Add key, a search for the key
+            // lands on this row.
+            anchor={
+              missingKey && !keysShown
+                ? `${tool.tool_id}.credential`
+                : undefined
+            }
+            icon={<ToolIcon size={16} aria-hidden />}
+            tone="neutral"
+            label={tool.displayLabel}
+            help={`${tool.description}${tool.configured_fields.length ? ` · ${tool.configured_fields.length} configured fields` : ''}`}
+            status={
+              !tool.available ? (
+                <StatusLine tone="warning">Unavailable</StatusLine>
+              ) : missingKey ? (
+                <span className="settings-tool-needs-key">
+                  <StatusLine tone="warning">
+                    {tool.enabled
+                      ? 'On, but it has no key yet: it fails until you add one'
+                      : 'Needs a key'}
+                  </StatusLine>
+                  {!keysShown && (
+                    <Button
+                      variant="ghost"
+                      className="small"
+                      onClick={() => showKeys(true)}
                     >
-                      <div className="settings-secret-text">
-                        <span className="settings-secret-label">
-                          {credential.label}
-                        </span>
-                        <span className="settings-secret-state">
-                          {credential.configured
-                            ? `Saved${credential.fingerprint ? ` · ${maskedTail(credential.fingerprint)}` : ''}`
-                            : 'Not set'}
-                        </span>
+                      Add key
+                    </Button>
+                  )}
+                </span>
+              ) : undefined
+            }
+            layout="inline"
+            bind={false}
+            control={
+              tool.available && tool.enabled != null ? (
+                <SwitchSetting
+                  mutation={mutation}
+                  field={`${tool.tool_id}.enabled`}
+                  label={`Enable ${tool.displayLabel}`}
+                  value={tool.enabled}
+                  bare
+                />
+              ) : undefined
+            }
+          >
+            {/* A missing key shows only Add key until it is pressed. */}
+            {(tool.credentials.length > 0 || tool.setupUrl) &&
+              (keysShown || !missingKey) && (
+                <details
+                  className="settings-snapshot-disclosure settings-tool-detail"
+                  open={keysShown}
+                  onToggle={(event) => {
+                    const open = event.currentTarget.open;
+                    if (open !== keysShown) showKeys(open);
+                  }}
+                >
+                  <summary>Key and setup</summary>
+                  {tool.setupUrl && (
+                    <p className="settings-help">
+                      Get a key at{' '}
+                      <a href={tool.setupUrl} target="_blank" rel="noreferrer">
+                        {new URL(tool.setupUrl).hostname}
+                      </a>
+                      , then add it below. A saved key is never shown in full
+                      again.
+                    </p>
+                  )}
+                  {tool.credentials.map((credential) =>
+                    tool.tool_id === 'web_search' ||
+                    tool.tool_id === 'wolfram_alpha' ? (
+                      <SecretSetting
+                        key={credential.name}
+                        mutation={mutation}
+                        field={`${tool.tool_id}.credential`}
+                        label={credential.label}
+                        configured={credential.configured}
+                        source={credential.source}
+                        fingerprint={credential.fingerprint}
+                      />
+                    ) : (
+                      <div
+                        className="settings-secret-summary"
+                        key={credential.name}
+                      >
+                        <div className="settings-secret-text">
+                          <span className="settings-secret-label">
+                            {credential.label}
+                          </span>
+                          <span className="settings-secret-state">
+                            {credential.configured
+                              ? `Saved${credential.fingerprint ? ` · ${maskedTail(credential.fingerprint)}` : ''}`
+                              : 'Not set'}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  ),
-                )}
-              </details>
-            )}
-          </li>
+                    ),
+                  )}
+                </details>
+              )}
+          </SettingsItem>
         );
       })}
-    </ul>
+    </>
   );
   if (snapshot.availability !== 'available')
     return (
@@ -6231,7 +6393,7 @@ export function ToolConfigurationSnapshot({
           description="Turn it on, and save the key it uses. Keys stay in your system keychain."
           icon={BookOpen}
         >
-          {toolList(true)}
+          <div className="settings-group-surface">{toolList(true)}</div>
         </Section>
       </div>
     );
@@ -6246,12 +6408,33 @@ export function ToolConfigurationSnapshot({
           research tools on
         </SummaryChip>
       </SettingsSummary>
-      <Section
-        title="How tools are offered"
-        description="How tools from your apps and plugins reach the model."
-        icon={SlidersHorizontal}
-        anchor="capability-loading"
+      <SettingsGroup
+        title="Search and knowledge tools"
+        note="Research tools the assistant can use. Some need a key."
+        anchor="search-tools"
       >
+        {toolList()}
+      </SettingsGroup>
+    </div>
+  );
+}
+
+/** How tools from apps and plugins reach the model: rarely changed, so last
+ *  on the Tools page, under Advanced (audit). */
+export function ToolOffering({
+  snapshot,
+  mutation,
+}: {
+  snapshot: SettingsSnapshot['tools'];
+  mutation: SettingsMutationIO;
+}) {
+  if (snapshot.availability !== 'available') return null;
+  return (
+    <SettingsAdvanced
+      anchor="capability-loading"
+      meta="How tools from apps and plugins reach the model"
+    >
+      <SettingsGroup label="How tools are offered">
         <RadioSetting
           mutation={mutation}
           field="external_loading_mode"
@@ -6265,33 +6448,12 @@ export function ToolConfigurationSnapshot({
             { value: 'eager', label: 'All of them, every time' },
           ]}
         />
-        <p className="settings-help">
-          Built-in tools are always offered. Offering every tool at once can
-          slow replies when many apps are connected.
-        </p>
-      </Section>
-      <Section
-        title="Search and knowledge tools"
-        description="Research tools the assistant can use. Some need a key."
-        icon={BookOpen}
-        anchor="search-tools"
-      >
-        <label className="settings-inline-search">
-          <span className="visually-hidden">Search research tools</span>
-          <Search size={14} aria-hidden />
-          <Input
-            type="search"
-            value={toolQuery}
-            onChange={(event) => setToolQuery(event.target.value)}
-            placeholder="Filter by name or purpose"
-          />
-        </label>
-        {toolList()}
-        {!tools.length && (
-          <p className="settings-help">No research tools match this search.</p>
-        )}
-      </Section>
-    </div>
+      </SettingsGroup>
+      <p className="settings-help">
+        Built-in tools are always offered. Offering every tool at once can slow
+        replies when many apps are connected.
+      </p>
+    </SettingsAdvanced>
   );
 }
 
@@ -6301,9 +6463,12 @@ export function PreferencesSnapshotPanel({
   showUpdateControls = false,
   part = 'preferences',
   host = null,
+  onImportMemories,
 }: {
   snapshot: SettingsSnapshot['preferences'];
   mutation: SettingsMutationIO;
+  /** Data: opens Import memories (ChatGPT, Claude, Gemini), beside the full import. */
+  onImportMemories?: () => void;
   showUpdateControls?: boolean;
   /** Preferences, or the Updates / Data pages that share its snapshot. */
   part?: 'preferences' | 'updates' | 'data';
@@ -6417,10 +6582,35 @@ export function PreferencesSnapshotPanel({
         )}
         <Section
           title="Import from another assistant"
-          description="Bring your data over from another assistant. Nothing is written until you confirm."
+          description="Bring what another assistant knows about you, or everything it kept. Nothing is written until you confirm."
           icon={Import}
           anchor="migration"
         >
+          {/* One place to import (audit #9): memories from a chat assistant
+              open the same dialog as Memory's Import memories. */}
+          {onImportMemories && !phone && (
+            <div
+              className="settings-inline-row"
+              data-setting-anchor="import-memories"
+            >
+              <div>
+                <strong>Memories from ChatGPT, Claude or Gemini</strong>
+                <p>
+                  What they know about you, from their export or an answer you
+                  paste. You check each one before it is saved.
+                </p>
+              </div>
+              <Hint label="Import memories">
+                <IconButton
+                  label="Import memories"
+                  variant="secondary"
+                  onClick={onImportMemories}
+                >
+                  <Import size={16} aria-hidden />
+                </IconButton>
+              </Hint>
+            </div>
+          )}
           {/* The import form names the apps it reads from; this line is
               for when there is no form. */}
           {(!showUpdateControls || !snapshot.migration.available) && (
@@ -6445,8 +6635,8 @@ export function PreferencesSnapshotPanel({
           )}
           {showUpdateControls && !phone && (
             <Disclosure
-              summary="Import from another assistant"
-              meta={`From ${snapshot.migration.sources.join(' or ')}`}
+              summary={`Everything from ${snapshot.migration.sources.join(' or ')}`}
+              meta="Personality, memories, past chats and more"
             >
               <ConnectedMigrationControls />
             </Disclosure>

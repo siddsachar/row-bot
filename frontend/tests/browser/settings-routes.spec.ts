@@ -286,14 +286,14 @@ test('Settings groups list every page, and search finds pages and rows', async (
   await expect(google).toBeVisible();
   await google.focus();
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(new RegExp(`${settingsPath('apps/google')}$`));
-  // The app page has its own "Settings" group, so look for the way itself.
+  // Google isn't set up in the fixture, so its app opens straight into its setup.
+  await expect(page).toHaveURL(
+    new RegExp(
+      `${settingsPath('apps/item')}\\?id=builtin%3Aaccount%3Agoogle&edit=1$`,
+    ),
+  );
   await expect(
-    page.getByRole('heading', {
-      name: 'Google account',
-      exact: true,
-      level: 3,
-    }),
+    page.getByRole('heading', { name: 'Connect Google', exact: true }),
   ).toBeVisible();
   await search.fill('dream');
   await navigation
@@ -739,7 +739,9 @@ test('Keyboard-only Settings traversal reaches navigation and local controls', a
   await expect(appearance).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(
-    page.getByRole('combobox', { name: 'Colour theme', exact: true }),
+    page
+      .getByRole('radiogroup', { name: 'Colour theme', exact: true })
+      .getByRole('radio', { checked: true }),
   ).toBeFocused();
 
   const restore = page.getByRole('button', {
@@ -893,4 +895,35 @@ test('Create skills while chatting lives in Skills, and its Learning address lan
     group.getByRole('switch', { name: 'Create skills while chatting' }),
   ).toBeChecked();
   await screenshot(page, info, 'skill-offers-in-skills');
+});
+
+test('Memory says its saved settings are loading while they are slow, then shows them', async ({
+  page,
+}, info) => {
+  // A slow snapshot never leaves Memory with only the wiki vault and no word.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/v1/settings/snapshot', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/app-v2/settings/knowledge#dream-cycle');
+  await expect(
+    page.getByRole('heading', { name: 'Memory', exact: true }).first(),
+  ).toBeVisible();
+  const loading = page.getByRole('status', {
+    name: 'Loading saved Settings',
+  });
+  await expect(loading).toBeVisible();
+  await screenshot(page, info, 'memory-settings-loading');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await screenshot(page, info, 'memory-settings-loading-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  release();
+  await expect(
+    page.getByRole('region', { name: 'Overnight tidy-up', exact: true }),
+  ).toBeVisible();
+  await expect(loading).toHaveCount(0);
 });

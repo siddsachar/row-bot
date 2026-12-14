@@ -133,6 +133,12 @@
   display: grid;
   gap: 14px;
 }
+.payments-amount-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px;
+  align-items: end;
+  gap: 12px;
+}
 
 .payments-command {
   display: flex;

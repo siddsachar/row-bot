@@ -1019,6 +1019,9 @@ def update_agent_status(
     status that moves on publishes ``conversations`` (a goal's every update and
     a helper's progress keep their own ``helpers`` topic).
     """
+    from row_bot.providers.transports.openrouter_errors import without_upstream_reason
+
+    status_message = without_upstream_reason(status_message)  # read by models, as finish_agent_run's texts are
     ensure_agent_run_schema()
     status = _normalize_status(status)
     now = _now()
@@ -1112,7 +1115,15 @@ def finish_agent_run(
     status_message: str = "",
     terminal_reason: str = "",
 ) -> dict[str, Any] | None:
-    """Mark an Agent Run as terminal and persist its final payload."""
+    """Mark an Agent Run as terminal and persist its final payload.
+
+    Its texts are read by models (a parent Agent, a goal's check, Row-Bot's status), so an upstream provider's own
+    reply, kept in a failed model call's error for the person and the log, is left out of them.
+    """
+    from row_bot.providers.transports.openrouter_errors import without_upstream_reason
+
+    summary, error = without_upstream_reason(summary), without_upstream_reason(error)
+    status_message = without_upstream_reason(status_message)
     ensure_agent_run_schema()
     status = _normalize_status(status)
     if status not in TERMINAL_STATUSES:

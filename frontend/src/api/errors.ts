@@ -33,7 +33,7 @@ function open(leaf: string, label: string, anchor?: string): ErrorAction {
   };
 }
 const PROVIDERS = open('models', 'Models', 'connections');
-const CUSTOM_ENDPOINTS = open('models', 'Custom endpoints', 'custom-endpoints');
+const CUSTOM_ENDPOINTS = open('models', 'Your servers', 'custom-endpoints');
 const IMAGE_MODEL = open('models', 'Image model', 'image-model');
 const VOICE = open('voice', 'Voice settings', 'dictation');
 const READ_ALOUD = open('voice', 'Voice settings', 'read-aloud');

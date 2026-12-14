@@ -180,6 +180,21 @@ test('accounts, channels and key tools are apps, set up in their own scoped sett
     ['tavily', 'Tavily web search', 'Tavily web search'],
   ] as const) {
     await page.goto(`/app-v2/settings/apps/${app}`);
+    if (app !== 'tavily') {
+      // The only way to its app, not set up yet: it opens straight into
+      // its owner's own page, scoped to it alone, and Back is the library.
+      await expect(page).toHaveURL(/edit=1/);
+      await expect(
+        app === 'telegram'
+          ? page.locator('details[open]').filter({ hasText: 'Telegram' })
+          : page.getByText(editor).first(),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('link', { name: 'Back', exact: true }),
+      ).toHaveAttribute('href', '/app-v2/settings/apps');
+      await screenshot(page, testInfo, `app-${app}-settings`);
+      continue;
+    }
     await expect(
       page.getByRole('heading', { name: heading, exact: true, level: 3 }),
     ).toBeVisible();
@@ -196,20 +211,51 @@ test('accounts, channels and key tools are apps, set up in their own scoped sett
       await screenshot(page, testInfo, `app-${app}`);
     }
     await expect(page.getByText(/Built in/).first()).toBeVisible();
-    if (app !== 'tavily') await screenshot(page, testInfo, `app-${app}`);
     await page.getByRole('button', { name: 'Set up', exact: true }).click();
     await expect(page).toHaveURL(/edit=1/);
     // Its owner's own page, scoped to it alone.
-    await expect(
-      app === 'telegram'
-        ? page.locator('details[open]').filter({ hasText: 'Telegram' })
-        : page.getByText(editor).first(),
-    ).toBeVisible();
+    await expect(page.getByText(editor).first()).toBeVisible();
     await screenshot(page, testInfo, `app-${app}-settings`);
   }
-  // The old pages open the apps.
+  // The old pages open the apps, and so their setup.
   await page.goto('/app-v2/settings/channels#telegram');
-  await expect(page).toHaveURL(/\/settings\/apps\/telegram$/);
+  await expect(page).toHaveURL(/channel%3Atelegram&edit=1$/);
   await page.goto('/app-v2/settings/accounts#google');
-  await expect(page).toHaveURL(/\/settings\/apps\/google$/);
+  await expect(page).toHaveURL(/account%3Agoogle&edit=1$/);
+});
+
+test('connecting Slack offers its app and, beside it, the Slack channel to talk to Row-Bot from there', async ({
+  page,
+  context,
+}, testInfo) => {
+  await blockFixtureServiceWorkers(context);
+  for (const [width, height, size] of [
+    [1440, 900, 'desktop'],
+    [390, 844, 'phone'],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await newConversation(page);
+    await send(page, 'connect fixture Slack');
+    const card = page.getByRole('group', { name: 'Apps to connect' });
+    await expect(
+      card.getByRole('listitem', { name: 'Slack', exact: true }),
+    ).toBeVisible();
+    const app = card.getByRole('listitem', { name: 'Slack', exact: true });
+    await expect(app).toContainText('Slack workspace search');
+    await expect(
+      app.getByRole('button', { name: 'Connect', exact: true }),
+    ).not.toHaveClass(/primary/);
+    const channel = card.getByRole('listitem', { name: 'Slack channel' });
+    await expect(channel).toContainText('Talk to Row-Bot from Slack.');
+    // Part of Row-Bot: set up in its own settings.
+    await expect(
+      channel.getByRole('link', { name: 'Set up', exact: true }),
+    ).toBeVisible();
+    await assertNoOverflow(page);
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await screenshot(page, testInfo, `chat-connect-slack-${size}-${scheme}`);
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+  }
 });

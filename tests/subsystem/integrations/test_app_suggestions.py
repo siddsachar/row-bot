@@ -139,6 +139,22 @@ def test_a_built_in_way_is_suggested_like_any_app_and_sets_up_in_its_own_setting
     assert plans.compute(api._resolve("owner", "builtin:account:google", "", lambda: None)[0], {}) is None  # No plan.
 
 
+def test_an_app_with_a_channel_offers_the_channel_beside_it_named_as_one(local, monkeypatch):
+    """Found in the audit: "connect Slack" offered only Slack's app, never talking to Row-Bot from Slack."""
+    monkeypatch.setattr("row_bot.application.channel_controls.read_channels", lambda **_: {"items": [
+        {"channel_id": "slack", "display_name": "Slack", "configured": False, "running": False,
+         "source": {"kind": "builtin"}}]})
+    from row_bot.integrations import builtin
+    builtin.rows()
+    answer = json.loads(suggest_apps("connect Slack"))
+
+    assert answer["apps"] == ["mcp:curated:slack-mcp", "builtin:channel:slack"]
+    assert answer["names"] == ["Slack", "Slack channel"]
+    assert "Slack channel is for talking to Row-Bot from there." in answer["next"]
+    trace = specialize_tool_result({"name": "suggest_apps", "content": json.dumps(answer)})
+    assert [app["name"] for app in trace.apps] == ["Slack", "Slack channel"]
+
+
 def test_a_turn_names_the_apps_switched_off_in_its_chat(local, monkeypatch):
     """Found live: GitHub switched off in a chat, and the answer came from a web search without saying so."""
     from row_bot import agent

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import Advanced from './Advanced';
 import ItemPage from './ItemPage';
@@ -23,6 +23,8 @@ export default function AppsArea({
   setting?: ReactNode;
 }) {
   const [search] = useSearchParams();
+  // An item that opened straight into its setup says where Back goes.
+  const backTo = (useLocation().state as { back?: string } | null)?.back;
   // Item ids travel as `item?id=`; app ids, skill names, `new` and `custom` as the path.
   const id = item === 'item' ? (search.get('id') ?? '') : item;
   if (!id)
@@ -37,12 +39,13 @@ export default function AppsArea({
     id === 'custom'
   ) {
     const back =
-      id === 'new' || id === 'custom'
+      backTo ??
+      (id === 'new' || id === 'custom'
         ? `/settings/${kind === 'app' ? 'apps?view=advanced' : 'skills'}`
         : idPath(
             kind,
             kind === 'skill' && !id.includes(':') ? `skill:${id}` : id,
-          );
+          ));
     return (
       <section className="stack" aria-label="Advanced settings">
         <Link className="settings-link app-back" to={back}>
