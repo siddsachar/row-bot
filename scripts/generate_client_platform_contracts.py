@@ -87,7 +87,7 @@ MODELS = {name: getattr(schemas, name) for name in (
     "InsightsSnapshot", "InsightCommand", "InsightReceipt",
     "LearningSnapshot", "LearningTraining", "LearningDownload", "LearningHardware", "LearningModelSearch", "LearningConversation", "LearningLessonPage", "LearningCommand", "LearningReceipt", "LearningVersionDetails",
     "KnowledgeEditorState", "KnowledgeReviewRequest", "KnowledgeReview", "KnowledgeReceipt",
-    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "PageTheme", "PageFrameRequest", "PageFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
+    "KnowledgeGraphSnapshot", "BackgroundProcessView", "BackgroundProcessPage", "BackgroundProcessOutput", "RecordingView", "RecordingPage", "VideoEditView", "VideoEditPage", "VideoScene", "VideoSceneWrite", "VideoVersionView", "VideoBrand", "AppearancePreference", "VideoExportView", "RowBotSandboxView", "RowBotSandboxPage", "WatchWorkflowDraft", "WatchView", "WaitView", "WaitPage", "WatchCreate", "WatchControl", "ProactiveAction", "ProactiveMomentView", "ProactiveMomentPage", "ProactiveEvidence", "ProactiveActivityEntry", "ProactiveMomentDetail", "ProactiveFeedback", "ProactiveActivityPage", "ProactiveLevelView", "ProactiveSourceView", "ProactiveKindView", "ProactiveRuleView", "ProactiveSettingsView", "ProactiveSettingsChange", "ProactiveRuleWrite", "ProactiveDraftView", "ProactiveDraftPage", "ProactiveBoundary", "ProactiveBoundaryNoted", "ProactiveKindCounts", "ProactiveDraftSendCard", "ProactiveDraftEdit", "ProactiveDraftSendAnswer", "ProactiveDraftSendOutcome", "ProactivePreviewItem", "ProactivePreviewLevel", "ProactivePreview", "RowBotSandboxCreate", "RowBotSandboxLink", "RowBotSandboxDiagnostics", "RowBotSandboxItem", "RowBotSandboxItems", "RowBotSandboxBring", "RowBotSandboxBrought", "RowBotSandboxKeepRequest", "RowBotSandboxKeepView", "VideoProjectExport", "VideoProjectView", "VideoProjectChange", "VideoProjectRestore", "VideoSceneApproval", "DeliveryView", "DeliveryPage", "PageDecisionView", "PageView", "PagePage", "MediaItem", "MediaPage", "MediaTagsWrite", "MediaTags", "OutputVersionView", "OutputView", "OutputCounts", "OutputPage", "PageTheme", "PageFrameRequest", "PageFrame", "AttachmentFrame", "PageStateWrite", "PageDecisionWrite", "WorkspaceFolderPage", "SandboxJobView", "SandboxJobPage", "SandboxStatusView", "SandboxStartPayload", "LocalAddressGrantView", "LocalAddressPage", "MonitorSnapshot", "MonitorLogs", "SystemDiagnosis", "SystemDiagnosisSettings", "InstallCountSnapshot", "InstallCountChoice", "InstallCountDeletion", "UpdateRelease", "UpdateEngineView", "UpdateHostRequest", "UpdateHostView", "UpdateHeldBack", "UpdateSnapshot", "UpdateCommand", "UpdateReceipt", "MigrationScanRequest", "MigrationSource", "MigrationSources", "MigrationPreviewSummary", "MigrationPreviewItem", "MigrationPreview", "MigrationApplyReviewRequest", "MigrationApplyReview", "MigrationApplyCommand", "MigrationFailedItem", "MigrationApplyReceipt", "OnboardingSnapshot", "OnboardingCommand", "OnboardingReceipt", "LocalRuntimeSnapshot", "LocalModelRuntimeView", "LocalModelInstallRequest", "LocalModelRemoveRequest", "SpeechModelsView", "SpeechModelInstallRequest", "SpeechModelRemoveRequest", "LocalServersSnapshot", "LocalServerConnectRequest", "LocalServerConnection", "ModelTestResult", "ProviderKeyCheckRequest", "ProviderKeyCheck", "DreamRunRequest", "DreamRunReview", "DreamRunCommand", "DreamRunReceipt", "PaymentsLinkView", "PaymentsAllowanceView", "PaymentsRecordView", "PaymentsView", "PaymentsSettingsChange", "PaymentsPause", "PaymentsAllowanceWrite", "PaymentsLinkSignIn",
     "KnowledgeMaintenanceRequest", "KnowledgeMaintenanceReview", "KnowledgeMaintenanceCommand", "KnowledgeMaintenanceReceipt",
     "KnowledgeRelationPage", "KnowledgeRelationReviewRequest", "KnowledgeRelationReview", "KnowledgeRelationReceipt",
     "SubscriptionAccountsSnapshot", "SubscriptionFlowSnapshot", "SubscriptionActionReview",
@@ -313,6 +313,7 @@ OPERATIONS = (
     ("post", "/row-bot-sandboxes/{sandbox_id}/{action}", None, "RowBotSandboxView"),
     ("delete", "/row-bot-sandboxes/{sandbox_id}", None, "RowBotSandboxPage"),
     ("put", "/video-brand", "VideoBrand", "VideoBrand"),
+    ("get", "/appearance", None, "AppearancePreference"),
     ("put", "/appearance", "AppearancePreference", "AppearancePreference"),
     ("get", "/deliveries", None, "DeliveryPage"),
     ("get", "/deliveries/{delivery_id}", None, "DeliveryView"),
@@ -620,6 +621,8 @@ OPERATIONS = (
     ("get", "/attachments/{reference}/webm", None, "bytes"),
     ("get", "/attachments/{reference}", None, "bytes"),
     ("post", "/attachments/{reference}/save", None, "ExportSaved"),
+    ("post", "/attachments/{reference}/frame", None, "AttachmentFrame"),
+    ("get", "/attachment-frames/{token}", None, "bytes"),
     ("post", "/saves", "SaveOfferRequest", "SaveOffer"),
     ("post", "/exports/reveal", "ExportRevealRequest", "ArtifactExportRevealResult"),
     ("get", "/native/bootstrap", None, "NativeBootstrapView"),
@@ -678,6 +681,42 @@ OPERATIONS = (
     ("get", "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets", None, "WorkspaceChangeSetPage"),
     ("get", "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets/{change_set_id}", None, "WorkspaceChangeSetFiles"),
 )
+# GET reads a person's click opens in place (a sheet, dialog, panel, or the rest of a reply): pace() reads
+# them in the view lane, so they never wait behind background reads, and each route counts them as views.
+# Not a read that then repeats on its own with the same request (a process's output while it runs): a poll.
+OPENED_BY_CLICK = (
+    "/guides/page",
+    "/conversations/{conversation_id}/text/{message_id}",
+    "/knowledge/entities/{entity_id}",
+    "/knowledge/entities/editor",
+    "/knowledge/relations",
+    "/knowledge/review/overview",
+    "/knowledge/import/sources",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/preview",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/directory",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/file",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/diff",
+    "/conversations/{conversation_id}/workspaces/{binding_id}/change-sets/{change_set_id}",
+    "/tasks/{task_id}/run-review",
+    "/tasks/{task_id}/runs",
+    "/tasks/{task_id}/editing",
+    "/tasks/{task_id}/settings",
+    "/proactive/moments/{moment_id}",
+    "/workspace-folders",
+    "/settings/models/local-model",
+    "/storage/areas/{area_id}/free-up",
+    "/row-bot-sandboxes/{sandbox_id}/items",
+    # Settings' own page and the screens that open on it: opening one is the person's click.
+    "/settings/snapshot",
+)
+
+
+def opened_by_click_pattern() -> str:
+    """One regular expression for OPENED_BY_CLICK, matching a path with or without its query."""
+    paths = [re.sub(r"\\\{[a-z_]+\\\}", "[^/?]+", re.escape(path)).replace("/", "\\/") for path in OPENED_BY_CLICK]
+    return "/^(?:" + "|".join(paths) + ")(?:\\?|$)/"
+
+
 # Byte responses that carry synthesized speech for the browser to play.
 SPEECH_OUTPUTS = ("/settings/voice/speech-test", "/read-aloud/{message_id}")
 
@@ -802,9 +841,13 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
     // A surface's values filled in on this computer, and the Home Board, are read as they are shown.
     || method === 'POST' && /^\/conversations\/[^/]+\/surface-data$/.test(path)
     // A product card's facts and photos (J3), read as the card shows.
-    || method === 'GET' && /^\/conversations\/[^/]+\/products\/prod-[0-9a-f]{10}(?:\/images\/\d+)?$/.test(path)
+    || method === 'GET' && /^\/conversations\/[^/]+\/products\/prod-[0-9a-f]{10}$/.test(path)
     || method === 'GET' && path === '/boards'
-    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts)(?:\?|$)/.test(path)
+    // A guide Row-Bot cited, the rest of a reply, a memory, a file or a workflow's runs: what the
+    // person's click opened in place (OPENED_BY_CLICK in the generator).
+    || method === 'GET' && __OPENED_BY_CLICK__.test(path)
+    // A sandbox's card in a chat reads its sandbox, and again while it starts (§5).
+    || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
   // Following a computer-use session (about once a second) is observation.
   const observation = path.startsWith('/events') || path.startsWith('/live') || /^\/conversations\/[^/]+\/subscriptions$/.test(path) || /^\/subscriptions\/[^/]+$/.test(path)
@@ -822,10 +865,14 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // The desktop terminal sends each typed key and reads its echo (B248); the Browser pane sends the person's keys.
   const terminal = method !== 'DELETE' && /^\/native\/terminals\/[^/?]+(?:\/(?:input|resize))?(?:\?|$)/.test(path)
     || method === 'POST' && /^\/conversations\/[^/]+\/browser\/input$/.test(path);
-  const lane = terminal ? 'terminal' : observation ? 'observation' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
+  // Pictures and media a screen shows (a storyboard's frames, a chat's thumbnails, a product's photos): many at
+  // once as a page opens, so they have their own lane and never hold up a card's read. The server counts
+  // them in the same lane, so what the client lets through it also answers.
+  const media = method === 'GET' && /^(?:\/attachments\/[^/?]+(?:\/(?:thumbnail|webm))?|\/video-projects\/[^/?]+\/scenes\/[^/?]+\/frame|\/conversations\/[^/?]+\/(?:products\/[^/?]+\/images\/\d+|artifacts\/[^/?]+\/assets\/[^/?]+\/thumbnail)|(?:\/conversations\/[^/?]+)?\/buddy\/packs\/[^/?]+\/media\/[^/?]+)(?:\?|$)/.test(path);
+  const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
   let lanes = budgets.get(proof);
   if (!lanes) { lanes = new Map(); budgets.set(proof, lanes); }
-  const [capacity, rate] = lane === 'terminal' ? [200, 100] : lane === 'query' ? [20, 2] : lane === 'view' ? [50, 4] : lane === 'observation' ? [100, 10] : [8, 1];
+  const [capacity, rate] = lane === 'terminal' ? [200, 100] : lane === 'query' ? [20, 2] : lane === 'view' ? [50, 4] : lane === 'media' ? [100, 20] : lane === 'observation' ? [100, 10] : [8, 1];
   let bucket = lanes.get(lane);
   if (!bucket) { bucket = {tokens:capacity,at:performance.now(),waiting:0,queue:[]}; lanes.set(lane,bucket); }
   if (bucket.waiting >= 128) throw {code:'rate_limited'};
@@ -1151,6 +1198,9 @@ export const getVideoBrand = (base: string, proof: SessionProof, signal?: AbortS
   jsonRequest(base, '/video-brand', 'VideoBrand', proof, 'GET', undefined, undefined, signal);
 export const saveVideoBrand = (base: string, proof: SessionProof, body: VideoBrand, signal?: AbortSignal): Promise<VideoBrand> =>
   jsonRequest(base, '/video-brand', 'VideoBrand', proof, 'PUT', validateWire('VideoBrand', body), undefined, signal);
+/** The saved appearance: read again when another window or Row-Bot changes it. */
+export const getAppearance = (base: string, proof: SessionProof, signal?: AbortSignal): Promise<AppearancePreference> =>
+  jsonRequest(base, '/appearance', 'AppearancePreference', proof, 'GET', undefined, undefined, signal);
 /** The person's appearance, kept by the server so every address and browser shows it. */
 export const saveAppearance = (base: string, proof: SessionProof, body: AppearancePreference, signal?: AbortSignal): Promise<AppearancePreference> =>
   jsonRequest(base, '/appearance', 'AppearancePreference', proof, 'PUT', validateWire('AppearancePreference', body), undefined, signal);
@@ -1167,7 +1217,9 @@ export const getProduct = (base: string, proof: SessionProof, conversation: stri
   jsonRequest(base, `/conversations/${id(conversation)}/products/${id(product)}`, 'ProductView', proof, 'GET', undefined, undefined, signal);
 /** A product's photo n (from 1), fetched by Row-Bot for this chat only: PNG, JPEG, WebP or GIF. */
 export async function readProductImage(base: string, proof: SessionProof, conversation: string, product: string, number: number, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/conversations/${id(conversation)}/products/${id(product)}/images/${number}`, {
+  const path = `/conversations/${id(conversation)}/products/${id(product)}/images/${number}`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -1177,7 +1229,9 @@ export async function readProductImage(base: string, proof: SessionProof, conver
 }
 /** A storyboard card's frame (C1): a small JPEG, loaded as the card shows. */
 export async function readVideoSceneFrame(base: string, proof: SessionProof, project: string, scene: string, version?: number, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/video-projects/${id(project)}/scenes/${id(scene)}/frame` + query({version: version === undefined ? undefined : String(version)}), {
+  const path = `/video-projects/${id(project)}/scenes/${id(scene)}/frame` + query({version: version === undefined ? undefined : String(version)});
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -1773,7 +1827,9 @@ export type DesignControlOptions = {page_id?: string; element_id?: string; secti
 export const getDesignControls = (base: string, proof: SessionProof, conversation: string, binding: string, options: DesignControlOptions, signal?: AbortSignal): Promise<DesignControlsState> =>
   jsonRequest(base, `/conversations/${id(conversation)}/artifacts/${id(binding)}/design-controls` + query(options), 'DesignControlsState', proof, 'GET', undefined, undefined, signal);
 export async function getDesignAssetThumbnail(base: string, proof: SessionProof, conversation: string, binding: string, asset: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/conversations/${id(conversation)}/artifacts/${id(binding)}/assets/${id(asset)}/thumbnail`, {
+  const path = `/conversations/${id(conversation)}/artifacts/${id(binding)}/assets/${id(asset)}/thumbnail`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -1982,7 +2038,9 @@ export const getBuddyReceipt = (base: string, proof: SessionProof, conversation:
 export const sendBuddy = (base: string, proof: SessionProof, conversation: string, command: Command, signal?: AbortSignal): Promise<BuddyReceipt> =>
   jsonRequest(base, `/conversations/${id(conversation)}/buddy/commands`, 'BuddyReceipt', proof, 'POST', command, command.command_id, signal);
 export async function getBuddyMedia(base: string, proof: SessionProof, conversation: string, pack: string, asset: string, revision: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/conversations/${id(conversation)}/buddy/packs/${id(pack)}/media/${id(asset)}${query({revision})}`, {
+  const path = `/conversations/${id(conversation)}/buddy/packs/${id(pack)}/media/${id(asset)}${query({revision})}`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2002,7 +2060,9 @@ export async function getBuddyMedia(base: string, proof: SessionProof, conversat
   return new Blob(chunks, {type: response.headers.get('content-type') ?? 'application/octet-stream'});
 }
 export async function getGlobalBuddyMedia(base: string, proof: SessionProof, pack: string, asset: string, revision: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/buddy/packs/${id(pack)}/media/${id(asset)}${query({revision})}`, {
+  const path = `/buddy/packs/${id(pack)}/media/${id(asset)}${query({revision})}`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2115,7 +2175,9 @@ export async function uploadChunk(base: string, proof: SessionProof, upload: str
   return validateWire<UploadView>('UploadView', value);
 }
 export async function readAttachment(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/attachments/${id(reference)}`, {
+  const path = `/attachments/${id(reference)}`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2124,7 +2186,9 @@ export async function readAttachment(base: string, proof: SessionProof, referenc
   return data;
 }
 export async function readAttachmentThumbnail(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/attachments/${id(reference)}/thumbnail`, {
+  const path = `/attachments/${id(reference)}/thumbnail`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2134,7 +2198,9 @@ export async function readAttachmentThumbnail(base: string, proof: SessionProof,
 }
 /** A video attachment as WebM, for a player that can't play its H.264 (G1). */
 export async function readAttachmentWebm(base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await fetch(`${base}/api/v1/attachments/${id(reference)}/webm`, {
+  const path = `/attachments/${id(reference)}/webm`;
+  await pace(proof, path, 'GET', signal);
+  const response = await fetch(`${base}/api/v1${path}`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2144,6 +2210,9 @@ export async function readAttachmentWebm(base: string, proof: SessionProof, refe
 }
 export const getAttachmentMetadata = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<AttachmentView> =>
   jsonRequest(base, `/attachments/${id(reference)}/metadata`, 'AttachmentView', proof, 'GET', undefined, undefined, signal);
+/** A PDF attachment's preview address, for a frame (Safari blanks a blob: frame under the page's policy). */
+export const createAttachmentFrame = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<AttachmentFrame> =>
+  jsonRequest(base, `/attachments/${id(reference)}/frame`, 'AttachmentFrame', proof, 'POST', {}, undefined, signal);
 export const saveAttachmentExport = (base: string, proof: SessionProof, reference: string, signal?: AbortSignal): Promise<ExportSaved> =>
   jsonRequest(base, `/attachments/${id(reference)}/save`, 'ExportSaved', proof, 'POST', {}, undefined, signal);
 /** One file to save (5.3.3): its reference goes to the Save dialog, a download, or Exports while reconnecting. */
@@ -2372,7 +2441,7 @@ export async function sendApprovalCommand(base: string, approval: string, comman
   if (!isCommand(command) || command.type !== 'approval.resolve') throw new Error('invalid_command');
   return jsonRequest(base, `/approvals/${id(approval)}/commands`, 'CommandReceipt', proof, 'POST', command, key, signal);
 }
-'''.strip())
+'''.strip().replace("__OPENED_BY_CLICK__", opened_by_click_pattern()))
     return "\n".join(lines) + "\n"
 
 
@@ -2400,6 +2469,7 @@ def outputs() -> dict[Path, str]:
             "/native/selections/complete",
             "/native/terminal/open",
             "/native/attachments/{reference}",
+            "/attachment-frames/{token}",
         }:
             parameters += [{"name": name, "in": "header", "required": True,
                             "schema": {"type": "string", "maxLength": 256}}

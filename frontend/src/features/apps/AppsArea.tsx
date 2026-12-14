@@ -14,10 +14,13 @@ export default function AppsArea({
   kind,
   item,
   editor,
+  setting,
 }: {
   kind: 'app' | 'skill';
   item: string;
   editor: (kind: 'app' | 'skill', id: string) => ReactNode;
+  /** A setting shown above the library, unsearched (Skills: Create skills while chatting). */
+  setting?: ReactNode;
 }) {
   const [search] = useSearchParams();
   // An item that opened straight into its setup says where Back goes.
@@ -28,7 +31,7 @@ export default function AppsArea({
     return kind === 'app' && search.get('view') === 'advanced' ? (
       <Advanced />
     ) : (
-      <Library kind={kind} />
+      <Library kind={kind} setting={setting} />
     );
   if (
     search.get('edit') ||

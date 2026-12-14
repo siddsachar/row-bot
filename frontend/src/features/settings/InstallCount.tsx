@@ -84,6 +84,11 @@ export type PrivacyIo = {
   load: (signal: AbortSignal) => Promise<InstallCountSnapshot>;
   choose: (enabled: boolean) => Promise<InstallCountSnapshot>;
   remove: () => Promise<InstallCountDeletion>;
+  /** Monitor's hourly connection checks: whether they run, and turning them on or off. */
+  connectionChecks?: {
+    load: (signal: AbortSignal) => Promise<boolean>;
+    set: (enabled: boolean) => Promise<boolean>;
+  };
 };
 
 /**
@@ -97,13 +102,38 @@ export function Privacy({ io }: { io: PrivacyIo }) {
   const [snapshot, setSnapshot] = useState<InstallCountSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [hourly, setHourly] = useState<boolean | null>(null);
   useEffect(() => {
     const abort = new AbortController();
     io.load(abort.signal).then(setSnapshot, (cause: unknown) => {
       if (!abort.signal.aborted) setError(clientError(cause).message);
     });
+    io.connectionChecks?.load(abort.signal).then(
+      (on) => !abort.signal.aborted && setHourly(on),
+      () => undefined,
+    );
     return () => abort.abort();
   }, [io]);
+
+  async function chooseHourly(enabled: boolean) {
+    if (!io.connectionChecks) return;
+    const before = hourly;
+    setHourly(enabled);
+    try {
+      setHourly(await io.connectionChecks.set(enabled));
+      notify(
+        enabled
+          ? 'Connections are checked every hour'
+          : 'Connections are checked only when you run diagnosis',
+      );
+    } catch (cause) {
+      setHourly(before);
+      notify(
+        `Could not save "Check connections every hour". ${clientError(cause).message}`,
+        'warning',
+      );
+    }
+  }
 
   async function choose(enabled: boolean) {
     setBusy(true);
@@ -205,6 +235,23 @@ export function Privacy({ io }: { io: PrivacyIo }) {
           </Disclosure>
         </SettingsItem>
       )}
+      {hourly !== null && (
+        <SettingsItem
+          anchor="connection-checks"
+          label="Check connections every hour"
+          help="Contacts the internet (1.1.1.1), Ollama, your providers and your accounts. Off, they run only when you choose Run diagnosis in Monitor."
+          layout="inline"
+          control={
+            <Toggle
+              label="Check connections every hour"
+              checked={hourly}
+              onChange={(event) =>
+                void chooseHourly(event.currentTarget.checked)
+              }
+            />
+          }
+        />
+      )}
       {error && (
         <p className="settings-help" role="alert">
           {error}
@@ -227,9 +274,8 @@ export function Privacy({ io }: { io: PrivacyIo }) {
               <Link to="/settings/models">Settings › Models</Link>
             </li>
             <li>
-              <strong>Connection checks</strong> every hour: the internet
-              (1.1.1.1), Ollama and your accounts ·{' '}
-              <Link to="/?tab=monitor">Monitor</Link>
+              <strong>Connection checks</strong> every hour, unless you turn
+              them off above: the internet (1.1.1.1), Ollama and your accounts
             </li>
             <li>
               <strong>Model lists</strong> your connected providers’ (with
@@ -262,6 +308,13 @@ export default function ConnectedPrivacy() {
     load: (signal) => controller.installCount(signal),
     choose: (enabled) => controller.chooseInstallCount(enabled),
     remove: () => controller.deleteCountedData(),
+    connectionChecks: {
+      load: async (signal) =>
+        (await controller.systemHealth(signal)).hourly_network_checks,
+      set: async (enabled) =>
+        (await controller.setHourlyConnectionChecks(enabled))
+          .hourly_network_checks,
+    },
   });
   return <Privacy io={io.current} />;
 }

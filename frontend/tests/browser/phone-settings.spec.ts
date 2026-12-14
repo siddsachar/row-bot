@@ -3,6 +3,7 @@ import {
   accessibility,
   assertNoOverflow,
   expect,
+  notOn,
   screenshot,
   test,
 } from './evidence';
@@ -19,12 +20,13 @@ import { asPairedPhone, onPhone, PHONES, tapPath } from './phone-helpers';
  * loopback, the computer's own address). Turning it on is remembered.
  */
 async function stagePush(page: Page) {
-  // A phone's browser that hasn't been asked yet.
-  await page.addInitScript(() =>
-    Object.defineProperty(Notification, 'permission', {
-      get: () => 'default',
-    }),
-  );
+  // A phone's browser that hasn't been asked yet (where it has notifications).
+  await page.addInitScript(() => {
+    if ('Notification' in window)
+      Object.defineProperty(Notification, 'permission', {
+        get: () => 'default',
+      });
+  });
   let subscribed = false;
   await page.route('**/api/access/devices/push', (route: Route) => {
     const method = route.request().method();
@@ -52,6 +54,10 @@ async function stagePush(page: Page) {
 
 /** The browser grants push without a real push service (staged). */
 async function grantPush(page: Page) {
+  notOn(
+    'webkit',
+    'This WebKit build has no Notification API, so push can’t be staged',
+  );
   await page.addInitScript(() => {
     Notification.requestPermission = async () => 'granted';
     Object.defineProperty(ServiceWorkerContainer.prototype, 'ready', {
@@ -127,6 +133,10 @@ for (const phone of PHONES)
     test('one list: This phone’s switch and theme, Row-Bot’s six pages, More settings; Dark is two taps', async ({
       page,
     }, info) => {
+      notOn(
+        'webkit',
+        'This WebKit build has no Notification API, so push can’t be staged',
+      );
       await openHome(page);
       expect(await tapPath(page, [settingsTab(page)])).toBe(1);
       await expect(page).toHaveURL(/\/app-v2\/settings$/);
@@ -146,7 +156,10 @@ for (const phone of PHONES)
       await accessibility(page, info, `phone-settings-list-${width}`);
 
       // Theme: Settings → Dark (two taps, where it was three and a scroll).
-      const theme = thisPhone(page).getByRole('radiogroup', { name: 'Theme' });
+      const theme = thisPhone(page).getByRole('radiogroup', {
+        name: 'Theme',
+        exact: true,
+      });
       expect(
         await tapPath(page, [theme.getByRole('radio', { name: 'Dark' })]),
       ).toBe(1);
@@ -247,9 +260,12 @@ for (const phone of PHONES)
     }, info) => {
       await page.goto('/app-v2/settings/appearance');
       await expectOneHeaderRow(page, 'Appearance', 'Back to More settings');
-      const theme = page.getByRole('radiogroup', { name: 'Theme' });
+      const theme = page.getByRole('radiogroup', {
+        name: 'Theme',
+        exact: true,
+      });
       await expect(theme).toBeInViewport();
-      const accent = page.getByRole('combobox', { name: /^Colour theme/ });
+      const accent = page.getByRole('radiogroup', { name: /^Colour theme/ });
       expect((await theme.boundingBox())!.y).toBeLessThan(
         (await accent.boundingBox())!.y,
       );
@@ -346,9 +362,9 @@ test.describe('desktop', () => {
 
     await navigation.getByRole('link', { name: 'Appearance' }).click();
     await expect(page.locator('.appearance-mini')).toHaveCount(3);
-    await expect(page.getByRole('radiogroup', { name: 'Theme' })).toHaveCount(
-      0,
-    );
+    await expect(
+      page.getByRole('radiogroup', { name: 'Theme', exact: true }),
+    ).toHaveCount(0);
 
     await navigation
       .getByRole('link', { name: 'Devices & remote access' })

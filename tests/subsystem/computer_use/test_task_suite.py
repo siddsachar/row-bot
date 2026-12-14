@@ -263,6 +263,41 @@ def test_an_app_is_found_by_its_name_or_words_from_its_title(turn, desktop):
         'Error: No window of "Spotify" is open.\nFix: Call list_apps to see what\'s open, or open_app to open it.')
 
 
+# ── Save dialogs (R24) ───────────────────────────────────────────────────────
+
+SAVE_LINE = "A Save dialog: click the File name box, type the full path, then press Enter; don't browse the folder list."
+
+
+def test_a_save_as_dialog_says_to_type_the_path_and_no_other_window_does(turn, desktop):
+    """11 Dec real test: four of six minutes went on browsing Save As's folder list."""
+
+    turn.mode = "full"
+    desktop.windows.append(FakeWindow(
+        pid=3001, window_id=702, process="Notepad.exe", title="Save As", bounds=(300, 250, 900, 600), controls=[
+            FakeControl("List", "Items View", (200, 80, 680, 380)),
+            FakeControl("Edit", "File name:", (120, 480, 600, 30)),
+            FakeControl("Button", "Save", (640, 540, 110, 34)),
+        ]))
+
+    assert SAVE_LINE in turn.call("screenshot", app="Save As").splitlines()
+    assert SAVE_LINE not in turn.call("screenshot", app="notes.txt")
+    assert SAVE_LINE not in turn.call("screenshot", app="Microsoft Edge")
+
+
+def test_a_save_sheet_inside_its_apps_window_says_it_too(turn, desktop):
+    """macOS: the Save sheet is part of the document's window, found by its Save As box and Save button."""
+
+    turn.mode = "full"
+    desktop.windows.append(FakeWindow(
+        pid=3201, window_id=1101, process="TextEdit", title="Untitled", bounds=(300, 250, 900, 600), controls=[
+            FakeControl("TextField", "Save As:", (200, 40, 400, 30)),
+            FakeControl("Button", "Cancel", (520, 300, 110, 34)),
+            FakeControl("Button", "Save", (640, 300, 110, 34)),
+        ]))
+
+    assert SAVE_LINE in turn.call("screenshot", app="TextEdit")
+
+
 # ── This Row-Bot's own page (R15) ────────────────────────────────────────────
 
 OWN_PAGE = ("Blocked: Row-Bot can't control its own window. To open something in Row-Bot, tell the person where "
@@ -745,6 +780,40 @@ def test_a_terminal_takes_commands_checked_as_the_shell_tool_checks_them(turn, d
     assert [card["label"] for card in turn.asked[1:]] == ["Run shell command", "Run shell command"]
     assert turn.asked[1]["args"] == {"command": "npm install left-pad"}
     assert [text for _window, text in desktop.typed] == ["git status", "npm test\n"]
+
+
+USER_FOLDER_SEARCH = ("Blocked: Row-Bot doesn't search the person's whole user folder or drive from a terminal. "
+                      "What Row-Bot made is in Row-Bot's Outputs: tell the person to open it there. For their own "
+                      "file, use workspace_find or ask them where it is.")
+
+
+@pytest.mark.parametrize("command", [
+    # The R15 qwen check, word for word.
+    "Get-ChildItem -Path C:\\Users -Recurse -Include *storyboard* -ErrorAction SilentlyContinue | Select-Object FullName",
+    "gci $env:USERPROFILE -rec -Filter *.mp4",
+    "dir /s C:\\Users\\*storyboard*",
+    "find ~ -name '*storyboard*'",
+    "ls -R /Users/me",
+    "where /r C:\\ launch.mp4",
+])
+def test_a_terminal_search_of_the_whole_user_folder_is_refused_before_it_is_typed(turn, desktop, command):
+    turn.mode = "full"
+    turn.call("screenshot", app="Terminal")
+
+    assert turn.call("type", text=command) == USER_FOLDER_SEARCH
+    assert desktop.typed == []
+
+
+@pytest.mark.parametrize("command", [
+    "Get-ChildItem -Recurse C:\\Users\\me\\Documents\\launch -Filter *.md",
+    "Get-ChildItem C:\\Users",
+    "rg storyboard src",
+])
+def test_a_terminal_search_in_one_folder_runs_as_before(turn, desktop, command):
+    turn.mode = "full"
+    turn.call("screenshot", app="Terminal")
+
+    assert turn.call("type", text=command).startswith(f"Typed {len(command)} characters.")
 
 
 def test_row_bot_doesnt_use_keys_that_open_other_apps(turn, desktop):

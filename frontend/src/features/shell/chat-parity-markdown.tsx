@@ -269,9 +269,12 @@ function TaskItem({
   text,
   id,
   tasks,
+  children,
 }: {
   done: boolean;
   text: string;
+  /** Items nested under this one. */
+  children?: ReactNode;
   /** The item's place in its block: "task-<line>". */
   id: string;
   tasks?: TaskOwner;
@@ -301,6 +304,7 @@ function TaskItem({
         />
         <span>{inline(text)}</span>
       </label>
+      {children}
     </li>
   );
 }
@@ -383,6 +387,118 @@ function quoteLines(lines: string[]) {
  * One line's inline Markdown (bold, italics, code, maths) and nothing else:
  * no blocks, and a link shows as its words, so the line stays in its card.
  */
+const LIST_ITEM = /^(\s*)(?:([-*+])|(\d+)[.)])\s+(.+)$/;
+
+type ListNode = {
+  ordered: boolean;
+  start: number;
+  indent: number;
+  line: number;
+  items: ListEntry[];
+};
+type ListEntry = { line: number; text: string[]; lists: ListNode[] };
+
+function indentWidth(line: string) {
+  return /^\s*/.exec(line.replaceAll('\t', '    '))![0].length;
+}
+
+/**
+ * A list from its first line: deeper items nest under the item above, an
+ * indented line that is no item goes on with the item it follows, and a
+ * blank or less-indented line ends it.
+ */
+function parseList(lines: string[], index: number) {
+  const first = LIST_ITEM.exec(lines[index])!;
+  const list = (match: RegExpExecArray, line: number): ListNode => ({
+    ordered: Boolean(match[3]),
+    start: Number(match[3] ?? 1),
+    indent: indentWidth(match[1]),
+    line,
+    items: [],
+  });
+  const root = list(first, index);
+  const stack = [root];
+  while (index < lines.length) {
+    const line = lines[index];
+    const match = LIST_ITEM.exec(line);
+    if (!match) {
+      const top = stack.at(-1)!;
+      const item = top.items.at(-1);
+      if (item && line.trim() && indentWidth(line) > top.indent) {
+        item.text.push(line.trim());
+        index++;
+        continue;
+      }
+      break;
+    }
+    const indent = indentWidth(match[1]);
+    const ordered = Boolean(match[3]);
+    while (stack.length > 1 && indent < stack.at(-1)!.indent) stack.pop();
+    let top = stack.at(-1)!;
+    if (stack.length === 1 && indent <= root.indent && ordered !== root.ordered)
+      break;
+    if (indent > top.indent && top.items.length) {
+      const child = list(match, index);
+      top.items.at(-1)!.lists.push(child);
+      stack.push(child);
+      top = child;
+    } else if (ordered !== top.ordered && stack.length > 1) {
+      // The other kind of list at the same depth: a new list under the same item.
+      stack.pop();
+      const child = list(match, index);
+      stack.at(-1)!.items.at(-1)!.lists.push(child);
+      stack.push(child);
+      top = child;
+    }
+    top.items.push({ line: index, text: [match[4]], lists: [] });
+    index++;
+  }
+  return { root, next: index };
+}
+
+function ListBlock({ list, tasks }: { list: ListNode; tasks?: TaskOwner }) {
+  let hasTasks = false;
+  const items = list.items.map((item) => {
+    const task = TASK.exec(item.text[0]);
+    hasTasks ||= Boolean(task);
+    const nested = item.lists.map((child) => (
+      <ListBlock list={child} tasks={tasks} key={`list-${child.line}`} />
+    ));
+    const content = item.text.map((text, textIndex) => (
+      <Fragment key={textIndex}>
+        {textIndex > 0 && <br />}
+        {(textIndex > 0 || !task) && inline(text)}
+      </Fragment>
+    ));
+    return task ? (
+      <TaskItem
+        key={item.line}
+        id={`task-${item.line}`}
+        done={task[1] !== ' '}
+        text={task[2]}
+        tasks={tasks}
+      >
+        {item.text.length > 1 && content.slice(1)}
+        {nested}
+      </TaskItem>
+    ) : (
+      <li key={item.line}>
+        {content}
+        {nested}
+      </li>
+    );
+  });
+  const className = hasTasks ? 'task-list' : undefined;
+  // A list split by a paragraph goes on from its own first number.
+  return list.ordered ? (
+    <ol start={list.start} className={className}>
+      {items}
+    </ol>
+  ) : (
+    <ul className={className}>{items}</ul>
+  );
+}
+
 export function SafeInlineMarkdown({ text }: { text: string }) {
   return <>{inline(text, false)}</>;
 }
@@ -500,48 +616,16 @@ export default function SafeMarkdown({
       );
       continue;
     }
-    const list = /^\s*(?:([-*+])|(\d+)[.)])\s+(.+)$/.exec(line);
-    if (list) {
-      const ordered = Boolean(list[2]);
-      const items: ReactNode[] = [];
-      const pattern = ordered ? /^\s*\d+[.)]\s+(.+)$/ : /^\s*[-*+]\s+(.+)$/;
-      let hasTasks = false;
-      while (index < lines.length) {
-        const item = pattern.exec(lines[index]);
-        if (!item) break;
-        const task = TASK.exec(item[1]);
-        hasTasks ||= Boolean(task);
-        items.push(
-          task ? (
-            <TaskItem
-              key={index}
-              id={`task-${index++}`}
-              done={task[1] !== ' '}
-              text={task[2]}
-              tasks={tasks?.blockId ? tasks : undefined}
-            />
-          ) : (
-            <li key={index++}>{inline(item[1])}</li>
-          ),
-        );
-      }
-      const className = hasTasks ? 'task-list' : undefined;
+    if (LIST_ITEM.test(line)) {
+      const { root, next } = parseList(lines, index);
       blocks.push(
-        ordered ? (
-          // A list split by a paragraph goes on from its own first number.
-          <ol
-            key={`list-${start}`}
-            start={Number(list[2])}
-            className={className}
-          >
-            {items}
-          </ol>
-        ) : (
-          <ul key={`list-${start}`} className={className}>
-            {items}
-          </ul>
-        ),
+        <ListBlock
+          list={root}
+          tasks={tasks?.blockId ? tasks : undefined}
+          key={`list-${start}`}
+        />,
       );
+      index = next;
       continue;
     }
     if (tableColumns(lines, index)) {

@@ -5098,10 +5098,8 @@ def start_approval_monitor() -> None:
 # the manual "Daily Operating Brief" starter, which it covers; installs that have that one keep it.
 MORNING_BRIEF = {
     "name": "Morning brief",
-    "description": ("Your day at its first break: meetings, follow-ups, deadlines, dates and what Row-Bot "
-                    "prepared overnight, in Home › For you. Proactive Row-Bot runs it (switch it in Settings › "
-                    "Proactive); change its message here, or send it to your phone or a chat app too. It only "
-                    "reads."),
+    "description": ("Your day at its first break: meetings, follow-ups, deadlines and what Row-Bot prepared "
+                    "overnight. Proactive Row-Bot runs it; it only reads."),
     "icon": "🌅",
     "prompts": [
         "Write my morning brief for {{day}}, {{date}}. What Row-Bot gathered for today:\n\n{{for_you}}\n\n"
@@ -5117,8 +5115,7 @@ MORNING_BRIEF = {
 END_OF_DAY_WRAP = {
     "name": "End-of-day wrap",
     "description": ("Your day at its end: what got done, what moved to tomorrow and the drafts waiting. "
-                    "Proactive Row-Bot runs it at the end of your day (switch it in Settings › Proactive); "
-                    "change its message here, or send it to your phone or a chat app too. It only reads."),
+                    "Proactive Row-Bot runs it; it only reads."),
     "icon": "🌇",
     "prompts": [
         "Wrap up my day, {{day}} {{date}}. What Row-Bot gathered:\n\n{{day_wrap}}\n\n"

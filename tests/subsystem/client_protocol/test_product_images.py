@@ -94,6 +94,47 @@ def test_another_chat_an_unknown_product_or_photo_and_no_session_get_nothing(ser
     assert web.served == []  # nothing was fetched for any of them
 
 
+
+def _picture(size: tuple[int, int], mode: str, kind: str) -> bytes:
+    from io import BytesIO
+
+    from PIL import Image
+
+    output = BytesIO()
+    Image.new(mode, size, (200, 120, 40, 128) if mode == "RGBA" else (200, 120, 40)).save(output, format=kind)
+    return output.getvalue()
+
+
+def test_a_photo_bigger_than_a_phone_needs_is_served_at_most_1600_px_across(web, chats):
+    # R29: a shop's 5000 px originals reached the phone one at a time, if at all.
+    from io import BytesIO
+
+    from PIL import Image
+
+    from row_bot import product_reader
+
+    chat, _ = chats
+    web.page(PHOTOS[0], _picture((4000, 3000), "RGB", "JPEG"), "image/jpeg")
+    web.page(PHOTOS[3], _picture((2400, 2400), "RGBA", "PNG"), "image/png")
+    product = _read_product(chat)
+
+    photo, kind = product_reader.image(chat, product, 1)
+    with Image.open(BytesIO(photo)) as shown:
+        assert (kind, shown.format, shown.size) == ("image/jpeg", "JPEG", (1600, 1200))
+    see_through, kind = product_reader.image(chat, product, 4)
+    with Image.open(BytesIO(see_through)) as shown:
+        assert (kind, shown.mode, shown.size) == ("image/png", "RGBA", (1600, 1600))
+
+
+def test_a_photo_that_already_fits_is_served_as_it_came(web, chats):
+    from row_bot import product_reader
+
+    chat, _ = chats
+    small = _picture((800, 600), "RGB", "JPEG")
+    web.page(PHOTOS[0], small, "image/jpeg")
+
+    assert product_reader.image(chat, _read_product(chat), 1) == (small, "image/jpeg")
+
 def test_svg_html_and_oversized_files_are_never_served_as_photos(web, chats, monkeypatch):
     from row_bot import product_reader
 

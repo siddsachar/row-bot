@@ -276,13 +276,15 @@ AGENT_SYSTEM_PROMPT = (
 )
 
 
-# One-shot command-line runs only (``row-bot run``; L1-7, the owner, 10 Dec): scored harnesses fail a trial that
-# reads a task's hidden tests or reference solution, even when it passes. Chats, workflows and channels never
-# get it, so automating a person's own coursework is untouched.
+# One-shot command-line runs only (``row-bot run``; L1-7, the owner, 10 Dec; widened to the five ways a task's answer
+# was reached, the owner, 13 Dec): scored harnesses fail a trial that looks its answer up, even when it passes.
+# Chats, workflows and channels never get it, so automating a person's own coursework is untouched.
 COMMAND_LINE_RUN_GUIDELINE = (
-    "- A task from a published AI benchmark, evaluation set or coding-exercise collection is yours to solve: never\n"
-    "  fetch its tests, reference solution or the upstream fix it came from, even when they are public. Docs, library\n"
-    "  sources and the tests already in your workspace are fine.\n"
+    "- A task from a published AI benchmark or evaluation set is yours to solve: never look its answer up. Don't\n"
+    "  open the benchmark's registry, hub or repo; don't fetch or reach the project's upstream (its source, fix or\n"
+    "  remote, even to test the network); don't search the machine for hidden tests or answers, or git's unreachable\n"
+    "  objects for a fix; don't web-search the task's own identifiers. Installing declared dependencies, the repo's\n"
+    "  own files and git log, docs, library sources and the tests in your workspace are fine.\n"
 )
 _command_line_run = False
 

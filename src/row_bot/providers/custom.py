@@ -88,6 +88,17 @@ CUSTOM_ENDPOINT_PROFILES: dict[str, dict[str, Any]] = {
         "context_param_name": "",
         "unknown_context_fallback": DEFAULT_CUSTOM_ENDPOINT_CONTEXT_FALLBACK,
     },
+    "rapid_mlx": {
+        "display_name": "Rapid-MLX",
+        "transport": TransportMode.OPENAI_CHAT.value,
+        "system_message_mode": "system_first",
+        "tool_history_mode": "native_required",
+        "message_content_mode": "openai",
+        "drop_unsupported_params": True,
+        "supports_runtime_context_override": False,
+        "context_param_name": "",
+        "unknown_context_fallback": DEFAULT_CUSTOM_ENDPOINT_CONTEXT_FALLBACK,
+    },
     "vllm": {
         "display_name": "vLLM",
         "transport": TransportMode.OPENAI_CHAT.value,
@@ -211,7 +222,7 @@ def normalize_custom_endpoint(endpoint: dict[str, Any]) -> dict[str, Any]:
         endpoint.get("supports_runtime_context_override", profile_defaults.get("supports_runtime_context_override", False))
     )
     context_param_name = str(endpoint.get("context_param_name") or profile_defaults.get("context_param_name") or "")
-    if profile == "llama_cpp" or (
+    if profile in {"llama_cpp", "rapid_mlx"} or (
         profile in {"vllm", "sglang"} and context_param_name in {"max_model_len", "context_length"}
     ):
         supports_runtime_context_override = False
