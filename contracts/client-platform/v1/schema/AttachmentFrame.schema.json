@@ -1,0 +1,16 @@
+{
+  "additionalProperties": false,
+  "description": "A PDF attachment's preview address, framed only by Row-Bot's own pages (Safari, 5.5.1).",
+  "properties": {
+    "frame_url": {
+      "pattern": "^/api/v1/attachment-frames/[0-9a-f]{32}$",
+      "title": "Frame Url",
+      "type": "string"
+    }
+  },
+  "required": [
+    "frame_url"
+  ],
+  "title": "AttachmentFrame",
+  "type": "object"
+}

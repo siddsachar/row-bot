@@ -4,10 +4,12 @@ import {
   Layers,
   Link2,
   MessageCircleQuestion,
+  MonitorCog,
   Palette,
   Settings2,
   SquareArrowOutUpRight,
   Undo2,
+  X,
 } from 'lucide-react';
 import type {
   EventRecord,
@@ -29,6 +31,7 @@ import {
 } from '../../ui/primitives';
 import { useOptionalRuntime } from '../../runtime';
 import ChatConnect from '../apps/ChatConnect';
+import { ComputerUseSetupCard } from '../settings/ComputerUseSetupCard';
 import AppViewFrame from '../apps/AppViewFrame';
 import { ProcessCard } from './BackgroundProcess';
 import { RecordingCard } from './RecordingCard';
@@ -70,9 +73,12 @@ export type TranscriptCard =
       kind: 'connect';
       target: string;
       label: string;
-      page: 'accounts' | 'channels';
+      /** A model provider (`models`) opens its sheet in Settings › Models. */
+      page: 'accounts' | 'channels' | 'models';
     }
   | { kind: 'apps'; apps: TraceAppRef[] }
+  /** Computer use's setup steps, asked for when it isn't set up: each is the person's own click. */
+  | { kind: 'computer_use'; callId: string }
   /** A finished step whose app shows a view (MCP Apps). */
   | { kind: 'view'; callId: string; app: TraceAppRef }
   /** A server, watcher or long command a step left running in the background. */
@@ -166,6 +172,8 @@ export function cardOf(
     } satisfies TranscriptCard;
   if (value.kind === 'connect_apps' && value.apps?.length)
     return { kind: 'apps', apps: value.apps } satisfies TranscriptCard;
+  if (value.kind === 'computer_use_setup')
+    return { kind: 'computer_use', callId } satisfies TranscriptCard;
   if (value.kind === 'background_process' && value.process_id)
     return {
       kind: 'process',
@@ -229,7 +237,9 @@ export function cardOf(
     } satisfies TranscriptCard;
   if (
     value.kind === 'setup_needed' &&
-    (value.settings_page === 'accounts' || value.settings_page === 'channels')
+    (value.settings_page === 'accounts' ||
+      value.settings_page === 'channels' ||
+      value.settings_page === 'models')
   )
     return {
       kind: 'connect',
@@ -242,6 +252,7 @@ export function cardOf(
 
 export function cardKey(card: TranscriptCard) {
   if (card.kind === 'setting') return `setting:${card.callId}`;
+  if (card.kind === 'computer_use') return `computer_use:${card.callId}`;
   return card.kind === 'resource'
     ? `resource:${card.bindingId}`
     : card.kind === 'apps'
@@ -326,9 +337,13 @@ export type CardActions = {
   /** Takes a folder the person had out of this conversation; files stay. */
   remove: (bindingId: string) => Promise<void>;
   /** Opens that connection's app page (cards from chats before apps). */
-  connect: (page: 'accounts' | 'channels', target: string) => void;
+  connect: (page: 'accounts' | 'channels' | 'models', target: string) => void;
   /** Sends the request on in this chat once a suggested app is ready. */
   continueWith: () => void;
+  /** The person's "Not now" to a provider Row-Bot asked them to connect: it carries on without it. */
+  notNow: () => void;
+  /** Sends the request on once the person has set computer use up from its card. */
+  computerUseReady: () => void;
 };
 
 export const CardActionsContext = createContext<CardActions | null>(null);
@@ -615,9 +630,21 @@ function ConnectCard({
     >
       <Link2 className="transcript-card-icon" aria-hidden />
       <div className="transcript-card-text">
-        <span>
-          Row-Bot needs <strong>{card.label}</strong> for this.
-        </span>
+        {card.page === 'models' ? (
+          <>
+            <span>
+              Connect <strong>{card.label}</strong>
+            </span>
+            <small>
+              Add the key or sign in, in Settings. Your key never appears in
+              this chat.
+            </small>
+          </>
+        ) : (
+          <span>
+            Row-Bot needs <strong>{card.label}</strong> for this.
+          </span>
+        )}
       </div>
       <div className="transcript-card-actions">
         <Button
@@ -626,8 +653,50 @@ function ConnectCard({
         >
           Connect {card.label}
         </Button>
+        {card.page === 'models' && (
+          <IconButton
+            size="sm"
+            label="Not now"
+            onClick={() => actions?.notNow()}
+          >
+            <X size={15} aria-hidden />
+          </IconButton>
+        )}
       </div>
     </div>
+  );
+}
+
+/**
+ * Computer use's setup in the chat: Settings' own steps (Cua's notice, turn on
+ * and install, check), each the person's click on the reviewed action. Once
+ * they finish it here, the chat carries on; a card already set up when it
+ * opens sends nothing.
+ */
+function ComputerUseCard() {
+  const actions = useContext(CardActionsContext);
+  const runtime = useOptionalRuntime();
+  return (
+    <section
+      className="transcript-card"
+      data-kind="computer_use"
+      aria-label="Set up computer use"
+    >
+      <MonitorCog className="transcript-card-icon" aria-hidden />
+      <div className="transcript-card-text">
+        <span>
+          Set up <strong>computer use</strong>
+        </span>
+        <small>
+          Only you can do these steps, here or in Settings › System.
+        </small>
+      </div>
+      {runtime && (
+        <div className="transcript-card-body">
+          <ComputerUseSetupCard onDone={() => actions?.computerUseReady()} />
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -845,6 +914,8 @@ function CardView({
     <ResourceCard card={card} live={live} />
   ) : card.kind === 'apps' ? (
     <AppsCard card={card} />
+  ) : card.kind === 'computer_use' ? (
+    <ComputerUseCard />
   ) : card.kind === 'process' ? (
     <ProcessCard processId={card.processId} conversationId={conversation} />
   ) : card.kind === 'recording' ? (

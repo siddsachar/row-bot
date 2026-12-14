@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -13,8 +14,8 @@ import { ThemeProvider } from '../../ui/theme';
 import AppearanceSettings from './Appearance';
 import Preferences from './Preferences';
 import type { SettingsSnapshot } from '../../api/types';
-import type { MemoryReviewIO } from '../knowledge/memory-review-io';
 import {
+  DreamCycleGroup,
   SettingsDraftOwner,
   type SettingsMutationIO,
 } from './SettingsSnapshotPanels';
@@ -261,26 +262,74 @@ it('on a phone shows the theme first, as one System, Light and Dark control (C3)
   );
 });
 
-it('offers Review memory beside the Dream Cycle on a computer, not on a phone, where clean-up is on the computer (B4)', () => {
-  const view = () =>
-    render(
-      <MemoryRouter>
-        <ThemeProvider>
-          <OverlayProvider>
-            <Preferences
-              snapshot={SNAPSHOT}
-              mutation={savingMutation()}
-              reviewIO={{} as MemoryReviewIO}
-            />
-          </OverlayProvider>
-        </ThemeProvider>
-      </MemoryRouter>,
-    );
-  const desktop = view();
-  expect(screen.getByRole('button', { name: 'Review memory' })).toBeVisible();
-  desktop.unmount();
-  onPhoneWidth();
-  view();
-  expect(screen.getByRole('switch', { name: /Dream Cycle/ })).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Review memory' })).toBeNull();
+it('leaves a link where the Dream Cycle was; its switch and hours are in Memory (audit #9)', async () => {
+  const mutation = savingMutation();
+  render(
+    <MemoryRouter>
+      <OverlayProvider>
+        <Preferences snapshot={SNAPSHOT} mutation={mutation} />
+      </OverlayProvider>
+    </MemoryRouter>,
+  );
+  expect(screen.queryByRole('switch', { name: /Dream Cycle/ })).toBeNull();
+  expect(
+    screen.getByRole('link', { name: 'Open Dream Cycle in Memory' }),
+  ).toHaveAttribute('href', '/settings/knowledge#dream-cycle');
+  expect(
+    screen.getByText(/^On, .+ to .+\. It tidies your memory/),
+  ).toBeVisible();
+  cleanup();
+  // On Memory, the same preferences fields.
+  render(
+    <MemoryRouter>
+      <OverlayProvider>
+        <DreamCycleGroup dream={SNAPSHOT.dream_cycle} mutation={mutation} />
+      </OverlayProvider>
+    </MemoryRouter>,
+  );
+  const group = screen.getByRole('region', { name: 'Overnight tidy-up' });
+  fireEvent.click(within(group).getByRole('switch', { name: /Dream Cycle/ }));
+  await waitFor(() =>
+    expect(mutation.review).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 'preferences',
+        field: 'dream_cycle.enabled',
+        value: false,
+      }),
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(within(group).getByLabelText('Start hour')).toHaveValue('1');
+});
+
+it('Data imports from another assistant in one place: memories from a chat assistant, or everything from Hermes or OpenClaw (audit #9)', () => {
+  const onImportMemories = vi.fn();
+  render(
+    <MemoryRouter>
+      <OverlayProvider>
+        <Preferences
+          snapshot={{
+            ...SNAPSHOT,
+            migration: {
+              available: true,
+              sources: ['Hermes Agent', 'OpenClaw'],
+            },
+          }}
+          mutation={savingMutation()}
+          part="data"
+          onImportMemories={onImportMemories}
+        />
+      </OverlayProvider>
+    </MemoryRouter>,
+  );
+  const section = screen.getByRole('region', {
+    name: 'Import from another assistant',
+  });
+  expect(section).toHaveTextContent('Memories from ChatGPT, Claude or Gemini');
+  fireEvent.click(
+    within(section).getByRole('button', { name: 'Import memories' }),
+  );
+  expect(onImportMemories).toHaveBeenCalled();
+  expect(section).toHaveTextContent('Works with');
+  expect(section).toHaveTextContent('Hermes Agent and OpenClaw');
 });

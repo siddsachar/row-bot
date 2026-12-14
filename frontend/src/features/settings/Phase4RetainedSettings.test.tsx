@@ -32,8 +32,10 @@ import Phase4RetainedSettings, {
 } from './Phase4RetainedSettings';
 import {
   AccountsSnapshotPanel,
+  ComputerUseSetup,
   DocumentEmbeddingSnapshot,
   DocumentModelSetting,
+  DreamCycleGroup,
   PreferencesSnapshotPanel,
   SettingsDraftOwner,
   SystemSnapshotPanel,
@@ -42,6 +44,7 @@ import {
   VoiceSnapshotPanel,
   type SettingsMutationIO,
 } from './SettingsSnapshotPanels';
+import { ComputerUseSetupCard } from './ComputerUseSetupCard';
 
 const account = {
   account_id: 'github' as const,
@@ -812,7 +815,7 @@ it('groups available filesystem operations behind Choose each and keeps runtime 
   fireEvent.click(within(choose).getByRole('button', { name: 'Done' }));
   const setup = openSetup();
   expect(
-    within(setup).getByText('Setup details').closest('details'),
+    within(setup).getByText('Use your own Cua Driver').closest('details'),
   ).not.toHaveAttribute('open');
 });
 
@@ -889,27 +892,48 @@ it('turns file access to a step through the same two saved fields (B258)', async
   );
 });
 
-it('shows the Cua disclosure before enabling and accepts it with one toggle', async () => {
+function systemWithComputer(
+  patch: Partial<SettingsSnapshot['system']['computer_use']>,
+): SettingsSnapshot['system'] {
+  return {
+    ...snapshot.system,
+    computer_use: { ...snapshot.system.computer_use, ...patch },
+  };
+}
+
+it('asks to accept Cua’s notice first: a short summary, the full reviewed text, then Accept (audit #2)', async () => {
   mutation.page = 'system';
   render(
     <SystemSnapshotPanel
-      snapshot={{
-        ...snapshot.system,
-        computer_use: {
-          ...snapshot.system.computer_use,
-          disclosure_acknowledged: false,
-          runtime_state: 'disclosure_required',
-        },
-      }}
+      snapshot={systemWithComputer({
+        disclosure_acknowledged: false,
+        runtime_state: 'disclosure_required',
+      })}
       mutation={mutation}
     />,
   );
   const setup = openSetup();
-  expect(within(setup).getByText('Cua Driver telemetry notice.')).toBeVisible();
-  expect(within(setup).queryByLabelText('Computer use')).toBeNull();
+  const steps = within(setup).getByRole('list', {
+    name: 'Set up computer use',
+  });
+  expect(within(steps).getAllByRole('listitem')[0]).toHaveAttribute(
+    'data-state',
+    'current',
+  );
+  expect(within(steps).getByText(/not Row-Bot's/)).toBeVisible();
+  // The reviewed notice, word for word, one click away.
+  const full = within(steps).getByText('Read the full notice');
+  expect(full.closest('details')).not.toHaveAttribute('open');
+  fireEvent.click(full);
+  expect(within(steps).getByText('Cua Driver telemetry notice.')).toBeVisible();
+  expect(
+    within(setup).queryByRole('switch', { name: 'Computer use' }),
+  ).toBeNull();
   expect(mutation.review).not.toHaveBeenCalled();
   fireEvent.click(
-    within(setup).getByLabelText('Accept Cua Driver telemetry notice'),
+    within(steps).getByRole('button', {
+      name: 'Accept Cua Driver telemetry notice',
+    }),
   );
   await waitFor(() =>
     expect(mutation.execute).toHaveBeenCalledWith(
@@ -922,6 +946,130 @@ it('shows the Cua disclosure before enabling and accepts it with one toggle', as
       expect.any(String),
     ),
   );
+});
+
+it('walks computer use from Turn on to Install to Check, then shows the switch', async () => {
+  mutation.page = 'system';
+  const done = vi.fn();
+  const step = (patch: Partial<SettingsSnapshot['system']['computer_use']>) => (
+    <ComputerUseSetup
+      computer={{ ...snapshot.system.computer_use, ...patch }}
+      mutation={mutation}
+      onDone={done}
+    />
+  );
+  const states = () =>
+    within(screen.getByRole('list', { name: 'Set up computer use' }))
+      .getAllByRole('listitem')
+      .map((item) => item.dataset.state);
+  // Accepted but off: readiness can't look for Cua until it is on.
+  const view = render(step({}));
+  expect(states()).toEqual(['done', 'current', 'next']);
+  fireEvent.click(screen.getByRole('button', { name: 'Turn on computer use' }));
+  await waitFor(() =>
+    expect(mutation.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ field: 'computer_use.enabled', value: true }),
+      expect.anything(),
+      expect.any(String),
+    ),
+  );
+  view.rerender(step({ enabled: true, runtime_state: 'not_installed' }));
+  expect(states()).toEqual(['done', 'current', 'next']);
+  expect(
+    screen.getByRole('button', { name: 'Install Cua Driver' }),
+  ).toBeVisible();
+  view.rerender(
+    step({
+      enabled: true,
+      runtime_state: 'permission_missing',
+      status_message: 'Cua Driver needs a permission.',
+      remediation: 'Allow Row-Bot, then check again.',
+    }),
+  );
+  expect(states()).toEqual(['done', 'done', 'current']);
+  expect(
+    screen.getByText(
+      'Cua Driver needs a permission. Allow Row-Bot, then check again.',
+    ),
+  ).toBeVisible();
+  expect(done).not.toHaveBeenCalled();
+  view.rerender(step({ enabled: true, runtime_state: 'ready' }));
+  expect(
+    screen.queryByRole('list', { name: 'Set up computer use' }),
+  ).toBeNull();
+  expect(screen.getByRole('switch', { name: 'Computer use' })).toBeChecked();
+  expect(done).toHaveBeenCalledTimes(1);
+});
+
+it('calls nothing when computer use was already set up as the steps open', () => {
+  mutation.page = 'system';
+  const done = vi.fn();
+  render(
+    <ComputerUseSetup
+      computer={{
+        ...snapshot.system.computer_use,
+        enabled: true,
+        runtime_state: 'ready',
+      }}
+      mutation={mutation}
+      onDone={done}
+    />,
+  );
+  expect(screen.getByRole('switch', { name: 'Computer use' })).toBeChecked();
+  expect(done).not.toHaveBeenCalled();
+});
+
+it('shows the same computer use steps outside Settings, for the chat’s card', async () => {
+  const fresh = {
+    ...snapshot,
+    system: systemWithComputer({
+      disclosure_acknowledged: false,
+      runtime_state: 'disclosure_required',
+    }),
+  } as SettingsSnapshot;
+  const accepted = {
+    ...snapshot,
+    revision: 'settings-b',
+  } as SettingsSnapshot;
+  mutation.execute = vi.fn(async (_request, _review, commandId) => ({
+    command_id: commandId,
+    status: 'completed' as const,
+    settings_revision: 'settings-b',
+    snapshot: accepted,
+  }));
+  const controller = {
+    settingsSnapshot: vi.fn(async () => fresh),
+    reviewSettingsMutation: mutation.review,
+    executeSettingsMutation: mutation.execute,
+    settingsMutationReceipt: mutation.receipt,
+  } as unknown as ClientController;
+  render(
+    <RuntimeContext.Provider
+      value={{ controller, platform: {} as ClientPlatform }}
+    >
+      <ComputerUseSetupCard />
+    </RuntimeContext.Provider>,
+  );
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Accept Cua Driver telemetry notice',
+    }),
+  );
+  await waitFor(() =>
+    expect(mutation.execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 'system',
+        field: 'computer_use.disclosure_acknowledged',
+        value: true,
+      }),
+      expect.anything(),
+      expect.any(String),
+    ),
+  );
+  // The receipt's settings move the card to its next step.
+  expect(
+    await screen.findByRole('button', { name: 'Turn on computer use' }),
+  ).toBeVisible();
 });
 
 it('runs Computer Use diagnostics only after the explicit click', async () => {
@@ -938,10 +1086,17 @@ it('runs Computer Use diagnostics only after the explicit click', async () => {
     },
   }));
   render(
-    <SystemSnapshotPanel snapshot={snapshot.system} mutation={mutation} />,
+    <SystemSnapshotPanel
+      snapshot={systemWithComputer({
+        enabled: true,
+        runtime_state: 'degraded',
+        status_message: 'Run diagnostics before use.',
+      })}
+      mutation={mutation}
+    />,
   );
   openSetup();
-  expect(screen.getByText('Computer use is off.')).toBeVisible();
+  expect(screen.getByText('Run diagnostics before use.')).toBeVisible();
   expect(mutation.review).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Check setup' }));
   await waitFor(() =>
@@ -974,7 +1129,13 @@ it('says a failed Computer Use install failed, and what to do (B377)', async () 
     },
   }));
   render(
-    <SystemSnapshotPanel snapshot={snapshot.system} mutation={mutation} />,
+    <SystemSnapshotPanel
+      snapshot={systemWithComputer({
+        enabled: true,
+        runtime_state: 'not_installed',
+      })}
+      mutation={mutation}
+    />,
   );
   openSetup();
   fireEvent.click(screen.getByRole('button', { name: 'Install Cua Driver' }));
@@ -988,38 +1149,35 @@ it('says a failed Computer Use install failed, and what to do (B377)', async () 
 
 it('sets up Computer Use from another device, leaving its screen actions to the desktop app', () => {
   mutation.page = 'system';
-  render(
+  const away = (runtime_state: string) => (
     <SystemSnapshotPanel
-      snapshot={{
-        ...snapshot.system,
-        computer_use: {
-          ...snapshot.system.computer_use,
-          platform: 'macos',
-          runtime_state: 'ready',
-          screen_actions_available: false,
-        },
-      }}
+      snapshot={systemWithComputer({
+        platform: 'macos',
+        enabled: true,
+        runtime_state,
+        screen_actions_available: false,
+      })}
       mutation={mutation}
-    />,
+    />
   );
+  const view = render(away('permission_missing'));
   openSetup();
   // Every signed-in device has the owner's authority over its setup.
-  expect(screen.getByRole('switch', { name: 'Computer use' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Check setup' })).toBeVisible();
-  expect(
-    screen.getByRole('button', { name: 'Install Cua Driver' }),
-  ).toBeVisible();
-  // Testing and the macOS panes happen on that computer's own screen.
+  // The macOS panes open on that computer's own screen.
   expect(
     screen.getByText(
-      /Testing and the macOS privacy settings open on the computer Row-Bot runs on/,
+      /The macOS privacy settings open on the computer Row-Bot runs on/,
     ),
   ).toBeVisible();
   expect(
+    screen.queryByRole('button', { name: 'Open Accessibility settings' }),
+  ).toBeNull();
+  view.rerender(away('ready'));
+  expect(screen.getByRole('switch', { name: 'Computer use' })).toBeVisible();
+  expect(
     screen.queryByRole('button', { name: 'Test with Calculator' }),
   ).toBeNull();
-  expect(screen.queryByText('macOS permission recovery')).toBeNull();
-  expect(screen.queryByText('Host setup is local only')).toBeNull();
   expect(mutation.review).not.toHaveBeenCalled();
 });
 
@@ -1042,6 +1200,7 @@ it('tests a ready Computer Use runtime and verifies an explicit system binary', 
         ...snapshot.system,
         computer_use: {
           ...snapshot.system.computer_use,
+          enabled: true,
           runtime_state: 'ready',
           system_binary_configured: true,
         },
@@ -1114,17 +1273,29 @@ it('requires confirmation only for removing the managed Computer Use runtime', a
 
 it('offers one-click macOS permission recovery only on the local Mac host', async () => {
   mutation.page = 'system';
-  render(
+  const view = render(
     <SystemSnapshotPanel
-      snapshot={{
-        ...snapshot.system,
-        computer_use: { ...snapshot.system.computer_use, platform: 'macos' },
-      }}
+      snapshot={systemWithComputer({
+        enabled: true,
+        runtime_state: 'permission_missing',
+      })}
       mutation={mutation}
     />,
   );
   openSetup();
-  fireEvent.click(screen.getByText('macOS permission recovery'));
+  expect(
+    screen.queryByRole('button', { name: 'Open Accessibility settings' }),
+  ).toBeNull();
+  view.rerender(
+    <SystemSnapshotPanel
+      snapshot={systemWithComputer({
+        platform: 'macos',
+        enabled: true,
+        runtime_state: 'permission_missing',
+      })}
+      mutation={mutation}
+    />,
+  );
   fireEvent.click(
     screen.getByRole('button', { name: 'Open Accessibility settings' }),
   );
@@ -2029,14 +2200,12 @@ it('renders editable document, tool, and preference owners', async () => {
   expect(
     within(openIn).getByRole('radio', { name: 'App window' }),
   ).toHaveAttribute('aria-checked', 'true');
-  // Dream Cycle's hours are one row of two times.
-  expect(screen.getByLabelText('Start hour')).toHaveValue('1');
-  expect(screen.getByLabelText('End hour')).toHaveValue('5');
-  // Whole hours, in the reader's own clock.
+  // The Dream Cycle is memory's job: a link to it in Memory, no switch here (audit #9).
+  expect(screen.queryByLabelText('Start hour')).toBeNull();
   expect(
-    within(screen.getByLabelText('Start hour')).getAllByRole('option'),
-  ).toHaveLength(24);
-  expect(screen.getByText('Dream Cycle off')).toBeVisible();
+    screen.getByRole('link', { name: 'Open Dream Cycle in Memory' }),
+  ).toHaveAttribute('href', '/settings/knowledge#dream-cycle');
+  expect(screen.getByText('Row-Bot opens in its own window')).toBeVisible();
   // Updates and migration moved to their own System pages.
   expect(screen.queryByText(/No update check runs/)).toBeNull();
   preferences.unmount();
@@ -2498,9 +2667,18 @@ it('saves Open in and the Dream Cycle hours at once, confirmed by the floating n
           snapshot={snapshot.preferences}
           mutation={mutation}
         />
+        {/* Memory shows the Dream Cycle's hours, which are preferences fields too. */}
+        <DreamCycleGroup
+          dream={snapshot.preferences.dream_cycle}
+          mutation={mutation}
+        />
       </OverlayProvider>
     </MemoryRouter>,
   );
+  // Whole hours, in the reader's own clock.
+  expect(
+    within(screen.getByLabelText('Start hour')).getAllByRole('option'),
+  ).toHaveLength(24);
   const openIn = screen.getByRole('radiogroup', { name: 'Open in' });
   fireEvent.click(within(openIn).getByRole('radio', { name: 'Browser' }));
   await waitFor(() =>
@@ -2617,6 +2795,12 @@ it.each<SettingsLeafId>([
         os: 'windows',
         last_sent_on: null,
         can_delete: false,
+      }),
+      // ...and whether connections are checked hourly (moved from Monitor).
+      systemHealth: async () => ({
+        schema_version: 1,
+        hourly_network_checks: true,
+        checks: [],
       }),
     };
     // Any other read stays pending: only the page's own rows matter here.

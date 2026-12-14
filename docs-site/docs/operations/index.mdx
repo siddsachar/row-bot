@@ -41,7 +41,7 @@ To restore a hand-made copy, restore related databases and files as one set whil
 
 ## Import From Another Assistant
 
-**Settings › Data › Import from another assistant** scans Hermes Agent (the folder `HERMES_HOME` names, `~/.hermes`, or `%LOCALAPPDATA%\hermes` on Windows) or OpenClaw data on this computer and lists what it found and where each item goes. Nothing is written until you confirm. What you already have is never replaced unless you turn on **Replace what you already have**, and then a backup is kept first. First launch offers it when it finds one of them.
+**Settings › Data › Import from another assistant** is the one place to import. **Memories from ChatGPT, Claude or Gemini** opens **Import memories**, the same as Settings › Memory's, for what a chat assistant knows about you. **Everything from Hermes Agent or OpenClaw** scans Hermes Agent (the folder `HERMES_HOME` names, `~/.hermes`, or `%LOCALAPPDATA%\hermes` on Windows) or OpenClaw data on this computer and lists what it found and where each item goes. Nothing is written until you confirm. What you already have is never replaced unless you turn on **Replace what you already have**, and then a backup is kept first. First launch offers it when it finds one of them.
 
 - **Memories** (Hermes's `memories/MEMORY.md` and `USER.md`; OpenClaw's `MEMORY.md`, `USER.md` and daily notes) open in **Import memories** for you to check. Nothing is saved to memory until you import them there.
 - **Past chats** (Hermes's `state.db`) are offered unticked. Ticked, they wait in **Import memories** too, where Row-Bot can look in what you wrote for memories if you turn that on.
@@ -64,7 +64,7 @@ A sandbox is a second Row-Bot, separate from your own, for trying things before 
 - try a workflow, skill, plugin, MCP server or agent you aren't sure of yet;
 - reproduce a problem without risking your own chats and data, then copy its diagnostics for a bug report.
 
-**Settings › Data › Sandboxes** makes one. A new sandbox starts empty: name it, choose the sign-ins it may use, choose **New sandbox**, then bring in what you want to try. A workflow, skill, MCP server or agent page also has **Try in a sandbox**, which reuses a sandbox or makes one, brings that item in and opens it. **New chat ▾** opens a running one. These show only on the computer Row-Bot runs on, never over remote access or on a paired phone.
+**Settings › Data** has one **Sandboxes** row, with how many you have and how many are running; it opens them in their own panel, where you make one. A new sandbox starts empty: name it, choose the sign-ins it may use, choose **New sandbox**, then bring in what you want to try. A workflow, skill, MCP server or agent page also has **Try in a sandbox**, which reuses a sandbox or makes one, brings that item in and opens it. **New chat ▾** opens a running one. These show only on the computer Row-Bot runs on, never over remote access or on a paired phone.
 
 Ask Row-Bot in a chat and it can make, start and open one too, without an approval: making one changes nothing of yours. The chat shows it as a card, the same as its row here, with **Open**, **Stop** or **Start**, **Save as starting point**, **Reset** and **Delete**, and a **More** menu. Row-Bot opens it in its own browser only when you want to watch it.
 
