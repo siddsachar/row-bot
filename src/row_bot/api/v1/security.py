@@ -324,8 +324,10 @@ class ClientSecurity:
         # additionally retain their independent concurrent admission limits.
         # The desktop terminal sends each typed key and reads its echo about
         # once a frame, so it has its own lane (B248).
+        # A screen's pictures (frames, thumbnails, photos) come many at once as it opens: their own lane, so
+        # they never use up the view lane a card's read needs.
         capacity, per_minute = {"query": (30, 120), "mutation": (10, 60), "control": (20, 20),
-                               "view": (60, 240), "observation": (120, 600),
+                               "view": (60, 240), "media": (120, 1500), "observation": (120, 600),
                                "acknowledgement": (30, 180), "terminal": (240, 7200)}[lane]
         with self._lock:
             now = self.clock()

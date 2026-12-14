@@ -30,15 +30,19 @@ function remember(preference: ThemePreference) {
  * ``saved`` (the server's, SB2) it follows the server, which keeps the
  * person's choice for every address and browser, and ``save`` keeps each
  * change there; a choice made before the server kept one is handed to it once.
+ * ``follow`` hands it the look saved elsewhere (another window, or Row-Bot
+ * from a chat), shown at once without saving it again; it returns its stop.
  */
 export function ThemeProvider({
   children,
   saved,
   save,
+  follow,
 }: {
   children: ReactNode;
   saved?: ThemePreference | null;
   save?: (preference: ThemePreference) => Promise<unknown>;
+  follow?: (show: (preference: ThemePreference) => void) => () => void;
 }) {
   const [preference, setPreference] = useState(() =>
     bootstrapTheme(TOKENS, saved ?? undefined),
@@ -54,6 +58,18 @@ export function ThemeProvider({
     // Once, at start: later changes go through update.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(
+    () =>
+      follow?.((saved) => {
+        const next = bootstrapTheme(TOKENS, saved);
+        preferenceRef.current = next;
+        remember(next);
+        setPreference(next);
+      }),
+    // Once: the subscription lasts as long as the app.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   useEffect(() => {
     const scheme = matchMedia('(prefers-color-scheme: dark)');
     const transparency = matchMedia('(prefers-reduced-transparency: reduce)');

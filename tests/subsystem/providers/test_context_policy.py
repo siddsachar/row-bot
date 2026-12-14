@@ -172,7 +172,8 @@ def test_local_thinking_model_enables_reasoning(monkeypatch):
     assert captured["reasoning"] is True
 
 
-def test_context_policy_uses_server_capacity_for_local_custom_endpoint(tmp_path, monkeypatch):
+@pytest.mark.parametrize("profile", ["omlx", "rapid_mlx"])
+def test_context_policy_uses_server_capacity_for_local_custom_endpoint(tmp_path, monkeypatch, profile):
     import row_bot.models as models
 
     monkeypatch.setattr(provider_config, "CONFIG_PATH", tmp_path / "providers.json")
@@ -181,8 +182,8 @@ def test_context_policy_uses_server_capacity_for_local_custom_endpoint(tmp_path,
     monkeypatch.setattr(models, "_cloud_num_ctx", 131_072)
     monkeypatch.setattr(models, "_cloud_context_override", 131_072)
     save_custom_endpoint({
-        "id": "omlx",
-        "name": "oMLX",
+        "id": profile,
+        "profile": profile,
         "base_url": "http://127.0.0.1:8000/v1",
         "execution_location": "local",
         "auth_required": False,
@@ -190,15 +191,15 @@ def test_context_policy_uses_server_capacity_for_local_custom_endpoint(tmp_path,
             "id": "qwen-local",
             "model_id": "qwen-local",
             "ctx": 32_768,
-            "provider": custom_provider_id("omlx"),
+            "provider": custom_provider_id(profile),
             "capabilities_snapshot": {"tasks": ["chat"]},
         }],
     })
     models._cloud_model_cache.pop("qwen-local", None)
 
-    policy = models.get_context_policy(f"model:{custom_provider_id('omlx')}:qwen-local")
+    policy = models.get_context_policy(f"model:{custom_provider_id(profile)}:qwen-local")
 
-    assert policy.provider_id == custom_provider_id("omlx")
+    assert policy.provider_id == custom_provider_id(profile)
     assert policy.policy_kind == "provider"
     assert policy.user_cap == 0  # the Cloud reading limit is for cloud models only (U2)
     assert policy.effective_context == 32_768

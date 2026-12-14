@@ -660,43 +660,25 @@ it('copies the diagnosis report and reports clipboard failure', async () => {
   );
 });
 
-it('saves "Check connections every hour" and says what those checks contact', async () => {
-  const loadHealth = vi.fn(async () =>
-    diagnosis(check('Disk', 'ok', 'Ready', 'System')),
-  );
-  const save = vi.fn(async (enabled: boolean) => ({
-    ...diagnosis(check('Disk', 'ok', 'Ready', 'System')),
-    hourly_network_checks: enabled,
-  }));
-  renderMonitor({ loadHealth, onSetHourlyChecks: save });
+it('says whether connections are checked hourly, and links to Privacy to change it (audit #9)', async () => {
+  renderMonitor({
+    loadHealth: vi.fn(async () =>
+      diagnosis(check('Disk', 'ok', 'Ready', 'System')),
+    ),
+  });
   fireEvent.click(await screen.findByRole('button', { name: 'Show details' }));
 
-  const hourly = await screen.findByRole('switch', {
-    name: 'Check connections every hour',
-  });
-  expect(hourly).toBeChecked();
   expect(
-    screen.getByRole('group', { name: 'Check connections every hour' }),
+    await screen.findByRole('group', { name: 'Hourly connection checks' }),
   ).toHaveAccessibleDescription(
-    'These checks contact your providers, accounts and the internet; turn this off to run them only when you choose Run diagnosis.',
+    'On: they contact your providers, accounts and the internet every hour. Turn them off in Settings › Privacy.',
   );
-  fireEvent.click(hourly);
-  expect(save).toHaveBeenCalledWith(false);
-  await waitFor(() => expect(hourly).not.toBeChecked());
-});
-
-it('keeps the switch as it was when saving it fails', async () => {
-  renderMonitor({
-    loadHealth: vi.fn(async () => diagnosis()),
-    onSetHourlyChecks: vi.fn(async () => {
-      throw new Error('offline');
-    }),
-  });
-  const hourly = await screen.findByRole('switch', {
-    name: 'Check connections every hour',
-  });
-  fireEvent.click(hourly);
-  await waitFor(() => expect(hourly).toBeChecked());
+  expect(
+    screen.queryByRole('switch', { name: 'Check connections every hour' }),
+  ).toBeNull();
+  expect(
+    screen.getByRole('link', { name: 'Open Settings › Privacy' }),
+  ).toHaveAttribute('href', '/settings/system#connection-checks');
 });
 
 it('announces loading and only reads what it shows on mount', async () => {
@@ -1173,6 +1155,15 @@ const lineTexts = () =>
 it('filters authorized local logs by level and search, collapsing repeated lines', () => {
   renderConsole();
 
+  // It opens on warnings and errors; All is one click away.
+  expect(levelChip('Problems')).toHaveTextContent('Problems3');
+  expect(levelChip('Problems')).toHaveAttribute('aria-pressed', 'true');
+  expect(lineTexts()).toEqual([
+    'Slow provider response',
+    'Provider request failed',
+    'Scheduler stopped',
+  ]);
+  fireEvent.click(levelChip('All'));
   expect(levelChip('All')).toHaveTextContent('All8');
   expect(levelChip('All')).toHaveAttribute('aria-pressed', 'true');
   expect(levelChip('Debug')).toHaveTextContent('Debug1');
@@ -1293,6 +1284,8 @@ it('reads the full redacted log and follows new lines every 6 seconds', async ()
     .mockResolvedValueOnce(logsResponse([recentLog, full]))
     .mockResolvedValue(logsResponse([recentLog, full, newer]));
   const { unmount } = renderMonitor({ loadLogs });
+  // These read every level; the console opens on Problems.
+  fireEvent.click(levelChip('All'));
   await act(async () => {});
 
   expect(loadLogs).toHaveBeenCalledOnce();
@@ -1346,6 +1339,8 @@ it('keeps the recent lines when the full log cannot be read', async () => {
     throw new Error('Local owner required');
   });
   renderMonitor({ loadLogs });
+  // These read every level; the console opens on Problems.
+  fireEvent.click(levelChip('All'));
 
   expect(
     await screen.findByText(
@@ -1374,6 +1369,8 @@ it('keeps the full log it read when a monitor refresh brings recent lines', asyn
   };
   const loadLogs = vi.fn(async () => logsResponse([recentLog, full]));
   const { rerenderWith } = renderMonitor({ loadLogs });
+  // These read every level; the console opens on Problems.
+  fireEvent.click(levelChip('All'));
   await act(async () => {});
   expect(lineTexts()).toEqual([
     'Monitor fixture ready',
@@ -1396,6 +1393,8 @@ it('shows refreshed recent lines until the full log has been read', async () => 
     throw new Error('Local owner required');
   });
   const { rerenderWith } = renderMonitor({ loadLogs });
+  // These read every level; the console opens on Problems.
+  fireEvent.click(levelChip('All'));
   expect(
     await screen.findByText(
       'The full log could not be read. Showing recent lines.',
@@ -1448,6 +1447,8 @@ it('shows recent lines without reading the full log when it is not offered', asy
       logs: { ...snapshot.logs, full_available: false },
     },
   });
+  // These read every level; the console opens on Problems.
+  fireEvent.click(levelChip('All'));
   await act(async () => {});
   expect(logLines()).toHaveTextContent('Monitor fixture ready');
 
@@ -1857,4 +1858,22 @@ it("counts today's actions from the activity log and links to the whole list (D1
   expect(
     screen.getByRole('button', { name: 'See all activity' }),
   ).toBeVisible();
+});
+
+it('says when there are no warnings or errors, and shows every line on Show all', () => {
+  renderMonitor({
+    snapshot: {
+      ...snapshot,
+      logs: {
+        ...snapshot.logs,
+        entries: consoleEntries.filter((entry) => entry.level === 'INFO'),
+      },
+    },
+  });
+
+  expect(screen.getByText(/No warnings or errors\./)).toBeVisible();
+  expect(screen.queryByRole('list', { name: 'Log lines' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+  expect(levelChip('All')).toHaveAttribute('aria-pressed', 'true');
+  expect(logLines()).toHaveTextContent('Monitor fixture ready');
 });

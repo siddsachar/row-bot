@@ -9,7 +9,7 @@ import { clientError } from '../../api/errors';
 import { useRuntime } from '../../runtime';
 import { useOverlay } from '../../ui/overlays';
 import { Button, EntityList, EntityRow, Toggle } from '../../ui/primitives';
-import { SettingsSection } from './anatomy';
+import { SettingsGroup, SettingsItem } from './anatomy';
 import { CommandApprovalCard } from '../shell/ApprovalCard';
 
 type Target = { tool_id: string } | { draft_id: string };
@@ -230,134 +230,150 @@ export default function CustomToolsSettings() {
   const tools = library?.tools ?? [];
   const drafts = library?.drafts ?? [];
   return (
-    <SettingsSection
+    <SettingsGroup
       title="Custom tools"
       anchor="custom-tools"
-      description={
-        desktop === false
-          ? 'Adding a tool from a folder needs the Row-Bot desktop app. You can also ask Row-Bot in the chat to make a tool from a repository.'
-          : 'Turn a folder’s scripts into tools Row-Bot can run. Adding one sends short excerpts of the folder to your chosen model, which may cost money with a paid provider.'
-      }
-      actions={
-        <Button
-          disabled={busy || !library || desktop === false}
-          onClick={() => void addFromFolder()}
-        >
-          Add from a folder
-        </Button>
-      }
+      note="Turn a folder’s scripts into tools Row-Bot can run."
     >
-      {library && !tools.length && !drafts.length && (
-        <p className="muted">No custom tools yet.</p>
+      <SettingsItem
+        label={
+          library && !tools.length && !drafts.length
+            ? 'No custom tools yet'
+            : 'Add another'
+        }
+        help={
+          desktop === false
+            ? 'Adding a tool from a folder needs the Row-Bot desktop app. You can also ask Row-Bot in the chat to make a tool from a repository.'
+            : 'Adding one sends short excerpts of the folder to your chosen model, which may cost money with a paid provider.'
+        }
+        layout="inline"
+        bind={false}
+        control={
+          // A disabled button shows no tooltip of its own: its wrapper says why.
+          <span
+            title={
+              desktop === false ? 'Needs the Row-Bot desktop app' : undefined
+            }
+          >
+            <Button
+              disabled={busy || !library || desktop === false}
+              onClick={() => void addFromFolder()}
+            >
+              Add from a folder
+            </Button>
+          </span>
+        }
+      />
+      {(tools.length > 0 || drafts.length > 0) && (
+        <EntityList label="Custom tools">
+          {tools.map((tool) => {
+            const target = { tool_id: tool.id };
+            return (
+              <EntityRow
+                key={tool.id}
+                title={tool.name}
+                status={{
+                  tone: tool.enabled ? 'success' : 'neutral',
+                  label: tool.enabled
+                    ? tool.available_in_chat
+                      ? 'On · in chat'
+                      : 'On'
+                    : 'Off',
+                }}
+                meta={`${tool.commands.length} ${tool.commands.length === 1 ? 'command' : 'commands'} · ${tool.folder}`}
+                action={
+                  <Toggle
+                    label={`Use ${tool.name}`}
+                    checked={tool.enabled}
+                    disabled={busy}
+                    onChange={(event) =>
+                      void run('enable', {
+                        ...target,
+                        enabled: event.target.checked,
+                      })
+                    }
+                  />
+                }
+                menuLabel={`More actions for ${tool.name}`}
+                menu={[
+                  ...(tool.available_in_chat
+                    ? []
+                    : [
+                        {
+                          label: 'Make available in chat',
+                          disabled: busy,
+                          onSelect: () => void run('promote', target),
+                        },
+                      ]),
+                  {
+                    label: 'Remove…',
+                    danger: true,
+                    disabled: busy,
+                    onSelect: () => remove(target, tool.name),
+                  },
+                ]}
+                details={commandList(target, tool.commands)}
+              />
+            );
+          })}
+          {drafts.map((draft) => {
+            const target = { draft_id: draft.id };
+            return (
+              <EntityRow
+                key={draft.id}
+                title={draft.name}
+                status={{ tone: 'warning', label: 'Draft — not set up yet' }}
+                meta={draft.folder}
+                action={
+                  <Button
+                    variant="primary"
+                    disabled={busy}
+                    onClick={() => void run('create', target)}
+                  >
+                    Create tool
+                  </Button>
+                }
+                menuLabel={`More actions for ${draft.name}`}
+                menu={[
+                  ...(draft.python_project && !draft.setup_ok
+                    ? [
+                        {
+                          label: 'Set up Python',
+                          disabled: busy,
+                          onSelect: () => void run('setup', target),
+                        },
+                      ]
+                    : []),
+                  {
+                    label: 'Remove…',
+                    danger: true,
+                    disabled: busy,
+                    onSelect: () => remove(target, draft.name),
+                  },
+                ]}
+                details={
+                  <>
+                    {draft.warnings.length > 0 && (
+                      <ul className="custom-tool-warnings">
+                        {draft.warnings.map((warning) => (
+                          <li key={warning}>{warning}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {commandList(target, draft.commands)}
+                  </>
+                }
+              />
+            );
+          })}
+        </EntityList>
       )}
-      <EntityList label="Custom tools">
-        {tools.map((tool) => {
-          const target = { tool_id: tool.id };
-          return (
-            <EntityRow
-              key={tool.id}
-              title={tool.name}
-              status={{
-                tone: tool.enabled ? 'success' : 'neutral',
-                label: tool.enabled
-                  ? tool.available_in_chat
-                    ? 'On · in chat'
-                    : 'On'
-                  : 'Off',
-              }}
-              meta={`${tool.commands.length} ${tool.commands.length === 1 ? 'command' : 'commands'} · ${tool.folder}`}
-              action={
-                <Toggle
-                  label={`Use ${tool.name}`}
-                  checked={tool.enabled}
-                  disabled={busy}
-                  onChange={(event) =>
-                    void run('enable', {
-                      ...target,
-                      enabled: event.target.checked,
-                    })
-                  }
-                />
-              }
-              menuLabel={`More actions for ${tool.name}`}
-              menu={[
-                ...(tool.available_in_chat
-                  ? []
-                  : [
-                      {
-                        label: 'Make available in chat',
-                        disabled: busy,
-                        onSelect: () => void run('promote', target),
-                      },
-                    ]),
-                {
-                  label: 'Remove…',
-                  danger: true,
-                  disabled: busy,
-                  onSelect: () => remove(target, tool.name),
-                },
-              ]}
-              details={commandList(target, tool.commands)}
-            />
-          );
-        })}
-        {drafts.map((draft) => {
-          const target = { draft_id: draft.id };
-          return (
-            <EntityRow
-              key={draft.id}
-              title={draft.name}
-              status={{ tone: 'warning', label: 'Draft — not set up yet' }}
-              meta={draft.folder}
-              action={
-                <Button
-                  variant="primary"
-                  disabled={busy}
-                  onClick={() => void run('create', target)}
-                >
-                  Create tool
-                </Button>
-              }
-              menuLabel={`More actions for ${draft.name}`}
-              menu={[
-                ...(draft.python_project && !draft.setup_ok
-                  ? [
-                      {
-                        label: 'Set up Python',
-                        disabled: busy,
-                        onSelect: () => void run('setup', target),
-                      },
-                    ]
-                  : []),
-                {
-                  label: 'Remove…',
-                  danger: true,
-                  disabled: busy,
-                  onSelect: () => remove(target, draft.name),
-                },
-              ]}
-              details={
-                <>
-                  {draft.warnings.length > 0 && (
-                    <ul className="custom-tool-warnings">
-                      {draft.warnings.map((warning) => (
-                        <li key={warning}>{warning}</li>
-                      ))}
-                    </ul>
-                  )}
-                  {commandList(target, draft.commands)}
-                </>
-              }
-            />
-          );
-        })}
-      </EntityList>
       {error && (
         <p role="alert" className="settings-error">
           {error}
         </p>
       )}
       {notice && <p role="status">{notice}</p>}
-    </SettingsSection>
+    </SettingsGroup>
   );
 }

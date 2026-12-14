@@ -31,8 +31,6 @@ static NSString * const RowBotAppName = @"Row-Bot";
 static NSString * const RowBotLauncherStateFileName = @"launcher_state.json";
 static NSString * const RowBotPingId = @"row-bot";
 static NSString * const RowBotSkipMoveDefaultsKey = @"RowBotDoNotOfferMoveToApplications";
-static NSInteger const RowBotDefaultPort = 8080;
-static NSInteger const RowBotPortScanCount = 50;
 static int const RowBotRelaunchExitCode = 75;
 static NSInteger const RowBotMaxUnverifiedLaunches = 2;
 static NSTimeInterval const RowBotQuickRelaunch = 30.0;
@@ -200,19 +198,12 @@ static NSMutableDictionary *RowBotNewState(NSString *active) {
               @"pending_verification": @NO, @"unverified_launches": @0, @"last_rollback": [NSNull null]} mutableCopy];
 }
 
-static NSString *RowBotHTTP(NSString *urlString, NSString *method, NSTimeInterval timeout) {
-    NSURL *url = [NSURL URLWithString:urlString];
-    if (!url) {
-        return nil;
+// Sends REQUEST and waits up to TIMEOUT: the body of a 2xx answer ("" when empty), else nil; *STATUS is the
+// answer's status code (0 when none came).
+static NSString *RowBotSend(NSURLRequest *request, NSTimeInterval timeout, NSInteger *status) {
+    if (status) {
+        *status = 0;
     }
-
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
-    request.HTTPMethod = method ?: @"GET";
-    request.timeoutInterval = timeout;
-    if ([request.HTTPMethod isEqualToString:@"POST"]) {
-        request.HTTPBody = [NSData data];
-    }
-
     dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
     __block NSData *responseData = nil;
     __block NSHTTPURLResponse *httpResponse = nil;
@@ -238,6 +229,9 @@ static NSString *RowBotHTTP(NSString *urlString, NSString *method, NSTimeInterva
     }
     [session finishTasksAndInvalidate];
 
+    if (status && httpResponse) {
+        *status = httpResponse.statusCode;
+    }
     if (!httpResponse || httpResponse.statusCode < 200 || httpResponse.statusCode >= 300) {
         return nil;
     }
@@ -247,18 +241,37 @@ static NSString *RowBotHTTP(NSString *urlString, NSString *method, NSTimeInterva
     return [[NSString alloc] initWithData:responseData encoding:NSUTF8StringEncoding];
 }
 
-static BOOL RowBotPingPort(NSInteger port) {
-    if (port <= 0) {
+static NSString *RowBotGet(NSString *urlString, NSTimeInterval timeout) {
+    NSURL *url = [NSURL URLWithString:urlString];
+    if (!url) {
+        return nil;
+    }
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.timeoutInterval = timeout;
+    return RowBotSend(request, timeout, NULL);
+}
+
+// Asks the Python launcher, on its control port, to do PATH with TOKEN (both from launcher_state.json, which only
+// this account can read). It opens a signed-in window or tab, which only the launcher can make (R31). YES when
+// it accepted.
+static BOOL RowBotAskLauncher(NSInteger port, NSString *path, NSString *token) {
+    if (port <= 0 || port > 65535 || ![token isKindOfClass:[NSString class]] || token.length == 0) {
         return NO;
     }
-    NSString *url = [NSString stringWithFormat:@"http://127.0.0.1:%ld/api/launcher-ping", (long)port];
-    NSString *body = RowBotHTTP(url, @"GET", 0.6);
-    if (body.length == 0) {
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%ld%@", (long)port, path]];
+    if (!url) {
         return NO;
     }
-    NSString *compact = [[[body lowercaseString] stringByReplacingOccurrencesOfString:@" " withString:@""]
-                         stringByReplacingOccurrencesOfString:@"\n" withString:@""];
-    return [compact containsString:[NSString stringWithFormat:@"\"app\":\"%@\"", RowBotPingId]];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.HTTPMethod = @"POST";
+    request.HTTPBody = [NSData data];
+    request.timeoutInterval = 3.0;
+    [request setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
+    NSString *nonce = [[[NSUUID UUID] UUIDString] stringByReplacingOccurrencesOfString:@"-" withString:@""];
+    [request setValue:nonce forHTTPHeaderField:@"X-Row-Bot-Control-Nonce"];
+    NSInteger status = 0;
+    RowBotSend(request, 3.0, &status);
+    return status == 202;
 }
 
 // The folder a translocated app was opened from.
@@ -864,27 +877,31 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     return state;
 }
 
-- (NSInteger)activePort {
+// launcher_state.json while the launcher that wrote it still runs: its port and tokens are this profile's (R31).
+- (NSDictionary *)liveLauncherState {
     NSDictionary *state = [self launcherState];
-    NSInteger statePort = RowBotIntegerValue([state objectForKey:@"port"]);
-    if (statePort > 0 && RowBotPingPort(statePort)) {
-        return statePort;
+    NSInteger pid = RowBotIntegerValue([state objectForKey:@"pid"]);
+    if (pid <= 1 || (kill((pid_t)pid, 0) != 0 && errno != EPERM)) {
+        return nil;
     }
-    for (NSInteger port = RowBotDefaultPort; port < RowBotDefaultPort + RowBotPortScanCount; port++) {
-        if (RowBotPingPort(port)) {
-            return port;
-        }
-    }
-    return 0;
+    return state;
+}
+
+- (NSInteger)activePort {
+    return RowBotIntegerValue([[self liveLauncherState] objectForKey:@"port"]);
 }
 
 - (NSInteger)activeControlPort {
-    NSDictionary *state = [self launcherState];
-    NSInteger port = RowBotIntegerValue([state objectForKey:@"port"]);
-    if (port <= 0 || !RowBotPingPort(port)) {
-        return 0;
-    }
-    return RowBotIntegerValue([state objectForKey:@"window_control_port"]);
+    return RowBotIntegerValue([[self liveLauncherState] objectForKey:@"window_control_port"]);
+}
+
+// Asks the running launcher to open its window or a signed-in browser tab; YES when it accepted.
+- (BOOL)askLauncher:(NSString *)path {
+    NSDictionary *state = [self liveLauncherState];
+    BOOL accepted = RowBotAskLauncher(RowBotIntegerValue([state objectForKey:@"control_port"]), path,
+                                      [state objectForKey:@"open_token"]);
+    RowBotLog(self.dataDir, @"ask_launcher path=%@ accepted=%d", path, accepted);
+    return accepted;
 }
 
 - (NSInteger)activeWindowPid {
@@ -1016,16 +1033,7 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
 
 - (void)openRowBot:(id)sender {
     (void)sender;
-    NSInteger port = [self activePort];
-    if (port > 0) {
-        [self startPythonLauncherWithArguments:@[
-            @"--no-tray",
-            @"--native",
-            @"--no-splash",
-            @"--no-ollama",
-            @"--port",
-            [NSString stringWithFormat:@"%ld", (long)port]
-        ]];
+    if ([self askLauncher:@"/v1/open-window"]) {
         return;
     }
     [self startPrimaryLauncherIfNeeded];
@@ -1033,22 +1041,15 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
 
 - (void)openInBrowser:(id)sender {
     (void)sender;
-    NSInteger port = [self activePort];
-    if (port <= 0) {
-        [self startPrimaryLauncherIfNeeded];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            NSInteger retryPort = [self activePort];
-            if (retryPort > 0) {
-                NSString *retryURL = [NSString stringWithFormat:@"http://127.0.0.1:%ld", (long)retryPort];
-                [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:retryURL]];
-            } else {
-                RowBotLog(self.dataDir, @"open_browser_retry_no_server");
-            }
-        });
+    if ([self askLauncher:@"/v1/open-browser"]) {
         return;
     }
-    NSString *urlString = [NSString stringWithFormat:@"http://127.0.0.1:%ld", (long)port];
-    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:urlString]];
+    [self startPrimaryLauncherIfNeeded];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (![self askLauncher:@"/v1/open-browser"]) {
+            RowBotLog(self.dataDir, @"open_browser_retry_no_launcher");
+        }
+    });
 }
 
 - (BOOL)sendBuddyCommand:(NSString *)command {
@@ -1058,7 +1059,7 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     }
     NSString *url = [NSString stringWithFormat:@"http://127.0.0.1:%ld/buddy/%@",
                      (long)controlPort, command ?: @""];
-    NSString *body = RowBotHTTP(url, @"GET", 1.5);
+    NSString *body = RowBotGet(url, 1.5);
     return body.length > 0 && [[body lowercaseString] containsString:@"true"];
 }
 
@@ -1094,10 +1095,6 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
     RowBotLog(self.dataDir, @"quit_requested");
     self.quitting = YES;
     NSInteger port = [self activePort];
-    if (port > 0) {
-        NSString *url = [NSString stringWithFormat:@"http://127.0.0.1:%ld/api/launcher-shutdown", (long)port];
-        RowBotHTTP(url, @"POST", 2.5);
-    }
     [self terminateWindowIfKnown];
     if (self.pythonTask && self.pythonTask.running) {
         [self.pythonTask terminate];
@@ -1121,6 +1118,23 @@ static NSString *RowBotInstallCopy(NSString *source, NSString *folder, NSString 
 }
 
 @end
+
+// row-bot --quit: asks the Row-Bot running on this data folder to quit (the launcher's own --quit, which waits
+// until it has), and opens no menu-bar item of its own (R20). Exits with the launcher's code.
+static int RowBotQuitCommand(void) {
+    RowBotHost *host = [[RowBotHost alloc] init];
+    NSString *active = RowBotVersionOrNil(RowBotReadState()[@"active"]);
+    NSString *folder = active ? [host folderForVersion:active] : nil;
+    host.versionDir = folder ?: host.seedDir;
+    host.activeVersion = folder ? active : host.seedVersion;
+    NSTask *task = [host startPythonLauncherWithArguments:@[@"--quit"]];
+    if (!task) {
+        fprintf(stderr, "row-bot: couldn't start the launcher to quit Row-Bot\n");
+        return 1;
+    }
+    [task waitUntilExit];
+    return task.terminationStatus;
+}
 
 static int RowBotSelfTest(void) {
     RowBotHost *host = [[RowBotHost alloc] init];
@@ -1260,6 +1274,9 @@ int main(int argc, const char * argv[]) {
         }
         if (argc > 1 && strcmp(argv[1], "--install-copy") == 0) {
             return RowBotInstallCopyCommand(argc, argv);
+        }
+        if (argc > 1 && strcmp(argv[1], "--quit") == 0) {
+            return RowBotQuitCommand();
         }
         for (int index = 1; index < argc; index++) {
             if (strcmp(argv[index], "--") == 0) {
