@@ -166,6 +166,20 @@ test('using the computer yourself pauses Row-Bot, which goes on by itself once y
   await expect(
     transcript(page).getByText(/Your claim form is open/),
   ).toBeVisible();
+
+  // Once it went on, the step it took after the pause says so (R24).
+  const trace = transcript(page)
+    .getByRole('group', { name: 'Tool activity' })
+    .last();
+  await trace.locator('summary.activity-summary').click();
+  const paused = trace.getByText(
+    // The pause in your words; this step did nothing after it, and the model's words about that stay out.
+    /^Paused \d+ s while you used the computer$/,
+  );
+  await expect(paused).toHaveCount(1);
+  await everywhere(page, info, 'computer-paused-after', () =>
+    paused.scrollIntoViewIfNeeded(),
+  );
 });
 
 test('when computer use isn’t set up, the chat says so and how to fix it', async ({

@@ -35,6 +35,7 @@ import {
   ComputerUseSetup,
   DocumentEmbeddingSnapshot,
   DocumentModelSetting,
+  DreamCycleGroup,
   PreferencesSnapshotPanel,
   SettingsDraftOwner,
   SystemSnapshotPanel,
@@ -999,6 +1000,24 @@ it('walks computer use from Turn on to Install to Check, then shows the switch',
   ).toBeNull();
   expect(screen.getByRole('switch', { name: 'Computer use' })).toBeChecked();
   expect(done).toHaveBeenCalledTimes(1);
+});
+
+it('calls nothing when computer use was already set up as the steps open', () => {
+  mutation.page = 'system';
+  const done = vi.fn();
+  render(
+    <ComputerUseSetup
+      computer={{
+        ...snapshot.system.computer_use,
+        enabled: true,
+        runtime_state: 'ready',
+      }}
+      mutation={mutation}
+      onDone={done}
+    />,
+  );
+  expect(screen.getByRole('switch', { name: 'Computer use' })).toBeChecked();
+  expect(done).not.toHaveBeenCalled();
 });
 
 it('shows the same computer use steps outside Settings, for the chat’s card', async () => {
@@ -2043,7 +2062,7 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
     );
   const desktop = show();
   expect(
-    screen.getByText('On this computer, your documents never leave it.'),
+    screen.getByText(/^On this computer, your documents never leave it\./),
   ).toBeVisible();
   desktop.unmount();
   setPlace({ kind: 'hosted', host_name: 'PikaPods' });
@@ -2055,7 +2074,7 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
   expect(screen.getByText('search runs on your Row-Bot server')).toBeVisible();
   expect(
     screen.getByText(
-      'On your Row-Bot server at PikaPods, your documents never leave it.',
+      /^On your Row-Bot server at PikaPods, your documents never leave it\. Cloud sends/,
     ),
   ).toBeVisible();
   hosted.unmount();
@@ -2063,7 +2082,7 @@ it('Documents say where search runs: this computer, or the Row-Bot server (U7)',
   show();
   expect(
     screen.getByText(
-      'On the computer Row-Bot runs on, your documents never leave it.',
+      /^On the computer Row-Bot runs on, your documents never leave it\./,
     ),
   ).toBeVisible();
   expect(document.body).not.toHaveTextContent(/this computer/);
@@ -2195,14 +2214,12 @@ it('renders editable document, tool, and preference owners', async () => {
   expect(
     within(openIn).getByRole('radio', { name: 'App window' }),
   ).toHaveAttribute('aria-checked', 'true');
-  // Dream Cycle's hours are one row of two times.
-  expect(screen.getByLabelText('Start hour')).toHaveValue('1');
-  expect(screen.getByLabelText('End hour')).toHaveValue('5');
-  // Whole hours, in the reader's own clock.
+  // The Dream Cycle is memory's job: a link to it in Memory, no switch here (audit #9).
+  expect(screen.queryByLabelText('Start hour')).toBeNull();
   expect(
-    within(screen.getByLabelText('Start hour')).getAllByRole('option'),
-  ).toHaveLength(24);
-  expect(screen.getByText('Dream Cycle off')).toBeVisible();
+    screen.getByRole('link', { name: 'Open Dream Cycle in Memory' }),
+  ).toHaveAttribute('href', '/settings/knowledge#dream-cycle');
+  expect(screen.getByText('Row-Bot opens in its own window')).toBeVisible();
   // Updates and migration moved to their own System pages.
   expect(screen.queryByText(/No update check runs/)).toBeNull();
   preferences.unmount();
@@ -2665,9 +2682,18 @@ it('saves Open in and the Dream Cycle hours at once, confirmed by the floating n
           snapshot={snapshot.preferences}
           mutation={mutation}
         />
+        {/* Memory shows the Dream Cycle's hours, which are preferences fields too. */}
+        <DreamCycleGroup
+          dream={snapshot.preferences.dream_cycle}
+          mutation={mutation}
+        />
       </OverlayProvider>
     </MemoryRouter>,
   );
+  // Whole hours, in the reader's own clock.
+  expect(
+    within(screen.getByLabelText('Start hour')).getAllByRole('option'),
+  ).toHaveLength(24);
   const openIn = screen.getByRole('radiogroup', { name: 'Open in' });
   fireEvent.click(within(openIn).getByRole('radio', { name: 'Browser' }));
   await waitFor(() =>
@@ -2784,6 +2810,12 @@ it.each<SettingsLeafId>([
         os: 'windows',
         last_sent_on: null,
         can_delete: false,
+      }),
+      // ...and whether connections are checked hourly (moved from Monitor).
+      systemHealth: async () => ({
+        schema_version: 1,
+        hourly_network_checks: true,
+        checks: [],
       }),
     };
     // Any other read stays pending: only the page's own rows matter here.

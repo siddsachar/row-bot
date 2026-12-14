@@ -199,6 +199,7 @@ def test_strict_export_embeds_a_pages_bundled_and_cached_faces_without_a_web_war
     '<div style="background:url(https://example.invalid/hero.png)">Hero</div>',
     '<style>@import url(https://example.invalid/site.css);</style>',
     '<link rel="stylesheet" href="https://example.invalid/site.css">',
+    '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Missing+Font:wght@400&display=swap">',
     "<style>@font-face { font-family: 'Synthetic Font'; src: url('https://example.invalid/s.woff2'); }</style>",
     "<style>@font-face { font-family: 'Missing Font'; src: url('/static/fonts/missing-font/m-400.woff2'); }</style>",
 ])
@@ -234,3 +235,18 @@ def test_posix_font_parent_swap_cannot_read_foreign_root(font_dir, tmp_path, mon
     with pytest.raises(fonts.FontReadError, match='font_revision_conflict'):
         fonts.get_font_css_embedded('Synthetic Font', strict=True)
     assert (foreign / 'synthetic-400.woff2').read_bytes() == woff(b'private')
+
+
+def test_a_google_fonts_link_for_a_family_row_bot_has_offline_is_embedded_without_a_web_warning(
+        project, renderer, page_with_faces):
+    # R19: a poster whose only picture was its own asset warned "pictures from the web" over its font link.
+    project.brand = None
+    link = ('<link href="https://fonts.googleapis.com/css2?family=Synthetic+Font:wght@400;700&amp;display=swap" '
+            'rel="stylesheet"/>')
+    project.pages[0].html = page_with_faces().replace('<head>', f'<head>{link}')
+    storage.save_project(project)
+    result = create(project, format='png', pages='1')
+    assert result.warnings == ()
+    [page] = renderer['html']
+    assert 'googleapis' not in page
+    assert page.count(embedded_face('Synthetic Font', woff())) == 1

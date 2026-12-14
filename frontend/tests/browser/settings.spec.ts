@@ -504,12 +504,20 @@ test('Channels Plugins and Skills keep reviewed local settings through the real 
   await expect(channel).toBeVisible();
   // Scoped to this one channel, its settings are open already.
   await expect(channel).toHaveJSProperty('open', true);
+  // One Connect saves what was entered, then starts it once it can (audit #3).
   await channel.getByLabel(/^Local label/).fill('browser-local');
   await channel
-    .getByRole('button', { name: 'Save Local label', exact: true })
+    .getByRole('button', {
+      name: 'Connect Synthetic local channel',
+      exact: true,
+    })
     .click();
+  // The label is saved; the fixture's synthetic adapter can't start, and says so.
   await expect(
-    channels.getByText('Channel action completed.', { exact: true }),
+    channels.getByText(
+      'The adapter reported that it did not start. Review its configuration.',
+      { exact: true },
+    ),
   ).toBeVisible();
   for (const appearance of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: appearance });

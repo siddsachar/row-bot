@@ -153,13 +153,14 @@ test('sending to your devices shows the download here and on your phone, with a 
       onPhone.scrollIntoViewIfNeeded(),
     );
     // The card's inline PDF preview is a frame, and headless Chromium has no
-    // PDF viewer: the frame's blob downloads on its own, named by the blob's
-    // id. That download isn't the link's, so it's skipped here.
-    const fromPreviewFrame =
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pdf$/;
+    // PDF viewer: the frame's own address downloads on its own. That download
+    // isn't the link's, so it's skipped here.
     const [download] = await Promise.all([
       phone.waitForEvent('download', {
-        predicate: (item) => !fromPreviewFrame.test(item.suggestedFilename()),
+        predicate: (item) =>
+          !new URL(item.url()).pathname.startsWith(
+            '/api/v1/attachment-frames/',
+          ),
       }),
       onPhone.getByRole('link', { name: 'Download q3-report.pdf' }).click(),
     ]);

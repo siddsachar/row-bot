@@ -67,7 +67,7 @@ def passive_core_channels() -> list[PassiveCoreChannel]:
                     "bot_token",
                     "Bot token",
                     "TELEGRAM_BOT_TOKEN",
-                    "Bot token from @BotFather",
+                    "",
                 ),
                 _secret(
                     "user_id",

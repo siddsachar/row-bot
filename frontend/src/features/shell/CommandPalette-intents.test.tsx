@@ -260,12 +260,12 @@ const INTENTS: {
       expect(h.onOpenSetting).toHaveBeenCalledWith('/settings/apps/google'),
   },
   {
-    // Its old name still finds it; its row is Settings › Learning's (D29).
+    // Its old name still finds it; its row is Settings › Skills' (D29, audit #9).
     query: 'turn on learn new skills',
     first: /^Creating skills while chatting is already on/,
     ran: (h) =>
       expect(h.onOpenSetting).toHaveBeenCalledWith(
-        '/settings/learning#identity.self_improvement_enabled',
+        '/settings/skills#identity.self_improvement_enabled',
       ),
   },
 ];

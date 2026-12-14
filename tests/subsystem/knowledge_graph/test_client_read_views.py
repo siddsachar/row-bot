@@ -4,6 +4,7 @@ import builtins
 from dataclasses import asdict
 import json
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
@@ -14,8 +15,19 @@ from tests.fixtures.knowledge_graph import fresh_knowledge_graph
 pytestmark = pytest.mark.platform
 
 
+def still_clock(monkeypatch) -> None:
+    """Stop the views' clock, so a read's time budget never runs out in these tests.
+
+    They check what a read returns, not how long it may take: a stalled CI runner took over the 2 s budget on a read
+    that takes 40 ms here, and the page came back unavailable (CI flakes, 4 and 13 Dec). The budget itself has its
+    own test, with a clock that jumps.
+    """
+    monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: 0.0))
+
+
 @pytest.fixture
 def saved(tmp_path, monkeypatch, reload_for_data_dir):
+    still_clock(monkeypatch)
     kg = fresh_knowledge_graph(tmp_path, monkeypatch, reload_for_data_dir)
     with sqlite3.connect(kg.DB_PATH) as conn:
         conn.executemany(
@@ -61,10 +73,7 @@ def test_cold_read_does_not_create_or_import_owners(tmp_path, monkeypatch):
     assert not target.exists()
 
 
-def test_full_library_paging_and_private_projection(saved, monkeypatch):
-    # Paging and what's kept private, not the read's time budget: a stalled CI runner took over 2 s on a page that
-    # reads in 40 ms here, and the page came back unavailable (CI flakes, 4 Dec).
-    monkeypatch.setattr(views, "_QUERY_SECONDS", 600.0)
+def test_full_library_paging_and_private_projection(saved):
     found, cursor = [], None
     while True:
         page = views.list_saved_entities(limit=80, cursor=cursor)
@@ -185,6 +194,7 @@ def test_show_all_reads_thousands_of_linked_memories_within_the_wire_contract(
 ):
     from row_bot.api.v1 import schemas as dto
 
+    still_clock(monkeypatch)
     kg = fresh_knowledge_graph(tmp_path, monkeypatch, reload_for_data_dir)
     with sqlite3.connect(kg.DB_PATH) as conn:
         conn.executemany(
@@ -589,6 +599,7 @@ def test_unavailable_never_reconciles(saved, kind):
 def document_store(tmp_path, monkeypatch):
     from row_bot.document_jobs import DocumentJobService
 
+    still_clock(monkeypatch)
     monkeypatch.setenv("ROW_BOT_DATA_DIR", str(tmp_path / "documents"))
     service = DocumentJobService(tmp_path / "documents")
     batch = service.create_batch()

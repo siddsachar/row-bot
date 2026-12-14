@@ -7,7 +7,6 @@ import {
   BarChart3,
   BookOpen,
   AppWindow,
-  BrushCleaning,
   ExternalLink,
   Calculator,
   CalendarClock,
@@ -32,6 +31,7 @@ import {
   Mail,
   Mic,
   MonitorCog,
+  MoonStar,
   MousePointerClick,
   Network,
   RefreshCw,
@@ -2106,6 +2106,13 @@ function cloudSpeech(snapshot: SettingsSnapshot['voice'], id: string) {
   return snapshot.cloud_speech?.find((option) => option.id === id) ?? null;
 }
 
+/** A voice can speak answers: Kokoro installed, or the chosen cloud voice with its key. */
+export function voiceCanSpeak(snapshot: SettingsSnapshot['voice']): boolean {
+  const provider = snapshot.runtime.speech_output_provider;
+  if (provider === 'local') return snapshot.tts.installed;
+  return Boolean(cloudSpeech(snapshot, provider)?.key_saved);
+}
+
 /** "About $0.005 a minute (Deepgram’s prices, 23 Nov 2026)". */
 function cloudPrice(option: CloudSpeech) {
   return `${option.price.charAt(0).toUpperCase()}${option.price.slice(1)} (${option.company}’s prices, ${option.price_checked})`;
@@ -3530,8 +3537,10 @@ export function ComputerUseSetup({
   const step = computerUseStep(computer);
   const done = useRef(onDone);
   done.current = onDone;
+  // Only on reaching ready here: a card opened after setup was finished calls nothing.
+  const opened = useRef(step);
   useEffect(() => {
-    if (step === 'ready') done.current?.();
+    if (step === 'ready' && opened.current !== 'ready') done.current?.();
   }, [step]);
   if (computer.platform === 'unsupported')
     return (
@@ -3596,10 +3605,12 @@ export function ComputerUseSetup({
               prompts, typing, screenshots, app names, URLs or files. It is
               Cua's telemetry, not Row-Bot's.
             </p>
-            <details className="computer-use-notice">
-              <summary>Read the full notice</summary>
+            <Disclosure
+              summary="Read the full notice"
+              className="computer-use-notice"
+            >
               <p className="settings-help">{computer.disclosure_text}</p>
-            </details>
+            </Disclosure>
             <ReviewedSettingsAction
               mutation={mutation}
               field="computer_use.disclosure_acknowledged"
@@ -4001,14 +4012,16 @@ function WorkspaceFolderSetting({
     >
       {({ setValue, disabled }) => (
         <>
-          <span className="settings-folder-chip">
-            <Folder size={14} aria-hidden />
-            <span>
-              {configured
-                ? currentName || 'Selected local folder'
-                : 'No folder chosen'}
+          {/* A chip only for a chosen folder; "none" is plain words, so it
+              does not read as a second button beside Choose… */}
+          {configured ? (
+            <span className="settings-folder-chip">
+              <Folder size={14} aria-hidden />
+              <span>{currentName || 'Selected local folder'}</span>
             </span>
-          </span>
+          ) : (
+            <span className="muted">No folder chosen</span>
+          )}
           <Button
             aria-label={
               configured ? 'Change workspace folder' : 'Choose workspace folder'
@@ -5984,8 +5997,8 @@ export function DocumentEmbeddingSnapshot({
           label="Search runs"
           hint={
             local
-              ? `On ${place.noun}, your documents never leave it.`
-              : 'In the cloud, document text goes to the embedding provider.'
+              ? `On ${place.noun}, your documents never leave it. Cloud sends the text of your documents and memories to the search model’s provider to index them.`
+              : 'In the cloud, the text of your documents and memories goes to the search model’s provider to be indexed.'
           }
           value={embedding.provider}
           onDraftChange={setProvider}
@@ -6450,17 +6463,17 @@ export function PreferencesSnapshotPanel({
   showUpdateControls = false,
   part = 'preferences',
   host = null,
-  onReviewMemory,
+  onImportMemories,
 }: {
   snapshot: SettingsSnapshot['preferences'];
   mutation: SettingsMutationIO;
+  /** Data: opens Import memories (ChatGPT, Claude, Gemini), beside the full import. */
+  onImportMemories?: () => void;
   showUpdateControls?: boolean;
   /** Preferences, or the Updates / Data pages that share its snapshot. */
   part?: 'preferences' | 'updates' | 'data';
   /** The hosting company that runs this Row-Bot and installs its updates (H3). */
   host?: SettingsSnapshot['system']['hosted_by'];
-  /** Opens Review memory, beside the Dream Cycle's overnight tidy-up. */
-  onReviewMemory?: () => void;
 }) {
   // The controls' own check time, newer than this page's snapshot after Check now (B373).
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
@@ -6569,10 +6582,35 @@ export function PreferencesSnapshotPanel({
         )}
         <Section
           title="Import from another assistant"
-          description="Bring your data over from another assistant. Nothing is written until you confirm."
+          description="Bring what another assistant knows about you, or everything it kept. Nothing is written until you confirm."
           icon={Import}
           anchor="migration"
         >
+          {/* One place to import (audit #9): memories from a chat assistant
+              open the same dialog as Memory's Import memories. */}
+          {onImportMemories && !phone && (
+            <div
+              className="settings-inline-row"
+              data-setting-anchor="import-memories"
+            >
+              <div>
+                <strong>Memories from ChatGPT, Claude or Gemini</strong>
+                <p>
+                  What they know about you, from their export or an answer you
+                  paste. You check each one before it is saved.
+                </p>
+              </div>
+              <Hint label="Import memories">
+                <IconButton
+                  label="Import memories"
+                  variant="secondary"
+                  onClick={onImportMemories}
+                >
+                  <Import size={16} aria-hidden />
+                </IconButton>
+              </Hint>
+            </div>
+          )}
           {/* The import form names the apps it reads from; this line is
               for when there is no form. */}
           {(!showUpdateControls || !snapshot.migration.available) && (
@@ -6597,8 +6635,8 @@ export function PreferencesSnapshotPanel({
           )}
           {showUpdateControls && !phone && (
             <Disclosure
-              summary="Import from another assistant"
-              meta={`From ${snapshot.migration.sources.join(' or ')}`}
+              summary={`Everything from ${snapshot.migration.sources.join(' or ')}`}
+              meta="Personality, memories, past chats and more"
             >
               <ConnectedMigrationControls />
             </Disclosure>
@@ -6606,12 +6644,66 @@ export function PreferencesSnapshotPanel({
         </Section>
       </div>
     );
+  return <PreferencesPage snapshot={snapshot} mutation={mutation} />;
+}
+
+/** Memory › Overnight tidy-up: the Dream Cycle's switch and hours (preferences fields, shown on Memory). */
+export function DreamCycleGroup({
+  dream,
+  mutation,
+}: {
+  dream: SettingsSnapshot['preferences']['dream_cycle'];
+  mutation: SettingsMutationIO;
+}) {
+  const lastRun = dream.last_run ? (
+    <time dateTime={dream.last_run} title={absoluteTime(dream.last_run)}>
+      {relativeTime(dream.last_run)}
+    </time>
+  ) : null;
   return (
-    <PreferencesPage
-      snapshot={snapshot}
-      mutation={mutation}
-      onReviewMemory={onReviewMemory}
-    />
+    <SettingsGroup title="Overnight tidy-up" anchor="dream-cycle">
+      <SwitchSetting
+        mutation={mutation}
+        field="dream_cycle.enabled"
+        label="Dream Cycle"
+        hint="Merges duplicate memories and fills gaps while Row-Bot is idle."
+        value={dream.enabled}
+        row={{
+          status: (
+            <StatusLine
+              tone={dream.last_run ? 'success' : undefined}
+              more={dream.last_summary ? [dream.last_summary] : []}
+            >
+              {lastRun ? <>Last ran {lastRun}</> : 'Has not run yet'}
+            </StatusLine>
+          ),
+        }}
+      />
+      <SettingsItem
+        label="Hours"
+        help="Local time. It waits if you’re using Row-Bot."
+        bind={false}
+        control={
+          <>
+            <HourSetting
+              mutation={mutation}
+              field="dream_cycle.window_start"
+              label="Start hour"
+              value={dream.window_start}
+            />
+            <span className="settings-inline-label" aria-hidden>
+              to
+            </span>
+            <HourSetting
+              mutation={mutation}
+              field="dream_cycle.window_end"
+              label="End hour"
+              value={dream.window_end}
+            />
+          </>
+        }
+      />
+    </SettingsGroup>
   );
 }
 
@@ -6668,7 +6760,7 @@ function HourSetting({
 }
 
 /** A row that leads to where a notification setting lives, with its chevron. */
-function NotificationsLink({
+export function NotificationsLink({
   icon,
   label,
   help,
@@ -6748,11 +6840,9 @@ function NotificationsGroup({
 function PreferencesPage({
   snapshot,
   mutation,
-  onReviewMemory,
 }: {
   snapshot: SettingsSnapshot['preferences'];
   mutation: SettingsMutationIO;
-  onReviewMemory?: () => void;
 }) {
   const identity = snapshot.identity;
   const dream = snapshot.dream_cycle;
@@ -6769,18 +6859,12 @@ function PreferencesPage({
   const preview = `You are ${assistant}, a knowledgeable personal assistant with access to tools.${
     personality ? ` ${personality}` : ''
   }`;
-  const lastRun = dream.last_run ? (
-    <time dateTime={dream.last_run} title={absoluteTime(dream.last_run)}>
-      {relativeTime(dream.last_run)}
-    </time>
-  ) : null;
   return (
     <div className="stack settings-snapshot-page settings-preferences-page">
-      <SettingsStatus
-        tone={dream.enabled ? 'success' : 'neutral'}
-        more={lastRun ? [<>last ran {lastRun}</>] : []}
-      >
-        {dream.enabled ? 'Dream Cycle on' : 'Dream Cycle off'}
+      <SettingsStatus tone="neutral">
+        {snapshot.window_mode === 'browser'
+          ? `${assistant} opens in your browser`
+          : `${assistant} opens in its own window`}
       </SettingsStatus>
       <SettingsGroup title="Identity" anchor="identity">
         <TextSetting
@@ -6839,63 +6923,17 @@ function PreferencesPage({
       </SettingsGroup>
       <NotificationsGroup snapshot={snapshot} mutation={mutation} />
       <SettingsGroup title="Overnight tidy-up" anchor="dream-cycle">
-        <SwitchSetting
-          mutation={mutation}
-          field="dream_cycle.enabled"
+        <NotificationsLink
+          icon={<MoonStar size={16} aria-hidden />}
           label="Dream Cycle"
-          hint="Merges duplicate memories and fills gaps while Row-Bot is idle."
-          value={dream.enabled}
-          row={{
-            status: (
-              <StatusLine
-                tone={dream.last_run ? 'success' : undefined}
-                more={dream.last_summary ? [dream.last_summary] : []}
-              >
-                {lastRun ? <>Last ran {lastRun}</> : 'Has not run yet'}
-              </StatusLine>
-            ),
-          }}
-        />
-        <SettingsItem
-          label="Hours"
-          help="Local time. It waits if you’re using Row-Bot."
-          bind={false}
-          control={
-            <>
-              <HourSetting
-                mutation={mutation}
-                field="dream_cycle.window_start"
-                label="Start hour"
-                value={dream.window_start}
-              />
-              <span className="settings-inline-label" aria-hidden>
-                to
-              </span>
-              <HourSetting
-                mutation={mutation}
-                field="dream_cycle.window_end"
-                label="End hour"
-                value={dream.window_end}
-              />
-            </>
+          help={
+            dream.enabled
+              ? `On, ${hourLabel(dream.window_start)} to ${hourLabel(dream.window_end)}. It tidies your memory, so it lives in Memory, with Review memory.`
+              : 'Off. It tidies your memory, so it lives in Memory, with Review memory.'
           }
+          to="/settings/knowledge#dream-cycle"
+          where="Dream Cycle in Memory"
         />
-        {onReviewMemory && (
-          <SettingsItem
-            label="Review memory"
-            help="A clean-up you run yourself: Row-Bot suggests what to keep, merge, rewrite or remove, and you approve each change."
-            bind={false}
-            control={
-              <IconButton
-                label="Review memory"
-                variant="secondary"
-                onClick={onReviewMemory}
-              >
-                <BrushCleaning size={16} aria-hidden />
-              </IconButton>
-            }
-          />
-        )}
       </SettingsGroup>
     </div>
   );
