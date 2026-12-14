@@ -1128,6 +1128,18 @@
   background: var(--surface);
   list-style: none;
 }
+/* Setup's lead when nothing runs here yet (launch P1-3). */
+.local-way-text .local-way-tag {
+  margin-inline-start: 8px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-subtle);
+  color: var(--accent-solid);
+  font-size: var(--text-12);
+  font-style: normal;
+  font-weight: var(--weight-medium);
+  vertical-align: 1px;
+}
 .local-way + .local-way {
   border-top: 1px solid var(--border-hairline);
 }
