@@ -16,6 +16,9 @@ import {
   getRowBotSandboxes,
   getScheduledPosts,
   getVideoEdits,
+  getArtifactLifecycle,
+  getDesignReview,
+  queryComposer,
   saveDraft,
   sendConversationCommand,
   cancelUpload,
@@ -887,5 +890,53 @@ it('opens a cited guide at once while background reads wait', async () => {
   abort.abort();
   await vi.runAllTimersAsync();
   await queries;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('paces the composer\u2019s state and a design panel\u2019s reads as views, as the server counts them', async () => {
+  vi.useFakeTimers();
+  const { proof, fetcher } = mutationFixture();
+  // The mutation lane is full: eight autosaves, the ninth waits.
+  const saves = Promise.all(
+    Array.from({ length: 9 }, (_, index) =>
+      saveDraft('', proof, 'conversation-a', {
+        expected_revision: '1',
+        text: String(index),
+        attachment_refs: [],
+      }),
+    ),
+  );
+  // The query lane is full too: twenty reads, the rest wait.
+  const abort = new AbortController();
+  const queries = Promise.allSettled(
+    Array.from({ length: 25 }, () =>
+      listConversations('', proof, 50, undefined, abort.signal),
+    ),
+  );
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(fetcher).toHaveBeenCalledTimes(28);
+  const reads = [
+    queryComposer('', proof, 'conversation-a', { draft: '' }),
+    getArtifactLifecycle('', proof, 'conversation-a', 'binding-a', 'r1'),
+    getDesignReview('', proof, 'conversation-a', 'binding-a', {
+      page_id: 'page-a',
+      scope: 'page',
+    }),
+  ].map((read) => read.catch(() => undefined));
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  // None of them waited behind the commands or the background reads.
+  expect(fetcher).toHaveBeenCalledTimes(31);
+  expect(
+    fetcher.mock.calls
+      .slice(28)
+      .map(([url]) => new URL(url, 'http://local').pathname),
+  ).toEqual([
+    '/api/v1/conversations/conversation-a/composer/query',
+    '/api/v1/conversations/conversation-a/artifacts/binding-a/lifecycle',
+    '/api/v1/conversations/conversation-a/artifacts/binding-a/design-review',
+  ]);
+  abort.abort();
+  await vi.runAllTimersAsync();
+  await Promise.all([saves, queries, ...reads]);
   expect(vi.getTimerCount()).toBe(0);
 });
