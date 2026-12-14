@@ -161,6 +161,23 @@
       "title": "Tabs",
       "type": "array"
     },
+    "target": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Target"
+    },
     "title": {
       "maxLength": 160,
       "title": "Title",

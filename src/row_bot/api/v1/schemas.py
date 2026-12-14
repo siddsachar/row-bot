@@ -471,6 +471,8 @@ class BrowserPaneState(WireModel):
     status: Literal["stopped", "starting", "running", "crashed"]
     # What Row-Bot is doing on the page now ("Clicking button \"Next\""), and what it waits on.
     acting: str = Field(max_length=160)
+    # Where that action aims on the page, in CSS pixels (x, y, width, height); the pane rings it.
+    target: list[float] | None = Field(default=None, min_length=4, max_length=4)
     waiting: str = Field(max_length=160)
     url: str = Field(max_length=2048)
     title: str = Field(max_length=160)

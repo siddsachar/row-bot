@@ -191,6 +191,25 @@ export function pagePoint(
   };
 }
 
+/**
+ * Where a box on the page (CSS pixels: x, y, width, height) shows over the
+ * picture, placed at `picture` in its pane: pagePoint the other way round.
+ */
+export function shownBox(
+  box: readonly number[],
+  picture: { left: number; top: number; width: number; height: number },
+  frame: { cssWidth: number; cssHeight: number },
+) {
+  const across = picture.width / Math.max(1, frame.cssWidth);
+  const down = picture.height / Math.max(1, frame.cssHeight);
+  return {
+    left: picture.left + box[0] * across,
+    top: picture.top + box[1] * down,
+    width: box[2] * across,
+    height: box[3] * down,
+  };
+}
+
 export const BUTTONS: Record<number, BrowserInputEvent['button']> = {
   0: 'left',
   1: 'middle',

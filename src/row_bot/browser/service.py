@@ -93,6 +93,8 @@ DESKTOP_METRICS = (1280, 800, 1.0)
 # A pane that reconnects at a new size (a resize) doesn't flash the desktop layout in between.
 PANE_GONE_GRACE_SECONDS = 1.0
 ACTION_TIMEOUT_MS = 8_000
+#: How long the pane's ring waits for the aimed element's box; the action itself waits on its own.
+AIM_TIMEOUT_MS = 1_000
 # The person and Row-Bot share the page: Row-Bot's next step waits until the person has been still this long.
 PERSON_STILL_SECONDS = 2.0
 # What the pane's Copy may carry.
@@ -319,6 +321,8 @@ class _Chat:
     active: _Tab | None = None
     person_at: float = 0.0  # When the person last clicked, typed or scrolled in the pane (monotonic).
     acting: str = ""
+    # Where the current action aims, on the page in CSS pixels (x, y, width, height): the pane rings it.
+    target: tuple[float, float, float, float] | None = None
     waiting: str = ""
     secret: str = ""
     loading: bool = False
@@ -1031,6 +1035,7 @@ class BrowserEngine:
         return {
             "status": status,
             "acting": (chat.acting if chat else "")[:160],
+            "target": list(chat.target) if chat and chat.acting and chat.target else None,
             "waiting": (chat.waiting if chat else "")[:160],
             "url": "" if url in _BLANK_URLS else url,
             "title": title,
@@ -1438,6 +1443,7 @@ class BrowserEngine:
         assert chat.lock is not None
         async with chat.lock:
             chat.acting = label
+            chat.target = None
             chat.waiting = ""
             chat.last_used = time.monotonic()
             self._publish(chat.id)
@@ -1452,6 +1458,7 @@ class BrowserEngine:
                 return await self._report(chat, said)
             finally:
                 chat.acting = ""
+                chat.target = None
                 await self._refresh_titles(chat)
                 self._publish(chat.id)
 
@@ -1519,7 +1526,24 @@ class BrowserEngine:
             known = tab.refs.describe(ref)
             what = f'{known[0]} "{known[1]}"' if known and known[1] else (known[0] if known else f"ref {ref}")
             raise TargetGone(f"{what} isn't on the page now. Here is the page as it is:")
-        return tab.page.locator(f"aria-ref={page_ref}")
+        locator = tab.page.locator(f"aria-ref={page_ref}")
+        await self._aim(tab, locator)
+        return locator
+
+    async def _aim(self, tab: _Tab, locator: Any) -> None:
+        """Inside an action, tell the pane where on the page it aims (the same ring as Buddy's stage)."""
+
+        chat = next((chat for chat in self._chats.values() if chat.acting and tab in chat.tabs), None)
+        if chat is None:
+            return
+        try:
+            box = await locator.bounding_box(timeout=AIM_TIMEOUT_MS)
+        except Exception:
+            return
+        if not box or box["width"] <= 0 or box["height"] <= 0:
+            return
+        chat.target = tuple(round(float(box[key]), 1) for key in ("x", "y", "width", "height"))
+        self._publish(chat.id)
 
     def inspect(self, chat_id: str, ref: str) -> dict[str, Any] | None:
         """What a ref names and the page around it, for approvals and the password rule (None: gone)."""
