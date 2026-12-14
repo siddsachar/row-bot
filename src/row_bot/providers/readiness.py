@@ -141,12 +141,14 @@ _OWN_MODEL_EVIDENCE = {"chat_ok": True, "tool_calling": True, "tool_round_trip":
 
 
 def _custom_probe(endpoint: Mapping[str, Any], resolved: ResolvedProviderConfig) -> dict[str, Any]:
-    """The endpoint's kept check of this model; for Row-Bot's own endpoint with none yet, what is known."""
+    """The endpoint's kept check of this model; for Row-Bot's own endpoint with none yet, what is known.
+    Only the endpoint Row-Bot made for its own download: any other server waits for its check."""
     from row_bot import local_runtime
     from row_bot.providers.custom import custom_probe_for_model
 
     probe = custom_probe_for_model(dict(endpoint), resolved.model_id)
-    if not probe and resolved.provider_id == local_runtime.PROVIDER_ID:
+    if (not probe and resolved.provider_id == local_runtime.PROVIDER_ID
+            and endpoint.get("managed") == local_runtime.OWNER):
         return dict(_OWN_MODEL_EVIDENCE)
     return probe
 
