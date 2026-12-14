@@ -1679,7 +1679,7 @@ def connect_card(value: str) -> str:
         "display_summary": f"Connect {name}",
         "next": (f"The person sees a card that opens {name} in Settings › Models, where they add its key or sign "
                  "in; you never see either. Say in one sentence what you'll do once it's connected, then stop: "
-                 "they press Continue when it is."),
+                 "their next message says when it is."),
     }, ensure_ascii=False)
 
 

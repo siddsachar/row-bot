@@ -1901,8 +1901,8 @@ class RowBotStatusTool(BaseTool):
                 func=_update_setting,
                 name="row_bot_update_setting",
                 description=(
-                    "Change a setting row_bot_status 'settings' lists; the chat's approval level decides who "
-                    "approves."
+                    "Change a setting row_bot_status 'settings' lists, or connect_provider: a card for the person to "
+                    "connect a model provider; the chat's approval level decides who approves."
                 ),
                 args_schema=_SettingUpdateInput,
             ),
