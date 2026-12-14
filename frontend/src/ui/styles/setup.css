@@ -507,6 +507,9 @@
   color: var(--text-secondary);
   font-size: var(--text-14);
 }
+.first-run-steps > li {
+  min-width: 0;
+}
 .first-run-download {
   justify-self: start;
   gap: 8px;
@@ -530,6 +533,8 @@
   background: var(--surface);
 }
 .first-run-command code {
+  /* Shrinks to its box and scrolls there, on a phone too. */
+  min-width: 0;
   overflow-x: auto;
   font: var(--text-13) / 1.5 var(--font-mono);
   white-space: nowrap;
