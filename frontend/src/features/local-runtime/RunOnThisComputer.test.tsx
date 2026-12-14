@@ -268,6 +268,38 @@ it('a build already downloaded stays in the list, and a stopped download is what
   ]);
 });
 
+it('says it checks llama.cpp when the runtime arrives, and the model only at the end', () => {
+  const checking = (done: number, build: boolean) =>
+    localView({
+      state: 'downloading',
+      build_installed: build,
+      download: {
+        model_id: 'qwen3.8-27b-q2',
+        acceleration: 'cuda-13',
+        total_bytes: 10.5 * GB,
+        done_bytes: done,
+        phase: 'checking',
+      },
+    });
+  const { unmount } = render(
+    <RunOnThisComputer
+      view={checking(0.6 * GB, false)}
+      speed={null}
+      update={vi.fn()}
+    />,
+  );
+  expect(
+    screen.getByText('Checking llama.cpp on this computer…'),
+  ).toBeVisible();
+  expect(screen.queryByText(/Checking Qwen3\.8/)).toBeNull();
+  unmount();
+
+  show(checking(10.5 * GB, true));
+  expect(
+    screen.getByText('Checking Qwen3.8 27B · 2-bit on this computer…'),
+  ).toBeVisible();
+});
+
 it('shows the download with its progress, and Stop keeps what arrived', async () => {
   mock.controller.stopLocalModelRuntime.mockResolvedValue(localView());
   show(

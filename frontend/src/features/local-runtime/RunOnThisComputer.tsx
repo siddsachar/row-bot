@@ -114,8 +114,12 @@ export default function RunOnThisComputer({
       speed,
     );
     const checking = download.phase === 'checking';
+    // The download checks llama.cpp itself once it arrives (its build not in
+    // place, or not current, yet), and the model only at the end.
+    const checked =
+      !view.build_installed || view.update_bytes > 0 ? 'llama.cpp' : name;
     const words = checking
-      ? `Checking ${name} ${place.on}…`
+      ? `Checking ${checked} ${place.on}…`
       : `Downloading ${name} · ${sizeWords(download.done_bytes)} of ${sizeWords(download.total_bytes)}${left ? ` · ${left}` : ''}`;
     return (
       <div className="local-model">
