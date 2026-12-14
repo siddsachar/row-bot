@@ -2748,6 +2748,16 @@
 .settings-page-content .settings-account-content {
   padding: 0 4px 14px 36px;
 }
+/* A chat app's cards take the page's width, as on other pages (audit #8);
+   the last app needs no line under its cards. */
+.settings-page-content .settings-channel-page .settings-account-content {
+  padding: 0 0 14px;
+}
+.settings-page-content
+  .settings-channel-page
+  > .settings-account-panel:last-of-type {
+  border-bottom: 0;
+}
 
 /* Agent profiles and goals. */
 .settings-page-content .profile-library-toolbar {
@@ -3319,38 +3329,99 @@
   margin: 0;
 }
 
-/* Settings › Data: Back up and restore (decision 21). */
-.data-backup-row {
-  padding-block: 8px;
+/* Settings › Data: Back up and restore (decision 21), rows in a card.
+   What follows a row (a result, a review, a restore waiting) is a block of
+   its own in the card. */
+.data-backup-loading {
+  margin: 0;
+  padding: 12px 16px;
 }
-/* On a phone the action goes under its words, or they squeeze into a
-   narrow column beside it. */
-@container settings (max-width: 640px) {
-  .settings-inline-row.data-backup-row {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: start;
-    gap: 8px;
-  }
-}
-/* Data › Import: one folder per line, each as wide as the page. */
-.migration-fields > label {
+.data-backup-review,
+.data-backup-pending,
+.data-backup-result,
+.data-backup > .settings-saved-note,
+.data-backup > .settings-error {
   display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-.migration-fields > .button {
-  justify-self: start;
+  gap: 8px;
+  justify-items: start;
+  margin: 0;
+  padding: 12px 16px;
+  font-size: var(--text-13);
 }
 .data-backup-review,
 .data-backup-pending,
 .data-backup-result {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-  padding: 10px 12px;
-  border-radius: 10px;
   background: var(--surface-hover);
-  font-size: var(--text-13);
+}
+.data-backup .settings-row-status > p {
+  margin: 0;
+}
+/* Data › Import: a disclosure drawn as a card row (icon, label and help,
+   the chevron at its end); the form's rows open under it. */
+.settings-row-disclosure > .disclosure-summary {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  column-gap: 14px;
+  min-height: 60px;
+  padding: 12px 16px;
+  border-radius: 0;
+}
+.settings-row-disclosure > .disclosure-summary > .disclosure-chevron {
+  order: 3;
+}
+/* A row that opens a sheet: the same row, its chevron at the end. */
+.settings-row-open {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 14px;
+  width: 100%;
+  min-height: 60px;
+  padding: 12px 16px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.settings-row-open:hover {
+  background: var(--surface-hover);
+}
+/* As a link (to another page), it reads as the same row, not underlined text. */
+a.settings-row-open,
+a.settings-row-open:hover {
+  text-decoration: none;
+}
+.settings-row-open .settings-row-help {
+  display: block;
+}
+.settings-row-open > svg {
+  color: var(--text-muted);
+}
+.settings-row-disclosure > .disclosure-summary .settings-row-help {
+  display: block;
+}
+.settings-row-disclosure > .disclosure-body {
+  padding: 0;
+}
+/* The form's rows sit under it as sub-rows (as Camera under Vision). */
+.settings-group-surface .settings-row-disclosure .settings-row {
+  padding-inline-start: 62px;
+  background: color-mix(in srgb, var(--surface-raised) 55%, var(--surface));
+}
+/* A folder path gets the row's whole width. */
+.migration-controls
+  .settings-row[data-layout='stacked']
+  > .settings-row-control
+  > .input {
+  flex: 1;
+  width: auto;
+}
+.migration-block {
+  margin: 0;
+  padding: 12px 16px 12px 62px;
+  background: color-mix(in srgb, var(--surface-raised) 55%, var(--surface));
 }
 .data-backup-review p,
 .data-backup-pending p,
@@ -3458,8 +3529,14 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.access-connect-start {
-  padding: 4px 0 2px;
+/* No devices yet, on its card (K). */
+.access-devices > .settings-group-surface > .inline-empty {
+  padding: 12px 16px;
+}
+/* The connect steps on their card (K). */
+.access-connect > .access-steps.settings-group-surface {
+  margin: 0;
+  padding: 16px;
 }
 .access-steps {
   display: grid;
@@ -3921,8 +3998,15 @@
   align-items: center;
 }
 .settings-tool-needs-key {
-  display: block;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
   color: var(--status-warning-text);
+}
+.settings-tool-needs-key .button.small {
+  min-height: 24px;
+  padding-inline: 6px;
 }
 
 /* ======================================================================= */
@@ -4335,6 +4419,18 @@
 .settings-folder-chip > span {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Memory › Wiki vault: the folder chip, Change… and ⋯, one height apart. */
+.settings-wiki-folder-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.settings-wiki-folder-actions > .settings-folder-chip {
+  height: var(--settings-control);
 }
 .settings-folder-chip > svg {
   flex: none;
@@ -4951,6 +5047,38 @@
 .settings-group-surface .settings-saved-catalog {
   gap: 0;
 }
+/* One empty-state size in Settings (audit #10): a quiet note, not a page
+   heading. */
+.settings-page-content .empty-state {
+  gap: 4px;
+  max-width: none;
+  margin: 0;
+  padding: 16px;
+  justify-items: start;
+  text-align: start;
+}
+.settings-page-content .empty-state > svg {
+  display: none;
+}
+.settings-page-content .empty-state > h2 {
+  margin: 0;
+  font-size: var(--type-size-label);
+  line-height: var(--type-line-label);
+  font-weight: 600;
+}
+.settings-page-content .empty-state > p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+/* A new skill's name, made from its display name (audit, Skills). */
+.skill-name-line {
+  margin: -4px 0 4px;
+}
+.skill-name-line .button.small {
+  min-height: 24px;
+  padding: 0 6px;
+}
 .settings-group-surface .settings-saved-catalog > .settings-list-toolbar {
   margin-top: -1px;
   padding: 10px 12px;
@@ -5433,6 +5561,24 @@ button.settings-mcp-server-name:hover {
 .settings-account-guide .connect-sheet {
   padding: 4px 16px 16px 62px;
 }
+/* A chat app's connect steps in their card (audit #8): one step per
+   hairline-divided block, its control in place. */
+.settings-channel-connect .connect-sheet {
+  padding: 4px 16px;
+}
+.settings-channel-connect .connect-steps {
+  gap: 0;
+}
+.settings-channel-connect .connect-steps > li {
+  padding-block: 12px;
+}
+.settings-channel-connect .connect-steps > li + li {
+  border-top: 1px solid var(--border-hairline);
+}
+.settings-channel-line {
+  margin: 0;
+  padding: 12px 16px;
+}
 .settings-account-guide .connect-steps > li + li {
   padding-top: 10px;
   border-top: 1px solid var(--border-hairline);
@@ -5511,6 +5657,24 @@ button.settings-mcp-server-name:hover {
 }
 
 /* Sandboxes (5.3.1 B4) in Settings › Data: each with its state and icon actions, then a new one. */
+/* In its card, each sandbox is a divided row, and New sandbox sits at the foot. */
+.sandbox-settings .sandbox-list {
+  gap: 0;
+  margin: 0;
+}
+.sandbox-settings .sandbox-list > .sandbox-row {
+  margin-top: -1px;
+  padding: 12px 16px;
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+  border-radius: 0;
+  background: none;
+}
+.sandbox-settings .sandbox-new-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 16px;
+}
 .sandbox-list {
   display: flex;
   flex-direction: column;
@@ -5591,18 +5755,8 @@ button.settings-mcp-server-name:hover {
   gap: var(--space-1) var(--space-2);
   margin-left: auto;
 }
-.sandbox-new {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
-}
-.sandbox-new .field {
-  width: 100%;
-}
-/* The person's sign-ins a new one may use (SB4): one switch each, all on at
-   first, read like the form's other rows rather than a raised settings form. */
-.settings-page-content .sandbox-new fieldset.sandbox-sign-ins,
+/* Try in a sandbox: the person's sign-ins a new one may use (SB4), one switch
+   each, read like the form's other rows rather than a raised settings form. */
 .sandbox-sign-ins {
   display: flex;
   flex-direction: column;
@@ -5613,7 +5767,6 @@ button.settings-mcp-server-name:hover {
   border: 0;
   background: none;
 }
-.settings-page-content .sandbox-new fieldset.sandbox-sign-ins > legend,
 .sandbox-sign-ins > legend {
   float: none;
   margin: 0 0 var(--space-1);

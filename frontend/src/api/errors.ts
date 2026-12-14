@@ -36,7 +36,9 @@ const PROVIDERS = open('models', 'Models', 'connections');
 const CUSTOM_ENDPOINTS = open('models', 'Your servers', 'custom-endpoints');
 const IMAGE_MODEL = open('models', 'Image model', 'image-model');
 const VOICE = open('voice', 'Voice settings', 'dictation');
-const READ_ALOUD = open('voice', 'Voice settings', 'read-aloud');
+// What voice still needs, installed from the card at the top of Voice.
+const VOICE_SETUP = open('voice', 'Voice settings', 'voice-setup');
+const SPEECH_MODELS = open('voice', 'Voice settings', 'speech-models');
 // Accounts and channels are apps: their fixes open the app.
 const ACCOUNTS = open('apps', 'Apps');
 const GITHUB = open('apps/github', 'GitHub');
@@ -471,7 +473,16 @@ const CATALOG: Record<string, Entry> = {
   ],
 
   // Connection and access
-  action_denied: ["This device isn't allowed to do that.", 'none'],
+  // A refusal with no sentence of its own still says where it can be done.
+  action_denied: [
+    (place) =>
+      place.kind === 'this_computer'
+        ? 'This window can only look, so it can’t do that. Open Row-Bot from its own window, or choose Open in Browser from its tray icon.'
+        : place.kind === 'hosted'
+          ? "This device isn't allowed to do that."
+          : `This device isn't allowed to do that. Do it ${place.on}.`,
+    'none',
+  ],
   sign_in_required: [
     "This window isn't signed in, so it can only look. Open Row-Bot from its app, or a sandbox from Settings › Data › Sandboxes, to change things.",
     'none',
@@ -3349,13 +3360,13 @@ const CATALOG: Record<string, Entry> = {
     (place) =>
       `The speech model Talk listens with isn't downloaded ${place.on}. Download it in Voice settings, or choose Whisper.`,
     'review',
-    VOICE,
+    SPEECH_MODELS,
   ],
   sensevoice_unavailable: [
     (place) =>
       `SenseVoice isn't ready ${place.on}. Install it in Voice settings, or choose Whisper.`,
     'review',
-    VOICE,
+    SPEECH_MODELS,
   ],
   transcript_too_large: [
     'The transcript was too long for Dictate. Try a shorter recording.',
@@ -3431,12 +3442,12 @@ const CATALOG: Record<string, Entry> = {
   whisper_model_missing: [
     'Set up a speech recognition model in Voice settings before using Dictate.',
     'review',
-    VOICE,
+    VOICE_SETUP,
   ],
   kokoro_model_missing: [
     'Read aloud needs the Kokoro voice. Install it in Voice settings.',
     'review',
-    READ_ALOUD,
+    VOICE_SETUP,
   ],
   nothing_to_read: [
     'This reply is code or a table, with nothing to read aloud.',

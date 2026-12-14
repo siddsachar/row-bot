@@ -458,6 +458,21 @@ function Detail({
     if (!control.plan && (!detail.plan || detail.plan.supported))
       void control.review('', fix.label);
   }, [detail]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A built-in way not set up yet (Google, a channel, a key tool) has little
+  // to show here: when it is the only way, it opens straight into its setup,
+  // whose Back returns to the library (audit, Apps).
+  useEffect(() => {
+    const entry = detail?.entry;
+    if (!entry || entry.kind !== 'builtin' || entry.installed) return;
+    if (search.get('fix') === '1') return;
+    // With another way to choose (Tavily's hosted server), the page stays.
+    if ((detail.about.ways ?? []).filter((way) => way.supported).length > 1)
+      return;
+    navigate(`${idPath(kind, entry.id)}&edit=1`, {
+      replace: true,
+      state: { back: kind === 'app' ? '/settings/apps' : '/settings/skills' },
+    });
+  }, [detail?.entry.id, detail?.entry.installed]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error && !detail)
     return (
       <ErrorState

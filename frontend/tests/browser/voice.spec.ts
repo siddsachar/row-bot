@@ -127,9 +127,7 @@ test('Live voice (OpenAI) runs in the voice bar, exchanges through the host and 
   const id = await newConversation(page);
   await composer(page).fill('Retain the realtime draft.');
   await page.getByRole('button', { name: 'Talk', exact: true }).click();
-  await page
-    .getByRole('menuitem', { name: 'Live voice · OpenAI Realtime' })
-    .click();
+  await page.getByRole('menuitem', { name: 'OpenAI Realtime' }).click();
   await page
     .getByRole('region', { name: 'Live voice' })
     .getByRole('button', { name: 'Start OpenAI Realtime' })

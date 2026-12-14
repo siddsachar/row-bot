@@ -1,8 +1,7 @@
 /**
  * Live voice in a chat: the mode menu's rows, and the one-time disclosure
- * said before a provider's first use (or why it can't be used yet).
+ * said before a provider's first use.
  */
-import { Link } from 'react-router-dom';
 import { X } from 'lucide-react';
 import type { LiveVoiceProvider } from '../../api/types';
 import { Button, IconButton, type MenuAction } from '../../ui/primitives';
@@ -30,6 +29,13 @@ function capital(text: string) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** "a, b and c". */
+function listed(items: string[]) {
+  return items.length > 1
+    ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+    : items.join('');
+}
+
 /** Everything that goes to the provider, and what it costs, said before Live voice is first used. */
 export function liveVoiceDisclosure(
   provider: LiveVoiceProvider,
@@ -44,29 +50,42 @@ export function liveVoiceDisclosure(
     // A front that sees images is shown the camera or screen while it is shared.
     ...(provider.shares ? ['what you share on camera or screen'] : []),
   ];
-  const what = `${sent.slice(0, -1).join(', ')} and ${sent[sent.length - 1]} go`;
+  const what = `${listed(sent)} go`;
   return `${what} to ${provider.company} while you talk. ${capital(provider.price)}, from ${provider.company}’s published prices (${provider.price_checked}), billed to your ${provider.company} key.`;
 }
 
-/** One mode-menu row per provider: its price and the date it was checked (VF5), or why it can't be used yet. */
+/**
+ * The Talk menu's Live voice rows: one short line per voice that can start
+ * (its price; the disclosure says the rest before first use), and the voices
+ * still waiting for a key folded into one "Add a Live voice" row (R28).
+ */
 export function liveVoiceActions(
   providers: LiveVoiceProvider[],
   choose: (provider: LiveVoiceProvider) => void,
+  addKey: () => void,
   disabled: boolean,
 ): MenuAction[] {
-  return providers.map((provider, index) => ({
-    label: `Live voice · ${provider.label}`,
-    description: provider.available
-      ? `${capital(provider.price)} (prices checked ${provider.price_checked}) · audio goes to ${provider.company}`
-      : `Needs your ${provider.company} API key`,
-    // A provider without a key still opens, to say where the key goes.
-    disabled: disabled && provider.available,
-    separatorBefore: index === 0,
+  const ready = providers.filter((provider) => provider.available);
+  const keyless = providers.filter((provider) => !provider.available);
+  const rows: MenuAction[] = ready.map((provider) => ({
+    label: provider.label,
+    description: `Live voice · ${provider.price}`,
+    disabled,
     onSelect: () => choose(provider),
   }));
+  if (keyless.length)
+    rows.push({
+      label: 'Add a Live voice',
+      description:
+        keyless.length === 1
+          ? `${keyless[0].label} needs your ${keyless[0].company} API key`
+          : `${listed(keyless.map((provider) => provider.label))} need an API key`,
+      onSelect: addKey,
+    });
+  return rows.map((row, index) => ({ ...row, separatorBefore: index === 0 }));
 }
 
-/** The panel shown before a provider's first use, or when it has no key. */
+/** The panel shown before a provider's first use. */
 export function LiveVoiceDisclosure(props: {
   provider: LiveVoiceProvider;
   incognito?: boolean;
@@ -87,23 +106,16 @@ export function LiveVoiceDisclosure(props: {
         </IconButton>
       </div>
       <p role="note">{liveVoiceDisclosure(provider, props.incognito)}</p>
-      {provider.available ? (
-        <Button
-          variant="primary"
-          disabled={props.disabled}
-          onClick={() => {
-            remember(provider.id);
-            props.onStart();
-          }}
-        >
-          Start {provider.label}
-        </Button>
-      ) : (
-        <p className="voice-state-reason">
-          Add your {provider.company} API key in{' '}
-          <Link to="/settings/models#providers-api">Providers</Link> to use it.
-        </p>
-      )}
+      <Button
+        variant="primary"
+        disabled={props.disabled}
+        onClick={() => {
+          remember(provider.id);
+          props.onStart();
+        }}
+      >
+        Start {provider.label}
+      </Button>
     </section>
   );
 }

@@ -26,6 +26,7 @@ import {
 } from '../../ui/primitives';
 import { humanizeToken } from '../../ui/format';
 import MemoryImportDialog from '../knowledge/MemoryImportDialog';
+import { SettingsItem } from './anatomy';
 import {
   memoryImportIO,
   plural,
@@ -326,16 +327,12 @@ export function MigrationControls({
   }
 
   return (
-    <div className="stack" aria-label="Migration controls">
-      <p>
-        Scan without changes, then select what to import. Source files stay in
-        place.
-      </p>
-      {/* One field per line: folder paths are long, and three side by side
-          cut their placeholders off. */}
-      <div className="stack migration-fields">
-        <label>
-          Source app
+    <div className="migration-controls" aria-label="Migration controls">
+      {/* Card rows; a folder path gets the row's whole width, as three side
+          by side cut their placeholders off. */}
+      <SettingsItem
+        label="Source app"
+        control={
           <Select
             value={provider}
             onChange={(event) => {
@@ -347,9 +344,27 @@ export function MigrationControls({
             <option value="hermes">Hermes Agent</option>
             <option value="openclaw">OpenClaw</option>
           </Select>
-        </label>
-        <label>
-          Source folder
+        }
+      />
+      <SettingsItem
+        label="Source folder"
+        layout="stacked"
+        help={
+          usingChosen ? (
+            <span role="status">Using the folder you chose.</span>
+          ) : (
+            usual && (
+              <span role="status">
+                {usual.found
+                  ? `Found ${usual.label} in ${usual.place}. Leave Source folder empty to use it.`
+                  : canBrowse && owner.pick
+                    ? `${usual.label} isn't in its usual folder. Browse for it, or enter the folder it uses.`
+                    : `${usual.label} isn't in its usual folder. Enter the folder it uses.`}
+              </span>
+            )
+          )
+        }
+        control={
           <Input
             value={source}
             onChange={(event) => {
@@ -365,18 +380,25 @@ export function MigrationControls({
                   : 'Absolute path to the old app folder'
             }
           />
-        </label>
-        {canBrowse && owner.pick && !usual?.found && (
-          <Button
-            className="migration-browse"
-            disabled={busy || !!pending}
-            onClick={() => void browse()}
-          >
-            <FolderOpen size={16} aria-hidden /> Browse…
-          </Button>
-        )}
-        <label>
-          Target folder
+        }
+        trailing={
+          canBrowse &&
+          owner.pick &&
+          !usual?.found && (
+            <Button
+              className="migration-browse"
+              disabled={busy || !!pending}
+              onClick={() => void browse()}
+            >
+              <FolderOpen size={16} aria-hidden /> Browse…
+            </Button>
+          )
+        }
+      />
+      <SettingsItem
+        label="Target folder"
+        layout="stacked"
+        control={
           <Input
             value={target}
             onChange={(event) => {
@@ -385,47 +407,45 @@ export function MigrationControls({
             }}
             placeholder="Current Row-Bot data folder"
           />
-        </label>
-      </div>
-      {usingChosen ? (
-        <p className="muted" role="status">
-          Using the folder you chose.
+        }
+      />
+      <SettingsItem
+        label="Include API keys and tokens"
+        layout="inline"
+        bind={false}
+        control={
+          <Toggle
+            label="Include API keys and tokens"
+            checked={includeSecrets}
+            onChange={(event) => {
+              setIncludeSecrets(event.target.checked);
+              clearPreview();
+            }}
+          />
+        }
+      />
+      <SettingsItem
+        label="Scan the folders"
+        help="Nothing changes yet: you then pick what to import. Source files stay in place."
+        bind={false}
+        control={
+          <Button
+            disabled={
+              (!source.trim() && !useUsual && !usingChosen) || busy || !!pending
+            }
+            onClick={() => void scan()}
+          >
+            <FolderSearch size={16} aria-hidden /> Scan folders
+          </Button>
+        }
+      />
+      {error && (
+        <p role="alert" className="settings-divided migration-block">
+          {error}
         </p>
-      ) : (
-        usual && (
-          <p className="muted" role="status">
-            {usual.found
-              ? `Found ${usual.label} in ${usual.place}. Leave Source folder empty to use it.`
-              : canBrowse && owner.pick
-                ? `${usual.label} isn't in its usual folder. Browse for it, or enter the folder it uses.`
-                : `${usual.label} isn't in its usual folder. Enter the folder it uses.`}
-          </p>
-        )
       )}
-      <div className="check-field">
-        <span>Include API keys and tokens</span>
-        <Toggle
-          label="Include API keys and tokens"
-          checked={includeSecrets}
-          onChange={(event) => {
-            setIncludeSecrets(event.target.checked);
-            clearPreview();
-          }}
-        />
-      </div>
-      <div className="actions">
-        <Button
-          disabled={
-            (!source.trim() && !useUsual && !usingChosen) || busy || !!pending
-          }
-          onClick={() => void scan()}
-        >
-          <FolderSearch size={16} aria-hidden /> Scan folders
-        </Button>
-      </div>
-      {error && <p role="alert">{error}</p>}
       {pending && (
-        <div role="status" className="stack">
+        <div role="status" className="stack settings-divided migration-block">
           <p>
             Migration may be running. Check the original command before starting
             another.
@@ -451,7 +471,10 @@ export function MigrationControls({
         </div>
       )}
       {preview && (
-        <div className="stack surface" aria-label="Migration preview">
+        <div
+          className="stack settings-divided migration-block"
+          aria-label="Migration preview"
+        >
           <p role="status">
             {preview.summary.total} items found; {selected.length} selected.
             Scanning made no changes.
@@ -534,7 +557,7 @@ export function MigrationControls({
         <div
           role="alertdialog"
           aria-label="Confirm migration"
-          className="surface stack"
+          className="stack settings-divided migration-block"
         >
           <h4>Confirm migration</h4>
           <p>
@@ -554,7 +577,7 @@ export function MigrationControls({
         </div>
       )}
       {receipt && (
-        <div role="status" className="surface stack">
+        <div role="status" className="stack settings-divided migration-block">
           <h4>
             {receipt.status === 'completed'
               ? 'Migration complete'

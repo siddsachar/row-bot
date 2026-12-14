@@ -1,6 +1,9 @@
 import { SandboxSettings } from './SandboxSettings';
 import { StorageSettings } from './StorageSettings';
-import BuddySurface, { BuddyStatusCard } from '../buddy/BuddySurface';
+import BuddySurface, {
+  BuddyNeedsChat,
+  BuddyStatusCard,
+} from '../buddy/BuddySurface';
 import { Lightbulb } from 'lucide-react';
 import { usePhone } from '../../ui/on-your-computer';
 import { PhoneLinkRow } from './PhoneSettingsList';
@@ -23,7 +26,7 @@ import {
 import { useClientState, useOnThisComputer, useRuntime } from '../../runtime';
 import type { SettingsSnapshot } from '../../api/types';
 import { clientError } from '../../api/errors';
-import { Button, EmptyState, ErrorState, Skeleton } from '../../ui/primitives';
+import { Button, ErrorState, Skeleton } from '../../ui/primitives';
 import { ModalTask } from '../../ui/overlays';
 import {
   AGENT_PROFILE_SETTINGS,
@@ -92,6 +95,7 @@ import {
   DreamCycleGroup,
   StartPublicLink,
   ToolConfigurationSnapshot,
+  ToolOffering,
   ToolSettingsUnreadable,
   TrackerDangerAction,
   UtilitiesSnapshotPanel,
@@ -563,9 +567,7 @@ export default function SettingRoute() {
                 initialPrompt={settingsSnapshot?.buddy.hatch_prompt}
               />
             ) : (
-              <EmptyState title="Open a conversation for Buddy">
-                Buddy uses that conversation’s current profile and approvals.
-              </EmptyState>
+              <BuddyNeedsChat />
             )}
           </>
         ) : leaf.id === 'learning' ? (
@@ -872,6 +874,12 @@ export default function SettingRoute() {
               key={`tool-catalog:${session}`}
               load={controller.cachedTools}
             />
+            {settingsSnapshot && mutation && (
+              <ToolOffering
+                snapshot={settingsSnapshot.tools}
+                mutation={mutation}
+              />
+            )}
           </>
         ) : leaf.id === 'knowledge' ? (
           // B264: settings only; memories are browsed and edited in Knowledge.
