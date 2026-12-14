@@ -1729,3 +1729,38 @@ def test_a_mistral_reasoning_reply_without_streaming_keeps_its_answer_and_thinki
 
     assert reply.content == "Example Domain."
     assert reply.additional_kwargs["reasoning_content"] == "Check the page."
+
+
+# OpenRouter's answer for a request over a model's window, its upstream's reply kept in metadata (F2), a secret added.
+UPSTREAM_TOO_LONG = {"error": {
+    "message": "Provider returned error", "code": 400,
+    "metadata": {"raw": json.dumps({"message": "Invalid request", "type": "Bad Request", "code": 400,
+                                    "key": "sk-or-v1-" + "a" * 48,
+                                    "details": {"type": "context_length", "limit": 1048576, "actual": 1055622}},
+                                   separators=(",", ":")),
+                 "provider_name": "CoreWeave", "is_byok": False}},
+    "user_id": "user_fixture"}
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["invoke", "stream"])
+def test_a_routers_provider_error_keeps_the_upstream_reason_and_reads_as_too_long(stream):
+    """F2: the error kept only "Provider returned error", so a request over the window ended the run unrecovered."""
+    from row_bot import agent
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json=UPSTREAM_TOO_LONG)
+
+    model = ChatOpenAICompatible(model_name="deepseek/deepseek-v4.1-flash", base_url="http://127.0.0.1:9/v1",
+                                 endpoint={"display_name": "row-bot run"},
+                                 http_client=httpx.Client(transport=httpx.MockTransport(answer)))
+    with pytest.raises(RuntimeError) as raised:
+        list(model.stream([HumanMessage(content="hi")])) if stream else model.invoke([HumanMessage(content="hi")])
+
+    message = str(raised.value)
+    assert 'Provider returned error ⟦upstream CoreWeave: {"message":"Invalid request"' in message
+    assert '"details":{"type":"context_length","limit":1048576,"actual":1055622}' in message
+    assert "sk-or-v1-" not in message and "user_fixture" not in message
+    assert agent._is_context_overflow_error(raised.value), "Row-Bot's overflow recovery takes it"
+    shown = agent._friendly_api_error(message)
+    assert shown.startswith("⚠️ Context too long")
+    assert '"limit":1048576,"actual":1055622' in shown, "the provider's own reason stays in the last word"

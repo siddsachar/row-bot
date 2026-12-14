@@ -8,6 +8,7 @@ in that window did nothing, and a spoken yes was dropped (13 Dec).
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -37,8 +38,9 @@ def test_an_approval_answered_while_its_turn_is_still_ending_resumes_once_it_has
         yield from fake.resume(*args, **kwargs)
         resumed.set()
 
-    accepted = submit(platform, fake, "ending")
-    platform.stream_factory, platform.resume_factory = stream, resume
+    # The wrappers are the run's factories from the start: swapped in after submit, a run that read its factory
+    # first ran the bare script and never paused (CI, 13 Dec).
+    accepted = submit(platform, SimpleNamespace(stream=stream, resume=resume), "ending")
     first = platform.registry.get(accepted["execution_id"])
     assert asked.wait(10)
     assert not first.producer_done.is_set()
@@ -74,8 +76,9 @@ def test_a_chat_app_s_approve_in_that_window_goes_on_the_same_way(platform, monk
         yield from fake.resume(*args, **kwargs)
         resumed.set()
 
-    accepted = submit(platform, fake, "ending-channel")
-    platform.stream_factory, platform.resume_factory = stream, resume
+    # The wrappers are the run's factories from the start: swapped in after submit, a run that read its factory
+    # first ran the bare script and never paused (CI, 13 Dec).
+    accepted = submit(platform, SimpleNamespace(stream=stream, resume=resume), "ending-channel")
     first = platform.registry.get(accepted["execution_id"])
     assert asked.wait(10)
     with tasks._get_conn() as conn:
