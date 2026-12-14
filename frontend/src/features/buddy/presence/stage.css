@@ -263,6 +263,14 @@ html[data-surface] #root {
   overflow: hidden;
   background: var(--surface);
 }
+.pill-buddy {
+  display: grid;
+  place-items: center;
+}
+.pill-buddy .buddy-avatar-frame {
+  width: 100%;
+  height: 100%;
+}
 .pill-text {
   flex: 1;
   min-width: 0;
