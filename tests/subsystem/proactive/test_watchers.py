@@ -224,6 +224,18 @@ def test_dates_said_in_chat_become_moments_from_the_memorys_words(monkeypatch):
     assert watcher.recheck(moment, at("2026-12-14 12:00")) is False, "the memory now says another day"
 
 
+
+@pytest.mark.parametrize("maya,insurance", [
+    ("Maya's birthday is 19 December", "car insurance renews 16 December"),  # As the clip's memories said it.
+    ("Maya's birthday: 19 Dec", "Car insurance renewal on December 16th"),
+])
+def test_dates_said_tersely_still_become_moments(monkeypatch, maya, insurance):
+    remember(monkeypatch, ("Maya", maya, "2026-12-14 09:36"), ("Car insurance renewal", insurance, "2026-12-14 09:37"))
+
+    found, _cursor = DatesWatcher(MemorySource()).scan({}, at("2026-12-14 12:00"))
+    assert [candidate.title for candidate in found] == [
+        "Maya's birthday is on Saturday 19 December", "Car insurance renewal: renewal on Wednesday 16 December"]
+
 def test_a_date_property_wins_over_the_memorys_words(monkeypatch):
     remember(monkeypatch, ("Maya", "Maya's birthday is on 19 December.", "2026-12-14 09:36"))
     from row_bot import knowledge_graph
