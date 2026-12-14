@@ -284,3 +284,19 @@ def test_a_header_longer_than_its_chip_is_shortened_not_refused(header, chip):
     [question] = questions.normalize([{"header": header, "question": "When should it go out?",
                                        "options": [{"label": "10:30"}, {"label": "16:00"}]}])
     assert question["header"] == chip
+
+
+def test_the_model_is_told_every_choice_is_picked_as_it_is_and_typing_goes_in_other() -> None:
+    """R30, then 5.5.1 S4: a card offers no box to type in beside an option, so an option or question asking the
+    person to type ("Add your city or neighborhood if you'd like restaurant suggestions") can't be answered. Once
+    the rule was on the options alone, the ask moved into each option's description and the question."""
+    from row_bot.questions import build_tool
+
+    schema = build_tool().tool_call_schema.model_json_schema()
+    question = schema["$defs"]["_Question"]["properties"]
+    option = schema["$defs"]["_Option"]["properties"]
+
+    assert "picking" in question["question"]["description"]
+    assert "picking" in option["description"]["description"]
+    rule = question["options"]["description"]
+    assert "type, add or include" in rule and "Other…" in rule

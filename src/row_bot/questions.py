@@ -354,16 +354,18 @@ DESCRIPTION = (
 
 class _Option(BaseModel):
     label: str
-    description: str = ""  # one line
+    description: str = Field(default="", description="One line: what picking it means.")
 
 
 class _Question(BaseModel):
     header: str = Field(description=f"Chip, max {HEADER_CHARS} chars.")
-    question: str
+    question: str = Field(description="Answered by picking an option.")
     # Each option is picked as it is: one asking them to type ("Type your country and max budget") had no box
-    # to type in (R30). They write their own words in the card's "Other…".
-    options: list[_Option] = Field(description=f"{MIN_OPTIONS}-{MAX_OPTIONS}, recommended first; no \"Other\" or "
-                                               "\"Type X\" option: they may write their own or skip.")
+    # to type in (R30), and after that rule moved to labels the ask moved to descriptions and the question ("Add
+    # your city if you'd like restaurant suggestions", 5.5.1 S4). They write their own words in the card's "Other…".
+    options: list[_Option] = Field(description=f"{MIN_OPTIONS}-{MAX_OPTIONS}, recommended first, each picked as it "
+                                               "is: no \"Other\", none asks them to type, add or include anything "
+                                               "(they write their own in Other…).")
     multi_select: bool = False
 
 
