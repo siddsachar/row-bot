@@ -286,14 +286,14 @@ test('Settings groups list every page, and search finds pages and rows', async (
   await expect(google).toBeVisible();
   await google.focus();
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(new RegExp(`${settingsPath('apps/google')}$`));
-  // The app page has its own "Settings" group, so look for the way itself.
+  // Google isn't set up in the fixture, so its app opens straight into its setup.
+  await expect(page).toHaveURL(
+    new RegExp(
+      `${settingsPath('apps/item')}\\?id=builtin%3Aaccount%3Agoogle&edit=1$`,
+    ),
+  );
   await expect(
-    page.getByRole('heading', {
-      name: 'Google account',
-      exact: true,
-      level: 3,
-    }),
+    page.getByRole('heading', { name: 'Connect Google', exact: true }),
   ).toBeVisible();
   await search.fill('dream');
   await navigation
