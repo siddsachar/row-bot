@@ -100,6 +100,28 @@ def test_a_sandbox_is_saved_while_windows_briefly_holds_its_file_open(home, monk
     assert not list(sandboxes.sandboxes_root().glob("*/*.part"))
 
 
+@pytest.mark.parametrize("winerror", [5, 32])
+def test_a_sandbox_read_while_its_file_is_being_replaced_is_still_there(home, monkeypatch, winerror):
+    """Windows refuses opening sandbox.json while a save replaces it (CI, 14 Dec: a starting sandbox's wait read
+    it as gone): the read tries again, so the sandbox is found and a change made then is kept."""
+    made = sandboxes.create("Shop", "shop")
+    real_read, refused = Path.read_text, []
+
+    def held(self, *args, **kwargs):
+        if self.name == "sandbox.json" and len(refused) < 2:
+            refused.append(self)
+            denied = PermissionError(13, "Access is denied")
+            denied.winerror = winerror
+            raise denied
+        return real_read(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", held)
+    assert sandboxes.get(made.sandbox_id).name == "Shop"
+    refused.clear()
+    sandboxes._set(made.sandbox_id, problem="checked")
+    assert len(refused) == 2 and sandboxes.get(made.sandbox_id).problem == "checked"
+
+
 def test_a_sandbox_gets_none_of_this_row_bots_keys_settings_or_folders(home):
     sandbox = sandboxes.create("Demo shop", "shop")
     env = sandboxes.environment(sandbox, 51234, "x" * 43, base={
