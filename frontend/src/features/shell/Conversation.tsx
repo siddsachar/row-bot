@@ -38,6 +38,17 @@ import {
   useShellSettled,
 } from '../../shell-settled';
 import { useOverlay } from '../../ui/overlays';
+import { useTouchFirst } from '../../ui/use-media';
+import {
+  applyComposerEdit,
+  enterEdit,
+  htmlToMarkdown,
+  inCodeBlock,
+  isModifierKey,
+  KEEP,
+  tabEdit,
+  wrapCode,
+} from './composer-markdown';
 import {
   Button,
   Hint,
@@ -198,6 +209,7 @@ import {
   providerSheetPath,
   splitModelLabel,
 } from './model-choices';
+import { voiceReasons } from './voice-reasons';
 
 const EMPTY_ROWS: readonly TranscriptRow[] = [];
 const CONTEXT_HIDDEN_KEY = 'row-bot.context-hidden.v1';
@@ -426,8 +438,8 @@ export default function Conversation({
     dictate: false,
     talk: false,
     live: [],
-    dictateReason: 'Voice capability is unavailable.',
-    talkReason: 'Voice capability is unavailable.',
+    dictateReason: voiceReasons.checking,
+    talkReason: voiceReasons.checking,
   });
   // Read once per settled server identity, once the first screen is up, so
   // it never competes with open, subscribe or the conversation's reads (B29).
@@ -450,11 +462,9 @@ export default function Conversation({
             dictateReason:
               value.reason === 'available'
                 ? 'Dictate'
-                : 'Dictation is unavailable on this host.',
+                : voiceReasons.dictateOff,
             talkReason:
-              value.talk_reason === 'available'
-                ? 'Talk'
-                : 'Talk is unavailable on this host.',
+              value.talk_reason === 'available' ? 'Talk' : voiceReasons.talkOff,
           });
       })
       .catch(() => {
@@ -464,8 +474,8 @@ export default function Conversation({
             dictate: false,
             talk: false,
             live: [],
-            dictateReason: 'Voice capability could not be read.',
-            talkReason: 'Voice capability could not be read.',
+            dictateReason: voiceReasons.unread,
+            talkReason: voiceReasons.unread,
           });
       });
     return () => abort.abort();
@@ -754,6 +764,9 @@ export default function Conversation({
   const wasHistory = useRef(false);
   const [showLatest, setShowLatest] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  // Escape lets the next Tab leave the composer, even in a list or code block.
+  const composerTabReleased = useRef(false);
+  const touchFirst = useTouchFirst();
   const slashPaletteRef = useRef<SlashPaletteHandle>(null);
   const mentionPaletteRef = useRef<SlashPaletteHandle>(null);
   const [composerCursor, setComposerCursor] = useState(0);
@@ -2061,8 +2074,12 @@ export default function Conversation({
   // short request to this composer, which sends it with its model and write
   // targets, queued behind a running turn like any other message.
   // The composer can take a request from a panel or a reply button now (no turn or send in flight).
+  // A turn in flight counts: the server refuses a new message until it ends, and a product card's
+  // Compare pressed mid-answer left "Row-Bot is still answering" standing after it (R30).
   const promptReady = Boolean(
     id &&
+    !running &&
+    generation?.status !== 'waiting_approval' &&
     historyReady &&
     state.status === 'ready' &&
     sendActionReady &&
@@ -2972,6 +2989,8 @@ export default function Conversation({
     continueWith: () =>
       send("It's connected now. Please continue with my request."),
     notNow: () => send('Not now. Carry on without it.'),
+    computerUseReady: () =>
+      send('Computer use is set up now. Please continue with my request.'),
   };
   // Retry and Send again resend the last message as it was (its words and
   // its files, never the files' names as text, B136), marked a retry so the server runs it again in place. A follow-up note is
@@ -4011,7 +4030,9 @@ export default function Conversation({
                 >
                   {lastSpeaker !== 'user' && <TurnMarker role="user" />}
                   <div className="transcript-content">
-                    <div className="message-text">{pending.text}</div>
+                    <div className="message-text">
+                      <SafeMarkdown text={pending.text} />
+                    </div>
                     <small className="message-delivery-state">
                       Awaiting confirmation
                     </small>
@@ -4508,8 +4529,11 @@ export default function Conversation({
                         ? 'Message'
                         : 'Message Row-Bot…'
                 }
+                enterKeyHint={touchFirst ? 'enter' : 'send'}
                 aria-describedby={
-                  composerStateReason ? 'message-composer-state' : undefined
+                  composerStateReason
+                    ? 'message-composer-state message-composer-keys'
+                    : 'message-composer-keys'
                 }
                 onChange={(e) => {
                   controller.setDraft(id, {
@@ -4527,7 +4551,28 @@ export default function Conversation({
                   // A pasted screenshot or copied files attach; text pastes
                   // as text (parity row 1).
                   const files = Array.from(e.clipboardData?.files ?? []);
-                  if (!files.length) return;
+                  if (!files.length) {
+                    // Formatted text from a page or document keeps its
+                    // structure as Markdown; code and plain text paste as is.
+                    const field = e.currentTarget;
+                    const markdown = inCodeBlock(
+                      field.value,
+                      field.selectionStart,
+                    )
+                      ? null
+                      : htmlToMarkdown(
+                          e.clipboardData?.getData('text/html') ?? '',
+                        );
+                    if (markdown === null) return;
+                    e.preventDefault();
+                    applyComposerEdit(field, {
+                      from: field.selectionStart,
+                      to: field.selectionEnd,
+                      insert: markdown,
+                      caret: field.selectionStart + markdown.length,
+                    });
+                    return;
+                  }
                   if (!e.clipboardData.getData('text/plain'))
                     e.preventDefault();
                   if (!attachBlocked)
@@ -4561,14 +4606,14 @@ export default function Conversation({
                     editMessage(lastUserText);
                     return;
                   }
-                  if (
-                    e.key === 'Enter' &&
-                    !e.shiftKey &&
-                    !e.metaKey &&
-                    !e.ctrlKey &&
-                    !e.nativeEvent.isComposing
-                  ) {
-                    e.preventDefault();
+                  if (e.nativeEvent.isComposing) return;
+                  const field = e.currentTarget;
+                  const typed = {
+                    text: field.value,
+                    start: field.selectionStart,
+                    end: field.selectionEnd,
+                  };
+                  const submit = () => {
                     if (!isRunning) send();
                     else if (
                       draft.text.trim() &&
@@ -4576,7 +4621,56 @@ export default function Conversation({
                       !sendBlocked
                     )
                       void action('conversation.steer');
+                  };
+                  if (e.key === 'Escape') {
+                    composerTabReleased.current = true;
+                    return;
                   }
+                  if (
+                    e.key === 'Tab' &&
+                    !e.altKey &&
+                    !e.ctrlKey &&
+                    !e.metaKey
+                  ) {
+                    if (composerTabReleased.current) {
+                      composerTabReleased.current = false;
+                      return;
+                    }
+                    const edit = tabEdit(typed, e.shiftKey);
+                    if (edit === null) return;
+                    e.preventDefault();
+                    if (edit !== KEEP) applyComposerEdit(field, edit);
+                    return;
+                  }
+                  if (!isModifierKey(e.key))
+                    composerTabReleased.current = false;
+                  if (e.key === '`' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+                    const edit = wrapCode(typed);
+                    if (edit) {
+                      e.preventDefault();
+                      applyComposerEdit(field, edit);
+                    }
+                    return;
+                  }
+                  if (e.key !== 'Enter' || e.altKey) return;
+                  if (e.metaKey || e.ctrlKey) {
+                    // Ctrl/Cmd+Enter sends from anywhere, a list or code block too.
+                    if (e.shiftKey) return;
+                    e.preventDefault();
+                    submit();
+                    return;
+                  }
+                  if (e.shiftKey) return;
+                  const edit = enterEdit(typed);
+                  if (edit) {
+                    e.preventDefault();
+                    applyComposerEdit(field, edit);
+                    return;
+                  }
+                  // On a phone or touch tablet, Return adds a line; Send sends.
+                  if (touchFirst) return;
+                  e.preventDefault();
+                  submit();
                 }}
               />
               {composerSnapshot && (
@@ -4822,6 +4916,11 @@ export default function Conversation({
                 </div>
               </div>
             </div>
+            <p id="message-composer-keys" className="visually-hidden">
+              {touchFirst
+                ? 'Return adds a line; use Send to send.'
+                : 'Enter sends; Shift+Enter adds a line. In a list or code block, Tab indents; Escape, then Tab, moves on.'}
+            </p>
             {composerStateReason && (
               <p
                 id="message-composer-state"

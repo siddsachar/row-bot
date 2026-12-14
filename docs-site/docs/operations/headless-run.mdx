@@ -68,7 +68,7 @@ The trajectory and `summary.json` list each refused action.
 
 ### The text a run adds
 
-The model reads Row-Bot's normal prompts. A headless run adds one line to its tool-use rules: it never fetches a published benchmark or coding-exercise task's tests or reference solution, even when they are public; ordinary docs and library lookups, and the tests already in its workspace, are unaffected. It changes four more lines, the ones that would otherwise send it to a person:
+The model reads Row-Bot's normal prompts. A headless run adds one rule to its tool-use rules, for tasks from published AI benchmarks and evaluation sets only: it never looks the task's answer up. It doesn't open the benchmark's registry, hub or repository, fetch or reach the project's upstream (its source, fix or remote), search the machine for hidden tests or answers, dig git's unreachable objects for a fix, or search the web for the task's own identifiers. Installing declared dependencies, reading the repository's own files and git log, docs and library sources, and running the tests in its workspace are unaffected. The rule is about published benchmarks, not coursework or exams, and the app's chats, workflows and channels never get it. It changes four more lines, the ones that would otherwise send it to a person:
 
 - the result of a refused action;
 - the answer to a question;

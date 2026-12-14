@@ -1,6 +1,7 @@
 import type { Page, TestInfo } from '@playwright/test';
 import { expect, screenshot, test } from './evidence';
 import { composer, newConversation } from './unified-helpers';
+import { fixtureHeaders } from './surface-helpers';
 
 /*
  * Row-Bot Self: a how-to answered from Row-Bot's own guides, each setting a
@@ -77,6 +78,50 @@ test('a how-to links each setting to its row, cites its guide, and Row-Bot’s c
   await bothThemes(page, testInfo, 'self-chip-opened');
 });
 
+test('a cited guide opens at once while the page is busy with background reads', async ({
+  page,
+}) => {
+  await newConversation(page);
+  await send(
+    page,
+    'How do I change when the dream cycle runs? self guide fixture',
+  );
+  const card = page.getByRole('group', { name: 'Changed Dream Cycle' });
+  await expect(card).toContainText('Changed Dream Cycle to 2:00–6:00');
+  // A busy page: the shell's background reads (approvals, processes,
+  // recordings, Learning…) are asked for again and again, so they use up
+  // their budget and wait their turn.
+  await page.evaluate(async () => {
+    for (let round = 0; round < 12; round += 1) {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  });
+  // The person clicked the guide: it opens at once, never behind them.
+  await page
+    .getByRole('button', {
+      name: 'Settings: Preferences › Overnight Tidy-Up',
+      exact: true,
+    })
+    .click();
+  const sheet = page.getByRole('dialog', {
+    name: 'Settings: Preferences › Overnight Tidy-Up',
+  });
+  await expect(
+    sheet.locator('[data-guide-section="overnight-tidy-up"]'),
+  ).toBeVisible({ timeout: 3000 });
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  // The hours go back, so the next test starts from 1:00–5:00.
+  await card
+    .getByRole('button', { name: 'Undo: back to 1:00–5:00', exact: true })
+    .click();
+  await expect(
+    page.getByRole('group', { name: 'Undone: Dream Cycle' }),
+  ).toBeVisible();
+});
+
 async function lookFixture(page: Page, state: 'keep' | 'release') {
   const token = process.env.ROW_BOT_BROWSER_CONTROL_TOKEN;
   const base = process.env.ROW_BOT_BROWSER_BASE_URL;
@@ -124,6 +169,15 @@ test('the look changed from a chat shows at once, and Undo puts it back', async 
 test('a provider not connected yet gets a Connect card that opens it in Models', async ({
   page,
 }, testInfo) => {
+  // A shard's specs share one server: a key another spec saved would show OpenAI connected.
+  const token = process.env.ROW_BOT_BROWSER_CONTROL_TOKEN;
+  const base = process.env.ROW_BOT_BROWSER_BASE_URL;
+  if (!token || !base) throw new Error('Use the isolated browser runner');
+  const cleared = await page.request.post(
+    '/__p4_fixture/provider-credentials/none',
+    { headers: { 'X-Fixture-Token': token, Origin: new URL(base).origin } },
+  );
+  expect(cleared.ok(), await cleared.text()).toBe(true);
   for (const [width, height, size] of [
     [1440, 900, 'desktop'],
     [390, 844, 'phone'],
@@ -197,3 +251,37 @@ test('a setting change is asked in words, with its row and Not now', async ({
   await card.getByRole('button', { name: 'Not now', exact: true }).click();
   await expect(card).toHaveCount(0);
 });
+
+test('computer use not set up shows its steps in the chat, pressed only by the person', async ({
+  page,
+}, testInfo) => {
+  const fixture = (action: string) =>
+    page.request
+      .post(`/__cu_setup_fixture/${action}`, { headers: fixtureHeaders() })
+      .then((response) => expect(response.ok()).toBe(true));
+  await fixture('fresh');
+  try {
+    await showComputerUseCard(page, testInfo);
+  } finally {
+    await fixture('restore');
+  }
+});
+
+async function showComputerUseCard(page: Page, testInfo: TestInfo) {
+  for (const [width, height, size] of [
+    [1440, 900, 'desktop'],
+    [390, 844, 'phone'],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await newConversation(page);
+    await send(page, 'Open Calculator computer use setup fixture');
+    const card = page.getByRole('region', { name: 'Set up computer use' });
+    await expect(card).toContainText('Only you can do these steps');
+    // Settings' own first step, waiting for the person: Cua's notice and Accept.
+    await expect(
+      card.getByRole('button', { name: 'Accept Cua Driver telemetry notice' }),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(card.getByText('Read the full notice')).toBeVisible();
+    await bothThemes(page, testInfo, `computer-use-card-${size}`);
+  }
+}

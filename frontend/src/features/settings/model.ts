@@ -725,10 +725,24 @@ export const settingsRows: SettingsRow[] = [
   },
   {
     leaf: 'system',
+    anchor: 'approval-level',
+    label: 'Approval level',
+    keywords:
+      'approvals ask auto hands-off block shield per chat autonomy default level reviewer',
+  },
+  {
+    leaf: 'system',
     anchor: 'install-stats',
     label: 'Install stats',
     keywords:
       'share install stats privacy telemetry statistics analytics install count delete what was sent',
+  },
+  {
+    leaf: 'system',
+    anchor: 'connection-checks',
+    label: 'Check connections every hour',
+    keywords:
+      'hourly connection checks network diagnosis monitor internet providers accounts privacy',
   },
   {
     leaf: 'system',
@@ -818,7 +832,7 @@ export const settingsRows: SettingsRow[] = [
   // Learning's rows come last, so a search that also finds another page's
   // row ("skills", "model", "limit") lists that page's row first.
   {
-    leaf: 'learning',
+    leaf: 'skills',
     anchor: 'identity.self_improvement_enabled',
     label: 'Create skills while chatting',
     keywords: 'learn new skills self-improvement improve',

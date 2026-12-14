@@ -7588,6 +7588,11 @@ class PageFrame(WireModel):
     page: PageView
 
 
+class AttachmentFrame(WireModel):
+    """A PDF attachment's preview address, framed only by Row-Bot's own pages (Safari, 5.5.1)."""
+    frame_url: Annotated[str, StringConstraints(pattern=r"^/api/v1/attachment-frames/[0-9a-f]{32}$")]
+
+
 class PageStateWrite(WireModel):
     """The page's whole new state (an object, up to 256 KB), from its bridge."""
     state: dict[str, Any]
@@ -10909,6 +10914,8 @@ class TraceSpecialization(WireModel):
         "row_bot_sandbox",
         # What a sandbox said back to a send or answer: quoted on its own card, under the sandbox's name.
         "sandbox_reply",
+        # Computer use's setup steps, each the person's own click: the card asked for when it isn't set up.
+        "computer_use_setup",
     ]
     skill_id: str = Field(default="", max_length=180)
     display_name: str = Field(default="", max_length=180)

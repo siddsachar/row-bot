@@ -28,11 +28,13 @@ function show(
     outcome: 'deleted',
     snapshot: { ...value, enabled: false, can_delete: false },
   }),
+  connectionChecks?: PrivacyIo['connectionChecks'],
 ) {
   const io = {
     load: vi.fn(async () => value),
     choose: vi.fn(async (enabled: boolean) => ({ ...value, enabled })),
     remove: vi.fn(remove),
+    connectionChecks,
   };
   render(
     <MemoryRouter>
@@ -122,6 +124,36 @@ it('names the set-up that turned install stats off, with no switch', async () =>
   expect(
     screen.queryByRole('switch', { name: 'Share install stats' }),
   ).toBeNull();
+});
+
+it('turns hourly connection checks off here, moved from Monitor (audit #9)', async () => {
+  const set = vi.fn(async (enabled: boolean) => enabled);
+  show(sent, undefined, { load: vi.fn(async () => true), set });
+  const privacy = screen.getByRole('region', { name: 'Privacy' });
+  const hourly = await within(privacy).findByRole('switch', {
+    name: 'Check connections every hour',
+  });
+  expect(hourly).toBeChecked();
+  expect(hourly).toHaveAccessibleDescription(
+    'Contacts the internet (1.1.1.1), Ollama, your providers and your accounts. Off, they run only when you choose Run diagnosis in Monitor.',
+  );
+  fireEvent.click(hourly);
+  expect(set).toHaveBeenCalledWith(false);
+  await waitFor(() => expect(hourly).not.toBeChecked());
+});
+
+it('keeps the hourly switch as it was when saving it fails', async () => {
+  show(sent, undefined, {
+    load: vi.fn(async () => true),
+    set: vi.fn(async () => {
+      throw new Error('offline');
+    }),
+  });
+  const hourly = await screen.findByRole('switch', {
+    name: 'Check connections every hour',
+  });
+  fireEvent.click(hourly);
+  await waitFor(() => expect(hourly).toBeChecked());
 });
 
 it('lists what else Row-Bot contacts, one line each, even while dormant', async () => {

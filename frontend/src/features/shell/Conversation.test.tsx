@@ -7,7 +7,7 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ApprovalView,
   CommandReceipt,
@@ -23,6 +23,7 @@ import type {
 } from '../../api/types';
 import { AgentAvatar, agentSeed } from '../../ui/AgentAvatar';
 import { commandReceipts } from './command-receipts';
+import { sendPrompt } from './composer-bridge';
 import { ContextHostContext, useContextHostOwner } from './context-host';
 import ConversationView, { isNarrowChat, Media } from './Conversation';
 import useNewChat from './useNewChat';
@@ -1492,6 +1493,45 @@ function idleConversation() {
   );
 }
 
+it('takes a card’s or panel’s words only once a turn has ended, never mid-answer (R30)', async () => {
+  idleConversation();
+  mock.intent.mockResolvedValue({ status: 'accepted' });
+  // Row-Bot is answering: the server would refuse a new message, so a
+  // product card's Compare is not sent (its buttons wait, disabled).
+  mock.state.projection = {
+    rows: [],
+    generation: {
+      generation_id: 'run-a',
+      quiesced: false,
+      can_stop: true,
+      status: 'running',
+    },
+  } as unknown as Snapshot;
+  const rendered = render(<Conversation onPanel={vi.fn()} />);
+  await act(async () => {});
+  let taken = true;
+  act(() => {
+    taken = sendPrompt('conversation-a', 'Compare the Teapot with the others.');
+  });
+  expect(taken).toBe(false);
+  expect(mock.intent).not.toHaveBeenCalledWith(
+    'conversation-a',
+    'conversation.submit',
+    expect.anything(),
+    expect.anything(),
+    expect.anything(),
+    expect.anything(),
+  );
+
+  mock.state.projection = { rows: [], generation: null } as unknown as Snapshot;
+  rendered.rerender(<Conversation onPanel={vi.fn()} />);
+  await act(async () => {});
+  act(() => {
+    taken = sendPrompt('conversation-a', 'Compare the Teapot with the others.');
+  });
+  expect(taken).toBe(true);
+});
+
 function waitingItem(text = 'Waiting follow-up') {
   return {
     id: 'submission-waiting',
@@ -2561,7 +2601,7 @@ it('names the composer and explains why sending is unavailable', async () => {
   expect(composer).toContainElement(reason);
   expect(
     screen.getByRole('textbox', { name: 'Message' }),
-  ).toHaveAccessibleDescription(reason.textContent ?? '');
+  ).toHaveAccessibleDescription(new RegExp(`^${reason.textContent ?? ''}`));
   expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
 });
 
@@ -4950,4 +4990,107 @@ it('offers neither action while a reply is under way (B5)', async () => {
   render(<Conversation onPanel={vi.fn()} />);
   expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Edit and resend' })).toBeNull();
+});
+
+describe('composer keys', () => {
+  function typed(box: HTMLElement, text: string) {
+    fireEvent.change(box, { target: { value: text } });
+    (box as HTMLTextAreaElement).setSelectionRange(text.length, text.length);
+  }
+  const lastDraft = () => mock.setDraft.mock.calls.at(-1)?.[1]?.text;
+
+  it('continues a list on Enter without sending, and Ctrl+Enter sends', async () => {
+    idleConversation();
+    await act(async () => conversation());
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    expect(box).toHaveAttribute('enterkeyhint', 'send');
+    typed(box, '- milk');
+    await act(async () => fireEvent.keyDown(box, { key: 'Enter' }));
+    expect(lastDraft()).toBe('- milk\n- ');
+    expect(mock.intent).not.toHaveBeenCalled();
+
+    await act(async () =>
+      fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true }),
+    );
+    expect(mock.intent).toHaveBeenCalledWith(
+      'conversation-a',
+      'conversation.submit',
+      expect.objectContaining({ text: '- milk\n- ' }),
+      expect.any(String),
+      expect.any(String),
+      { onReceipt: expect.any(Function) },
+    );
+  });
+
+  it('nests a list item with Tab, and lets Tab move on after Escape', async () => {
+    idleConversation();
+    await act(async () => conversation());
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    typed(box, '- milk\n- eggs');
+    expect(fireEvent.keyDown(box, { key: 'Tab' })).toBe(false);
+    expect(lastDraft()).toBe('- milk\n  - eggs');
+    fireEvent.keyDown(box, { key: 'Escape' });
+    // Not taken: the browser moves focus on.
+    expect(fireEvent.keyDown(box, { key: 'Tab' })).toBe(true);
+    typed(box, 'Plain words');
+    expect(fireEvent.keyDown(box, { key: 'Tab' })).toBe(true);
+  });
+
+  it('pastes formatted text as Markdown and plain text as it is', async () => {
+    idleConversation();
+    mock.drafts.set('conversation-a', { text: '', attachments: [] });
+    await act(async () => conversation());
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    const paste = (data: Record<string, string>) =>
+      fireEvent.paste(box, {
+        clipboardData: {
+          files: [],
+          getData: (type: string) => data[type] ?? '',
+        },
+      });
+    expect(
+      paste({ 'text/plain': 'plain', 'text/html': '<span>plain</span>' }),
+    ).toBe(true);
+    expect(
+      paste({
+        'text/plain': 'One Two',
+        'text/html': '<ul><li><b>One</b></li><li>Two</li></ul>',
+      }),
+    ).toBe(false);
+    expect(lastDraft()).toBe('- **One**\n- Two');
+  });
+
+  it('on a touch-first device, Return adds a line and Send sends', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(hover: none) and (pointer: coarse)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    try {
+      idleConversation();
+      mock.drafts.set('conversation-a', { text: 'Line one', attachments: [] });
+      await act(async () => conversation());
+      const box = screen.getByRole('textbox', { name: 'Message' });
+      expect(box).toHaveAttribute('enterkeyhint', 'enter');
+      expect(box).toHaveAccessibleDescription(
+        'Return adds a line; use Send to send.',
+      );
+      // Not taken: the keyboard's Return adds the line.
+      expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(true);
+      expect(mock.intent).not.toHaveBeenCalled();
+      await act(async () =>
+        fireEvent.click(screen.getByRole('button', { name: 'Send' })),
+      );
+      expect(mock.intent).toHaveBeenCalledWith(
+        'conversation-a',
+        'conversation.submit',
+        expect.objectContaining({ text: 'Line one' }),
+        expect.any(String),
+        expect.any(String),
+        { onReceipt: expect.any(Function) },
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

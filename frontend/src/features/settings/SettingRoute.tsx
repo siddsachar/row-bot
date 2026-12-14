@@ -47,6 +47,7 @@ import ToolCatalog from './ToolCatalog';
 import CustomToolsSettings from './CustomToolsSettings';
 import MemorySettings from './MemorySettings';
 import { memoryImportIO } from '../knowledge/memory-import-io';
+import MemoryImportDialog from '../knowledge/MemoryImportDialog';
 import { memoryReviewIO } from '../knowledge/memory-review-io';
 import DocumentsCatalog from './DocumentsCatalog';
 import ProviderConfiguration from './ProviderConfiguration';
@@ -68,6 +69,7 @@ import { SETTINGS_CHANGED } from '../shell/palette-switches';
 import PluginSettings from './PluginSettings';
 import SkillsSettings from './SkillsSettings';
 import AppsArea from '../apps/AppsArea';
+import SkillsWhileChatting from './SkillsWhileChatting';
 import { resolveSettingsConversation } from './SettingsConversationPicker';
 import Phase4RetainedSettings, {
   type Phase4RetainedSetting,
@@ -159,6 +161,8 @@ export default function SettingRoute() {
   const state = useClientState();
   const learningIo = useLearning();
   const importIO = useMemo(() => memoryImportIO(controller), [controller]);
+  // Data's Import memories (audit #9): the same dialog as Memory's.
+  const [importingMemories, setImportingMemories] = useState(false);
   const reviewIO = useMemo(() => memoryReviewIO(controller), [controller]);
   const session = state.handshake?.client_session_id ?? '';
   const settingsDrafts = useRef({
@@ -569,7 +573,6 @@ export default function SettingRoute() {
             <LearningSettings
               io={learningIo}
               preferences={settingsSnapshot.preferences}
-              preferencesMutation={mutationFor('preferences')!}
               learning={settingsSnapshot.learning}
               learningMutation={mutationFor('learning')!}
               onSettingsChanged={() =>
@@ -608,7 +611,19 @@ export default function SettingRoute() {
               showUpdateControls
               part={leaf.id}
               host={settingsSnapshot?.system.hosted_by}
+              onImportMemories={
+                leaf.id === 'data'
+                  ? () => setImportingMemories(true)
+                  : undefined
+              }
             />
+            {leaf.id === 'data' && (
+              <MemoryImportDialog
+                open={importingMemories}
+                onOpenChange={setImportingMemories}
+                io={importIO}
+              />
+            )}
             {leaf.id === 'data' && <SandboxSettings />}
             {leaf.id === 'data' && settingsSnapshot && (
               <DataDangerZone
@@ -823,6 +838,16 @@ export default function SettingRoute() {
             kind={leaf.id === 'apps' ? 'app' : 'skill'}
             item={item}
             editor={editor}
+            setting={
+              leaf.id === 'skills' &&
+              settingsSnapshot?.preferences.availability === 'available' &&
+              mutationFor('preferences') ? (
+                <SkillsWhileChatting
+                  preferences={settingsSnapshot.preferences}
+                  mutation={mutationFor('preferences')!}
+                />
+              ) : undefined
+            }
           />
         ) : leaf.id === 'tools' ? (
           <>
@@ -895,6 +920,7 @@ export default function SettingRoute() {
               void wikiOwner?.get()?.load();
             }}
             snapshot={settingsSnapshot?.knowledge}
+            pending={snapshotState}
             refreshToken={knowledgeRefresh}
             importIO={importIO}
             reviewIO={reviewIO}

@@ -666,7 +666,12 @@ export class ClientController {
   private failed(error: unknown): void {
     if (aborted(error) || this.disposed) return;
     const safe = clientError(error);
-    const status = failureStatus(safe);
+    // Row-Bot not answering while this device is online is an outage that
+    // mends itself (SB9): reconnecting, not the red banner kept for an
+    // offline device (R12).
+    const failure = failureStatus(safe);
+    const status =
+      failure === 'disconnected' && this.online ? 'reconnecting' : failure;
     if (status === 'unauthorized' || status === 'incompatible') {
       this.recoverySelection =
         this.state.selectedConversationId ?? this.recoverySelection;
@@ -740,7 +745,7 @@ export class ClientController {
       this.disposed ||
       !this.online ||
       this.recoveryTimer ||
-      (status !== 'unauthorized' && status !== 'disconnected') ||
+      (status !== 'unauthorized' && status !== 'reconnecting') ||
       (status === 'unauthorized' &&
         this.sessionRecoveries >= SESSION_RECOVERY_ATTEMPTS)
     )
@@ -761,7 +766,7 @@ export class ClientController {
         this.disposed ||
         !this.online ||
         !this.visible ||
-        (current !== 'unauthorized' && current !== 'disconnected')
+        (current !== 'unauthorized' && current !== 'reconnecting')
       )
         return;
       void this.reconnect();
@@ -6148,14 +6153,20 @@ export class ClientController {
     } as Command;
     const receipt = await this.command(target, command, identity);
     onReceipt?.(receipt);
-    if (target === this.state.selectedConversationId)
-      await this.refreshWorkspace();
+    // A fork opens the new conversation; the original's reads follow, as they
+    // wait their turn behind the chat's live reads (a fork waited past 10 s).
+    const forked = type === 'conversation.fork';
+    if (target === this.state.selectedConversationId) {
+      const refreshed = this.refreshWorkspace();
+      if (!forked) await refreshed;
+    }
     // A message held the composer ("Checking whether your last message went
     // through") until the sidebar's list came back, and that background read
     // waits its turn behind the chat's live reads: Send stayed off up to 4 s
     // after a short reply had finished. The message is in; the list follows.
     const listed = this.loadMoreConversations(true);
-    if (type === 'conversation.submit') void listed.catch(() => undefined);
+    if (type === 'conversation.submit' || forked)
+      void listed.catch(() => undefined);
     else await listed;
     return receipt;
   }
@@ -6501,6 +6512,16 @@ export class ClientController {
       signal,
     );
   }
+  /**
+   * A PDF attachment's preview address. A blob: frame inherits this page's
+   * frame-ancestors 'none', which Safari applies, so a PDF is framed from here.
+   */
+  attachmentFrame = (reference: string, signal?: AbortSignal) =>
+    this.authenticatedResult((current) => {
+      if (!this.transport.attachmentFrame)
+        throw clientError({ code: 'capability_unavailable' });
+      return this.transport.attachmentFrame(reference, current);
+    }, signal);
   /** One file to save, offered by the server for the one save path (5.3.3). */
   saveOffer = (source: SaveOfferRequest['source'], signal?: AbortSignal) =>
     this.query(() => {

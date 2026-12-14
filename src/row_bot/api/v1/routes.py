@@ -3467,7 +3467,7 @@ def create_router(
         request: Request,
         cursor: str | None = None,
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         if len(message_id) > 128 or (cursor and len(cursor) > 2048):
             raise ProtocolError("invalid_command", 422)
         from row_bot.application.message_text import read_text
@@ -3547,7 +3547,8 @@ def create_router(
     @router.get("/guides/page")
     async def guide_page(request: Request, route: str) -> JSONResponse:
         """One of Row-Bot's guides, from the copy this install ships."""
-        await session(request)
+        # Opened by the person's click on a cited guide: a view read, never behind background reads.
+        await session(request, lane="view")
         if len(route) > 256:
             raise ProtocolError("invalid_command", 422)
         from row_bot.application.client_self import read_guide_page
@@ -4567,7 +4568,7 @@ def create_router(
 
     @router.get("/tasks/{task_id}/editing")
     async def task_editing(task_id: str, request: Request) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         from row_bot.application.task_controls import TaskControlError, get_task_editor
 
         try:
@@ -4577,9 +4578,9 @@ def create_router(
         return await respond(request, dto.TaskEditorSnapshot, asdict(result))
 
     async def settings_query(
-        request: Request, task_id: str, *, review: bool = False
+        request: Request, task_id: str, *, review: bool = False, lane: str = "query"
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane=lane)
         from row_bot.application.task_settings_controls import (
             TaskSettingsError,
             TaskSettingsFields,
@@ -4604,7 +4605,7 @@ def create_router(
 
     @router.get("/tasks/{task_id}/settings")
     async def task_settings(task_id: str, request: Request) -> JSONResponse:
-        return await settings_query(request, task_id)
+        return await settings_query(request, task_id, lane="view")
 
     @router.post("/tasks/{task_id}/settings-review")
     async def task_settings_review(task_id: str, request: Request) -> JSONResponse:
@@ -4642,9 +4643,9 @@ def create_router(
         )
 
     async def task_query(
-        request: Request, model: Any, operation: Callable, *args: Any, **kwargs: Any
+        request: Request, model: Any, operation: Callable, *args: Any, lane: str = "query", **kwargs: Any
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane=lane)
         from row_bot.application.task_execution import TaskExecutionError
 
         try:
@@ -4666,7 +4667,7 @@ def create_router(
                 task_id, enabled_tool_names=[tool.name for tool in get_enabled_tools()]
             )
 
-        return await task_query(request, dto.TaskRunReview, read)
+        return await task_query(request, dto.TaskRunReview, read, lane="view")
 
     @router.get("/tasks/{task_id}/runs")
     async def task_runs(
@@ -4681,6 +4682,7 @@ def create_router(
             task_id,
             cursor=cursor,
             limit=limit,
+            lane="view",
         )
 
     @router.get("/tasks/{task_id}/runs/{run_id}")
@@ -6020,7 +6022,7 @@ def create_router(
     # from a device with no folder picker. Every path is checked against the root.
     @router.get("/workspace-folders")
     async def workspace_folder_page(request: Request, path: str = "") -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         from row_bot.developer import workspace_folders
 
         try:
@@ -6190,7 +6192,7 @@ def create_router(
     async def video_scene_frame_route(request: Request, project_id: str, scene_id: str,
                                       version: int | None = None) -> Response:
         """A storyboard card's frame (C1): a still of the scene's footage, read here, loaded as the card shows."""
-        current = await session(request, lane="view")
+        current = await session(request, lane="media")
         from row_bot.application.video_project_views import video_scene_frame
         from row_bot.video_projects import SCENE_ID
 
@@ -6535,7 +6537,7 @@ def create_router(
     @router.get("/proactive/moments/{moment_id}")
     async def proactive_moment(request: Request, moment_id: str) -> JSONResponse:
         """"Why this?": the moment's evidence, why it got through, and its history."""
-        await session(request)
+        await session(request, lane="view")
         from row_bot.application.client_proactive import read_moment
 
         return await respond(request, dto.ProactiveMomentDetail, await call(read_moment, _moment_id(moment_id)))
@@ -6662,7 +6664,8 @@ def create_router(
 
     @router.get("/row-bot-sandboxes")
     async def row_bot_sandboxes(request: Request) -> JSONResponse:
-        await session(request)
+        # Read as a sandbox's card in a chat shows, and again while it starts: never behind background reads.
+        await session(request, lane="view")
         return await respond(request, dto.RowBotSandboxPage, await call(_sandbox_page))
 
     @router.post("/row-bot-sandboxes")
@@ -6701,7 +6704,7 @@ def create_router(
     @router.get("/row-bot-sandboxes/{sandbox_id}/items")
     async def row_bot_sandbox_items(request: Request, sandbox_id: str) -> JSONResponse:
         """What Bring in and "Use in my Row-Bot" offer (X2); the sandbox's own only while it runs."""
-        await session(request)
+        await session(request, lane="view")
         from row_bot import sandbox_chat, sandbox_items, sandboxes
 
         def offered(sandbox_id: str) -> dict[str, Any]:
@@ -7049,7 +7052,7 @@ def create_router(
     async def product_image(conversation_id: str, product_id: str, number: int, request: Request) -> Response:
         """A photo of a product Row-Bot read in this chat (J3): fetched through the safe fetcher as a card shows
         it, for this chat only, and served only as PNG, JPEG, WebP or GIF."""
-        current = await session(request, lane="view")
+        current = await session(request, lane="media")
         await readable_conversation(conversation_id)
         from row_bot import product_reader
 
@@ -7662,7 +7665,7 @@ def create_router(
     async def knowledge_editor(
         request: Request, entity_id: str | None = None
     ) -> JSONResponse:
-        current = await session(request)
+        current = await session(request, lane="view")
         from row_bot.application.knowledge_commands import read_entity_editor
 
         result = await call(
@@ -7842,7 +7845,7 @@ def create_router(
     async def knowledge_relations(
         request: Request, entity_id: str, cursor: str | None = None, limit: int = 50
     ) -> JSONResponse:
-        current = await session(request)
+        current = await session(request, lane="view")
         from row_bot.application.knowledge_relations import read_entity_relations
 
         result = await call(
@@ -7971,7 +7974,7 @@ def create_router(
 
     @router.get("/knowledge/entities/{entity_id}")
     async def saved_entity_detail(entity_id: str, request: Request) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         from row_bot.knowledge_views import read_saved_entity_detail
 
         return await respond(
@@ -8116,7 +8119,9 @@ def create_router(
 
     @router.get("/settings/snapshot")
     async def settings_snapshot(request: Request) -> JSONResponse:
-        current = await session(request)
+        # Read when a screen the person opened shows (Settings, a setup card): a view read, never behind
+        # background reads.
+        current = await session(request, lane="view")
         from row_bot.application.settings_snapshot import read_settings_snapshot
 
         result = await call(
@@ -9461,7 +9466,7 @@ def create_router(
         revision: str,
         request: Request,
     ) -> Response:
-        current = await session(request, lane="view")
+        current = await session(request, lane="media")
         from row_bot.buddy.client_service import read_buddy_media
 
         validate = dispatch_validation(request, current)
@@ -9569,7 +9574,7 @@ def create_router(
         revision: str,
         request: Request,
     ) -> Response:
-        current = await session(request, lane="view")
+        current = await session(request, lane="media")
         from row_bot.buddy.client_service import read_buddy_media
 
         data, content_type = await call(
@@ -10102,7 +10107,7 @@ def create_router(
 
     @router.get("/settings/models/local-model")
     async def local_model_settings_view(request: Request, model_ref: str = "") -> JSONResponse:
-        current = await session(request)
+        current = await session(request, lane="view")
         from row_bot.application.client_local_model_settings import read_local_model_settings
 
         try:
@@ -10430,7 +10435,7 @@ def create_router(
         capability: str = "",
         static_page: bool = False,
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         identity = await call(bound_resource, conversation_id, binding_id, "artifact")
         if (
             (page_id and len(page_id) > 128)
@@ -10643,7 +10648,7 @@ def create_router(
         request: Request,
     ) -> Response:
         """A small picture of one of the design's images, for the panel's pickers."""
-        await session(request, lane="view")
+        await session(request, lane="media")
         if len(asset_id) > 128:
             raise ProtocolError("invalid_command", 422)
         from row_bot.designer.client_design_controls import read_asset_thumbnail
@@ -11581,7 +11586,7 @@ def create_router(
 
     @router.get("/storage/areas/{area_id}/free-up")
     async def storage_free_up_plan(area_id: str, request: Request) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         from row_bot import storage_areas
 
         plan = await call(storage_areas.free_up_plan, storage_area(area_id, free_up=True))
@@ -11742,7 +11747,7 @@ def create_router(
 
     @router.get("/knowledge/import/sources")
     async def memory_import_sources(request: Request) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         from row_bot.application import memory_import
 
         return await respond(request, dto.MemoryImportSources, await call(memory_import.sources))
@@ -11930,7 +11935,7 @@ def create_router(
     # what was. A run belongs to the window that started it; Undo works from any.
     @router.get("/knowledge/review/overview")
     async def memory_review_overview(request: Request, import_batch: str | None = None) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         from row_bot.application import memory_review
 
         result = await call(memory_review.overview, import_batch)
@@ -12503,7 +12508,7 @@ def create_router(
         cursor: str | None = None,
         revision: str | None = None,
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         identity = await call(bound_resource, conversation_id, binding_id, "workspace")
         if len(directory) > 4096 or (cursor and len(cursor) > 2048):
             raise ProtocolError("invalid_command", 422)
@@ -12524,7 +12529,7 @@ def create_router(
         offset: int = 0,
         revision: str | None = None,
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         identity = await call(bound_resource, conversation_id, binding_id, "workspace")
         if len(path) > 4096 or offset < 0:
             raise ProtocolError("invalid_command", 422)
@@ -12546,7 +12551,7 @@ def create_router(
         offset: int = 0,
         revision: str | None = None,
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         identity = await call(bound_resource, conversation_id, binding_id, "workspace")
         if len(path) > 4096 or offset < 0 or len(snapshot_revision) > 128:
             raise ProtocolError("invalid_command", 422)
@@ -12596,7 +12601,7 @@ def create_router(
         revision: str | None = None,
         cursor: str | None = None,
     ) -> JSONResponse:
-        await session(request)
+        await session(request, lane="view")
         identity = await call(bound_resource, conversation_id, binding_id, "workspace")
         if (
             len(change_set_id) > 256
@@ -13136,7 +13141,7 @@ def create_router(
     @router.get("/attachments/{reference}/thumbnail")
     async def attachment_thumbnail(reference: str, request: Request) -> Response:
         """A small picture of an image attachment, for the composer's tiles (B232)."""
-        current = await session(request, lane="view")
+        current = await session(request, lane="media")
         from row_bot.application.attachments import read_attachment_thumbnail
 
         data = await call(read_attachment_thumbnail, reference)
@@ -13154,7 +13159,7 @@ def create_router(
     @router.get("/attachments/{reference}/webm")
     async def attachment_webm(reference: str, request: Request) -> Response:
         """A video attachment as WebM, for a player that can't play its H.264 (G1); made once, then kept."""
-        current = await session(request, lane="view")
+        current = await session(request, lane="media")
         from row_bot.application.attachments import read_attachment_webm
 
         data = await call(read_attachment_webm, reference)
@@ -13233,7 +13238,7 @@ def create_router(
 
     @router.get("/attachments/{reference}")
     async def attachment(reference: str, request: Request) -> Response:
-        current = await session(request)
+        current = await session(request, lane="media")
         from urllib.parse import quote
 
         metadata, data = await call(_saveable, reference, current.id)
@@ -13272,6 +13277,33 @@ def create_router(
             validate=dispatch_validation(request, current),
         )
         return await respond(request, dto.ExportSaved, result)
+
+    @router.post("/attachments/{reference}/frame")
+    async def attachment_frame(reference: str, request: Request) -> JSONResponse:
+        """A PDF attachment's preview address. A blob: frame inherits the client page's
+        frame-ancestors 'none', which Safari applies, so the preview frames this instead."""
+        await session(request, lane="view")
+        context = await _context(request)
+        from row_bot.application import attachment_frames
+
+        try:
+            frame_url = await call(attachment_frames.issue, reference, (context.device_id, context.session_id))
+        except attachment_frames.FrameError as error:
+            raise ProtocolError(error.code, error.status) from None
+        return await respond(request, dto.AttachmentFrame, {"frame_url": frame_url})
+
+    @router.get("/attachment-frames/{token}")
+    async def attachment_frame_document(token: str, request: Request) -> Response:
+        """The PDF, for a frame on Row-Bot's own pages only: a frame sends no session headers,
+        so the address itself (a secret for this signed-in device's browser) is the proof."""
+        context = await _context(request)
+        from row_bot.application import attachment_frames
+
+        try:
+            data = await call(attachment_frames.read, token, (context.device_id, context.session_id))
+        except attachment_frames.FrameError as error:
+            raise ProtocolError(error.code, error.status) from None
+        return Response(data, media_type="application/pdf", headers=dict(attachment_frames.FRAME_HEADERS))
 
     @router.post("/exports/reveal")
     async def export_reveal(request: Request) -> JSONResponse:
