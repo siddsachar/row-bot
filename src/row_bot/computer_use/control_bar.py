@@ -11,7 +11,8 @@ run inside the server, and Tk keeps the main thread it needs on macOS. The
 server talks to it over stdin and stdout, one JSON object per line:
 
 - to the helper: ``{"words": "...", "near": [x, y, w, h]}``, ``{"avoid": [x, y]}``,
-  ``{"busy": true}`` (Row-Bot's own input is under way), ``{"quit": true}``;
+  ``{"busy": true}`` (Row-Bot's own input is under way), ``{"bar": false}`` (Buddy's pill shows
+  instead: the bar hides while Esc and the person's input are still watched), ``{"quit": true}``;
 - from the helper: ``{"event": "ready"}``, ``{"event": "stop", "by": "esc" | "button"}``,
   ``{"event": "input", "kind": "mouse" | "key"}``.
 
@@ -175,6 +176,11 @@ class ControlBar:
         """Move the bar if it covers the point Row-Bot is about to click."""
 
         self._send({"avoid": [round(point[0]), round(point[1])]})
+
+    def bar(self, shown: bool) -> None:
+        """Show or hide the bar itself; Esc and the person's input are watched either way."""
+
+        self._send({"bar": bool(shown)})
 
     def close(self) -> None:
         with self._lock:
@@ -407,7 +413,7 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
     stop.bind("<Enter>", lambda _e: stop.configure(background=_STOP_HOVER))
     stop.bind("<Leave>", lambda _e: stop.configure(background=_STOP_BACKGROUND))
 
-    state: dict[str, Any] = {"near": None, "top": False, "rect": (0, 0, 0, 0), "shown": False}
+    state: dict[str, Any] = {"near": None, "top": False, "rect": (0, 0, 0, 0), "shown": False, "bar": True, "told": False}
 
     def place() -> None:
         root.update_idletasks()
@@ -448,10 +454,17 @@ def main() -> None:  # pragma: no cover - the helper process; exercised by the p
                 stopping.set()
                 root.destroy()
                 return
+            if "bar" in command:
+                state["bar"] = bool(command["bar"])
+                if not state["bar"]:
+                    root.withdraw()
+                    state["shown"] = False
             if "words" in command:
                 words.configure(text=str(command.get("words") or "")[:120])
                 state["near"] = command.get("near") or state["near"]
+                state["told"] = True
                 place()
+            if state["bar"] and state["told"]:
                 if not state["shown"]:
                     root.deiconify()
                     root.update_idletasks()
