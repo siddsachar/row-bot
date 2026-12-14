@@ -2146,9 +2146,9 @@ export const poll = (base: string, proof: SessionProof, subscription_id: string,
   jsonRequest(base, '/events/poll' + query({subscription_id,cursor,notices_after:notices?.after,notices_epoch:notices?.epoch}), 'EventPage', proof, 'GET', undefined, undefined, signal);
 export const getNotices = (base: string, proof: SessionProof, notices?: NoticePosition, signal?: AbortSignal): Promise<NoticePage> =>
   jsonRequest(base, '/notices' + query({after:notices?.after,epoch:notices?.epoch}), 'NoticePage', proof, 'GET', undefined, undefined, signal);
-/** App-wide live updates (B407), long-polled: the frame once its revision passes `after` (or after 25 s). */
+/** App-wide live updates (B407), long-polled: the frame once its revision passes `after` (or after 25 s). A first poll asks for the baseline. */
 export const pollLive = (base: string, proof: SessionProof, position?: {after: number; epoch: string}, signal?: AbortSignal): Promise<LiveFrame> =>
-  jsonRequest(base, '/live/poll' + query({after:position?.after,epoch:position?.epoch}), 'LiveFrame', proof, 'GET', undefined, undefined, signal);
+  jsonRequest(base, '/live/poll' + query({after:position?.after,epoch:position?.epoch,baseline:position ? undefined : 1}), 'LiveFrame', proof, 'GET', undefined, undefined, signal);
 export const acknowledge = (base: string, proof: SessionProof, subscription: string, cursor: string, signal?: AbortSignal): Promise<Acknowledged> =>
   jsonRequest(base, `/subscriptions/${id(subscription)}/ack`, 'Acknowledged', proof, 'PUT', {cursor}, undefined, signal);
 export const unsubscribe = (base: string, proof: SessionProof, subscription: string, signal?: AbortSignal, keepalive = false): Promise<Unsubscribed> =>
@@ -2279,7 +2279,7 @@ export async function* observeEvents(base: string, proof: SessionProof, subscrip
 /** App-wide live updates (B407): which background state changed, as topic revisions only. */
 export async function* observeLive(base: string, proof: SessionProof, signal?: AbortSignal): AsyncGenerator<LiveFrame> {
   signal?.throwIfAborted();
-  const response = await fetch(`${base}/api/v1/live`, {
+  const response = await fetch(`${base}/api/v1/live?baseline=1`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2535,6 +2535,10 @@ def outputs() -> dict[Path, str]:
         elif suffix in {"/notices", "/live/poll"}:
             query_parameters = [("after", False, {"type": "integer", "minimum": 0}),
                                 ("epoch", False, {"type": "string", "maxLength": 128})]
+            if suffix == "/live/poll":
+                query_parameters.append(("baseline", False, {"type": "boolean"}))
+        elif suffix == "/live":
+            query_parameters = [("baseline", False, {"type": "boolean"})]
         elif suffix.endswith("/chunks"):
             query_parameters = [("offset", True, {"type": "integer", "minimum": 0, "maximum": 26214400})]
         elif suffix == "/uploads":
@@ -2584,10 +2588,12 @@ def outputs() -> dict[Path, str]:
             operation["description"] = "SSE domain data validates Event; snapshot_required data validates StreamReset; notice data validates NoticeFrame. IDs are signed cursors; notice frames carry none."
         if suffix == "/live":
             operation["description"] = ("SSE live data validates LiveFrame: topic names and revisions only, never content. "
-                                        "The first frame is sent at once; later frames when a revision moves on (bursts coalesce).")
+                                        "The first frame is sent at once; later frames when a revision moves on (bursts coalesce). "
+                                        "With `baseline`, the first frame also carries the revisions as the window signed in.")
         if suffix == "/live/poll":
             operation["description"] = ("Long poll: answers with the LiveFrame once its revision passes `after` (at once for "
-                                        "another epoch), or after 25 seconds.")
+                                        "another epoch), or after 25 seconds. With `baseline`, it also carries the "
+                                        "revisions as the window signed in.")
         if suffix == "/documents/uploads/commands":
             operation["requestBody"] = {"required": True, "content": {
                 "application/vnd.row-bot.document-upload-v1": {"schema": {"type": "string", "format": "binary",

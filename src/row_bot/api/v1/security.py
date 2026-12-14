@@ -69,6 +69,9 @@ class ClientSession:
     buckets: dict[str, tuple[float, float]] = field(default_factory=dict)
     used: float = 0.0  # Last authenticated request: the least recently used gives way at the cap.
     worker_validation: Callable[[], None] | None = field(default=None, repr=False, compare=False)
+    # The live topics' revisions as the window signed in, before any of its screens read: its first live frame
+    # reads again what moved on since (a change between a screen's read and that frame was lost).
+    live_baseline: dict | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass
