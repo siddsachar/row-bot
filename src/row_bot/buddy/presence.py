@@ -27,6 +27,8 @@ SURFACES = ("stage", "pill")
 # How long an action waits after its event, so the spark arrives first (Settings › Buddy › Motion).
 MOTION_LEAD = {"quiet": 0.32, "normal": 0.22, "expressive": 0.15}
 LIMIT = 64
+# Teach marks kept for a stage that opens late.
+MARKS = 8
 # A stage's stream ends after this long and the page opens it again (no connection lives for ever).
 STREAM_SECONDS = 300.0
 _TEXT_LIMITS = {"label": 80, "app": 80, "why": 80, "text": 200, "title": 80, "body": 280}
@@ -159,6 +161,9 @@ class PresenceBus:
         self._watches: set[_Watch] = set()
         self._surfaces = dict.fromkeys(SURFACES, 0)
         self._listeners: list[Callable[[dict[str, int]], None]] = []
+        # Teach mode's marks stay until cleared or the next run starts, so the person can follow them.
+        self._marks: list[dict[str, Any]] = []
+        self._done = True
         self._motion = motion or _buddy_motion
 
     def publish(self, event: dict[str, Any]) -> dict[str, Any]:
@@ -168,18 +173,36 @@ class PresenceBus:
             self._seq += 1
             stored = {"schema_version": 1, "seq": self._seq, **event}
             self._events.append(stored)
+            kind = event["kind"]
+            if kind == "clear" or (kind == "state" and self._done and event.get("state") != "done"):
+                self._marks.clear()
+            if kind == "state":
+                self._done = event.get("state") == "done"
+            elif kind == "annotate":
+                self._marks = [*self._marks, stored][-MARKS:]
             watches = list(self._watches)
         for watch in watches:
             watch.notify()
         return stored
 
     def scene(self) -> list[dict[str, Any]]:
-        """What a stage that opens now draws: everything since the latest state."""
+        """What a stage that opens now draws: teach marks still up, then everything since the latest state."""
 
         with self._lock:
             events = list(self._events)
+            marks = list(self._marks)
         start = max((index for index, event in enumerate(events) if event["kind"] == "state"), default=0)
-        return events[start:]
+        cleared = max((index for index, event in enumerate(events) if event["kind"] == "clear"), default=-1)
+        # What a clear took away is never drawn again.
+        latest = events[start:] if cleared <= start else [events[start], *events[cleared:]]
+        first = latest[0]["seq"] if latest else math.inf
+        return [mark for mark in marks if mark["seq"] < first] + latest
+
+    def marked(self) -> bool:
+        """Teach marks are up (the stage stays open longer after the run, for the person to follow them)."""
+
+        with self._lock:
+            return bool(self._marks)
 
     def after(self, seq: int) -> list[dict[str, Any]] | None:
         """The events after *seq*, or None when some of them are gone (the reader starts from the scene)."""

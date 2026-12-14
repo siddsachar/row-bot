@@ -20,8 +20,10 @@ logger = logging.getLogger(__name__)
 
 # How long the pill has to come up before the Tk bar shows instead.
 FALLBACK_SECONDS = 2.0
-# After a session ends, the stage closes this long later unless another one has begun.
+# After a session ends, the stage closes this long later unless another one has begun;
+# later when teach marks are up, so the person can follow them.
 CLOSE_AFTER_SECONDS = 3.0
+TAUGHT_SECONDS = 30.0
 
 
 def ask_launcher(show: bool) -> bool:
@@ -127,11 +129,11 @@ class StageBar:
         self._cancel_fallback()
         self._helper.close()
         if asked:
-            self._later(CLOSE_AFTER_SECONDS, self._close_stage)
+            self._later(TAUGHT_SECONDS if self._bus.marked() else CLOSE_AFTER_SECONDS, self._close_stage)
 
     def _close_stage(self) -> None:
-        scene = self._bus.scene()
-        if scene and scene[0].get("state") == "done":
+        latest = next((event for event in self._bus.scene() if event["kind"] == "state"), None)
+        if latest is not None and latest.get("state") == "done":
             try:
                 self._ask(False)
             except Exception:

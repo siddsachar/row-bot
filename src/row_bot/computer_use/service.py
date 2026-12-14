@@ -45,7 +45,11 @@ from row_bot.computer_use.stage_bar import StageBar
 logger = logging.getLogger(__name__)
 
 ACTIONS = ("screenshot", "click", "double_click", "right_click", "type", "key", "scroll", "drag", "wait",
-           "open_app", "list_apps")
+           "open_app", "list_apps", "show")
+# Teach mode (``show``): marks on Buddy's stage for the person to follow; never input.
+SHOW_SHAPES = ("circle", "box", "arrow", "label", "clear")
+# A mark with no control under it rings this much of the picture around its point.
+_SHOW_REACH = 24
 SETUP_FIX = "Open Settings › System › Browser and computer use › Set up…"
 # Shell windows that aren't apps a person works in.
 _SHELL_TITLES = frozenset({
@@ -1034,6 +1038,47 @@ class ComputerUseService:
             after = self._capture(session)
         self._arm(session)
         return done, after
+
+    def show(self, shape: str, *, x: float | None = None, y: float | None = None, to_x: float | None = None,
+             to_y: float | None = None, text: str = "") -> str:
+        """Teach mode: mark a place in the chosen window on Buddy's stage for the person. No input is sent:
+        the person does the step themselves. The window was asked for first, as for any use."""
+
+        session = self._current()
+        window = self._require_window(session)
+        shot = session.shot
+        if shot is None:
+            raise ComputerError("Take a screenshot first.", code="input", fix="Call screenshot.")
+        shape = str(shape or "circle").strip().casefold()
+        if shape not in SHOW_SHAPES:
+            raise ComputerError(f'"{shape}" isn\'t a mark.', code="input", fix=f"Use one of: {', '.join(SHOW_SHAPES)}.")
+        if shape == "clear":
+            self._publish(presence.clear())
+            return "Cleared the marks."
+        point = self._point(shot, x, y)
+        words = " ".join(str(text or "").split())[:40]
+        if shape == "arrow":
+            end = self._point(shot, to_x, to_y)
+            event = presence.annotate("arrow", points=[shot.to_screen(*point), shot.to_screen(*end)], text=words)
+            target = shot.control_at(*end)
+        else:
+            if to_x is not None and to_y is not None:
+                corner = self._point(shot, to_x, to_y)
+                (left, top), (right, bottom) = shot.to_screen(*point), shot.to_screen(*corner)
+                rect = (min(left, right), min(top, bottom), abs(right - left), abs(bottom - top))
+            else:
+                rect = shot.control_box(*point)
+                if rect is None:
+                    (left, top), (right, bottom) = (shot.to_screen(point[0] - _SHOW_REACH, point[1] - _SHOW_REACH),
+                                                    shot.to_screen(point[0] + _SHOW_REACH, point[1] + _SHOW_REACH))
+                    rect = (left, top, right - left, bottom - top)
+            event = presence.annotate(shape, rect=rect, text=words)
+            target = shot.control_at(*point)
+        self._show(session, f"Showing you in {window.app}")
+        self._publish(event)
+        named = f' "{target.label[:60]}"' if target is not None and target.label else ""
+        return (f"Showed the person{named} with a {shape}{f' ({words})' if words else ''}. Nothing was clicked: "
+                "they do the step; take a screenshot to see what they did.")
 
     def _check_pointer(self, window: Window, shot: Shot, point: tuple[float, float], arguments: dict[str, Any],
                        response: CuaResponse) -> None:
