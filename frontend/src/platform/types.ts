@@ -108,7 +108,15 @@ export type BuddyPetRequest =
       menu?: [number, number, number, number] | null;
     }
   | { action: 'drag'; phase: 'start' | 'end' }
-  | { action: 'state' };
+  | { action: 'state' }
+  // Buddy's stage and pill (their own windows while Row-Bot uses the computer).
+  | { action: 'stage_ready' }
+  | {
+      action: 'stage_pill';
+      side: 'top' | 'bottom';
+      display: [number, number, number, number];
+    }
+  | { action: 'stage_done' };
 export type BuddyPetState = {
   side: 'left' | 'right';
   expanded: boolean;

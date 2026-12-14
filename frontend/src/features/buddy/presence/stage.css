@@ -1,0 +1,333 @@
+/*
+ * Buddy's stage (WP2–WP4) and pill (WP5). The stage draws over any app, so
+ * it keeps to a few marks: one accent, readable type at a distance, soft
+ * shadows, nothing that takes a click. Reduced motion: no glide, pulse,
+ * draw-on or caret.
+ */
+html[data-surface],
+html[data-surface] body,
+html[data-surface] #root {
+  background: transparent;
+}
+
+.buddy-stage {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  font-family: var(--font-sans);
+  transition: opacity 220ms var(--ease-out);
+}
+.buddy-stage * {
+  pointer-events: none;
+}
+.buddy-stage[data-state='paused'] {
+  opacity: 0.4;
+}
+.buddy-stage[data-state='done'] {
+  opacity: 0;
+  transition-duration: 480ms;
+  transition-delay: 600ms;
+}
+.buddy-stage:is(:has(.stage-card), :has(.stage-mark))[data-state='done'] {
+  opacity: 1;
+}
+.stage-layer {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.stage-window {
+  fill: none;
+  stroke: var(--accent-solid);
+  stroke-width: 2;
+  stroke-opacity: 0.45;
+  filter: drop-shadow(
+    0 0 10px color-mix(in srgb, var(--accent-solid) 45%, transparent)
+  );
+}
+.buddy-stage[data-state='waiting'] .stage-window {
+  stroke: var(--status-warning-text);
+}
+
+.stage-spark {
+  position: absolute;
+  left: -9px;
+  top: -9px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent-solid);
+  border: 2px solid var(--accent-on-solid);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent-solid) 28%, transparent),
+    0 2px 10px rgb(0 0 0 / 0.35);
+  will-change: transform;
+}
+.stage-spark[data-landed] {
+  animation: stage-land 420ms var(--ease-out);
+}
+@keyframes stage-land {
+  0% {
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--accent-solid) 28%, transparent),
+      0 2px 10px rgb(0 0 0 / 0.35);
+  }
+  40% {
+    box-shadow:
+      0 0 0 14px color-mix(in srgb, var(--accent-solid) 0%, transparent),
+      0 2px 10px rgb(0 0 0 / 0.35);
+  }
+}
+
+.stage-target {
+  fill: color-mix(in srgb, var(--accent-solid) 10%, transparent);
+  stroke: var(--accent-solid);
+  stroke-width: 2;
+  animation: stage-ring 360ms var(--ease-out);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes stage-ring {
+  from {
+    opacity: 0;
+    transform: scale(1.12);
+  }
+}
+
+.stage-waiting {
+  fill: none;
+  stroke: var(--status-warning-text);
+  stroke-width: 3;
+  animation: stage-pulse 1.6s var(--ease-out) infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes stage-pulse {
+  50% {
+    transform: scale(1.18);
+    stroke-opacity: 0.55;
+  }
+}
+
+.stage-mark {
+  fill: none;
+  stroke: var(--accent-solid);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.35));
+}
+.stage-circle {
+  stroke-dasharray: 1;
+  animation: stage-draw 520ms var(--ease-out) both;
+}
+@keyframes stage-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+.stage-arrowhead {
+  fill: var(--accent-solid);
+}
+.stage-carry {
+  fill: none;
+  stroke: var(--accent-solid);
+  stroke-width: 2.5;
+  stroke-dasharray: 7 6;
+}
+
+.stage-chip,
+.stage-ghost,
+.stage-card {
+  position: absolute;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--surface-raised) 94%, transparent);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-overlay);
+}
+.stage-chip {
+  max-width: 240px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: stage-in 200ms var(--ease-out);
+}
+.stage-annotate {
+  border-color: var(--accent-solid);
+}
+.stage-ghost {
+  max-width: 440px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border-left: 4px solid var(--accent-solid);
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: stage-in 180ms var(--ease-out);
+}
+.stage-ghost-text {
+  opacity: 0.88;
+}
+.stage-caret {
+  display: inline-block;
+  width: 2px;
+  height: 24px;
+  margin-left: 3px;
+  vertical-align: -4px;
+  background: var(--accent-solid);
+  animation: stage-caret 1s steps(1) infinite;
+}
+@keyframes stage-caret {
+  50% {
+    opacity: 0;
+  }
+}
+.stage-cards {
+  position: absolute;
+  width: 300px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.stage-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  font-size: 14px;
+  line-height: 20px;
+  animation: stage-in 240ms var(--ease-out) both;
+}
+.stage-card strong {
+  font-weight: var(--weight-semibold);
+}
+.stage-card span {
+  color: var(--text-secondary);
+}
+@keyframes stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* The pill: Buddy, what Row-Bot is doing, Esc and Stop. */
+.buddy-pill {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px 0 6px;
+  border-radius: 999px;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--surface-raised) 96%, transparent);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-sans);
+  transition:
+    opacity 220ms var(--ease-out),
+    border-color 220ms var(--ease-out);
+  overflow: hidden;
+}
+/* Paused: Buddy rests; the words stay readable. */
+.buddy-pill[data-state='paused'] .pill-buddy {
+  opacity: 0.55;
+}
+.buddy-pill[data-state='waiting'] {
+  border-color: var(--status-warning-border);
+  background: color-mix(
+    in srgb,
+    var(--status-warning-background) 70%,
+    var(--surface-raised)
+  );
+}
+.pill-buddy {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--surface);
+}
+.pill-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pill-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: var(--weight-medium);
+}
+.pill-label span:last-child,
+.pill-app {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pill-app {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+.pill-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-solid);
+  animation: pill-breathe 1.8s ease-in-out infinite;
+}
+.buddy-pill[data-state='paused'] .pill-dot {
+  background: var(--text-muted);
+  animation: none;
+}
+.buddy-pill[data-state='waiting'] .pill-dot {
+  background: var(--status-warning-text);
+}
+.buddy-pill[data-state='done'] .pill-dot {
+  background: var(--status-success-text, var(--accent-solid));
+  animation: none;
+}
+@keyframes pill-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+.pill-stop svg {
+  color: var(--status-danger-text);
+}
+.pill-key {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .buddy-stage *,
+  .buddy-pill * {
+    animation: none !important;
+  }
+}

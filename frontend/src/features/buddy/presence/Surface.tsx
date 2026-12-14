@@ -1,0 +1,174 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ClientController } from '../../../api/controller';
+import type { ClientPlatform } from '../../../platform/types';
+import { useGlobalBuddy } from '../use-global-buddy';
+import { rememberBuddyMedia } from '../BuddyAvatar';
+import { useReducedMotion } from '../media';
+import { isStoryboard, storyboard } from './fake-driver';
+import {
+  contains,
+  displayOf,
+  parseBox,
+  parseBoxes,
+  pillFrame,
+  toLocal,
+  type Motion,
+} from './geometry';
+import { Pill } from './Pill';
+import { finished, type Box } from './scene';
+import { Stage } from './Stage';
+import { useScene, type SceneSource } from './use-scene';
+
+/**
+ * The stage or pill window's page (`?surface=stage|pill&display=x,y,w,h`).
+ * It reads the server's presence stream (or, in the browser suite, a
+ * storyboard), says when it has drawn so the host shows the window, and
+ * closes the stage once Row-Bot is done.
+ */
+type Props = {
+  controller: ClientController;
+  platform: ClientPlatform;
+  surface: 'stage' | 'pill';
+  params: URLSearchParams;
+};
+
+/** Done fades the stage (CSS), then the windows close. */
+const CLOSE_AFTER_MS = 1200;
+
+export default function Surface({
+  controller,
+  platform,
+  surface,
+  params,
+}: Props) {
+  const display = useMemo<Box>(
+    () => parseBox(params.get('display')) ?? [0, 0, innerWidth, innerHeight],
+    [params],
+  );
+  const displays = useMemo(() => {
+    const listed = parseBoxes(params.get('displays'));
+    return listed.length ? listed : [display];
+  }, [params, display]);
+  const source = useMemo<SceneSource>(() => {
+    const name = params.get('storyboard');
+    if (import.meta.env.VITE_ENABLE_FIXTURES === '1' && isStoryboard(name)) {
+      const upTo = params.get('upTo');
+      return {
+        kind: 'storyboard',
+        beats: storyboard(name, display),
+        upTo: upTo === null ? undefined : Number(upTo),
+      };
+    }
+    return { kind: 'live', controller, surface };
+  }, [params, controller, surface, display]);
+  const { scene, connected } = useScene(source);
+  const reduced = useReducedMotion();
+  const { snapshot, pack } = useGlobalBuddy(controller);
+  const motion: Motion = snapshot?.preferences.animation_intensity ?? 'normal';
+  const loadMedia = useMemo(
+    () =>
+      rememberBuddyMedia(
+        controller,
+        (_conversation, packId, asset, revision, signal) =>
+          controller.globalBuddyMedia(packId, asset, revision, signal),
+      ),
+    [controller],
+  );
+  const [size, setSize] = useState({ width: innerWidth, height: innerHeight });
+  useEffect(() => {
+    const resized = () => setSize({ width: innerWidth, height: innerHeight });
+    addEventListener('resize', resized);
+    return () => removeEventListener('resize', resized);
+  }, []);
+  // Screen units per CSS pixel: the stage fills its display; the pill is a fixed size in CSS pixels.
+  const ppu =
+    surface === 'stage'
+      ? display[2] / Math.max(1, size.width)
+      : document.documentElement.dataset.platform === 'macos'
+        ? 1
+        : devicePixelRatio || 1;
+
+  useEffect(() => {
+    document.documentElement.dataset.surface = surface;
+  }, [surface]);
+
+  // Ready once the stream is open, so the window never shows before it can draw.
+  const ready = useRef(false);
+  useEffect(() => {
+    if (!connected || ready.current) return;
+    ready.current = true;
+    void platform.buddyPet({ action: 'stage_ready' });
+  }, [connected, platform]);
+
+  // Done and nothing left to read: close the stage's windows.
+  const over = surface === 'stage' && finished(scene);
+  useEffect(() => {
+    if (!over) return;
+    const timer = window.setTimeout(
+      () => void platform.buddyPet({ action: 'stage_done' }),
+      CLOSE_AFTER_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [over, platform]);
+
+  // The pill sits on the display Row-Bot works on; at the bottom when it would cover the spark.
+  const target = scene.window ? displayOf(displays, scene.window) : null;
+  const onDisplay = target ?? display;
+  const top = pillFrame(onDisplay, ppu, 'top');
+  const side: 'top' | 'bottom' =
+    scene.spark && contains(top, scene.spark.at, 24 * ppu) ? 'bottom' : 'top';
+  const placed = useRef('');
+  useEffect(() => {
+    if (surface !== 'pill' || !connected) return;
+    const key = `${side}:${onDisplay.join(',')}`;
+    if (placed.current === key) return;
+    // The first place is where the host opened it (top, its display).
+    if (
+      !placed.current &&
+      side === 'top' &&
+      onDisplay.join() === display.join()
+    ) {
+      placed.current = key;
+      return;
+    }
+    placed.current = key;
+    void platform.buddyPet({ action: 'stage_pill', side, display: onDisplay });
+  }, [surface, connected, side, onDisplay, display, platform]);
+
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => setStopping(false), [scene.conversationId]);
+
+  if (surface === 'stage')
+    return (
+      <Stage
+        scene={scene}
+        display={display}
+        ppu={ppu}
+        motion={motion}
+        reduced={reduced}
+      />
+    );
+  const frame = pillFrame(onDisplay, ppu, side);
+  // Relative to Buddy's head in the pill (6px in from its corner), for its gaze.
+  const at = scene.spark ? toLocal(scene.spark.at, frame, ppu) : null;
+  const spark = at ? { x: at.x - 6, y: at.y - 6 } : null;
+  const conversation = scene.conversationId;
+  return (
+    <Pill
+      scene={scene}
+      buddy={snapshot && pack ? { snapshot, pack, loadMedia } : null}
+      spark={spark}
+      stopping={stopping}
+      onStop={
+        conversation
+          ? () => {
+              setStopping(true);
+              void controller
+                .computerUseCommand(conversation, 'computer_use.stop')
+                .catch(() => setStopping(false));
+            }
+          : null
+      }
+    />
+  );
+}

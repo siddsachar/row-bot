@@ -1,0 +1,162 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ClientController } from '../../../api/controller';
+import type { PresenceEvent } from '../../../api/types';
+import type { BuddyPetRequest, ClientPlatform } from '../../../platform/types';
+import { storyboard } from './fake-driver';
+import Surface from './Surface';
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const display = [0, 0, 1280, 800] as [number, number, number, number];
+
+/** A controller whose presence stream sends `events`, then stays open until aborted. */
+function harness(events: PresenceEvent[]) {
+  const commands: [string, string][] = [];
+  const controller = {
+    getSnapshot: () => ({ handshake: null }),
+    subscribe: () => () => {},
+    presenceLive: (_surface: string, signal: AbortSignal) =>
+      (async function* () {
+        for (const event of events) yield event;
+        await new Promise((resolve) =>
+          signal.addEventListener('abort', resolve),
+        );
+      })(),
+    computerUseCommand: vi.fn(async (conversation: string, type: string) => {
+      commands.push([conversation, type]);
+      return {};
+    }),
+  } as unknown as ClientController;
+  const requests: BuddyPetRequest[] = [];
+  const platform = {
+    buddyPet: vi.fn(async (request: BuddyPetRequest) => {
+      requests.push(request);
+      return { status: 'ok' as const, value: { accepted: true } };
+    }),
+  } as unknown as ClientPlatform;
+  return { controller, platform, requests, commands };
+}
+
+const params = (surface: string, extra = '') =>
+  new URLSearchParams(
+    `surface=${surface}&display=${display.join(',')}${extra}`,
+  );
+
+describe("Buddy's stage and pill pages", () => {
+  it('shows the stage once its stream is open, points, and closes after done', async () => {
+    vi.useFakeTimers();
+    const events = storyboard('sheet', display).map((beat) => beat.event);
+    const { controller, platform, requests } = harness([
+      ...events.slice(0, 2),
+      { schema_version: 1, seq: 9, kind: 'state', state: 'done' },
+    ]);
+    const { container } = render(
+      <Surface
+        controller={controller}
+        platform={platform}
+        surface="stage"
+        params={params('stage')}
+      />,
+    );
+    await act(async () => {});
+    expect(requests[0]).toEqual({ action: 'stage_ready' });
+    // Click-through and silent to assistive tech: the pill says what is happening.
+    expect(
+      container.querySelector('.buddy-stage')?.getAttribute('aria-hidden'),
+    ).toBe('true');
+    expect(requests).not.toContainEqual({ action: 'stage_done' });
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    expect(requests).toContainEqual({ action: 'stage_done' });
+  });
+
+  it("says what Row-Bot is doing in the pill, and Stop stops that conversation's run", async () => {
+    const { controller, platform, commands } = harness(
+      storyboard('sheet', display)
+        .map((beat) => beat.event)
+        .slice(0, 1),
+    );
+    render(
+      <Surface
+        controller={controller}
+        platform={platform}
+        surface="pill"
+        params={params('pill')}
+      />,
+    );
+    await act(async () => {});
+    expect(screen.getByRole('status').textContent).toContain(
+      'Fix the totals in Budget.xlsx',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(commands).toEqual([['demo-conversation', 'computer_use.stop']]);
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled();
+  });
+
+  it('moves the pill to the bottom when Row-Bot is about to click under it', async () => {
+    const { controller, platform, requests } = harness([
+      {
+        schema_version: 1,
+        seq: 1,
+        kind: 'state',
+        state: 'acting',
+        conversation_id: 'c',
+        rect: [0, 0, 1280, 800],
+      },
+      {
+        schema_version: 1,
+        seq: 2,
+        kind: 'point',
+        x: 640,
+        y: 40,
+        rect: [600, 30, 80, 20],
+      },
+    ]);
+    vi.stubGlobal('devicePixelRatio', 1);
+    render(
+      <Surface
+        controller={controller}
+        platform={platform}
+        surface="pill"
+        params={params('pill')}
+      />,
+    );
+    await act(async () => {});
+    expect(requests).toContainEqual({
+      action: 'stage_pill',
+      side: 'bottom',
+      display,
+    });
+    vi.unstubAllGlobals();
+  });
+
+  it('waits for the person in amber', async () => {
+    const { controller, platform } = harness(
+      storyboard('approval', display).map((beat) => beat.event),
+    );
+    render(
+      <Surface
+        controller={controller}
+        platform={platform}
+        surface="pill"
+        params={params('pill')}
+      />,
+    );
+    await act(async () => {});
+    expect(screen.getByRole('status').dataset.state).toBe('waiting');
+    expect(screen.getByRole('status').textContent).toContain(
+      'Approve in Row-Bot',
+    );
+  });
+});

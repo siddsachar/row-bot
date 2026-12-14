@@ -24,10 +24,10 @@ import { clientError } from '../api/errors';
 import type { ApprovalView, WriteTarget } from '../api/types';
 import type { ClientPlatform, PlatformInfo } from '../platform';
 import { BuddyAvatar, rememberBuddyMedia } from '../features/buddy/BuddyAvatar';
-import type { BuddyPack, BuddySnapshot } from '../features/shell/BuddyControls';
 import { resolveApproval } from '../features/shell/resolve-approval';
 import { approvalQuestion, keyArgument } from '../features/shell/tool-activity';
 import { IconButton } from '../ui/primitives';
+import { useGlobalBuddy } from '../features/buddy/use-global-buddy';
 import {
   avatarActivity,
   isLive,
@@ -54,47 +54,6 @@ type Props = {
 };
 
 type ApprovalHint = { action_label?: string; reason?: string };
-
-function useGlobalBuddy(controller: ClientController) {
-  const [snapshot, setSnapshot] = useState<BuddySnapshot | null>(null);
-  const [pack, setPack] = useState<BuddyPack | null>(null);
-  useEffect(() => {
-    const request = new AbortController();
-    let timer = 0;
-    const load = async () => {
-      try {
-        const next = await controller.globalBuddy(request.signal);
-        const selected = await controller.globalBuddyPack(
-          next.preferences.pack_id,
-          request.signal,
-        );
-        if (request.signal.aborted) return;
-        setSnapshot(next);
-        setPack(selected);
-        timer = window.setTimeout(load, 30000);
-      } catch {
-        if (!request.signal.aborted) timer = window.setTimeout(load, 15000);
-      }
-    };
-    // Buddy reads wait for the authenticated handshake, like the shell's.
-    const start = () => {
-      if (!controller.getSnapshot().handshake) return false;
-      void load();
-      return true;
-    };
-    let unsubscribe = () => {};
-    if (!start())
-      unsubscribe = controller.subscribe(() => {
-        if (start()) unsubscribe();
-      });
-    return () => {
-      unsubscribe();
-      request.abort();
-      window.clearTimeout(timer);
-    };
-  }, [controller]);
-  return { snapshot, pack };
-}
 
 export default function BuddyOverlay({
   controller,
