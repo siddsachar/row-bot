@@ -58,7 +58,7 @@ test('Providers and Models share the contained shell and Models opens without pr
   }
   // One status line, no chip repeating the main model (B229).
   await expect(page.locator('.settings-pane-status')).toContainText(
-    /models? to choose from \d+ providers?/,
+    /models? ready, from \d+ providers?/,
   );
   await expect(page.locator('.settings-summary-chip')).toHaveCount(0);
   await expect(
@@ -166,8 +166,15 @@ test('Vision, media, context, and delegation controls write local settings', asy
   await expect(
     models.getByRole('switch', { name: 'Enable video' }),
   ).toBeChecked();
-  await models.locator('summary').filter({ hasText: 'Cloud models' }).click();
+  // The reading limit and long work's limits share Limits (5.5.1).
+  await models
+    .locator('[data-setting-anchor="limits"] > .disclosure > summary')
+    .click();
   // Automatic or a limit, in plain words (B229); for cloud models only (U2).
+  // From Automatic: the fixture keeps a limit an earlier run saved, and the
+  // same limit again saves nothing.
+  await models.getByRole('radio', { name: 'Automatic' }).click();
+  await expect(models.getByRole('radio', { name: 'Automatic' })).toBeChecked();
   await models.getByRole('radio', { name: 'Limit…' }).click();
   const limit = models.getByRole('spinbutton', { name: 'Limit in tokens' });
   await limit.fill('60000');
@@ -180,11 +187,7 @@ test('Vision, media, context, and delegation controls write local settings', asy
   await expect(
     saved.getByRole('button', { name: 'Undo', exact: true }),
   ).toBeVisible();
-  // Agent limits are advanced: open their disclosure first.
-  await models
-    .locator('summary')
-    .filter({ hasText: 'Limits for long work' })
-    .click();
+  // Agent limits are in the same Limits, already open.
   // A run has no step limit to set: it goes on while it makes progress (F31).
   await expect(
     models.getByRole('spinbutton', { name: 'Steps per run' }),

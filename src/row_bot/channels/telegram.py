@@ -50,6 +50,7 @@ from telegram.ext import (
 from row_bot.brand import APP_DISPLAY_NAME
 from row_bot.channels import commands as ch_commands
 from row_bot.channels import runtime as ch_runtime
+from row_bot.channels.agent_output import break_before_tool
 from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels.media import AttachmentCoalescer, InboundAttachment
@@ -346,19 +347,20 @@ def _setting_tool_audit_line(payload: Any) -> str:
     return ""
 
 
-def _assemble_telegram_agent_answer(model_text: str, tool_reports: list[str], setting_audits: list[str]) -> str:
+def _assemble_telegram_agent_answer(model_text: str, tool_reports: list[str], setting_audits: list[str], *,
+                                    paused: bool = False) -> str:
     from row_bot.channels.agent_output import assemble_agent_answer
 
     deduped_audits = list(dict.fromkeys(report for report in setting_audits if str(report).strip()))
     if deduped_audits:
         audit_text = "\n".join(deduped_audits)
         if str(model_text or "").strip():
-            answer = assemble_agent_answer(model_text, tool_reports)
+            answer = assemble_agent_answer(model_text, tool_reports, paused=paused)
             if audit_text not in answer:
                 return f"{answer.rstrip()}\n\n{audit_text}"
             return answer
         return audit_text
-    return assemble_agent_answer(model_text, tool_reports)
+    return assemble_agent_answer(model_text, tool_reports, paused=paused)
 
 
 def _run_agent_sync(user_text: str, config: dict,
@@ -394,6 +396,7 @@ def _run_agent_sync(user_text: str, config: dict,
         if event_type == "token":
             full_answer.append(payload)
         elif event_type == "tool_call":
+            break_before_tool(full_answer)
             tool_reports.append(f"🔧 Using {payload}…")
         elif event_type == "tool_done":
             name = payload['name'] if isinstance(payload, dict) else payload
@@ -420,7 +423,8 @@ def _run_agent_sync(user_text: str, config: dict,
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
-    answer = _assemble_telegram_agent_answer("".join(full_answer), tool_reports, setting_audits)
+    answer = _assemble_telegram_agent_answer("".join(full_answer), tool_reports, setting_audits,
+                                             paused=interrupt_data is not None)
 
     if event_queue is not None:
         event_queue.put(None)  # sentinel
@@ -439,7 +443,7 @@ def _run_agent_sync(user_text: str, config: dict,
         vid_path = _grab_generated_video(config)
         if vid_path:
             captured_video_paths.append(vid_path)
-    return answer or "_(No response)_", interrupt_data, captured_images, captured_video_paths
+    return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
 def _resume_agent_sync(
@@ -473,6 +477,7 @@ def _resume_agent_sync(
         if event_type == "token":
             full_answer.append(payload)
         elif event_type == "tool_call":
+            break_before_tool(full_answer)
             tool_reports.append(f"🔧 Using {payload}…")
         elif event_type == "tool_done":
             name = payload['name'] if isinstance(payload, dict) else payload
@@ -499,7 +504,8 @@ def _resume_agent_sync(
         if event_queue is not None:
             event_queue.put((event_type, payload))
 
-    answer = _assemble_telegram_agent_answer("".join(full_answer), tool_reports, setting_audits)
+    answer = _assemble_telegram_agent_answer("".join(full_answer), tool_reports, setting_audits,
+                                             paused=interrupt_data is not None)
 
     if event_queue is not None:
         event_queue.put(None)
@@ -518,7 +524,7 @@ def _resume_agent_sync(
         vid_path = _grab_generated_video(config)
         if vid_path:
             captured_video_paths.append(vid_path)
-    return answer or "_(No response)_", interrupt_data, captured_images, captured_video_paths
+    return answer or ("" if interrupt_data else "_(No response)_"), interrupt_data, captured_images, captured_video_paths
 
 
 # ──────────────────────────────────────────────────────────────────────

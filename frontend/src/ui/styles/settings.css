@@ -1377,11 +1377,9 @@
   margin: 0;
   padding: 0 2px;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   font-weight: var(--weight-medium);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 .settings-page-content .settings-provider-list {
   display: grid;
@@ -1497,6 +1495,10 @@
   padding: 0;
   border: 0;
 }
+/* No servers saved yet: they are added from Add a provider, so nothing shows. */
+.settings-page-content .settings-provider-endpoints:empty {
+  display: none;
+}
 .settings-page-content .settings-add-endpoint {
   display: inline-flex;
   align-items: center;
@@ -1524,6 +1526,11 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+/* Add a provider: its tabs wrap rather than hide one past the edge. */
+.settings-provider-gallery .tabs {
+  flex-wrap: wrap;
+  overflow-x: visible;
 }
 .settings-provider-tile,
 .settings-provider-option {
@@ -3322,38 +3329,94 @@
   margin: 0;
 }
 
-/* Settings › Data: Back up and restore (decision 21). */
-.data-backup-row {
-  padding-block: 8px;
+/* Settings › Data: Back up and restore (decision 21), rows in a card.
+   What follows a row (a result, a review, a restore waiting) is a block of
+   its own in the card. */
+.data-backup-loading {
+  margin: 0;
+  padding: 12px 16px;
 }
-/* On a phone the action goes under its words, or they squeeze into a
-   narrow column beside it. */
-@container settings (max-width: 640px) {
-  .settings-inline-row.data-backup-row {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: start;
-    gap: 8px;
-  }
-}
-/* Data › Import: one folder per line, each as wide as the page. */
-.migration-fields > label {
+.data-backup-review,
+.data-backup-pending,
+.data-backup-result,
+.data-backup > .settings-saved-note,
+.data-backup > .settings-error {
   display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-.migration-fields > .button {
-  justify-self: start;
+  gap: 8px;
+  justify-items: start;
+  margin: 0;
+  padding: 12px 16px;
+  font-size: var(--text-13);
 }
 .data-backup-review,
 .data-backup-pending,
 .data-backup-result {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-  padding: 10px 12px;
-  border-radius: 10px;
   background: var(--surface-hover);
-  font-size: var(--text-13);
+}
+.data-backup .settings-row-status > p {
+  margin: 0;
+}
+/* Data › Import: a disclosure drawn as a card row (icon, label and help,
+   the chevron at its end); the form's rows open under it. */
+.settings-row-disclosure > .disclosure-summary {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  column-gap: 14px;
+  min-height: 60px;
+  padding: 12px 16px;
+  border-radius: 0;
+}
+.settings-row-disclosure > .disclosure-summary > .disclosure-chevron {
+  order: 3;
+}
+/* A row that opens a sheet: the same row, its chevron at the end. */
+.settings-row-open {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 14px;
+  width: 100%;
+  min-height: 60px;
+  padding: 12px 16px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.settings-row-open:hover {
+  background: var(--surface-hover);
+}
+.settings-row-open .settings-row-help {
+  display: block;
+}
+.settings-row-open > svg {
+  color: var(--text-muted);
+}
+.settings-row-disclosure > .disclosure-summary .settings-row-help {
+  display: block;
+}
+.settings-row-disclosure > .disclosure-body {
+  padding: 0;
+}
+/* The form's rows sit under it as sub-rows (as Camera under Vision). */
+.settings-group-surface .settings-row-disclosure .settings-row {
+  padding-inline-start: 62px;
+  background: color-mix(in srgb, var(--surface-raised) 55%, var(--surface));
+}
+/* A folder path gets the row's whole width. */
+.migration-controls
+  .settings-row[data-layout='stacked']
+  > .settings-row-control
+  > .input {
+  flex: 1;
+  width: auto;
+}
+.migration-block {
+  margin: 0;
+  padding: 12px 16px 12px 62px;
+  background: color-mix(in srgb, var(--surface-raised) 55%, var(--surface));
 }
 .data-backup-review p,
 .data-backup-pending p,
@@ -3461,8 +3524,14 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.access-connect-start {
-  padding: 4px 0 2px;
+/* No devices yet, on its card (K). */
+.access-devices > .settings-group-surface > .inline-empty {
+  padding: 12px 16px;
+}
+/* The connect steps on their card (K). */
+.access-connect > .access-steps.settings-group-surface {
+  margin: 0;
+  padding: 16px;
 }
 .access-steps {
   display: grid;
@@ -3499,6 +3568,30 @@
   font-size: var(--text-12);
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
+}
+.access-step[data-state='done']::before {
+  content: '✓';
+  background: var(--status-success-background);
+  color: var(--status-success-text);
+}
+.access-step[data-state='next'] > h4 {
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
+}
+/* Computer use's steps sit in a settings card, actions under their words. */
+.computer-use-steps {
+  padding: 16px;
+  gap: 16px;
+}
+.computer-use-steps .settings-inline-action {
+  justify-self: start;
+  justify-content: flex-start;
+}
+.computer-use-steps .settings-inline-action > p {
+  text-align: start;
+}
+.computer-use-steps .access-step > .settings-help {
+  margin: 0;
 }
 .access-step > h4 {
   margin: 1px 0 0;
@@ -3900,8 +3993,15 @@
   align-items: center;
 }
 .settings-tool-needs-key {
-  display: block;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
   color: var(--status-warning-text);
+}
+.settings-tool-needs-key .button.small {
+  min-height: 24px;
+  padding-inline: 6px;
 }
 
 /* ======================================================================= */
@@ -4247,6 +4347,23 @@
   width: var(--settings-picker-width);
   max-width: 100%;
 }
+/* Models' native selects (Camera, the Catalog's providers) look like the
+   page's model pickers beside them: the button's face, weight and chevron. */
+.input.settings-picker-select {
+  appearance: none;
+  padding-inline-end: 34px;
+  border-color: var(--border-subtle);
+  background-color: var(--surface-raised);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238b919c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
+  font-weight: 500;
+  cursor: pointer;
+}
+.input.settings-picker-select:hover:not(:disabled) {
+  background-color: var(--surface-hover);
+}
 .settings-row-control > .settings-default-model.button > svg:last-child {
   flex: none;
   margin-inline-start: auto;
@@ -4297,6 +4414,18 @@
 .settings-folder-chip > span {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Memory › Wiki vault: the folder chip, Change… and ⋯, one height apart. */
+.settings-wiki-folder-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.settings-wiki-folder-actions > .settings-folder-chip {
+  height: var(--settings-control);
 }
 .settings-folder-chip > svg {
   flex: none;
@@ -4913,6 +5042,38 @@
 .settings-group-surface .settings-saved-catalog {
   gap: 0;
 }
+/* One empty-state size in Settings (audit #10): a quiet note, not a page
+   heading. */
+.settings-page-content .empty-state {
+  gap: 4px;
+  max-width: none;
+  margin: 0;
+  padding: 16px;
+  justify-items: start;
+  text-align: start;
+}
+.settings-page-content .empty-state > svg {
+  display: none;
+}
+.settings-page-content .empty-state > h2 {
+  margin: 0;
+  font-size: var(--type-size-label);
+  line-height: var(--type-line-label);
+  font-weight: 600;
+}
+.settings-page-content .empty-state > p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+/* A new skill's name, made from its display name (audit, Skills). */
+.skill-name-line {
+  margin: -4px 0 4px;
+}
+.skill-name-line .button.small {
+  min-height: 24px;
+  padding: 0 6px;
+}
 .settings-group-surface .settings-saved-catalog > .settings-list-toolbar {
   margin-top: -1px;
   padding: 10px 12px;
@@ -5154,10 +5315,6 @@
   .settings-page-content .settings-job-row .settings-default-model.button {
     grid-column: 1 / -1;
     width: 100%;
-  }
-  .settings-catalog-chips {
-    flex-wrap: nowrap;
-    overflow-x: auto;
   }
   .settings-page-content .settings-model-row-list > li {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -5495,6 +5652,24 @@ button.settings-mcp-server-name:hover {
 }
 
 /* Sandboxes (5.3.1 B4) in Settings › Data: each with its state and icon actions, then a new one. */
+/* In its card, each sandbox is a divided row, and New sandbox sits at the foot. */
+.sandbox-settings .sandbox-list {
+  gap: 0;
+  margin: 0;
+}
+.sandbox-settings .sandbox-list > .sandbox-row {
+  margin-top: -1px;
+  padding: 12px 16px;
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+  border-radius: 0;
+  background: none;
+}
+.sandbox-settings .sandbox-new-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 16px;
+}
 .sandbox-list {
   display: flex;
   flex-direction: column;
@@ -5575,18 +5750,8 @@ button.settings-mcp-server-name:hover {
   gap: var(--space-1) var(--space-2);
   margin-left: auto;
 }
-.sandbox-new {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
-}
-.sandbox-new .field {
-  width: 100%;
-}
-/* The person's sign-ins a new one may use (SB4): one switch each, all on at
-   first, read like the form's other rows rather than a raised settings form. */
-.settings-page-content .sandbox-new fieldset.sandbox-sign-ins,
+/* Try in a sandbox: the person's sign-ins a new one may use (SB4), one switch
+   each, read like the form's other rows rather than a raised settings form. */
 .sandbox-sign-ins {
   display: flex;
   flex-direction: column;
@@ -5597,7 +5762,6 @@ button.settings-mcp-server-name:hover {
   border: 0;
   background: none;
 }
-.settings-page-content .sandbox-new fieldset.sandbox-sign-ins > legend,
 .sandbox-sign-ins > legend {
   float: none;
   margin: 0 0 var(--space-1);
@@ -6091,4 +6255,13 @@ ul.sandbox-items-said {
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--surface-raised);
+}
+
+/* Appearance: a colour dot in each Colour theme option. */
+.appearance-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 25%, transparent);
 }

@@ -1,4 +1,10 @@
-import { useEffect, useEffectEvent, useId, useState } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { useRuntime } from '../../runtime';
@@ -17,6 +23,7 @@ import {
 } from '../../ui/primitives';
 import AddFromLink from './AddFromLink';
 import SkillDrafts from '../skills/SkillDrafts';
+import { SettingsAdvanced } from '../settings/anatomy';
 import {
   FilterBar,
   filterQuery,
@@ -87,7 +94,13 @@ function Cards({
 const single = (items: IntegrationEntry[]) => items.map((entry) => [entry]);
 
 /** Apps home and the Skills library: yours first, then featured, then everything, all searched locally. */
-export default function Library({ kind }: { kind: 'app' | 'skill' }) {
+export default function Library({
+  kind,
+  setting,
+}: {
+  kind: 'app' | 'skill';
+  setting?: ReactNode;
+}) {
   const { controller } = useRuntime();
   const [params, setParams] = useSearchParams();
   const query = params.get('q') ?? '';
@@ -231,6 +244,18 @@ export default function Library({ kind }: { kind: 'app' | 'skill' }) {
           .includes(lowered),
       ),
   );
+  // Skills: Row-Bot's own built-in skills, ready and needing nothing, fold
+  // into one row after the person's own and Featured (audit, Skills). A
+  // search lists them with the rest.
+  const builtIns =
+    kind === 'skill' && !query
+      ? mine.filter(
+          ([entry]) =>
+            ['bundled', 'builtin'].includes(entry.source) &&
+            attentionOrder(entry) >= 2,
+        )
+      : [];
+  const ownMine = mine.filter((group) => !builtIns.includes(group));
   // An app already among yours is not listed again below: its page has its other ways to connect.
   const have = new Set(
     kind === 'app' ? mine.flat().map((entry) => entry.app?.id) : [],
@@ -334,11 +359,12 @@ export default function Library({ kind }: { kind: 'app' | 'skill' }) {
         </ErrorState>
       )}
       {/* Skills drafted from chats wait here for the person's review (C1). */}
+      {!query && setting}
       {kind === 'skill' && !query && <SkillDrafts />}
-      {mine.length > 0 && (
+      {ownMine.length > 0 && (
         <section aria-labelledby={`${headingId}-yours`}>
           <h3 id={`${headingId}-yours`}>{yours}</h3>
-          <Cards groups={mine} />
+          <Cards groups={ownMine} />
         </section>
       )}
       {searching && (
@@ -373,6 +399,15 @@ export default function Library({ kind }: { kind: 'app' | 'skill' }) {
           <h3 id={`${headingId}-featured`}>Featured</h3>
           <Cards groups={single(featured)} revision={page?.revision} />
         </section>
+      )}
+      {builtIns.length > 0 && (
+        <SettingsAdvanced
+          summary={`${builtIns.length} built-in skills`}
+          meta="Part of Row-Bot, ready to use"
+          anchor="built-in-skills"
+        >
+          <Cards groups={builtIns} />
+        </SettingsAdvanced>
       )}
       {searching && page && shown.length > 0 && (
         <SearchResults

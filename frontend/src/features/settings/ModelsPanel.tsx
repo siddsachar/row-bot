@@ -7,6 +7,7 @@ import {
 } from 'react';
 import {
   Brain,
+  Camera,
   Clapperboard,
   Download,
   Eye,
@@ -28,7 +29,6 @@ import { clientError } from '../../api/errors';
 import { usePlace } from '../../api/place';
 import {
   Button,
-  Disclosure,
   Input,
   Segmented,
   Select,
@@ -667,8 +667,8 @@ export default function ModelsPanel({
       aria-label="Models settings"
     >
       <SettingsStatus tone={brainReady ? 'success' : 'warning'}>
-        {models} model{models === 1 ? '' : 's'} to choose from {providers}{' '}
-        provider{providers === 1 ? '' : 's'}
+        {models} model{models === 1 ? '' : 's'} ready, from {providers} provider
+        {providers === 1 ? '' : 's'}
       </SettingsStatus>
       <SettingsPageMenu label="More model actions" actions={menu} />
       {error && (
@@ -807,6 +807,7 @@ export default function ModelsPanel({
                 key="camera"
                 label="Camera"
                 help="Used when you ask Row-Bot to look."
+                icon={<Camera size={16} aria-hidden />}
                 sub
                 status={
                   cameras?.length === 0 ? (
@@ -817,7 +818,7 @@ export default function ModelsPanel({
                 }
                 control={
                   <Select
-                    className="settings-camera-select"
+                    className="settings-camera-select settings-picker-select"
                     value={state.camera_index}
                     disabled={!!busy && busy !== 'cameras'}
                     onFocus={() => void loadCameras()}
@@ -843,14 +844,58 @@ export default function ModelsPanel({
             ),
           ];
         })}
-        <Disclosure
-          className="settings-group-disclosure settings-divided"
-          summary="Cloud models"
-          meta="How much Row-Bot sends at once"
-        >
+      </SettingsGroup>
+      <LocalModelsSettings controller={controller} />
+      {sheetModel && (
+        <LocalModelSheet
+          controller={controller}
+          modelRef={sheetModel}
+          open
+          onOpenChange={(open) => {
+            if (open) return;
+            const next = new URLSearchParams(search);
+            next.delete('model-settings');
+            setSearch(next, { replace: true });
+          }}
+        />
+      )}
+      <YourModels
+        controller={controller}
+        pickers={{
+          chat: state.brain.options,
+          vision: state.vision.options,
+          image: state.image.options,
+          video: state.video.options,
+        }}
+        main={state.brain.current_ref}
+        disabled={locked}
+        onMain={brainDefault}
+        onChanged={async () => {
+          await reload();
+          setCatalogRefresh((value) => value + 1);
+        }}
+      />
+      {connections?.((card) => (
+        <ModelCatalog
+          key={card.provider_id}
+          controller={controller}
+          provider={card.provider_id}
+          refreshSignal={catalogRefresh}
+          defaults={defaults}
+          onDefault={catalogDefault}
+          onChanged={reload}
+        />
+      ))}
+      {/* Limits: how much a cloud model reads at once, and long work's. */}
+      <SettingsAdvanced
+        summary="Limits"
+        anchor="limits"
+        meta="How much Row-Bot sends at once, and long work"
+      >
+        {/* One list, divided like every card: the reading limit, then long work's. */}
+        <SettingsGroup label="Limits">
           <SettingsItem
             label="Cloud reading limit"
-            sub
             anchor="reading-limit"
             bind={false}
             help={
@@ -921,104 +966,54 @@ export default function ModelsPanel({
               </div>
             )}
           </SettingsItem>
-        </Disclosure>
-      </SettingsGroup>
-      <LocalModelsSettings controller={controller} />
-      {sheetModel && (
-        <LocalModelSheet
-          controller={controller}
-          modelRef={sheetModel}
-          open
-          onOpenChange={(open) => {
-            if (open) return;
-            const next = new URLSearchParams(search);
-            next.delete('model-settings');
-            setSearch(next, { replace: true });
-          }}
-        />
-      )}
-      <YourModels
-        controller={controller}
-        pickers={{
-          chat: state.brain.options,
-          vision: state.vision.options,
-          image: state.image.options,
-          video: state.video.options,
-        }}
-        main={state.brain.current_ref}
-        disabled={locked}
-        onMain={brainDefault}
-        onChanged={async () => {
-          await reload();
-          setCatalogRefresh((value) => value + 1);
-        }}
-      />
-      {connections?.((card) => (
-        <ModelCatalog
-          key={card.provider_id}
-          controller={controller}
-          provider={card.provider_id}
-          refreshSignal={catalogRefresh}
-          defaults={defaults}
-          onDefault={catalogDefault}
-          onChanged={reload}
-        />
-      ))}
-      <SettingsAdvanced
-        summary="Limits for long work"
-        anchor="long-work"
-        meta={
-          agents
-            ? `${agents.max_concurrent_children} helper agents at a time`
-            : undefined
-        }
-      >
-        {agents ? (
-          <SettingsGroup label="Limits for long work">
-            {agentFields.map(({ key, label, help }) => (
+          {agents ? (
+            <>
+              {agentFields.map(({ key, label, help }, index) => (
+                <SettingsItem
+                  key={key}
+                  anchor={index === 0 ? 'long-work' : undefined}
+                  label={label}
+                  help={help}
+                  control={
+                    <Input
+                      type="number"
+                      min={ZERO_OFF.has(key) ? 0 : 1}
+                      max={key === 'goal_max_turns' ? 1000 : 1000000}
+                      step={1}
+                      value={agentDraft[key] ?? ''}
+                      onChange={(event) =>
+                        setAgentDraft((value) => ({
+                          ...value,
+                          [key]: event.target.value,
+                        }))
+                      }
+                      onBlur={commitAgents}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') commitAgents();
+                      }}
+                    />
+                  }
+                />
+              ))}
               <SettingsItem
-                key={key}
-                label={label}
-                help={help}
+                label="Recommended limits"
+                help="Changes apply to new runs."
+                bind={false}
                 control={
-                  <Input
-                    type="number"
-                    min={ZERO_OFF.has(key) ? 0 : 1}
-                    max={key === 'goal_max_turns' ? 1000 : 1000000}
-                    step={1}
-                    value={agentDraft[key] ?? ''}
-                    onChange={(event) =>
-                      setAgentDraft((value) => ({
-                        ...value,
-                        [key]: event.target.value,
-                      }))
-                    }
-                    onBlur={commitAgents}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') commitAgents();
-                    }}
-                  />
+                  <Button
+                    variant="secondary"
+                    disabled={!!busy}
+                    onClick={() => void saveAgents(true)}
+                  >
+                    Restore recommended defaults
+                  </Button>
                 }
               />
-            ))}
-            <SettingsItem
-              label="Recommended limits"
-              help="Changes apply to new runs."
-              bind={false}
-              control={
-                <Button
-                  variant="ghost"
-                  disabled={!!busy}
-                  onClick={() => void saveAgents(true)}
-                >
-                  Restore recommended defaults
-                </Button>
-              }
-            />
-          </SettingsGroup>
-        ) : (
-          <Skeleton label="Loading agent limits" />
-        )}
+            </>
+          ) : (
+            <Skeleton label="Loading agent limits" />
+          )}
+        </SettingsGroup>
       </SettingsAdvanced>
       <SettingsGroup
         title="Catalog"

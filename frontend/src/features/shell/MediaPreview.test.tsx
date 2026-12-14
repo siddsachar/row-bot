@@ -16,6 +16,7 @@ import {
 const mock = vi.hoisted(() => ({
   download: vi.fn(),
   attachmentWebm: vi.fn(),
+  attachmentFrame: vi.fn(),
   notify: vi.fn(),
 }));
 const platform = vi.hoisted(() => ({ save: vi.fn(), discover: vi.fn() }));
@@ -45,6 +46,7 @@ beforeEach(() => {
   forgetMediaPreviews(mock);
   mock.download.mockReset();
   mock.attachmentWebm.mockReset();
+  mock.attachmentFrame.mockReset();
   let sequence = 0;
   vi.spyOn(URL, 'createObjectURL').mockImplementation(
     () => `blob:fixture-${++sequence}`,
@@ -294,10 +296,13 @@ it.each(['audio/mpeg', 'video/mp4'])(
   },
 );
 
-it('embeds a real PDF in a same-origin frame typed as PDF', async () => {
+it('frames a real PDF from its own address, and downloads it typed as PDF', async () => {
+  // A blob: frame inherits this page's frame-ancestors 'none'; Safari shows it blank.
   mock.download.mockResolvedValue(
     new Blob(['%PDF-1.7 fixture'], { type: 'application/pdf' }),
   );
+  const address = `/api/v1/attachment-frames/${'a'.repeat(32)}`;
+  mock.attachmentFrame.mockResolvedValue({ frame_url: address });
   let typed = '';
   vi.mocked(URL.createObjectURL).mockImplementation((blob) => {
     typed = (blob as Blob).type;
@@ -313,11 +318,33 @@ it('embeds a real PDF in a same-origin frame typed as PDF', async () => {
   );
   const frame = await screen.findByTitle('report.pdf (PDF)');
   expect(frame.tagName).toBe('IFRAME');
-  expect(frame).toHaveAttribute('src', 'blob:pdf');
+  expect(frame).toHaveAttribute('src', address);
+  expect(mock.attachmentFrame).toHaveBeenCalledExactlyOnceWith(
+    'opaque-reference',
+    expect.any(AbortSignal),
+  );
   expect(typed).toBe('application/pdf');
+  const link = screen.getByRole('link', { name: 'Download report.pdf' });
+  expect(link).toHaveAttribute('download', 'report.pdf');
+  expect(link).toHaveAttribute('href', 'blob:pdf');
+});
+
+it('offers a retry when a PDF has no frame address, never a blob frame', async () => {
+  mock.download.mockResolvedValue(
+    new Blob(['%PDF-1.7 fixture'], { type: 'application/pdf' }),
+  );
+  mock.attachmentFrame.mockRejectedValue(new Error('unavailable'));
+  const { container } = render(
+    <MediaPreview
+      reference="opaque-reference"
+      mime="application/pdf"
+      label="report.pdf"
+    />,
+  );
   expect(
-    screen.getByRole('link', { name: 'Download report.pdf' }),
-  ).toHaveAttribute('download', 'report.pdf');
+    await screen.findByRole('button', { name: 'Retry preview' }),
+  ).toBeVisible();
+  expect(container.querySelector('iframe')).toBeNull();
 });
 
 it('shows bounded plain-text attachments as code, never as markup', async () => {
