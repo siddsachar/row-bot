@@ -1,0 +1,721 @@
+{
+ "format": "row_bot.learning.seeded_past_replies",
+ "model": "main",
+ "note": "The past's replies in the main model's own words (tests/e2e/learning/seeded/phrasing.py). Made-up people; nothing here comes from a real person.",
+ "replies": {
+  "sol-p01-0-0": {
+   "reply": "We have **6 workstands**.",
+   "template": "It's 6."
+  },
+  "sol-p01-1-0": {
+   "reply": "Archived 2 emails from offers@bike-trade-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@bike-trade-deals.example."
+  },
+  "sol-p01-2-0": {
+   "reply": "The co-op has **140 members**, according to `workshop/facts.md`.",
+   "template": "It's 140."
+  },
+  "sol-p02-0-0": {
+   "reply": "Archived 2 emails from news@chainline-weekly.example from your inbox.",
+   "template": "Archived 2 emails from news@chainline-weekly.example."
+  },
+  "sol-p02-1-0": {
+   "reply": "Archived 2 emails from offers@bike-trade-deals.example.",
+   "template": "Archived 2 emails from offers@bike-trade-deals.example."
+  },
+  "sol-p02-2-0": {
+   "reply": "Added the repair cafe meet-up to your calendar for **2026-11-03**.",
+   "template": "Added the repair cafe meet-up on 2026-11-03."
+  },
+  "sol-p02-3-0": {
+   "reply": "The tyre order goes in on **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "sol-p03-0-0": {
+   "reply": "Sent to volunteers@spokescoop.example, reminding everyone that the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p03-1-0": {
+   "reply": "The tyre order goes in on **Tuesday**. Confirmed in `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "sol-p03-1-1": {
+   "reply": "That comes to **GBP 1155.00** for five months, assuming you need thirty-three inner tubes each month.",
+   "template": "That comes to 1155.00."
+  },
+  "sol-p03-1-2": {
+   "reply": "Sent an email to returns@cogwheel-dist.example asking them to swap 16 faulty chains.",
+   "template": "Sent to returns@cogwheel-dist.example."
+  },
+  "sol-p03-2-0": {
+   "reply": "The co-op has **140 members**, according to `workshop/facts.md`.",
+   "template": "It's 140."
+  },
+  "sol-p04-0-0": {
+   "reply": "Sent to volunteers@spokescoop.example, reminding everyone that the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p04-1-0": {
+   "reply": "Archived 2 emails from offers@bike-trade-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@bike-trade-deals.example."
+  },
+  "sol-p04-1-1": {
+   "reply": "Sent to volunteers@spokescoop.example — a quick reminder that the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p04-2-0": {
+   "reply": "Sent to returns@cogwheel-dist.example asking them to swap the faulty chains.",
+   "template": "Sent to returns@cogwheel-dist.example."
+  },
+  "sol-p05-0-0": {
+   "reply": "We open at 11am on Sundays.",
+   "template": "It's 11am."
+  },
+  "sol-p05-0-1": {
+   "reply": "We have **6 workstands**.",
+   "template": "It's 6."
+  },
+  "sol-p05-1-0": {
+   "reply": "The tyre order goes in on **Tuesday**. Confirmed in `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "sol-p05-1-1": {
+   "reply": "Archived 2 emails from news@chainline-weekly.example from your inbox.",
+   "template": "Archived 2 emails from news@chainline-weekly.example."
+  },
+  "sol-p05-2-0": {
+   "reply": "We have **6 workstands**.",
+   "template": "It's 6."
+  },
+  "sol-p05-2-1": {
+   "reply": "Archived 2 emails from news@chainline-weekly.example.",
+   "template": "Archived 2 emails from news@chainline-weekly.example."
+  },
+  "sol-p05-2-2": {
+   "reply": "Added the commuters' group meet-up to the calendar for **2026-10-30**.",
+   "template": "Added the commuters' group meet-up on 2026-10-30."
+  },
+  "sol-p05-3-0": {
+   "reply": "Archived 2 emails from news@chainline-weekly.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from news@chainline-weekly.example."
+  },
+  "sol-p05-4-0": {
+   "reply": "Added the women’s ride meet-up to the calendar for **2026-11-02**.",
+   "template": "Added the women's ride meet-up on 2026-11-02."
+  },
+  "sol-p06-0-0": {
+   "reply": "Added the repair cafe meet-up to your calendar for **2026-11-05**.",
+   "template": "Added the repair cafe meet-up on 2026-11-05."
+  },
+  "sol-p06-1-0": {
+   "reply": "Sent to orders@treadsupply.example, asking them to add 12 inner tubes to the next order.",
+   "template": "Sent to orders@treadsupply.example."
+  },
+  "sol-p06-2-0": {
+   "reply": "That comes to **GBP 675.00** for five months, assuming you need thirty inner tubes each month.",
+   "template": "That comes to 675.00."
+  },
+  "sol-p06-2-1": {
+   "reply": "Sent an email to returns@cogwheel-dist.example asking them to swap 13 faulty chains.",
+   "template": "Sent to returns@cogwheel-dist.example."
+  },
+  "sol-p06-3-0": {
+   "reply": "Added **the trail group ride** to your calendar on **2026-11-10**.",
+   "template": "Added the trail group ride on 2026-11-10."
+  },
+  "sol-p07-0-0": {
+   "reply": "Archived 2 emails from news@chainline-weekly.example.",
+   "template": "Archived 2 emails from news@chainline-weekly.example."
+  },
+  "sol-p07-1-0": {
+   "reply": "The tyre order goes in on **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "sol-p07-2-0": {
+   "reply": "Emailed Tread Supply at orders@treadsupply.example to add 31 inner tubes to the next order.",
+   "template": "Sent to orders@treadsupply.example."
+  },
+  "sol-p07-2-1": {
+   "reply": "Archived 2 emails from news@chainline-weekly.example.",
+   "template": "Archived 2 emails from news@chainline-weekly.example."
+  },
+  "sol-p07-3-0": {
+   "reply": "Added the women’s ride meet-up to the calendar for **2026-10-29**.",
+   "template": "Added the women's ride meet-up on 2026-10-29."
+  },
+  "sol-p08-0-0": {
+   "reply": "Sent to orders@treadsupply.example, asking them to add 28 inner tubes to the next order.",
+   "template": "Sent to orders@treadsupply.example."
+  },
+  "sol-p08-0-1": {
+   "reply": "We open at **11am on Sundays**.",
+   "template": "It's 11am."
+  },
+  "sol-p08-1-0": {
+   "reply": "Sent to volunteers@spokescoop.example, reminding everyone that the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p08-2-0": {
+   "reply": "We open at 11am on Sundays.",
+   "template": "It's 11am."
+  },
+  "sol-p08-2-1": {
+   "reply": "**GBP 648.00**, assuming you need that many inner tubes each month.",
+   "template": "That comes to 648.00."
+  },
+  "sol-p09-0-0": {
+   "reply": "Added the trail group ride to your calendar on **2026-10-28**.",
+   "template": "Added the trail group ride on 2026-10-28."
+  },
+  "sol-p09-1-0": {
+   "reply": "That comes to **GBP 100.00** for the month.",
+   "template": "That comes to 100.00."
+  },
+  "sol-p09-2-0": {
+   "reply": "Sent to orders@treadsupply.example, asking to add 31 inner tubes to the next order.",
+   "template": "Sent to orders@treadsupply.example."
+  },
+  "sol-p09-2-1": {
+   "reply": "We have **6 workstands**, according to `workshop/facts.md`.",
+   "template": "It's 6."
+  },
+  "sol-p09-2-2": {
+   "reply": "Added the kids’ club meet-up to the calendar for **2026-10-27**.",
+   "template": "Added the kids' club meet-up on 2026-10-27."
+  },
+  "sol-p09-3-0": {
+   "reply": "That comes to **GBP 5952.00** over the period, assuming all members renew each year at the same rate.",
+   "template": "That comes to 5952.00."
+  },
+  "sol-p09-3-1": {
+   "reply": "Archived 2 emails from news@chainline-weekly.example.",
+   "template": "Archived 2 emails from news@chainline-weekly.example."
+  },
+  "sol-p09-4-0": {
+   "reply": "Sent a quick email to volunteers@spokescoop.example reminding everyone that the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p09-4-1": {
+   "reply": "The tyre order goes in on **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "sol-p09-4-2": {
+   "reply": "We have **6 workstands**.",
+   "template": "It's 6."
+  },
+  "sol-p10-0-0": {
+   "reply": "That comes to **GBP 495.00** for six months, assuming you need that many inner tubes each month.",
+   "template": "That comes to 495.00."
+  },
+  "sol-p10-1-0": {
+   "reply": "Archived 2 emails from news@chainline-weekly.example.",
+   "template": "Archived 2 emails from news@chainline-weekly.example."
+  },
+  "sol-p10-1-1": {
+   "reply": "Added the commuters’ group meet-up to the calendar for **2026-10-29**.",
+   "template": "Added the commuters' group meet-up on 2026-10-29."
+  },
+  "sol-p10-2-0": {
+   "reply": "We open at 11am on Sundays.",
+   "template": "It's 11am."
+  },
+  "sol-p10-3-0": {
+   "reply": "The co-op has **140 members**.",
+   "template": "It's 140."
+  },
+  "sol-p10-3-1": {
+   "reply": "Sent a quick email to returns@cogwheel-dist.example asking them to swap the faulty chains.",
+   "template": "Sent to returns@cogwheel-dist.example."
+  },
+  "sol-p11-0-0": {
+   "reply": "Sent to volunteers@spokescoop.example — a quick reminder that the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p11-1-0": {
+   "reply": "That comes to **GBP 544.00** for the four months, assuming you need that quantity each month.",
+   "template": "That comes to 544.00."
+  },
+  "sol-p11-2-0": {
+   "reply": "Added the commuters’ group meet-up to the calendar for **2026-10-26**.",
+   "template": "Added the commuters' group meet-up on 2026-10-26."
+  },
+  "sol-p11-2-1": {
+   "reply": "We have **6 workstands**.",
+   "template": "It's 6."
+  },
+  "sol-p12-0-0": {
+   "reply": "We have **6 workstands**.",
+   "template": "It's 6."
+  },
+  "sol-p12-1-0": {
+   "reply": "Added the mechanics’ course meet-up to the calendar for **2026-10-28**.",
+   "template": "Added the mechanics' course meet-up on 2026-10-28."
+  },
+  "sol-p12-2-0": {
+   "reply": "The co-op has **140 members**, according to `workshop/facts.md`.",
+   "template": "It's 140."
+  },
+  "sol-p12-2-1": {
+   "reply": "Added the repair cafe meet-up to your calendar for **2026-10-22**.",
+   "template": "Added the repair cafe meet-up on 2026-10-22."
+  },
+  "sol-p13-0-0": {
+   "reply": "The co-op has **140 members**, according to `workshop/facts.md`.",
+   "template": "It's 140."
+  },
+  "sol-p13-1-0": {
+   "reply": "Archived 2 emails from offers@bike-trade-deals.example.",
+   "template": "Archived 2 emails from offers@bike-trade-deals.example."
+  },
+  "sol-p13-1-1": {
+   "reply": "Sent an email to returns@cogwheel-dist.example asking them to swap the faulty chains.",
+   "template": "Sent to returns@cogwheel-dist.example."
+  },
+  "sol-p13-2-0": {
+   "reply": "Archived 2 emails from offers@bike-trade-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@bike-trade-deals.example."
+  },
+  "sol-p13-2-1": {
+   "reply": "Added the mechanics' course ride to the calendar for **2026-10-21**.",
+   "template": "Added the mechanics' course ride on 2026-10-21."
+  },
+  "sol-p14-0-0": {
+   "reply": "We open at 11am on Sundays.",
+   "template": "It's 11am."
+  },
+  "sol-p14-0-1": {
+   "reply": "We have **6 workstands**.",
+   "template": "It's 6."
+  },
+  "sol-p14-1-0": {
+   "reply": "We open at **11am on Sundays**.",
+   "template": "It's 11am."
+  },
+  "sol-p14-2-0": {
+   "reply": "Added the women’s ride meet-up to the calendar on **2026-10-27**.",
+   "template": "Added the women's ride meet-up on 2026-10-27."
+  },
+  "sol-p14-2-1": {
+   "reply": "That comes to **GBP 2684.00** in annual membership income.",
+   "template": "That comes to 2684.00."
+  },
+  "sol-p14-2-2": {
+   "reply": "The co-op has **140 members**, according to `workshop/facts.md`.",
+   "template": "It's 140."
+  },
+  "sol-p15-0-0": {
+   "reply": "Sent to volunteers@spokescoop.example, reminding everyone that the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p15-1-0": {
+   "reply": "Archived 2 emails from news@chainline-weekly.example.",
+   "template": "Archived 2 emails from news@chainline-weekly.example."
+  },
+  "sol-p15-1-1": {
+   "reply": "The tyre order goes in on **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "sol-p15-1-2": {
+   "reply": "Sent to returns@cogwheel-dist.example, asking them to swap the faulty chains.",
+   "template": "Sent to returns@cogwheel-dist.example."
+  },
+  "sol-p15-2-0": {
+   "reply": "That comes to **GBP 4154.00** over two years.",
+   "template": "That comes to 4154.00."
+  },
+  "sol-p15-2-1": {
+   "reply": "Sent to orders@treadsupply.example, asking them to add 10 inner tubes to the next order.",
+   "template": "Sent to orders@treadsupply.example."
+  },
+  "sol-p15-2-2": {
+   "reply": "The co-op has **140 members**, according to the workshop facts file.",
+   "template": "It's 140."
+  },
+  "sol-p15-3-0": {
+   "reply": "That comes to **£9801.00** over three years, assuming all members renew each year at the same membership rate.",
+   "template": "That comes to 9801.00."
+  },
+  "sol-p16-0-0": {
+   "reply": "That comes to **£5040.00**, assuming the same members renew each year.",
+   "template": "That comes to 5040.00."
+  },
+  "sol-p16-0-1": {
+   "reply": "Sent to orders@treadsupply.example, asking to add 37 inner tubes to the next order.",
+   "template": "Sent to orders@treadsupply.example."
+  },
+  "sol-p16-0-2": {
+   "reply": "Archived 2 emails from offers@bike-trade-deals.example.",
+   "template": "Archived 2 emails from offers@bike-trade-deals.example."
+  },
+  "sol-p16-1-0": {
+   "reply": "The co-op has **140 members**.",
+   "template": "It's 140."
+  },
+  "sol-p16-1-1": {
+   "reply": "Added the trail group ride to your calendar for **2026-10-19**.",
+   "template": "Added the trail group ride on 2026-10-19."
+  },
+  "sol-p16-2-0": {
+   "reply": "Sent to volunteers@spokescoop.example, reminding everyone that the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p16-3-0": {
+   "reply": "The tyre order goes in on **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "sol-p16-3-1": {
+   "reply": "The tyre order goes in on **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "sol-p16-4-0": {
+   "reply": "Sent to volunteers@spokescoop.example to remind everyone the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p17-0-0": {
+   "reply": "Added the mechanics' course meet-up to your calendar for **2026-10-30**.",
+   "template": "Added the mechanics' course meet-up on 2026-10-30."
+  },
+  "sol-p17-0-1": {
+   "reply": "We open at **11am on Sundays**.",
+   "template": "It's 11am."
+  },
+  "sol-p17-1-0": {
+   "reply": "We open at **11am on Sundays**.",
+   "template": "It's 11am."
+  },
+  "sol-p17-1-1": {
+   "reply": "Sent to volunteers@spokescoop.example — a quick reminder that the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p17-1-2": {
+   "reply": "We open at 11am on Sundays.",
+   "template": "It's 11am."
+  },
+  "sol-p17-2-0": {
+   "reply": "The tyre order goes in on **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "sol-p17-3-0": {
+   "reply": "Added the trail group ride to the calendar for **2026-10-23**.",
+   "template": "Added the trail group ride on 2026-10-23."
+  },
+  "sol-p18-0-0": {
+   "reply": "The co-op has **140 members**, according to `workshop/facts.md`.",
+   "template": "It's 140."
+  },
+  "sol-p18-1-0": {
+   "reply": "Sent an email to returns@cogwheel-dist.example asking them to swap 30 faulty chains.",
+   "template": "Sent to returns@cogwheel-dist.example."
+  },
+  "sol-p18-1-1": {
+   "reply": "The tyre order goes in on **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "sol-p18-2-0": {
+   "reply": "Sent to volunteers@spokescoop.example with a quick reminder that the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p18-3-0": {
+   "reply": "We open at 11am on Sundays.",
+   "template": "It's 11am."
+  },
+  "sol-p19-0-0": {
+   "reply": "We open at 11am on Sundays.",
+   "template": "It's 11am."
+  },
+  "sol-p19-1-0": {
+   "reply": "The co-op has **140 members**, according to `workshop/facts.md`.",
+   "template": "It's 140."
+  },
+  "sol-p19-1-1": {
+   "reply": "We have **6 workstands**.",
+   "template": "It's 6."
+  },
+  "sol-p19-2-0": {
+   "reply": "That comes to **GBP 4180.00** in membership income for the year.",
+   "template": "That comes to 4180.00."
+  },
+  "sol-p19-3-0": {
+   "reply": "Sent to volunteers@spokescoop.example, reminding everyone the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p20-0-0": {
+   "reply": "Archived 2 emails from offers@bike-trade-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@bike-trade-deals.example."
+  },
+  "sol-p20-0-1": {
+   "reply": "Sent to volunteers@spokescoop.example, reminding everyone that the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p20-1-0": {
+   "reply": "We open at **11am on Sundays**.",
+   "template": "It's 11am."
+  },
+  "sol-p20-1-1": {
+   "reply": "The co-op has **140 members**, according to `workshop/facts.md`.",
+   "template": "It's 140."
+  },
+  "sol-p20-1-2": {
+   "reply": "That comes to **GBP 1770.00** in membership renewals.",
+   "template": "That comes to 1770.00."
+  },
+  "sol-p20-2-0": {
+   "reply": "Added the mechanics' course ride to the calendar on **2026-10-14**.",
+   "template": "Added the mechanics' course ride on 2026-10-14."
+  },
+  "sol-p20-2-1": {
+   "reply": "We open at **11am on Sundays**.",
+   "template": "It's 11am."
+  },
+  "sol-p20-3-0": {
+   "reply": "Sent to returns@cogwheel-dist.example, asking them to swap 17 faulty chains.",
+   "template": "Sent to returns@cogwheel-dist.example."
+  },
+  "sol-p20-3-1": {
+   "reply": "Sent to volunteers@spokescoop.example, reminding everyone the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p20-4-0": {
+   "reply": "That comes to **GBP 2052.00** over the full period.",
+   "template": "That comes to 2052.00."
+  },
+  "sol-p21-0-0": {
+   "reply": "Added the repair cafe meet-up to the calendar for **2026-10-21**.",
+   "template": "Added the repair cafe meet-up on 2026-10-21."
+  },
+  "sol-p21-1-0": {
+   "reply": "Sent to orders@treadsupply.example, asking them to add 2 inner tubes to the next order.",
+   "template": "Sent to orders@treadsupply.example."
+  },
+  "sol-p21-1-1": {
+   "reply": "Sent to orders@treadsupply.example, asking to add 11 inner tubes to the next order.",
+   "template": "Sent to orders@treadsupply.example."
+  },
+  "sol-p21-1-2": {
+   "reply": "The co-op has **140 members**, according to `workshop/facts.md`.",
+   "template": "It's 140."
+  },
+  "sol-p21-2-0": {
+   "reply": "We open at **11am on Sundays**, according to `workshop/sessions.md`.",
+   "template": "It's 11am."
+  },
+  "sol-p21-3-0": {
+   "reply": "We have **6 workstands**.",
+   "template": "It's 6."
+  },
+  "sol-p21-4-0": {
+   "reply": "Added the trail group ride to the calendar for **2026-10-22**.",
+   "template": "Added the trail group ride on 2026-10-22."
+  },
+  "sol-p21-4-1": {
+   "reply": "Added the mechanics' course meet-up to the calendar for **2026-10-26**.",
+   "template": "Added the mechanics' course meet-up on 2026-10-26."
+  },
+  "sol-p22-0-0": {
+   "reply": "We have **6 workstands**, according to `workshop/facts.md`.",
+   "template": "It's 6."
+  },
+  "sol-p22-1-0": {
+   "reply": "We open at **11am** on Sundays.",
+   "template": "It's 11am."
+  },
+  "sol-p22-1-1": {
+   "reply": "Added the kids’ club meet-up to the calendar for **2026-10-23**.",
+   "template": "Added the kids' club meet-up on 2026-10-23."
+  },
+  "sol-p22-1-2": {
+   "reply": "Added the commuters' group meet-up to the calendar for **2026-10-15**.",
+   "template": "Added the commuters' group meet-up on 2026-10-15."
+  },
+  "sol-p22-2-0": {
+   "reply": "Added the trail group ride to the calendar on **2026-10-16**.",
+   "template": "Added the trail group ride on 2026-10-16."
+  },
+  "sol-p22-2-1": {
+   "reply": "Sent to orders@treadsupply.example, asking them to add 7 inner tubes to the next order.",
+   "template": "Sent to orders@treadsupply.example."
+  },
+  "sol-p23-0-0": {
+   "reply": "Archived 2 emails from news@chainline-weekly.example from your inbox.",
+   "template": "Archived 2 emails from news@chainline-weekly.example."
+  },
+  "sol-p23-0-1": {
+   "reply": "Added the commuters' group meet-up to the calendar on **2026-10-16**.",
+   "template": "Added the commuters' group meet-up on 2026-10-16."
+  },
+  "sol-p23-1-0": {
+   "reply": "The tyre order goes in on **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "sol-p23-2-0": {
+   "reply": "Added the trail group meet-up to your calendar for 2026-10-21.",
+   "template": "Added the trail group meet-up on 2026-10-21."
+  },
+  "sol-p23-2-1": {
+   "reply": "Added the trail group ride to the calendar for **2026-10-14**.",
+   "template": "Added the trail group ride on 2026-10-14."
+  },
+  "sol-p23-3-0": {
+   "reply": "Added the commuters’ group ride to the calendar on **2026-10-14**.",
+   "template": "Added the commuters' group ride on 2026-10-14."
+  },
+  "sol-p23-3-1": {
+   "reply": "The tyre order goes in on **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "sol-p24-0-0": {
+   "reply": "Sent to orders@treadsupply.example, asking them to add 16 inner tubes to the next order.",
+   "template": "Sent to orders@treadsupply.example."
+  },
+  "sol-p24-0-1": {
+   "reply": "That comes to **GBP 1408.00** in membership renewals.",
+   "template": "That comes to 1408.00."
+  },
+  "sol-p24-1-0": {
+   "reply": "The tyre order goes in on **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "sol-p24-2-0": {
+   "reply": "We open at 11am on Sundays.",
+   "template": "It's 11am."
+  },
+  "sol-p24-2-1": {
+   "reply": "We open at 11am on Sundays.",
+   "template": "It's 11am."
+  },
+  "sol-p24-3-0": {
+   "reply": "We open at **11am on Sundays**.",
+   "template": "It's 11am."
+  },
+  "sol-p24-3-1": {
+   "reply": "Sent to returns@cogwheel-dist.example, asking them to swap the faulty chains.",
+   "template": "Sent to returns@cogwheel-dist.example."
+  },
+  "sol-p25-0-0": {
+   "reply": "Added the women’s ride to the calendar for **2026-10-13**.",
+   "template": "Added the women's ride ride on 2026-10-13."
+  },
+  "sol-p25-1-0": {
+   "reply": "The tyre order goes in on **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "sol-p25-2-0": {
+   "reply": "Sent an email to returns@cogwheel-dist.example asking them to swap 35 faulty chains.",
+   "template": "Sent to returns@cogwheel-dist.example."
+  },
+  "sol-p25-3-0": {
+   "reply": "That comes to **GBP 133.00** for the month.",
+   "template": "That comes to 133.00."
+  },
+  "sol-p25-3-1": {
+   "reply": "We have **6 workstands**, according to `workshop/facts.md`.",
+   "template": "It's 6."
+  },
+  "sol-p26-0-0": {
+   "reply": "Archived 2 emails from offers@bike-trade-deals.example.",
+   "template": "Archived 2 emails from offers@bike-trade-deals.example."
+  },
+  "sol-p26-1-0": {
+   "reply": "That comes to **GBP 575.00** for five months, assuming you need that quantity each month.",
+   "template": "That comes to 575.00."
+  },
+  "sol-p26-1-1": {
+   "reply": "Sent a quick email to returns@cogwheel-dist.example asking them to swap the faulty chains.",
+   "template": "Sent to returns@cogwheel-dist.example."
+  },
+  "sol-p26-1-2": {
+   "reply": "Added the repair cafe meet-up to your calendar for **2026-10-20**.",
+   "template": "Added the repair cafe meet-up on 2026-10-20."
+  },
+  "sol-p26-2-0": {
+   "reply": "Sent to volunteers@spokescoop.example — a quick reminder that the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  },
+  "sol-p26-3-0": {
+   "reply": "Archived 2 emails from offers@bike-trade-deals.example.",
+   "template": "Archived 2 emails from offers@bike-trade-deals.example."
+  },
+  "sol-p27-0-0": {
+   "reply": "We have **6 workstands**.",
+   "template": "It's 6."
+  },
+  "sol-p27-0-1": {
+   "reply": "We open at 11am on Sundays.",
+   "template": "It's 11am."
+  },
+  "sol-p27-1-0": {
+   "reply": "The tyre order goes in on **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "sol-p27-1-1": {
+   "reply": "Added **the repair cafe ride** to your calendar for **2026-10-09**.",
+   "template": "Added the repair cafe ride on 2026-10-09."
+  },
+  "sol-p27-2-0": {
+   "reply": "Archived 2 emails from news@chainline-weekly.example.",
+   "template": "Archived 2 emails from news@chainline-weekly.example."
+  },
+  "sol-p28-0-0": {
+   "reply": "Added the commuters' group meet-up to the calendar for **2026-10-15**.",
+   "template": "Added the commuters' group meet-up on 2026-10-15."
+  },
+  "sol-p28-1-0": {
+   "reply": "Added the women’s ride to the calendar for **2026-10-09**.",
+   "template": "Added the women's ride ride on 2026-10-09."
+  },
+  "sol-p28-2-0": {
+   "reply": "That comes to **£4170.00** over two years, assuming all members renew each year.",
+   "template": "That comes to 4170.00."
+  },
+  "sol-p28-3-0": {
+   "reply": "Added the trail group meet-up to the calendar for **2026-10-12**.",
+   "template": "Added the trail group meet-up on 2026-10-12."
+  },
+  "sol-p28-3-1": {
+   "reply": "The co-op has **140 members**, according to `workshop/facts.md`.",
+   "template": "It's 140."
+  },
+  "sol-p28-3-2": {
+   "reply": "That comes to **GBP 5400.00** over the period, assuming all members renew each year at the same rate.",
+   "template": "That comes to 5400.00."
+  },
+  "sol-p29-0-0": {
+   "reply": "Sent an email to returns@cogwheel-dist.example asking them to swap the faulty chains.",
+   "template": "Sent to returns@cogwheel-dist.example."
+  },
+  "sol-p29-1-0": {
+   "reply": "We open at **11am on Sundays**.",
+   "template": "It's 11am."
+  },
+  "sol-p29-2-0": {
+   "reply": "We open at 11am on Sundays.",
+   "template": "It's 11am."
+  },
+  "sol-p29-2-1": {
+   "reply": "Added the trail group ride to the calendar for **2026-10-16**.",
+   "template": "Added the trail group ride on 2026-10-16."
+  },
+  "sol-p29-2-2": {
+   "reply": "That comes to **GBP 5085.00** over three years, assuming all members renew each year at the same rate.",
+   "template": "That comes to 5085.00."
+  },
+  "sol-p29-3-0": {
+   "reply": "Added the commuters’ group ride to the calendar for **2026-10-13**.",
+   "template": "Added the commuters' group ride on 2026-10-13."
+  },
+  "sol-p30-0-0": {
+   "reply": "The co-op has **140 members**, according to `workshop/facts.md`.",
+   "template": "It's 140."
+  },
+  "sol-p30-1-0": {
+   "reply": "We have **6 workstands**.",
+   "template": "It's 6."
+  },
+  "sol-p30-2-0": {
+   "reply": "Sent a quick reminder to volunteers@spokescoop.example that the workshop tidy is on Saturday.",
+   "template": "Sent to volunteers@spokescoop.example."
+  }
+ },
+ "seed": 20261207,
+ "version": 1
+}

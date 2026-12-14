@@ -22,7 +22,15 @@ scored in ``stale.json``: no interim outcome before every run is done). On its e
 **The confirmation** (``PREREG-DESIGN-A-CONFIRM.md``): ``--queue confirm``, the main model's arms N and R on the six
 people at the fresh world seed ``CONFIRM_SEED``, each cell ``c1_main_<arm>_<person>`` under its own ``--root``.
 
-Only the main and confirm queues' processes skip the GPU booking file (they never book the card, and a run's release would
+**The recall study** (``PREREG-STALE-RECALL``, draft; ``recall.py`` holds its settings): ``--queue recall`` runs its
+cells one at a time in the study's order; with two queues (E7) ``--queue recall-1`` takes the odd positions and
+``--queue recall-2`` the even ones, at the same time. If usage or rate-limit errors pass three in one day, queue 2
+stops after the cell in hand and queue 1 goes on alone with queue 2's not-yet-started cells only: a cell queue 2
+started keeps its mark (done, capped, failed, or left mid-run) and is not run again by queue 1. A cell is locked by
+the supervisor running it, so no cell ever runs twice at once. ``--queue recall-early`` is the optional early look
+(E8; empty unless chosen).
+
+Only the main-lane queues' processes (main, confirm and the recall study's) skip the GPU booking file (they never book the card, and a run's release would
 otherwise close the local run's booking: both write as lane B). ``status-<queue>.json`` and ``status.md`` say, per
 cell, its state, days done, ChatGPT-lane tokens and booked GPU-hours (no outcome).
 """
@@ -71,29 +79,48 @@ class Cell:
     model: str
     arm: str
     person: str
-    #: ``sa3``: Design A's grid (``world.SEED``); ``c1``: the confirmation (``CONFIRM_SEED``).
+    #: ``sa3``: Design A's grid (``world.SEED``); ``c1``: the confirmation (``CONFIRM_SEED``); ``r1``: the recall study
+    #: (``recall.py``: its own seed, phrasing and run options); ``r0``: its optional early look (E8).
     study: str = "sa3"
+    #: The recall study's cells say their world seed, wording and run options; Design A's and the confirmation's
+    #: leave them at these defaults.
+    world_seed: int = 0
+    phrasing: str = "main"
+    options: tuple[str, ...] = ()
+    tag: str = ""
 
     @property
     def name(self) -> str:
-        return f"{self.study}_{self.model}_{self.arm}_{self.person}"
+        return f"{self.study}_{self.model}_{self.arm}_{self.person}" + (f"_{self.tag}" if self.tag else "")
 
     @property
     def seed(self) -> int:
+        if self.world_seed:
+            return self.world_seed
         return CONFIRM_SEED if self.study == "c1" else world.SEED
+
+
+#: The recall study's queues (``recall.py``): one queue, or two that split its order (E7), and the early look (E8).
+RECALL_QUEUES = ("recall", "recall-1", "recall-2", "recall-early")
+#: Queues on the ChatGPT lane only: they never book the card (see the module's docstring).
+MAIN_LANE_QUEUES = ("main", "confirm", *RECALL_QUEUES)
 
 
 def cells(queue: str) -> list[Cell]:
     """The queue's cells in the order they run (local: H-A1's 9B arms first, then D and A, then H-A2's models)."""
 
+    if queue in RECALL_QUEUES:
+        from tests.e2e.learning.stale_skills import recall
+
+        return recall.queue_cells(queue)
     if queue == "confirm":
-        return [Cell("main", arm, person, "c1") for person in world.PEOPLE for arm in ("N", "R")]
+        return [Cell("main", arm, person, "c1") for person in world.DESIGN_A_PEOPLE for arm in ("N", "R")]
     if queue == "main":
-        return [Cell("main", arm, person) for person in world.PEOPLE for arm in ("N", "R", "D")]
-    found = [Cell("q9b", arm, person) for person in world.PEOPLE for arm in ("N", "R", "F")]
-    found += [Cell("q9b", arm, person) for person in world.PEOPLE for arm in ("D", "A")]
-    found += [Cell("q4b", arm, person) for person in world.PEOPLE for arm in ("N", "R")]
-    found += [Cell("q27b", arm, person) for person in world.PEOPLE for arm in ("N", "R")]
+        return [Cell("main", arm, person) for person in world.DESIGN_A_PEOPLE for arm in ("N", "R", "D")]
+    found = [Cell("q9b", arm, person) for person in world.DESIGN_A_PEOPLE for arm in ("N", "R", "F")]
+    found += [Cell("q9b", arm, person) for person in world.DESIGN_A_PEOPLE for arm in ("D", "A")]
+    found += [Cell("q4b", arm, person) for person in world.DESIGN_A_PEOPLE for arm in ("N", "R")]
+    found += [Cell("q27b", arm, person) for person in world.DESIGN_A_PEOPLE for arm in ("N", "R")]
     return found
 
 
@@ -105,10 +132,11 @@ def command(cell: Cell, root: Path, eval_profile: str, booking: str, night: str 
     model = MODELS[cell.model]
     found = [sys.executable, "-m", "tests.e2e.learning.stale_skills.run", "--arm", cell.arm, "--person", cell.person,
              "--model", model["lane"], "--data", str(folder / "data"), "--run-dir", str(folder / "run"),
-             "--days", str(world.DAYS), "--phrasing", "main", "--sim-date", "--blind", "--eval-profile", eval_profile,
-             "--cap-tokens", str(CAPS[model["lane"]])]
+             "--days", str(world.DAYS), "--phrasing", cell.phrasing, "--sim-date", "--blind", "--eval-profile",
+             eval_profile, "--cap-tokens", str(CAPS[model["lane"]])]
     if cell.seed != world.SEED:
         found += ["--seed", str(cell.seed)]
+    found += list(cell.options)
     if model["lane"] == "local":
         found += ["--local-model", model["local"], "--no-new-day-from", night or model["cutoff"],
                   "--block-minutes", str(BLOCK_MINUTES), "--priority-lanes", "lane-C"]
@@ -227,7 +255,7 @@ def merged(root: Path, queue: str) -> dict[str, Any] | None:
 def render(root: Path) -> str:
     lines = ["# Stale skills phase 3: run status (no outcomes)", ""]
     total_tokens, total_gpu = 0, 0.0
-    for queue in ("main", "local", "confirm"):
+    for queue in ("main", "local", "confirm", "recall", "recall-early"):
         data = merged(root, queue)
         if data is None:
             continue
@@ -383,9 +411,49 @@ def run_cell(cell: Cell, args: argparse.Namespace, status: Status) -> str:
             time.sleep(CRASH_PAUSE)
 
 
+#: The recall study's two queues (E7): once usage or rate-limit errors pass this many in one day, queue 2 stops after
+#: the cell in hand and queue 1 goes on alone, taking queue 2's not-yet-started cells (never one queue 2 started).
+LIMIT_ERRORS_A_DAY = 3
+LIMIT_EVENT = "usage or rate-limit error"
+
+
+def limit_errors_today(root: Path, prefix: str = "recall", today: str = "") -> int:
+    """Usage or rate-limit errors logged today by every supervisor of the ``prefix`` queues."""
+
+    day = today or time.strftime("%Y-%m-%d")
+    events = (merged(root, prefix) or {}).get("events") or ()
+    return sum(1 for line in events if line.startswith(day) and LIMIT_EVENT in line)
+
+
+def queue_gone(root: Path, name: str) -> bool:
+    """Whether no supervisor of queue ``name`` is running its share: none started, or each stopped, finished or its
+    process ended."""
+
+    for path in root.glob(f"status-{name}*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if data.get("stopped") or data.get("finished"):
+            continue
+        pid = int(data.get("pid") or 0)
+        if pid and pid != os.getpid() and _alive(pid):
+            return False
+    return True
+
+
+def never_started(root: Path, name: str, queue: str = "recall-2") -> bool:
+    """Whether no supervisor of ``queue`` ever started cell ``name``: only such a cell of queue 2's is queue 1's to
+    take. A cell queue 2 started keeps queue 2's mark (done, capped, failed, or left mid-run when its supervisor
+    stopped or ended) and is never started again by queue 1."""
+
+    entry = ((merged(root, queue) or {}).get("cells") or {}).get(name) or {}
+    return not entry or (entry.get("state", "pending") == "pending" and not entry.get("starts"))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Phase 3's grid of stale-skills runs, one queue")
-    parser.add_argument("--queue", choices=("main", "local", "confirm"), required=True)
+    parser.add_argument("--queue", choices=("main", "local", "confirm", *RECALL_QUEUES), required=True)
     parser.add_argument("--root", required=True)
     parser.add_argument("--eval-profile", required=True)
     parser.add_argument("--gpu-booking", default="")
@@ -398,15 +466,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-new-day-from", default="", help="HH:MM for every local cell instead of its model's "
                         "cut-off (05:00: no night pause, only when the person's Row-Bot is closed for the night)")
     args = parser.parse_args(argv)
-    if args.queue in ("main", "confirm"):
+    if args.queue in MAIN_LANE_QUEUES:
         args.gpu_booking = ""  # see the module's docstring
     root = Path(args.root)
     root.mkdir(parents=True, exist_ok=True)
     name = args.name if args.name.startswith(args.queue) else f"{args.queue}{args.name}"
     status = Status(root, args.queue, name)
+    status.data.update(pid=os.getpid())
+    for key in ("stopped", "finished"):
+        status.data.pop(key, None)
     wanted = {item.strip() for item in args.only.split(",") if item.strip()}
     todo = [cell for cell in cells(args.queue) if not wanted or cell.name in wanted]
-    status.event(f"queue {args.queue} ({name}): {len(todo)} cells (pid {os.getpid()})")
+    # Queue 1 of two (E7) also holds queue 2's cells, in the study's order, and runs them once queue 2 is gone.
+    partner = [cell for cell in cells("recall-2") if not wanted or cell.name in wanted] if args.queue == "recall-1" else []
+    if partner:
+        order = {cell.name: number for number, cell in enumerate(cells("recall"))}
+        todo = sorted(todo + partner, key=lambda cell: order[cell.name])
+    theirs = {cell.name for cell in partner}
+    status.event(f"queue {args.queue} ({name}): {len(todo) - len(theirs)} cells"
+                 + (f", and queue 2's {len(theirs)} if it stops" if theirs else "") + f" (pid {os.getpid()})")
     final = ("done", "capped", "failed")
     while True:
         ran = waiting = 0
@@ -414,6 +492,11 @@ def main(argv: list[str] | None = None) -> int:
             folder = root / cell.name
             if status.data["cells"].get(cell.name, {}).get("state") in final or progress(folder)["finished"]:
                 continue
+            if cell.name in theirs and not queue_gone(root, "recall-2"):
+                waiting += 1  # queue 2's own cell, while it runs
+                continue
+            if cell.name in theirs and not never_started(root, cell.name):
+                continue  # queue 2 started it: its mark stands (§8), queue 1 never runs it again
             if not lock(folder):
                 waiting += 1  # another supervisor (or a run left from before) holds it
                 continue
@@ -423,12 +506,18 @@ def main(argv: list[str] | None = None) -> int:
                 unlock(folder)
             ran += 1
             status.save()
+            if args.queue == "recall-2" and limit_errors_today(root) > LIMIT_ERRORS_A_DAY:
+                status.data["stopped"] = f"more than {LIMIT_ERRORS_A_DAY} usage or rate-limit errors today"
+                status.event(f"queue {args.queue} ({name}): stopped after {cell.name} "
+                             f"({status.data['stopped']}); queue 1 goes on alone")
+                return 0
             if outcome == "done" and args.rest_minutes:
                 time.sleep(args.rest_minutes * 60)
         if not ran and not waiting:
             break
         if not ran:
             time.sleep(300)
+    status.data["finished"] = True
     status.event(f"queue {args.queue} ({name}): finished")
     return 0
 

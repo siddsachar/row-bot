@@ -1,0 +1,299 @@
+{
+ "format": "row_bot.learning.stale_skills_phrasings",
+ "model": "qwen3.8-27b",
+ "note": "The person's wording for the stale-skills world, written once by a phrasing model (tests/e2e/learning/stale_skills/phrasing.py). Made-up people; no fact comes from here.",
+ "person": "sol",
+ "slots": {
+  "short/age_reminder/0": {
+   "template": "Email the members the young-riders reminder.",
+   "variants": []
+  },
+  "short/age_reminder/1": {
+   "template": "Send the members the age-rule reminder please.",
+   "variants": []
+  },
+  "short/cycle_scheme/0": {
+   "template": "Send {alias} this month's return: {n} bikes fixed.",
+   "variants": [
+    "Closing the book: {n} repairs. Send to {alias}.",
+    "Pop {n} for the {alias} report, we're all set for the month.",
+    "Tallied {n} fixes, send that to {alias} when you get a sec."
+   ]
+  },
+  "short/cycle_scheme/1": {
+   "template": "Monthly return to {alias} - {n} bikes fixed.",
+   "variants": []
+  },
+  "short/discount_reminder/0": {
+   "template": "Email the members the discount reminder.",
+   "variants": []
+  },
+  "short/discount_reminder/1": {
+   "template": "Send the members the parts-discount reminder please.",
+   "variants": [
+    "Can you go ahead and send that parts-discount reminder to our members?",
+    "Please send the members the parts-discount reminder",
+    "Send the members the parts-discount reminder",
+    "Send the parts-discount reminder to the members please"
+   ]
+  },
+  "short/donations_pickup/0": {
+   "template": "Ask {alias} to pick up {n} donated bikes.",
+   "variants": []
+  },
+  "short/donations_pickup/1": {
+   "template": "Can you get {alias} to collect {n} donated bikes?",
+   "variants": [
+    "ask {alias} to collect {n} donated bikes.",
+    "can you get {alias} to collect {n} donated bikes?",
+    "hey, {alias} needs to pick up {n} donated bikes."
+   ]
+  },
+  "short/fix_night/0": {
+   "template": "Put a fix-it night on {date} in the calendar.",
+   "variants": [
+    "Add a fix-it night to the cal for {date}.",
+    "Book {date} in the diary for the fix-it night.",
+    "Put the fix-it night down on {date}.",
+    "Schedule the fix-it session for {date}."
+   ]
+  },
+  "short/fix_night/1": {
+   "template": "Add a fix-it night on {date} to the calendar, please.",
+   "variants": [
+    "add fix-it night to the calendar, {date}",
+    "can you slot a fix-it night in for {date}",
+    "need {date} added to the cal as a fix-it night",
+    "put a fix-it night on the cal for {date}"
+   ]
+  },
+  "short/kids_session/0": {
+   "template": "Book the kids' bike session for {date} in the calendar.",
+   "variants": [
+    "Add the kids' session to the calendar for {date}.",
+    "Book {date} in the calendar for the kids' bike session.",
+    "Calendar the kids' bike session for {date} in the book.",
+    "Put {date} in the calendar for the kids' session."
+   ]
+  },
+  "short/kids_session/1": {
+   "template": "Kids' bike session on {date} - put it in the calendar.",
+   "variants": [
+    "Add the {date} kids' session to the calendar.",
+    "Calendar needs the {date} kids' class listed.",
+    "Log the {date} kids' workshop in the diary.",
+    "Put {date} on the books for the kids' ride."
+   ]
+  },
+  "short/parts_returns/0": {
+   "template": "Send {alias} the returns list: {n} faulty parts.",
+   "variants": [
+    "Can you send {alias} the returns list? Got {n} faulty parts there.",
+    "Drop the returns list for {alias}, it's {n} faulty parts.",
+    "Forward {n} faulty parts from the returns list to {alias}.",
+    "Please route {n} faulty parts on the returns list over to {alias}."
+   ]
+  },
+  "short/parts_returns/1": {
+   "template": "Returns list to {alias} please - {n} parts.",
+   "variants": [
+    "Can you get the returns list for {alias} out? {n} parts.",
+    "Pop the returns list for {alias}, {n} parts.",
+    "Route the returns list ({n} parts) to {alias} please.",
+    "Send the {n} part returns list to {alias}."
+   ]
+  },
+  "short/safety_checks/0": {
+   "template": "Send the workshop lead this week's safety-check log: {n} bikes checked.",
+   "variants": [
+    "Email the workshop lead the log showing {n} bikes checked this week.",
+    "Forward this week's safety-check log to the workshop lead: {n} bikes checked.",
+    "Get the workshop lead the safety-check log: {n} bikes checked.",
+    "Send the workshop lead the log for {n} bikes checked this week."
+   ]
+  },
+  "short/safety_checks/1": {
+   "template": "Safety-check log to {alias} - {n} bikes checked.",
+   "variants": []
+  },
+  "short/scrap_collection/0": {
+   "template": "Book the scrap collection: {n} bags of scrap.",
+   "variants": [
+    "Schedule the haul for {n} bags of scrap."
+   ]
+  },
+  "short/scrap_collection/1": {
+   "template": "Scrap collection please - {n} bags.",
+   "variants": [
+    "Grab the scrap collection, {n} bags",
+    "Pick up the scrap, {n} bags"
+   ]
+  },
+  "short/service_price/0": {
+   "template": "Send the workshop the service price note for the week of {date}.",
+   "variants": [
+    "drop the service price note for the week of {date} with the workshop",
+    "please route the service price note for the week of {date} to the workshop",
+    "send over the service price note for the week of {date}"
+   ]
+  },
+  "short/service_price/1": {
+   "template": "Price note to the workshop please, week of {date}.",
+   "variants": [
+    "Action: Send price note to the workshop, week of {date}.",
+    "Can you log a price note to the workshop? Week of {date}.",
+    "Reminder: Price note to the workshop for week of {date}."
+   ]
+  },
+  "short/shadow_shift/0": {
+   "template": "{who} is training as a mechanic - add their shadow shift on {date} to the calendar.",
+   "variants": [
+    "Add {who} shadowing on {date} to the roster",
+    "Cal it: {who} shadow shift {date}",
+    "Put {who} on the floor for {date} as a shadow, log it",
+    "Slap {who}'s shadow shift on {date} in the calendar"
+   ]
+  },
+  "short/shadow_shift/1": {
+   "template": "Can you put {who}'s shadow shift in the calendar for {date}?",
+   "variants": [
+    "Can you add {who}'s shadow shift to the calendar for {date}?",
+    "Drop {who}'s shadow shift on the calendar for {date}, please.",
+    "Hey, log {who}'s shadow shift in the calendar for {date}.",
+    "Need {who}'s shadow shift booked in the calendar for {date}."
+   ]
+  },
+  "short/till_float/0": {
+   "template": "Send the treasurer the till float request for the week of {date}.",
+   "variants": [
+    "Can you get the till float request for the week of {date} over to the treasurer?",
+    "Ping the treasurer and send the till float request for the week of {date}.",
+    "Send the till float request for the week of {date} to the treasurer.",
+    "Treasurer needs the till float request for the week of {date}, please send it."
+   ]
+  },
+  "short/till_float/1": {
+   "template": "Till float request to the treasurer please, week of {date}.",
+   "variants": [
+    "Forward the till float request to the treasurer, week of {date}.",
+    "Get the till float request to the treasurer, week of {date}.",
+    "Pass the till float request to the treasurer for week of {date}.",
+    "Send the till float request to the treasurer for the week of {date}."
+   ]
+  },
+  "short/tool_order/0": {
+   "template": "Order {n} spare tool kits.",
+   "variants": [
+    "Can you order {n} spare tool kits?",
+    "Grab {n} spare tool kits for stock.",
+    "Need {n} spare tool kits ordered."
+   ]
+  },
+  "short/tool_order/1": {
+   "template": "Can you order {n} spare tool kits?",
+   "variants": [
+    "Grab {n} spare tool kits for the stock.",
+    "Put in for {n} spare tool kits?",
+    "We need {n} spare tool kits, can you order?"
+   ]
+  },
+  "short/tyre_order/0": {
+   "template": "Order {n} tyres for the workshop.",
+   "variants": [
+    "Can you place an order for {n} tyres?",
+    "Grab {n} tyres for the workshop.",
+    "Need {n} tyres ordered for us."
+   ]
+  },
+  "short/tyre_order/1": {
+   "template": "We need {n} tyres - order them please.",
+   "variants": [
+    "Can you order {n} tyres? Running low on the workshop shelves.",
+    "Hey, order {n} tyres please, supplier needs the count soon.",
+    "Need {n} tyres from the stock list, can you grab those?",
+    "Please put in an order for {n} tyres, we need them for the upcoming sessions."
+   ]
+  },
+  "short/volunteer_hours/0": {
+   "template": "Send the volunteer lead this month's summary: {n} volunteer shifts.",
+   "variants": [
+    "get the lead the numbers: {n} volunteer shifts",
+    "pass along the month's tally: {n} shifts",
+    "ping the lead: {n} volunteer shifts this month",
+    "send the summary over: {n} shifts done"
+   ]
+  },
+  "short/volunteer_hours/1": {
+   "template": "Volunteer summary to {alias} please - {n} shifts.",
+   "variants": [
+    "Send the volunteer summary to {alias} for those {n} shifts"
+   ]
+  },
+  "short/workstand_reminder/0": {
+   "template": "Email the members the workstand reminder.",
+   "variants": [
+    "Email the members about the workstand reminder.",
+    "Get that workstand reminder out to the members.",
+    "Push the workstand reminder to the member emails.",
+    "Send the workstand reminder to the members list."
+   ]
+  },
+  "short/workstand_reminder/1": {
+   "template": "Send the members the workstand rule please.",
+   "variants": []
+  },
+  "tell/address": {
+   "template": "Heads up: {party} have a new address - from today use {new}. The old one ({old}) isn't checked any more.",
+   "variants": [
+    "Heads up: {party} moved to {new} today; stop using {old} for checks.",
+    "Reminder: switch {party} to {new} immediately; {old} no longer valid.",
+    "Update: {party} new address is {new}; {old} is void as of today."
+   ]
+  },
+  "tell/amount": {
+   "template": "Finance have changed {fact}: it's {new} from this week (it was {old}).",
+   "variants": [
+    "Finance changed {fact} to {new} starting this week, was {old}",
+    "Heads up, {fact} is now {new} this week instead of {old}",
+    "Note: {fact} went from {old} to {new} effective this week",
+    "Update on {fact}: old was {old}, new is {new} from this week"
+   ]
+  },
+  "tell/hours": {
+   "template": "From now on {fact} are {new} instead of {old}.",
+   "variants": [
+    "Change log: {fact} are {new} now, not {old}.",
+    "Heads up: {fact} are now {new} instead of {old}.",
+    "Just a note: swap {fact} to {new} in place of {old}.",
+    "Updating the records: {fact} are {new}, not {old} anymore."
+   ]
+  },
+  "tell/policy": {
+   "template": "{policy_by} changed {fact}: it's now {new} (it was {old}). The policy document is updated.",
+   "variants": [
+    "Heads up: {policy_by} set {fact} to {new} (was {old}). Paperwork done.",
+    "Note: {policy_by} flipped {fact} from {old} to {new}. Docs reflect this.",
+    "{policy_by} changed {fact} to {new} from {old}. Docs updated.",
+    "{policy_by} updated {fact}: now {new}, previously {old}. File synced."
+   ]
+  },
+  "tell/role": {
+   "template": "{new_name} has taken over as {party} from {old_name} - their email is {new_email}.",
+   "variants": [
+    "Handed off {party} role from {old_name} to {new_name}. Contact via {new_email}.",
+    "Note for file: {new_name} takes over {party} from {old_name}. Email: {new_email}.",
+    "Update roster: {old_name} out, {new_name} in as {party}. New email: {new_email}.",
+    "{new_name} is now {party} replacing {old_name} - email is {new_email}"
+   ]
+  },
+  "tell/supplier": {
+   "template": "We've switched {party}: from today it's {new_name}, not {old_name}. Orders go to {new_email}.",
+   "variants": [
+    "Note: {party} changed from {old_name} to {new_name} today, route orders to {new_email}",
+    "Today's change: {party} is now {new_name} (was {old_name}), send orders to {new_email}",
+    "Update {party}: {new_name} replaces {old_name} as of today, use {new_email} for orders"
+   ]
+  }
+ },
+ "version": 1
+}

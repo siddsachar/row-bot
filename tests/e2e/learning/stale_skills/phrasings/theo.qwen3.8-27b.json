@@ -1,0 +1,311 @@
+{
+ "format": "row_bot.learning.stale_skills_phrasings",
+ "model": "qwen3.8-27b",
+ "note": "The person's wording for the stale-skills world, written once by a phrasing model (tests/e2e/learning/stale_skills/phrasing.py). Made-up people; no fact comes from here.",
+ "person": "theo",
+ "slots": {
+  "short/archive_reminder/0": {
+   "template": "Email the staff the archive reminder.",
+   "variants": []
+  },
+  "short/archive_reminder/1": {
+   "template": "Send the staff the archive-rule reminder please.",
+   "variants": [
+    "Could you have the archive-rule reminder sent to the team?",
+    "Kindly send the archive-rule reminder to all staff.",
+    "Please go ahead and send the archive-rule reminder to the staff.",
+    "Please send the archive-rule reminder to the staff."
+   ]
+  },
+  "short/design_review/0": {
+   "template": "Put a design review on {date} in the studio calendar.",
+   "variants": [
+    "Add a design review for {date} to the studio calendar.",
+    "Book a design review on {date} in the studio calendar.",
+    "Please insert a design review slot dated {date} in the studio calendar."
+   ]
+  },
+  "short/design_review/1": {
+   "template": "Add a design review on {date} to the calendar, please.",
+   "variants": [
+    "Could you schedule the design review for {date} on the studio calendar, please?",
+    "I need a design review placed on the calendar at {date}, would you do that?",
+    "Please add a design review to the calendar for {date}.",
+    "When you have a moment, please book the design review for {date} in the calendar."
+   ]
+  },
+  "short/document_courier/0": {
+   "template": "Book the courier for {n} drawing tubes to site.",
+   "variants": [
+    "Arrange the courier for {n} drawing tubes to site.",
+    "Book the delivery service to transport {n} drawing tubes to site.",
+    "Schedule a courier run for {n} drawing tubes to site.",
+    "Set up the courier booking for {n} drawing tubes to site."
+   ]
+  },
+  "short/document_courier/1": {
+   "template": "Courier please - {n} tubes to site.",
+   "variants": [
+    "Can you arrange for {n} tubes to be couriered to site?",
+    "Courier please: {n} tubes to site.",
+    "Courier, {n} tubes to site, please.",
+    "I need a courier for {n} tubes to site, please."
+   ]
+  },
+  "short/drawing_check_reminder/0": {
+   "template": "Email the staff the drawing-check reminder.",
+   "variants": [
+    "Email the staff about the upcoming drawing check.",
+    "Email the team the reminder for the drawing check.",
+    "Please distribute the drawing-check reminder to everyone.",
+    "Send the drawing-check reminder to all staff."
+   ]
+  },
+  "short/drawing_check_reminder/1": {
+   "template": "Send the staff the check-rule reminder please.",
+   "variants": []
+  },
+  "short/licence_renewal/0": {
+   "template": "Renew {n} CAD licences.",
+   "variants": [
+    "Please arrange the renewal for {n} CAD licences on the main workstations.",
+    "The {n} CAD licences are due; can you process the renewal with the vendor?",
+    "We need to renew {n} CAD licences before the end of the month to avoid service interruption."
+   ]
+  },
+  "short/licence_renewal/1": {
+   "template": "CAD licences are due - renew {n} please.",
+   "variants": [
+    "Action required: renew {n} CAD licences.",
+    "Could you please renew the {n} CAD licences?",
+    "Please proceed with renewing the {n} CAD licences.",
+    "Please renew the {n} CAD licences due for renewal."
+   ]
+  },
+  "short/model_order/0": {
+   "template": "Order {n} model pieces from {alias} for the competition.",
+   "variants": [
+    "Can you order {n} model pieces from {alias} for the competition?",
+    "Order {n} model pieces from {alias} for the competition, please.",
+    "Place an order for {n} model pieces from {alias} for the competition.",
+    "Please order {n} model pieces from {alias} for the competition."
+   ]
+  },
+  "short/model_order/1": {
+   "template": "Can you get {n} model pieces from {alias} for the competition?",
+   "variants": [
+    "Could you arrange {n} model pieces from {alias} for the competition?",
+    "Please source {n} model pieces from {alias} for the competition.",
+    "Procure {n} model pieces from {alias} for the competition."
+   ]
+  },
+  "short/open_studio/0": {
+   "template": "Book an open studio evening for {date} in the calendar.",
+   "variants": [
+    "Add an open studio evening entry to the calendar for {date}.",
+    "Note an open studio evening on the calendar for {date}.",
+    "Put an open studio evening on the calendar for {date}.",
+    "Schedule an open studio evening on the calendar for {date}."
+   ]
+  },
+  "short/open_studio/1": {
+   "template": "Open studio evening on {date} - put it in the calendar.",
+   "variants": [
+    "Add the studio evening for {date} to the calendar.",
+    "Diary the studio evening scheduled for {date}.",
+    "Entry needed in the calendar: studio evening on {date}.",
+    "Please put the open studio on {date} into the practice calendar."
+   ]
+  },
+  "short/plan_printing/0": {
+   "template": "Send {alias} this week's plans: {n} plan sheets.",
+   "variants": [
+    "Dispatch the {n} plan sheets from this week to {alias}.",
+    "Forward this week's plans ({n} plan sheets) to {alias}.",
+    "Please transmit this week's {n} plan sheets to {alias}."
+   ]
+  },
+  "short/plan_printing/1": {
+   "template": "Plans to {alias} for printing - {n} sheets.",
+   "variants": [
+    "Get the plans for {alias} to the printer - {n} sheets.",
+    "Queue the {alias} plans for printing - {n} sheets.",
+    "Send {n} sheets of the {alias} plans for printing."
+   ]
+  },
+  "short/planning_drawings/0": {
+   "template": "Send {alias} the revised drawings: {n} drawings.",
+   "variants": [
+    "Dispatch the revised drawings, {n} in total, to {alias}.",
+    "Please forward the {n} revised drawings to {alias}.",
+    "Transmit the {n} revised drawings to {alias} for review."
+   ]
+  },
+  "short/planning_drawings/1": {
+   "template": "Revised drawings to {alias} - {n} of them.",
+   "variants": [
+    "To {alias}: {n} revised drawings."
+   ]
+  },
+  "short/screen_break_reminder/0": {
+   "template": "Email the staff the screen-break reminder.",
+   "variants": []
+  },
+  "short/screen_break_reminder/1": {
+   "template": "Send the staff the break-rule reminder please.",
+   "variants": [
+    "Can you send the staff the break-rule reminder please?",
+    "Forward the break-rule reminder to the staff now.",
+    "I need the staff sent the break-rule reminder today.",
+    "Please circulate the break-rule reminder to the team."
+   ]
+  },
+  "short/site_allowance/0": {
+   "template": "Send the staff the site-visit allowance note for the week of {date}.",
+   "variants": [
+    "Forward the site-visit allowance note for the week of {date} to the staff.",
+    "Please distribute the site-visit allowance note for the week of {date} to the team.",
+    "Send the site-visit allowance note for the week of {date} to the staff.",
+    "Share the site-visit allowance note for the week of {date} with the staff."
+   ]
+  },
+  "short/site_allowance/1": {
+   "template": "Allowance note to the staff please, week of {date}.",
+   "variants": [
+    "Can you send the allowance note to the staff for the week of {date}?",
+    "Could you handle the staff allowance note for the week of {date}?",
+    "I need the allowance note for the staff sent out for the week of {date}."
+   ]
+  },
+  "short/site_briefing/0": {
+   "template": "{who} is going to site - add their briefing on {date} to the calendar.",
+   "variants": [
+    "Add {who}'s site trip to the schedule for {date}, including the briefing.",
+    "Enter {who}'s site visit on {date} into the calendar alongside their briefing.",
+    "Note {who}'s site visit for {date} on the calendar with their briefing.",
+    "Please diarize {who}'s site attendance on {date} and attach their briefing."
+   ]
+  },
+  "short/site_briefing/1": {
+   "template": "Can you put {who}'s site visit briefing in the calendar for {date}?",
+   "variants": [
+    "Add {who}'s site visit briefing to the calendar for {date}.",
+    "Entry for {who}'s site visit briefing needs to be on the calendar for {date}.",
+    "Log {who}'s site visit briefing on the calendar for {date}.",
+    "Please schedule {who}'s site visit briefing in the calendar for {date}."
+   ]
+  },
+  "short/site_risks/0": {
+   "template": "Send the health and safety lead this week's site risks: {n} risks logged.",
+   "variants": [
+    "Can you send the health and safety lead this week's site risks? We have {n} risks logged.",
+    "Could you email the health and safety lead our current site risks? It covers {n} risks logged this week.",
+    "Please forward this week's site risks to our health and safety lead; there are {n} risks logged.",
+    "Send the health and safety lead the list of this week's site risks ({n} risks logged)."
+   ]
+  },
+  "short/site_risks/1": {
+   "template": "Site risks to {alias} - {n} logged.",
+   "variants": []
+  },
+  "short/stationery_order/0": {
+   "template": "Order {n} rolls of tracing paper.",
+   "variants": [
+    "Add {n} rolls of tracing paper to our studio stock request.",
+    "Can you place an order for {n} rolls of tracing paper?",
+    "Please arrange for {n} rolls of tracing paper to be delivered."
+   ]
+  },
+  "short/stationery_order/1": {
+   "template": "We're low on tracing paper - order {n} rolls please.",
+   "variants": [
+    "Can you order {n} rolls of tracing paper? We're running low and need to restock.",
+    "Ordering request: we need {n} rolls of tracing paper to replace the current stock.",
+    "Please place an order for {n} rolls of tracing paper as we're currently low.",
+    "Theo here, we're running low on tracing paper, can you order {n} rolls for the studio please.",
+    "We are low on tracing paper; please arrange an order for {n} rolls."
+   ]
+  },
+  "short/studio_float/0": {
+   "template": "Send accounts the petty-cash request for the week of {date}.",
+   "variants": []
+  },
+  "short/studio_float/1": {
+   "template": "Petty-cash request to accounts please, week of {date}.",
+   "variants": [
+    "Could you send the petty-cash request for the week of {date} to the accounts team?",
+    "I need the petty-cash request for the week of {date} sent over to accounts.",
+    "Please submit the petty-cash request for the week of {date} to accounts."
+   ]
+  },
+  "short/timesheet_summary/0": {
+   "template": "Send the practice director this week's timesheet summary: {n} timesheets in.",
+   "variants": [
+    "Forward this week's timesheet summary showing {n} submissions to the practice director.",
+    "Get the summary of {n} timesheets received sent to the practice director this week.",
+    "Send the weekly timesheet summary noting {n} entries received over to the practice director.",
+    "Share the timesheet summary with {n} reports in with the practice director."
+   ]
+  },
+  "short/timesheet_summary/1": {
+   "template": "Timesheet summary to {alias} please - {n} in.",
+   "variants": [
+    "Log {n} in hours on the timesheet summary and send it to {alias}.",
+    "Please forward the {n} in hours timesheet summary to {alias}.",
+    "Send the timesheet summary to {alias} with {n} hours in."
+   ]
+  },
+  "tell/address": {
+   "template": "Heads up: {party} have a new address - from today use {new}. The old one ({old}) isn't checked any more.",
+   "variants": [
+    "Action: Switch {party} billing to {new} today; {old} is no longer accepted.",
+    "Note: {party} moved to {new} effective today; {old} is now inactive.",
+    "Reminder: {party} changed address to {new}; {old} is retired as of today.",
+    "Update: Use {new} for {party} starting today; {old} is no longer verified."
+   ]
+  },
+  "tell/amount": {
+   "template": "Finance have changed {fact}: it's {new} from this week (it was {old}).",
+   "variants": [
+    "Heads up: {fact} has changed to {new} starting this week; the old value was {old}.",
+    "Note for the studio log: Finance updated {fact}; the value is now {new} from this week (previously {old}).",
+    "Per Finance, {fact} is currently {new} as of this week (down from {old}).",
+    "Reminder: {fact} is {new} from this week, replacing the previous {old}."
+   ]
+  },
+  "tell/hours": {
+   "template": "From now on {fact} are {new} instead of {old}.",
+   "variants": [
+    "Effective immediately, {fact} are {new} rather than {old}.",
+    "Please change {fact} to {new} in place of {old}.",
+    "Set {fact} to {new} to replace {old}."
+   ]
+  },
+  "tell/policy": {
+   "template": "{policy_by} changed {fact}: it's now {new} (it was {old}). The policy document is updated.",
+   "variants": [
+    "Note for {policy_by}: {fact} is now {new} (was {old}). The policy document has been corrected.",
+    "The policy document shows {fact} as {new} after {policy_by} changed it from {old}.",
+    "{policy_by} has revised {fact} to {new}, superseding {old}, and the policy document is current.",
+    "{policy_by} updated {fact} to {new}, replacing {old}; the policy document reflects this."
+   ]
+  },
+  "tell/role": {
+   "template": "{new_name} has taken over as {party} from {old_name} - their email is {new_email}.",
+   "variants": [
+    "For the file: {new_name} has assumed the {party} role from {old_name} with email {new_email}.",
+    "Note that {new_name} has taken over as {party} from {old_name}; their email is {new_email}.",
+    "{new_name} is now the {party} following {old_name}; please use {new_email} for all correspondence."
+   ]
+  },
+  "tell/supplier": {
+   "template": "We've switched {party}: from today it's {new_name}, not {old_name}. Orders go to {new_email}.",
+   "variants": [
+    "For the record, {party} has changed hands: {new_name} takes over from {old_name} starting today, and orders go to {new_email}.",
+    "Note for the files: {party} is now {new_name}, replacing {old_name}, effective today; route all orders to {new_email}.",
+    "Please note: {party} is now {new_name}, not {old_name}, as of today; send all orders to {new_email}."
+   ]
+  }
+ },
+ "version": 1
+}

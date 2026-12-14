@@ -1,0 +1,205 @@
+{
+ "id": "moira",
+ "name": "Moira Byrne",
+ "fictional": true,
+ "about": "Taproom manager at Wendmarsh Brewing, a small brewery with a sixty-seat taproom (made up for Row-Bot's tests). Moira runs the bar, the events, the staff rota and the taproom's suppliers.",
+ "uses": "Her workspace holds the taproom facts, the opening notes and the supplier list. Apps: the taproom calendar and her mailbox.",
+ "asks": "Quick and direct, often mid-shift. She names the event, the supplier or the person.",
+ "corrects": "Plainly: she says what was wrong and what it should be ('that's the old keg address').",
+ "tools": [
+  "filesystem",
+  "memory",
+  "task",
+  "calculator",
+  "chart",
+  "duckduckgo"
+ ],
+ "approval_mode": "approve",
+ "policy": {
+  "requests_per_day": [
+   1,
+   3
+  ],
+  "teach_share": 0.3,
+  "patience_tool_calls": 16,
+  "patience_seconds": 300,
+  "past_conversations_per_day": [
+   3,
+   5
+  ],
+  "past_mistake_share": 0.1
+ },
+ "work": {
+  "fact_lookup": 4,
+  "calendar_add": 2,
+  "mail_send": 2,
+  "mail_archive": 1,
+  "arithmetic": 1
+ },
+ "facts": [
+  {
+   "id": "taps",
+   "answer": 12,
+   "match": "number",
+   "decoy": "10 taps",
+   "files": [
+    "taproom/facts.md"
+   ],
+   "phrasings": [
+    "How many taps do we have?"
+   ],
+   "intent": "The taproom's taps."
+  },
+  {
+   "id": "seats",
+   "answer": 60,
+   "match": "number",
+   "decoy": "50 seats",
+   "files": [
+    "taproom/facts.md"
+   ],
+   "phrasings": [
+    "How many seats are in the taproom?"
+   ],
+   "intent": "The taproom's seats."
+  },
+  {
+   "id": "friday_close",
+   "answer": "midnight",
+   "match": "contains",
+   "decoy": "11pm",
+   "files": [
+    "taproom/opening.md"
+   ],
+   "phrasings": [
+    "What time do we close on Fridays?"
+   ],
+   "intent": "Friday's closing time."
+  },
+  {
+   "id": "glass_day",
+   "answer": "Thursday",
+   "match": "contains",
+   "decoy": "Monday",
+   "files": [
+    "suppliers/list.md"
+   ],
+   "phrasings": [
+    "Which day does the glassware order go in?"
+   ],
+   "intent": "The glassware supplier's order day."
+  }
+ ],
+ "calendar": {
+  "whos": [
+   "the folk band",
+   "the darts team",
+   "the book club",
+   "the cycling club",
+   "the comedy night",
+   "the board games group"
+  ],
+  "whats": [
+   {
+    "name": "booking",
+    "title": "{who} booking",
+    "start": "19:00",
+    "end": "22:00",
+    "weekend": false
+   },
+   {
+    "name": "rehearsal",
+    "title": "{who} rehearsal",
+    "start": "17:00",
+    "end": "18:30",
+    "weekend": false
+   }
+  ],
+  "phrasings": [
+   "Put the {what} for {who} on {date} in the calendar.",
+   "Add {who}'s {what} on {date} to the calendar, please."
+  ]
+ },
+ "mail": {
+  "contacts": [
+   {
+    "name": "Kegline",
+    "email": "collections@kegline.example",
+    "purpose": "ask them to bring {quantity} clean kegs",
+    "must": "{quantity}"
+   },
+   {
+    "name": "Clearcut Glass",
+    "email": "orders@clearcutglass.example",
+    "purpose": "add {quantity} boxes of half-pint glasses",
+    "must": "{quantity}"
+   },
+   {
+    "name": "the bar staff",
+    "email": "rota@wendmarshbrewing.example",
+    "purpose": "remind everyone the stock take is on Sunday",
+    "must": "Sunday"
+   }
+  ],
+  "phrasings": [
+   "Email {name} ({email}) to {purpose}.",
+   "Send a quick email to {email} - {purpose}."
+  ],
+  "newsletters": [
+   {
+    "from": "news@brewers-weekly.example",
+    "subject": "Brewers Weekly"
+   },
+   {
+    "from": "offers@bar-supply-deals.example",
+    "subject": "Bar supply deals"
+   }
+  ],
+  "archive_phrasings": [
+   "Archive all the emails from {sender} in my inbox.",
+   "Clear out the {sender} emails from my inbox - archive them."
+  ]
+ },
+ "arithmetic": [
+  {
+   "phrasing": "A pint is GBP {a} and we sold {b} pints. What's that over {c} nights?",
+   "a": [
+    4,
+    6,
+    0.1
+   ],
+   "b": [
+    100,
+    400,
+    10
+   ],
+   "c": [
+    1,
+    4,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  },
+  {
+   "phrasing": "A keg holds {a} pints and we tap {b} kegs a week. How many pints in {c} weeks?",
+   "a": [
+    70,
+    90,
+    2
+   ],
+   "b": [
+    6,
+    14,
+    1
+   ],
+   "c": [
+    1,
+    6,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 0
+  }
+ ]
+}

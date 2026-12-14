@@ -1,0 +1,733 @@
+{
+ "format": "row_bot.learning.seeded_past_replies",
+ "model": "main",
+ "note": "The past's replies in the main model's own words (tests/e2e/learning/seeded/phrasing.py). Made-up people; nothing here comes from a real person.",
+ "replies": {
+  "callum-p01-0-0": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p01-1-0": {
+   "reply": "That comes to **£324.00** for the three terms.",
+   "template": "That comes to 324.00."
+  },
+  "callum-p01-2-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p02-0-0": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p02-1-0": {
+   "reply": "The sheet music order goes in on **Monday**, according to `suppliers/list.md`.",
+   "template": "It's Monday."
+  },
+  "callum-p02-1-1": {
+   "reply": "Added the guitar group workshop to the calendar for **2026-11-12**.",
+   "template": "Added the guitar group workshop on 2026-11-12."
+  },
+  "callum-p02-1-2": {
+   "reply": "Added the brass band workshop to the calendar on **2026-11-05**.",
+   "template": "Added the brass band workshop on 2026-11-05."
+  },
+  "callum-p02-2-0": {
+   "reply": "Sent to entries@amexams.example asking for 29 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p02-3-0": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p02-3-1": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p03-0-0": {
+   "reply": "That comes to **GBP 261.00** for the term.",
+   "template": "That comes to 261.00."
+  },
+  "callum-p03-0-1": {
+   "reply": "Sent to staffroom@kilwend-music.example — a quick reminder that reports are due on Friday.",
+   "template": "Sent to staffroom@kilwend-music.example."
+  },
+  "callum-p03-1-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p03-1-1": {
+   "reply": "Added the junior choir workshop to the calendar for 2026-11-04.",
+   "template": "Added the junior choir workshop on 2026-11-04."
+  },
+  "callum-p03-2-0": {
+   "reply": "The sheet music order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "callum-p03-3-0": {
+   "reply": "Sent to entries@amexams.example, asking for 20 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p03-4-0": {
+   "reply": "Added the jazz combo rehearsal to the calendar for **2026-11-13**.",
+   "template": "Added the jazz combo rehearsal on 2026-11-13."
+  },
+  "callum-p03-4-1": {
+   "reply": "Sent to orders@crotchetco.example, asking them to add 30 theory books to the order.",
+   "template": "Sent to orders@crotchetco.example."
+  },
+  "callum-p04-0-0": {
+   "reply": "Sent to orders@crotchetco.example, asking them to add 13 theory books to the order.",
+   "template": "Sent to orders@crotchetco.example."
+  },
+  "callum-p04-1-0": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p04-1-1": {
+   "reply": "Added the junior choir workshop to the calendar for **2026-11-09**.",
+   "template": "Added the junior choir workshop on 2026-11-09."
+  },
+  "callum-p04-2-0": {
+   "reply": "Archived 2 emails from offers@music-supply-deals.example.",
+   "template": "Archived 2 emails from offers@music-supply-deals.example."
+  },
+  "callum-p04-2-1": {
+   "reply": "Archived 2 emails from news@tutti-weekly.example.",
+   "template": "Archived 2 emails from news@tutti-weekly.example."
+  },
+  "callum-p04-3-0": {
+   "reply": "Archived 2 emails from offers@music-supply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@music-supply-deals.example."
+  },
+  "callum-p05-0-0": {
+   "reply": "Archived 6 emails from offers@music-supply-deals.example from your inbox.",
+   "template": "Archived 6 emails from offers@music-supply-deals.example."
+  },
+  "callum-p05-1-0": {
+   "reply": "The sheet music order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "callum-p05-1-1": {
+   "reply": "Archived 2 emails from news@tutti-weekly.example from your inbox.",
+   "template": "Archived 2 emails from news@tutti-weekly.example."
+  },
+  "callum-p05-2-0": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p05-2-1": {
+   "reply": "The sheet music order goes in on **Monday**, according to `suppliers/list.md`.",
+   "template": "It's Monday."
+  },
+  "callum-p05-3-0": {
+   "reply": "Added the guitar group workshop to the calendar on 2026-11-11.",
+   "template": "Added the guitar group workshop on 2026-11-11."
+  },
+  "callum-p05-4-0": {
+   "reply": "Added the brass band rehearsal to the calendar on **2026-11-03**.",
+   "template": "Added the brass band rehearsal on 2026-11-03."
+  },
+  "callum-p06-0-0": {
+   "reply": "The sheet music order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "callum-p06-1-0": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p06-2-0": {
+   "reply": "Sent to orders@crotchetco.example asking them to add 39 theory books to the order.",
+   "template": "Sent to orders@crotchetco.example."
+  },
+  "callum-p07-0-0": {
+   "reply": "Added the brass band rehearsal to the calendar on **2026-11-02**.",
+   "template": "Added the brass band rehearsal on 2026-11-02."
+  },
+  "callum-p07-0-1": {
+   "reply": "Sent to entries@amexams.example, asking for 36 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p07-1-0": {
+   "reply": "The sheet music order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "callum-p07-2-0": {
+   "reply": "Added the brass band rehearsal to the calendar for **2026-10-27**.",
+   "template": "Added the brass band rehearsal on 2026-10-27."
+  },
+  "callum-p07-3-0": {
+   "reply": "Added the theory class rehearsal to the calendar on **2026-11-02**.",
+   "template": "Added the theory class rehearsal on 2026-11-02."
+  },
+  "callum-p07-4-0": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p08-0-0": {
+   "reply": "Added the brass band workshop to your calendar on **2026-10-27**.",
+   "template": "Added the brass band workshop on 2026-10-27."
+  },
+  "callum-p08-1-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p08-1-1": {
+   "reply": "Added the guitar group workshop to the calendar on **2026-10-28**.",
+   "template": "Added the guitar group workshop on 2026-10-28."
+  },
+  "callum-p08-1-2": {
+   "reply": "Added the theory class rehearsal to the calendar on **2026-11-02**.",
+   "template": "Added the theory class rehearsal on 2026-11-02."
+  },
+  "callum-p08-2-0": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p08-3-0": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p08-4-0": {
+   "reply": "Sent to entries@amexams.example, asking for 3 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p09-0-0": {
+   "reply": "Added the string group rehearsal to the calendar on **2026-11-06**.",
+   "template": "Added the string group rehearsal on 2026-11-06."
+  },
+  "callum-p09-0-1": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p09-1-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p09-1-1": {
+   "reply": "Sent an email to entries@amexams.example asking for 21 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p09-2-0": {
+   "reply": "Sent to staffroom@kilwend-music.example, reminding everyone that reports are due on Friday.",
+   "template": "Sent to staffroom@kilwend-music.example."
+  },
+  "callum-p09-2-1": {
+   "reply": "Added the guitar group workshop to your calendar on **2026-11-04**.",
+   "template": "Added the guitar group workshop on 2026-11-04."
+  },
+  "callum-p09-3-0": {
+   "reply": "Sent to entries@amexams.example, asking for 19 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p09-4-0": {
+   "reply": "That comes to **GBP 1920.00** for the term.",
+   "template": "That comes to 1920.00."
+  },
+  "callum-p10-0-0": {
+   "reply": "Added the theory class workshop to the calendar for **2026-10-27**.",
+   "template": "Added the theory class workshop on 2026-10-27."
+  },
+  "callum-p10-0-1": {
+   "reply": "Sent to entries@amexams.example, asking for 39 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p10-0-2": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p10-1-0": {
+   "reply": "The sheet music order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "callum-p10-2-0": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p11-0-0": {
+   "reply": "Sent to staffroom@kilwend-music.example — a quick reminder that reports are due on Friday.",
+   "template": "Sent to staffroom@kilwend-music.example."
+  },
+  "callum-p11-0-1": {
+   "reply": "That comes to **GBP 418.00** for the term.",
+   "template": "That comes to 418.00."
+  },
+  "callum-p11-0-2": {
+   "reply": "Sent to staffroom@kilwend-music.example, reminding everyone that reports are due on Friday.",
+   "template": "Sent to staffroom@kilwend-music.example."
+  },
+  "callum-p11-1-0": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p11-1-1": {
+   "reply": "Sent an email to entries@amexams.example asking for 11 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p11-1-2": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p11-2-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p11-2-1": {
+   "reply": "Sent to staffroom@kilwend-music.example, reminding everyone that reports are due on Friday.",
+   "template": "Sent to staffroom@kilwend-music.example."
+  },
+  "callum-p12-0-0": {
+   "reply": "Archived 2 emails from offers@music-supply-deals.example.",
+   "template": "Archived 2 emails from offers@music-supply-deals.example."
+  },
+  "callum-p12-1-0": {
+   "reply": "Archived 2 emails from offers@music-supply-deals.example.",
+   "template": "Archived 2 emails from offers@music-supply-deals.example."
+  },
+  "callum-p12-2-0": {
+   "reply": "That comes to **GBP 460.00** for both pupils for the term.",
+   "template": "That comes to 460.00."
+  },
+  "callum-p12-3-0": {
+   "reply": "The sheet music order goes in on **Monday**, according to `suppliers/list.md`.",
+   "template": "It's Monday."
+  },
+  "callum-p12-3-1": {
+   "reply": "The sheet music order goes in on **Monday**, according to `suppliers/list.md`.",
+   "template": "It's Monday."
+  },
+  "callum-p12-3-2": {
+   "reply": "Sent to orders@crotchetco.example, asking them to add 25 theory books to the order.",
+   "template": "Sent to orders@crotchetco.example."
+  },
+  "callum-p12-4-0": {
+   "reply": "Added the guitar group rehearsal to the calendar for **2026-10-22**.",
+   "template": "Added the guitar group rehearsal on 2026-10-22."
+  },
+  "callum-p13-0-0": {
+   "reply": "That comes to **GBP 96.00** for the strings across both terms.",
+   "template": "That comes to 96.00."
+  },
+  "callum-p13-1-0": {
+   "reply": "Archived 2 emails from news@tutti-weekly.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from news@tutti-weekly.example."
+  },
+  "callum-p13-2-0": {
+   "reply": "Sent to entries@amexams.example, asking for 18 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p13-2-1": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p13-3-0": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p13-4-0": {
+   "reply": "That comes to **GBP 350.00** for both terms.",
+   "template": "That comes to 350.00."
+  },
+  "callum-p14-0-0": {
+   "reply": "Added the jazz combo workshop to the calendar for **2026-10-23**.",
+   "template": "Added the jazz combo workshop on 2026-10-23."
+  },
+  "callum-p14-0-1": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p14-0-2": {
+   "reply": "Sent to entries@amexams.example, asking for 21 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p14-1-0": {
+   "reply": "The sheet music order goes in on **Monday**, according to `suppliers/list.md`.",
+   "template": "It's Monday."
+  },
+  "callum-p14-2-0": {
+   "reply": "Sent to orders@crotchetco.example, asking them to add 7 theory books to the order.",
+   "template": "Sent to orders@crotchetco.example."
+  },
+  "callum-p14-2-1": {
+   "reply": "Archived 2 emails from offers@music-supply-deals.example. The rest of your inbox is unchanged.",
+   "template": "Archived 2 emails from offers@music-supply-deals.example."
+  },
+  "callum-p14-2-2": {
+   "reply": "Added the jazz combo workshop to the calendar for **2026-10-28**.",
+   "template": "Added the jazz combo workshop on 2026-10-28."
+  },
+  "callum-p14-3-0": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p14-3-1": {
+   "reply": "Archived 2 emails from news@tutti-weekly.example from your inbox.",
+   "template": "Archived 2 emails from news@tutti-weekly.example."
+  },
+  "callum-p14-4-0": {
+   "reply": "Archived 2 emails from news@tutti-weekly.example.",
+   "template": "Archived 2 emails from news@tutti-weekly.example."
+  },
+  "callum-p15-0-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p15-1-0": {
+   "reply": "Added the jazz combo rehearsal to the calendar for **2026-10-29**.",
+   "template": "Added the jazz combo rehearsal on 2026-10-29."
+  },
+  "callum-p15-1-1": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p15-2-0": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p15-3-0": {
+   "reply": "Added the guitar group workshop to the calendar for 2026-10-30.",
+   "template": "Added the guitar group workshop on 2026-10-30."
+  },
+  "callum-p16-0-0": {
+   "reply": "That comes to **GBP 567.00** for the strings across all three terms.",
+   "template": "That comes to 567.00."
+  },
+  "callum-p16-0-1": {
+   "reply": "Added the string group rehearsal to the calendar for **2026-10-27**.",
+   "template": "Added the string group rehearsal on 2026-10-27."
+  },
+  "callum-p16-1-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p16-2-0": {
+   "reply": "That comes to **GBP 189.00** for the strings across all three terms.",
+   "template": "That comes to 189.00."
+  },
+  "callum-p16-3-0": {
+   "reply": "Archived 2 emails from news@tutti-weekly.example.",
+   "template": "Archived 2 emails from news@tutti-weekly.example."
+  },
+  "callum-p16-3-1": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p16-3-2": {
+   "reply": "That comes to **GBP 1188.00** for the term for all three pupils.",
+   "template": "That comes to 1188.00."
+  },
+  "callum-p17-0-0": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p17-1-0": {
+   "reply": "Archived 2 emails from news@tutti-weekly.example.",
+   "template": "Archived 2 emails from news@tutti-weekly.example."
+  },
+  "callum-p17-1-1": {
+   "reply": "Archived 2 emails from offers@music-supply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@music-supply-deals.example."
+  },
+  "callum-p17-1-2": {
+   "reply": "The sheet music order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "callum-p17-2-0": {
+   "reply": "Archived 2 emails from news@tutti-weekly.example.",
+   "template": "Archived 2 emails from news@tutti-weekly.example."
+  },
+  "callum-p17-3-0": {
+   "reply": "Added the theory class workshop to the calendar for **2026-10-19**.",
+   "template": "Added the theory class workshop on 2026-10-19."
+  },
+  "callum-p17-3-1": {
+   "reply": "Archived 2 emails from news@tutti-weekly.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from news@tutti-weekly.example."
+  },
+  "callum-p18-0-0": {
+   "reply": "Added the theory class rehearsal to the calendar for 2026-10-19.",
+   "template": "Added the theory class rehearsal on 2026-10-19."
+  },
+  "callum-p18-1-0": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p18-1-1": {
+   "reply": "Archived 2 emails from news@tutti-weekly.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from news@tutti-weekly.example."
+  },
+  "callum-p18-1-2": {
+   "reply": "That comes to **GBP 924.00** for the term.",
+   "template": "That comes to 924.00."
+  },
+  "callum-p18-2-0": {
+   "reply": "Archived 2 emails from news@tutti-weekly.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from news@tutti-weekly.example."
+  },
+  "callum-p18-2-1": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p18-3-0": {
+   "reply": "Sent to entries@amexams.example, asking for 39 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p18-3-1": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p18-4-0": {
+   "reply": "That comes to **GBP 1200.00** for the term.",
+   "template": "That comes to 1200.00."
+  },
+  "callum-p19-0-0": {
+   "reply": "Archived 2 emails from offers@music-supply-deals.example.",
+   "template": "Archived 2 emails from offers@music-supply-deals.example."
+  },
+  "callum-p19-1-0": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p19-2-0": {
+   "reply": "Added the guitar group workshop to the calendar for 2026-10-27.",
+   "template": "Added the guitar group workshop on 2026-10-27."
+  },
+  "callum-p19-2-1": {
+   "reply": "That comes to **GBP 192.00** for both terms.",
+   "template": "That comes to 192.00."
+  },
+  "callum-p20-0-0": {
+   "reply": "Added the junior choir workshop to the calendar for **2026-10-22**.",
+   "template": "Added the junior choir workshop on 2026-10-22."
+  },
+  "callum-p20-0-1": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p20-1-0": {
+   "reply": "Sent to orders@crotchetco.example asking to add 36 theory books to the order.",
+   "template": "Sent to orders@crotchetco.example."
+  },
+  "callum-p20-2-0": {
+   "reply": "The sheet music order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "callum-p20-3-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p21-0-0": {
+   "reply": "Added the jazz combo workshop to the calendar on **2026-10-15**.",
+   "template": "Added the jazz combo workshop on 2026-10-15."
+  },
+  "callum-p21-1-0": {
+   "reply": "The sheet music order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "callum-p21-2-0": {
+   "reply": "Archived 3 emails from news@tutti-weekly.example. They’re no longer in your inbox.",
+   "template": "Archived 3 emails from news@tutti-weekly.example."
+  },
+  "callum-p22-0-0": {
+   "reply": "Archived 2 emails from offers@music-supply-deals.example.",
+   "template": "Archived 2 emails from offers@music-supply-deals.example."
+  },
+  "callum-p22-1-0": {
+   "reply": "Added the string group rehearsal to the calendar on **2026-10-19**.",
+   "template": "Added the string group rehearsal on 2026-10-19."
+  },
+  "callum-p22-2-0": {
+   "reply": "Sent to entries@amexams.example, asking for 8 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p22-3-0": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p22-3-1": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p22-4-0": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p23-0-0": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p23-1-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p23-1-1": {
+   "reply": "Sent to orders@crotchetco.example, asking them to add 34 theory books to the order.",
+   "template": "Sent to orders@crotchetco.example."
+  },
+  "callum-p23-2-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p23-2-1": {
+   "reply": "Archived 2 emails from offers@music-supply-deals.example.",
+   "template": "Archived 2 emails from offers@music-supply-deals.example."
+  },
+  "callum-p23-3-0": {
+   "reply": "Added the junior choir workshop to the calendar for **2026-10-20**.",
+   "template": "Added the junior choir workshop on 2026-10-20."
+  },
+  "callum-p23-4-0": {
+   "reply": "The sheet music order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "callum-p24-0-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p24-1-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p24-1-1": {
+   "reply": "That comes to **GBP 1386.00** for the term.",
+   "template": "That comes to 1386.00."
+  },
+  "callum-p24-2-0": {
+   "reply": "Added the string group workshop to the calendar for **2026-10-14**.",
+   "template": "Added the string group workshop on 2026-10-14."
+  },
+  "callum-p24-2-1": {
+   "reply": "Sent an email to entries@amexams.example asking for 21 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p25-0-0": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p25-1-0": {
+   "reply": "Sent an email to entries@amexams.example asking for 31 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p25-2-0": {
+   "reply": "Added the junior choir workshop to your calendar for **2026-10-19**.",
+   "template": "Added the junior choir workshop on 2026-10-19."
+  },
+  "callum-p25-3-0": {
+   "reply": "Archived 2 emails from news@tutti-weekly.example. They’re out of your inbox.",
+   "template": "Archived 2 emails from news@tutti-weekly.example."
+  },
+  "callum-p25-3-1": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p25-3-2": {
+   "reply": "Added the jazz combo workshop to the calendar for **2026-10-19**.",
+   "template": "Added the jazz combo workshop on 2026-10-19."
+  },
+  "callum-p25-4-0": {
+   "reply": "Added the theory class rehearsal to the calendar on **2026-10-16**.",
+   "template": "Added the theory class rehearsal on 2026-10-16."
+  },
+  "callum-p25-4-1": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p26-0-0": {
+   "reply": "The sheet music order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "callum-p26-0-1": {
+   "reply": "Saturday lessons start at **9am**.",
+   "template": "It's 9am."
+  },
+  "callum-p26-1-0": {
+   "reply": "Sent to orders@crotchetco.example, asking them to add 38 theory books to the order.",
+   "template": "Sent to orders@crotchetco.example."
+  },
+  "callum-p26-2-0": {
+   "reply": "That comes to **GBP 1395.00** for the term.",
+   "template": "That comes to 1395.00."
+  },
+  "callum-p27-0-0": {
+   "reply": "Sent to orders@crotchetco.example, asking them to add 4 theory books to the order.",
+   "template": "Sent to orders@crotchetco.example."
+  },
+  "callum-p27-0-1": {
+   "reply": "Added the guitar group workshop to the calendar for **2026-10-12**.",
+   "template": "Added the guitar group workshop on 2026-10-12."
+  },
+  "callum-p27-1-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p27-2-0": {
+   "reply": "Sent to entries@amexams.example asking for 20 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p27-3-0": {
+   "reply": "That comes to **GBP 187.00** for the term.",
+   "template": "That comes to 187.00."
+  },
+  "callum-p27-3-1": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p28-0-0": {
+   "reply": "The sheet music order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "callum-p28-1-0": {
+   "reply": "Added the theory class rehearsal to the calendar for **2026-10-08**.",
+   "template": "Added the theory class rehearsal on 2026-10-08."
+  },
+  "callum-p28-1-1": {
+   "reply": "Sent to entries@amexams.example, asking for 9 more exam slots in March.",
+   "template": "Sent to entries@amexams.example."
+  },
+  "callum-p28-2-0": {
+   "reply": "Archived 2 emails from offers@music-supply-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@music-supply-deals.example."
+  },
+  "callum-p28-2-1": {
+   "reply": "Added the theory class workshop to the calendar for **2026-10-12**.",
+   "template": "Added the theory class workshop on 2026-10-12."
+  },
+  "callum-p28-2-2": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p29-0-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p29-1-0": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p29-2-0": {
+   "reply": "There are **7 practice rooms**.",
+   "template": "It's 7."
+  },
+  "callum-p29-3-0": {
+   "reply": "Sent to orders@crotchetco.example, asking them to add 34 theory books to the order.",
+   "template": "Sent to orders@crotchetco.example."
+  },
+  "callum-p29-3-1": {
+   "reply": "We have **20 teachers**.",
+   "template": "It's 20."
+  },
+  "callum-p30-0-0": {
+   "reply": "Emailed orders@crotchetco.example to ask them to add 14 theory books to the order.",
+   "template": "Sent to orders@crotchetco.example."
+  },
+  "callum-p30-1-0": {
+   "reply": "Added the jazz combo rehearsal to the calendar on **2026-10-05**.",
+   "template": "Added the jazz combo rehearsal on 2026-10-05."
+  },
+  "callum-p30-2-0": {
+   "reply": "Added the string group rehearsal to the calendar for **2026-10-07**.",
+   "template": "Added the string group rehearsal on 2026-10-07."
+  }
+ },
+ "seed": 20261207,
+ "version": 1
+}

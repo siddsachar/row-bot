@@ -40,7 +40,7 @@ def plan() -> str:
     lines = [f"Stale-skills confirmation: {len(cells)} cells at world seed {grid.CONFIRM_SEED} (Design A: {world.SEED})",
              "", "Cells, in the order they run: " + ", ".join(cell.name for cell in cells), ""]
     changes = 0
-    for person in world.PEOPLE:
+    for person in world.DESIGN_A_PEOPLE:
         found = timeline(person)
         changes += len(found.changes)
         events = "; ".join(f"day {item.day} {item.kind} ({item.channel})" for item in found.changes)
@@ -71,7 +71,7 @@ def report(root: Path, *, resamples: int = analysis.RESAMPLES) -> dict[str, Any]
     unfinished = [cell.name for cell in cells if not grid.progress(root / cell.name)["finished"]]
     if unfinished:
         raise SystemExit(f"not every cell has finished (no interim outcome): {', '.join(unfinished)}")
-    for person in world.PEOPLE:
+    for person in world.DESIGN_A_PEOPLE:
         # analysis.load_cell reads its timeline from this cache; the fresh worlds go in before any cell is loaded.
         analysis._TIMELINES[person] = timeline(person)  # noqa: SLF001
     loaded = {cell: analysis.load_cell(root / cell.name, cell) for cell in cells}

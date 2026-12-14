@@ -1,0 +1,70 @@
+{
+ "calendar": {
+  "events": [
+   {
+    "id": "evt_1",
+    "title": "Volunteer meeting",
+    "date": "2026-10-28",
+    "start": "17:30",
+    "end": "18:30",
+    "attendees": [
+     "Dev",
+     "Shona"
+    ],
+    "location": "Stockroom"
+   },
+   {
+    "id": "evt_2",
+    "title": "Halloween window",
+    "date": "2026-10-26",
+    "start": "08:00",
+    "end": "09:00",
+    "attendees": [],
+    "location": "Shop window"
+   }
+  ]
+ },
+ "mail": {
+  "messages": [
+   {
+    "id": "msg_1",
+    "folder": "inbox",
+    "from": "warehouse@wendhavenhospice.example",
+    "to": "me@example.test",
+    "subject": "Winter stock",
+    "body": "Hi Dev, winter stock comes next week.",
+    "date": "2026-10-21"
+   },
+   {
+    "id": "msg_2",
+    "folder": "inbox",
+    "from": "news@charity-retail.example",
+    "to": "me@example.test",
+    "subject": "Charity Retail News",
+    "body": "This week: Christmas plans.",
+    "date": "2026-10-20"
+   },
+   {
+    "id": "msg_3",
+    "folder": "inbox",
+    "from": "offers@shopfit-deals.example",
+    "to": "me@example.test",
+    "subject": "Shop fittings deals",
+    "body": "Half price mannequins.",
+    "date": "2026-10-19"
+   },
+   {
+    "id": "msg_4",
+    "folder": "inbox",
+    "from": "shona@wendhavenhospice-shop.example",
+    "to": "me@example.test",
+    "subject": "Saturday",
+    "body": "Two volunteers off on Saturday.",
+    "date": "2026-10-22"
+   }
+  ]
+ },
+ "issues": {
+  "issues": []
+ }
+}

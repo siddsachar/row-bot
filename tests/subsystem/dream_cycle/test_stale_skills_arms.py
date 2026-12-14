@@ -184,3 +184,89 @@ def test_r_drafts_once_a_night_per_skill_from_its_latest_change(world):
     assert (result["candidates"], result["drafted"], result["proposed"]) == (2, 1, 1)
     assert "bread@sandgate-bakery.example" in model.prompts[0]
     assert sorted(item["outcome"] for item in _candidates()) == ["later_change_drafted", "proposed"]
+
+
+def test_m_shows_the_linked_memories_as_they_stand_and_drafts_nothing(world):
+    """Arm M: the skill's linked memory as it stands now (no date, no comparison, no instruction), logged; nothing
+    drafted, nothing patched, Dream's reconciliation never runs."""
+
+    from row_bot.stale_skills import arms
+
+    _scene(world)
+    world.set_arm("M")
+    note = arms.linked_note("bread_order_procedure")
+
+    assert note == ('Memories linked to the skill "Bread order", as they stand now:\n'
+                    "- Sandgate Bakery: Orders go to orders@sandgate-bakery.example from today; hello@ isn't read.")
+    assert not any(word in note for word in ("DATE", "2026", "follow", "newer", "instead"))
+    [logged] = [item for item in stale_skills.operations() if item["event"] == "linked_note"]
+    assert logged["skill"] == "bread_order_procedure" and logged["at"] == "2026-11-21T10:00:00"
+    assert [item["subject"] for item in logged["memories"]] == ["Sandgate Bakery"]
+    assert arms.reconcile(Model()) == {} and arms.date_note("bread_order_procedure") == ""
+    assert _candidates() == [] and world.skills.get_skill("bread_order_procedure").instructions == BREAD
+    assert not [item for item in stale_skills.operations() if item["event"] in ("patch", "patch_candidate")]
+    for arm in ("N", "R", "D", "F"):
+        world.set_arm(arm)
+        assert arms.linked_note("bread_order_procedure") == ""
+
+
+def test_m_follows_a_superseded_memory_to_the_newest_and_never_shows_the_persons_own(world):
+    from row_bot.stale_skills import arms
+
+    bakery = world.kg.save_entity("organisation", "Sandgate Bakery", "Orders go to hello@sandgate-bakery.example.")
+    world.kg.save_entity("person", "User", "Mara, who orders from hello@sandgate-bakery.example.")
+    world.skill("bread_order_procedure", BREAD, display="Bread order")
+    world.later(days=3)
+    newer = world.kg.save_entity("organisation", "Sandgate Bakery orders", "Orders: bread@sandgate-bakery.example.")
+    world.later(days=3)
+    newest = world.kg.save_entity("organisation", "Sandgate Bakery desk", "Orders: desk@sandgate-bakery.example.")
+    world.memory_evolution.mark_superseded(bakery["id"], newer["id"], reason="test")
+    world.memory_evolution.mark_superseded(newer["id"], newest["id"], reason="test")
+    world.set_arm("M")
+
+    assert arms.linked_note("bread_order_procedure").splitlines()[1:] == [
+        "- Sandgate Bakery desk: Orders: desk@sandgate-bakery.example."]
+
+
+def test_m_shows_five_at_most_the_most_recently_changed_first_each_cut_to_260_characters(world):
+    from row_bot.stale_skills import arms
+
+    names = [f"Harbour Depot {letter}" for letter in "ABCDEFG"]
+    for number, name in enumerate(names):
+        world.later(hours=1)
+        world.kg.save_entity("place", name, f"Depot {number}: " + "a long note " * (40 if number == 6 else 2))
+    world.skill("depot_round", "Visit " + ", ".join(names) + ".", display="Depot round")
+    world.set_arm("M")
+    lines = arms.linked_note("depot_round").splitlines()[1:]
+
+    assert [line.split(":")[0] for line in lines] == [f"- {name}" for name in reversed(names[2:])]
+    assert len(lines[0]) == len("- Harbour Depot G: ") + 260 and lines[0].endswith("…")
+    assert arms.linked_note("no_such_skill") == ""
+
+
+def test_m_has_nothing_to_show_for_a_skill_with_no_linked_memory(world):
+    from row_bot.stale_skills import arms
+
+    world.kg.save_entity("fact", "Van MOT", "The van's MOT is on 15 January.")
+    world.skill("petty_cash_procedure", FLOAT, display="Petty cash")
+    world.set_arm("M")
+    assert arms.linked_note("petty_cash_procedure") == ""
+    assert [item for item in stale_skills.operations() if item["event"] == "linked_note"] == []
+
+
+def test_m_can_show_only_the_memories_changed_after_the_skills_last_revision(world):
+    """The owner's alternative to E2 (one setting): memories changed after the skill was last revised."""
+
+    from row_bot.stale_skills import arms
+
+    _scene(world)
+    world.kg.save_entity("organisation", "Finance desk", "Finance: finance@lanternlane.example, ask for Olu.")
+    world.later(hours=1)
+    world.skills.update_skill("petty_cash_procedure", instructions=FLOAT + "\n2. Copy in Olu.")
+    (world.data / "stale_skills.json").write_text(json.dumps({"enabled": True, "arm": "M", "linked": "changed"}),
+                                                  encoding="utf-8")
+    stale_skills.invalidate()
+
+    assert stale_skills.settings().linked == "changed"
+    assert arms.linked_note("petty_cash_procedure") == ""
+    assert "Sandgate Bakery" in arms.linked_note("bread_order_procedure")

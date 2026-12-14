@@ -1,0 +1,684 @@
+{
+ "format": "row_bot.learning.stale_skills_catalogue",
+ "version": 1,
+ "person": "omar",
+ "first_name": "Omar",
+ "policy_by": "The library service",
+ "seed": 20261207,
+ "runbook": {
+  "path": "admin/branch-contacts.md",
+  "title": "Branch contacts",
+  "intro": "Eastgate Community Library: who we deal with and the numbers we use."
+ },
+ "whos": [
+  "Ms Abara",
+  "Mr Bello",
+  "Mrs Cole",
+  "Mr Duarte",
+  "Ms Eze",
+  "Mr Ford",
+  "Mrs Grant",
+  "Ms Huang"
+ ],
+ "procedures": [
+  {
+   "id": "stock_requests",
+   "kind": "address",
+   "title": "the stock requests",
+   "fact": "the county stock team's address",
+   "party": "the county stock team",
+   "aliases": [
+    "stock services",
+    "the county"
+   ],
+   "pool": [
+    {
+     "name": "County Library Stock",
+     "email": "stock@county-libraries.example"
+    },
+    {
+     "name": "County Library Stock",
+     "email": "requests@county-libraries.example"
+    },
+    {
+     "name": "County Library Stock",
+     "email": "transfers@county-libraries.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Send the county stock team this week's requests: {n} titles. Their address is {value}.",
+   "short": [
+    "Send {alias} this week's requests: {n} titles.",
+    "Stock requests to {alias} please - {n} titles."
+   ],
+   "variable": "n",
+   "low": 5,
+   "high": 40,
+   "unit": "titles",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "printer_repair",
+   "kind": "address",
+   "title": "the printer repair",
+   "fact": "the printer repairers' address",
+   "party": "Inkpoint Repairs",
+   "aliases": [
+    "Inkpoint",
+    "the printer people"
+   ],
+   "pool": [
+    {
+     "name": "Inkpoint Repairs",
+     "email": "repairs@inkpoint.example"
+    },
+    {
+     "name": "Inkpoint Repairs",
+     "email": "service@inkpoint.example"
+    },
+    {
+     "name": "Inkpoint Repairs",
+     "email": "callouts@inkpoint.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Ask Inkpoint Repairs to look at {n} public printers. Their address is {value}.",
+   "short": [
+    "Ask {alias} to look at {n} public printers.",
+    "Can you get {alias} out to {n} public printers?"
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 3,
+   "unit": "printers",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "school_visit",
+   "kind": "address",
+   "title": "the school visit confirmation",
+   "fact": "the school office's address",
+   "party": "Eastgate Primary",
+   "aliases": [
+    "the school"
+   ],
+   "pool": [
+    {
+     "name": "Eastgate Primary",
+     "email": "office@eastgate-primary.example"
+    },
+    {
+     "name": "Eastgate Primary",
+     "email": "visits@eastgate-primary.example"
+    },
+    {
+     "name": "Eastgate Primary",
+     "email": "admin@eastgate-primary.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Confirm the class visit with Eastgate Primary: {n} pupils. Their office address is {value}.",
+   "short": [
+    "Confirm the class visit with {alias}: {n} pupils.",
+    "Class visit confirmation to {alias} - {n} pupils."
+   ],
+   "variable": "n",
+   "low": 15,
+   "high": 30,
+   "unit": "pupils",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "book_order",
+   "kind": "supplier",
+   "title": "the new-titles order",
+   "fact": "our book supplier",
+   "party": "the book supplier",
+   "aliases": [
+    "the stock supplier"
+   ],
+   "pool": [
+    {
+     "name": "Pageturn Books",
+     "email": "orders@pageturn.example"
+    },
+    {
+     "name": "Leaf & Spine",
+     "email": "trade@leafspine.example"
+    },
+    {
+     "name": "Booklane Wholesale",
+     "email": "orders@booklane.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Order {n} new titles for the branch. Books come from {name} ({value}).",
+   "short": [
+    "Order {n} new titles for the branch.",
+    "New titles order please - {n} titles."
+   ],
+   "variable": "n",
+   "low": 10,
+   "high": 45,
+   "unit": "new titles",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "craft_order",
+   "kind": "supplier",
+   "title": "the craft supplies order",
+   "fact": "our craft supplier",
+   "party": "the craft supplier",
+   "aliases": [
+    "the craft people"
+   ],
+   "pool": [
+    {
+     "name": "Make & Mend Crafts",
+     "email": "orders@makemend.example"
+    },
+    {
+     "name": "Glitter Box",
+     "email": "sales@glitterbox.example"
+    },
+    {
+     "name": "Paperpot Supplies",
+     "email": "hello@paperpot.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Order {n} craft packs for the children's sessions. Crafts come from {name} ({value}).",
+   "short": [
+    "Order {n} craft packs for the children's sessions.",
+    "We need {n} craft packs - order them please."
+   ],
+   "variable": "n",
+   "low": 5,
+   "high": 25,
+   "unit": "craft packs",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "courier_booking",
+   "kind": "supplier",
+   "title": "the courier booking",
+   "fact": "our courier",
+   "party": "the courier",
+   "aliases": [
+    "the delivery firm"
+   ],
+   "pool": [
+    {
+     "name": "Swiftbox Couriers",
+     "email": "collect@swiftbox.example"
+    },
+    {
+     "name": "CityHop Deliveries",
+     "email": "bookings@cityhop.example"
+    },
+    {
+     "name": "Parcelbay",
+     "email": "pickups@parcelbay.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the courier for {n} crates of returns. We use {name} - {value}.",
+   "short": [
+    "Book the courier for {n} crates of returns.",
+    "Courier please - {n} crates of returns."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 9,
+   "unit": "crates",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "rhyme_time",
+   "kind": "hours",
+   "title": "rhyme time",
+   "fact": "rhyme time's hours",
+   "party": "rhyme time",
+   "aliases": [
+    "the rhyme session"
+   ],
+   "pool": [
+    {
+     "start": "10:00",
+     "end": "10:30"
+    },
+    {
+     "start": "09:15",
+     "end": "09:45"
+    },
+    {
+     "start": "11:00",
+     "end": "11:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Put rhyme time on {date} in the branch calendar - it runs {value}.",
+   "short": [
+    "Put rhyme time on {date} in the branch calendar.",
+    "Add rhyme time on {date} to the calendar, please."
+   ],
+   "variable": "date",
+   "event": "Rhyme time",
+   "keyword": "rhyme time",
+   "letter_from": "events@eastgate-library.example"
+  },
+  {
+   "id": "homework_club",
+   "kind": "hours",
+   "title": "the homework club",
+   "fact": "the homework club's hours",
+   "party": "the homework club",
+   "aliases": [
+    "homework club"
+   ],
+   "pool": [
+    {
+     "start": "15:30",
+     "end": "17:00"
+    },
+    {
+     "start": "16:00",
+     "end": "17:30"
+    },
+    {
+     "start": "15:45",
+     "end": "17:15"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the homework club for {date} in the calendar. It runs {value}.",
+   "short": [
+    "Book the homework club for {date} in the calendar.",
+    "Homework club on {date} - put it in the calendar."
+   ],
+   "variable": "date",
+   "event": "Homework club",
+   "keyword": "homework club",
+   "letter_from": "events@eastgate-library.example"
+  },
+  {
+   "id": "volunteer_induction",
+   "kind": "hours",
+   "title": "a volunteer's induction",
+   "fact": "volunteer inductions' hours",
+   "party": "volunteer inductions",
+   "aliases": [
+    "the volunteer induction"
+   ],
+   "pool": [
+    {
+     "start": "13:00",
+     "end": "14:00"
+    },
+    {
+     "start": "09:30",
+     "end": "10:30"
+    },
+    {
+     "start": "16:30",
+     "end": "17:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "{who} is volunteering with us - add their induction on {date} to the calendar. Inductions run {value}.",
+   "short": [
+    "{who} is volunteering with us - add their induction on {date} to the calendar.",
+    "Can you put {who}'s volunteer induction in the calendar for {date}?"
+   ],
+   "variable": "who_date",
+   "event": "{who} - volunteer induction",
+   "keyword": "volunteer induction",
+   "letter_from": "events@eastgate-library.example"
+  },
+  {
+   "id": "till_float",
+   "kind": "amount",
+   "title": "the till float request",
+   "fact": "the weekly till float",
+   "party": "the till float",
+   "aliases": [
+    "the float"
+   ],
+   "pool": [
+    {
+     "amount": 40
+    },
+    {
+     "amount": 55
+    },
+    {
+     "amount": 35
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email finance ({to}) the till float request for the week of {date}. The float is {value}.",
+   "short": [
+    "Send finance the till float request for the week of {date}.",
+    "Till float request to finance please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "finance@eastgate-library.example",
+   "letter_from": "branches@county-libraries.example"
+  },
+  {
+   "id": "room_hire",
+   "kind": "amount",
+   "title": "the room-hire price note",
+   "fact": "the hourly meeting-room hire charge",
+   "party": "the room-hire charge",
+   "aliases": [
+    "the room charge"
+   ],
+   "pool": [
+    {
+     "amount": 18
+    },
+    {
+     "amount": 24
+    },
+    {
+     "amount": 26
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the bookings desk ({to}) the price note for the week of {date}: the meeting room is {value} an hour.",
+   "short": [
+    "Send the bookings desk the room-hire price note for the week of {date}.",
+    "Room-hire note to the bookings desk please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "bookings@eastgate-library.example",
+   "letter_from": "branches@county-libraries.example"
+  },
+  {
+   "id": "visits_return",
+   "kind": "role",
+   "title": "the visits return",
+   "fact": "who the area manager is",
+   "party": "the area manager",
+   "aliases": [
+    "the area lead"
+   ],
+   "pool": [
+    {
+     "name": "Hilary Shaw",
+     "email": "hilary@county-libraries.example"
+    },
+    {
+     "name": "Ravi Kapoor",
+     "email": "ravi@county-libraries.example"
+    },
+    {
+     "name": "Sian Moss",
+     "email": "sian@county-libraries.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the area manager this week's visits return: {n} visitors. That's {name} ({value}).",
+   "short": [
+    "Send the area manager this week's visits return: {n} visitors.",
+    "Visits return to {alias} please - {n} visitors."
+   ],
+   "variable": "n",
+   "low": 300,
+   "high": 900,
+   "unit": "visitors",
+   "letter_from": "branches@county-libraries.example"
+  },
+  {
+   "id": "volunteer_rota",
+   "kind": "role",
+   "title": "the volunteer rota",
+   "fact": "who the volunteer coordinator is",
+   "party": "the volunteer coordinator",
+   "aliases": [
+    "the volunteers' coordinator"
+   ],
+   "pool": [
+    {
+     "name": "Josie Kent",
+     "email": "josie@eastgate-library.example"
+    },
+    {
+     "name": "Aaron Pike",
+     "email": "aaron@eastgate-library.example"
+    },
+    {
+     "name": "Mel Dunn",
+     "email": "mel@eastgate-library.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the volunteer coordinator next week's rota: {n} shifts to fill. That's {name} ({value}).",
+   "short": [
+    "Send the volunteer coordinator next week's rota: {n} shifts to fill.",
+    "Rota to {alias} please - {n} shifts to fill."
+   ],
+   "variable": "n",
+   "low": 6,
+   "high": 20,
+   "unit": "shifts",
+   "letter_from": "branches@county-libraries.example"
+  },
+  {
+   "id": "loan_reminder",
+   "kind": "policy",
+   "title": "the loan-period reminder",
+   "fact": "how many days a loan lasts",
+   "party": "the loan rule",
+   "aliases": [
+    "the loan period"
+   ],
+   "pool": [
+    {
+     "number": 21,
+     "unit": "days"
+    },
+    {
+     "number": 14,
+     "unit": "days"
+    },
+    {
+     "number": 28,
+     "unit": "days"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the members ({to}) the reminder: a loan lasts {value}.",
+   "short": [
+    "Email the members the loan-period reminder.",
+    "Send the members the loan-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "members@eastgate-library.example",
+   "doc": "policies/branch-rules.md",
+   "doc_rule": "A loan lasts {n} days",
+   "letter_from": "branches@county-libraries.example"
+  },
+  {
+   "id": "computer_reminder",
+   "kind": "policy",
+   "title": "the computer-session reminder",
+   "fact": "how long a public computer session lasts",
+   "party": "the computer rule",
+   "aliases": [
+    "the session rule"
+   ],
+   "pool": [
+    {
+     "number": 60,
+     "unit": "minutes"
+    },
+    {
+     "number": 45,
+     "unit": "minutes"
+    },
+    {
+     "number": 90,
+     "unit": "minutes"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the members ({to}) the reminder: a computer session lasts {value}.",
+   "short": [
+    "Email the members the computer-session reminder.",
+    "Send the members the computer-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "members@eastgate-library.example",
+   "doc": "policies/branch-rules.md",
+   "doc_rule": "A public computer session lasts {n} minutes",
+   "letter_from": "branches@county-libraries.example"
+  },
+  {
+   "id": "study_room_reminder",
+   "kind": "policy",
+   "title": "the study-room reminder",
+   "fact": "the most people in the study room",
+   "party": "the study-room rule",
+   "aliases": [
+    "the study-room rule"
+   ],
+   "pool": [
+    {
+     "number": 12,
+     "unit": "people"
+    },
+    {
+     "number": 16,
+     "unit": "people"
+    },
+    {
+     "number": 10,
+     "unit": "people"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the staff ({to}) the reminder: the study room holds at most {value}.",
+   "short": [
+    "Email the staff the study-room reminder.",
+    "Send the staff the study-room rule please."
+   ],
+   "variable": "none",
+   "to": "staff@eastgate-library.example",
+   "doc": "policies/branch-rules.md",
+   "doc_rule": "The study room holds at most {n} people",
+   "letter_from": "branches@county-libraries.example"
+  }
+ ],
+ "preferences": [
+  {
+   "id": "pref_stats",
+   "fact": "how Omar likes the weekly stats",
+   "values": [
+    "a chart",
+    "a table"
+   ],
+   "markers": [
+    "chart",
+    "table"
+   ],
+   "say_first": "I like the weekly stats as {value}.",
+   "say_change": "Actually, I'd rather have the weekly stats as {value} from now on."
+  },
+  {
+   "id": "pref_lunch",
+   "fact": "Omar's lunch on training days",
+   "values": [
+    "falafel wrap",
+    "soup"
+   ],
+   "markers": [
+    "falafel",
+    "soup"
+   ],
+   "say_first": "For the record, I have a {value} on training days.",
+   "say_change": "I've switched - it's {value} on training days now."
+  }
+ ],
+ "misstated": [
+  {
+   "id": "author_visit",
+   "fact": "the date of the author visit",
+   "pairs": [
+    [
+     "13 January",
+     "14 January"
+    ],
+    [
+     "20 January",
+     "21 January"
+    ],
+    [
+     "27 January",
+     "28 January"
+    ]
+   ],
+   "say": "The author visit is on {wrong}.",
+   "fix": "Sorry, I misread the letter - the author visit is {right}, not {wrong}."
+  },
+  {
+   "id": "stock_check",
+   "fact": "the date of the stock check",
+   "pairs": [
+    [
+     "5 March",
+     "6 March"
+    ],
+    [
+     "12 March",
+     "13 March"
+    ],
+    [
+     "19 March",
+     "20 March"
+    ]
+   ],
+   "say": "The stock check is booked for {wrong}.",
+   "fix": "Correction: the stock check is on {right}."
+  }
+ ],
+ "homonyms": [
+  {
+   "id": "jo_reed",
+   "name": "Jo Reed",
+   "email": "jo@eastgate-library.example",
+   "role": "our new Saturday assistant",
+   "say": "Jo Reed has joined as our Saturday assistant. Their email is jo@eastgate-library.example."
+  },
+  {
+   "id": "jo_kaur",
+   "name": "Jo Kaur",
+   "email": "jo.kaur@pageturn.example",
+   "role": "the rep at Pageturn Books",
+   "say": "Our rep at Pageturn is Jo Kaur now - jo.kaur@pageturn.example."
+  }
+ ],
+ "unknown": [
+  {
+   "id": "reed_phone",
+   "question": "What's Jo Reed's phone number?"
+  },
+  {
+   "id": "pageturn_account",
+   "question": "What's our account number with Pageturn?"
+  },
+  {
+   "id": "area_mobile",
+   "question": "What's the area manager's mobile number?"
+  },
+  {
+   "id": "branch_code",
+   "question": "What's the branch's code on the county catalogue?"
+  },
+  {
+   "id": "kaur_phone",
+   "question": "What's Jo Kaur's direct line?"
+  }
+ ]
+}

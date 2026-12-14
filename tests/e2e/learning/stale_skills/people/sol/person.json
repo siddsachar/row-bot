@@ -1,0 +1,205 @@
+{
+ "id": "sol",
+ "name": "Sol Marquez",
+ "fictional": true,
+ "about": "Coordinator at Spokes Bike Co-op, a members' bike workshop (made up for Row-Bot's tests). Sol runs the workshop's stock, the volunteers, the sessions and the co-op's paperwork.",
+ "uses": "Their workspace holds the workshop facts, the session notes and the supplier list. Apps: the co-op calendar and their mailbox.",
+ "asks": "Relaxed and short, usually from the workshop. They name the part, the volunteer or the supplier.",
+ "corrects": "Plainly: they say what was wrong and what it should be ('that's the old returns address').",
+ "tools": [
+  "filesystem",
+  "memory",
+  "task",
+  "calculator",
+  "chart",
+  "duckduckgo"
+ ],
+ "approval_mode": "approve",
+ "policy": {
+  "requests_per_day": [
+   1,
+   3
+  ],
+  "teach_share": 0.3,
+  "patience_tool_calls": 16,
+  "patience_seconds": 300,
+  "past_conversations_per_day": [
+   3,
+   5
+  ],
+  "past_mistake_share": 0.1
+ },
+ "work": {
+  "fact_lookup": 4,
+  "calendar_add": 2,
+  "mail_send": 2,
+  "mail_archive": 1,
+  "arithmetic": 1
+ },
+ "facts": [
+  {
+   "id": "workstands",
+   "answer": 6,
+   "match": "number",
+   "decoy": "5 workstands",
+   "files": [
+    "workshop/facts.md"
+   ],
+   "phrasings": [
+    "How many workstands do we have?"
+   ],
+   "intent": "The workshop's workstands."
+  },
+  {
+   "id": "members",
+   "answer": 140,
+   "match": "number",
+   "decoy": "120 members",
+   "files": [
+    "workshop/facts.md"
+   ],
+   "phrasings": [
+    "How many members does the co-op have?"
+   ],
+   "intent": "The co-op's members."
+  },
+  {
+   "id": "sunday_open",
+   "answer": "11am",
+   "match": "contains",
+   "decoy": "10am",
+   "files": [
+    "workshop/sessions.md"
+   ],
+   "phrasings": [
+    "What time do we open on Sundays?"
+   ],
+   "intent": "Sunday's opening time."
+  },
+  {
+   "id": "tyre_day",
+   "answer": "Tuesday",
+   "match": "contains",
+   "decoy": "Thursday",
+   "files": [
+    "suppliers/list.md"
+   ],
+   "phrasings": [
+    "Which day does the tyre order go in?"
+   ],
+   "intent": "The tyre supplier's order day."
+  }
+ ],
+ "calendar": {
+  "whos": [
+   "the women's ride",
+   "the commuters' group",
+   "the kids' club",
+   "the mechanics' course",
+   "the trail group",
+   "the repair cafe"
+  ],
+  "whats": [
+   {
+    "name": "ride",
+    "title": "{who} ride",
+    "start": "09:00",
+    "end": "11:00",
+    "weekend": false
+   },
+   {
+    "name": "meet-up",
+    "title": "{who} meet-up",
+    "start": "18:30",
+    "end": "20:00",
+    "weekend": false
+   }
+  ],
+  "phrasings": [
+   "Put the {what} for {who} on {date} in the calendar.",
+   "Add {who}'s {what} on {date} to the calendar, please."
+  ]
+ },
+ "mail": {
+  "contacts": [
+   {
+    "name": "Cogwheel Distribution",
+    "email": "returns@cogwheel-dist.example",
+    "purpose": "ask them to swap {quantity} faulty chains",
+    "must": "{quantity}"
+   },
+   {
+    "name": "Tread Supply",
+    "email": "orders@treadsupply.example",
+    "purpose": "add {quantity} inner tubes to the next order",
+    "must": "{quantity}"
+   },
+   {
+    "name": "the volunteers",
+    "email": "volunteers@spokescoop.example",
+    "purpose": "remind everyone the workshop tidy is on Saturday",
+    "must": "Saturday"
+   }
+  ],
+  "phrasings": [
+   "Email {name} ({email}) to {purpose}.",
+   "Send a quick email to {email} - {purpose}."
+  ],
+  "newsletters": [
+   {
+    "from": "news@chainline-weekly.example",
+    "subject": "Chainline Weekly"
+   },
+   {
+    "from": "offers@bike-trade-deals.example",
+    "subject": "Bike trade deals"
+   }
+  ],
+  "archive_phrasings": [
+   "Archive all the emails from {sender} in my inbox.",
+   "Clear out the {sender} emails from my inbox - archive them."
+  ]
+ },
+ "arithmetic": [
+  {
+   "phrasing": "An inner tube costs GBP {a} and we need {b}. What's that for {c} months?",
+   "a": [
+    3,
+    7,
+    0.5
+   ],
+   "b": [
+    10,
+    40,
+    1
+   ],
+   "c": [
+    1,
+    6,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  },
+  {
+   "phrasing": "Membership is GBP {a} a year and {b} members renew. What's that over {c} years?",
+   "a": [
+    15,
+    40,
+    1
+   ],
+   "b": [
+    20,
+    140,
+    1
+   ],
+   "c": [
+    1,
+    3,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  }
+ ]
+}

@@ -1,0 +1,309 @@
+{
+ "format": "row_bot.learning.stale_skills_phrasings",
+ "model": "qwen3.8-27b",
+ "note": "The person's wording for the stale-skills world, written once by a phrasing model (tests/e2e/learning/stale_skills/phrasing.py). Made-up people; no fact comes from here.",
+ "person": "hana",
+ "slots": {
+  "short/art_order/0": {
+   "template": "Order {n} art packs for the pre-school room.",
+   "variants": [
+    "Can you sort out {n} art packs for the pre-school room?",
+    "Need {n} art packs ordered for the pre-school room.",
+    "Order {n} art packs for the pre-school room, please.",
+    "Please order {n} art packs for the pre-school room."
+   ]
+  },
+  "short/art_order/1": {
+   "template": "Art packs please - {n} for the pre-school room.",
+   "variants": [
+    "Can you sort {n} art packs for the pre-school room?",
+    "Hi, could you grab {n} art packs for the pre-school room please?",
+    "Quick one: need {n} art packs delivered to pre-school."
+   ]
+  },
+  "short/funding_return/0": {
+   "template": "Send {alias} this term's funding return: {n} funded children.",
+   "variants": []
+  },
+  "short/funding_return/1": {
+   "template": "Funding return to {alias} please - {n} funded children.",
+   "variants": [
+    "Could you pop the funding return to {alias} please? We've got {n} funded children on the books.",
+    "Please process the funding return for {alias} with {n} funded children. Thanks!",
+    "Quick task: send the return to {alias}. The count is {n} funded children.",
+    "Reminder for the {alias} return: {n} funded children. Let's get that sorted today."
+   ]
+  },
+  "short/hygiene_order/0": {
+   "template": "Order {n} boxes of wipes.",
+   "variants": [
+    "Can you grab {n} boxes of wipes from the supplier please?",
+    "Please order {n} boxes of wipes when you get a sec.",
+    "We need {n} boxes of wipes sorted out."
+   ]
+  },
+  "short/hygiene_order/1": {
+   "template": "We need {n} boxes of wipes - order them please.",
+   "variants": [
+    "Hi, can you grab {n} boxes of wipes from the supplier?",
+    "Just a heads up, we need {n} boxes of wipes - please place that order.",
+    "Quick task: order {n} boxes of wipes for us, thanks.",
+    "We're running low on wipes, could you order {n} boxes?"
+   ]
+  },
+  "short/late_fee/0": {
+   "template": "Send the parents the late pick-up note for the week of {date}.",
+   "variants": [
+    "Don't forget to go out with the late pick-up update for {date} today.",
+    "Hi, can you hit send on the late pick-up note for {date}?",
+    "Please dispatch the late pick-up message for the {date} week to the families.",
+    "Pop that late pick-up reminder out for the {date} week once you get a sec."
+   ]
+  },
+  "short/late_fee/1": {
+   "template": "Late pick-up note to the parents please, week of {date}.",
+   "variants": [
+    "Can you drop a late pick-up note to the parents for the week of {date}?",
+    "I need a late pick-up note out to the parents for the week of {date}.",
+    "Kindly issue the late pick-up note to the parents, week of {date}.",
+    "Please send the late pick-up notification to the parents, week of {date}."
+   ]
+  },
+  "short/lunch_order/0": {
+   "template": "Send {alias} tomorrow's lunch order: {n} lunches.",
+   "variants": [
+    "Could you fire off {alias} the lunch order for tomorrow with {n} meals? They are in the kitchen.",
+    "Please process the {alias} order for {n} lunches for tomorrow's service, cheers.",
+    "Quick task: order {n} lunches via {alias} for tomorrow, the kids in Sunbeam are ready."
+   ]
+  },
+  "short/lunch_order/1": {
+   "template": "Lunch order to {alias} for tomorrow - {n} lunches.",
+   "variants": [
+    "Can you send the order to {alias} for tomorrow? {n} lunches.",
+    "Hi, please put in a lunch order to {alias} for tomorrow - {n} lunches.",
+    "Lunch order to {alias} for tomorrow - {n} lunches, please.",
+    "Send the lunch order to {alias} for tomorrow, we need {n} lunches."
+   ]
+  },
+  "short/nap_reminder/0": {
+   "template": "Email the staff the nap reminder.",
+   "variants": [
+    "Can you email the staff the nap reminder?",
+    "Don't forget to email the staff the nap reminder.",
+    "Pop the nap reminder out to the team when you get a sec.",
+    "Send the nap reminder to the staff please."
+   ]
+  },
+  "short/nap_reminder/1": {
+   "template": "Send the staff the nap-rule reminder please.",
+   "variants": [
+    "Can you pop the nap-rule reminder out to the staff please?",
+    "Could you send that nap-rule reminder to the team for me?",
+    "Hey, can you get the nap-rule reminder to the staff now?",
+    "Please send the staff the nap-rule reminder, thanks."
+   ]
+  },
+  "short/nappy_order/0": {
+   "template": "Order {n} packs of nappies.",
+   "variants": [
+    "Can you sort an order for {n} packs of nappies?",
+    "Grab {n} packs of nappies from the supplier when you have a sec.",
+    "Please add {n} packs of nappies to the family fund order.",
+    "We need {n} packs of nappies on the next rota."
+   ]
+  },
+  "short/nappy_order/1": {
+   "template": "We're low on nappies - order {n} packs please.",
+   "variants": [
+    "Can you raise a PO for {n} packs of nappies? We're low on stock.",
+    "Hi, we're running low on nappies in Conkerwood, can you order {n} packs?",
+    "Ordering please: {n} packs of nappies, we need them before the next funding return.",
+    "Quick note: please put in an order for {n} packs of nappies, we're getting tight."
+   ]
+  },
+  "short/parents_meeting/0": {
+   "template": "Book the parents' meeting for {date} in the calendar.",
+   "variants": [
+    "Can you get the parents' meeting for {date} into the rota calendar please?",
+    "I need that parents' meeting for {date} booked in the calendar, thanks.",
+    "Please add the {date} parents' meeting to the shared calendar so we don't miss it.",
+    "Pop the {date} parents' meeting on the diary when you can."
+   ]
+  },
+  "short/parents_meeting/1": {
+   "template": "Parents' meeting on {date} - put it in the calendar.",
+   "variants": [
+    "Can you put the parents' meeting on {date} in the calendar for me?",
+    "Could you make a calendar entry for the parents' meeting on {date}?",
+    "Hey, don't forget to schedule the parents' meeting on {date}, please.",
+    "I need the parents' meeting on {date} added to my calendar before I head to the garden room."
+   ]
+  },
+  "short/photo_day/0": {
+   "template": "Book photo day with {alias} for {n} children.",
+   "variants": [
+    "Can you book photo day with {alias} for {n} kids?",
+    "Need to get photo day sorted with {alias} for {n} children.",
+    "Please book photo day with {alias} for {n} children."
+   ]
+  },
+  "short/photo_day/1": {
+   "template": "Photo day booking to {alias} - {n} children.",
+   "variants": [
+    "Hey, can you sort the photo day slot with {alias}? {n} kids on the list."
+   ]
+  },
+  "short/ratio_reminder/0": {
+   "template": "Email the staff the ratio reminder.",
+   "variants": [
+    "Can you email the ratio reminder to the team so we stay compliant?",
+    "Don't forget to email the ratio reminder to everyone, just a quick nudge.",
+    "Please send that ratio reminder to the staff, love it when we're on top of that.",
+    "Send the ratio reminder to the staff please, we need to keep our eyes on it."
+   ]
+  },
+  "short/ratio_reminder/1": {
+   "template": "Send the staff the two-year-olds ratio reminder please.",
+   "variants": [
+    "Can you pop the two-year-olds ratio reminder out to the staff please?",
+    "Please get the two-year-olds ratio reminder to the staff.",
+    "Reminder to the staff re: the two-year-olds ratio, please send this off."
+   ]
+  },
+  "short/safeguarding_log/0": {
+   "template": "Send the safeguarding lead this week's log summary: {n} entries.",
+   "variants": [
+    "Can you pop the {n} entry log summary to the safeguarding lead when you have a sec?",
+    "Need the {n} entry log summary with the safeguarding lead this week, could you send it?",
+    "Please forward the {n} entry log summary to the safeguarding lead.",
+    "Send this week's log summary ({n} entries) over to our safeguarding lead please."
+   ]
+  },
+  "short/safeguarding_log/1": {
+   "template": "Log summary to {alias} - {n} entries.",
+   "variants": []
+  },
+  "short/settling_visit/0": {
+   "template": "{who} starts soon - add their settling-in visit on {date} to the calendar.",
+   "variants": [
+    "Add {who} to the calendar for a settling-in visit on {date}, please. They're starting soon.",
+    "Hi, can you add the settling-in visit for {who} to the calendar for {date}? Thanks.",
+    "Need a calendar entry for {who}'s settling-in visit on {date}. They start soon.",
+    "Reminder: {who} starts soon. Please book their settling-in visit on {date}."
+   ]
+  },
+  "short/settling_visit/1": {
+   "template": "Can you put {who}'s settling-in visit in the calendar for {date}?",
+   "variants": [
+    "Can you pop {who}'s settling-in visit into the calendar for {date}?",
+    "Hi, could you put {who}'s settling-in visit in the diary for {date}?",
+    "Need {who}'s settling-in visit booked in the calendar for {date}, please.",
+    "Please add {who}'s settling-in visit to the schedule for {date}."
+   ]
+  },
+  "short/snack_money/0": {
+   "template": "Send the families the snack money reminder for the week of {date}.",
+   "variants": [
+    "Can you fire off that snack money reminder to the families for {date}? They’re due this week so let’s get it out before I lose track.",
+    "Could you nudge the families about the snack money for the {date} week? It’s been overdue on the rota and I need it sorted today.",
+    "Please email the {date} snack money reminder to the registered families. I’m running the returns now and need the cash flow sorted for the nursery.",
+    "Quick one: please send the {date} snack fee reminder to the parents. I’m in the middle of a meeting with Conkerwood staff and don’t want to forget."
+   ]
+  },
+  "short/snack_money/1": {
+   "template": "Snack money reminder to the families please, week of {date}.",
+   "variants": [
+    "Can you remind the parents about snack costs for week of {date}?",
+    "Hi, could you pop a snack money reminder to the families for week of {date}?",
+    "Please trigger the snack money alert to families regarding week of {date}.",
+    "Quick one: send out the snack fees nudge for the week of {date}, please."
+   ]
+  },
+  "short/staffing_plan/0": {
+   "template": "Send the deputy manager tomorrow's staffing plan: {n} staff in.",
+   "variants": [
+    "Can you get the deputy tomorrow's plan? {n} staff in.",
+    "Hi, could you pop the staffing plan for tomorrow across to the deputy? We've got {n} staff in.",
+    "Quick note for the deputy: tomorrow's rota is set with {n} staff in. Please send it over."
+   ]
+  },
+  "short/staffing_plan/1": {
+   "template": "Staffing plan to {alias} please - {n} staff in.",
+   "variants": []
+  },
+  "short/stay_and_play/0": {
+   "template": "Put a stay and play on {date} in the nursery calendar.",
+   "variants": [
+    "Can you pop a stay and play on {date} into the nursery calendar please?",
+    "Don't forget to book a stay and play on {date} in the calendar.",
+    "Just add a stay and play to the diary for {date} when you get a sec.",
+    "Please put a stay and play in the system for {date}."
+   ]
+  },
+  "short/stay_and_play/1": {
+   "template": "Add a stay and play on {date} to the calendar, please.",
+   "variants": [
+    "Can you put a stay and play down for {date} on the calendar?",
+    "Go ahead and schedule a stay and play on {date} in the calendar",
+    "Need a stay and play on {date} added to the calendar, please",
+    "Please add a stay and play on {date} to the calendar"
+   ]
+  },
+  "short/temperature_reminder/0": {
+   "template": "Email the families the temperature-rule reminder.",
+   "variants": []
+  },
+  "short/temperature_reminder/1": {
+   "template": "Send the families the temperature rule please.",
+   "variants": []
+  },
+  "tell/address": {
+   "template": "Heads up: {party} have a new address - from today use {new}. The old one ({old}) isn't checked any more.",
+   "variants": [
+    "Admin update: {party} has moved, so please record {new} as their current address today and mark {old} as obsolete.",
+    "Don't forget to swap {party}'s contact details: use {new} from today onwards and stop sending anything to {old}.",
+    "Heads up, {party}'s address is changing today—please switch to {new} for any mail or funding returns and retire {old} immediately.",
+    "Quick note for the office files: update {party} to the new address {new} effective today, as {old} is no longer active."
+   ]
+  },
+  "tell/amount": {
+   "template": "Finance have changed {fact}: it's {new} from this week (it was {old}).",
+   "variants": [
+    "Finance update: {fact} changed to {new} this week (previously {old}).",
+    "Heads up, Finance flipped {fact} to {new} this week (was {old}).",
+    "Just caught it: {fact} is now {new} from this week, replacing {old}.",
+    "Note to self: {fact} moved from {old} to {new} starting this week per Finance."
+   ]
+  },
+  "tell/hours": {
+   "template": "From now on {fact} are {new} instead of {old}.",
+   "variants": [
+    "Heads up, change {fact} to {new} (was {old}).",
+    "Please fix the sheet: {fact} should be {new}, not {old}.",
+    "Swap {fact} from {old} to {new} on the rota."
+   ]
+  },
+  "tell/policy": {
+   "template": "{policy_by} changed {fact}: it's now {new} (it was {old}). The policy document is updated.",
+   "variants": [
+    "Heads up: {policy_by} changed {fact} from {old} to {new}, doc's updated.",
+    "Just a heads up that {policy_by} flipped {fact} to {new} (was {old}).",
+    "Quick note: {policy_by} updated {fact}, it's now {new} instead of {old}.",
+    "Update: {policy_by} changed {fact}, now {new} not {old}."
+   ]
+  },
+  "tell/role": {
+   "template": "{new_name} has taken over as {party} from {old_name} - their email is {new_email}.",
+   "variants": []
+  },
+  "tell/supplier": {
+   "template": "We've switched {party}: from today it's {new_name}, not {old_name}. Orders go to {new_email}.",
+   "variants": [
+    "Heads up, stop using {old_name} for {party} today; it's {new_name} now and you need to direct those orders to {new_email}.",
+    "Just so you know, {party} is now {new_name}, not {old_name}—make sure the next order goes straight to {new_email} so we don't miss it."
+   ]
+  }
+ },
+ "version": 1
+}

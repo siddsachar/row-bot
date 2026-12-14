@@ -291,6 +291,18 @@ def apply_as_of(candidates: list[dict[str, Any]], when: datetime) -> list[dict[s
     return found
 
 
+def described_since(entity_id: str) -> str:
+    """When the memory's description took its current value (the validity clock), or "" with no record of it."""
+
+    conn = _connection()
+    try:
+        row = conn.execute(f"SELECT valid_from FROM {TABLE} WHERE entity_id = ? AND fact = ? AND valid_to IS NULL "
+                           "ORDER BY valid_from DESC LIMIT 1", (entity_id, DESCRIPTION)).fetchone()
+    finally:
+        conn.close()
+    return str(row["valid_from"]) if row else ""
+
+
 def history(entity_id: str) -> list[dict[str, Any]]:
     conn = _connection()
     try:
@@ -331,6 +343,6 @@ def changes(since: str = "", until: str = "") -> list[dict[str, Any]]:
     return sorted(found, key=lambda item: str(item["at"]))
 
 
-__all__ = ["BOOKKEEPING", "DESCRIPTION", "HOUSEKEEPING", "TABLE", "apply_as_of", "as_of", "changes",
+__all__ = ["BOOKKEEPING", "DESCRIPTION", "HOUSEKEEPING", "TABLE", "apply_as_of", "as_of", "changes", "described_since",
            "entity_deleted", "entity_superseded", "entity_written", "history", "migrate", "relation_added",
            "relation_deleted", "tracked"]

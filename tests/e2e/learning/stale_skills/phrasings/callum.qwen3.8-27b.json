@@ -1,0 +1,270 @@
+{
+ "format": "row_bot.learning.stale_skills_phrasings",
+ "model": "qwen3.8-27b",
+ "note": "The person's wording for the stale-skills world, written once by a phrasing model (tests/e2e/learning/stale_skills/phrasing.py). Made-up people; no fact comes from here.",
+ "person": "callum",
+ "slots": {
+  "short/cancellation_reminder/0": {
+   "template": "Email the parents the cancellation reminder.",
+   "variants": []
+  },
+  "short/cancellation_reminder/1": {
+   "template": "Send the parents the cancellation-rule reminder please.",
+   "variants": []
+  },
+  "short/cash_float/0": {
+   "template": "Send accounts the cash float request for the week of {date}.",
+   "variants": [
+    "Hi, could you please send accounts the cash float request for the week of {date}?",
+    "Please forward the cash float request for the week of {date} to accounts.",
+    "Quick one: please get the cash float request for the week of {date} off to accounts."
+   ]
+  },
+  "short/cash_float/1": {
+   "template": "Cash float request to accounts please, week of {date}.",
+   "variants": [
+    "Can you handle the cash float request to accounts for the week of {date}?",
+    "Could you raise a cash float request to accounts for the week of {date}?",
+    "I need a float request logged with accounts for the week of {date}, please.",
+    "Please send a float request to the accounts team covering the week of {date}."
+   ]
+  },
+  "short/concert_runthrough/0": {
+   "template": "Book a concert run-through for {date} in the calendar.",
+   "variants": [
+    "Could you calendar a concert run-through for {date}?",
+    "Diary update: book a concert run-through for {date}.",
+    "Hi assistant, can you book a concert run-through for {date} in the calendar?",
+    "Please add a concert run-through for {date} to my schedule."
+   ]
+  },
+  "short/concert_runthrough/1": {
+   "template": "Concert run-through on {date} - put it in the calendar.",
+   "variants": [
+    "Could you schedule the concert run-through for {date} in the diary?",
+    "Hi, please add the concert run-through on {date} to the calendar for me.",
+    "Need to log the concert run-through on {date} into the calendar now."
+   ]
+  },
+  "short/exam_entries/0": {
+   "template": "Send {alias} this term's entries: {n} candidates.",
+   "variants": [
+    "Please get this term's entries for the {n} candidates across to {alias} when you have a moment.",
+    "Ready to process this term's entries: please send the {n} candidate list to {alias}."
+   ]
+  },
+  "short/exam_entries/1": {
+   "template": "Exam entries to {alias} - {n} candidates.",
+   "variants": [
+    "Exam entries to {alias} for {n} candidates.",
+    "I need to send exam entries to {alias}; we have {n} candidates.",
+    "Please log the exam entries to {alias} covering {n} candidates."
+   ]
+  },
+  "short/hall_hire/0": {
+   "template": "Book {alias} for the concert: {n} chairs out.",
+   "variants": [
+    "Can you book {alias} for the concert and have {n} chairs ready?",
+    "Hi, could you book {alias} for the concert and make sure {n} chairs are set out?",
+    "I need {alias} booked for the concert, please set out {n} chairs.",
+    "Please arrange for {alias} to be booked for the concert with {n} chairs laid out."
+   ]
+  },
+  "short/hall_hire/1": {
+   "template": "Concert booking to {alias} - {n} chairs.",
+   "variants": []
+  },
+  "short/instrument_repair/0": {
+   "template": "Send {n} school instruments for repair.",
+   "variants": [
+    "Go ahead and send {n} school instruments for repair.",
+    "Hi, can you send {n} school instruments for repair?",
+    "I need {n} school instruments sent for repair, could you handle it?",
+    "Please arrange for {n} school instruments to be sent off for repair."
+   ]
+  },
+  "short/instrument_repair/1": {
+   "template": "Repairs please - {n} school instruments.",
+   "variants": [
+    "Action needed: repairs for {n} school instruments.",
+    "Could you process the repairs for {n} school instruments?",
+    "Hi, can you log repairs for {n} school instruments please?"
+   ]
+  },
+  "short/lesson_fee/0": {
+   "template": "Send the parents the lesson fee note for the week of {date}.",
+   "variants": [
+    "Could you send out the parent fee note for the week of {date}?",
+    "Hey, can I get the fee note for the week of {date} sent to the parents please?",
+    "Please email the lesson fee note for {date} to the parents."
+   ]
+  },
+  "short/lesson_fee/1": {
+   "template": "Fee note to the parents please, week of {date}.",
+   "variants": [
+    "Please send out the fee note to the parents covering the week of {date}."
+   ]
+  },
+  "short/orchestra_rehearsal/0": {
+   "template": "Put a youth orchestra rehearsal on {date} in the school calendar.",
+   "variants": [
+    "Can you add the youth orchestra rehearsal on {date} to the calendar, please?",
+    "Hi, could you put the youth orchestra rehearsal on {date} into the calendar for me?",
+    "Please create an event for the youth orchestra rehearsal on {date} in the school calendar.",
+    "Reminder: Add the youth orchestra rehearsal on {date} to our shared school calendar."
+   ]
+  },
+  "short/orchestra_rehearsal/1": {
+   "template": "Add a youth orchestra rehearsal on {date} to the calendar, please.",
+   "variants": [
+    "Could you put a youth orchestra rehearsal on {date} in the calendar for me?",
+    "I need a youth orchestra rehearsal on {date} added to the calendar, please.",
+    "Please add a youth orchestra rehearsal on {date} to the calendar.",
+    "Please schedule a youth orchestra rehearsal on {date} in the calendar."
+   ]
+  },
+  "short/piano_tuning/0": {
+   "template": "Book {alias} to tune {n} pianos.",
+   "variants": []
+  },
+  "short/piano_tuning/1": {
+   "template": "Can you get {alias} in to tune {n} pianos?",
+   "variants": [
+    "Could you ask {alias} to come in and tune {n} pianos before my next lesson?",
+    "I need {alias} to tune {n} pianos, can you schedule that?",
+    "Please arrange for {alias} to tune {n} pianos, thank you.",
+    "Would you mind getting {alias} in to tune {n} pianos today?"
+   ]
+  },
+  "short/practice_room_reminder/0": {
+   "template": "Email the students the practice-room reminder.",
+   "variants": []
+  },
+  "short/practice_room_reminder/1": {
+   "template": "Send the students the practice-room rule please.",
+   "variants": []
+  },
+  "short/safeguarding_summary/0": {
+   "template": "Send the safeguarding lead this week's summary: {n} logs.",
+   "variants": [
+    "Could you forward this week's summary to the safeguarding lead? It includes {n} logs.",
+    "Hi, can you send the safeguarding lead this week's summary with {n} logs?",
+    "I need to send the safeguarding lead the weekly summary, which has {n} logs. Could you handle that?",
+    "Please get this week's summary over to the safeguarding lead; we've got {n} logs for the week."
+   ]
+  },
+  "short/safeguarding_summary/1": {
+   "template": "Safeguarding summary to {alias} - {n} logs.",
+   "variants": []
+  },
+  "short/sheet_music/0": {
+   "template": "Order {n} copies of the ensemble book.",
+   "variants": [
+    "Can you send out the order for {n} copies of the ensemble book to the supplier?",
+    "Hi, please order {n} copies of the ensemble book when you get a chance.",
+    "Please place the order for {n} copies of the ensemble book in the system."
+   ]
+  },
+  "short/sheet_music/1": {
+   "template": "We need {n} copies of the ensemble book - order them please.",
+   "variants": [
+    "Hi, could you please place an order for {n} copies of the ensemble book?",
+    "I need an order placed for {n} copies of the ensemble book, please.",
+    "Please arrange for {n} copies of the ensemble book to be ordered.",
+    "We need {n} copies of the ensemble book, so please order them for us."
+   ]
+  },
+  "short/small_room_reminder/0": {
+   "template": "Email the teachers the small-room reminder.",
+   "variants": []
+  },
+  "short/small_room_reminder/1": {
+   "template": "Send the teachers the small-room rule please.",
+   "variants": []
+  },
+  "short/strings_order/0": {
+   "template": "Order {n} sets of violin strings.",
+   "variants": [
+    "Can you place an order for {n} sets of violin strings with the supplier?",
+    "Could you arrange the purchase of {n} sets of violin strings?",
+    "Please send through an order for {n} sets of violin strings.",
+    "We need to order {n} sets of violin strings, could you action that?"
+   ]
+  },
+  "short/strings_order/1": {
+   "template": "Violin strings please - {n} sets.",
+   "variants": []
+  },
+  "short/timetable_changes/0": {
+   "template": "Send the head of strings next week's timetable changes: {n} lessons to move.",
+   "variants": []
+  },
+  "short/timetable_changes/1": {
+   "template": "Timetable changes to {alias} please - {n} lessons to move.",
+   "variants": [
+    "Can you sort the timetable changes for {alias}? {n} lessons to move."
+   ]
+  },
+  "short/trial_lesson/0": {
+   "template": "{who} wants to start lessons - add their trial lesson on {date} to the calendar.",
+   "variants": [
+    "Could you log a trial lesson for {who} on {date}? Please add it to the calendar.",
+    "New student setup: {who} wants to begin. Please put their trial lesson on {date} in the calendar.",
+    "Please add {who}'s trial lesson for {date} to the schedule so we can get them started.",
+    "Reminder: {who} is starting lessons. Please book their trial lesson for {date} on the calendar."
+   ]
+  },
+  "short/trial_lesson/1": {
+   "template": "Can you put {who}'s trial lesson in the calendar for {date}?",
+   "variants": [
+    "Can I get {who}'s trial lesson booked in on the calendar for {date} please?",
+    "Could you please slot {who}'s trial lesson into the calendar for {date}?",
+    "Hi, just a quick ask: can you add {who}'s trial lesson to the schedule for {date}?",
+    "Please diarise {who}'s trial lesson for {date} when you have a moment."
+   ]
+  },
+  "tell/address": {
+   "template": "Heads up: {party} have a new address - from today use {new}. The old one ({old}) isn't checked any more.",
+   "variants": []
+  },
+  "tell/amount": {
+   "template": "Finance have changed {fact}: it's {new} from this week (it was {old}).",
+   "variants": [
+    "FYI: {fact} has changed to {new} this week; previously it was {old}.",
+    "Heads up: {fact} is now {new} starting this week, replacing {old}, per Finance.",
+    "Hi, just a heads up that Finance changed {fact} to {new} from this week (it was {old}).",
+    "Note: Finance updated {fact} to {new} this week (was {old})."
+   ]
+  },
+  "tell/hours": {
+   "template": "From now on {fact} are {new} instead of {old}.",
+   "variants": [
+    "Can you make a note that going forward, {fact} are {new} instead of {old}?",
+    "I've made a change to the timetable; {fact} are now set to {new} rather than {old}."
+   ]
+  },
+  "tell/policy": {
+   "template": "{policy_by} changed {fact}: it's now {new} (it was {old}). The policy document is updated.",
+   "variants": [
+    "Heads up, {fact} is now {new} per {policy_by} (was {old}); I've updated the policy doc accordingly.",
+    "Hi, just a heads up that {policy_by} updated {fact} to {new} (previously {old}), and the policy doc is refreshed.",
+    "Just logged that {policy_by} shifted {fact} to {new} (from {old}), and the policy document is current.",
+    "Quick note: {policy_by} has changed {fact} from {old} to {new}; the policy document now reflects this."
+   ]
+  },
+  "tell/role": {
+   "template": "{new_name} has taken over as {party} from {old_name} - their email is {new_email}.",
+   "variants": [
+    "Change the {party} contact from {old_name} to {new_name} and ensure {new_email} is the active address."
+   ]
+  },
+  "tell/supplier": {
+   "template": "We've switched {party}: from today it's {new_name}, not {old_name}. Orders go to {new_email}.",
+   "variants": [
+    "For the {party} account, we've switched over so it's {new_name}, not {old_name}. Please route all orders to {new_email}.",
+    "Quick update on {party}: from today it's {new_name}, not {old_name}. Make sure future orders go to {new_email}."
+   ]
+  }
+ },
+ "version": 1
+}

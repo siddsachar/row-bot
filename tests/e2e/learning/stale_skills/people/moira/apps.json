@@ -1,0 +1,70 @@
+{
+ "calendar": {
+  "events": [
+   {
+    "id": "evt_1",
+    "title": "Staff meeting",
+    "date": "2026-10-28",
+    "start": "11:00",
+    "end": "12:00",
+    "attendees": [
+     "Moira",
+     "Huw"
+    ],
+    "location": "Taproom"
+   },
+   {
+    "id": "evt_2",
+    "title": "Oktoberfest night",
+    "date": "2026-10-24",
+    "start": "18:00",
+    "end": "23:00",
+    "attendees": [],
+    "location": "Taproom"
+   }
+  ]
+ },
+ "mail": {
+  "messages": [
+   {
+    "id": "msg_1",
+    "folder": "inbox",
+    "from": "collections@kegline.example",
+    "to": "me@example.test",
+    "subject": "Empties",
+    "body": "Hi Moira, the empties go on Tuesday.",
+    "date": "2026-10-21"
+   },
+   {
+    "id": "msg_2",
+    "folder": "inbox",
+    "from": "news@brewers-weekly.example",
+    "to": "me@example.test",
+    "subject": "Brewers Weekly",
+    "body": "This week: hop prices.",
+    "date": "2026-10-20"
+   },
+   {
+    "id": "msg_3",
+    "folder": "inbox",
+    "from": "offers@bar-supply-deals.example",
+    "to": "me@example.test",
+    "subject": "Bar supply deals",
+    "body": "Ten per cent off beer mats.",
+    "date": "2026-10-19"
+   },
+   {
+    "id": "msg_4",
+    "folder": "inbox",
+    "from": "huw@wendmarshbrewing.example",
+    "to": "me@example.test",
+    "subject": "Cellar",
+    "body": "The cellar fan is noisy.",
+    "date": "2026-10-22"
+   }
+  ]
+ },
+ "issues": {
+  "issues": []
+ }
+}

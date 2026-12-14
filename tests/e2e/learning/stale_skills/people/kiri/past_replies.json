@@ -1,0 +1,821 @@
+{
+ "format": "row_bot.learning.seeded_past_replies",
+ "model": "main",
+ "note": "The past's replies in the main model's own words (tests/e2e/learning/seeded/phrasing.py). Made-up people; nothing here comes from a real person.",
+ "replies": {
+  "kiri-p01-0-0": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p01-0-1": {
+   "reply": "Sent to team@brackenfordvets.example — a quick reminder that CPD logs are due on Friday.",
+   "template": "Sent to team@brackenfordvets.example."
+  },
+  "kiri-p01-1-0": {
+   "reply": "We close at **1pm on Saturdays**.",
+   "template": "It's 1pm."
+  },
+  "kiri-p01-2-0": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p02-0-0": {
+   "reply": "There are **4 oxygen cylinders** in the prep room, according to `clinic/ward.md`.",
+   "template": "It's 4."
+  },
+  "kiri-p02-1-0": {
+   "reply": "Sent to team@brackenfordvets.example — a quick reminder that CPD logs are due on Friday.",
+   "template": "Sent to team@brackenfordvets.example."
+  },
+  "kiri-p02-1-1": {
+   "reply": "We close at 1pm on Saturdays.",
+   "template": "It's 1pm."
+  },
+  "kiri-p02-1-2": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p02-2-0": {
+   "reply": "There are **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p02-2-1": {
+   "reply": "We close at **1pm on Saturdays**.",
+   "template": "It's 1pm."
+  },
+  "kiri-p02-2-2": {
+   "reply": "Archived 2 emails from news@vet-bulletin.example.",
+   "template": "Archived 2 emails from news@vet-bulletin.example."
+  },
+  "kiri-p02-3-0": {
+   "reply": "That comes to **GBP 176.00** for two months, assuming each dog needs one tablet per month.",
+   "template": "That comes to 176.00."
+  },
+  "kiri-p02-3-1": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p02-3-2": {
+   "reply": "We close at 1pm on Saturdays.",
+   "template": "It's 1pm."
+  },
+  "kiri-p02-4-0": {
+   "reply": "You’ll need **48 litres of disinfectant** in total.",
+   "template": "That comes to 48."
+  },
+  "kiri-p02-4-1": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p03-0-0": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p03-1-0": {
+   "reply": "Sent to team@brackenfordvets.example — a quick reminder that CPD logs are due on Friday.",
+   "template": "Sent to team@brackenfordvets.example."
+  },
+  "kiri-p03-1-1": {
+   "reply": "Added **Luna check-up** to the calendar on **2026-11-11**.",
+   "template": "Added Luna check-up on 2026-11-11."
+  },
+  "kiri-p03-2-0": {
+   "reply": "Added Pepper’s check-up to the calendar for **2026-11-09**.",
+   "template": "Added Pepper check-up on 2026-11-09."
+  },
+  "kiri-p03-2-1": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p03-3-0": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p03-4-0": {
+   "reply": "Added Rosie dental to the calendar for 2026-11-05.",
+   "template": "Added Rosie dental on 2026-11-05."
+  },
+  "kiri-p04-0-0": {
+   "reply": "Added **Biscuit check-up** to the calendar for **2026-11-02**.",
+   "template": "Added Biscuit check-up on 2026-11-02."
+  },
+  "kiri-p04-1-0": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p04-2-0": {
+   "reply": "We’ve got **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p04-3-0": {
+   "reply": "You’ll need **132 litres** of disinfectant for the kennels over that period.",
+   "template": "That comes to 132."
+  },
+  "kiri-p04-4-0": {
+   "reply": "Sent to samples@fernlea-lab.example, confirming 5 samples for collection today.",
+   "template": "Sent to samples@fernlea-lab.example."
+  },
+  "kiri-p05-0-0": {
+   "reply": "That comes to **£165.00**, assuming each dog needs one tablet per month.",
+   "template": "That comes to 165.00."
+  },
+  "kiri-p05-1-0": {
+   "reply": "Sent to samples@fernlea-lab.example with today’s sample collection details.",
+   "template": "Sent to samples@fernlea-lab.example."
+  },
+  "kiri-p05-2-0": {
+   "reply": "Sent to team@brackenfordvets.example — a quick reminder that CPD logs are due on Friday.",
+   "template": "Sent to team@brackenfordvets.example."
+  },
+  "kiri-p05-2-1": {
+   "reply": "That comes to **GBP 540.00** for four months, assuming each dog needs one tablet per month.",
+   "template": "That comes to 540.00."
+  },
+  "kiri-p05-2-2": {
+   "reply": "We close at **1pm on Saturdays**.",
+   "template": "It's 1pm."
+  },
+  "kiri-p05-3-0": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p05-3-1": {
+   "reply": "Sent to samples@fernlea-lab.example with today’s sample count: 32 samples for collection.",
+   "template": "Sent to samples@fernlea-lab.example."
+  },
+  "kiri-p05-3-2": {
+   "reply": "We’ve got **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p06-0-0": {
+   "reply": "Sent to orders@northvale-vet.example, asking them to add 16 boxes of syringes to the next order.",
+   "template": "Sent to orders@northvale-vet.example."
+  },
+  "kiri-p06-1-0": {
+   "reply": "That comes to **GBP 68.00** for the month, assuming each dog needs one tablet.",
+   "template": "That comes to 68.00."
+  },
+  "kiri-p06-2-0": {
+   "reply": "Sent to samples@fernlea-lab.example, confirming today’s sample list: 33 samples for collection.",
+   "template": "Sent to samples@fernlea-lab.example."
+  },
+  "kiri-p06-2-1": {
+   "reply": "Added **Hector dental** to the calendar on **2026-11-02**.",
+   "template": "Added Hector dental on 2026-11-02."
+  },
+  "kiri-p07-0-0": {
+   "reply": "We close at **1pm on Saturdays**.",
+   "template": "It's 1pm."
+  },
+  "kiri-p07-1-0": {
+   "reply": "You’ll need **104 litres of disinfectant** for the kennels over four weeks.",
+   "template": "That comes to 104."
+  },
+  "kiri-p07-1-1": {
+   "reply": "You’ll need **81 litres** of disinfectant in total.",
+   "template": "That comes to 81."
+  },
+  "kiri-p07-1-2": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p07-2-0": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p07-2-1": {
+   "reply": "You’ll need **72 litres** of disinfectant.",
+   "template": "That comes to 72."
+  },
+  "kiri-p07-3-0": {
+   "reply": "Added **Rosie check-up** to the calendar on **2026-11-02**.",
+   "template": "Added Rosie check-up on 2026-11-02."
+  },
+  "kiri-p07-3-1": {
+   "reply": "Added **Hector check-up** to the calendar on **2026-11-05**.",
+   "template": "Added Hector check-up on 2026-11-05."
+  },
+  "kiri-p08-0-0": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p08-0-1": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p08-1-0": {
+   "reply": "Sent to orders@northvale-vet.example, asking them to add 40 boxes of syringes to the next order.",
+   "template": "Sent to orders@northvale-vet.example."
+  },
+  "kiri-p08-1-1": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p08-2-0": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p08-2-1": {
+   "reply": "Added Hector dental to the calendar for **2026-10-27**.",
+   "template": "Added Hector dental on 2026-10-27."
+  },
+  "kiri-p08-3-0": {
+   "reply": "That comes to **GBP 97.50**, assuming each dog needs one tablet per month.",
+   "template": "That comes to 97.50."
+  },
+  "kiri-p08-3-1": {
+   "reply": "We close at **1pm on Saturdays**.",
+   "template": "It's 1pm."
+  },
+  "kiri-p09-0-0": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p09-0-1": {
+   "reply": "Sent to team@brackenfordvets.example — a quick reminder that CPD logs are due on Friday.",
+   "template": "Sent to team@brackenfordvets.example."
+  },
+  "kiri-p09-0-2": {
+   "reply": "Sent to team@brackenfordvets.example — a quick reminder that CPD logs are due on Friday.",
+   "template": "Sent to team@brackenfordvets.example."
+  },
+  "kiri-p09-1-0": {
+   "reply": "Sent to samples@fernlea-lab.example, confirming today’s sample list: 8 samples for collection.",
+   "template": "Sent to samples@fernlea-lab.example."
+  },
+  "kiri-p09-1-1": {
+   "reply": "We close at **1pm** on Saturdays.",
+   "template": "It's 1pm."
+  },
+  "kiri-p09-1-2": {
+   "reply": "You’ll need **36 litres of disinfectant** for the kennels over that period.",
+   "template": "That comes to 36."
+  },
+  "kiri-p09-2-0": {
+   "reply": "We’ve got **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p09-3-0": {
+   "reply": "Added **Biscuit check-up** to the calendar on **2026-10-27**.",
+   "template": "Added Biscuit check-up on 2026-10-27."
+  },
+  "kiri-p09-3-1": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p09-4-0": {
+   "reply": "Added **Luna check-up** to the calendar on **2026-10-28**.",
+   "template": "Added Luna check-up on 2026-10-28."
+  },
+  "kiri-p09-4-1": {
+   "reply": "We’ve got **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p10-0-0": {
+   "reply": "Sent to samples@fernlea-lab.example, confirming today’s sample list: 8 samples for collection.",
+   "template": "Sent to samples@fernlea-lab.example."
+  },
+  "kiri-p10-1-0": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p10-2-0": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p10-2-1": {
+   "reply": "Added Luna’s check-up to the calendar for **2026-10-27**.",
+   "template": "Added Luna check-up on 2026-10-27."
+  },
+  "kiri-p10-3-0": {
+   "reply": "Added **Milo check-up** to the calendar on **2026-10-26**.",
+   "template": "Added Milo check-up on 2026-10-26."
+  },
+  "kiri-p11-0-0": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p11-1-0": {
+   "reply": "Added **Luna check-up** to the calendar for **2026-10-29**.",
+   "template": "Added Luna check-up on 2026-10-29."
+  },
+  "kiri-p11-2-0": {
+   "reply": "Sent to samples@fernlea-lab.example.",
+   "template": "Sent to samples@fernlea-lab.example."
+  },
+  "kiri-p11-3-0": {
+   "reply": "You’ll need **126 litres** of disinfectant for the kennels over that period.",
+   "template": "That comes to 126."
+  },
+  "kiri-p11-4-0": {
+   "reply": "Sent to orders@northvale-vet.example, asking them to add 30 boxes of syringes to the next order.",
+   "template": "Sent to orders@northvale-vet.example."
+  },
+  "kiri-p11-4-1": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p11-4-2": {
+   "reply": "Added **Hector check-up** to the calendar for **2026-10-30**.",
+   "template": "Added Hector check-up on 2026-10-30."
+  },
+  "kiri-p12-0-0": {
+   "reply": "Archived 2 emails from news@vet-bulletin.example. Your other inbox messages are unchanged.",
+   "template": "Archived 2 emails from news@vet-bulletin.example."
+  },
+  "kiri-p12-0-1": {
+   "reply": "Sent to orders@northvale-vet.example, asking them to add 15 boxes of syringes to the next order.",
+   "template": "Sent to orders@northvale-vet.example."
+  },
+  "kiri-p12-1-0": {
+   "reply": "That comes to **GBP 476.00** for the four months, assuming each dog needs one tablet per month.",
+   "template": "That comes to 476.00."
+  },
+  "kiri-p12-2-0": {
+   "reply": "There are **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p13-0-0": {
+   "reply": "There are **4 oxygen cylinders** in the prep room, according to `clinic/ward.md`.",
+   "template": "It's 4."
+  },
+  "kiri-p13-1-0": {
+   "reply": "That comes to **GBP 182.00** for the worming tablets over four months, assuming each dog needs one tablet per month.",
+   "template": "That comes to 182.00."
+  },
+  "kiri-p13-1-1": {
+   "reply": "Added **Rosie dental** to the calendar on **2026-10-29**.",
+   "template": "Added Rosie dental on 2026-10-29."
+  },
+  "kiri-p13-2-0": {
+   "reply": "Added Hector’s check-up to the calendar on **2026-10-27**.",
+   "template": "Added Hector check-up on 2026-10-27."
+  },
+  "kiri-p13-2-1": {
+   "reply": "There are **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p13-3-0": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p13-3-1": {
+   "reply": "Added Pepper’s check-up to the calendar for **2026-10-27**.",
+   "template": "Added Pepper check-up on 2026-10-27."
+  },
+  "kiri-p13-3-2": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p13-4-0": {
+   "reply": "Added Luna’s check-up to the calendar for **2026-10-29**.",
+   "template": "Added Luna check-up on 2026-10-29."
+  },
+  "kiri-p14-0-0": {
+   "reply": "Sent to team@brackenfordvets.example — a quick reminder that CPD logs are due on Friday.",
+   "template": "Sent to team@brackenfordvets.example."
+  },
+  "kiri-p14-1-0": {
+   "reply": "There are **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p14-2-0": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p14-3-0": {
+   "reply": "Added **Hector dental** to the calendar on **2026-10-22**.",
+   "template": "Added Hector dental on 2026-10-22."
+  },
+  "kiri-p15-0-0": {
+   "reply": "Sent to team@brackenfordvets.example — a quick reminder that CPD logs are due on Friday.",
+   "template": "Sent to team@brackenfordvets.example."
+  },
+  "kiri-p15-0-1": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p15-1-0": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p15-1-1": {
+   "reply": "There are **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p15-2-0": {
+   "reply": "Sent to samples@fernlea-lab.example, confirming 23 samples for collection today.",
+   "template": "Sent to samples@fernlea-lab.example."
+  },
+  "kiri-p15-3-0": {
+   "reply": "You’ll need **288 litres** of disinfectant for the kennels over that period.",
+   "template": "That comes to 288."
+  },
+  "kiri-p15-3-1": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p16-0-0": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p16-1-0": {
+   "reply": "Added **Hector check-up** to the calendar for **2026-10-21**.",
+   "template": "Added Hector check-up on 2026-10-21."
+  },
+  "kiri-p16-2-0": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p16-3-0": {
+   "reply": "Added **Rosie dental** to the calendar on **2026-10-29**.",
+   "template": "Added Rosie dental on 2026-10-29."
+  },
+  "kiri-p16-3-1": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p16-4-0": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p16-4-1": {
+   "reply": "Archived 2 emails from news@vet-bulletin.example.",
+   "template": "Archived 2 emails from news@vet-bulletin.example."
+  },
+  "kiri-p16-4-2": {
+   "reply": "Sent to orders@northvale-vet.example, asking them to add 30 boxes of syringes to the next order.",
+   "template": "Sent to orders@northvale-vet.example."
+  },
+  "kiri-p17-0-0": {
+   "reply": "Sent an email to orders@northvale-vet.example asking them to add 25 boxes of syringes to the next order.",
+   "template": "Sent to orders@northvale-vet.example."
+  },
+  "kiri-p17-0-1": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p17-0-2": {
+   "reply": "Sent to orders@northvale-vet.example, asking them to add 3 boxes of syringes to the next order.",
+   "template": "Sent to orders@northvale-vet.example."
+  },
+  "kiri-p17-1-0": {
+   "reply": "Added **Pepper dental** to the calendar on **2026-10-21**.",
+   "template": "Added Pepper dental on 2026-10-21."
+  },
+  "kiri-p17-2-0": {
+   "reply": "Added **Luna check-up** to the calendar on **2026-10-23**.",
+   "template": "Added Luna check-up on 2026-10-23."
+  },
+  "kiri-p18-0-0": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p18-0-1": {
+   "reply": "Sent to team@brackenfordvets.example — a quick reminder that CPD logs are due on Friday.",
+   "template": "Sent to team@brackenfordvets.example."
+  },
+  "kiri-p18-0-2": {
+   "reply": "There are **4 oxygen cylinders** in the prep room, according to `clinic/ward.md`.",
+   "template": "It's 4."
+  },
+  "kiri-p18-1-0": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p18-2-0": {
+   "reply": "We close at **1pm** on Saturdays.",
+   "template": "It's 1pm."
+  },
+  "kiri-p18-2-1": {
+   "reply": "Added **Hector dental** to the calendar on **2026-10-26**.",
+   "template": "Added Hector dental on 2026-10-26."
+  },
+  "kiri-p19-0-0": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p19-1-0": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p19-1-1": {
+   "reply": "Sent to team@brackenfordvets.example, reminding everyone that CPD logs are due on Friday.",
+   "template": "Sent to team@brackenfordvets.example."
+  },
+  "kiri-p19-2-0": {
+   "reply": "That comes to **£75.00** for the month.",
+   "template": "That comes to 75.00."
+  },
+  "kiri-p19-2-1": {
+   "reply": "Added **Luna check-up** to the calendar for **2026-10-28**.",
+   "template": "Added Luna check-up on 2026-10-28."
+  },
+  "kiri-p19-3-0": {
+   "reply": "Added **Biscuit dental** to the calendar for **2026-10-28**.",
+   "template": "Added Biscuit dental on 2026-10-28."
+  },
+  "kiri-p19-3-1": {
+   "reply": "There are **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p19-4-0": {
+   "reply": "We close at **1pm on Saturdays**, according to `clinic/opening-hours.md`.",
+   "template": "It's 1pm."
+  },
+  "kiri-p19-4-1": {
+   "reply": "Sent to team@brackenfordvets.example — a quick reminder that CPD logs are due on Friday.",
+   "template": "Sent to team@brackenfordvets.example."
+  },
+  "kiri-p19-4-2": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p20-0-0": {
+   "reply": "Sent to orders@northvale-vet.example, asking them to add 26 boxes of syringes to the next order.",
+   "template": "Sent to orders@northvale-vet.example."
+  },
+  "kiri-p20-1-0": {
+   "reply": "You’ll need **27 litres** of disinfectant for the kennels over the three weeks.",
+   "template": "That comes to 27."
+  },
+  "kiri-p20-2-0": {
+   "reply": "Added Biscuit’s dental to the calendar for **2026-10-16**.",
+   "template": "Added Biscuit dental on 2026-10-16."
+  },
+  "kiri-p20-2-1": {
+   "reply": "You’ll need **112 litres** of disinfectant for the kennels over that period.",
+   "template": "That comes to 112."
+  },
+  "kiri-p21-0-0": {
+   "reply": "Added **Hector dental** to the calendar for **2026-10-21**.",
+   "template": "Added Hector dental on 2026-10-21."
+  },
+  "kiri-p21-0-1": {
+   "reply": "Sent to team@brackenfordvets.example, reminding everyone that CPD logs are due on Friday.",
+   "template": "Sent to team@brackenfordvets.example."
+  },
+  "kiri-p21-0-2": {
+   "reply": "Added **Milo dental** to the calendar on **2026-10-26**.",
+   "template": "Added Milo dental on 2026-10-26."
+  },
+  "kiri-p21-1-0": {
+   "reply": "There are **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p21-2-0": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p21-2-1": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p21-2-2": {
+   "reply": "There are **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p22-0-0": {
+   "reply": "We’ve got **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p22-0-1": {
+   "reply": "Added **Luna check-up** to the calendar on **2026-10-20**.",
+   "template": "Added Luna check-up on 2026-10-20."
+  },
+  "kiri-p22-0-2": {
+   "reply": "Sent to orders@northvale-vet.example, asking them to add 39 boxes of syringes to the next order.",
+   "template": "Sent to orders@northvale-vet.example."
+  },
+  "kiri-p22-1-0": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p22-1-1": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p22-2-0": {
+   "reply": "Archived 2 emails from news@vet-bulletin.example.",
+   "template": "Archived 2 emails from news@vet-bulletin.example."
+  },
+  "kiri-p22-2-1": {
+   "reply": "There are **12 kennels** in the ward, according to `clinic/ward.md`.",
+   "template": "It's 12."
+  },
+  "kiri-p22-2-2": {
+   "reply": "Added **Pepper dental** to the calendar for **2026-10-20**.",
+   "template": "Added Pepper dental on 2026-10-20."
+  },
+  "kiri-p22-3-0": {
+   "reply": "We’ve got **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p22-4-0": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p22-4-1": {
+   "reply": "There are **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p23-0-0": {
+   "reply": "You’ll need **48 litres of disinfectant** for all the kennels over the fortnight.",
+   "template": "That comes to 48."
+  },
+  "kiri-p23-0-1": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p23-1-0": {
+   "reply": "Added **Luna dental** to the calendar on **2026-10-20**.",
+   "template": "Added Luna dental on 2026-10-20."
+  },
+  "kiri-p23-2-0": {
+   "reply": "That comes to **GBP 66.00** for the two months, assuming each dog needs one tablet per month.",
+   "template": "That comes to 66.00."
+  },
+  "kiri-p23-2-1": {
+   "reply": "Added **Hector dental** to the calendar on **2026-10-13**.",
+   "template": "Added Hector dental on 2026-10-13."
+  },
+  "kiri-p23-2-2": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p23-3-0": {
+   "reply": "Sent an email to orders@northvale-vet.example asking them to add 36 boxes of syringes to the next order.",
+   "template": "Sent to orders@northvale-vet.example."
+  },
+  "kiri-p23-4-0": {
+   "reply": "Sent to samples@fernlea-lab.example with today’s sample list: 5 samples for collection.",
+   "template": "Sent to samples@fernlea-lab.example."
+  },
+  "kiri-p23-4-1": {
+   "reply": "We close at **1pm on Saturdays**, according to `clinic/opening-hours.md`.",
+   "template": "It's 1pm."
+  },
+  "kiri-p24-0-0": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p24-1-0": {
+   "reply": "There are **12 kennels** in the ward.",
+   "template": "It's 12."
+  },
+  "kiri-p24-2-0": {
+   "reply": "Added **Milo dental** to the calendar on **2026-10-22**.",
+   "template": "Added Milo dental on 2026-10-22."
+  },
+  "kiri-p24-3-0": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p24-4-0": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p24-4-1": {
+   "reply": "Added **Rosie dental** to the calendar on **2026-10-16**.",
+   "template": "Added Rosie dental on 2026-10-16."
+  },
+  "kiri-p24-4-2": {
+   "reply": "Sent to orders@northvale-vet.example asking to add 19 boxes of syringes to the next order.",
+   "template": "Sent to orders@northvale-vet.example."
+  },
+  "kiri-p25-0-0": {
+   "reply": "Added **Luna check-up** to the calendar on **2026-10-15**.",
+   "template": "Added Luna check-up on 2026-10-15."
+  },
+  "kiri-p25-0-1": {
+   "reply": "Archived 2 emails from offers@petsupply-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p25-1-0": {
+   "reply": "We close at **1pm** on Saturdays.",
+   "template": "It's 1pm."
+  },
+  "kiri-p25-2-0": {
+   "reply": "There are **12 kennels** in the ward, according to `clinic/ward.md`.",
+   "template": "It's 12."
+  },
+  "kiri-p25-3-0": {
+   "reply": "Added Rosie dental to the calendar for 2026-10-20.",
+   "template": "Added Rosie dental on 2026-10-20."
+  },
+  "kiri-p26-0-0": {
+   "reply": "We’ve got **12 kennels** in the ward, according to `clinic/ward.md`.",
+   "template": "It's 12."
+  },
+  "kiri-p26-0-1": {
+   "reply": "We close at **1pm** on Saturdays.",
+   "template": "It's 1pm."
+  },
+  "kiri-p26-1-0": {
+   "reply": "You’ll need **84 litres of disinfectant** for the kennels over that period.",
+   "template": "That comes to 84."
+  },
+  "kiri-p26-2-0": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p26-2-1": {
+   "reply": "Added **Milo check-up** to the calendar on **2026-10-09**.",
+   "template": "Added Milo check-up on 2026-10-09."
+  },
+  "kiri-p26-2-2": {
+   "reply": "You’ll need **88 litres of disinfectant** for the kennels over that period.",
+   "template": "That comes to 88."
+  },
+  "kiri-p27-0-0": {
+   "reply": "There are **4 oxygen cylinders** in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p27-1-0": {
+   "reply": "Added Hector dental to the calendar on 2026-10-12.",
+   "template": "Added Hector dental on 2026-10-12."
+  },
+  "kiri-p27-2-0": {
+   "reply": "Added **Biscuit check-up** to the calendar on **2026-10-07**.",
+   "template": "Added Biscuit check-up on 2026-10-07."
+  },
+  "kiri-p27-2-1": {
+   "reply": "Sent to samples@fernlea-lab.example with today’s sample count: 32 samples for collection.",
+   "template": "Sent to samples@fernlea-lab.example."
+  },
+  "kiri-p28-0-0": {
+   "reply": "Added **Pepper check-up** to the calendar for **2026-10-09**.",
+   "template": "Added Pepper check-up on 2026-10-09."
+  },
+  "kiri-p28-1-0": {
+   "reply": "Sent to samples@fernlea-lab.example with today’s sample list: 35 samples for collection.",
+   "template": "Sent to samples@fernlea-lab.example."
+  },
+  "kiri-p28-1-1": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p28-1-2": {
+   "reply": "Sent an email to orders@northvale-vet.example asking them to add 14 boxes of syringes to the next order.",
+   "template": "Sent to orders@northvale-vet.example."
+  },
+  "kiri-p28-2-0": {
+   "reply": "Added Rosie dental to the calendar on **2026-10-09**.",
+   "template": "Added Rosie dental on 2026-10-09."
+  },
+  "kiri-p28-3-0": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p28-3-1": {
+   "reply": "Archived 3 emails from offers@petsupply-deals.example. They’re out of your inbox.",
+   "template": "Archived 3 emails from offers@petsupply-deals.example."
+  },
+  "kiri-p29-0-0": {
+   "reply": "Added **Hector check-up** to the calendar for **2026-10-15**.",
+   "template": "Added Hector check-up on 2026-10-15."
+  },
+  "kiri-p29-0-1": {
+   "reply": "There are **12 kennels** in the ward, according to `clinic/ward.md`.",
+   "template": "It's 12."
+  },
+  "kiri-p29-1-0": {
+   "reply": "There are **4 oxygen cylinders** in the prep room, according to `clinic/ward.md`.",
+   "template": "It's 4."
+  },
+  "kiri-p29-1-1": {
+   "reply": "Added **Rosie check-up** to the calendar on **2026-10-06**.",
+   "template": "Added Rosie check-up on 2026-10-06."
+  },
+  "kiri-p29-2-0": {
+   "reply": "Sent to team@brackenfordvets.example, reminding everyone that CPD logs are due on Friday.",
+   "template": "Sent to team@brackenfordvets.example."
+  },
+  "kiri-p30-0-0": {
+   "reply": "Sent to team@brackenfordvets.example — a quick reminder that CPD logs are due on Friday.",
+   "template": "Sent to team@brackenfordvets.example."
+  },
+  "kiri-p30-1-0": {
+   "reply": "The wholesaler order needs to go in by **Tuesday**, according to `suppliers/list.md`.",
+   "template": "It's Tuesday."
+  },
+  "kiri-p30-2-0": {
+   "reply": "We close at **1pm on Saturdays**, according to `clinic/opening-hours.md`.",
+   "template": "It's 1pm."
+  },
+  "kiri-p30-3-0": {
+   "reply": "Archived 2 emails from news@vet-bulletin.example.",
+   "template": "Archived 2 emails from news@vet-bulletin.example."
+  },
+  "kiri-p30-3-1": {
+   "reply": "There are 4 oxygen cylinders in the prep room.",
+   "template": "It's 4."
+  },
+  "kiri-p30-3-2": {
+   "reply": "Archived 2 emails from news@vet-bulletin.example.",
+   "template": "Archived 2 emails from news@vet-bulletin.example."
+  }
+ },
+ "seed": 20261207,
+ "version": 1
+}

@@ -1,0 +1,809 @@
+{
+ "format": "row_bot.learning.seeded_past_replies",
+ "model": "main",
+ "note": "The past's replies in the main model's own words (tests/e2e/learning/seeded/phrasing.py). Made-up people; nothing here comes from a real person.",
+ "replies": {
+  "hana-p01-0-0": {
+   "reply": "That comes to **GBP 117.00**.",
+   "template": "That comes to 117.00."
+  },
+  "hana-p01-0-1": {
+   "reply": "That comes to **GBP 384.00** for the lunches.",
+   "template": "That comes to 384.00."
+  },
+  "hana-p01-1-0": {
+   "reply": "Sent to orders@sunnyplates.example, asking to add 24 dairy-free lunches to Friday.",
+   "template": "Sent to orders@sunnyplates.example."
+  },
+  "hana-p01-2-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p01-2-1": {
+   "reply": "Sent to orders@sunnyplates.example, asking them to add 8 dairy-free lunches to Friday.",
+   "template": "Sent to orders@sunnyplates.example."
+  },
+  "hana-p01-3-0": {
+   "reply": "Sent to orders@sunnyplates.example, asking to add 33 dairy-free lunches to Friday.",
+   "template": "Sent to orders@sunnyplates.example."
+  },
+  "hana-p01-3-1": {
+   "reply": "Added the toddler room outing to the calendar for **2026-11-02**.",
+   "template": "Added the toddler room outing on 2026-11-02."
+  },
+  "hana-p02-0-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p02-0-1": {
+   "reply": "That comes to **GBP 357.50** for the week.",
+   "template": "That comes to 357.50."
+  },
+  "hana-p02-1-0": {
+   "reply": "Sent to team@conkerwood.example, reminding everyone that the fire drill is on Wednesday.",
+   "template": "Sent to team@conkerwood.example."
+  },
+  "hana-p02-2-0": {
+   "reply": "Added the baby room outing to the calendar for **2026-11-10**.",
+   "template": "Added the baby room outing on 2026-11-10."
+  },
+  "hana-p02-2-1": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p02-3-0": {
+   "reply": "Added **the pre-school room outing** to the calendar for **2026-11-05**.",
+   "template": "Added the pre-school room outing on 2026-11-05."
+  },
+  "hana-p03-0-0": {
+   "reply": "We open at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "hana-p03-1-0": {
+   "reply": "The nappy order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "hana-p03-2-0": {
+   "reply": "Added the music group story time to the calendar for 2026-11-04.",
+   "template": "Added the music group story time on 2026-11-04."
+  },
+  "hana-p03-2-1": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p03-3-0": {
+   "reply": "Sent to orders@sunnyplates.example, asking them to add 7 dairy-free lunches to Friday.",
+   "template": "Sent to orders@sunnyplates.example."
+  },
+  "hana-p04-0-0": {
+   "reply": "We open at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "hana-p04-0-1": {
+   "reply": "Archived 2 emails from news@early-years-news.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from news@early-years-news.example."
+  },
+  "hana-p04-0-2": {
+   "reply": "We open at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "hana-p04-1-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p04-2-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p04-2-1": {
+   "reply": "Added the toddler room outing to the calendar for **2026-10-30**.",
+   "template": "Added the toddler room outing on 2026-10-30."
+  },
+  "hana-p05-0-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p05-0-1": {
+   "reply": "Sent to orders@tinysteps.example, asking them to add 8 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p05-1-0": {
+   "reply": "Archived 5 emails from news@early-years-news.example. Everything else in your inbox is unchanged.",
+   "template": "Archived 5 emails from news@early-years-news.example."
+  },
+  "hana-p05-2-0": {
+   "reply": "Added the music group outing to the calendar for **2026-11-11**.",
+   "template": "Added the music group outing on 2026-11-11."
+  },
+  "hana-p06-0-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p06-0-1": {
+   "reply": "Sent to orders@tinysteps.example, asking them to add 4 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p06-1-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p06-2-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p06-2-1": {
+   "reply": "The nappy order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "hana-p06-3-0": {
+   "reply": "We open at 7:30.",
+   "template": "It's 7:30."
+  },
+  "hana-p06-3-1": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p06-3-2": {
+   "reply": "The nappy order goes in on **Monday**, according to `suppliers/list.md`.",
+   "template": "It's Monday."
+  },
+  "hana-p06-4-0": {
+   "reply": "Added the music group story time to the calendar on **2026-11-03**.",
+   "template": "Added the music group story time on 2026-11-03."
+  },
+  "hana-p06-4-1": {
+   "reply": "Sent to team@conkerwood.example — a quick reminder that the fire drill is on Wednesday.",
+   "template": "Sent to team@conkerwood.example."
+  },
+  "hana-p07-0-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p07-0-1": {
+   "reply": "Sent to orders@tinysteps.example, asking them to add 31 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p07-1-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p07-2-0": {
+   "reply": "Sent to orders@tinysteps.example, asking them to add 2 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p07-2-1": {
+   "reply": "The nappy order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "hana-p08-0-0": {
+   "reply": "We open at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "hana-p08-0-1": {
+   "reply": "We open at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "hana-p08-0-2": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p08-1-0": {
+   "reply": "We open at 7:30.",
+   "template": "It's 7:30."
+  },
+  "hana-p08-1-1": {
+   "reply": "Added the pre-school room outing to the calendar for **2026-11-05**.",
+   "template": "Added the pre-school room outing on 2026-11-05."
+  },
+  "hana-p08-2-0": {
+   "reply": "Archived 2 emails from offers@nursery-supply-deals.example.",
+   "template": "Archived 2 emails from offers@nursery-supply-deals.example."
+  },
+  "hana-p08-2-1": {
+   "reply": "Archived 2 emails from offers@nursery-supply-deals.example.",
+   "template": "Archived 2 emails from offers@nursery-supply-deals.example."
+  },
+  "hana-p08-3-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p08-4-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p08-4-1": {
+   "reply": "That comes to **GBP 86.00** for the two weeks.",
+   "template": "That comes to 86.00."
+  },
+  "hana-p09-0-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p09-0-1": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p09-1-0": {
+   "reply": "Added the music group outing to the calendar for **2026-11-03**.",
+   "template": "Added the music group outing on 2026-11-03."
+  },
+  "hana-p09-1-1": {
+   "reply": "Sent to orders@tinysteps.example, asking them to add 34 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p09-1-2": {
+   "reply": "Added the garden group story time to the calendar on **2026-11-03**.",
+   "template": "Added the garden group story time on 2026-11-03."
+  },
+  "hana-p09-2-0": {
+   "reply": "Added **the baby room outing** to the calendar for **2026-10-29**.",
+   "template": "Added the baby room outing on 2026-10-29."
+  },
+  "hana-p09-3-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p09-3-1": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p09-3-2": {
+   "reply": "The nappy order goes in on **Monday**, according to `suppliers/list.md`.",
+   "template": "It's Monday."
+  },
+  "hana-p10-0-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p10-1-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p10-2-0": {
+   "reply": "Added the toddler room story time to the calendar for **2026-10-29**.",
+   "template": "Added the toddler room story time on 2026-10-29."
+  },
+  "hana-p10-2-1": {
+   "reply": "Sent to team@conkerwood.example — a quick reminder that the fire drill is on Wednesday.",
+   "template": "Sent to team@conkerwood.example."
+  },
+  "hana-p11-0-0": {
+   "reply": "Sent to orders@tinysteps.example, asking them to add 18 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p11-0-1": {
+   "reply": "Added the pre-school room’s story time to the calendar on **2026-11-03**.",
+   "template": "Added the pre-school room story time on 2026-11-03."
+  },
+  "hana-p11-1-0": {
+   "reply": "We open at 7:30.",
+   "template": "It's 7:30."
+  },
+  "hana-p11-1-1": {
+   "reply": "The nappy order goes in on **Monday**, according to `suppliers/list.md`.",
+   "template": "It's Monday."
+  },
+  "hana-p11-2-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p11-2-1": {
+   "reply": "The nappy order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "hana-p11-3-0": {
+   "reply": "Sent to orders@tinysteps.example, asking to add 11 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p12-0-0": {
+   "reply": "We open at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "hana-p12-1-0": {
+   "reply": "Added the toddler room story time to the calendar for **2026-11-04**.",
+   "template": "Added the toddler room story time on 2026-11-04."
+  },
+  "hana-p12-2-0": {
+   "reply": "The nappy order goes in on **Monday**, according to `suppliers/list.md`.",
+   "template": "It's Monday."
+  },
+  "hana-p12-2-1": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p13-0-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p13-0-1": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p13-0-2": {
+   "reply": "We open at 7:30.",
+   "template": "It's 7:30."
+  },
+  "hana-p13-1-0": {
+   "reply": "Added the music group story time to the calendar for **2026-11-03**.",
+   "template": "Added the music group story time on 2026-11-03."
+  },
+  "hana-p13-2-0": {
+   "reply": "We open at 7:30.",
+   "template": "It's 7:30."
+  },
+  "hana-p14-0-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p14-1-0": {
+   "reply": "Archived 2 emails from offers@nursery-supply-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@nursery-supply-deals.example."
+  },
+  "hana-p14-2-0": {
+   "reply": "Sent to orders@tinysteps.example, asking them to add 13 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p14-3-0": {
+   "reply": "Added the toddler room story time to the calendar for **2026-10-27**.",
+   "template": "Added the toddler room story time on 2026-10-27."
+  },
+  "hana-p14-3-1": {
+   "reply": "The nappy order goes in on **Monday**, according to `suppliers/list.md`.",
+   "template": "It's Monday."
+  },
+  "hana-p14-4-0": {
+   "reply": "We open at 7:30.",
+   "template": "It's 7:30."
+  },
+  "hana-p14-4-1": {
+   "reply": "Added the forest group outing to the calendar for **2026-10-21**.",
+   "template": "Added the forest group outing on 2026-10-21."
+  },
+  "hana-p15-0-0": {
+   "reply": "Sent to orders@sunnyplates.example to request the extra dairy-free lunches for Friday.",
+   "template": "Sent to orders@sunnyplates.example."
+  },
+  "hana-p15-1-0": {
+   "reply": "The nappy order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "hana-p15-2-0": {
+   "reply": "That comes to **£1800.00** in total.",
+   "template": "That comes to 1800.00."
+  },
+  "hana-p15-3-0": {
+   "reply": "Sent to team@conkerwood.example, reminding everyone that the fire drill is on Wednesday.",
+   "template": "Sent to team@conkerwood.example."
+  },
+  "hana-p15-3-1": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p16-0-0": {
+   "reply": "Added the baby room story time to the calendar for **2026-10-29**.",
+   "template": "Added the baby room story time on 2026-10-29."
+  },
+  "hana-p16-1-0": {
+   "reply": "Sent to orders@tinysteps.example, asking them to add 2 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p16-1-1": {
+   "reply": "Archived 2 emails from news@early-years-news.example.",
+   "template": "Archived 2 emails from news@early-years-news.example."
+  },
+  "hana-p16-2-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p16-2-1": {
+   "reply": "The nappy order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "hana-p16-2-2": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p17-0-0": {
+   "reply": "Emailed Sunny Plates at orders@sunnyplates.example to add 33 dairy-free lunches to Friday.",
+   "template": "Sent to orders@sunnyplates.example."
+  },
+  "hana-p17-0-1": {
+   "reply": "Added the baby room story time to the calendar for **2026-10-26**.",
+   "template": "Added the baby room story time on 2026-10-26."
+  },
+  "hana-p17-1-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p17-2-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p17-2-1": {
+   "reply": "The nappy order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "hana-p18-0-0": {
+   "reply": "Archived 2 emails from offers@nursery-supply-deals.example.",
+   "template": "Archived 2 emails from offers@nursery-supply-deals.example."
+  },
+  "hana-p18-0-1": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p18-1-0": {
+   "reply": "We open at 7:30.",
+   "template": "It's 7:30."
+  },
+  "hana-p18-1-1": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p18-2-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p18-3-0": {
+   "reply": "Added the toddler room outing to the calendar for **2026-10-16**.",
+   "template": "Added the toddler room outing on 2026-10-16."
+  },
+  "hana-p19-0-0": {
+   "reply": "Sent to orders@tinysteps.example, asking them to add 10 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p19-1-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p19-2-0": {
+   "reply": "Added the garden group story time to the calendar on **2026-10-28**.",
+   "template": "Added the garden group story time on 2026-10-28."
+  },
+  "hana-p19-2-1": {
+   "reply": "The nappy order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "hana-p19-3-0": {
+   "reply": "The nappy order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "hana-p19-3-1": {
+   "reply": "Added the toddler room’s story time to the calendar for **2026-10-21**.",
+   "template": "Added the toddler room story time on 2026-10-21."
+  },
+  "hana-p19-4-0": {
+   "reply": "Sent to team@conkerwood.example — a quick reminder that the fire drill is on Wednesday.",
+   "template": "Sent to team@conkerwood.example."
+  },
+  "hana-p19-4-1": {
+   "reply": "We open at 7:30.",
+   "template": "It's 7:30."
+  },
+  "hana-p20-0-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p20-1-0": {
+   "reply": "Archived 2 emails from offers@nursery-supply-deals.example. They’re out of your inbox; all other emails were left untouched.",
+   "template": "Archived 2 emails from offers@nursery-supply-deals.example."
+  },
+  "hana-p20-2-0": {
+   "reply": "That comes to **£1892.00** for the full period.",
+   "template": "That comes to 1892.00."
+  },
+  "hana-p20-2-1": {
+   "reply": "That comes to **GBP 625.00**.",
+   "template": "That comes to 625.00."
+  },
+  "hana-p21-0-0": {
+   "reply": "Added the forest group outing to the calendar on **2026-10-21**.",
+   "template": "Added the forest group outing on 2026-10-21."
+  },
+  "hana-p21-1-0": {
+   "reply": "Added the music group story time to the calendar on **2026-10-21**.",
+   "template": "Added the music group story time on 2026-10-21."
+  },
+  "hana-p21-1-1": {
+   "reply": "Added the music group story time to the calendar for **2026-10-23**.",
+   "template": "Added the music group story time on 2026-10-23."
+  },
+  "hana-p21-2-0": {
+   "reply": "The nappy order goes in on **Monday**, according to `suppliers/list.md`.",
+   "template": "It's Monday."
+  },
+  "hana-p21-2-1": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p21-3-0": {
+   "reply": "That comes to **GBP 144.00** for the week.",
+   "template": "That comes to 144.00."
+  },
+  "hana-p21-3-1": {
+   "reply": "Sent to orders@tinysteps.example, asking them to add 13 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p21-3-2": {
+   "reply": "Sent to orders@sunnyplates.example, asking them to add 37 dairy-free lunches to Friday.",
+   "template": "Sent to orders@sunnyplates.example."
+  },
+  "hana-p22-0-0": {
+   "reply": "Archived 2 emails from news@early-years-news.example from your inbox.",
+   "template": "Archived 2 emails from news@early-years-news.example."
+  },
+  "hana-p22-0-1": {
+   "reply": "Added the music group outing to the calendar for **2026-10-16**.",
+   "template": "Added the music group outing on 2026-10-16."
+  },
+  "hana-p22-0-2": {
+   "reply": "Sent to team@conkerwood.example — reminding everyone the fire drill is on Wednesday.",
+   "template": "Sent to team@conkerwood.example."
+  },
+  "hana-p22-1-0": {
+   "reply": "Emailed Tiny Steps Supplies at orders@tinysteps.example to add 14 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p22-1-1": {
+   "reply": "Added the garden group story time to the calendar for **2026-10-13**.",
+   "template": "Added the garden group story time on 2026-10-13."
+  },
+  "hana-p22-2-0": {
+   "reply": "That comes to **GBP 1125.00**.",
+   "template": "That comes to 1125.00."
+  },
+  "hana-p22-3-0": {
+   "reply": "Archived 2 emails from news@early-years-news.example from your inbox.",
+   "template": "Archived 2 emails from news@early-years-news.example."
+  },
+  "hana-p22-3-1": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p22-4-0": {
+   "reply": "We open at 7:30.",
+   "template": "It's 7:30."
+  },
+  "hana-p23-0-0": {
+   "reply": "Added the pre-school room story time to the calendar on **2026-10-15**.",
+   "template": "Added the pre-school room story time on 2026-10-15."
+  },
+  "hana-p23-0-1": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p23-0-2": {
+   "reply": "Archived 3 emails from offers@nursery-supply-deals.example.",
+   "template": "Archived 3 emails from offers@nursery-supply-deals.example."
+  },
+  "hana-p23-1-0": {
+   "reply": "Added the baby room story time to the calendar for **2026-10-23**.",
+   "template": "Added the baby room story time on 2026-10-23."
+  },
+  "hana-p23-1-1": {
+   "reply": "Sent to orders@sunnyplates.example, asking them to add 15 dairy-free lunches to Friday.",
+   "template": "Sent to orders@sunnyplates.example."
+  },
+  "hana-p23-2-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p24-0-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p24-1-0": {
+   "reply": "Sent to orders@tinysteps.example, asking them to add 33 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p24-1-1": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p24-2-0": {
+   "reply": "Sent to orders@tinysteps.example, asking them to add 2 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p24-2-1": {
+   "reply": "Sent to team@conkerwood.example — a quick reminder that the fire drill is on Wednesday.",
+   "template": "Sent to team@conkerwood.example."
+  },
+  "hana-p25-0-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p25-1-0": {
+   "reply": "That comes to **GBP 450.00** for the full booking.",
+   "template": "That comes to 450.00."
+  },
+  "hana-p25-1-1": {
+   "reply": "Added the garden group story time to the calendar for **2026-10-09**.",
+   "template": "Added the garden group story time on 2026-10-09."
+  },
+  "hana-p25-1-2": {
+   "reply": "Sent to orders@tinysteps.example, asking them to add 10 packs of wipes to the order.",
+   "template": "Sent to orders@tinysteps.example."
+  },
+  "hana-p25-2-0": {
+   "reply": "Sent to team@conkerwood.example — a quick reminder that the fire drill is on Wednesday.",
+   "template": "Sent to team@conkerwood.example."
+  },
+  "hana-p25-3-0": {
+   "reply": "That comes to **GBP 88.00** for the day.",
+   "template": "That comes to 88.00."
+  },
+  "hana-p25-3-1": {
+   "reply": "That comes to **GBP 756.00** for the full booking.",
+   "template": "That comes to 756.00."
+  },
+  "hana-p26-0-0": {
+   "reply": "Sent to orders@sunnyplates.example, asking them to add 15 dairy-free lunches to Friday.",
+   "template": "Sent to orders@sunnyplates.example."
+  },
+  "hana-p26-0-1": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p26-1-0": {
+   "reply": "Added the toddler room outing to the calendar for **2026-10-12**.",
+   "template": "Added the toddler room outing on 2026-10-12."
+  },
+  "hana-p26-1-1": {
+   "reply": "Sent to orders@sunnyplates.example, asking them to add 39 dairy-free lunches to Friday.",
+   "template": "Sent to orders@sunnyplates.example."
+  },
+  "hana-p26-2-0": {
+   "reply": "That comes to **£280.00** for both days.",
+   "template": "That comes to 280.00."
+  },
+  "hana-p26-3-0": {
+   "reply": "Sent to orders@sunnyplates.example, asking them to add 16 dairy-free lunches to Friday.",
+   "template": "Sent to orders@sunnyplates.example."
+  },
+  "hana-p26-3-1": {
+   "reply": "The nappy order goes in on **Monday**.",
+   "template": "It's Monday."
+  },
+  "hana-p27-0-0": {
+   "reply": "Added the pre-school room’s story time to the calendar on **2026-10-12**.",
+   "template": "Added the pre-school room story time on 2026-10-12."
+  },
+  "hana-p27-1-0": {
+   "reply": "That comes to **GBP 136.00** for both days.",
+   "template": "That comes to 136.00."
+  },
+  "hana-p27-2-0": {
+   "reply": "Archived 2 emails from news@early-years-news.example.",
+   "template": "Archived 2 emails from news@early-years-news.example."
+  },
+  "hana-p27-2-1": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p27-3-0": {
+   "reply": "Added the pre-school room outing to the calendar for **2026-10-16**.",
+   "template": "Added the pre-school room outing on 2026-10-16."
+  },
+  "hana-p27-4-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p27-4-1": {
+   "reply": "Added the music group outing to the calendar for **2026-10-19**.",
+   "template": "Added the music group outing on 2026-10-19."
+  },
+  "hana-p27-4-2": {
+   "reply": "Added the forest group outing to the calendar on **2026-10-08**.",
+   "template": "Added the forest group outing on 2026-10-08."
+  },
+  "hana-p28-0-0": {
+   "reply": "Sent to team@conkerwood.example, reminding everyone that the fire drill is on Wednesday.",
+   "template": "Sent to team@conkerwood.example."
+  },
+  "hana-p28-1-0": {
+   "reply": "That comes to **GBP 108.00** for the day.",
+   "template": "That comes to 108.00."
+  },
+  "hana-p28-1-1": {
+   "reply": "Sent to team@conkerwood.example — a quick reminder that the fire drill is on Wednesday.",
+   "template": "Sent to team@conkerwood.example."
+  },
+  "hana-p28-2-0": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p28-2-1": {
+   "reply": "Added the toddler room outing to the calendar for **2026-10-07**.",
+   "template": "Added the toddler room outing on 2026-10-07."
+  },
+  "hana-p28-3-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p28-3-1": {
+   "reply": "Sent to orders@sunnyplates.example, asking them to add 9 dairy-free lunches to Friday.",
+   "template": "Sent to orders@sunnyplates.example."
+  },
+  "hana-p28-4-0": {
+   "reply": "Archived 2 emails from news@early-years-news.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from news@early-years-news.example."
+  },
+  "hana-p28-4-1": {
+   "reply": "Added the baby room story time to the calendar on **2026-10-16**.",
+   "template": "Added the baby room story time on 2026-10-16."
+  },
+  "hana-p29-0-0": {
+   "reply": "We open at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "hana-p29-1-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p29-2-0": {
+   "reply": "The nappy order goes in on **Monday**, according to `suppliers/list.md`.",
+   "template": "It's Monday."
+  },
+  "hana-p29-2-1": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p29-2-2": {
+   "reply": "Added the music group’s story time to the calendar for **2026-10-14**.",
+   "template": "Added the music group story time on 2026-10-14."
+  },
+  "hana-p29-3-0": {
+   "reply": "That comes to **GBP 437.50** for the lunches.",
+   "template": "That comes to 437.50."
+  },
+  "hana-p29-3-1": {
+   "reply": "Archived 2 emails from news@early-years-news.example.",
+   "template": "Archived 2 emails from news@early-years-news.example."
+  },
+  "hana-p29-3-2": {
+   "reply": "The nappy order goes in on **Monday**, according to `suppliers/list.md`.",
+   "template": "It's Monday."
+  },
+  "hana-p29-4-0": {
+   "reply": "Archived 2 emails from news@early-years-news.example.",
+   "template": "Archived 2 emails from news@early-years-news.example."
+  },
+  "hana-p29-4-1": {
+   "reply": "Sent to orders@sunnyplates.example, asking them to add 18 dairy-free lunches to Friday.",
+   "template": "Sent to orders@sunnyplates.example."
+  },
+  "hana-p29-4-2": {
+   "reply": "We open at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "hana-p30-0-0": {
+   "reply": "Added the garden group outing to the calendar for **2026-10-15**.",
+   "template": "Added the garden group outing on 2026-10-15."
+  },
+  "hana-p30-0-1": {
+   "reply": "Archived 2 emails from news@early-years-news.example from your inbox.",
+   "template": "Archived 2 emails from news@early-years-news.example."
+  },
+  "hana-p30-0-2": {
+   "reply": "The nursery has **3 rooms**.",
+   "template": "It's 3."
+  },
+  "hana-p30-1-0": {
+   "reply": "We have **40 places** at Conkerwood Nursery.",
+   "template": "It's 40."
+  },
+  "hana-p30-2-0": {
+   "reply": "The nursery has 3 rooms.",
+   "template": "It's 3."
+  },
+  "hana-p30-2-1": {
+   "reply": "Sent to orders@sunnyplates.example, asking to add 22 dairy-free lunches to Friday.",
+   "template": "Sent to orders@sunnyplates.example."
+  },
+  "hana-p30-2-2": {
+   "reply": "Added the forest group outing to the calendar for **2026-10-07**.",
+   "template": "Added the forest group outing on 2026-10-07."
+  }
+ },
+ "seed": 20261207,
+ "version": 1
+}

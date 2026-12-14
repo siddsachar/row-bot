@@ -1,0 +1,70 @@
+{
+ "calendar": {
+  "events": [
+   {
+    "id": "evt_1",
+    "title": "Members' meeting",
+    "date": "2026-10-27",
+    "start": "19:00",
+    "end": "20:30",
+    "attendees": [
+     "Sol",
+     "Rui"
+    ],
+    "location": "Workshop"
+   },
+   {
+    "id": "evt_2",
+    "title": "Repair cafe",
+    "date": "2026-10-24",
+    "start": "10:00",
+    "end": "13:00",
+    "attendees": [],
+    "location": "Workshop"
+   }
+  ]
+ },
+ "mail": {
+  "messages": [
+   {
+    "id": "msg_1",
+    "folder": "inbox",
+    "from": "returns@cogwheel-dist.example",
+    "to": "me@example.test",
+    "subject": "Returns",
+    "body": "Hi Sol, the last returns are credited.",
+    "date": "2026-10-21"
+   },
+   {
+    "id": "msg_2",
+    "folder": "inbox",
+    "from": "news@chainline-weekly.example",
+    "to": "me@example.test",
+    "subject": "Chainline Weekly",
+    "body": "This week: winter riding.",
+    "date": "2026-10-20"
+   },
+   {
+    "id": "msg_3",
+    "folder": "inbox",
+    "from": "offers@bike-trade-deals.example",
+    "to": "me@example.test",
+    "subject": "Bike trade deals",
+    "body": "Ten per cent off cables.",
+    "date": "2026-10-19"
+   },
+   {
+    "id": "msg_4",
+    "folder": "inbox",
+    "from": "rui@spokescoop.example",
+    "to": "me@example.test",
+    "subject": "Stand 3",
+    "body": "Stand 3 needs a new clamp.",
+    "date": "2026-10-22"
+   }
+  ]
+ },
+ "issues": {
+  "issues": []
+ }
+}

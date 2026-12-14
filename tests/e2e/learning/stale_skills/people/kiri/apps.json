@@ -1,0 +1,70 @@
+{
+ "calendar": {
+  "events": [
+   {
+    "id": "evt_1",
+    "title": "Practice meeting",
+    "date": "2026-10-28",
+    "start": "13:00",
+    "end": "14:00",
+    "attendees": [
+     "Kiri",
+     "Rachel"
+    ],
+    "location": "Staff room"
+   },
+   {
+    "id": "evt_2",
+    "title": "Ward deep clean",
+    "date": "2026-10-24",
+    "start": "07:00",
+    "end": "08:00",
+    "attendees": [],
+    "location": "Ward"
+   }
+  ]
+ },
+ "mail": {
+  "messages": [
+   {
+    "id": "msg_1",
+    "folder": "inbox",
+    "from": "samples@fernlea-lab.example",
+    "to": "me@example.test",
+    "subject": "Courier times",
+    "body": "Hi Kiri, the courier comes at noon.",
+    "date": "2026-10-21"
+   },
+   {
+    "id": "msg_2",
+    "folder": "inbox",
+    "from": "news@vet-bulletin.example",
+    "to": "me@example.test",
+    "subject": "Vet Bulletin",
+    "body": "This week: practice news.",
+    "date": "2026-10-20"
+   },
+   {
+    "id": "msg_3",
+    "folder": "inbox",
+    "from": "offers@petsupply-deals.example",
+    "to": "me@example.test",
+    "subject": "Supply deals this week",
+    "body": "Ten per cent off bandages.",
+    "date": "2026-10-19"
+   },
+   {
+    "id": "msg_4",
+    "folder": "inbox",
+    "from": "rachel@brackenfordvets.example",
+    "to": "me@example.test",
+    "subject": "Register",
+    "body": "The register is checked for this week.",
+    "date": "2026-10-22"
+   }
+  ]
+ },
+ "issues": {
+  "issues": []
+ }
+}

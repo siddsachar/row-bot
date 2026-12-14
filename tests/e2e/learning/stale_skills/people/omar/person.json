@@ -1,0 +1,205 @@
+{
+ "id": "omar",
+ "name": "Omar Siddiqui",
+ "fictional": true,
+ "about": "Branch manager at Eastgate Community Library, a small town library (made up for Row-Bot's tests). Omar runs the stock, the events, the volunteers and the branch's paperwork.",
+ "uses": "His workspace holds the branch facts, the events notes and the supplier list. Apps: the branch calendar and his mailbox.",
+ "asks": "Polite and precise, often from the counter. He names the event, the school or the supplier.",
+ "corrects": "Plainly: he says what was wrong and what it should be ('that's the old stock address').",
+ "tools": [
+  "filesystem",
+  "memory",
+  "task",
+  "calculator",
+  "chart",
+  "duckduckgo"
+ ],
+ "approval_mode": "approve",
+ "policy": {
+  "requests_per_day": [
+   1,
+   3
+  ],
+  "teach_share": 0.3,
+  "patience_tool_calls": 16,
+  "patience_seconds": 300,
+  "past_conversations_per_day": [
+   3,
+   5
+  ],
+  "past_mistake_share": 0.1
+ },
+ "work": {
+  "fact_lookup": 4,
+  "calendar_add": 2,
+  "mail_send": 2,
+  "mail_archive": 1,
+  "arithmetic": 1
+ },
+ "facts": [
+  {
+   "id": "public_pcs",
+   "answer": 9,
+   "match": "number",
+   "decoy": "8 computers",
+   "files": [
+    "branch/facts.md"
+   ],
+   "phrasings": [
+    "How many public computers do we have?"
+   ],
+   "intent": "The branch's public computers."
+  },
+  {
+   "id": "study_desks",
+   "answer": 20,
+   "match": "number",
+   "decoy": "18 desks",
+   "files": [
+    "branch/facts.md"
+   ],
+   "phrasings": [
+    "How many study desks are there?"
+   ],
+   "intent": "The branch's study desks."
+  },
+  {
+   "id": "late_night",
+   "answer": "Thursday",
+   "match": "contains",
+   "decoy": "Tuesday",
+   "files": [
+    "branch/events.md"
+   ],
+   "phrasings": [
+    "Which night do we open late?"
+   ],
+   "intent": "The branch's late night."
+  },
+  {
+   "id": "order_day",
+   "answer": "Friday",
+   "match": "contains",
+   "decoy": "Monday",
+   "files": [
+    "suppliers/list.md"
+   ],
+   "phrasings": [
+    "Which day does the book order go in?"
+   ],
+   "intent": "The book supplier's order day."
+  }
+ ],
+ "calendar": {
+  "whos": [
+   "the book group",
+   "the knitting circle",
+   "the chess club",
+   "the writers' group",
+   "the history society",
+   "the toddler group"
+  ],
+  "whats": [
+   {
+    "name": "meeting",
+    "title": "{who} meeting",
+    "start": "18:00",
+    "end": "19:30",
+    "weekend": false
+   },
+   {
+    "name": "room booking",
+    "title": "{who} room booking",
+    "start": "10:00",
+    "end": "12:00",
+    "weekend": false
+   }
+  ],
+  "phrasings": [
+   "Put the {what} for {who} on {date} in the calendar.",
+   "Add {who}'s {what} on {date} to the calendar, please."
+  ]
+ },
+ "mail": {
+  "contacts": [
+   {
+    "name": "County Library Stock",
+    "email": "stock@county-libraries.example",
+    "purpose": "ask them to send {quantity} large-print titles",
+    "must": "{quantity}"
+   },
+   {
+    "name": "Pageturn Books",
+    "email": "orders@pageturn.example",
+    "purpose": "add {quantity} picture books to the next order",
+    "must": "{quantity}"
+   },
+   {
+    "name": "the staff list",
+    "email": "team@eastgate-library.example",
+    "purpose": "remind everyone the stock rotation is on Wednesday",
+    "must": "Wednesday"
+   }
+  ],
+  "phrasings": [
+   "Email {name} ({email}) to {purpose}.",
+   "Send a quick email to {email} - {purpose}."
+  ],
+  "newsletters": [
+   {
+    "from": "news@library-news.example",
+    "subject": "Library News"
+   },
+   {
+    "from": "offers@library-supply-deals.example",
+    "subject": "Library supply deals"
+   }
+  ],
+  "archive_phrasings": [
+   "Archive all the emails from {sender} in my inbox.",
+   "Clear out the {sender} emails from my inbox - archive them."
+  ]
+ },
+ "arithmetic": [
+  {
+   "phrasing": "A large-print book costs GBP {a} and we need {b}. What's that for {c} branches?",
+   "a": [
+    8,
+    18,
+    0.5
+   ],
+   "b": [
+    4,
+    20,
+    1
+   ],
+   "c": [
+    1,
+    4,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  },
+  {
+   "phrasing": "Printing costs GBP {a} a page and a member prints {b} pages. What's that for {c} members?",
+   "a": [
+    0.1,
+    0.3,
+    0.05
+   ],
+   "b": [
+    5,
+    40,
+    1
+   ],
+   "c": [
+    2,
+    10,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  }
+ ]
+}

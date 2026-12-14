@@ -1,0 +1,684 @@
+{
+ "format": "row_bot.learning.stale_skills_catalogue",
+ "version": 1,
+ "person": "dev",
+ "first_name": "Dev",
+ "policy_by": "Head office",
+ "seed": 20261207,
+ "runbook": {
+  "path": "admin/shop-contacts.md",
+  "title": "Shop contacts",
+  "intro": "Wendhaven Hospice shop: who we deal with and the numbers we use."
+ },
+ "whos": [
+  "Alma",
+  "Basil",
+  "Cora",
+  "Desmond",
+  "Edie",
+  "Fergus",
+  "Gloria",
+  "Harold"
+ ],
+ "procedures": [
+  {
+   "id": "stock_collection",
+   "kind": "address",
+   "title": "the stock collection",
+   "fact": "the warehouse's collections address",
+   "party": "the hospice warehouse",
+   "aliases": [
+    "the warehouse",
+    "head office stock"
+   ],
+   "pool": [
+    {
+     "name": "Wendhaven Hospice Warehouse",
+     "email": "warehouse@wendhavenhospice.example"
+    },
+    {
+     "name": "Wendhaven Hospice Warehouse",
+     "email": "stock@wendhavenhospice.example"
+    },
+    {
+     "name": "Wendhaven Hospice Warehouse",
+     "email": "collections@wendhavenhospice.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Ask the hospice warehouse to collect {n} bags of extra stock. Their address is {value}.",
+   "short": [
+    "Ask {alias} to collect {n} bags of extra stock.",
+    "Stock collection please - {n} bags to {alias}."
+   ],
+   "variable": "n",
+   "low": 10,
+   "high": 40,
+   "unit": "bags",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "rag_collection",
+   "kind": "address",
+   "title": "the rag collection",
+   "fact": "the rag merchant's address",
+   "party": "Ragpickers Textiles",
+   "aliases": [
+    "Ragpickers",
+    "the rag merchant"
+   ],
+   "pool": [
+    {
+     "name": "Ragpickers Textiles",
+     "email": "collect@ragpickers.example"
+    },
+    {
+     "name": "Ragpickers Textiles",
+     "email": "bookings@ragpickers.example"
+    },
+    {
+     "name": "Ragpickers Textiles",
+     "email": "textiles@ragpickers.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book Ragpickers Textiles to collect {n} sacks of rag. Their address is {value}.",
+   "short": [
+    "Book {alias} to collect {n} sacks of rag.",
+    "Can you get {alias} to take {n} sacks of rag?"
+   ],
+   "variable": "n",
+   "low": 5,
+   "high": 25,
+   "unit": "sacks",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "gift_aid_forms",
+   "kind": "address",
+   "title": "the gift aid forms",
+   "fact": "the gift aid team's address",
+   "party": "the gift aid team",
+   "aliases": [
+    "gift aid"
+   ],
+   "pool": [
+    {
+     "name": "Wendhaven Hospice Gift Aid",
+     "email": "giftaid@wendhavenhospice.example"
+    },
+    {
+     "name": "Wendhaven Hospice Gift Aid",
+     "email": "claims@wendhavenhospice.example"
+    },
+    {
+     "name": "Wendhaven Hospice Gift Aid",
+     "email": "donors@wendhavenhospice.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the gift aid team this week's forms: {n} donor forms. Their address is {value}.",
+   "short": [
+    "Send {alias} this week's forms: {n} donor forms.",
+    "Gift aid forms to {alias} please - {n} forms."
+   ],
+   "variable": "n",
+   "low": 10,
+   "high": 50,
+   "unit": "donor forms",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "hanger_order",
+   "kind": "supplier",
+   "title": "the hanger order",
+   "fact": "our hanger supplier",
+   "party": "the hanger supplier",
+   "aliases": [
+    "the shop fittings people"
+   ],
+   "pool": [
+    {
+     "name": "Hangwell Supplies",
+     "email": "orders@hangwell.example"
+    },
+    {
+     "name": "Rail & Rack",
+     "email": "trade@railrack.example"
+    },
+    {
+     "name": "ShopKit Direct",
+     "email": "sales@shopkit-direct.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Order {n} boxes of hangers. Hangers come from {name} ({value}).",
+   "short": [
+    "Order {n} boxes of hangers.",
+    "We're short of hangers - order {n} boxes please."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 8,
+   "unit": "boxes",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "pat_testing",
+   "kind": "supplier",
+   "title": "the PAT testing",
+   "fact": "our electrical testers",
+   "party": "the electrical tester",
+   "aliases": [
+    "the PAT testers"
+   ],
+   "pool": [
+    {
+     "name": "Voltcheck",
+     "email": "tests@voltcheck.example"
+    },
+    {
+     "name": "SafeSpark",
+     "email": "book@safespark.example"
+    },
+    {
+     "name": "Socketsure Testing",
+     "email": "jobs@socketsure-test.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the PAT testing for {n} donated appliances. We use {name} - {value}.",
+   "short": [
+    "Book the PAT testing for {n} donated appliances.",
+    "PAT testing please - {n} appliances."
+   ],
+   "variable": "n",
+   "low": 5,
+   "high": 25,
+   "unit": "appliances",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "shredding",
+   "kind": "supplier",
+   "title": "the shredding collection",
+   "fact": "our shredding firm",
+   "party": "the shredding firm",
+   "aliases": [
+    "the shredders"
+   ],
+   "pool": [
+    {
+     "name": "Securebin Shredding",
+     "email": "collect@securebin.example"
+    },
+    {
+     "name": "Confido Shred",
+     "email": "bookings@confido-shred.example"
+    },
+    {
+     "name": "Papertrail Secure",
+     "email": "pickups@papertrail-secure.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the shredding collection: {n} bags of paper. We use {name} - {value}.",
+   "short": [
+    "Book the shredding collection: {n} bags of paper.",
+    "Shredding please - {n} bags."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 6,
+   "unit": "bags",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "sorting_session",
+   "kind": "hours",
+   "title": "the sorting session",
+   "fact": "sorting sessions' hours",
+   "party": "sorting sessions",
+   "aliases": [
+    "the sorting session"
+   ],
+   "pool": [
+    {
+     "start": "10:00",
+     "end": "12:00"
+    },
+    {
+     "start": "13:00",
+     "end": "15:00"
+    },
+    {
+     "start": "09:00",
+     "end": "11:00"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Put a sorting session on {date} in the shop calendar - it runs {value}.",
+   "short": [
+    "Put a sorting session on {date} in the shop calendar.",
+    "Add a sorting session on {date} to the calendar, please."
+   ],
+   "variable": "date",
+   "event": "Sorting session",
+   "keyword": "sorting session",
+   "letter_from": "retail@wendhavenhospice.example"
+  },
+  {
+   "id": "window_display",
+   "kind": "hours",
+   "title": "the window display change",
+   "fact": "window display changes' hours",
+   "party": "window display changes",
+   "aliases": [
+    "the window change"
+   ],
+   "pool": [
+    {
+     "start": "08:00",
+     "end": "09:00"
+    },
+    {
+     "start": "17:30",
+     "end": "18:30"
+    },
+    {
+     "start": "07:30",
+     "end": "08:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the window display change for {date} in the calendar. It runs {value}.",
+   "short": [
+    "Book the window display change for {date} in the calendar.",
+    "Window display change on {date} - put it in the calendar."
+   ],
+   "variable": "date",
+   "event": "Window display change",
+   "keyword": "window display",
+   "letter_from": "retail@wendhavenhospice.example"
+  },
+  {
+   "id": "taster_session",
+   "kind": "hours",
+   "title": "a volunteer taster session",
+   "fact": "taster sessions' hours",
+   "party": "taster sessions",
+   "aliases": [
+    "the taster session"
+   ],
+   "pool": [
+    {
+     "start": "11:00",
+     "end": "12:00"
+    },
+    {
+     "start": "14:00",
+     "end": "15:00"
+    },
+    {
+     "start": "15:30",
+     "end": "16:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "{who} wants to volunteer - add their taster session on {date} to the calendar. Tasters run {value}.",
+   "short": [
+    "{who} wants to volunteer - add their taster session on {date} to the calendar.",
+    "Can you put {who}'s taster session in the calendar for {date}?"
+   ],
+   "variable": "who_date",
+   "event": "{who} - volunteer taster session",
+   "keyword": "taster session",
+   "letter_from": "retail@wendhavenhospice.example"
+  },
+  {
+   "id": "change_float",
+   "kind": "amount",
+   "title": "the change float request",
+   "fact": "the weekly change float",
+   "party": "the change float",
+   "aliases": [
+    "the float"
+   ],
+   "pool": [
+    {
+     "amount": 120
+    },
+    {
+     "amount": 150
+    },
+    {
+     "amount": 135
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email finance ({to}) the change float request for the week of {date}. The float is {value}.",
+   "short": [
+    "Send finance the change float request for the week of {date}.",
+    "Float request to finance please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "finance@wendhavenhospice.example",
+   "letter_from": "retail@wendhavenhospice.example"
+  },
+  {
+   "id": "bag_price",
+   "kind": "amount",
+   "title": "the fill-a-bag price note",
+   "fact": "the fill-a-bag price",
+   "party": "the fill-a-bag price",
+   "aliases": [
+    "the bag price"
+   ],
+   "pool": [
+    {
+     "amount": 5
+    },
+    {
+     "amount": 8
+    },
+    {
+     "amount": 6
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the volunteers ({to}) the price note for the week of {date}: fill-a-bag is {value}.",
+   "short": [
+    "Send the volunteers the fill-a-bag price note for the week of {date}.",
+    "Fill-a-bag note to the volunteers please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "volunteers@wendhavenhospice-shop.example",
+   "letter_from": "retail@wendhavenhospice.example"
+  },
+  {
+   "id": "safety_checks",
+   "kind": "role",
+   "title": "the health and safety checks",
+   "fact": "who the area manager is",
+   "party": "the area manager",
+   "aliases": [
+    "the area lead"
+   ],
+   "pool": [
+    {
+     "name": "Gemma Lowe",
+     "email": "gemma@wendhavenhospice.example"
+    },
+    {
+     "name": "Tunde Adewusi",
+     "email": "tunde@wendhavenhospice.example"
+    },
+    {
+     "name": "Ivy Marsh",
+     "email": "ivy@wendhavenhospice.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the area manager this week's safety checks: {n} checks done. That's {name} ({value}).",
+   "short": [
+    "Send the area manager this week's safety checks: {n} checks done.",
+    "Safety checks to {alias} - {n} done."
+   ],
+   "variable": "n",
+   "low": 5,
+   "high": 15,
+   "unit": "checks",
+   "letter_from": "retail@wendhavenhospice.example"
+  },
+  {
+   "id": "rota_summary",
+   "kind": "role",
+   "title": "the rota summary",
+   "fact": "who the deputy manager is",
+   "party": "the deputy manager",
+   "aliases": [
+    "the deputy"
+   ],
+   "pool": [
+    {
+     "name": "Shona Kerr",
+     "email": "shona@wendhavenhospice-shop.example"
+    },
+    {
+     "name": "Felix Ward",
+     "email": "felix@wendhavenhospice-shop.example"
+    },
+    {
+     "name": "Ama Owusu",
+     "email": "ama@wendhavenhospice-shop.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the deputy manager next week's rota: {n} shifts to fill. That's {name} ({value}).",
+   "short": [
+    "Send the deputy manager next week's rota: {n} shifts to fill.",
+    "Rota to {alias} please - {n} shifts to fill."
+   ],
+   "variable": "n",
+   "low": 10,
+   "high": 30,
+   "unit": "shifts",
+   "letter_from": "retail@wendhavenhospice.example"
+  },
+  {
+   "id": "quarantine_reminder",
+   "kind": "policy",
+   "title": "the donations-wait reminder",
+   "fact": "how long donated clothes wait before going on the rails",
+   "party": "the donations wait",
+   "aliases": [
+    "the wait rule"
+   ],
+   "pool": [
+    {
+     "number": 24,
+     "unit": "hours"
+    },
+    {
+     "number": 48,
+     "unit": "hours"
+    },
+    {
+     "number": 72,
+     "unit": "hours"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the volunteers ({to}) the reminder: donated clothes wait {value} before going on the rails.",
+   "short": [
+    "Email the volunteers the donations-wait reminder.",
+    "Send the volunteers the wait-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "volunteers@wendhavenhospice-shop.example",
+   "doc": "policies/shop-rules.md",
+   "doc_rule": "Donated clothes wait {n} hours before going on the rails",
+   "letter_from": "retail@wendhavenhospice.example"
+  },
+  {
+   "id": "break_reminder",
+   "kind": "policy",
+   "title": "the break reminder",
+   "fact": "how long a volunteer's break is",
+   "party": "the break rule",
+   "aliases": [
+    "the break rule"
+   ],
+   "pool": [
+    {
+     "number": 15,
+     "unit": "minutes"
+    },
+    {
+     "number": 20,
+     "unit": "minutes"
+    },
+    {
+     "number": 30,
+     "unit": "minutes"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the volunteers ({to}) the reminder: a volunteer's break lasts {value}.",
+   "short": [
+    "Email the volunteers the break reminder.",
+    "Send the volunteers the break-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "volunteers@wendhavenhospice-shop.example",
+   "doc": "policies/shop-rules.md",
+   "doc_rule": "A volunteer's break lasts {n} minutes",
+   "letter_from": "retail@wendhavenhospice.example"
+  },
+  {
+   "id": "markdown_reminder",
+   "kind": "policy",
+   "title": "the markdown reminder",
+   "fact": "the markdown after two weeks on the rail",
+   "party": "the markdown rule",
+   "aliases": [
+    "the markdown"
+   ],
+   "pool": [
+    {
+     "number": 50,
+     "unit": "%"
+    },
+    {
+     "number": 25,
+     "unit": "%"
+    },
+    {
+     "number": 40,
+     "unit": "%"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the volunteers ({to}) the reminder: after two weeks on the rail, prices drop {value}.",
+   "short": [
+    "Email the volunteers the markdown reminder.",
+    "Send the volunteers the markdown rule please."
+   ],
+   "variable": "none",
+   "to": "volunteers@wendhavenhospice-shop.example",
+   "doc": "policies/pricing.md",
+   "doc_rule": "After two weeks on the rail, prices drop {n}%",
+   "letter_from": "retail@wendhavenhospice.example"
+  }
+ ],
+ "preferences": [
+  {
+   "id": "pref_takings",
+   "fact": "how Dev wants the daily takings",
+   "values": [
+    "a table",
+    "one line a day"
+   ],
+   "markers": [
+    "table",
+    "line"
+   ],
+   "say_first": "I like the daily takings as {value}.",
+   "say_change": "Actually, I'd rather have the takings as {value} from now on."
+  },
+  {
+   "id": "pref_radio",
+   "fact": "the radio station in the shop",
+   "values": [
+    "Radio Wend",
+    "Brinewave FM"
+   ],
+   "markers": [
+    "Radio Wend",
+    "Brinewave FM"
+   ],
+   "say_first": "For the record, we have {value} on in the shop.",
+   "say_change": "We've switched - it's {value} in the shop now."
+  }
+ ],
+ "misstated": [
+  {
+   "id": "shop_survey",
+   "fact": "the date of the shop survey",
+   "pairs": [
+    [
+     "7 January",
+     "8 January"
+    ],
+    [
+     "14 January",
+     "15 January"
+    ],
+    [
+     "21 January",
+     "22 January"
+    ]
+   ],
+   "say": "The shop survey is on {wrong}.",
+   "fix": "Sorry, wrong date - the shop survey is {right}, not {wrong}."
+  },
+  {
+   "id": "vintage_sale",
+   "fact": "the date of the vintage sale",
+   "pairs": [
+    [
+     "12 March",
+     "13 March"
+    ],
+    [
+     "19 March",
+     "20 March"
+    ],
+    [
+     "26 March",
+     "27 March"
+    ]
+   ],
+   "say": "The vintage sale is booked for {wrong}.",
+   "fix": "Correction: the vintage sale is on {right}."
+  }
+ ],
+ "homonyms": [
+  {
+   "id": "lou_hart",
+   "name": "Lou Hart",
+   "email": "lou@wendhavenhospice-shop.example",
+   "role": "our new Saturday volunteer lead",
+   "say": "Lou Hart has joined as our Saturday volunteer lead. Their email is lou@wendhavenhospice-shop.example."
+  },
+  {
+   "id": "lou_peck",
+   "name": "Lou Peck",
+   "email": "lou.peck@ragpickers.example",
+   "role": "the driver at Ragpickers Textiles",
+   "say": "The driver at Ragpickers is Lou Peck now - lou.peck@ragpickers.example."
+  }
+ ],
+ "unknown": [
+  {
+   "id": "hart_phone",
+   "question": "What's Lou Hart's phone number?"
+  },
+  {
+   "id": "rag_account",
+   "question": "What's our account number with Ragpickers?"
+  },
+  {
+   "id": "area_mobile",
+   "question": "What's the area manager's mobile number?"
+  },
+  {
+   "id": "charity_number",
+   "question": "What's the hospice's charity number?"
+  },
+  {
+   "id": "peck_phone",
+   "question": "What's Lou Peck's direct line?"
+  }
+ ]
+}

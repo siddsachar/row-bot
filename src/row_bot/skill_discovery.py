@@ -420,6 +420,9 @@ def build_skill_discovery_tools(
             note = stale_skills.date_note(record.canonical_id) if record.source == "manual" else ""
             if note:
                 result["date_check"] = note
+            linked = stale_skills.linked_note(record.canonical_id) if record.source == "manual" else ""
+            if linked:
+                result["linked_memories"] = linked
         if reference_text is not None:
             # A long reference keeps its head and tail here; the rest stays readable by handle.
             from row_bot.tool_outputs import bounded

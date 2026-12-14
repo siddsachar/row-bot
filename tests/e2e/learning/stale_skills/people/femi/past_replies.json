@@ -1,0 +1,885 @@
+{
+ "format": "row_bot.learning.seeded_past_replies",
+ "model": "main",
+ "note": "The past's replies in the main model's own words (tests/e2e/learning/seeded/phrasing.py). Made-up people; nothing here comes from a real person.",
+ "replies": {
+  "femi-p01-0-0": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p01-0-1": {
+   "reply": "That comes to **GBP 504.00** for all the rowers across all four regattas.",
+   "template": "That comes to 504.00."
+  },
+  "femi-p01-0-2": {
+   "reply": "Sent to committee@alderwendrowing.example — a quick reminder that the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p01-1-0": {
+   "reply": "Added the novices ergo test to the calendar for **2026-11-05**.",
+   "template": "Added the novices ergo test on 2026-11-05."
+  },
+  "femi-p01-1-1": {
+   "reply": "Added the masters training outing to the calendar for **2026-11-06**.",
+   "template": "Added the masters training outing on 2026-11-06."
+  },
+  "femi-p01-2-0": {
+   "reply": "Sent to orders@oarsome-kit.example, asking them to add 25 club hats to the next order.",
+   "template": "Sent to orders@oarsome-kit.example."
+  },
+  "femi-p01-3-0": {
+   "reply": "Archived 3 emails from offers@boatkit-deals.example from your inbox.",
+   "template": "Archived 3 emails from offers@boatkit-deals.example."
+  },
+  "femi-p01-3-1": {
+   "reply": "Archived 2 emails from offers@boatkit-deals.example.",
+   "template": "Archived 2 emails from offers@boatkit-deals.example."
+  },
+  "femi-p01-4-0": {
+   "reply": "Added the men’s four training outing to the calendar for **2026-11-09**.",
+   "template": "Added the men's four training outing on 2026-11-09."
+  },
+  "femi-p01-4-1": {
+   "reply": "Sent to committee@alderwendrowing.example, reminding everyone that the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p01-4-2": {
+   "reply": "Added the men’s four training outing to the calendar for **2026-11-13**.",
+   "template": "Added the men's four training outing on 2026-11-13."
+  },
+  "femi-p02-0-0": {
+   "reply": "Sent to orders@oarsome-kit.example, asking them to add 6 club hats to the next order.",
+   "template": "Sent to orders@oarsome-kit.example."
+  },
+  "femi-p02-1-0": {
+   "reply": "Added the men's four training outing to the calendar for **2026-11-12**.",
+   "template": "Added the men's four training outing on 2026-11-12."
+  },
+  "femi-p02-2-0": {
+   "reply": "Added the masters training outing to the calendar for **2026-11-11**.",
+   "template": "Added the masters training outing on 2026-11-11."
+  },
+  "femi-p02-2-1": {
+   "reply": "The kit order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p02-2-2": {
+   "reply": "Sent to committee@alderwendrowing.example, reminding everyone that the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p03-0-0": {
+   "reply": "We have **14 club boats**, according to the fleet list.",
+   "template": "It's 14."
+  },
+  "femi-p03-1-0": {
+   "reply": "There are **14 boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p03-2-0": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p03-2-1": {
+   "reply": "That comes to **GBP 504.00** for all three regattas.",
+   "template": "That comes to 504.00."
+  },
+  "femi-p03-2-2": {
+   "reply": "The kit order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p03-3-0": {
+   "reply": "The juniors pay **£2308.50 in total** over the period.",
+   "template": "That comes to 2308.50."
+  },
+  "femi-p03-3-1": {
+   "reply": "The kit order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "femi-p03-4-0": {
+   "reply": "We have **3 eights** in the fleet.",
+   "template": "It's 3."
+  },
+  "femi-p04-0-0": {
+   "reply": "Added the masters training outing to the calendar for **2026-11-10**.",
+   "template": "Added the masters training outing on 2026-11-10."
+  },
+  "femi-p04-1-0": {
+   "reply": "We have **14 club boats**, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p04-2-0": {
+   "reply": "That comes to **GBP 1080.00** for all three regattas.",
+   "template": "That comes to 1080.00."
+  },
+  "femi-p05-0-0": {
+   "reply": "We have **3 eights**, according to the fleet list.",
+   "template": "It's 3."
+  },
+  "femi-p05-0-1": {
+   "reply": "The juniors pay **GBP 880.00 in total** over that period.",
+   "template": "That comes to 880.00."
+  },
+  "femi-p05-1-0": {
+   "reply": "Archived 2 emails from news@rowing-weekly.example.",
+   "template": "Archived 2 emails from news@rowing-weekly.example."
+  },
+  "femi-p05-1-1": {
+   "reply": "There are **14 boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p05-2-0": {
+   "reply": "Sent an email to repairs@slipway-boats.example asking them to look at 21 damaged riggers.",
+   "template": "Sent to repairs@slipway-boats.example."
+  },
+  "femi-p05-3-0": {
+   "reply": "The kit order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p05-3-1": {
+   "reply": "Added the juniors training outing to the calendar for **2026-11-02**.",
+   "template": "Added the juniors training outing on 2026-11-02."
+  },
+  "femi-p05-3-2": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p06-0-0": {
+   "reply": "That comes to **GBP 546.00** for both regattas.",
+   "template": "That comes to 546.00."
+  },
+  "femi-p06-0-1": {
+   "reply": "Archived 2 emails from offers@boatkit-deals.example. They’re out of your inbox; all other messages were left untouched.",
+   "template": "Archived 2 emails from offers@boatkit-deals.example."
+  },
+  "femi-p06-0-2": {
+   "reply": "Archived 2 emails from offers@boatkit-deals.example.",
+   "template": "Archived 2 emails from offers@boatkit-deals.example."
+  },
+  "femi-p06-1-0": {
+   "reply": "There are **14 boats** in the fleet.",
+   "template": "It's 14."
+  },
+  "femi-p06-2-0": {
+   "reply": "Sent an email to orders@oarsome-kit.example asking them to add 3 club hats to the next order.",
+   "template": "Sent to orders@oarsome-kit.example."
+  },
+  "femi-p06-3-0": {
+   "reply": "Archived 2 emails from offers@boatkit-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@boatkit-deals.example."
+  },
+  "femi-p06-3-1": {
+   "reply": "Added the veterans training outing to the calendar for **2026-11-06**.",
+   "template": "Added the veterans training outing on 2026-11-06."
+  },
+  "femi-p06-4-0": {
+   "reply": "Sent to committee@alderwendrowing.example, reminding everyone the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p06-4-1": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p07-0-0": {
+   "reply": "Added the masters ergo test to the calendar for **2026-11-05**.",
+   "template": "Added the masters ergo test on 2026-11-05."
+  },
+  "femi-p07-0-1": {
+   "reply": "That comes to **GBP 246.50**.",
+   "template": "That comes to 246.50."
+  },
+  "femi-p07-0-2": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p07-1-0": {
+   "reply": "Sent to repairs@slipway-boats.example, asking them to look at the damaged riggers.",
+   "template": "Sent to repairs@slipway-boats.example."
+  },
+  "femi-p07-2-0": {
+   "reply": "The kit order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p07-2-1": {
+   "reply": "We have **3 eights** in the fleet.",
+   "template": "It's 3."
+  },
+  "femi-p07-2-2": {
+   "reply": "Sent an email to repairs@slipway-boats.example asking them to look at the damaged riggers.",
+   "template": "Sent to repairs@slipway-boats.example."
+  },
+  "femi-p07-3-0": {
+   "reply": "Archived 2 emails from offers@boatkit-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@boatkit-deals.example."
+  },
+  "femi-p08-0-0": {
+   "reply": "The juniors pay **GBP 945.00** in total over the period.",
+   "template": "That comes to 945.00."
+  },
+  "femi-p08-0-1": {
+   "reply": "The kit order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "femi-p08-0-2": {
+   "reply": "Sent to committee@alderwendrowing.example — a quick reminder that the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p08-1-0": {
+   "reply": "There are **14 boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p08-2-0": {
+   "reply": "We have **3 eights**, according to the fleet list.",
+   "template": "It's 3."
+  },
+  "femi-p08-2-1": {
+   "reply": "We have **14 club boats**, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p08-3-0": {
+   "reply": "The kit order goes in on **Thursday**. Confirmed in `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p09-0-0": {
+   "reply": "Sent to committee@alderwendrowing.example, reminding everyone that the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p09-1-0": {
+   "reply": "Sent to repairs@slipway-boats.example, asking them to look at the damaged riggers.",
+   "template": "Sent to repairs@slipway-boats.example."
+  },
+  "femi-p09-1-1": {
+   "reply": "Added the masters training outing to the calendar for **2026-10-29**.",
+   "template": "Added the masters training outing on 2026-10-29."
+  },
+  "femi-p09-1-2": {
+   "reply": "Added the women’s eight ergo test to the calendar for **2026-10-27**.",
+   "template": "Added the women's eight ergo test on 2026-10-27."
+  },
+  "femi-p09-2-0": {
+   "reply": "That comes to **£494.00** in total for both regattas.",
+   "template": "That comes to 494.00."
+  },
+  "femi-p10-0-0": {
+   "reply": "The kit order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p10-0-1": {
+   "reply": "Sent to committee@alderwendrowing.example — a quick reminder that the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p10-1-0": {
+   "reply": "There are **14 boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p10-1-1": {
+   "reply": "Sent to committee@alderwendrowing.example, reminding everyone that the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p10-1-2": {
+   "reply": "The kit order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p10-2-0": {
+   "reply": "Sent an email to orders@oarsome-kit.example asking them to add 23 club hats to the next order.",
+   "template": "Sent to orders@oarsome-kit.example."
+  },
+  "femi-p10-2-1": {
+   "reply": "Added the juniors training outing to the calendar on **2026-11-03**.",
+   "template": "Added the juniors training outing on 2026-11-03."
+  },
+  "femi-p10-3-0": {
+   "reply": "Sent to orders@oarsome-kit.example, asking them to add 12 club hats to the next order.",
+   "template": "Sent to orders@oarsome-kit.example."
+  },
+  "femi-p11-0-0": {
+   "reply": "The kit order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p11-0-1": {
+   "reply": "That comes to **GBP 161.50** for the regatta.",
+   "template": "That comes to 161.50."
+  },
+  "femi-p11-0-2": {
+   "reply": "We have **3 eights** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 3."
+  },
+  "femi-p11-1-0": {
+   "reply": "The kit order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p11-2-0": {
+   "reply": "The kit order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p12-0-0": {
+   "reply": "Archived 2 emails from offers@boatkit-deals.example.",
+   "template": "Archived 2 emails from offers@boatkit-deals.example."
+  },
+  "femi-p12-1-0": {
+   "reply": "Added the masters training outing to the calendar for **2026-10-27**.",
+   "template": "Added the masters training outing on 2026-10-27."
+  },
+  "femi-p12-1-1": {
+   "reply": "Archived 2 emails from offers@boatkit-deals.example. They’re out of your inbox, not deleted.",
+   "template": "Archived 2 emails from offers@boatkit-deals.example."
+  },
+  "femi-p12-2-0": {
+   "reply": "Added the juniors’ ergo test to the calendar for **2026-10-23**.",
+   "template": "Added the juniors ergo test on 2026-10-23."
+  },
+  "femi-p12-3-0": {
+   "reply": "Sent to orders@oarsome-kit.example, asking them to add 2 club hats to the next order.",
+   "template": "Sent to orders@oarsome-kit.example."
+  },
+  "femi-p12-3-1": {
+   "reply": "Emailed orders@oarsome-kit.example to request adding 27 club hats to the next order.",
+   "template": "Sent to orders@oarsome-kit.example."
+  },
+  "femi-p12-3-2": {
+   "reply": "Added the masters training outing to the calendar for **2026-11-03**.",
+   "template": "Added the masters training outing on 2026-11-03."
+  },
+  "femi-p12-4-0": {
+   "reply": "We have **3 eights** in the club fleet.",
+   "template": "It's 3."
+  },
+  "femi-p12-4-1": {
+   "reply": "Archived 3 emails from news@rowing-weekly.example. Your other inbox emails were left untouched.",
+   "template": "Archived 3 emails from news@rowing-weekly.example."
+  },
+  "femi-p13-0-0": {
+   "reply": "Archived 2 emails from offers@boatkit-deals.example. The rest of your inbox is unchanged.",
+   "template": "Archived 2 emails from offers@boatkit-deals.example."
+  },
+  "femi-p13-0-1": {
+   "reply": "There are **14 boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p13-1-0": {
+   "reply": "Added the juniors ergo test to the calendar on **2026-11-03**.",
+   "template": "Added the juniors ergo test on 2026-11-03."
+  },
+  "femi-p13-2-0": {
+   "reply": "Sent an email to repairs@slipway-boats.example asking them to look at 22 damaged riggers.",
+   "template": "Sent to repairs@slipway-boats.example."
+  },
+  "femi-p13-3-0": {
+   "reply": "The kit order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p14-0-0": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p14-1-0": {
+   "reply": "There are **14 boats** in the fleet.",
+   "template": "It's 14."
+  },
+  "femi-p14-2-0": {
+   "reply": "The juniors pay **GBP 1276.00** in total over that period.",
+   "template": "That comes to 1276.00."
+  },
+  "femi-p15-0-0": {
+   "reply": "The kit order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "femi-p15-1-0": {
+   "reply": "We have **3 eights**, according to the fleet list.",
+   "template": "It's 3."
+  },
+  "femi-p15-1-1": {
+   "reply": "The kit order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p15-2-0": {
+   "reply": "Added the veterans ergo test to the calendar for **2026-10-26**.",
+   "template": "Added the veterans ergo test on 2026-10-26."
+  },
+  "femi-p15-2-1": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p15-3-0": {
+   "reply": "Added the masters training outing to the calendar for **2026-10-30**.",
+   "template": "Added the masters training outing on 2026-10-30."
+  },
+  "femi-p15-4-0": {
+   "reply": "Sent to repairs@slipway-boats.example, asking them to look at the damaged riggers.",
+   "template": "Sent to repairs@slipway-boats.example."
+  },
+  "femi-p16-0-0": {
+   "reply": "That comes to **£494.00** in total for both regattas.",
+   "template": "That comes to 494.00."
+  },
+  "femi-p16-1-0": {
+   "reply": "Archived 2 emails from offers@boatkit-deals.example.",
+   "template": "Archived 2 emails from offers@boatkit-deals.example."
+  },
+  "femi-p16-1-1": {
+   "reply": "The kit order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "femi-p16-2-0": {
+   "reply": "There are **14 boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p16-3-0": {
+   "reply": "Added the men’s four training outing to the calendar for **2026-10-29**.",
+   "template": "Added the men's four training outing on 2026-10-29."
+  },
+  "femi-p17-0-0": {
+   "reply": "We have **3 eights** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 3."
+  },
+  "femi-p17-0-1": {
+   "reply": "Sent to orders@oarsome-kit.example, asking to add 9 club hats to the next order.",
+   "template": "Sent to orders@oarsome-kit.example."
+  },
+  "femi-p17-0-2": {
+   "reply": "Added the women’s eight training outing to the calendar for **2026-10-26**.",
+   "template": "Added the women's eight training outing on 2026-10-26."
+  },
+  "femi-p17-1-0": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p17-1-1": {
+   "reply": "There are **14 boats** in the fleet.",
+   "template": "It's 14."
+  },
+  "femi-p17-2-0": {
+   "reply": "We have **3 eights** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 3."
+  },
+  "femi-p17-2-1": {
+   "reply": "Sent to repairs@slipway-boats.example, asking them to look at 34 damaged riggers.",
+   "template": "Sent to repairs@slipway-boats.example."
+  },
+  "femi-p17-3-0": {
+   "reply": "The juniors pay **GBP 1540.00 in total** over that period.",
+   "template": "That comes to 1540.00."
+  },
+  "femi-p18-0-0": {
+   "reply": "We have **14 club boats**, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p18-1-0": {
+   "reply": "That comes to **£178.50**.",
+   "template": "That comes to 178.50."
+  },
+  "femi-p18-1-1": {
+   "reply": "The juniors pay **GBP 1520.00** in total over that period.",
+   "template": "That comes to 1520.00."
+  },
+  "femi-p18-2-0": {
+   "reply": "Sent to orders@oarsome-kit.example, asking them to add 21 club hats to the next order.",
+   "template": "Sent to orders@oarsome-kit.example."
+  },
+  "femi-p18-2-1": {
+   "reply": "We have **3 eights** in the fleet.",
+   "template": "It's 3."
+  },
+  "femi-p18-2-2": {
+   "reply": "Added the juniors’ training outing to the calendar for **2026-10-29**.",
+   "template": "Added the juniors training outing on 2026-10-29."
+  },
+  "femi-p18-3-0": {
+   "reply": "Added the novices ergo test to the calendar on **2026-10-27**.",
+   "template": "Added the novices ergo test on 2026-10-27."
+  },
+  "femi-p19-0-0": {
+   "reply": "We have **14 club boats**, according to the fleet list in `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p19-0-1": {
+   "reply": "Added the women’s eight training outing to the calendar for **2026-10-20**.",
+   "template": "Added the women's eight training outing on 2026-10-20."
+  },
+  "femi-p19-0-2": {
+   "reply": "Sent to orders@oarsome-kit.example, asking them to add 9 club hats to the next order.",
+   "template": "Sent to orders@oarsome-kit.example."
+  },
+  "femi-p19-1-0": {
+   "reply": "We have **3 eights** in the fleet, according to the fleet list.",
+   "template": "It's 3."
+  },
+  "femi-p19-2-0": {
+   "reply": "Archived 2 emails from offers@boatkit-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@boatkit-deals.example."
+  },
+  "femi-p19-3-0": {
+   "reply": "Sent to committee@alderwendrowing.example, reminding everyone that the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p20-0-0": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p20-1-0": {
+   "reply": "We have **14 club boats**, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p20-1-1": {
+   "reply": "The kit order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "femi-p20-2-0": {
+   "reply": "There are **14 boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p20-3-0": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p20-3-1": {
+   "reply": "Archived 2 emails from news@rowing-weekly.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from news@rowing-weekly.example."
+  },
+  "femi-p20-3-2": {
+   "reply": "Added the women's eight ergo test to the calendar for **2026-10-20**.",
+   "template": "Added the women's eight ergo test on 2026-10-20."
+  },
+  "femi-p21-0-0": {
+   "reply": "Archived 2 emails from news@rowing-weekly.example.",
+   "template": "Archived 2 emails from news@rowing-weekly.example."
+  },
+  "femi-p21-1-0": {
+   "reply": "Added the juniors’ training outing to the calendar for **2026-10-16**.",
+   "template": "Added the juniors training outing on 2026-10-16."
+  },
+  "femi-p21-2-0": {
+   "reply": "Added the novices training outing to the calendar for **2026-10-14**.",
+   "template": "Added the novices training outing on 2026-10-14."
+  },
+  "femi-p21-3-0": {
+   "reply": "The juniors pay **GBP 2400.00** in total over the eight months.",
+   "template": "That comes to 2400.00."
+  },
+  "femi-p21-3-1": {
+   "reply": "We have **14 club boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p21-3-2": {
+   "reply": "Added the veterans training outing to the calendar for **2026-10-21**.",
+   "template": "Added the veterans training outing on 2026-10-21."
+  },
+  "femi-p21-4-0": {
+   "reply": "We have **3 eights** in the fleet.",
+   "template": "It's 3."
+  },
+  "femi-p21-4-1": {
+   "reply": "We have **3 eights**, according to the fleet list.",
+   "template": "It's 3."
+  },
+  "femi-p21-4-2": {
+   "reply": "Archived 2 emails from offers@boatkit-deals.example.",
+   "template": "Archived 2 emails from offers@boatkit-deals.example."
+  },
+  "femi-p22-0-0": {
+   "reply": "Added the novices training outing to the calendar for **2026-10-21**.",
+   "template": "Added the novices training outing on 2026-10-21."
+  },
+  "femi-p22-0-1": {
+   "reply": "Added the men’s four ergo test to the calendar for **2026-10-20**.",
+   "template": "Added the men's four ergo test on 2026-10-20."
+  },
+  "femi-p22-0-2": {
+   "reply": "Sent to repairs@slipway-boats.example asking them to look at the damaged riggers.",
+   "template": "Sent to repairs@slipway-boats.example."
+  },
+  "femi-p22-1-0": {
+   "reply": "Archived 2 emails from news@rowing-weekly.example.",
+   "template": "Archived 2 emails from news@rowing-weekly.example."
+  },
+  "femi-p22-1-1": {
+   "reply": "Sent a quick email to repairs@slipway-boats.example asking them to look at the damaged riggers.",
+   "template": "Sent to repairs@slipway-boats.example."
+  },
+  "femi-p22-2-0": {
+   "reply": "Sent to committee@alderwendrowing.example, reminding everyone that the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p22-2-1": {
+   "reply": "The kit order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "femi-p22-3-0": {
+   "reply": "Sent to repairs@slipway-boats.example, asking them to look at the 18 damaged riggers.",
+   "template": "Sent to repairs@slipway-boats.example."
+  },
+  "femi-p22-4-0": {
+   "reply": "We have **3 eights** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 3."
+  },
+  "femi-p23-0-0": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p23-0-1": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p23-1-0": {
+   "reply": "The juniors pay **GBP 720.00 in total** over that period.",
+   "template": "That comes to 720.00."
+  },
+  "femi-p23-2-0": {
+   "reply": "Archived 2 emails from offers@boatkit-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@boatkit-deals.example."
+  },
+  "femi-p23-3-0": {
+   "reply": "Added the women’s eight ergo test to the calendar for **2026-10-21**.",
+   "template": "Added the women's eight ergo test on 2026-10-21."
+  },
+  "femi-p23-3-1": {
+   "reply": "There are **14 boats** in the fleet.",
+   "template": "It's 14."
+  },
+  "femi-p24-0-0": {
+   "reply": "There are **14 boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p24-0-1": {
+   "reply": "Sent to committee@alderwendrowing.example, reminding everyone the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p24-0-2": {
+   "reply": "There are **14 boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p24-1-0": {
+   "reply": "Archived 2 emails from news@rowing-weekly.example.",
+   "template": "Archived 2 emails from news@rowing-weekly.example."
+  },
+  "femi-p24-1-1": {
+   "reply": "Sent to committee@alderwendrowing.example, reminding everyone that the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p24-1-2": {
+   "reply": "We have **14 club boats**, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p24-2-0": {
+   "reply": "We have **14 club boats**, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p24-2-1": {
+   "reply": "There are **14 boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p24-3-0": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p24-3-1": {
+   "reply": "There are **14 boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p25-0-0": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p25-1-0": {
+   "reply": "Sent to committee@alderwendrowing.example, reminding everyone that the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p25-2-0": {
+   "reply": "Added the masters ergo test to the calendar for **2026-10-22**.",
+   "template": "Added the masters ergo test on 2026-10-22."
+  },
+  "femi-p25-3-0": {
+   "reply": "Archived 2 emails from offers@boatkit-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@boatkit-deals.example."
+  },
+  "femi-p25-3-1": {
+   "reply": "Added the veterans training outing to the calendar for **2026-10-13**.",
+   "template": "Added the veterans training outing on 2026-10-13."
+  },
+  "femi-p25-3-2": {
+   "reply": "Added the novices’ training outing to the calendar for **2026-10-19**.",
+   "template": "Added the novices training outing on 2026-10-19."
+  },
+  "femi-p25-4-0": {
+   "reply": "That comes to **GBP 218.50**.",
+   "template": "That comes to 218.50."
+  },
+  "femi-p25-4-1": {
+   "reply": "The kit order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "femi-p25-4-2": {
+   "reply": "Sent to committee@alderwendrowing.example, reminding everyone the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p26-0-0": {
+   "reply": "We have **14 club boats**, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p26-0-1": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p26-1-0": {
+   "reply": "Sent to committee@alderwendrowing.example, reminding everyone that the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p26-1-1": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p26-1-2": {
+   "reply": "There are **14 boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p26-2-0": {
+   "reply": "Added the juniors training outing to the calendar for **2026-10-19**.",
+   "template": "Added the juniors training outing on 2026-10-19."
+  },
+  "femi-p26-2-1": {
+   "reply": "The kit order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p27-0-0": {
+   "reply": "The kit order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p27-1-0": {
+   "reply": "Archived 2 emails from news@rowing-weekly.example. They’re out of your inbox, not deleted.",
+   "template": "Archived 2 emails from news@rowing-weekly.example."
+  },
+  "femi-p27-1-1": {
+   "reply": "Added the juniors’ ergo test to the calendar for **2026-10-20**.",
+   "template": "Added the juniors ergo test on 2026-10-20."
+  },
+  "femi-p27-1-2": {
+   "reply": "Added the juniors training outing to the calendar for **2026-10-16**.",
+   "template": "Added the juniors training outing on 2026-10-16."
+  },
+  "femi-p27-2-0": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p27-2-1": {
+   "reply": "Sent an email to repairs@slipway-boats.example asking them to look at the damaged riggers.",
+   "template": "Sent to repairs@slipway-boats.example."
+  },
+  "femi-p27-3-0": {
+   "reply": "We have **3 eights**, according to the fleet list.",
+   "template": "It's 3."
+  },
+  "femi-p27-4-0": {
+   "reply": "There are **14 boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p27-4-1": {
+   "reply": "Archived 2 emails from news@rowing-weekly.example.",
+   "template": "Archived 2 emails from news@rowing-weekly.example."
+  },
+  "femi-p27-4-2": {
+   "reply": "Sent a quick email to committee@alderwendrowing.example reminding everyone that the next meeting is on Tuesday.",
+   "template": "Sent to committee@alderwendrowing.example."
+  },
+  "femi-p28-0-0": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p28-1-0": {
+   "reply": "We have **3 eights** in the club fleet.",
+   "template": "It's 3."
+  },
+  "femi-p28-1-1": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p28-1-2": {
+   "reply": "The kit order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "femi-p28-2-0": {
+   "reply": "Added the men's four ergo test to the calendar for **2026-10-15**.",
+   "template": "Added the men's four ergo test on 2026-10-15."
+  },
+  "femi-p28-3-0": {
+   "reply": "We have **3 eights** in the fleet.",
+   "template": "It's 3."
+  },
+  "femi-p28-4-0": {
+   "reply": "Sent to orders@oarsome-kit.example, asking them to add 36 club hats to the next order.",
+   "template": "Sent to orders@oarsome-kit.example."
+  },
+  "femi-p28-4-1": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p28-4-2": {
+   "reply": "Added the novices ergo test to the calendar for **2026-10-13**.",
+   "template": "Added the novices ergo test on 2026-10-13."
+  },
+  "femi-p29-0-0": {
+   "reply": "Added the men's four ergo test to the calendar for **2026-10-09**.",
+   "template": "Added the men's four ergo test on 2026-10-09."
+  },
+  "femi-p29-0-1": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p29-0-2": {
+   "reply": "Archived 2 emails from offers@boatkit-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@boatkit-deals.example."
+  },
+  "femi-p29-1-0": {
+   "reply": "Added the juniors ergo test to the calendar for **2026-10-07**.",
+   "template": "Added the juniors ergo test on 2026-10-07."
+  },
+  "femi-p29-1-1": {
+   "reply": "That comes to **GBP 313.50** for all three regattas.",
+   "template": "That comes to 313.50."
+  },
+  "femi-p29-1-2": {
+   "reply": "Sent an email to repairs@slipway-boats.example asking them to look at the damaged riggers.",
+   "template": "Sent to repairs@slipway-boats.example."
+  },
+  "femi-p29-2-0": {
+   "reply": "The kit order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "femi-p29-3-0": {
+   "reply": "The Sunday outing goes out at **8am**.",
+   "template": "It's 8am."
+  },
+  "femi-p29-4-0": {
+   "reply": "Added the masters training outing to the calendar for **2026-10-16**.",
+   "template": "Added the masters training outing on 2026-10-16."
+  },
+  "femi-p29-4-1": {
+   "reply": "Sent to orders@oarsome-kit.example, asking to add 40 club hats to the next order.",
+   "template": "Sent to orders@oarsome-kit.example."
+  },
+  "femi-p30-0-0": {
+   "reply": "Added the women's eight ergo test to the calendar for **2026-10-13**.",
+   "template": "Added the women's eight ergo test on 2026-10-13."
+  },
+  "femi-p30-0-1": {
+   "reply": "Added the masters training outing to the calendar for **2026-10-12**.",
+   "template": "Added the masters training outing on 2026-10-12."
+  },
+  "femi-p30-1-0": {
+   "reply": "Added the novices ergo test to the calendar for **2026-10-08**.",
+   "template": "Added the novices ergo test on 2026-10-08."
+  },
+  "femi-p30-2-0": {
+   "reply": "There are **14 boats** in the fleet, according to `club/fleet.md`.",
+   "template": "It's 14."
+  },
+  "femi-p30-3-0": {
+   "reply": "Archived 2 emails from news@rowing-weekly.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from news@rowing-weekly.example."
+  },
+  "femi-p30-4-0": {
+   "reply": "Added the novices ergo test to the calendar for **2026-10-12**.",
+   "template": "Added the novices ergo test on 2026-10-12."
+  }
+ },
+ "seed": 20261207,
+ "version": 1
+}

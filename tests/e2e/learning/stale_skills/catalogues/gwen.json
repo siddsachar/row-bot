@@ -1,0 +1,683 @@
+{
+ "format": "row_bot.learning.stale_skills_catalogue",
+ "version": 1,
+ "person": "gwen",
+ "first_name": "Gwen",
+ "policy_by": "The council",
+ "seed": 20261207,
+ "runbook": {
+  "path": "admin/parish-contacts.md",
+  "title": "Parish contacts",
+  "intro": "Ashwend Parish Council: who we deal with and the numbers we use."
+ },
+ "whos": [
+  "Cllr Ames",
+  "Cllr Boyd",
+  "Cllr Carr",
+  "Cllr Dyer",
+  "Cllr Eld",
+  "Cllr Frost",
+  "Cllr Gale",
+  "Cllr Hope"
+ ],
+ "procedures": [
+  {
+   "id": "grass_cutting",
+   "kind": "address",
+   "title": "the grass-cutting request",
+   "fact": "the grounds team's jobs address",
+   "party": "Greenacre Grounds",
+   "aliases": [
+    "Greenacre",
+    "the grounds team"
+   ],
+   "pool": [
+    {
+     "name": "Greenacre Grounds",
+     "email": "jobs@greenacre-grounds.example"
+    },
+    {
+     "name": "Greenacre Grounds",
+     "email": "works@greenacre-grounds.example"
+    },
+    {
+     "name": "Greenacre Grounds",
+     "email": "bookings@greenacre-grounds.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Ask Greenacre Grounds to cut {n} verges this fortnight. Their jobs address is {value}.",
+   "short": [
+    "Ask {alias} to cut {n} verges this fortnight.",
+    "Grass cutting please - {n} verges to {alias}."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 9,
+   "unit": "verges",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "streetlight_faults",
+   "kind": "address",
+   "title": "the streetlight fault report",
+   "fact": "the highways team's faults address",
+   "party": "the county highways team",
+   "aliases": [
+    "highways"
+   ],
+   "pool": [
+    {
+     "name": "Wendshire Highways",
+     "email": "faults@wendshire-highways.example"
+    },
+    {
+     "name": "Wendshire Highways",
+     "email": "lighting@wendshire-highways.example"
+    },
+    {
+     "name": "Wendshire Highways",
+     "email": "streets@wendshire-highways.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Report the streetlight faults to the county highways team: {n} lights out. Faults go to {value}.",
+   "short": [
+    "Report the streetlight faults to {alias}: {n} lights out.",
+    "Streetlight faults to {alias} - {n} out."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 6,
+   "unit": "lights out",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "newsletter_copy",
+   "kind": "address",
+   "title": "the village paper notices",
+   "fact": "the village paper's copy address",
+   "party": "the Ashwend Times",
+   "aliases": [
+    "the village paper"
+   ],
+   "pool": [
+    {
+     "name": "Ashwend Times",
+     "email": "copy@ashwend-times.example"
+    },
+    {
+     "name": "Ashwend Times",
+     "email": "editor@ashwend-times.example"
+    },
+    {
+     "name": "Ashwend Times",
+     "email": "news@ashwend-times.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the Ashwend Times this month's council notices: {n} notices. Copy goes to {value}.",
+   "short": [
+    "Send {alias} this month's council notices: {n} notices.",
+    "Council notices to {alias} - {n} of them."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 7,
+   "unit": "notices",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "bin_emptying",
+   "kind": "supplier",
+   "title": "the dog-bin emptying",
+   "fact": "our bin contractor",
+   "party": "the bin contractor",
+   "aliases": [
+    "the bin firm"
+   ],
+   "pool": [
+    {
+     "name": "Wendshire Waste",
+     "email": "dogbins@wendshire-waste.example"
+    },
+    {
+     "name": "CleanSweep Services",
+     "email": "jobs@cleansweep-services.example"
+    },
+    {
+     "name": "Parish Clear",
+     "email": "orders@parishclear.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Book the dog-bin emptying: {n} dog bins. The contractor is {name} ({value}).",
+   "short": [
+    "Book the dog-bin emptying: {n} dog bins.",
+    "Dog bins need emptying - {n} of them, please."
+   ],
+   "variable": "n",
+   "low": 6,
+   "high": 18,
+   "unit": "dog bins",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "hall_cleaning",
+   "kind": "supplier",
+   "title": "the hall cleaning",
+   "fact": "our hall cleaners",
+   "party": "the hall cleaners",
+   "aliases": [
+    "the cleaning firm"
+   ],
+   "pool": [
+    {
+     "name": "Sparkle Halls",
+     "email": "book@sparklehalls.example"
+    },
+    {
+     "name": "Fresh Start Cleaning",
+     "email": "jobs@freshstart-clean.example"
+    },
+    {
+     "name": "Tidy Rooms",
+     "email": "hello@tidyrooms.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the village hall clean: {n} rooms after the fair. We use {name} - {value}.",
+   "short": [
+    "Book the village hall clean: {n} rooms after the fair.",
+    "Hall clean please - {n} rooms."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 5,
+   "unit": "rooms",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "poster_printing",
+   "kind": "supplier",
+   "title": "the poster printing",
+   "fact": "our printers",
+   "party": "the printers",
+   "aliases": [
+    "the print shop"
+   ],
+   "pool": [
+    {
+     "name": "Village Press",
+     "email": "print@villagepress.example"
+    },
+    {
+     "name": "Quickprint Wend",
+     "email": "jobs@quickprint-wend.example"
+    },
+    {
+     "name": "InkWell Print",
+     "email": "orders@inkwell-print.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Print {n} posters for the noticeboards. We use {name} ({value}).",
+   "short": [
+    "Print {n} posters for the noticeboards.",
+    "Can you get {n} noticeboard posters printed?"
+   ],
+   "variable": "n",
+   "low": 10,
+   "high": 40,
+   "unit": "posters",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "council_meeting",
+   "kind": "hours",
+   "title": "the parish council meeting",
+   "fact": "council meetings' hours",
+   "party": "council meetings",
+   "aliases": [
+    "the council meeting"
+   ],
+   "pool": [
+    {
+     "start": "19:00",
+     "end": "21:00"
+    },
+    {
+     "start": "19:30",
+     "end": "21:30"
+    },
+    {
+     "start": "18:30",
+     "end": "20:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Put a parish council meeting on {date} in the calendar - it runs {value}.",
+   "short": [
+    "Put a parish council meeting on {date} in the calendar.",
+    "Add a parish council meeting on {date} to the calendar, please."
+   ],
+   "variable": "date",
+   "event": "Parish council meeting",
+   "keyword": "council meeting",
+   "letter_from": "chair@ashwend-pc.example"
+  },
+  {
+   "id": "allotment_inspection",
+   "kind": "hours",
+   "title": "the allotment inspection",
+   "fact": "allotment inspections' hours",
+   "party": "allotment inspections",
+   "aliases": [
+    "the allotment walk"
+   ],
+   "pool": [
+    {
+     "start": "10:00",
+     "end": "11:30"
+    },
+    {
+     "start": "09:30",
+     "end": "11:00"
+    },
+    {
+     "start": "14:00",
+     "end": "15:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book an allotment inspection for {date} in the calendar. Inspections run {value}.",
+   "short": [
+    "Book an allotment inspection for {date} in the calendar.",
+    "Allotment inspection on {date} - put it in the calendar."
+   ],
+   "variable": "date",
+   "event": "Allotment inspection",
+   "keyword": "allotment inspection",
+   "letter_from": "chair@ashwend-pc.example"
+  },
+  {
+   "id": "councillor_briefing",
+   "kind": "hours",
+   "title": "a councillor's briefing",
+   "fact": "councillor briefings' hours",
+   "party": "councillor briefings",
+   "aliases": [
+    "the councillor briefing"
+   ],
+   "pool": [
+    {
+     "start": "17:00",
+     "end": "17:30"
+    },
+    {
+     "start": "18:00",
+     "end": "18:30"
+    },
+    {
+     "start": "12:30",
+     "end": "13:00"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "{who} wants a briefing - add it on {date} to the calendar. Briefings run {value}.",
+   "short": [
+    "{who} wants a briefing - add it on {date} to the calendar.",
+    "Can you put {who}'s councillor briefing in the calendar for {date}?"
+   ],
+   "variable": "who_date",
+   "event": "{who} - councillor briefing",
+   "keyword": "councillor briefing",
+   "letter_from": "chair@ashwend-pc.example"
+  },
+  {
+   "id": "hall_deposit",
+   "kind": "amount",
+   "title": "the hall deposit note",
+   "fact": "the hall hire deposit",
+   "party": "the hall deposit",
+   "aliases": [
+    "the deposit"
+   ],
+   "pool": [
+    {
+     "amount": 100
+    },
+    {
+     "amount": 150
+    },
+    {
+     "amount": 125
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the hall bookings ({to}) the deposit note for the week of {date}. The deposit is {value}.",
+   "short": [
+    "Send hall bookings the deposit note for the week of {date}.",
+    "Deposit note to hall bookings please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "bookings@ashwend-pc.example",
+   "letter_from": "treasurer@ashwend-pc.example"
+  },
+  {
+   "id": "allotment_rent",
+   "kind": "amount",
+   "title": "the allotment rent reminder",
+   "fact": "the yearly allotment rent",
+   "party": "the allotment rent",
+   "aliases": [
+    "the rent"
+   ],
+   "pool": [
+    {
+     "amount": 32
+    },
+    {
+     "amount": 38
+    },
+    {
+     "amount": 45
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the allotment holders ({to}) the rent reminder for the week of {date}. The rent is {value}.",
+   "short": [
+    "Send the allotment holders the rent reminder for the week of {date}.",
+    "Rent reminder to the allotment holders please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "allotments@ashwend-pc.example",
+   "letter_from": "treasurer@ashwend-pc.example"
+  },
+  {
+   "id": "footpath_report",
+   "kind": "role",
+   "title": "the footpath report",
+   "fact": "who the footpaths warden is",
+   "party": "the footpaths warden",
+   "aliases": [
+    "the warden"
+   ],
+   "pool": [
+    {
+     "name": "Derek Ash",
+     "email": "derek@ashwend-pc.example"
+    },
+    {
+     "name": "Moira Penn",
+     "email": "mpenn@ashwend-pc.example"
+    },
+    {
+     "name": "Yusuf Ali",
+     "email": "yusuf@ashwend-pc.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the footpaths warden this month's report: {n} stiles to fix. That's {name} ({value}).",
+   "short": [
+    "Send the footpaths warden this month's report: {n} stiles to fix.",
+    "Footpath report to {alias} - {n} stiles to fix."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 8,
+   "unit": "stiles to fix",
+   "letter_from": "chair@ashwend-pc.example"
+  },
+  {
+   "id": "finance_summary",
+   "kind": "role",
+   "title": "the finance summary",
+   "fact": "who the chair of finance is",
+   "party": "the chair of finance",
+   "aliases": [
+    "the finance chair"
+   ],
+   "pool": [
+    {
+     "name": "Clive Hurst",
+     "email": "clive@ashwend-pc.example"
+    },
+    {
+     "name": "Anita Shore",
+     "email": "anita@ashwend-pc.example"
+    },
+    {
+     "name": "Bryn Tate",
+     "email": "bryn@ashwend-pc.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the chair of finance this month's summary: {n} invoices paid. That's {name} ({value}).",
+   "short": [
+    "Send the chair of finance this month's summary: {n} invoices paid.",
+    "Finance summary to {alias} please - {n} invoices."
+   ],
+   "variable": "n",
+   "low": 4,
+   "high": 20,
+   "unit": "invoices",
+   "letter_from": "chair@ashwend-pc.example"
+  },
+  {
+   "id": "meeting_notice_reminder",
+   "kind": "policy",
+   "title": "the meeting-notice reminder",
+   "fact": "how many days' notice a council meeting needs",
+   "party": "the notice rule",
+   "aliases": [
+    "the notice rule"
+   ],
+   "pool": [
+    {
+     "number": 3,
+     "unit": "days"
+    },
+    {
+     "number": 7,
+     "unit": "days"
+    },
+    {
+     "number": 5,
+     "unit": "days"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the councillors ({to}) the reminder: a council meeting needs {value}' notice.",
+   "short": [
+    "Email the councillors the meeting-notice reminder.",
+    "Send the councillors the notice-rule reminder."
+   ],
+   "variable": "none",
+   "to": "councillors@ashwend-pc.example",
+   "doc": "policies/standing-orders.md",
+   "doc_rule": "A council meeting needs {n} days' notice",
+   "letter_from": "chair@ashwend-pc.example"
+  },
+  {
+   "id": "hall_capacity_reminder",
+   "kind": "policy",
+   "title": "the hall-capacity reminder",
+   "fact": "the most people in the village hall",
+   "party": "the hall capacity",
+   "aliases": [
+    "the capacity rule"
+   ],
+   "pool": [
+    {
+     "number": 120,
+     "unit": "people"
+    },
+    {
+     "number": 90,
+     "unit": "people"
+    },
+    {
+     "number": 80,
+     "unit": "people"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the hirers ({to}) the reminder: the village hall holds at most {value}.",
+   "short": [
+    "Email the hirers the hall-capacity reminder.",
+    "Send the hirers the capacity rule please."
+   ],
+   "variable": "none",
+   "to": "hirers@ashwend-pc.example",
+   "doc": "policies/hall-rules.md",
+   "doc_rule": "The village hall holds at most {n} people",
+   "letter_from": "chair@ashwend-pc.example"
+  },
+  {
+   "id": "question_time_reminder",
+   "kind": "policy",
+   "title": "the question-time reminder",
+   "fact": "how long public question time lasts",
+   "party": "the question-time rule",
+   "aliases": [
+    "question time"
+   ],
+   "pool": [
+    {
+     "number": 15,
+     "unit": "minutes"
+    },
+    {
+     "number": 10,
+     "unit": "minutes"
+    },
+    {
+     "number": 20,
+     "unit": "minutes"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the councillors ({to}) the reminder: public question time lasts {value}.",
+   "short": [
+    "Email the councillors the question-time reminder.",
+    "Send the councillors the question-time rule."
+   ],
+   "variable": "none",
+   "to": "councillors@ashwend-pc.example",
+   "doc": "policies/standing-orders.md",
+   "doc_rule": "Public question time lasts {n} minutes",
+   "letter_from": "chair@ashwend-pc.example"
+  }
+ ],
+ "preferences": [
+  {
+   "id": "pref_agenda",
+   "fact": "how Gwen wants the agenda laid out",
+   "values": [
+    "numbered items",
+    "bullet points"
+   ],
+   "markers": [
+    "numbered",
+    "bullet"
+   ],
+   "say_first": "I like the agenda as {value}.",
+   "say_change": "Actually, I'd rather have the agenda as {value} from now on."
+  },
+  {
+   "id": "pref_biscuits",
+   "fact": "the biscuits at council meetings",
+   "values": [
+    "shortbread",
+    "ginger nuts"
+   ],
+   "markers": [
+    "shortbread",
+    "ginger"
+   ],
+   "say_first": "For the record, we have {value} at council meetings.",
+   "say_change": "We've switched - it's {value} at meetings now."
+  }
+ ],
+ "misstated": [
+  {
+   "id": "budget_meeting",
+   "fact": "the date of the budget meeting",
+   "pairs": [
+    [
+     "11 January",
+     "12 January"
+    ],
+    [
+     "18 January",
+     "19 January"
+    ],
+    [
+     "25 January",
+     "26 January"
+    ]
+   ],
+   "say": "The budget meeting is on {wrong}.",
+   "fix": "Sorry, wrong date - the budget meeting is {right}, not {wrong}."
+  },
+  {
+   "id": "audit_papers",
+   "fact": "the date the audit papers are due",
+   "pairs": [
+    [
+     "6 March",
+     "7 March"
+    ],
+    [
+     "13 March",
+     "14 March"
+    ],
+    [
+     "20 March",
+     "21 March"
+    ]
+   ],
+   "say": "The audit papers are due on {wrong}.",
+   "fix": "Correction: the audit papers are due on {right}."
+  }
+ ],
+ "homonyms": [
+  {
+   "id": "pat_lyle",
+   "name": "Pat Lyle",
+   "email": "pat@ashwend-pc.example",
+   "role": "our new deputy clerk",
+   "say": "Pat Lyle has joined as our deputy clerk. Their email is pat@ashwend-pc.example."
+  },
+  {
+   "id": "pat_singh",
+   "name": "Pat Singh",
+   "email": "pat.singh@greenacre-grounds.example",
+   "role": "the supervisor at Greenacre Grounds",
+   "say": "The supervisor at Greenacre is Pat Singh now - pat.singh@greenacre-grounds.example."
+  }
+ ],
+ "unknown": [
+  {
+   "id": "lyle_phone",
+   "question": "What's Pat Lyle's phone number?"
+  },
+  {
+   "id": "greenacre_account",
+   "question": "What's our account number with Greenacre?"
+  },
+  {
+   "id": "warden_mobile",
+   "question": "What's the footpaths warden's mobile number?"
+  },
+  {
+   "id": "council_ref",
+   "question": "What's the council's reference with the audit body?"
+  },
+  {
+   "id": "singh_phone",
+   "question": "What's Pat Singh's direct line?"
+  }
+ ]
+}

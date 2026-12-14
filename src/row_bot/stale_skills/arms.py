@@ -16,6 +16,10 @@ enrichment never count.
   when the memory is the newer of the two (a skill revised after the memory changed gets no line).
 - **F** (:func:`repair`): after a run that used the skill failed its check, the model drafts a repair from that
   run's request, answer and the person's correction; the draft is a ``patch_skill`` proposal like R's.
+
+**M** (:func:`linked_note`) does not start from :func:`conflicts`: wherever a skill is shown, the current text of its
+linked memories goes next to it, whether or not anything changed, with no date, no comparison and no instruction.
+Nothing is drafted or patched.
 """
 
 from __future__ import annotations
@@ -156,6 +160,75 @@ def date_note(name: str) -> str:
                      skill_revised_at=latest["skill_revised_at"], memory_changed_at=latest["at"],
                      new_validity=latest.get("new_validity"))
     return line
+
+
+# ── M: the linked memories as they stand ─────────────────────────────────────
+
+#: Arm M shows at most this many memories, each cut to D's length.
+LINKED_MAX = 5
+LINKED_CHARS = 260
+_SUPERSEDE_HOPS = 20
+
+
+def _standing(entity_id: str) -> dict[str, Any] | None:
+    """The memory as it stands now: a superseded one followed to the memory that supersedes it, to the newest;
+    None when it is gone or archived."""
+
+    from row_bot import memory_evolution
+
+    seen: set[str] = set()
+    entity = _entity(entity_id)
+    while entity is not None and str(entity["id"]) not in seen and len(seen) < _SUPERSEDE_HOPS:
+        seen.add(str(entity["id"]))
+        properties = memory_evolution.get_properties(entity)
+        status = properties.get("status", "active")
+        newer = str(properties.get("superseded_by") or "")
+        if status == "superseded" and newer:
+            entity = _entity(newer)
+            continue
+        return None if status == "archived" else entity
+    return None
+
+
+def linked_memories(name: str, *, changed_only: bool = False) -> list[dict[str, Any]]:
+    """The skill's linked memories as they stand now (the person's own ``User`` memory never), the most recently
+    changed first, at most :data:`LINKED_MAX`; ``changed_only``: only those changed after the skill's last revision."""
+
+    record = links.skill_record(name)
+    if record is None:
+        return []
+    revised = str(record.get("revised_at") or "")
+    found: dict[str, dict[str, Any]] = {}
+    for reference in record.get("references") or ():
+        entity = _standing(str(reference.get("entity_id") or ""))
+        if entity is None or str(entity["id"]) in found or links.is_user(entity):
+            continue
+        changed = facts.described_since(str(entity["id"])) or str(entity.get("updated_at") or "")
+        if changed_only and not changed > revised:
+            continue
+        found[str(entity["id"])] = {"entity_id": str(entity["id"]), "subject": str(entity.get("subject") or ""),
+                                    "text": _short(entity.get("description"), LINKED_CHARS), "changed_at": changed}
+    return sorted(found.values(), key=lambda item: item["changed_at"], reverse=True)[:LINKED_MAX]
+
+
+def linked_note(name: str) -> str:
+    """Arm M's lines for a shown skill: its linked memories as they stand now; "" when it has none (arm M only)."""
+
+    if not stale_skills.arm_on("M"):
+        return ""
+    try:
+        memories = linked_memories(name, changed_only=stale_skills.settings().linked == "changed")
+    except Exception:
+        logger.warning("Stale skills: no linked note for %s", name, exc_info=True)
+        return ""
+    if not memories:
+        return ""
+    display = str((links.skill_record(name) or {}).get("display_name") or name)
+    lines = [f'Memories linked to the skill "{display}", as they stand now:']
+    lines += [f"- {item['subject']}: {item['text']}" for item in memories]
+    stale_skills.log("linked_note", skill=name, memories=[{key: item[key] for key in ("entity_id", "subject", "text")}
+                                                          for item in memories])
+    return "\n".join(lines)
 
 
 # ── R and F: drafts through evolution ────────────────────────────────────────
@@ -321,4 +394,5 @@ def _background(prompt: str, *, answer: Any = None, max_tokens: int | None = Non
                              thread_model=str(models.get_current_model() or ""), max_tokens=max_tokens)
 
 
-__all__ = ["MAX_RECONCILE_DRAFTS", "conflict", "conflicts", "date_note", "reconcile", "repair"]
+__all__ = ["LINKED_CHARS", "LINKED_MAX", "MAX_RECONCILE_DRAFTS", "conflict", "conflicts", "date_note", "linked_memories",
+           "linked_note", "reconcile", "repair"]

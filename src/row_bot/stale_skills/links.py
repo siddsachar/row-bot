@@ -99,7 +99,9 @@ def _contains_name(text: str, name: str) -> bool:
     return re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", text, re.IGNORECASE) is not None
 
 
-def _is_user(entity: dict[str, Any]) -> bool:
+def is_user(entity: dict[str, Any]) -> bool:
+    """Whether this is the person's own memory (``User``), which is never linked."""
+
     return " ".join(str(entity.get("subject") or "").lower().split()) == "user"
 
 
@@ -112,7 +114,7 @@ def _active(entity: dict[str, Any]) -> bool:
 def references(entity: dict[str, Any], text: str) -> list[dict[str, str]]:
     """How ``text`` (a skill's instructions) references ``entity``."""
 
-    if _is_user(entity) or not _active(entity):
+    if is_user(entity) or not _active(entity):
         return []
     found: list[dict[str, str]] = []
     subject = str(entity.get("subject") or "")
@@ -241,5 +243,5 @@ def skill_record(name: str) -> dict[str, Any] | None:
     return record
 
 
-__all__ = ["STORE", "TOKEN_KINDS", "entity_changed", "entity_removed", "link", "references", "skill_record",
+__all__ = ["STORE", "TOKEN_KINDS", "entity_changed", "entity_removed", "is_user", "link", "references", "skill_record",
            "skill_saved", "value_tokens"]

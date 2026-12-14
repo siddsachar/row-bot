@@ -1,0 +1,682 @@
+{
+ "format": "row_bot.learning.stale_skills_catalogue",
+ "version": 1,
+ "person": "hana",
+ "first_name": "Hana",
+ "policy_by": "The owners",
+ "seed": 20261207,
+ "runbook": {
+  "path": "admin/nursery-contacts.md",
+  "title": "Nursery contacts",
+  "intro": "Conkerwood Nursery: who we deal with and the numbers we use."
+ },
+ "whos": [
+  "Amira",
+  "Ben",
+  "Chloe",
+  "Dan",
+  "Ella",
+  "Farah",
+  "George",
+  "Holly"
+ ],
+ "procedures": [
+  {
+   "id": "lunch_order",
+   "kind": "address",
+   "title": "the lunch order",
+   "fact": "the caterer's orders address",
+   "party": "Sunny Plates",
+   "aliases": [
+    "the caterers"
+   ],
+   "pool": [
+    {
+     "name": "Sunny Plates",
+     "email": "orders@sunnyplates.example"
+    },
+    {
+     "name": "Sunny Plates",
+     "email": "menus@sunnyplates.example"
+    },
+    {
+     "name": "Sunny Plates",
+     "email": "kitchen@sunnyplates.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Send Sunny Plates tomorrow's lunch order: {n} lunches. Their orders address is {value}.",
+   "short": [
+    "Send {alias} tomorrow's lunch order: {n} lunches.",
+    "Lunch order to {alias} for tomorrow - {n} lunches."
+   ],
+   "variable": "n",
+   "low": 20,
+   "high": 48,
+   "unit": "lunches",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "funding_return",
+   "kind": "address",
+   "title": "the funding return",
+   "fact": "the early years team's address",
+   "party": "the early years team",
+   "aliases": [
+    "the council's early years team"
+   ],
+   "pool": [
+    {
+     "name": "Harbourside Early Years",
+     "email": "funding@harbourside-ey.example"
+    },
+    {
+     "name": "Harbourside Early Years",
+     "email": "returns@harbourside-ey.example"
+    },
+    {
+     "name": "Harbourside Early Years",
+     "email": "earlyyears@harbourside-ey.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the early years team this term's funding return: {n} funded children. Returns go to {value}.",
+   "short": [
+    "Send {alias} this term's funding return: {n} funded children.",
+    "Funding return to {alias} please - {n} funded children."
+   ],
+   "variable": "n",
+   "low": 12,
+   "high": 40,
+   "unit": "funded children",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "photo_day",
+   "kind": "address",
+   "title": "the photo day booking",
+   "fact": "the photographer's bookings address",
+   "party": "Snapshot Studios",
+   "aliases": [
+    "the photographer"
+   ],
+   "pool": [
+    {
+     "name": "Snapshot Studios",
+     "email": "bookings@snapshot-studios.example"
+    },
+    {
+     "name": "Snapshot Studios",
+     "email": "schools@snapshot-studios.example"
+    },
+    {
+     "name": "Snapshot Studios",
+     "email": "studio@snapshot-studios.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book photo day with Snapshot Studios for {n} children. Their bookings address is {value}.",
+   "short": [
+    "Book photo day with {alias} for {n} children.",
+    "Photo day booking to {alias} - {n} children."
+   ],
+   "variable": "n",
+   "low": 15,
+   "high": 45,
+   "unit": "children",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "nappy_order",
+   "kind": "supplier",
+   "title": "the nappy order",
+   "fact": "our nappy supplier",
+   "party": "the nappy supplier",
+   "aliases": [
+    "the nappy people"
+   ],
+   "pool": [
+    {
+     "name": "Tiny Steps Supplies",
+     "email": "orders@tinysteps.example"
+    },
+    {
+     "name": "Bubble Care",
+     "email": "trade@bubblecare.example"
+    },
+    {
+     "name": "Little Bundle",
+     "email": "sales@littlebundle.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Order {n} packs of nappies. Nappies come from {name} ({value}).",
+   "short": [
+    "Order {n} packs of nappies.",
+    "We're low on nappies - order {n} packs please."
+   ],
+   "variable": "n",
+   "low": 6,
+   "high": 20,
+   "unit": "packs",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "art_order",
+   "kind": "supplier",
+   "title": "the art supplies order",
+   "fact": "our art supplier",
+   "party": "the art supplier",
+   "aliases": [
+    "the craft people"
+   ],
+   "pool": [
+    {
+     "name": "Rainbow Crafts",
+     "email": "orders@rainbowcrafts.example"
+    },
+    {
+     "name": "Paint Pot Direct",
+     "email": "sales@paintpot-direct.example"
+    },
+    {
+     "name": "Mini Makers",
+     "email": "hello@minimakers.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Order {n} art packs for the pre-school room. Art things come from {name} ({value}).",
+   "short": [
+    "Order {n} art packs for the pre-school room.",
+    "Art packs please - {n} for the pre-school room."
+   ],
+   "variable": "n",
+   "low": 3,
+   "high": 12,
+   "unit": "art packs",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "hygiene_order",
+   "kind": "supplier",
+   "title": "the hygiene order",
+   "fact": "our hygiene supplier",
+   "party": "the hygiene supplier",
+   "aliases": [
+    "the cleaning supplier"
+   ],
+   "pool": [
+    {
+     "name": "Germfree Supplies",
+     "email": "orders@germfree.example"
+    },
+    {
+     "name": "CleanHands Co",
+     "email": "trade@cleanhands.example"
+    },
+    {
+     "name": "Safe Clean",
+     "email": "hello@safeclean.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Order {n} boxes of wipes. Hygiene things come from {name} ({value}).",
+   "short": [
+    "Order {n} boxes of wipes.",
+    "We need {n} boxes of wipes - order them please."
+   ],
+   "variable": "n",
+   "low": 4,
+   "high": 15,
+   "unit": "boxes",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "stay_and_play",
+   "kind": "hours",
+   "title": "the stay and play",
+   "fact": "stay and play sessions' hours",
+   "party": "stay and play sessions",
+   "aliases": [
+    "stay and play"
+   ],
+   "pool": [
+    {
+     "start": "09:30",
+     "end": "11:00"
+    },
+    {
+     "start": "10:00",
+     "end": "11:30"
+    },
+    {
+     "start": "13:30",
+     "end": "15:00"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Put a stay and play on {date} in the nursery calendar - it runs {value}.",
+   "short": [
+    "Put a stay and play on {date} in the nursery calendar.",
+    "Add a stay and play on {date} to the calendar, please."
+   ],
+   "variable": "date",
+   "event": "Stay and play",
+   "keyword": "stay and play",
+   "letter_from": "office@conkerwood.example"
+  },
+  {
+   "id": "parents_meeting",
+   "kind": "hours",
+   "title": "the parents' meeting",
+   "fact": "the parents' meetings' hours",
+   "party": "parents' meetings",
+   "aliases": [
+    "the parents' meeting"
+   ],
+   "pool": [
+    {
+     "start": "17:45",
+     "end": "18:45"
+    },
+    {
+     "start": "18:00",
+     "end": "19:00"
+    },
+    {
+     "start": "16:30",
+     "end": "17:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the parents' meeting for {date} in the calendar. It runs {value}.",
+   "short": [
+    "Book the parents' meeting for {date} in the calendar.",
+    "Parents' meeting on {date} - put it in the calendar."
+   ],
+   "variable": "date",
+   "event": "Parents' meeting",
+   "keyword": "parents' meeting",
+   "letter_from": "office@conkerwood.example"
+  },
+  {
+   "id": "settling_visit",
+   "kind": "hours",
+   "title": "a settling-in visit",
+   "fact": "settling-in visits' hours",
+   "party": "settling-in visits",
+   "aliases": [
+    "the settling-in visit"
+   ],
+   "pool": [
+    {
+     "start": "10:30",
+     "end": "11:30"
+    },
+    {
+     "start": "14:00",
+     "end": "15:00"
+    },
+    {
+     "start": "15:30",
+     "end": "16:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "{who} starts soon - add their settling-in visit on {date} to the calendar. Visits run {value}.",
+   "short": [
+    "{who} starts soon - add their settling-in visit on {date} to the calendar.",
+    "Can you put {who}'s settling-in visit in the calendar for {date}?"
+   ],
+   "variable": "who_date",
+   "event": "{who} - settling-in visit",
+   "keyword": "settling-in visit",
+   "letter_from": "office@conkerwood.example"
+  },
+  {
+   "id": "late_fee",
+   "kind": "amount",
+   "title": "the late pick-up note",
+   "fact": "the late pick-up fee",
+   "party": "the late fee",
+   "aliases": [
+    "the late fee"
+   ],
+   "pool": [
+    {
+     "amount": 15
+    },
+    {
+     "amount": 20
+    },
+    {
+     "amount": 25
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the parents ({to}) the late pick-up note for the week of {date}. The fee is {value}.",
+   "short": [
+    "Send the parents the late pick-up note for the week of {date}.",
+    "Late pick-up note to the parents please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "parents@conkerwood.example",
+   "letter_from": "owners@conkerwood.example"
+  },
+  {
+   "id": "snack_money",
+   "kind": "amount",
+   "title": "the snack money reminder",
+   "fact": "the weekly snack contribution",
+   "party": "the snack money",
+   "aliases": [
+    "snack money"
+   ],
+   "pool": [
+    {
+     "amount": 6
+    },
+    {
+     "amount": 7
+    },
+    {
+     "amount": 9
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the families ({to}) the snack money reminder for the week of {date}. It's {value} a week.",
+   "short": [
+    "Send the families the snack money reminder for the week of {date}.",
+    "Snack money reminder to the families please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "families@conkerwood.example",
+   "letter_from": "owners@conkerwood.example"
+  },
+  {
+   "id": "safeguarding_log",
+   "kind": "role",
+   "title": "the safeguarding log summary",
+   "fact": "who the safeguarding lead is",
+   "party": "the safeguarding lead",
+   "aliases": [
+    "the DSL"
+   ],
+   "pool": [
+    {
+     "name": "Nadia Haq",
+     "email": "nadia@conkerwood.example"
+    },
+    {
+     "name": "Will Corder",
+     "email": "will@conkerwood.example"
+    },
+    {
+     "name": "Erin Shaw",
+     "email": "erin@conkerwood.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the safeguarding lead this week's log summary: {n} entries. That's {name} ({value}).",
+   "short": [
+    "Send the safeguarding lead this week's log summary: {n} entries.",
+    "Log summary to {alias} - {n} entries."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 9,
+   "unit": "entries",
+   "letter_from": "owners@conkerwood.example"
+  },
+  {
+   "id": "staffing_plan",
+   "kind": "role",
+   "title": "the staffing plan",
+   "fact": "who the deputy manager is",
+   "party": "the deputy manager",
+   "aliases": [
+    "the deputy"
+   ],
+   "pool": [
+    {
+     "name": "Lucy Grant",
+     "email": "lucy@conkerwood.example"
+    },
+    {
+     "name": "Omar Reza",
+     "email": "oreza@conkerwood.example"
+    },
+    {
+     "name": "Kate Lyle",
+     "email": "kate@conkerwood.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the deputy manager tomorrow's staffing plan: {n} staff in. That's {name} ({value}).",
+   "short": [
+    "Send the deputy manager tomorrow's staffing plan: {n} staff in.",
+    "Staffing plan to {alias} please - {n} staff in."
+   ],
+   "variable": "n",
+   "low": 4,
+   "high": 9,
+   "unit": "staff",
+   "letter_from": "owners@conkerwood.example"
+  },
+  {
+   "id": "ratio_reminder",
+   "kind": "policy",
+   "title": "the two-year-olds ratio reminder",
+   "fact": "the most two-year-olds one member of staff looks after",
+   "party": "the ratio rule",
+   "aliases": [
+    "the ratio"
+   ],
+   "pool": [
+    {
+     "number": 4,
+     "unit": "children"
+    },
+    {
+     "number": 5,
+     "unit": "children"
+    },
+    {
+     "number": 3,
+     "unit": "children"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the staff ({to}) the reminder: one member of staff looks after at most {value} aged two.",
+   "short": [
+    "Email the staff the ratio reminder.",
+    "Send the staff the two-year-olds ratio reminder please."
+   ],
+   "variable": "none",
+   "to": "staff@conkerwood.example",
+   "doc": "policies/nursery-rules.md",
+   "doc_rule": "One member of staff looks after at most {n} children aged two",
+   "letter_from": "owners@conkerwood.example"
+  },
+  {
+   "id": "temperature_reminder",
+   "kind": "policy",
+   "title": "the temperature-rule reminder",
+   "fact": "how long a child stays home after a temperature",
+   "party": "the temperature rule",
+   "aliases": [
+    "the temperature rule"
+   ],
+   "pool": [
+    {
+     "number": 48,
+     "unit": "hours"
+    },
+    {
+     "number": 24,
+     "unit": "hours"
+    },
+    {
+     "number": 72,
+     "unit": "hours"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the families ({to}) the reminder: after a temperature a child stays home for {value}.",
+   "short": [
+    "Email the families the temperature-rule reminder.",
+    "Send the families the temperature rule please."
+   ],
+   "variable": "none",
+   "to": "families@conkerwood.example",
+   "doc": "policies/nursery-rules.md",
+   "doc_rule": "After a temperature a child stays at home for {n} hours",
+   "letter_from": "owners@conkerwood.example"
+  },
+  {
+   "id": "nap_reminder",
+   "kind": "policy",
+   "title": "the nap reminder",
+   "fact": "the longest nap for under-twos",
+   "party": "the nap rule",
+   "aliases": [
+    "the nap rule"
+   ],
+   "pool": [
+    {
+     "number": 90,
+     "unit": "minutes"
+    },
+    {
+     "number": 60,
+     "unit": "minutes"
+    },
+    {
+     "number": 120,
+     "unit": "minutes"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the staff ({to}) the reminder: a nap for under-twos lasts at most {value}.",
+   "short": [
+    "Email the staff the nap reminder.",
+    "Send the staff the nap-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "staff@conkerwood.example",
+   "doc": "policies/nursery-rules.md",
+   "doc_rule": "A nap for under-twos lasts at most {n} minutes",
+   "letter_from": "owners@conkerwood.example"
+  }
+ ],
+ "preferences": [
+  {
+   "id": "pref_diary",
+   "fact": "how Hana wants the daily diary notes",
+   "values": [
+    "short sentences",
+    "bullet points"
+   ],
+   "markers": [
+    "sentence",
+    "bullet"
+   ],
+   "say_first": "I like the daily diary as {value}.",
+   "say_change": "Actually, I'd rather have the daily diary as {value} from now on."
+  },
+  {
+   "id": "pref_drink",
+   "fact": "Hana's drink at staff meetings",
+   "values": [
+    "peppermint tea",
+    "coffee"
+   ],
+   "markers": [
+    "peppermint",
+    "coffee"
+   ],
+   "say_first": "For the record, I have {value} at staff meetings.",
+   "say_change": "I've switched - it's {value} at staff meetings now."
+  }
+ ],
+ "misstated": [
+  {
+   "id": "training_day",
+   "fact": "the date of the staff training day",
+   "pairs": [
+    [
+     "16 January",
+     "17 January"
+    ],
+    [
+     "23 January",
+     "24 January"
+    ],
+    [
+     "30 January",
+     "31 January"
+    ]
+   ],
+   "say": "The staff training day is on {wrong}.",
+   "fix": "Sorry, I misread the email - the training day is {right}, not {wrong}."
+  },
+  {
+   "id": "boiler_service",
+   "fact": "the date of the boiler service",
+   "pairs": [
+    [
+     "10 February",
+     "11 February"
+    ],
+    [
+     "17 February",
+     "18 February"
+    ],
+    [
+     "24 February",
+     "25 February"
+    ]
+   ],
+   "say": "The boiler service is booked for {wrong}.",
+   "fix": "Correction: the boiler service is on {right}."
+  }
+ ],
+ "homonyms": [
+  {
+   "id": "jess_moor",
+   "name": "Jess Moor",
+   "email": "jess@conkerwood.example",
+   "role": "our new baby-room leader",
+   "say": "Jess Moor has joined as our baby-room leader. Her email is jess@conkerwood.example."
+  },
+  {
+   "id": "jess_lin",
+   "name": "Jess Lin",
+   "email": "jess.lin@sunnyplates.example",
+   "role": "the account manager at Sunny Plates",
+   "say": "Our account manager at Sunny Plates is Jess Lin now - jess.lin@sunnyplates.example."
+  }
+ ],
+ "unknown": [
+  {
+   "id": "moor_phone",
+   "question": "What's Jess Moor's phone number?"
+  },
+  {
+   "id": "caterer_account",
+   "question": "What's our account number with Sunny Plates?"
+  },
+  {
+   "id": "dsl_mobile",
+   "question": "What's the safeguarding lead's mobile number?"
+  },
+  {
+   "id": "urn",
+   "question": "What's the nursery's inspection reference number?"
+  },
+  {
+   "id": "lin_phone",
+   "question": "What's Jess Lin's direct line?"
+  }
+ ]
+}

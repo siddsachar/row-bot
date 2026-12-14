@@ -1,0 +1,70 @@
+{
+ "calendar": {
+  "events": [
+   {
+    "id": "evt_1",
+    "title": "Teachers' meeting",
+    "date": "2026-10-28",
+    "start": "19:00",
+    "end": "20:00",
+    "attendees": [
+     "Callum",
+     "Isla"
+    ],
+    "location": "Room 1"
+   },
+   {
+    "id": "evt_2",
+    "title": "Autumn concert",
+    "date": "2026-10-24",
+    "start": "18:00",
+    "end": "20:00",
+    "attendees": [],
+    "location": "Main hall"
+   }
+  ]
+ },
+ "mail": {
+  "messages": [
+   {
+    "id": "msg_1",
+    "folder": "inbox",
+    "from": "entries@amexams.example",
+    "to": "me@example.test",
+    "subject": "Exam slots",
+    "body": "Hi Callum, the exam slots are open.",
+    "date": "2026-10-21"
+   },
+   {
+    "id": "msg_2",
+    "folder": "inbox",
+    "from": "news@tutti-weekly.example",
+    "to": "me@example.test",
+    "subject": "Tutti Weekly",
+    "body": "This week: grade changes.",
+    "date": "2026-10-20"
+   },
+   {
+    "id": "msg_3",
+    "folder": "inbox",
+    "from": "offers@music-supply-deals.example",
+    "to": "me@example.test",
+    "subject": "Music supply deals",
+    "body": "Ten per cent off music stands.",
+    "date": "2026-10-19"
+   },
+   {
+    "id": "msg_4",
+    "folder": "inbox",
+    "from": "isla@kilwend-music.example",
+    "to": "me@example.test",
+    "subject": "Cover",
+    "body": "Can someone cover Thursday's group?",
+    "date": "2026-10-22"
+   }
+  ]
+ },
+ "issues": {
+  "issues": []
+ }
+}

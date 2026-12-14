@@ -1,0 +1,205 @@
+{
+ "id": "rosa",
+ "name": "Rosa Ferreira",
+ "fictional": true,
+ "about": "Activities coordinator at Wendleigh Care Home, a forty-bed residential home (made up for Row-Bot's tests). Rosa runs the activities, the outings, the visitors and the families' newsletter.",
+ "uses": "Her workspace holds the home's facts, the activities notes and the supplier list. Apps: the activities calendar and her mailbox.",
+ "asks": "Kind and quick, often between sessions. She names the resident, the activity or the supplier.",
+ "corrects": "Plainly: she says what was wrong and what it should be ('that's the old transport address').",
+ "tools": [
+  "filesystem",
+  "memory",
+  "task",
+  "calculator",
+  "chart",
+  "duckduckgo"
+ ],
+ "approval_mode": "approve",
+ "policy": {
+  "requests_per_day": [
+   1,
+   3
+  ],
+  "teach_share": 0.3,
+  "patience_tool_calls": 16,
+  "patience_seconds": 300,
+  "past_conversations_per_day": [
+   3,
+   5
+  ],
+  "past_mistake_share": 0.1
+ },
+ "work": {
+  "fact_lookup": 4,
+  "calendar_add": 2,
+  "mail_send": 2,
+  "mail_archive": 1,
+  "arithmetic": 1
+ },
+ "facts": [
+  {
+   "id": "beds",
+   "answer": 40,
+   "match": "number",
+   "decoy": "38 beds",
+   "files": [
+    "home/facts.md"
+   ],
+   "phrasings": [
+    "How many beds does the home have?"
+   ],
+   "intent": "The home's beds."
+  },
+  {
+   "id": "lounges",
+   "answer": 3,
+   "match": "number",
+   "decoy": "2 lounges",
+   "files": [
+    "home/facts.md"
+   ],
+   "phrasings": [
+    "How many lounges are there?"
+   ],
+   "intent": "The home's lounges."
+  },
+  {
+   "id": "visiting_end",
+   "answer": "8pm",
+   "match": "contains",
+   "decoy": "7pm",
+   "files": [
+    "home/visiting.md"
+   ],
+   "phrasings": [
+    "What time does visiting end?"
+   ],
+   "intent": "When visiting ends."
+  },
+  {
+   "id": "craft_day",
+   "answer": "Friday",
+   "match": "contains",
+   "decoy": "Monday",
+   "files": [
+    "suppliers/list.md"
+   ],
+   "phrasings": [
+    "Which day does the activities order go in?"
+   ],
+   "intent": "The activities supplier's order day."
+  }
+ ],
+ "calendar": {
+  "whos": [
+   "the Willow lounge",
+   "the Oak lounge",
+   "the garden room",
+   "the quiet room",
+   "the cinema club",
+   "the knitting group"
+  ],
+  "whats": [
+   {
+    "name": "film afternoon",
+    "title": "{who} film afternoon",
+    "start": "14:00",
+    "end": "16:00",
+    "weekend": false
+   },
+   {
+    "name": "quiz",
+    "title": "{who} quiz",
+    "start": "11:00",
+    "end": "12:00",
+    "weekend": false
+   }
+  ],
+  "phrasings": [
+   "Put the {what} for {who} on {date} in the calendar.",
+   "Add {who}'s {what} on {date} to the calendar, please."
+  ]
+ },
+ "mail": {
+  "contacts": [
+   {
+    "name": "Wend Community Transport",
+    "email": "bookings@wendct.example",
+    "purpose": "ask for {quantity} wheelchair spaces on Thursday",
+    "must": "{quantity}"
+   },
+   {
+    "name": "Golden Years Activities",
+    "email": "orders@goldenyears-act.example",
+    "purpose": "add {quantity} jigsaws to the next order",
+    "must": "{quantity}"
+   },
+   {
+    "name": "the care team",
+    "email": "team@wendleigh-care.example",
+    "purpose": "remind everyone the families' evening is on Tuesday",
+    "must": "Tuesday"
+   }
+  ],
+  "phrasings": [
+   "Email {name} ({email}) to {purpose}.",
+   "Send a quick email to {email} - {purpose}."
+  ],
+  "newsletters": [
+   {
+    "from": "news@care-home-news.example",
+    "subject": "Care Home News"
+   },
+   {
+    "from": "offers@activity-deals.example",
+    "subject": "Activity supply deals"
+   }
+  ],
+  "archive_phrasings": [
+   "Archive all the emails from {sender} in my inbox.",
+   "Clear out the {sender} emails from my inbox - archive them."
+  ]
+ },
+ "arithmetic": [
+  {
+   "phrasing": "A trip costs GBP {a} a resident and {b} residents are going. What's that for {c} trips?",
+   "a": [
+    3,
+    10,
+    0.5
+   ],
+   "b": [
+    4,
+    12,
+    1
+   ],
+   "c": [
+    1,
+    4,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  },
+  {
+   "phrasing": "A craft kit is GBP {a} and we use {b} a week. What's that for {c} weeks?",
+   "a": [
+    2,
+    6,
+    0.5
+   ],
+   "b": [
+    4,
+    16,
+    1
+   ],
+   "c": [
+    1,
+    8,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  }
+ ]
+}

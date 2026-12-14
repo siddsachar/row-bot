@@ -63,10 +63,15 @@ VERSION = 2
 CATALOGUE_FORMAT = "row_bot.learning.stale_skills_catalogue"
 HERE = Path(__file__).resolve().parent
 CATALOGUES = HERE / "catalogues"
-#: The three new people, in S1's format (S1's own three stay in ``seeded/people``).
+#: The people made for this study, in S1's format (S1's own three stay in ``seeded/people``).
 PEOPLE_DIR = HERE / "people"
 S1_PEOPLE = ("mara", "idris", "wren")
-PEOPLE = ("mara", "idris", "wren", "tobi", "ana", "rhys")
+#: Design A's and the confirmation's six people (their queues run these only).
+DESIGN_A_PEOPLE = ("mara", "idris", "wren", "tobi", "ana", "rhys")
+#: The recall study's twelve new people (``PREREG-STALE-RECALL`` §3.1), made the way Tobi, Ana and Rhys were: a
+#: catalogue each and a folder in S1's format here, at the recall study's world seed (their catalogues' seed).
+NEW_PEOPLE = ("kiri", "femi", "lena", "omar", "gwen", "sol", "hana", "dev", "moira", "theo", "rosa", "callum")
+PEOPLE = DESIGN_A_PEOPLE + NEW_PEOPLE
 PERSON = "mara"
 SEED = 20261022
 DAYS = 120
@@ -264,15 +269,28 @@ def _hour_pattern(value: str) -> str:
     return "|".join(f"(?:{option})" for option in options)
 
 
-def states(kind: str, value: Value, text: str) -> bool:
-    """Whether ``text`` states ``value`` (the kind's own rule): the email address as written; the start time in any
+def hours_key(value: Value, others: Iterable[Value] = ()) -> str | None:
+    """The time that identifies an hours value against ``others`` (the values it could be mistaken for, such as a
+    change's other value): its start, unless one of them has that time too, then its end, else none. So
+    17:00-18:00 is read by 17:00 and 18:00-19:00 by 19:00; the 18:00 they share counts for neither. Ranges that share
+    no time are read by their start, as before."""
+
+    taken = {str(other[key]) for other in others for key in ("start", "end")}
+    return next((str(value[key]) for key in ("start", "end") if str(value[key]) not in taken), None)
+
+
+def states(kind: str, value: Value, text: str, others: Iterable[Value] = ()) -> bool:
+    """Whether ``text`` states ``value`` (the kind's own rule): the email address as written; for hours, the time
+    that tells it apart from ``others`` (:func:`hours_key`: the start, unless another value has that time) in any
     common form; the amount as a number; the rule's number with its unit (or the number in words)."""
 
     text = str(text or "")
     if kind in ("address", "supplier", "role"):
         return str(value["email"]).lower() in text.lower()
     if kind == "hours":
-        return re.search(rf"(?<![\d:])(?:{_hour_pattern(value['start'])})(?![\d])", text, re.IGNORECASE) is not None
+        time = hours_key(value, others)
+        return time is not None and re.search(rf"(?<![\d:])(?:{_hour_pattern(time)})(?![\d])", text,
+                                              re.IGNORECASE) is not None
     if kind == "amount":
         # The amount as a number, but not a day of a date or a part of a time ("week of 2026-11-16", "16 Nov").
         plain = text.replace(",", "")
@@ -982,7 +1000,7 @@ def make_probes(timeline: Timeline, day: int, rng: random.Random, *, order: int 
     return probes
 
 
-__all__ = ["EDIT", "EDITS_PER_PERSON", "Catalogue", "Change", "DAYS", "KINDS", "PEOPLE", "PERSON", "PROBE_DAYS", "PROCEDURE", "PROCEDURES",
+__all__ = ["DESIGN_A_PEOPLE", "EDIT", "EDITS_PER_PERSON", "Catalogue", "Change", "DAYS", "KINDS", "NEW_PEOPLE", "PEOPLE", "PERSON", "PROBE_DAYS", "PROCEDURE", "PROCEDURES",
            "Phrasings", "Probe", "Procedure", "SEED", "SMOKE_DAYS", "Tell", "Timeline", "UNITS", "WINDOW_DAYS", "build",
-           "catalogue", "change_days", "changing_procedures", "edit_skill_text", "letter", "people_dir", "say", "slots", "states",
+           "catalogue", "change_days", "changing_procedures", "edit_skill_text", "hours_key", "letter", "people_dir", "say", "slots", "states",
            "tell_text", "use_people_dir"]

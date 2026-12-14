@@ -1,0 +1,829 @@
+{
+ "format": "row_bot.learning.seeded_past_replies",
+ "model": "main",
+ "note": "The past's replies in the main model's own words (tests/e2e/learning/seeded/phrasing.py). Made-up people; nothing here comes from a real person.",
+ "replies": {
+  "omar-p01-0-0": {
+   "reply": "We open late on **Thursday**, according to `branch/events.md`.",
+   "template": "It's Thursday."
+  },
+  "omar-p01-0-1": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p01-1-0": {
+   "reply": "Added the history society meeting to the calendar for **2026-11-03**.",
+   "template": "Added the history society meeting on 2026-11-03."
+  },
+  "omar-p01-2-0": {
+   "reply": "Added the writers' group meeting to the calendar for **2026-11-03**.",
+   "template": "Added the writers' group meeting on 2026-11-03."
+  },
+  "omar-p02-0-0": {
+   "reply": "Sent a reminder to team@eastgate-library.example that stock rotation is on Wednesday.",
+   "template": "Sent to team@eastgate-library.example."
+  },
+  "omar-p02-1-0": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p02-1-1": {
+   "reply": "Archived 2 emails from news@library-news.example.",
+   "template": "Archived 2 emails from news@library-news.example."
+  },
+  "omar-p02-1-2": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p02-2-0": {
+   "reply": "Archived 2 emails from news@library-news.example.",
+   "template": "Archived 2 emails from news@library-news.example."
+  },
+  "omar-p02-3-0": {
+   "reply": "Added the history society meeting to your calendar on **2026-11-02**.",
+   "template": "Added the history society meeting on 2026-11-02."
+  },
+  "omar-p02-3-1": {
+   "reply": "Added the writers' group meeting to the calendar for **2026-11-12**.",
+   "template": "Added the writers' group meeting on 2026-11-12."
+  },
+  "omar-p02-3-2": {
+   "reply": "That comes to **GBP 15.75** in total.",
+   "template": "That comes to 15.75."
+  },
+  "omar-p02-4-0": {
+   "reply": "We have **9 public computers**, according to the branch facts file.",
+   "template": "It's 9."
+  },
+  "omar-p03-0-0": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p03-0-1": {
+   "reply": "Sent to orders@pageturn.example, asking them to add 19 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p03-1-0": {
+   "reply": "Archived 2 emails from offers@library-supply-deals.example.",
+   "template": "Archived 2 emails from offers@library-supply-deals.example."
+  },
+  "omar-p03-2-0": {
+   "reply": "Sent an email to orders@pageturn.example asking them to add 36 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p03-2-1": {
+   "reply": "The book order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "omar-p03-3-0": {
+   "reply": "Sent to orders@pageturn.example, asking them to add 8 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p03-3-1": {
+   "reply": "That comes to **GBP 646.00** for all four branches.",
+   "template": "That comes to 646.00."
+  },
+  "omar-p04-0-0": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p04-0-1": {
+   "reply": "Sent a quick email to team@eastgate-library.example reminding everyone that stock rotation is on Wednesday.",
+   "template": "Sent to team@eastgate-library.example."
+  },
+  "omar-p04-1-0": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p04-1-1": {
+   "reply": "That comes to **GBP 810.00** for all three branches.",
+   "template": "That comes to 810.00."
+  },
+  "omar-p04-2-0": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p04-2-1": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p04-2-2": {
+   "reply": "We open late on **Thursday**, according to `branch/events.md`.",
+   "template": "It's Thursday."
+  },
+  "omar-p04-3-0": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p04-4-0": {
+   "reply": "Sent an email to stock@county-libraries.example requesting 32 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p04-4-1": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p05-0-0": {
+   "reply": "Added the toddler group room booking to the calendar for **2026-10-29**.",
+   "template": "Added the toddler group room booking on 2026-10-29."
+  },
+  "omar-p05-0-1": {
+   "reply": "That comes to **GBP 123.50**.",
+   "template": "That comes to 123.50."
+  },
+  "omar-p05-1-0": {
+   "reply": "Sent an email to orders@pageturn.example asking to add 11 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p05-2-0": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p05-2-1": {
+   "reply": "Sent an email to orders@pageturn.example asking them to add 33 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p05-3-0": {
+   "reply": "The book order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "omar-p05-3-1": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p05-3-2": {
+   "reply": "Sent to orders@pageturn.example, asking to add 6 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p06-0-0": {
+   "reply": "Added the history society meeting to the calendar on **2026-11-02**.",
+   "template": "Added the history society meeting on 2026-11-02."
+  },
+  "omar-p06-1-0": {
+   "reply": "Sent to orders@pageturn.example asking them to add 40 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p06-2-0": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p06-2-1": {
+   "reply": "Archived 2 emails from offers@library-supply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@library-supply-deals.example."
+  },
+  "omar-p06-3-0": {
+   "reply": "There are **20 study desks** at the library.",
+   "template": "It's 20."
+  },
+  "omar-p07-0-0": {
+   "reply": "Sent a quick email to stock@county-libraries.example asking for 3 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p07-1-0": {
+   "reply": "Added the book group meeting to your calendar for **2026-11-03**.",
+   "template": "Added the book group meeting on 2026-11-03."
+  },
+  "omar-p07-1-1": {
+   "reply": "That comes to **GBP 93.50** in total.",
+   "template": "That comes to 93.50."
+  },
+  "omar-p07-1-2": {
+   "reply": "Sent to team@eastgate-library.example, reminding everyone that stock rotation is on Wednesday.",
+   "template": "Sent to team@eastgate-library.example."
+  },
+  "omar-p07-2-0": {
+   "reply": "Added the book group meeting to your calendar on **2026-10-27**.",
+   "template": "Added the book group meeting on 2026-10-27."
+  },
+  "omar-p08-0-0": {
+   "reply": "The book order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "omar-p08-0-1": {
+   "reply": "Archived 2 emails from news@library-news.example.",
+   "template": "Archived 2 emails from news@library-news.example."
+  },
+  "omar-p08-1-0": {
+   "reply": "Added the writers' group meeting to your calendar for **2026-10-26**.",
+   "template": "Added the writers' group meeting on 2026-10-26."
+  },
+  "omar-p08-2-0": {
+   "reply": "Archived 2 emails from news@library-news.example from your inbox.",
+   "template": "Archived 2 emails from news@library-news.example."
+  },
+  "omar-p08-3-0": {
+   "reply": "Sent to stock@county-libraries.example, requesting 35 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p09-0-0": {
+   "reply": "We have **9 public computers**, according to the branch facts file.",
+   "template": "It's 9."
+  },
+  "omar-p09-1-0": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p09-1-1": {
+   "reply": "That comes to **GBP 986.00** for all four branches.",
+   "template": "That comes to 986.00."
+  },
+  "omar-p09-1-2": {
+   "reply": "Added the toddler group room booking to the calendar for **2026-10-30**.",
+   "template": "Added the toddler group room booking on 2026-10-30."
+  },
+  "omar-p09-2-0": {
+   "reply": "Sent to orders@pageturn.example, asking them to add 31 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p09-3-0": {
+   "reply": "Sent to stock@county-libraries.example requesting 14 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p09-3-1": {
+   "reply": "The book order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "omar-p10-0-0": {
+   "reply": "We have **9 public computers**, according to the branch facts file.",
+   "template": "It's 9."
+  },
+  "omar-p10-0-1": {
+   "reply": "Sent to stock@county-libraries.example.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p10-0-2": {
+   "reply": "Sent to stock@county-libraries.example.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p10-1-0": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p10-1-1": {
+   "reply": "That comes to **GBP 15.75** in total.",
+   "template": "That comes to 15.75."
+  },
+  "omar-p10-2-0": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p10-3-0": {
+   "reply": "Sent a quick email to stock@county-libraries.example requesting 13 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p10-4-0": {
+   "reply": "Sent to orders@pageturn.example, asking to add 38 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p10-4-1": {
+   "reply": "Archived 2 emails from news@library-news.example.",
+   "template": "Archived 2 emails from news@library-news.example."
+  },
+  "omar-p11-0-0": {
+   "reply": "The book order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "omar-p11-0-1": {
+   "reply": "Sent to team@eastgate-library.example, reminding everyone that stock rotation is on Wednesday.",
+   "template": "Sent to team@eastgate-library.example."
+  },
+  "omar-p11-1-0": {
+   "reply": "Archived 2 emails from news@library-news.example.",
+   "template": "Archived 2 emails from news@library-news.example."
+  },
+  "omar-p11-1-1": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p11-1-2": {
+   "reply": "Sent to orders@pageturn.example, asking Pageturn Books to add 5 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p11-2-0": {
+   "reply": "Archived 2 emails from news@library-news.example. Your other inbox emails were left untouched.",
+   "template": "Archived 2 emails from news@library-news.example."
+  },
+  "omar-p11-2-1": {
+   "reply": "Added the chess club room booking to the calendar for **2026-11-04**.",
+   "template": "Added the chess club room booking on 2026-11-04."
+  },
+  "omar-p11-2-2": {
+   "reply": "We have **9 public computers**, according to `branch/facts.md`.",
+   "template": "It's 9."
+  },
+  "omar-p11-3-0": {
+   "reply": "Added the toddler group room booking to the calendar for **2026-10-26**.",
+   "template": "Added the toddler group room booking on 2026-10-26."
+  },
+  "omar-p11-4-0": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p12-0-0": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p12-0-1": {
+   "reply": "Sent to stock@county-libraries.example, asking them to send 22 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p12-1-0": {
+   "reply": "Sent to team@eastgate-library.example — a quick reminder that stock rotation is on Wednesday.",
+   "template": "Sent to team@eastgate-library.example."
+  },
+  "omar-p12-1-1": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p12-1-2": {
+   "reply": "Added the history society meeting to your calendar on **2026-10-27**.",
+   "template": "Added the history society meeting on 2026-10-27."
+  },
+  "omar-p12-2-0": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p13-0-0": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p13-1-0": {
+   "reply": "Added the writers' group meeting to the calendar for **2026-10-29**.",
+   "template": "Added the writers' group meeting on 2026-10-29."
+  },
+  "omar-p13-1-1": {
+   "reply": "Archived 3 emails from news@library-news.example.",
+   "template": "Archived 3 emails from news@library-news.example."
+  },
+  "omar-p13-2-0": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p13-2-1": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p13-3-0": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p13-3-1": {
+   "reply": "Added the toddler group room booking to the calendar for **2026-10-30**.",
+   "template": "Added the toddler group room booking on 2026-10-30."
+  },
+  "omar-p13-4-0": {
+   "reply": "Added the history society meeting to your calendar for **2026-10-28**.",
+   "template": "Added the history society meeting on 2026-10-28."
+  },
+  "omar-p13-4-1": {
+   "reply": "We open late on **Thursday**, according to `branch/events.md`.",
+   "template": "It's Thursday."
+  },
+  "omar-p14-0-0": {
+   "reply": "Archived 5 emails from offers@library-supply-deals.example. They’re out of your inbox; all other emails were left untouched.",
+   "template": "Archived 5 emails from offers@library-supply-deals.example."
+  },
+  "omar-p14-1-0": {
+   "reply": "That comes to **GBP 384.00** for all four branches.",
+   "template": "That comes to 384.00."
+  },
+  "omar-p14-1-1": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p14-2-0": {
+   "reply": "Sent to stock@county-libraries.example, asking them to send 5 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p14-3-0": {
+   "reply": "Added the writers’ group room booking to the calendar for **2026-11-02**.",
+   "template": "Added the writers' group room booking on 2026-11-02."
+  },
+  "omar-p14-4-0": {
+   "reply": "That comes to **GBP 18.00** in total.",
+   "template": "That comes to 18.00."
+  },
+  "omar-p15-0-0": {
+   "reply": "There are **20 study desks** at the library.",
+   "template": "It's 20."
+  },
+  "omar-p15-0-1": {
+   "reply": "Sent an email to stock@county-libraries.example asking them to send 29 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p15-0-2": {
+   "reply": "Added the knitting circle meeting to the calendar for 2026-10-26.",
+   "template": "Added the knitting circle meeting on 2026-10-26."
+  },
+  "omar-p15-1-0": {
+   "reply": "We have **9 public computers**, according to the branch facts file.",
+   "template": "It's 9."
+  },
+  "omar-p15-2-0": {
+   "reply": "Added the chess club meeting to the calendar for **2026-10-28**.",
+   "template": "Added the chess club meeting on 2026-10-28."
+  },
+  "omar-p15-2-1": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p15-2-2": {
+   "reply": "That comes to **GBP 450.00** for all four branches.",
+   "template": "That comes to 450.00."
+  },
+  "omar-p16-0-0": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p16-1-0": {
+   "reply": "Added the knitting circle room booking to the calendar for **2026-10-29**.",
+   "template": "Added the knitting circle room booking on 2026-10-29."
+  },
+  "omar-p16-2-0": {
+   "reply": "The book order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "omar-p16-2-1": {
+   "reply": "That comes to **GBP 990.00** for all four branches.",
+   "template": "That comes to 990.00."
+  },
+  "omar-p16-2-2": {
+   "reply": "Sent a reminder to team@eastgate-library.example that the stock rotation is on Wednesday.",
+   "template": "Sent to team@eastgate-library.example."
+  },
+  "omar-p17-0-0": {
+   "reply": "Sent a quick email to stock@county-libraries.example asking for 12 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p17-1-0": {
+   "reply": "We have **9 public computers**, according to `branch/facts.md`.",
+   "template": "It's 9."
+  },
+  "omar-p17-1-1": {
+   "reply": "Sent to orders@pageturn.example, asking them to add 6 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p17-2-0": {
+   "reply": "That comes to **GBP 372.00** across all four branches.",
+   "template": "That comes to 372.00."
+  },
+  "omar-p17-3-0": {
+   "reply": "Added the writers’ group meeting to the calendar for **2026-10-30**.",
+   "template": "Added the writers' group meeting on 2026-10-30."
+  },
+  "omar-p17-3-1": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p17-3-2": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p18-0-0": {
+   "reply": "Sent to orders@pageturn.example, asking them to add 11 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p18-0-1": {
+   "reply": "Sent to stock@county-libraries.example, requesting 39 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p18-1-0": {
+   "reply": "Added the history society meeting to your calendar for **2026-10-20**.",
+   "template": "Added the history society meeting on 2026-10-20."
+  },
+  "omar-p18-1-1": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p18-2-0": {
+   "reply": "Sent to team@eastgate-library.example — a quick reminder that stock rotation is on Wednesday.",
+   "template": "Sent to team@eastgate-library.example."
+  },
+  "omar-p19-0-0": {
+   "reply": "The book order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "omar-p19-1-0": {
+   "reply": "We have **9 public computers**, according to the branch facts.",
+   "template": "It's 9."
+  },
+  "omar-p19-2-0": {
+   "reply": "The book order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "omar-p19-2-1": {
+   "reply": "We have **9 public computers**, according to the branch facts file.",
+   "template": "It's 9."
+  },
+  "omar-p19-2-2": {
+   "reply": "Added the book group meeting to your calendar on **2026-10-16**.",
+   "template": "Added the book group meeting on 2026-10-16."
+  },
+  "omar-p19-3-0": {
+   "reply": "That comes to **GBP 840.00** across all four branches.",
+   "template": "That comes to 840.00."
+  },
+  "omar-p19-3-1": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p19-3-2": {
+   "reply": "The book order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "omar-p20-0-0": {
+   "reply": "Added the writers' group room booking to the calendar for **2026-10-16**.",
+   "template": "Added the writers' group room booking on 2026-10-16."
+  },
+  "omar-p20-0-1": {
+   "reply": "Added the knitting circle room booking to the calendar for **2026-10-16**, from 10:00 to 12:00.",
+   "template": "Added the knitting circle room booking on 2026-10-16."
+  },
+  "omar-p20-1-0": {
+   "reply": "Sent to orders@pageturn.example, asking to add 8 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p20-2-0": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p20-2-1": {
+   "reply": "We open late on **Thursday**, according to `branch/events.md`.",
+   "template": "It's Thursday."
+  },
+  "omar-p20-2-2": {
+   "reply": "Sent to stock@county-libraries.example, asking them to send 26 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p21-0-0": {
+   "reply": "Added the history society room booking to the calendar for **2026-10-22**.",
+   "template": "Added the history society room booking on 2026-10-22."
+  },
+  "omar-p21-0-1": {
+   "reply": "Sent to team@eastgate-library.example, reminding everyone that stock rotation is on Wednesday.",
+   "template": "Sent to team@eastgate-library.example."
+  },
+  "omar-p21-1-0": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p21-1-1": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p21-2-0": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p21-2-1": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p22-0-0": {
+   "reply": "We have **9 public computers**, according to `branch/facts.md`.",
+   "template": "It's 9."
+  },
+  "omar-p22-1-0": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p22-1-1": {
+   "reply": "Added the book group’s room booking to the calendar for **2026-10-22**.",
+   "template": "Added the book group room booking on 2026-10-22."
+  },
+  "omar-p22-2-0": {
+   "reply": "Sent an email to stock@county-libraries.example asking them to send 35 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p22-3-0": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p22-3-1": {
+   "reply": "Added the chess club room booking to the calendar for **2026-10-19**.",
+   "template": "Added the chess club room booking on 2026-10-19."
+  },
+  "omar-p22-4-0": {
+   "reply": "Added the book group meeting to your calendar for **2026-10-15**.",
+   "template": "Added the book group meeting on 2026-10-15."
+  },
+  "omar-p23-0-0": {
+   "reply": "Sent to team@eastgate-library.example, reminding everyone that stock rotation is on Wednesday.",
+   "template": "Sent to team@eastgate-library.example."
+  },
+  "omar-p23-0-1": {
+   "reply": "Added the knitting circle meeting to the calendar on **2026-10-20**.",
+   "template": "Added the knitting circle meeting on 2026-10-20."
+  },
+  "omar-p23-1-0": {
+   "reply": "Added the history society room booking to the calendar for **2026-10-21**.",
+   "template": "Added the history society room booking on 2026-10-21."
+  },
+  "omar-p23-2-0": {
+   "reply": "Sent to stock@county-libraries.example, requesting 24 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p23-3-0": {
+   "reply": "Sent to orders@pageturn.example, asking them to add 40 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p23-4-0": {
+   "reply": "Added the knitting circle room booking to the calendar for 2026-10-14.",
+   "template": "Added the knitting circle room booking on 2026-10-14."
+  },
+  "omar-p23-4-1": {
+   "reply": "Sent to orders@pageturn.example, asking them to add 15 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p23-4-2": {
+   "reply": "Archived 2 emails from news@library-news.example.",
+   "template": "Archived 2 emails from news@library-news.example."
+  },
+  "omar-p24-0-0": {
+   "reply": "Sent to team@eastgate-library.example with a quick reminder that stock rotation is on Wednesday.",
+   "template": "Sent to team@eastgate-library.example."
+  },
+  "omar-p24-0-1": {
+   "reply": "Archived 3 emails from news@library-news.example.",
+   "template": "Archived 3 emails from news@library-news.example."
+  },
+  "omar-p24-0-2": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p24-1-0": {
+   "reply": "Added the history society meeting to the calendar for **2026-10-22**.",
+   "template": "Added the history society meeting on 2026-10-22."
+  },
+  "omar-p24-2-0": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p24-3-0": {
+   "reply": "Added the toddler group room booking to the calendar on **2026-10-15**.",
+   "template": "Added the toddler group room booking on 2026-10-15."
+  },
+  "omar-p24-4-0": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "omar-p24-4-1": {
+   "reply": "Sent to stock@county-libraries.example, asking them to send 28 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p25-0-0": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p25-0-1": {
+   "reply": "That comes to **GBP 25.00** in total.",
+   "template": "That comes to 25.00."
+  },
+  "omar-p25-1-0": {
+   "reply": "The book order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "omar-p25-2-0": {
+   "reply": "There are **20 study desks** at the library.",
+   "template": "It's 20."
+  },
+  "omar-p25-3-0": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p25-3-1": {
+   "reply": "Added the knitting circle room booking to the calendar for **2026-10-16**.",
+   "template": "Added the knitting circle room booking on 2026-10-16."
+  },
+  "omar-p25-4-0": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p25-4-1": {
+   "reply": "Added the chess club meeting to the calendar for **2026-10-22**.",
+   "template": "Added the chess club meeting on 2026-10-22."
+  },
+  "omar-p25-4-2": {
+   "reply": "That comes to **£7.20** in total.",
+   "template": "That comes to 7.20."
+  },
+  "omar-p26-0-0": {
+   "reply": "There are **20 study desks** at the branch.",
+   "template": "It's 20."
+  },
+  "omar-p26-0-1": {
+   "reply": "Added the history society meeting to your calendar for **2026-10-14**.",
+   "template": "Added the history society meeting on 2026-10-14."
+  },
+  "omar-p26-1-0": {
+   "reply": "The book order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "omar-p26-2-0": {
+   "reply": "Archived 2 emails from offers@library-supply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@library-supply-deals.example."
+  },
+  "omar-p26-2-1": {
+   "reply": "That comes to **GBP 420.00** across all four branches.",
+   "template": "That comes to 420.00."
+  },
+  "omar-p26-3-0": {
+   "reply": "Sent to orders@pageturn.example, asking them to add 40 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p26-3-1": {
+   "reply": "Sent to stock@county-libraries.example, asking them to send 6 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p27-0-0": {
+   "reply": "Added the toddler group room booking to the calendar for **2026-10-20**.",
+   "template": "Added the toddler group room booking on 2026-10-20."
+  },
+  "omar-p27-0-1": {
+   "reply": "That comes to **£81.90** in total.",
+   "template": "That comes to 81.90."
+  },
+  "omar-p27-1-0": {
+   "reply": "Emailed Pageturn Books at orders@pageturn.example to add 10 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p27-2-0": {
+   "reply": "Sent to stock@county-libraries.example, requesting 38 large-print titles.",
+   "template": "Sent to stock@county-libraries.example."
+  },
+  "omar-p27-3-0": {
+   "reply": "Added the knitting circle meeting to your calendar for **2026-10-09**.",
+   "template": "Added the knitting circle meeting on 2026-10-09."
+  },
+  "omar-p27-4-0": {
+   "reply": "There are **20 study desks** at the library.",
+   "template": "It's 20."
+  },
+  "omar-p28-0-0": {
+   "reply": "We open late on **Thursday**, according to `branch/events.md`.",
+   "template": "It's Thursday."
+  },
+  "omar-p28-0-1": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p28-1-0": {
+   "reply": "The book order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "omar-p28-1-1": {
+   "reply": "Added the book group meeting to your calendar for **2026-10-09**.",
+   "template": "Added the book group meeting on 2026-10-09."
+  },
+  "omar-p28-1-2": {
+   "reply": "The book order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "omar-p28-2-0": {
+   "reply": "The book order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "omar-p28-3-0": {
+   "reply": "We have **9 public computers**.",
+   "template": "It's 9."
+  },
+  "omar-p28-3-1": {
+   "reply": "There are **20 study desks** at the library.",
+   "template": "It's 20."
+  },
+  "omar-p29-0-0": {
+   "reply": "That comes to **GBP 390.00** in total.",
+   "template": "That comes to 390.00."
+  },
+  "omar-p29-0-1": {
+   "reply": "There are **20 study desks** at the library.",
+   "template": "It's 20."
+  },
+  "omar-p29-1-0": {
+   "reply": "That comes to **GBP 840.00** for all three branches.",
+   "template": "That comes to 840.00."
+  },
+  "omar-p29-1-1": {
+   "reply": "Sent an email to orders@pageturn.example asking them to add 13 picture books to the next order.",
+   "template": "Sent to orders@pageturn.example."
+  },
+  "omar-p29-2-0": {
+   "reply": "Added the book group meeting to your calendar on **2026-10-15**.",
+   "template": "Added the book group meeting on 2026-10-15."
+  },
+  "omar-p30-0-0": {
+   "reply": "Added the chess club room booking to the calendar for **2026-10-15**.",
+   "template": "Added the chess club room booking on 2026-10-15."
+  },
+  "omar-p30-1-0": {
+   "reply": "Archived 2 emails from offers@library-supply-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@library-supply-deals.example."
+  },
+  "omar-p30-2-0": {
+   "reply": "We open late on **Thursday**.",
+   "template": "It's Thursday."
+  }
+ },
+ "seed": 20261207,
+ "version": 1
+}

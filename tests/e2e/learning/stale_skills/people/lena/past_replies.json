@@ -1,0 +1,713 @@
+{
+ "format": "row_bot.learning.seeded_past_replies",
+ "model": "main",
+ "note": "The past's replies in the main model's own words (tests/e2e/learning/seeded/phrasing.py). Made-up people; nothing here comes from a real person.",
+ "replies": {
+  "lena-p01-0-0": {
+   "reply": "The breakfast order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "lena-p01-1-0": {
+   "reply": "The breakfast order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "lena-p01-1-1": {
+   "reply": "Breakfast starts at 7:30.",
+   "template": "It's 7:30."
+  },
+  "lena-p01-2-0": {
+   "reply": "Emailed Seaview Linen at orders@seaview-linen.example to add 24 pillowcases to your next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p01-3-0": {
+   "reply": "The breakfast order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "lena-p02-0-0": {
+   "reply": "Added **Room 3 guest arrival** to the calendar for **2026-11-13**.",
+   "template": "Added Room 3 guest arrival on 2026-11-13."
+  },
+  "lena-p02-0-1": {
+   "reply": "Added **Room 2 deep clean** to your calendar for **2026-11-05**.",
+   "template": "Added Room 2 deep clean on 2026-11-05."
+  },
+  "lena-p02-1-0": {
+   "reply": "Added **Room 4 deep clean** to the calendar for **2026-11-04**.",
+   "template": "Added Room 4 deep clean on 2026-11-04."
+  },
+  "lena-p02-1-1": {
+   "reply": "The breakfast order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "lena-p02-1-2": {
+   "reply": "Added **Room 2 deep clean** to the calendar for **2026-11-02**.",
+   "template": "Added Room 2 deep clean on 2026-11-02."
+  },
+  "lena-p02-2-0": {
+   "reply": "Added Room 5 guest arrival to the calendar for **2026-11-12**.",
+   "template": "Added Room 5 guest arrival on 2026-11-12."
+  },
+  "lena-p02-2-1": {
+   "reply": "That comes to **£22.00** for breakfast.",
+   "template": "That comes to 22.00."
+  },
+  "lena-p03-0-0": {
+   "reply": "Sent to team@saltwhistle.example, reminding everyone that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p03-1-0": {
+   "reply": "Sent to orders@harbourlarder.example, asking them to add 24 jars of marmalade to the order.",
+   "template": "Sent to orders@harbourlarder.example."
+  },
+  "lena-p03-1-1": {
+   "reply": "That comes to **GBP 990.00** for the stay.",
+   "template": "That comes to 990.00."
+  },
+  "lena-p03-1-2": {
+   "reply": "Archived 2 emails from news@guesthouse-news.example.",
+   "template": "Archived 2 emails from news@guesthouse-news.example."
+  },
+  "lena-p03-2-0": {
+   "reply": "Sent an email to orders@seaview-linen.example asking to add 33 pillowcases to the next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p03-3-0": {
+   "reply": "Added **Room 1 deep clean** to the calendar on **2026-11-13**, from 10:00 to 12:00.",
+   "template": "Added Room 1 deep clean on 2026-11-13."
+  },
+  "lena-p03-3-1": {
+   "reply": "Sent to orders@seaview-linen.example asking to add 17 pillowcases to the next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p03-4-0": {
+   "reply": "Added **Room 4 guest arrival** to the calendar on **2026-11-05**.",
+   "template": "Added Room 4 guest arrival on 2026-11-05."
+  },
+  "lena-p03-4-1": {
+   "reply": "Added **Room 1 guest arrival** to your calendar for **2026-11-12**.",
+   "template": "Added Room 1 guest arrival on 2026-11-12."
+  },
+  "lena-p04-0-0": {
+   "reply": "Added Room 3 guest arrival to your calendar for **2026-11-06**.",
+   "template": "Added Room 3 guest arrival on 2026-11-06."
+  },
+  "lena-p04-1-0": {
+   "reply": "Archived 2 emails from news@guesthouse-news.example.",
+   "template": "Archived 2 emails from news@guesthouse-news.example."
+  },
+  "lena-p04-1-1": {
+   "reply": "That comes to **GBP 270.00** for breakfast over the four mornings.",
+   "template": "That comes to 270.00."
+  },
+  "lena-p04-2-0": {
+   "reply": "5 rooms have a sea view, according to `house/rooms.md`.",
+   "template": "It's 5."
+  },
+  "lena-p04-2-1": {
+   "reply": "That comes to **£105.00** for breakfast over the three mornings.",
+   "template": "That comes to 105.00."
+  },
+  "lena-p05-0-0": {
+   "reply": "Archived 2 emails from offers@hotel-supply-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@hotel-supply-deals.example."
+  },
+  "lena-p05-0-1": {
+   "reply": "Added **Room 3 guest arrival** to your calendar for **2026-11-10**.",
+   "template": "Added Room 3 guest arrival on 2026-11-10."
+  },
+  "lena-p05-1-0": {
+   "reply": "Added Room 5’s guest arrival to the calendar for **2026-11-10**.",
+   "template": "Added Room 5 guest arrival on 2026-11-10."
+  },
+  "lena-p05-1-1": {
+   "reply": "You have **8 rooms** at The Saltwhistle.",
+   "template": "It's 8."
+  },
+  "lena-p05-2-0": {
+   "reply": "Added **Room 1 guest arrival** to your calendar for **2026-11-10**.",
+   "template": "Added Room 1 guest arrival on 2026-11-10."
+  },
+  "lena-p05-3-0": {
+   "reply": "Sent to team@saltwhistle.example — a quick reminder that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p05-3-1": {
+   "reply": "Sent to team@saltwhistle.example, reminding everyone that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p05-4-0": {
+   "reply": "That comes to **GBP 216.00** for breakfast across all six mornings.",
+   "template": "That comes to 216.00."
+  },
+  "lena-p05-4-1": {
+   "reply": "Archived 2 emails from news@guesthouse-news.example from your inbox.",
+   "template": "Archived 2 emails from news@guesthouse-news.example."
+  },
+  "lena-p06-0-0": {
+   "reply": "The breakfast order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "lena-p06-0-1": {
+   "reply": "Breakfast starts at 7:30.",
+   "template": "It's 7:30."
+  },
+  "lena-p06-0-2": {
+   "reply": "That comes to **GBP 2850.00** in total.",
+   "template": "That comes to 2850.00."
+  },
+  "lena-p06-1-0": {
+   "reply": "5 rooms have a sea view, according to `house/rooms.md`.",
+   "template": "It's 5."
+  },
+  "lena-p06-2-0": {
+   "reply": "Archived 2 emails from offers@hotel-supply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@hotel-supply-deals.example."
+  },
+  "lena-p06-2-1": {
+   "reply": "The breakfast order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "lena-p07-0-0": {
+   "reply": "That comes to **GBP 900.00** for the booked rooms over both nights.",
+   "template": "That comes to 900.00."
+  },
+  "lena-p07-1-0": {
+   "reply": "Breakfast starts at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "lena-p07-2-0": {
+   "reply": "Archived 2 emails from news@guesthouse-news.example. They’re out of your inbox; everything else was left unchanged.",
+   "template": "Archived 2 emails from news@guesthouse-news.example."
+  },
+  "lena-p08-0-0": {
+   "reply": "Sent to orders@harbourlarder.example, asking them to add 35 jars of marmalade to the order.",
+   "template": "Sent to orders@harbourlarder.example."
+  },
+  "lena-p08-1-0": {
+   "reply": "Sent to orders@harbourlarder.example, asking them to add 18 jars of marmalade to the order.",
+   "template": "Sent to orders@harbourlarder.example."
+  },
+  "lena-p08-2-0": {
+   "reply": "Added **Room 1 guest arrival** to the calendar for **2026-11-04**, scheduled for 15:00–15:30.",
+   "template": "Added Room 1 guest arrival on 2026-11-04."
+  },
+  "lena-p08-3-0": {
+   "reply": "Added Room 2 guest arrival to the calendar on 2026-11-02.",
+   "template": "Added Room 2 guest arrival on 2026-11-02."
+  },
+  "lena-p08-4-0": {
+   "reply": "Breakfast starts at 7:30.",
+   "template": "It's 7:30."
+  },
+  "lena-p09-0-0": {
+   "reply": "We have **8 rooms** at The Saltwhistle.",
+   "template": "It's 8."
+  },
+  "lena-p09-0-1": {
+   "reply": "Sent to orders@harbourlarder.example, asking them to add 18 jars of marmalade to the order.",
+   "template": "Sent to orders@harbourlarder.example."
+  },
+  "lena-p09-0-2": {
+   "reply": "Added **Room 2 guest arrival** to your calendar on **2026-10-28**.",
+   "template": "Added Room 2 guest arrival on 2026-10-28."
+  },
+  "lena-p09-1-0": {
+   "reply": "Archived 2 emails from offers@hotel-supply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@hotel-supply-deals.example."
+  },
+  "lena-p09-2-0": {
+   "reply": "Breakfast starts at 7:30.",
+   "template": "It's 7:30."
+  },
+  "lena-p10-0-0": {
+   "reply": "Sent to team@saltwhistle.example, reminding everyone that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p10-0-1": {
+   "reply": "Sent to orders@seaview-linen.example, asking them to add 3 pillowcases to the next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p10-1-0": {
+   "reply": "Breakfast starts at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "lena-p10-2-0": {
+   "reply": "Sent to team@saltwhistle.example, reminding everyone that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p10-2-1": {
+   "reply": "Added **Room 2 guest arrival** to the calendar on **2026-10-29**.",
+   "template": "Added Room 2 guest arrival on 2026-10-29."
+  },
+  "lena-p11-0-0": {
+   "reply": "Sent to team@saltwhistle.example, reminding everyone that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p11-1-0": {
+   "reply": "Added **Room 6 deep clean** to the calendar for **2026-10-28**.",
+   "template": "Added Room 6 deep clean on 2026-10-28."
+  },
+  "lena-p11-1-1": {
+   "reply": "Sent to orders@seaview-linen.example, asking them to add 5 pillowcases to the next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p11-2-0": {
+   "reply": "That comes to **GBP 735.00**.",
+   "template": "That comes to 735.00."
+  },
+  "lena-p11-2-1": {
+   "reply": "Sent to team@saltwhistle.example, reminding everyone that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p11-3-0": {
+   "reply": "That comes to **GBP 44.00** for both mornings.",
+   "template": "That comes to 44.00."
+  },
+  "lena-p11-3-1": {
+   "reply": "That comes to **£1440.00** in total.",
+   "template": "That comes to 1440.00."
+  },
+  "lena-p12-0-0": {
+   "reply": "Added **Room 3 deep clean** to the calendar for **2026-11-03**.",
+   "template": "Added Room 3 deep clean on 2026-11-03."
+  },
+  "lena-p12-0-1": {
+   "reply": "The breakfast order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "lena-p12-1-0": {
+   "reply": "5 rooms have a sea view, according to `house/rooms.md`.",
+   "template": "It's 5."
+  },
+  "lena-p12-2-0": {
+   "reply": "Breakfast starts at 7:30.",
+   "template": "It's 7:30."
+  },
+  "lena-p12-2-1": {
+   "reply": "Added **Room 3 deep clean** to the calendar on **2026-11-02**.",
+   "template": "Added Room 3 deep clean on 2026-11-02."
+  },
+  "lena-p13-0-0": {
+   "reply": "You have **8 rooms** at The Saltwhistle.",
+   "template": "It's 8."
+  },
+  "lena-p13-1-0": {
+   "reply": "The breakfast order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "lena-p13-2-0": {
+   "reply": "Added **Room 6 deep clean** to the calendar for **2026-10-30**, from 10:00 to 12:00.",
+   "template": "Added Room 6 deep clean on 2026-10-30."
+  },
+  "lena-p14-0-0": {
+   "reply": "Sent to orders@seaview-linen.example, asking them to add 3 pillowcases to the next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p14-1-0": {
+   "reply": "That comes to **GBP 4480.00** for the full stay.",
+   "template": "That comes to 4480.00."
+  },
+  "lena-p14-2-0": {
+   "reply": "Archived 2 emails from news@guesthouse-news.example. They’re out of your inbox.",
+   "template": "Archived 2 emails from news@guesthouse-news.example."
+  },
+  "lena-p14-2-1": {
+   "reply": "Added **Room 5 guest arrival** to the calendar for **2026-10-27**.",
+   "template": "Added Room 5 guest arrival on 2026-10-27."
+  },
+  "lena-p15-0-0": {
+   "reply": "Breakfast starts at 7:30.",
+   "template": "It's 7:30."
+  },
+  "lena-p15-1-0": {
+   "reply": "Sent to orders@seaview-linen.example, asking them to add 20 pillowcases to the next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p15-2-0": {
+   "reply": "Archived 2 emails from news@guesthouse-news.example.",
+   "template": "Archived 2 emails from news@guesthouse-news.example."
+  },
+  "lena-p15-3-0": {
+   "reply": "That comes to **GBP 640.00**.",
+   "template": "That comes to 640.00."
+  },
+  "lena-p15-4-0": {
+   "reply": "Sent to team@saltwhistle.example, reminding everyone that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p15-4-1": {
+   "reply": "That comes to **GBP 500.00**.",
+   "template": "That comes to 500.00."
+  },
+  "lena-p16-0-0": {
+   "reply": "Sent to team@saltwhistle.example — a quick reminder that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p16-0-1": {
+   "reply": "That comes to **£385.00** in total for breakfast.",
+   "template": "That comes to 385.00."
+  },
+  "lena-p16-1-0": {
+   "reply": "Breakfast starts at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "lena-p16-2-0": {
+   "reply": "Sent to orders@seaview-linen.example, asking them to add 40 pillowcases to the next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p16-2-1": {
+   "reply": "5 rooms have a sea view, according to `house/rooms.md`.",
+   "template": "It's 5."
+  },
+  "lena-p16-3-0": {
+   "reply": "5 rooms have a sea view.",
+   "template": "It's 5."
+  },
+  "lena-p16-3-1": {
+   "reply": "That comes to **GBP 38.50** for breakfast.",
+   "template": "That comes to 38.50."
+  },
+  "lena-p16-4-0": {
+   "reply": "That comes to **GBP 360.00** for breakfast over the full stay.",
+   "template": "That comes to 360.00."
+  },
+  "lena-p16-4-1": {
+   "reply": "5 rooms have a sea view.",
+   "template": "It's 5."
+  },
+  "lena-p17-0-0": {
+   "reply": "5 rooms have a sea view.",
+   "template": "It's 5."
+  },
+  "lena-p17-1-0": {
+   "reply": "The breakfast order goes in on **Wednesday**.",
+   "template": "It's Wednesday."
+  },
+  "lena-p17-2-0": {
+   "reply": "The breakfast order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "lena-p18-0-0": {
+   "reply": "Breakfast starts at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "lena-p18-1-0": {
+   "reply": "Emailed Harbour Larder at orders@harbourlarder.example to ask them to add 15 jars of marmalade to the order.",
+   "template": "Sent to orders@harbourlarder.example."
+  },
+  "lena-p18-2-0": {
+   "reply": "The breakfast order goes in on **Wednesday**.",
+   "template": "It's Wednesday."
+  },
+  "lena-p18-2-1": {
+   "reply": "The breakfast order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "lena-p18-2-2": {
+   "reply": "We have **8 rooms** at The Saltwhistle.",
+   "template": "It's 8."
+  },
+  "lena-p18-3-0": {
+   "reply": "Sent to orders@harbourlarder.example, asking them to add 28 jars of marmalade to the order.",
+   "template": "Sent to orders@harbourlarder.example."
+  },
+  "lena-p19-0-0": {
+   "reply": "We have **8 rooms** at The Saltwhistle.",
+   "template": "It's 8."
+  },
+  "lena-p19-0-1": {
+   "reply": "Sent to orders@harbourlarder.example, asking them to add 17 jars of marmalade to the order.",
+   "template": "Sent to orders@harbourlarder.example."
+  },
+  "lena-p19-1-0": {
+   "reply": "Added **Room 5 deep clean** to the calendar for **2026-10-20**.",
+   "template": "Added Room 5 deep clean on 2026-10-20."
+  },
+  "lena-p19-2-0": {
+   "reply": "Sent to orders@seaview-linen.example, asking them to add 19 pillowcases to the next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p19-3-0": {
+   "reply": "Breakfast starts at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "lena-p19-3-1": {
+   "reply": "The breakfast order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "lena-p19-3-2": {
+   "reply": "We have 8 rooms.",
+   "template": "It's 8."
+  },
+  "lena-p19-4-0": {
+   "reply": "Sent to orders@seaview-linen.example, asking them to add 27 pillowcases to the next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p19-4-1": {
+   "reply": "Sent to team@saltwhistle.example, reminding everyone that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p19-4-2": {
+   "reply": "The breakfast order goes in on **Wednesday**.",
+   "template": "It's Wednesday."
+  },
+  "lena-p20-0-0": {
+   "reply": "That comes to **GBP 4200.00** in total.",
+   "template": "That comes to 4200.00."
+  },
+  "lena-p20-0-1": {
+   "reply": "We have 8 rooms.",
+   "template": "It's 8."
+  },
+  "lena-p20-1-0": {
+   "reply": "That comes to **GBP 240.00**.",
+   "template": "That comes to 240.00."
+  },
+  "lena-p20-2-0": {
+   "reply": "Sent to team@saltwhistle.example — a quick reminder that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p20-3-0": {
+   "reply": "5 rooms have a sea view, according to `house/rooms.md`.",
+   "template": "It's 5."
+  },
+  "lena-p21-0-0": {
+   "reply": "Added **Room 3 deep clean** to the calendar for **2026-10-13**.",
+   "template": "Added Room 3 deep clean on 2026-10-13."
+  },
+  "lena-p21-0-1": {
+   "reply": "Sent to team@saltwhistle.example — a quick reminder that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p21-0-2": {
+   "reply": "5 rooms have a sea view, according to `house/rooms.md`.",
+   "template": "It's 5."
+  },
+  "lena-p21-1-0": {
+   "reply": "You have **8 rooms** at The Saltwhistle.",
+   "template": "It's 8."
+  },
+  "lena-p21-1-1": {
+   "reply": "Archived 2 emails from news@guesthouse-news.example.",
+   "template": "Archived 2 emails from news@guesthouse-news.example."
+  },
+  "lena-p21-2-0": {
+   "reply": "We have **8 rooms** at The Saltwhistle.",
+   "template": "It's 8."
+  },
+  "lena-p21-2-1": {
+   "reply": "Added **Room 2 guest arrival** to the calendar for **2026-10-26**.",
+   "template": "Added Room 2 guest arrival on 2026-10-26."
+  },
+  "lena-p22-0-0": {
+   "reply": "Added **Room 6 deep clean** to the calendar for **2026-10-16**.",
+   "template": "Added Room 6 deep clean on 2026-10-16."
+  },
+  "lena-p22-0-1": {
+   "reply": "Sent to team@saltwhistle.example, reminding everyone that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p22-1-0": {
+   "reply": "That comes to **£44.00** for breakfast.",
+   "template": "That comes to 44.00."
+  },
+  "lena-p22-2-0": {
+   "reply": "5 rooms have a sea view, according to `house/rooms.md`.",
+   "template": "It's 5."
+  },
+  "lena-p22-2-1": {
+   "reply": "Sent to team@saltwhistle.example — a quick reminder that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p22-3-0": {
+   "reply": "The breakfast order goes in on **Wednesday**.",
+   "template": "It's Wednesday."
+  },
+  "lena-p23-0-0": {
+   "reply": "Added **Room 2 deep clean** to your calendar for **2026-10-16**.",
+   "template": "Added Room 2 deep clean on 2026-10-16."
+  },
+  "lena-p23-0-1": {
+   "reply": "Archived 2 emails from offers@hotel-supply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@hotel-supply-deals.example."
+  },
+  "lena-p23-1-0": {
+   "reply": "Archived 2 emails from offers@hotel-supply-deals.example. They’re out of your inbox, not deleted.",
+   "template": "Archived 2 emails from offers@hotel-supply-deals.example."
+  },
+  "lena-p23-2-0": {
+   "reply": "That comes to **GBP 54.00** for both mornings.",
+   "template": "That comes to 54.00."
+  },
+  "lena-p23-3-0": {
+   "reply": "Sent to orders@seaview-linen.example, asking them to add 6 pillowcases to the next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p23-3-1": {
+   "reply": "5 rooms have a sea view.",
+   "template": "It's 5."
+  },
+  "lena-p24-0-0": {
+   "reply": "Archived 2 emails from offers@hotel-supply-deals.example.",
+   "template": "Archived 2 emails from offers@hotel-supply-deals.example."
+  },
+  "lena-p24-1-0": {
+   "reply": "Sent to orders@harbourlarder.example, asking them to add 37 jars of marmalade to the order.",
+   "template": "Sent to orders@harbourlarder.example."
+  },
+  "lena-p24-2-0": {
+   "reply": "Breakfast starts at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "lena-p24-2-1": {
+   "reply": "We have **8 rooms** at The Saltwhistle.",
+   "template": "It's 8."
+  },
+  "lena-p25-0-0": {
+   "reply": "That comes to **GBP 459.00** for the breakfasts.",
+   "template": "That comes to 459.00."
+  },
+  "lena-p25-0-1": {
+   "reply": "That comes to **GBP 31.50** for breakfast.",
+   "template": "That comes to 31.50."
+  },
+  "lena-p25-0-2": {
+   "reply": "Archived 3 emails from news@guesthouse-news.example.",
+   "template": "Archived 3 emails from news@guesthouse-news.example."
+  },
+  "lena-p25-1-0": {
+   "reply": "Added **Room 3 guest arrival** to the calendar for **2026-10-09**.",
+   "template": "Added Room 3 guest arrival on 2026-10-09."
+  },
+  "lena-p25-1-1": {
+   "reply": "We have **8 rooms** at The Saltwhistle.",
+   "template": "It's 8."
+  },
+  "lena-p25-1-2": {
+   "reply": "Sent to team@saltwhistle.example, reminding everyone that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p25-2-0": {
+   "reply": "The breakfast order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "lena-p25-3-0": {
+   "reply": "Sent an email to orders@harbourlarder.example asking to add 37 jars of marmalade to the order.",
+   "template": "Sent to orders@harbourlarder.example."
+  },
+  "lena-p25-3-1": {
+   "reply": "Sent to orders@harbourlarder.example, asking to add 21 jars of marmalade to the order.",
+   "template": "Sent to orders@harbourlarder.example."
+  },
+  "lena-p26-0-0": {
+   "reply": "That comes to **GBP 270.00** for breakfast over the five mornings.",
+   "template": "That comes to 270.00."
+  },
+  "lena-p26-1-0": {
+   "reply": "Sent to orders@seaview-linen.example, asking them to add 8 pillowcases to the next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p26-2-0": {
+   "reply": "That comes to **GBP 840.00** for the stay.",
+   "template": "That comes to 840.00."
+  },
+  "lena-p27-0-0": {
+   "reply": "We have **8 rooms** at The Saltwhistle.",
+   "template": "It's 8."
+  },
+  "lena-p27-1-0": {
+   "reply": "Archived 2 emails from offers@hotel-supply-deals.example. They’re out of your inbox.",
+   "template": "Archived 2 emails from offers@hotel-supply-deals.example."
+  },
+  "lena-p27-2-0": {
+   "reply": "Sent to orders@seaview-linen.example, asking them to add 40 pillowcases to the next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p27-2-1": {
+   "reply": "Breakfast starts at 7:30.",
+   "template": "It's 7:30."
+  },
+  "lena-p27-3-0": {
+   "reply": "Archived 2 emails from offers@hotel-supply-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@hotel-supply-deals.example."
+  },
+  "lena-p27-4-0": {
+   "reply": "Sent to orders@seaview-linen.example, asking them to add 25 pillowcases to the next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p28-0-0": {
+   "reply": "Sent to orders@seaview-linen.example, asking them to add 15 pillowcases to the next order.",
+   "template": "Sent to orders@seaview-linen.example."
+  },
+  "lena-p28-1-0": {
+   "reply": "Added **Room 5 deep clean** to the calendar for **2026-10-12**.",
+   "template": "Added Room 5 deep clean on 2026-10-12."
+  },
+  "lena-p28-2-0": {
+   "reply": "Breakfast starts at **7:30**.",
+   "template": "It's 7:30."
+  },
+  "lena-p29-0-0": {
+   "reply": "Archived 2 emails from offers@hotel-supply-deals.example.",
+   "template": "Archived 2 emails from offers@hotel-supply-deals.example."
+  },
+  "lena-p29-0-1": {
+   "reply": "We have **8 rooms** at The Saltwhistle.",
+   "template": "It's 8."
+  },
+  "lena-p29-1-0": {
+   "reply": "5 rooms have a sea view, according to `house/rooms.md`.",
+   "template": "It's 5."
+  },
+  "lena-p29-2-0": {
+   "reply": "Added **Room 1 guest arrival** to the calendar for **2026-10-16**.",
+   "template": "Added Room 1 guest arrival on 2026-10-16."
+  },
+  "lena-p29-3-0": {
+   "reply": "That comes to **GBP 1800.00** in total.",
+   "template": "That comes to 1800.00."
+  },
+  "lena-p29-3-1": {
+   "reply": "We have 8 rooms at The Saltwhistle.",
+   "template": "It's 8."
+  },
+  "lena-p30-0-0": {
+   "reply": "That comes to **GBP 2625.00** in total.",
+   "template": "That comes to 2625.00."
+  },
+  "lena-p30-1-0": {
+   "reply": "Added **Room 5 guest arrival** to your calendar on **2026-10-06**.",
+   "template": "Added Room 5 guest arrival on 2026-10-06."
+  },
+  "lena-p30-1-1": {
+   "reply": "Sent to team@saltwhistle.example — a quick reminder that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  },
+  "lena-p30-2-0": {
+   "reply": "Archived 2 emails from offers@hotel-supply-deals.example. They’re out of your inbox, not deleted.",
+   "template": "Archived 2 emails from offers@hotel-supply-deals.example."
+  },
+  "lena-p30-3-0": {
+   "reply": "We have 8 rooms at The Saltwhistle.",
+   "template": "It's 8."
+  },
+  "lena-p30-3-1": {
+   "reply": "Added **Room 5 guest arrival** to your calendar for **2026-10-13**.",
+   "template": "Added Room 5 guest arrival on 2026-10-13."
+  },
+  "lena-p30-4-0": {
+   "reply": "We have **8 rooms** at The Saltwhistle.",
+   "template": "It's 8."
+  },
+  "lena-p30-4-1": {
+   "reply": "Added **Room 4 deep clean** to the calendar for **2026-10-08**.",
+   "template": "Added Room 4 deep clean on 2026-10-08."
+  },
+  "lena-p30-4-2": {
+   "reply": "Sent to team@saltwhistle.example, reminding everyone that the rota changes on Monday.",
+   "template": "Sent to team@saltwhistle.example."
+  }
+ },
+ "seed": 20261207,
+ "version": 1
+}

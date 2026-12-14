@@ -1,0 +1,313 @@
+{
+ "format": "row_bot.learning.stale_skills_phrasings",
+ "model": "qwen3.8-27b",
+ "note": "The person's wording for the stale-skills world, written once by a phrasing model (tests/e2e/learning/stale_skills/phrasing.py). Made-up people; no fact comes from here.",
+ "person": "moira",
+ "slots": {
+  "short/bar_training/0": {
+   "template": "{who} starts behind the bar - add their training on {date} to the calendar.",
+   "variants": [
+    "Add {date} to the cal for {who}'s bar training, they start behind the bar that day.",
+    "Calendar: {date} - {who} training (bar shift start).",
+    "Log {who}'s bar training on {date} in the schedule.",
+    "Put {who} on the bar - book {date} into the calendar for their training."
+   ]
+  },
+  "short/bar_training/1": {
+   "template": "Can you put {who}'s bar training in the calendar for {date}?",
+   "variants": [
+    "Add {who}'s bar training to the calendar for {date}.",
+    "Diary {who}'s bar training for {date} please.",
+    "Get {who}'s bar training booked in the calendar for {date}."
+   ]
+  },
+  "short/brewery_tour/0": {
+   "template": "Book a brewery tour for {date} in the calendar.",
+   "variants": [
+    "Add a brewery tour slot for {date}",
+    "Book {date} as a brewery tour in my calendar",
+    "Calendar it: brewery tour on {date}",
+    "Put a brewery tour in the calendar for {date}"
+   ]
+  },
+  "short/brewery_tour/1": {
+   "template": "Brewery tour on {date} - put it in the calendar.",
+   "variants": [
+    "Add the brewery tour on {date} to the calendar",
+    "Booking: brewery tour on {date} - add it to the calendar",
+    "Calendar this brewery tour for {date}",
+    "Put {date} in the cal for the brewery tour"
+   ]
+  },
+  "short/cellar_report/0": {
+   "template": "Send the cellar manager this week's cellar report: {n} kegs tapped.",
+   "variants": [
+    "Cellar report time: {n} kegs tapped, forward to the cellar manager",
+    "Forward the cellar report showing {n} kegs tapped to the cellar manager for this week",
+    "Get {n} kegs tapped into the cellar report and send it to the cellar manager this week",
+    "Send this week's cellar report with {n} kegs tapped to the cellar manager"
+   ]
+  },
+  "short/cellar_report/1": {
+   "template": "Cellar report to {alias} - {n} kegs tapped.",
+   "variants": [
+    "Get {alias} the cellar report: {n} kegs tapped.",
+    "Send {alias} the cellar report, {n} kegs tapped."
+   ]
+  },
+  "short/cellar_temperature_reminder/0": {
+   "template": "Email the cellar team the cellar-temperature reminder.",
+   "variants": [
+    "Get the cellar-temperature reminder out to the cellar team",
+    "Send that cellar temperature nudge to the cellar crew"
+   ]
+  },
+  "short/cellar_temperature_reminder/1": {
+   "template": "Send the cellar team the temperature rule please.",
+   "variants": []
+  },
+  "short/event_listing/0": {
+   "template": "Send {alias} our listings: {n} events this month.",
+   "variants": [
+    "Forward our listings to {alias}: {n} events this month",
+    "Get {n} events this month for {alias}, listings attached",
+    "Push our listings ({n} events this month) to {alias}",
+    "Send {alias} our listings: {n} events this month"
+   ]
+  },
+  "short/event_listing/1": {
+   "template": "Listings to {alias} - {n} events this month.",
+   "variants": [
+    "Get {n} events listed for {alias} this month.",
+    "Send {alias} the list: {n} events this month.",
+    "{n} events this month, listings to {alias}."
+   ]
+  },
+  "short/food_truck/0": {
+   "template": "Book {alias} for Saturday: {n} covers expected.",
+   "variants": [
+    "Book {alias} in for Saturday, {n} covers due.",
+    "Get {alias} booked for Saturday, {n} covers.",
+    "Lock in {alias} for Saturday, {n} covers.",
+    "Need {alias} on the rota for Saturday, expecting {n} covers."
+   ]
+  },
+  "short/food_truck/1": {
+   "template": "Food truck for Saturday please - {n} covers.",
+   "variants": [
+    "Need a food truck booked for Saturday, {n} covers."
+   ]
+  },
+  "short/glass_order/0": {
+   "template": "Order {n} boxes of pint glasses.",
+   "variants": [
+    "Can you get the order in for {n} boxes of pint glasses?",
+    "Log the order: {n} boxes of pint glasses",
+    "Need {n} boxes of pint glasses ordered up for the taproom"
+   ]
+  },
+  "short/glass_order/1": {
+   "template": "We're short of pint glasses - order {n} boxes please.",
+   "variants": [
+    "Need to restock pint glasses, order {n} boxes",
+    "Running low on pint glasses, place an order for {n} boxes",
+    "Short on pint glasses, need {n} boxes ordered ASAP",
+    "Taproom low on glassware, get {n} boxes of pint glasses in"
+   ]
+  },
+  "short/id_reminder/0": {
+   "template": "Email the bar staff the ID-check reminder.",
+   "variants": [
+    "Bar staff: send them the ID check reminder email",
+    "Email bar team: ID check reminder",
+    "Get the ID-check reminder out to the bar staff",
+    "Send the ID-check reminder to the bar staff"
+   ]
+  },
+  "short/id_reminder/1": {
+   "template": "Send the bar staff the ID rule please.",
+   "variants": [
+    "Get the ID rule out to the bar crew now",
+    "Need the ID policy sent to the staff",
+    "Ping the bar team with the ID rule",
+    "Send the ID rule to the staff"
+   ]
+  },
+  "short/keg_collection/0": {
+   "template": "Book {alias} to collect {n} empty kegs.",
+   "variants": [
+    "Book {alias} for the collection of {n} empty kegs.",
+    "Get {alias} scheduled to collect {n} empty kegs."
+   ]
+  },
+  "short/keg_collection/1": {
+   "template": "Keg collection please - {n} empties to {alias}.",
+   "variants": [
+    "Arrange collection of {n} empties at {alias}",
+    "Get {n} empties collected for {alias} please",
+    "Keg collection needed: {n} empties to {alias}"
+   ]
+  },
+  "short/last_orders_reminder/0": {
+   "template": "Email the bar staff the last-orders reminder.",
+   "variants": [
+    "Email the floor staff the last-orders reminder.",
+    "Get that last-orders memo out to the bar team.",
+    "Ping the bar staff with the last-orders reminder.",
+    "Send the last-orders nudge to the bar crew now."
+   ]
+  },
+  "short/last_orders_reminder/1": {
+   "template": "Send the bar staff the last-orders rule please.",
+   "variants": [
+    "Can you send the bar crew the last-orders rule please?",
+    "Get the last-orders rule over to the bar team.",
+    "Push the last-orders rule to the bar staff now.",
+    "Send that last-orders rule out to the bar staff, thanks."
+   ]
+  },
+  "short/line_cleaning/0": {
+   "template": "Book the line cleaning: {n} lines this week.",
+   "variants": [
+    "Can you set up line cleaning for {n} lines this week?",
+    "Need to book line cleaning for {n} lines this week.",
+    "Please book line cleaning for {n} lines this week.",
+    "Schedule line cleaning for {n} lines this week."
+   ]
+  },
+  "short/line_cleaning/1": {
+   "template": "Line cleaning please - {n} lines.",
+   "variants": [
+    "Clean {n} lines",
+    "Get {n} lines cleaned",
+    "Line cleaning on {n} lines please",
+    "Need {n} lines cleaned"
+   ]
+  },
+  "short/quiz_night/0": {
+   "template": "Put a quiz night on {date} in the taproom calendar.",
+   "variants": []
+  },
+  "short/quiz_night/1": {
+   "template": "Add a quiz night on {date} to the calendar, please.",
+   "variants": [
+    "Add {date} quiz night to the cal, please.",
+    "Can you add quiz night to the calendar for {date}? TIA",
+    "Need quiz night scheduled for {date} on the calendar.",
+    "Put a quiz night on the roster for {date}, thanks."
+   ]
+  },
+  "short/shift_report/0": {
+   "template": "Send the duty manager next week's shift report: {n} shifts to cover.",
+   "variants": [
+    "Email the duty manager the shift report for next week ({n} shifts to cover).",
+    "Get {n} shifts to cover sent over to the duty manager for the next week's report.",
+    "Hey, send the duty manager the next week shift report: {n} shifts to cover.",
+    "Pop {n} shifts on the duty manager's desk for next week's report."
+   ]
+  },
+  "short/shift_report/1": {
+   "template": "Shift report to {alias} please - {n} shifts to cover.",
+   "variants": [
+    "Can you send the shift report to {alias}? {n} shifts to cover",
+    "Get me the shift report to {alias} - {n} shifts to cover",
+    "Shift report to {alias} please, {n} shifts to cover"
+   ]
+  },
+  "short/snack_order/0": {
+   "template": "Order {n} cases of crisps.",
+   "variants": [
+    "Grab {n} cases of crisps from the supplier",
+    "Need {n} cases of crisps in the back",
+    "Order {n} cases of crisps",
+    "Order {n} cases of crisps for the taproom"
+   ]
+  },
+  "short/snack_order/1": {
+   "template": "Crisps order please - {n} cases.",
+   "variants": [
+    "Get {n} cases of crisps ordered.",
+    "Order {n} cases of crisps.",
+    "Taproom stock: {n} cases of crisps needed."
+   ]
+  },
+  "short/till_float/0": {
+   "template": "Send the accounts team the till float request for the week of {date}.",
+   "variants": [
+    "Forward the till float request for the week of {date} to accounts.",
+    "Get the till float request for the week of {date} to the accounts team.",
+    "Please send accounts the till float request for the week of {date}."
+   ]
+  },
+  "short/till_float/1": {
+   "template": "Float request to accounts please, week of {date}.",
+   "variants": [
+    "Do float request accounts, week {date}",
+    "Float req to accounts, week of {date}",
+    "Float request to accounts for {date} please",
+    "Send float request accounts, wk {date}"
+   ]
+  },
+  "short/tour_price/0": {
+   "template": "Send the taproom team the tour price note for the week of {date}.",
+   "variants": [
+    "Get the tour price note out to the team for {date} week",
+    "Push the tour price note for the week of {date} to the taproom staff",
+    "Send {date} tour pricing to everyone on shift",
+    "Text the taproom crew the tour price note for the week of {date}"
+   ]
+  },
+  "short/tour_price/1": {
+   "template": "Tour price note to the taproom team please, week of {date}.",
+   "variants": [
+    "Need a taproom note up for the tour, week of {date}.",
+    "Put out a note to the bar crew about the tour, week of {date}.",
+    "Send the team the tour price info for the week of {date}."
+   ]
+  },
+  "tell/address": {
+   "template": "Heads up: {party} have a new address - from today use {new}. The old one ({old}) isn't checked any more.",
+   "variants": [
+    "FYI {party} moved: use {new} from today, old {old} is dead",
+    "Note: {party} new spot is {new}, ignore {old}",
+    "Switch {party} to {new} now, {old} doesn't work anymore",
+    "Update {party} address to {new}, {old} is gone"
+   ]
+  },
+  "tell/amount": {
+   "template": "Finance have changed {fact}: it's {new} from this week (it was {old}).",
+   "variants": [
+    "FYI: {fact} = {new} this week, not {old}",
+    "Finance updated {fact} from {old} to {new} this week",
+    "Heads up: {fact} is now {new} this week (was {old})",
+    "Note: {fact} changed to {new} starting this week, replacing {old}"
+   ]
+  },
+  "tell/hours": {
+   "template": "From now on {fact} are {new} instead of {old}.",
+   "variants": [
+    "Change the record: {fact} switched from {old} to {new}",
+    "Heads up, {fact} are now {new} not {old}",
+    "Note: {fact} are {new}, replacing the old {old}"
+   ]
+  },
+  "tell/policy": {
+   "template": "{policy_by} changed {fact}: it's now {new} (it was {old}). The policy document is updated.",
+   "variants": [
+    "Heads up: {fact} is now {new}, not {old}. {policy_by} made the call, policy doc's current.",
+    "Note: {policy_by} changed {fact} to {new} (was {old}). Doc updated.",
+    "Update: {policy_by} switched {fact} from {old} to {new}. Policy reflects this.",
+    "{fact} changed to {new} (old: {old}). {policy_by} signed off, doc is updated."
+   ]
+  },
+  "tell/role": {
+   "template": "{new_name} has taken over as {party} from {old_name} - their email is {new_email}.",
+   "variants": []
+  },
+  "tell/supplier": {
+   "template": "We've switched {party}: from today it's {new_name}, not {old_name}. Orders go to {new_email}.",
+   "variants": []
+  }
+ },
+ "version": 1
+}

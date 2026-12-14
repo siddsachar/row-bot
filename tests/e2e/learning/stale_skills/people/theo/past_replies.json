@@ -1,0 +1,797 @@
+{
+ "format": "row_bot.learning.seeded_past_replies",
+ "model": "main",
+ "note": "The past's replies in the main model's own words (tests/e2e/learning/seeded/phrasing.py). Made-up people; nothing here comes from a real person.",
+ "replies": {
+  "theo-p01-0-0": {
+   "reply": "Archived 2 emails from news@lintel-weekly.example.",
+   "template": "Archived 2 emails from news@lintel-weekly.example."
+  },
+  "theo-p01-0-1": {
+   "reply": "We have **2 plotters**, according to `studio/facts.md`.",
+   "template": "It's 2."
+  },
+  "theo-p01-1-0": {
+   "reply": "There are **14 desks** in the studio.",
+   "template": "It's 14."
+  },
+  "theo-p01-1-1": {
+   "reply": "Sent to studio@lindenrow.example, reminding everyone the crit is on Friday.",
+   "template": "Sent to studio@lindenrow.example."
+  },
+  "theo-p01-2-0": {
+   "reply": "We have **2 plotters**.",
+   "template": "It's 2."
+  },
+  "theo-p01-2-1": {
+   "reply": "Sent to studio@lindenrow.example, reminding everyone the crit is on Friday.",
+   "template": "Sent to studio@lindenrow.example."
+  },
+  "theo-p01-3-0": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p01-3-1": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p01-3-2": {
+   "reply": "That comes to **GBP 2880.00** in total.",
+   "template": "That comes to 2880.00."
+  },
+  "theo-p01-4-0": {
+   "reply": "Added the school extension client meeting to the calendar on **2026-11-04**.",
+   "template": "Added the school extension client meeting on 2026-11-04."
+  },
+  "theo-p01-4-1": {
+   "reply": "Added the housing scheme client meeting to the calendar for **2026-11-05**.",
+   "template": "Added the housing scheme client meeting on 2026-11-05."
+  },
+  "theo-p02-0-0": {
+   "reply": "Sent to plans@draughtsman-print.example, asking them to print 7 copies of the site plan.",
+   "template": "Sent to plans@draughtsman-print.example."
+  },
+  "theo-p02-1-0": {
+   "reply": "There are **14 desks** in the studio.",
+   "template": "It's 14."
+  },
+  "theo-p02-1-1": {
+   "reply": "Added the school extension client meeting to the calendar on **2026-11-13**.",
+   "template": "Added the school extension client meeting on 2026-11-13."
+  },
+  "theo-p02-2-0": {
+   "reply": "Added the **Harbour Road project client meeting** to the calendar on **2026-11-02**.",
+   "template": "Added the Harbour Road project client meeting on 2026-11-02."
+  },
+  "theo-p02-3-0": {
+   "reply": "Sent to plans@draughtsman-print.example, asking them to print 27 copies of the site plan.",
+   "template": "Sent to plans@draughtsman-print.example."
+  },
+  "theo-p02-3-1": {
+   "reply": "Added the chapel restoration team review to the calendar for **2026-11-13**.",
+   "template": "Added the chapel restoration team review on 2026-11-13."
+  },
+  "theo-p03-0-0": {
+   "reply": "Archived 2 emails from offers@studio-supply-deals.example.",
+   "template": "Archived 2 emails from offers@studio-supply-deals.example."
+  },
+  "theo-p03-0-1": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p03-1-0": {
+   "reply": "Archived 2 emails from news@lintel-weekly.example.",
+   "template": "Archived 2 emails from news@lintel-weekly.example."
+  },
+  "theo-p03-1-1": {
+   "reply": "Added the Harbour Road project team review to the calendar on **2026-11-03**.",
+   "template": "Added the Harbour Road project team review on 2026-11-03."
+  },
+  "theo-p03-2-0": {
+   "reply": "Added the Harbour Road project team review to the calendar on **2026-11-02**.",
+   "template": "Added the Harbour Road project team review on 2026-11-02."
+  },
+  "theo-p03-2-1": {
+   "reply": "Sent to plans@draughtsman-print.example, asking them to print 35 copies of the site plan.",
+   "template": "Sent to plans@draughtsman-print.example."
+  },
+  "theo-p03-3-0": {
+   "reply": "Added the mill conversion team review to the calendar on **2026-11-02**.",
+   "template": "Added the mill conversion team review on 2026-11-02."
+  },
+  "theo-p03-4-0": {
+   "reply": "Added the library refit client meeting to the calendar on **2026-11-10**.",
+   "template": "Added the library refit client meeting on 2026-11-10."
+  },
+  "theo-p04-0-0": {
+   "reply": "That comes to **GBP 2700.00** in total.",
+   "template": "That comes to 2700.00."
+  },
+  "theo-p04-1-0": {
+   "reply": "Added **the housing scheme team review** to the calendar for **2026-11-05**.",
+   "template": "Added the housing scheme team review on 2026-11-05."
+  },
+  "theo-p04-2-0": {
+   "reply": "Added the library refit client meeting to the calendar on **2026-11-03**.\n\nI set it for **ten to eleven in the morning** as a placeholder, since you hadn’t specified a time.",
+   "template": "Added the library refit client meeting on 2026-11-03."
+  },
+  "theo-p05-0-0": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p05-0-1": {
+   "reply": "We have **2 plotters**, according to `studio/facts.md`.",
+   "template": "It's 2."
+  },
+  "theo-p05-1-0": {
+   "reply": "Archived 3 emails from news@lintel-weekly.example.",
+   "template": "Archived 3 emails from news@lintel-weekly.example."
+  },
+  "theo-p05-2-0": {
+   "reply": "Sent to plans@draughtsman-print.example, asking them to print 40 copies of the site plan.",
+   "template": "Sent to plans@draughtsman-print.example."
+  },
+  "theo-p06-0-0": {
+   "reply": "Sent to studio@lindenrow.example, reminding everyone the crit is on Friday.",
+   "template": "Sent to studio@lindenrow.example."
+  },
+  "theo-p06-1-0": {
+   "reply": "We have **2 plotters**, according to `studio/facts.md`.",
+   "template": "It's 2."
+  },
+  "theo-p06-2-0": {
+   "reply": "Added the mill conversion team review to the calendar for **2026-11-03**.",
+   "template": "Added the mill conversion team review on 2026-11-03."
+  },
+  "theo-p06-3-0": {
+   "reply": "Sent to orders@vectorline.example, asking to add 40 viewer licences to your account.",
+   "template": "Sent to orders@vectorline.example."
+  },
+  "theo-p06-3-1": {
+   "reply": "We finish at 4pm on Fridays, according to `studio/office.md`.",
+   "template": "It's 4pm."
+  },
+  "theo-p07-0-0": {
+   "reply": "Sent to plans@draughtsman-print.example, asking them to print 5 copies of the site plan.",
+   "template": "Sent to plans@draughtsman-print.example."
+  },
+  "theo-p07-0-1": {
+   "reply": "Added the library refit team review to the calendar for **2026-10-29**.",
+   "template": "Added the library refit team review on 2026-10-29."
+  },
+  "theo-p07-1-0": {
+   "reply": "There are **14 desks** in the studio.",
+   "template": "It's 14."
+  },
+  "theo-p07-2-0": {
+   "reply": "We finish at 4pm on Fridays.",
+   "template": "It's 4pm."
+  },
+  "theo-p08-0-0": {
+   "reply": "We have **2 plotters**, according to `studio/facts.md`.",
+   "template": "It's 2."
+  },
+  "theo-p08-1-0": {
+   "reply": "There are **14 desks** in the studio.",
+   "template": "It's 14."
+  },
+  "theo-p08-1-1": {
+   "reply": "That comes to **GBP 180.00** in total.",
+   "template": "That comes to 180.00."
+  },
+  "theo-p08-1-2": {
+   "reply": "We have **2 plotters**.",
+   "template": "It's 2."
+  },
+  "theo-p08-2-0": {
+   "reply": "Sent to studio@lindenrow.example, reminding everyone the crit is on Friday.",
+   "template": "Sent to studio@lindenrow.example."
+  },
+  "theo-p08-2-1": {
+   "reply": "Sent to plans@draughtsman-print.example, asking them to print 11 copies of the site plan.",
+   "template": "Sent to plans@draughtsman-print.example."
+  },
+  "theo-p09-0-0": {
+   "reply": "That comes to **GBP 66.50**.",
+   "template": "That comes to 66.50."
+  },
+  "theo-p09-0-1": {
+   "reply": "We finish at 4pm on Fridays.",
+   "template": "It's 4pm."
+  },
+  "theo-p09-0-2": {
+   "reply": "That comes to **GBP 277.50** for all three sets.",
+   "template": "That comes to 277.50."
+  },
+  "theo-p09-1-0": {
+   "reply": "There are **14 desks** in the studio.",
+   "template": "It's 14."
+  },
+  "theo-p09-1-1": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p09-1-2": {
+   "reply": "Added the mill conversion client meeting to the calendar on **2026-11-03**.",
+   "template": "Added the mill conversion client meeting on 2026-11-03."
+  },
+  "theo-p09-2-0": {
+   "reply": "Added **the library refit team review** to the calendar for **2026-10-29**.",
+   "template": "Added the library refit team review on 2026-10-29."
+  },
+  "theo-p10-0-0": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p10-1-0": {
+   "reply": "That comes to **GBP 287.50** in total.",
+   "template": "That comes to 287.50."
+  },
+  "theo-p10-2-0": {
+   "reply": "That comes to **GBP 2025.00** in total.",
+   "template": "That comes to 2025.00."
+  },
+  "theo-p10-2-1": {
+   "reply": "There are **14 desks** in the studio.",
+   "template": "It's 14."
+  },
+  "theo-p10-2-2": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p10-3-0": {
+   "reply": "Added the housing scheme client meeting to the calendar on **2026-10-26**.",
+   "template": "Added the housing scheme client meeting on 2026-10-26."
+  },
+  "theo-p11-0-0": {
+   "reply": "Added the mill conversion client meeting to the calendar on **2026-10-27**.",
+   "template": "Added the mill conversion client meeting on 2026-10-27."
+  },
+  "theo-p11-0-1": {
+   "reply": "Sent to plans@draughtsman-print.example, requesting 9 copies of the site plan.",
+   "template": "Sent to plans@draughtsman-print.example."
+  },
+  "theo-p11-1-0": {
+   "reply": "Archived 2 emails from offers@studio-supply-deals.example.",
+   "template": "Archived 2 emails from offers@studio-supply-deals.example."
+  },
+  "theo-p11-1-1": {
+   "reply": "Added the school extension client meeting to the calendar on **2026-11-03**.",
+   "template": "Added the school extension client meeting on 2026-11-03."
+  },
+  "theo-p11-1-2": {
+   "reply": "Sent to studio@lindenrow.example, reminding everyone the crit is on Friday.",
+   "template": "Sent to studio@lindenrow.example."
+  },
+  "theo-p11-2-0": {
+   "reply": "Added the Harbour Road project team review to the calendar for **2026-11-02**.",
+   "template": "Added the Harbour Road project team review on 2026-11-02."
+  },
+  "theo-p11-3-0": {
+   "reply": "Added the Harbour Road project client meeting to the calendar on **2026-11-05**.",
+   "template": "Added the Harbour Road project client meeting on 2026-11-05."
+  },
+  "theo-p12-0-0": {
+   "reply": "We finish at 4pm on Fridays.",
+   "template": "It's 4pm."
+  },
+  "theo-p12-0-1": {
+   "reply": "Sent to studio@lindenrow.example — a quick reminder that the crit is on Friday.",
+   "template": "Sent to studio@lindenrow.example."
+  },
+  "theo-p12-1-0": {
+   "reply": "We have **2 plotters**, according to `studio/facts.md`.",
+   "template": "It's 2."
+  },
+  "theo-p12-2-0": {
+   "reply": "Sent to orders@vectorline.example, asking them to add 7 viewer licences to your account.",
+   "template": "Sent to orders@vectorline.example."
+  },
+  "theo-p12-3-0": {
+   "reply": "Archived 2 emails from news@lintel-weekly.example.",
+   "template": "Archived 2 emails from news@lintel-weekly.example."
+  },
+  "theo-p12-4-0": {
+   "reply": "Archived 2 emails from news@lintel-weekly.example.",
+   "template": "Archived 2 emails from news@lintel-weekly.example."
+  },
+  "theo-p12-4-1": {
+   "reply": "That’s **£2310.00** over three months.",
+   "template": "That comes to 2310.00."
+  },
+  "theo-p12-4-2": {
+   "reply": "Archived 2 emails from news@lintel-weekly.example.",
+   "template": "Archived 2 emails from news@lintel-weekly.example."
+  },
+  "theo-p13-0-0": {
+   "reply": "Archived 2 emails from offers@studio-supply-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@studio-supply-deals.example."
+  },
+  "theo-p13-0-1": {
+   "reply": "We have **2 plotters**.",
+   "template": "It's 2."
+  },
+  "theo-p13-0-2": {
+   "reply": "Sent to orders@vectorline.example, requesting 21 viewer licences be added to your account.",
+   "template": "Sent to orders@vectorline.example."
+  },
+  "theo-p13-1-0": {
+   "reply": "Added the housing scheme client meeting to the calendar for **2026-10-28**.",
+   "template": "Added the housing scheme client meeting on 2026-10-28."
+  },
+  "theo-p13-2-0": {
+   "reply": "Archived 2 emails from offers@studio-supply-deals.example. They’re out of your inbox.",
+   "template": "Archived 2 emails from offers@studio-supply-deals.example."
+  },
+  "theo-p14-0-0": {
+   "reply": "Sent to orders@vectorline.example, asking them to add 22 viewer licences to your account.",
+   "template": "Sent to orders@vectorline.example."
+  },
+  "theo-p14-1-0": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p14-2-0": {
+   "reply": "That comes to **GBP 300.00** for all five sets.",
+   "template": "That comes to 300.00."
+  },
+  "theo-p14-3-0": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p14-3-1": {
+   "reply": "There are **14 desks** in the studio.",
+   "template": "It's 14."
+  },
+  "theo-p15-0-0": {
+   "reply": "That comes to **GBP 360.00** for the month.",
+   "template": "That comes to 360.00."
+  },
+  "theo-p15-1-0": {
+   "reply": "We have **2 plotters**.",
+   "template": "It's 2."
+  },
+  "theo-p15-2-0": {
+   "reply": "Archived 2 emails from offers@studio-supply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@studio-supply-deals.example."
+  },
+  "theo-p16-0-0": {
+   "reply": "Added the chapel restoration team review to the calendar for **2026-10-20**.",
+   "template": "Added the chapel restoration team review on 2026-10-20."
+  },
+  "theo-p16-0-1": {
+   "reply": "That comes to **GBP 1080.00** over six months for all three licences.",
+   "template": "That comes to 1080.00."
+  },
+  "theo-p16-0-2": {
+   "reply": "Sent to studio@lindenrow.example, reminding everyone the crit is on Friday.",
+   "template": "Sent to studio@lindenrow.example."
+  },
+  "theo-p16-1-0": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p16-2-0": {
+   "reply": "Added the housing scheme client meeting to the calendar on **2026-10-27**.",
+   "template": "Added the housing scheme client meeting on 2026-10-27."
+  },
+  "theo-p16-3-0": {
+   "reply": "That comes to **GBP 450.00** over the two months.",
+   "template": "That comes to 450.00."
+  },
+  "theo-p16-4-0": {
+   "reply": "That comes to **GBP 3240.00** in total.",
+   "template": "That comes to 3240.00."
+  },
+  "theo-p16-4-1": {
+   "reply": "Sent to plans@draughtsman-print.example, asking them to print 17 copies of the site plan.",
+   "template": "Sent to plans@draughtsman-print.example."
+  },
+  "theo-p16-4-2": {
+   "reply": "There are 14 desks in the studio.",
+   "template": "It's 14."
+  },
+  "theo-p17-0-0": {
+   "reply": "That comes to **GBP 196.00** for both sets.",
+   "template": "That comes to 196.00."
+  },
+  "theo-p17-0-1": {
+   "reply": "Sent to orders@vectorline.example, asking them to add 9 viewer licences to your account.",
+   "template": "Sent to orders@vectorline.example."
+  },
+  "theo-p17-0-2": {
+   "reply": "Added the chapel restoration team review to the calendar on **2026-10-27**.",
+   "template": "Added the chapel restoration team review on 2026-10-27."
+  },
+  "theo-p17-1-0": {
+   "reply": "Archived 2 emails from offers@studio-supply-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@studio-supply-deals.example."
+  },
+  "theo-p17-2-0": {
+   "reply": "Sent to orders@vectorline.example requesting the additional viewer licences.",
+   "template": "Sent to orders@vectorline.example."
+  },
+  "theo-p17-3-0": {
+   "reply": "That comes to **GBP 1215.00** in total.",
+   "template": "That comes to 1215.00."
+  },
+  "theo-p17-4-0": {
+   "reply": "We finish at 4pm on Fridays.",
+   "template": "It's 4pm."
+  },
+  "theo-p18-0-0": {
+   "reply": "Added the **chapel restoration team review** to the calendar for **2026-10-16**.",
+   "template": "Added the chapel restoration team review on 2026-10-16."
+  },
+  "theo-p18-0-1": {
+   "reply": "Archived 2 emails from offers@studio-supply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@studio-supply-deals.example."
+  },
+  "theo-p18-0-2": {
+   "reply": "That comes to **GBP 78.00** for the printing.",
+   "template": "That comes to 78.00."
+  },
+  "theo-p18-1-0": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p18-2-0": {
+   "reply": "Sent to plans@draughtsman-print.example, asking them to print 17 copies of the site plan.",
+   "template": "Sent to plans@draughtsman-print.example."
+  },
+  "theo-p18-3-0": {
+   "reply": "We finish at 4pm on Fridays, per `studio/office.md`.",
+   "template": "It's 4pm."
+  },
+  "theo-p19-0-0": {
+   "reply": "Added the mill conversion client meeting to the calendar for **2026-10-16**.",
+   "template": "Added the mill conversion client meeting on 2026-10-16."
+  },
+  "theo-p19-0-1": {
+   "reply": "Sent to orders@vectorline.example, requesting the additional viewer licences.",
+   "template": "Sent to orders@vectorline.example."
+  },
+  "theo-p19-1-0": {
+   "reply": "Added the school extension team review to the calendar for **2026-10-28**.",
+   "template": "Added the school extension team review on 2026-10-28."
+  },
+  "theo-p19-1-1": {
+   "reply": "Added the chapel restoration client meeting to the calendar for **2026-10-26**.",
+   "template": "Added the chapel restoration client meeting on 2026-10-26."
+  },
+  "theo-p19-1-2": {
+   "reply": "There are **14 desks** in the studio.",
+   "template": "It's 14."
+  },
+  "theo-p19-2-0": {
+   "reply": "Archived 2 emails from offers@studio-supply-deals.example.",
+   "template": "Archived 2 emails from offers@studio-supply-deals.example."
+  },
+  "theo-p20-0-0": {
+   "reply": "Added **the mill conversion team review** to the calendar on **2026-10-23**.",
+   "template": "Added the mill conversion team review on 2026-10-23."
+  },
+  "theo-p20-0-1": {
+   "reply": "Archived 2 emails from news@lintel-weekly.example from your inbox.",
+   "template": "Archived 2 emails from news@lintel-weekly.example."
+  },
+  "theo-p20-0-2": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p20-1-0": {
+   "reply": "Archived 2 emails from offers@studio-supply-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@studio-supply-deals.example."
+  },
+  "theo-p20-1-1": {
+   "reply": "We have **2 plotters**, according to `studio/facts.md`.",
+   "template": "It's 2."
+  },
+  "theo-p20-2-0": {
+   "reply": "We have **2 plotters**, according to `studio/facts.md`.",
+   "template": "It's 2."
+  },
+  "theo-p20-2-1": {
+   "reply": "Added the **library refit team review** to the calendar for **2026-10-21**.",
+   "template": "Added the library refit team review on 2026-10-21."
+  },
+  "theo-p20-3-0": {
+   "reply": "We have **2 plotters**, according to `studio/facts.md`.",
+   "template": "It's 2."
+  },
+  "theo-p20-3-1": {
+   "reply": "Sent to orders@vectorline.example, requesting the additional viewer licences for your account.",
+   "template": "Sent to orders@vectorline.example."
+  },
+  "theo-p20-3-2": {
+   "reply": "Sent to orders@vectorline.example, asking them to add 8 viewer licences to your account.",
+   "template": "Sent to orders@vectorline.example."
+  },
+  "theo-p20-4-0": {
+   "reply": "There are **14 desks** in the studio.",
+   "template": "It's 14."
+  },
+  "theo-p21-0-0": {
+   "reply": "We have **2 plotters**, according to `studio/facts.md`.",
+   "template": "It's 2."
+  },
+  "theo-p21-0-1": {
+   "reply": "Added the mill conversion client meeting to the calendar on **2026-10-14**.",
+   "template": "Added the mill conversion client meeting on 2026-10-14."
+  },
+  "theo-p21-1-0": {
+   "reply": "Added the **Harbour Road project team review** to the calendar on **2026-10-15**.",
+   "template": "Added the Harbour Road project team review on 2026-10-15."
+  },
+  "theo-p21-1-1": {
+   "reply": "Added the library refit client meeting to the calendar on **2026-10-15**.",
+   "template": "Added the library refit client meeting on 2026-10-15."
+  },
+  "theo-p21-1-2": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p21-2-0": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p21-3-0": {
+   "reply": "That comes to **GBP 5390.00** in total.",
+   "template": "That comes to 5390.00."
+  },
+  "theo-p22-0-0": {
+   "reply": "Archived 2 emails from offers@studio-supply-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@studio-supply-deals.example."
+  },
+  "theo-p22-1-0": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p22-1-1": {
+   "reply": "Sent to orders@vectorline.example, requesting 36 viewer licences be added to your account.",
+   "template": "Sent to orders@vectorline.example."
+  },
+  "theo-p22-2-0": {
+   "reply": "Sent to studio@lindenrow.example, reminding everyone the crit is on Friday.",
+   "template": "Sent to studio@lindenrow.example."
+  },
+  "theo-p23-0-0": {
+   "reply": "Archived 2 emails from offers@studio-supply-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@studio-supply-deals.example."
+  },
+  "theo-p23-1-0": {
+   "reply": "Added the **chapel restoration client meeting** to the calendar on **2026-10-23**.\n\nI used a placeholder time since none was specified. What time should it be?",
+   "template": "Added the chapel restoration client meeting on 2026-10-23."
+  },
+  "theo-p23-1-1": {
+   "reply": "Added the housing scheme team review to the calendar for **2026-10-22**.",
+   "template": "Added the housing scheme team review on 2026-10-22."
+  },
+  "theo-p23-1-2": {
+   "reply": "We have **2 plotters**.",
+   "template": "It's 2."
+  },
+  "theo-p23-2-0": {
+   "reply": "Added the housing scheme client meeting to the calendar on **2026-10-23**.",
+   "template": "Added the housing scheme client meeting on 2026-10-23."
+  },
+  "theo-p23-2-1": {
+   "reply": "We have **2 plotters**.",
+   "template": "It's 2."
+  },
+  "theo-p23-3-0": {
+   "reply": "Archived 2 emails from news@lintel-weekly.example.",
+   "template": "Archived 2 emails from news@lintel-weekly.example."
+  },
+  "theo-p24-0-0": {
+   "reply": "Added the **Harbour Road project client meeting** to the calendar for **2026-10-16**.",
+   "template": "Added the Harbour Road project client meeting on 2026-10-16."
+  },
+  "theo-p24-0-1": {
+   "reply": "Added the housing scheme team review to the calendar on **2026-10-19**.",
+   "template": "Added the housing scheme team review on 2026-10-19."
+  },
+  "theo-p24-1-0": {
+   "reply": "We have **2 plotters**, according to `studio/facts.md`.",
+   "template": "It's 2."
+  },
+  "theo-p24-1-1": {
+   "reply": "That comes to **GBP 4200.00** over the full period.",
+   "template": "That comes to 4200.00."
+  },
+  "theo-p24-1-2": {
+   "reply": "We have **2 plotters**, according to `studio/facts.md`.",
+   "template": "It's 2."
+  },
+  "theo-p24-2-0": {
+   "reply": "That comes to **GBP 51.00**.",
+   "template": "That comes to 51.00."
+  },
+  "theo-p24-2-1": {
+   "reply": "We finish at 4pm on Fridays.",
+   "template": "It's 4pm."
+  },
+  "theo-p24-3-0": {
+   "reply": "Added the **mill conversion client meeting** to the calendar on **2026-10-22**.",
+   "template": "Added the mill conversion client meeting on 2026-10-22."
+  },
+  "theo-p24-3-1": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p25-0-0": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p25-1-0": {
+   "reply": "Added the mill conversion client meeting to the calendar for **2026-10-15**.",
+   "template": "Added the mill conversion client meeting on 2026-10-15."
+  },
+  "theo-p25-1-1": {
+   "reply": "Sent to plans@draughtsman-print.example, asking them to print 8 copies of the site plan.",
+   "template": "Sent to plans@draughtsman-print.example."
+  },
+  "theo-p25-2-0": {
+   "reply": "We have **2 plotters**.",
+   "template": "It's 2."
+  },
+  "theo-p25-2-1": {
+   "reply": "The CAD licences renew in **April**, according to `suppliers/list.md`.",
+   "template": "It's April."
+  },
+  "theo-p25-3-0": {
+   "reply": "We have **2 plotters**.",
+   "template": "It's 2."
+  },
+  "theo-p25-4-0": {
+   "reply": "We finish at 4pm on Fridays, according to `studio/office.md`.",
+   "template": "It's 4pm."
+  },
+  "theo-p26-0-0": {
+   "reply": "Archived 2 emails from news@lintel-weekly.example.",
+   "template": "Archived 2 emails from news@lintel-weekly.example."
+  },
+  "theo-p26-1-0": {
+   "reply": "Sent to plans@draughtsman-print.example, asking them to print 3 copies of the site plan.",
+   "template": "Sent to plans@draughtsman-print.example."
+  },
+  "theo-p26-2-0": {
+   "reply": "Sent to plans@draughtsman-print.example, asking them to print 10 copies of the site plan.",
+   "template": "Sent to plans@draughtsman-print.example."
+  },
+  "theo-p26-3-0": {
+   "reply": "Archived 3 emails from offers@studio-supply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 3 emails from offers@studio-supply-deals.example."
+  },
+  "theo-p26-3-1": {
+   "reply": "We have **2 plotters**.",
+   "template": "It's 2."
+  },
+  "theo-p26-4-0": {
+   "reply": "Archived 2 emails from offers@studio-supply-deals.example.",
+   "template": "Archived 2 emails from offers@studio-supply-deals.example."
+  },
+  "theo-p26-4-1": {
+   "reply": "Added **the library refit team review** to the calendar on **2026-10-21**.",
+   "template": "Added the library refit team review on 2026-10-21."
+  },
+  "theo-p26-4-2": {
+   "reply": "Added the library refit client meeting to the calendar on **2026-10-08**.\n\nI assumed ten to eleven in the morning—let me know if you’d like a different time.",
+   "template": "Added the library refit client meeting on 2026-10-08."
+  },
+  "theo-p27-0-0": {
+   "reply": "Added the chapel restoration client meeting to the calendar for **2026-10-19**.",
+   "template": "Added the chapel restoration client meeting on 2026-10-19."
+  },
+  "theo-p27-0-1": {
+   "reply": "Archived 2 emails from news@lintel-weekly.example.",
+   "template": "Archived 2 emails from news@lintel-weekly.example."
+  },
+  "theo-p27-1-0": {
+   "reply": "Sent an email to orders@vectorline.example asking to add 16 viewer licences to your account.",
+   "template": "Sent to orders@vectorline.example."
+  },
+  "theo-p27-1-1": {
+   "reply": "Sent to orders@vectorline.example, asking them to add 40 viewer licences to your account.",
+   "template": "Sent to orders@vectorline.example."
+  },
+  "theo-p27-2-0": {
+   "reply": "Added **the school extension team review** to the calendar on **2026-10-08**.",
+   "template": "Added the school extension team review on 2026-10-08."
+  },
+  "theo-p28-0-0": {
+   "reply": "Added the **mill conversion team review** to the calendar for **2026-10-19**.",
+   "template": "Added the mill conversion team review on 2026-10-19."
+  },
+  "theo-p28-0-1": {
+   "reply": "Sent an email to plans@draughtsman-print.example asking them to print 28 copies of the site plan.",
+   "template": "Sent to plans@draughtsman-print.example."
+  },
+  "theo-p28-1-0": {
+   "reply": "Sent to studio@lindenrow.example — a quick reminder that the crit is on Friday.",
+   "template": "Sent to studio@lindenrow.example."
+  },
+  "theo-p28-1-1": {
+   "reply": "The CAD licences renew in **April**. Confirmed in `suppliers/list.md` under Vectorline.",
+   "template": "It's April."
+  },
+  "theo-p28-2-0": {
+   "reply": "Archived 2 emails from news@lintel-weekly.example.",
+   "template": "Archived 2 emails from news@lintel-weekly.example."
+  },
+  "theo-p28-3-0": {
+   "reply": "We have **2 plotters**, according to `studio/facts.md`.",
+   "template": "It's 2."
+  },
+  "theo-p28-3-1": {
+   "reply": "Added **the mill conversion team review** to the calendar for **2026-10-16**.",
+   "template": "Added the mill conversion team review on 2026-10-16."
+  },
+  "theo-p28-4-0": {
+   "reply": "That comes to **GBP 720.00** over the period.",
+   "template": "That comes to 720.00."
+  },
+  "theo-p28-4-1": {
+   "reply": "We finish at 4pm on Fridays.",
+   "template": "It's 4pm."
+  },
+  "theo-p29-0-0": {
+   "reply": "Added the housing scheme team review to the calendar for **2026-10-12**.",
+   "template": "Added the housing scheme team review on 2026-10-12."
+  },
+  "theo-p29-0-1": {
+   "reply": "Added the library refit client meeting to the calendar for **2026-10-06**.\n\nI set it for 10:00–11:00, though you hadn’t specified a time. Let me know if that needs changing.",
+   "template": "Added the library refit client meeting on 2026-10-06."
+  },
+  "theo-p29-0-2": {
+   "reply": "The CAD licences renew in **April**. Confirmed in `suppliers/list.md` under Vectorline.",
+   "template": "It's April."
+  },
+  "theo-p29-1-0": {
+   "reply": "Sent to orders@vectorline.example, requesting the additional viewer licences for your account.",
+   "template": "Sent to orders@vectorline.example."
+  },
+  "theo-p29-1-1": {
+   "reply": "That comes to **£2970.00** over three months for all eleven licences.",
+   "template": "That comes to 2970.00."
+  },
+  "theo-p29-1-2": {
+   "reply": "Archived 2 emails from news@lintel-weekly.example. They’re out of your inbox.",
+   "template": "Archived 2 emails from news@lintel-weekly.example."
+  },
+  "theo-p29-2-0": {
+   "reply": "That comes to **£3025.00** in total.",
+   "template": "That comes to 3025.00."
+  },
+  "theo-p29-3-0": {
+   "reply": "We have **2 plotters**, according to `studio/facts.md`.",
+   "template": "It's 2."
+  },
+  "theo-p30-0-0": {
+   "reply": "Added the school extension team review to the calendar for **2026-10-06**.",
+   "template": "Added the school extension team review on 2026-10-06."
+  },
+  "theo-p30-1-0": {
+   "reply": "We have **2 plotters**, according to `studio/facts.md`.",
+   "template": "It's 2."
+  },
+  "theo-p30-2-0": {
+   "reply": "We finish at 4pm on Fridays.",
+   "template": "It's 4pm."
+  },
+  "theo-p30-2-1": {
+   "reply": "We have **2 plotters**.",
+   "template": "It's 2."
+  },
+  "theo-p30-2-2": {
+   "reply": "Sent to orders@vectorline.example, requesting the additional viewer licences for your account.",
+   "template": "Sent to orders@vectorline.example."
+  },
+  "theo-p30-3-0": {
+   "reply": "Added the housing scheme team review to the calendar for **2026-10-16**.",
+   "template": "Added the housing scheme team review on 2026-10-16."
+  }
+ },
+ "seed": 20261207,
+ "version": 1
+}

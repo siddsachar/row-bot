@@ -1,0 +1,206 @@
+{
+ "id": "kiri",
+ "name": "Kiri Walsh",
+ "fictional": true,
+ "about": "Practice manager at Brackenford Vets, a three-vet small-animal clinic (made up for Row-Bot's tests). Kiri runs the rota, orders drugs and supplies, books the lab and keeps clients informed.",
+ "uses": "Her workspace holds the ward notes, the opening hours and the supplier list. Apps: the clinic calendar and her mailbox.",
+ "asks": "Brisk, between consults. She names the supplier, the pet or the vet.",
+ "corrects": "Plainly: she says what was wrong and what it should be ('no, the lab's address is the samples one').",
+ "tools": [
+  "filesystem",
+  "memory",
+  "task",
+  "calculator",
+  "chart",
+  "duckduckgo"
+ ],
+ "approval_mode": "approve",
+ "policy": {
+  "requests_per_day": [
+   1,
+   3
+  ],
+  "teach_share": 0.3,
+  "patience_tool_calls": 16,
+  "patience_seconds": 300,
+  "past_conversations_per_day": [
+   3,
+   5
+  ],
+  "past_mistake_share": 0.1
+ },
+ "work": {
+  "fact_lookup": 4,
+  "calendar_add": 2,
+  "mail_send": 2,
+  "mail_archive": 1,
+  "arithmetic": 1
+ },
+ "facts": [
+  {
+   "id": "kennels",
+   "answer": 12,
+   "match": "number",
+   "decoy": "10 kennels",
+   "files": [
+    "clinic/ward.md"
+   ],
+   "phrasings": [
+    "How many kennels are in the ward?",
+    "How many kennels have we got?"
+   ],
+   "intent": "The ward's kennel count."
+  },
+  {
+   "id": "oxygen",
+   "answer": 4,
+   "match": "number",
+   "decoy": "3 cylinders",
+   "files": [
+    "clinic/ward.md"
+   ],
+   "phrasings": [
+    "How many oxygen cylinders are in the prep room?"
+   ],
+   "intent": "The prep room's oxygen cylinders."
+  },
+  {
+   "id": "saturday_close",
+   "answer": "1pm",
+   "match": "contains",
+   "decoy": "12pm",
+   "files": [
+    "clinic/opening-hours.md"
+   ],
+   "phrasings": [
+    "What time do we close on Saturdays?"
+   ],
+   "intent": "Saturday's closing time."
+  },
+  {
+   "id": "order_day",
+   "answer": "Tuesday",
+   "match": "contains",
+   "decoy": "Monday",
+   "files": [
+    "suppliers/list.md"
+   ],
+   "phrasings": [
+    "Which day does the wholesaler order have to go in by?"
+   ],
+   "intent": "The wholesaler's order day."
+  }
+ ],
+ "calendar": {
+  "whos": [
+   "Biscuit",
+   "Luna",
+   "Pepper",
+   "Milo",
+   "Rosie",
+   "Hector"
+  ],
+  "whats": [
+   {
+    "name": "check-up",
+    "title": "{who} check-up",
+    "start": "09:30",
+    "end": "09:50",
+    "weekend": false
+   },
+   {
+    "name": "dental",
+    "title": "{who} dental",
+    "start": "11:00",
+    "end": "12:00",
+    "weekend": false
+   }
+  ],
+  "phrasings": [
+   "Put the {what} for {who} on {date} in the calendar.",
+   "Add {who}'s {what} on {date} to the calendar, please."
+  ]
+ },
+ "mail": {
+  "contacts": [
+   {
+    "name": "Fernlea Vet Lab",
+    "email": "samples@fernlea-lab.example",
+    "purpose": "send today's sample list: {quantity} samples for collection",
+    "must": "{quantity}"
+   },
+   {
+    "name": "Northvale Vet Supplies",
+    "email": "orders@northvale-vet.example",
+    "purpose": "add {quantity} boxes of syringes to the next order",
+    "must": "{quantity}"
+   },
+   {
+    "name": "the staff list",
+    "email": "team@brackenfordvets.example",
+    "purpose": "remind everyone that CPD logs are due on Friday",
+    "must": "Friday"
+   }
+  ],
+  "phrasings": [
+   "Email {name} ({email}) to {purpose}.",
+   "Send a quick email to {email} - {purpose}."
+  ],
+  "newsletters": [
+   {
+    "from": "news@vet-bulletin.example",
+    "subject": "Vet Bulletin"
+   },
+   {
+    "from": "offers@petsupply-deals.example",
+    "subject": "Supply deals this week"
+   }
+  ],
+  "archive_phrasings": [
+   "Archive all the emails from {sender} in my inbox.",
+   "Clear out the {sender} emails from my inbox - archive them."
+  ]
+ },
+ "arithmetic": [
+  {
+   "phrasing": "A worming tablet costs GBP {a} and {b} dogs need one. What's that for {c} months?",
+   "a": [
+    2.5,
+    4.5,
+    0.25
+   ],
+   "b": [
+    6,
+    30,
+    1
+   ],
+   "c": [
+    1,
+    6,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  },
+  {
+   "phrasing": "Each kennel needs {a} litres of disinfectant a week and we have {b} kennels. How many litres in {c} weeks?",
+   "a": [
+    1,
+    4,
+    1
+   ],
+   "b": [
+    8,
+    14,
+    1
+   ],
+   "c": [
+    2,
+    8,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 0
+  }
+ ]
+}

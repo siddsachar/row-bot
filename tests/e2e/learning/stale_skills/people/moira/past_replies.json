@@ -1,0 +1,769 @@
+{
+ "format": "row_bot.learning.seeded_past_replies",
+ "model": "main",
+ "note": "The past's replies in the main model's own words (tests/e2e/learning/seeded/phrasing.py). Made-up people; nothing here comes from a real person.",
+ "replies": {
+  "moira-p01-0-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p01-0-1": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p01-0-2": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p01-1-0": {
+   "reply": "We close at midnight on Fridays, according to `taproom/opening.md`.",
+   "template": "It's midnight."
+  },
+  "moira-p01-2-0": {
+   "reply": "Added the board games group booking to the calendar for **2026-11-13**.",
+   "template": "Added the board games group booking on 2026-11-13."
+  },
+  "moira-p02-0-0": {
+   "reply": "Added the darts team rehearsal to the calendar for **2026-11-13**.",
+   "template": "Added the darts team rehearsal on 2026-11-13."
+  },
+  "moira-p02-1-0": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p02-2-0": {
+   "reply": "Added the comedy night rehearsal to your calendar for **2026-11-06**.",
+   "template": "Added the comedy night rehearsal on 2026-11-06."
+  },
+  "moira-p02-2-1": {
+   "reply": "Added the cycling club rehearsal to the calendar on **2026-11-04**.",
+   "template": "Added the cycling club rehearsal on 2026-11-04."
+  },
+  "moira-p02-2-2": {
+   "reply": "Sent to orders@clearcutglass.example, asking to add 8 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p03-0-0": {
+   "reply": "Sent to collections@kegline.example, asking them to bring 28 clean kegs.",
+   "template": "Sent to collections@kegline.example."
+  },
+  "moira-p03-0-1": {
+   "reply": "Added the book club rehearsal to the calendar on **2026-11-11**.",
+   "template": "Added the book club rehearsal on 2026-11-11."
+  },
+  "moira-p03-1-0": {
+   "reply": "Archived 2 emails from news@brewers-weekly.example.",
+   "template": "Archived 2 emails from news@brewers-weekly.example."
+  },
+  "moira-p03-2-0": {
+   "reply": "That comes to **4100 pints**.",
+   "template": "That comes to 4100."
+  },
+  "moira-p03-2-1": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p04-0-0": {
+   "reply": "Archived 2 emails from news@brewers-weekly.example.",
+   "template": "Archived 2 emails from news@brewers-weekly.example."
+  },
+  "moira-p04-0-1": {
+   "reply": "Sent to rota@wendmarshbrewing.example — a quick reminder that the stock take is on Sunday.",
+   "template": "Sent to rota@wendmarshbrewing.example."
+  },
+  "moira-p04-1-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p04-2-0": {
+   "reply": "Added the board games group rehearsal to the calendar for **2026-11-02**.",
+   "template": "Added the board games group rehearsal on 2026-11-02."
+  },
+  "moira-p04-3-0": {
+   "reply": "Sent to rota@wendmarshbrewing.example — a quick reminder that the stock take is on Sunday.",
+   "template": "Sent to rota@wendmarshbrewing.example."
+  },
+  "moira-p04-4-0": {
+   "reply": "That comes to **GBP 4929.00** over the three nights, assuming you sold that many pints each night.",
+   "template": "That comes to 4929.00."
+  },
+  "moira-p04-4-1": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p05-0-0": {
+   "reply": "Emailed collections@kegline.example to ask them to bring 10 clean kegs.",
+   "template": "Sent to collections@kegline.example."
+  },
+  "moira-p05-1-0": {
+   "reply": "The glassware order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "moira-p05-1-1": {
+   "reply": "Sent to orders@clearcutglass.example, asking to add 34 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p05-2-0": {
+   "reply": "Added the folk band booking to the calendar for **2026-10-29**.",
+   "template": "Added the folk band booking on 2026-10-29."
+  },
+  "moira-p05-3-0": {
+   "reply": "That comes to **GBP 1166.00** in pint sales for the night.",
+   "template": "That comes to 1166.00."
+  },
+  "moira-p05-3-1": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p05-4-0": {
+   "reply": "We close at midnight on Fridays.",
+   "template": "It's midnight."
+  },
+  "moira-p06-0-0": {
+   "reply": "Sent to orders@clearcutglass.example, asking to add 2 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p06-1-0": {
+   "reply": "Sent to collections@kegline.example, asking them to bring 2 clean kegs.",
+   "template": "Sent to collections@kegline.example."
+  },
+  "moira-p06-2-0": {
+   "reply": "Archived 2 emails from offers@bar-supply-deals.example.",
+   "template": "Archived 2 emails from offers@bar-supply-deals.example."
+  },
+  "moira-p06-2-1": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p06-2-2": {
+   "reply": "Added the folk band booking to the calendar for 2026-11-03.",
+   "template": "Added the folk band booking on 2026-11-03."
+  },
+  "moira-p06-3-0": {
+   "reply": "Added the book club rehearsal to the calendar for **2026-10-28**.",
+   "template": "Added the book club rehearsal on 2026-10-28."
+  },
+  "moira-p06-3-1": {
+   "reply": "Sent to rota@wendmarshbrewing.example, reminding everyone that the stock take is on Sunday.",
+   "template": "Sent to rota@wendmarshbrewing.example."
+  },
+  "moira-p07-0-0": {
+   "reply": "That comes to **1260 pints** in a week.",
+   "template": "That comes to 1260."
+  },
+  "moira-p07-0-1": {
+   "reply": "Sent to orders@clearcutglass.example to add 40 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p07-1-0": {
+   "reply": "Added the comedy night rehearsal to the calendar for **2026-10-28**.",
+   "template": "Added the comedy night rehearsal on 2026-10-28."
+  },
+  "moira-p07-2-0": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p08-0-0": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p08-0-1": {
+   "reply": "Sent to rota@wendmarshbrewing.example, reminding everyone the stock take is on Sunday.",
+   "template": "Sent to rota@wendmarshbrewing.example."
+  },
+  "moira-p08-1-0": {
+   "reply": "Sent to orders@clearcutglass.example, asking to add 24 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p08-1-1": {
+   "reply": "We close at midnight on Fridays.",
+   "template": "It's midnight."
+  },
+  "moira-p08-1-2": {
+   "reply": "Sent to rota@wendmarshbrewing.example — a quick reminder that the stock take is on Sunday.",
+   "template": "Sent to rota@wendmarshbrewing.example."
+  },
+  "moira-p08-2-0": {
+   "reply": "We close at midnight on Fridays, according to `taproom/opening.md`.",
+   "template": "It's midnight."
+  },
+  "moira-p08-3-0": {
+   "reply": "Archived 2 emails from offers@bar-supply-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@bar-supply-deals.example."
+  },
+  "moira-p08-4-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p08-4-1": {
+   "reply": "Added the book club booking to the calendar for **2026-10-26**.",
+   "template": "Added the book club booking on 2026-10-26."
+  },
+  "moira-p09-0-0": {
+   "reply": "Archived 2 emails from offers@bar-supply-deals.example.",
+   "template": "Archived 2 emails from offers@bar-supply-deals.example."
+  },
+  "moira-p09-0-1": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p09-1-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p09-2-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p09-2-1": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p09-2-2": {
+   "reply": "We close at midnight on Fridays, according to `taproom/opening.md`.",
+   "template": "It's midnight."
+  },
+  "moira-p09-3-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p09-4-0": {
+   "reply": "Added the folk band rehearsal to the calendar on **2026-11-05**.",
+   "template": "Added the folk band rehearsal on 2026-11-05."
+  },
+  "moira-p09-4-1": {
+   "reply": "Sent to rota@wendmarshbrewing.example — a quick reminder that the stock take is on Sunday.",
+   "template": "Sent to rota@wendmarshbrewing.example."
+  },
+  "moira-p09-4-2": {
+   "reply": "That comes to **GBP 1334.00** in pint sales.",
+   "template": "That comes to 1334.00."
+  },
+  "moira-p10-0-0": {
+   "reply": "We close at midnight on Fridays.",
+   "template": "It's midnight."
+  },
+  "moira-p10-0-1": {
+   "reply": "That comes to **GBP 1800.00** over the two nights, assuming you sold that many pints each night.",
+   "template": "That comes to 1800.00."
+  },
+  "moira-p10-0-2": {
+   "reply": "Sent to rota@wendmarshbrewing.example, reminding everyone the stock take is on Sunday.",
+   "template": "Sent to rota@wendmarshbrewing.example."
+  },
+  "moira-p10-1-0": {
+   "reply": "Added the darts team rehearsal to the calendar for **2026-10-28**.",
+   "template": "Added the darts team rehearsal on 2026-10-28."
+  },
+  "moira-p10-2-0": {
+   "reply": "Added the board games group rehearsal to the calendar on **2026-10-26**.",
+   "template": "Added the board games group rehearsal on 2026-10-26."
+  },
+  "moira-p10-2-1": {
+   "reply": "We close at midnight on Fridays, according to `taproom/opening.md`.",
+   "template": "It's midnight."
+  },
+  "moira-p11-0-0": {
+   "reply": "We close at midnight on Fridays.",
+   "template": "It's midnight."
+  },
+  "moira-p11-1-0": {
+   "reply": "Added the comedy night booking to the calendar for 2026-11-04.",
+   "template": "Added the comedy night booking on 2026-11-04."
+  },
+  "moira-p11-2-0": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p11-2-1": {
+   "reply": "Sent to collections@kegline.example, asking them to bring 3 clean kegs.",
+   "template": "Sent to collections@kegline.example."
+  },
+  "moira-p11-2-2": {
+   "reply": "Sent to orders@clearcutglass.example, asking to add 26 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p11-3-0": {
+   "reply": "Sent to orders@clearcutglass.example, asking to add 36 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p11-3-1": {
+   "reply": "Archived 2 emails from offers@bar-supply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@bar-supply-deals.example."
+  },
+  "moira-p11-4-0": {
+   "reply": "Archived 2 emails from news@brewers-weekly.example.",
+   "template": "Archived 2 emails from news@brewers-weekly.example."
+  },
+  "moira-p12-0-0": {
+   "reply": "The glassware order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "moira-p12-0-1": {
+   "reply": "Added the book club rehearsal to the calendar for **2026-10-27**.",
+   "template": "Added the book club rehearsal on 2026-10-27."
+  },
+  "moira-p12-0-2": {
+   "reply": "Added the darts team rehearsal to the calendar for **2026-10-30**.",
+   "template": "Added the darts team rehearsal on 2026-10-30."
+  },
+  "moira-p12-1-0": {
+   "reply": "The glassware order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "moira-p12-1-1": {
+   "reply": "Sent to orders@clearcutglass.example, asking to add 18 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p12-2-0": {
+   "reply": "Added the comedy night booking to the calendar for **2026-11-03**.",
+   "template": "Added the comedy night booking on 2026-11-03."
+  },
+  "moira-p12-3-0": {
+   "reply": "The glassware order goes in on **Thursday**. Confirmed in `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "moira-p13-0-0": {
+   "reply": "Added the book club rehearsal to your calendar for **2026-11-02**.",
+   "template": "Added the book club rehearsal on 2026-11-02."
+  },
+  "moira-p13-0-1": {
+   "reply": "Archived 2 emails from offers@bar-supply-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@bar-supply-deals.example."
+  },
+  "moira-p13-1-0": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p13-2-0": {
+   "reply": "Archived 2 emails from news@brewers-weekly.example.",
+   "template": "Archived 2 emails from news@brewers-weekly.example."
+  },
+  "moira-p13-2-1": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p13-2-2": {
+   "reply": "The glassware order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "moira-p13-3-0": {
+   "reply": "Added the folk band booking to the calendar for 2026-11-02.",
+   "template": "Added the folk band booking on 2026-11-02."
+  },
+  "moira-p14-0-0": {
+   "reply": "Sent to rota@wendmarshbrewing.example — a quick reminder that the stock take is on Sunday.",
+   "template": "Sent to rota@wendmarshbrewing.example."
+  },
+  "moira-p14-0-1": {
+   "reply": "That comes to **2904 pints** in three weeks.",
+   "template": "That comes to 2904."
+  },
+  "moira-p14-1-0": {
+   "reply": "Sent to rota@wendmarshbrewing.example, reminding everyone that the stock take is on Sunday.",
+   "template": "Sent to rota@wendmarshbrewing.example."
+  },
+  "moira-p14-2-0": {
+   "reply": "We close at midnight on Fridays.",
+   "template": "It's midnight."
+  },
+  "moira-p14-2-1": {
+   "reply": "That comes to **1824 pints** over two weeks.",
+   "template": "That comes to 1824."
+  },
+  "moira-p14-2-2": {
+   "reply": "We close at midnight on Fridays, according to `taproom/opening.md`.",
+   "template": "It's midnight."
+  },
+  "moira-p14-3-0": {
+   "reply": "The glassware order goes in on **Thursday**. Confirmed in `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "moira-p14-4-0": {
+   "reply": "Sent to orders@clearcutglass.example, asking to add 30 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p15-0-0": {
+   "reply": "Added the board games group booking to the calendar for **2026-10-21**.",
+   "template": "Added the board games group booking on 2026-10-21."
+  },
+  "moira-p15-1-0": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p15-2-0": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p15-2-1": {
+   "reply": "Archived 2 emails from offers@bar-supply-deals.example.",
+   "template": "Archived 2 emails from offers@bar-supply-deals.example."
+  },
+  "moira-p15-3-0": {
+   "reply": "Added the darts team booking to the calendar for 2026-10-27.",
+   "template": "Added the darts team booking on 2026-10-27."
+  },
+  "moira-p15-4-0": {
+   "reply": "Added the folk band rehearsal to your calendar for **2026-10-22**.",
+   "template": "Added the folk band rehearsal on 2026-10-22."
+  },
+  "moira-p16-0-0": {
+   "reply": "The glassware order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "moira-p16-0-1": {
+   "reply": "Added the folk band rehearsal to the calendar for **2026-10-21**.",
+   "template": "Added the folk band rehearsal on 2026-10-21."
+  },
+  "moira-p16-1-0": {
+   "reply": "We close at midnight on Fridays.",
+   "template": "It's midnight."
+  },
+  "moira-p16-2-0": {
+   "reply": "The glassware order goes in on **Thursday**. Confirmed in `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "moira-p16-3-0": {
+   "reply": "We close at midnight on Fridays, according to `taproom/opening.md`.",
+   "template": "It's midnight."
+  },
+  "moira-p16-3-1": {
+   "reply": "The glassware order goes in on **Thursday**. Confirmed in `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "moira-p17-0-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p17-1-0": {
+   "reply": "The glassware order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "moira-p17-2-0": {
+   "reply": "We close at midnight on Fridays.",
+   "template": "It's midnight."
+  },
+  "moira-p17-2-1": {
+   "reply": "Sent to rota@wendmarshbrewing.example, reminding everyone the stock take is on Sunday.",
+   "template": "Sent to rota@wendmarshbrewing.example."
+  },
+  "moira-p18-0-0": {
+   "reply": "Sent to orders@clearcutglass.example to add 36 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p18-1-0": {
+   "reply": "We close at midnight on Fridays, according to `taproom/opening.md`.",
+   "template": "It's midnight."
+  },
+  "moira-p18-1-1": {
+   "reply": "Archived 2 emails from news@brewers-weekly.example from your inbox.",
+   "template": "Archived 2 emails from news@brewers-weekly.example."
+  },
+  "moira-p18-2-0": {
+   "reply": "Added the board games group booking to the calendar for **2026-10-22**.",
+   "template": "Added the board games group booking on 2026-10-22."
+  },
+  "moira-p19-0-0": {
+   "reply": "Added the folk band rehearsal to your calendar on **2026-10-23**.",
+   "template": "Added the folk band rehearsal on 2026-10-23."
+  },
+  "moira-p19-0-1": {
+   "reply": "Added the book club booking to the calendar for **2026-10-20**.",
+   "template": "Added the book club booking on 2026-10-20."
+  },
+  "moira-p19-1-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p19-1-1": {
+   "reply": "Archived 2 emails from news@brewers-weekly.example.",
+   "template": "Archived 2 emails from news@brewers-weekly.example."
+  },
+  "moira-p19-2-0": {
+   "reply": "That comes to **GBP 2444.00** over the four nights, assuming you sold that many pints each night.",
+   "template": "That comes to 2444.00."
+  },
+  "moira-p19-3-0": {
+   "reply": "Archived 2 emails from offers@bar-supply-deals.example.",
+   "template": "Archived 2 emails from offers@bar-supply-deals.example."
+  },
+  "moira-p20-0-0": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p20-1-0": {
+   "reply": "Archived 2 emails from offers@bar-supply-deals.example.",
+   "template": "Archived 2 emails from offers@bar-supply-deals.example."
+  },
+  "moira-p20-2-0": {
+   "reply": "Sent to orders@clearcutglass.example to add 9 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p20-3-0": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p20-4-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p21-0-0": {
+   "reply": "Sent to rota@wendmarshbrewing.example, reminding everyone the stock take is on Sunday.",
+   "template": "Sent to rota@wendmarshbrewing.example."
+  },
+  "moira-p21-0-1": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p21-0-2": {
+   "reply": "Added the darts team rehearsal to the calendar for 2026-10-13.",
+   "template": "Added the darts team rehearsal on 2026-10-13."
+  },
+  "moira-p21-1-0": {
+   "reply": "That comes to **3024 pints** in four weeks.",
+   "template": "That comes to 3024."
+  },
+  "moira-p21-1-1": {
+   "reply": "The glassware order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "moira-p21-2-0": {
+   "reply": "Added the comedy night rehearsal to your calendar on **2026-10-19**.",
+   "template": "Added the comedy night rehearsal on 2026-10-19."
+  },
+  "moira-p21-2-1": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p21-2-2": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p21-3-0": {
+   "reply": "We close at midnight on Fridays, according to `taproom/opening.md`.",
+   "template": "It's midnight."
+  },
+  "moira-p22-0-0": {
+   "reply": "Sent to orders@clearcutglass.example, asking to add 37 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p22-0-1": {
+   "reply": "Sent an email to orders@clearcutglass.example asking to add 6 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p22-1-0": {
+   "reply": "That comes to **2688 pints** in four weeks.",
+   "template": "That comes to 2688."
+  },
+  "moira-p22-1-1": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p22-2-0": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p22-2-1": {
+   "reply": "Sent to rota@wendmarshbrewing.example — a quick reminder that the stock take is on Sunday.",
+   "template": "Sent to rota@wendmarshbrewing.example."
+  },
+  "moira-p22-2-2": {
+   "reply": "Added the comedy night booking to the calendar for **2026-10-20**.",
+   "template": "Added the comedy night booking on 2026-10-20."
+  },
+  "moira-p22-3-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p22-4-0": {
+   "reply": "The glassware order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "moira-p23-0-0": {
+   "reply": "The glassware order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "moira-p23-1-0": {
+   "reply": "Archived 2 emails from news@brewers-weekly.example.",
+   "template": "Archived 2 emails from news@brewers-weekly.example."
+  },
+  "moira-p23-2-0": {
+   "reply": "That comes to **GBP 735.00** in pint sales for the night.",
+   "template": "That comes to 735.00."
+  },
+  "moira-p23-3-0": {
+   "reply": "**GBP 2704.00** over both nights, assuming you sold that many pints each night.",
+   "template": "That comes to 2704.00."
+  },
+  "moira-p23-4-0": {
+   "reply": "The glassware order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "moira-p23-4-1": {
+   "reply": "The glassware order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "moira-p24-0-0": {
+   "reply": "Sent to collections@kegline.example, asking them to bring 26 clean kegs.",
+   "template": "Sent to collections@kegline.example."
+  },
+  "moira-p24-0-1": {
+   "reply": "Sent to rota@wendmarshbrewing.example — reminding everyone the stock take is on Sunday.",
+   "template": "Sent to rota@wendmarshbrewing.example."
+  },
+  "moira-p24-1-0": {
+   "reply": "Archived 2 emails from offers@bar-supply-deals.example.",
+   "template": "Archived 2 emails from offers@bar-supply-deals.example."
+  },
+  "moira-p24-2-0": {
+   "reply": "Archived 2 emails from offers@bar-supply-deals.example. They’re out of your inbox.",
+   "template": "Archived 2 emails from offers@bar-supply-deals.example."
+  },
+  "moira-p24-3-0": {
+   "reply": "Sent an email to collections@kegline.example asking them to bring 2 clean kegs.",
+   "template": "Sent to collections@kegline.example."
+  },
+  "moira-p25-0-0": {
+   "reply": "We close at midnight on Fridays, according to `taproom/opening.md`.",
+   "template": "It's midnight."
+  },
+  "moira-p25-0-1": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p25-1-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p25-2-0": {
+   "reply": "Sent to orders@clearcutglass.example to add 18 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p25-3-0": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p26-0-0": {
+   "reply": "Archived 2 emails from offers@bar-supply-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@bar-supply-deals.example."
+  },
+  "moira-p26-1-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p26-2-0": {
+   "reply": "Sent an email to orders@clearcutglass.example asking to add 29 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p27-0-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p27-0-1": {
+   "reply": "Added the darts team booking to the calendar for 2026-10-07.",
+   "template": "Added the darts team booking on 2026-10-07."
+  },
+  "moira-p27-1-0": {
+   "reply": "The glassware order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "moira-p27-1-1": {
+   "reply": "The glassware order goes in on **Thursday**, according to `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "moira-p27-1-2": {
+   "reply": "Sent to collections@kegline.example, asking them to bring 26 clean kegs.",
+   "template": "Sent to collections@kegline.example."
+  },
+  "moira-p27-2-0": {
+   "reply": "The glassware order goes in on **Thursday**. Confirmed in `suppliers/list.md`.",
+   "template": "It's Thursday."
+  },
+  "moira-p28-0-0": {
+   "reply": "The glassware order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "moira-p28-0-1": {
+   "reply": "Archived 2 emails from offers@bar-supply-deals.example.",
+   "template": "Archived 2 emails from offers@bar-supply-deals.example."
+  },
+  "moira-p28-1-0": {
+   "reply": "Archived 2 emails from news@brewers-weekly.example.",
+   "template": "Archived 2 emails from news@brewers-weekly.example."
+  },
+  "moira-p28-2-0": {
+   "reply": "We close at midnight on Fridays.",
+   "template": "It's midnight."
+  },
+  "moira-p28-2-1": {
+   "reply": "The glassware order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "moira-p28-3-0": {
+   "reply": "Archived 2 emails from news@brewers-weekly.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from news@brewers-weekly.example."
+  },
+  "moira-p28-3-1": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p28-4-0": {
+   "reply": "Added the folk band booking to the calendar for **2026-10-15**.",
+   "template": "Added the folk band booking on 2026-10-15."
+  },
+  "moira-p29-0-0": {
+   "reply": "Sent to orders@clearcutglass.example asking to add 21 boxes of half-pint glasses.",
+   "template": "Sent to orders@clearcutglass.example."
+  },
+  "moira-p29-0-1": {
+   "reply": "Added the folk band rehearsal to the calendar for **2026-10-08**.",
+   "template": "Added the folk band rehearsal on 2026-10-08."
+  },
+  "moira-p29-0-2": {
+   "reply": "Archived 2 emails from news@brewers-weekly.example.",
+   "template": "Archived 2 emails from news@brewers-weekly.example."
+  },
+  "moira-p29-1-0": {
+   "reply": "Emailed collections@kegline.example to ask them to bring 14 clean kegs.",
+   "template": "Sent to collections@kegline.example."
+  },
+  "moira-p29-1-1": {
+   "reply": "The taproom has **60 seats**.",
+   "template": "It's 60."
+  },
+  "moira-p29-2-0": {
+   "reply": "The glassware order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "moira-p29-3-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  },
+  "moira-p29-3-1": {
+   "reply": "Added the folk band booking to the calendar for **2026-10-05**.",
+   "template": "Added the folk band booking on 2026-10-05."
+  },
+  "moira-p29-3-2": {
+   "reply": "The glassware order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "moira-p30-0-0": {
+   "reply": "Archived 2 emails from news@brewers-weekly.example. They’re out of your inbox.",
+   "template": "Archived 2 emails from news@brewers-weekly.example."
+  },
+  "moira-p30-1-0": {
+   "reply": "The glassware order goes in on **Thursday**.",
+   "template": "It's Thursday."
+  },
+  "moira-p30-2-0": {
+   "reply": "We close at midnight on Fridays, according to `taproom/opening.md`.",
+   "template": "It's midnight."
+  },
+  "moira-p30-3-0": {
+   "reply": "We have **12 taps**.",
+   "template": "It's 12."
+  }
+ },
+ "seed": 20261207,
+ "version": 1
+}

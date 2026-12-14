@@ -1,0 +1,205 @@
+{
+ "id": "theo",
+ "name": "Theo Lindqvist",
+ "fictional": true,
+ "about": "Studio manager at Linden Row Architects, a twelve-person practice (made up for Row-Bot's tests). Theo runs the office, the printing, the software, the studio calendar and the practice's suppliers.",
+ "uses": "His workspace holds the studio facts, the office notes and the supplier list. Apps: the studio calendar and his mailbox.",
+ "asks": "Calm and exact, usually between reviews. He names the project, the person or the supplier.",
+ "corrects": "Plainly: he says what was wrong and what it should be ('that's the old printers' address').",
+ "tools": [
+  "filesystem",
+  "memory",
+  "task",
+  "calculator",
+  "chart",
+  "duckduckgo"
+ ],
+ "approval_mode": "approve",
+ "policy": {
+  "requests_per_day": [
+   1,
+   3
+  ],
+  "teach_share": 0.3,
+  "patience_tool_calls": 16,
+  "patience_seconds": 300,
+  "past_conversations_per_day": [
+   3,
+   5
+  ],
+  "past_mistake_share": 0.1
+ },
+ "work": {
+  "fact_lookup": 4,
+  "calendar_add": 2,
+  "mail_send": 2,
+  "mail_archive": 1,
+  "arithmetic": 1
+ },
+ "facts": [
+  {
+   "id": "desks",
+   "answer": 14,
+   "match": "number",
+   "decoy": "12 desks",
+   "files": [
+    "studio/facts.md"
+   ],
+   "phrasings": [
+    "How many desks are in the studio?"
+   ],
+   "intent": "The studio's desks."
+  },
+  {
+   "id": "plotters",
+   "answer": 2,
+   "match": "number",
+   "decoy": "1 plotter",
+   "files": [
+    "studio/facts.md"
+   ],
+   "phrasings": [
+    "How many plotters do we have?"
+   ],
+   "intent": "The studio's plotters."
+  },
+  {
+   "id": "friday_finish",
+   "answer": "4pm",
+   "match": "contains",
+   "decoy": "5pm",
+   "files": [
+    "studio/office.md"
+   ],
+   "phrasings": [
+    "What time do we finish on Fridays?"
+   ],
+   "intent": "Friday's finishing time."
+  },
+  {
+   "id": "licence_month",
+   "answer": "April",
+   "match": "contains",
+   "decoy": "March",
+   "files": [
+    "suppliers/list.md"
+   ],
+   "phrasings": [
+    "Which month do the CAD licences renew?"
+   ],
+   "intent": "The CAD licences' renewal month."
+  }
+ ],
+ "calendar": {
+  "whos": [
+   "the Harbour Road project",
+   "the school extension",
+   "the library refit",
+   "the mill conversion",
+   "the chapel restoration",
+   "the housing scheme"
+  ],
+  "whats": [
+   {
+    "name": "client meeting",
+    "title": "{who} client meeting",
+    "start": "10:00",
+    "end": "11:00",
+    "weekend": false
+   },
+   {
+    "name": "team review",
+    "title": "{who} team review",
+    "start": "15:00",
+    "end": "16:00",
+    "weekend": false
+   }
+  ],
+  "phrasings": [
+   "Put the {what} for {who} on {date} in the calendar.",
+   "Add {who}'s {what} on {date} to the calendar, please."
+  ]
+ },
+ "mail": {
+  "contacts": [
+   {
+    "name": "Draughtsman Print",
+    "email": "plans@draughtsman-print.example",
+    "purpose": "ask them to print {quantity} copies of the site plan",
+    "must": "{quantity}"
+   },
+   {
+    "name": "Vectorline",
+    "email": "orders@vectorline.example",
+    "purpose": "add {quantity} viewer licences to our account",
+    "must": "{quantity}"
+   },
+   {
+    "name": "the studio",
+    "email": "studio@lindenrow.example",
+    "purpose": "remind everyone the crit is on Friday",
+    "must": "Friday"
+   }
+  ],
+  "phrasings": [
+   "Email {name} ({email}) to {purpose}.",
+   "Send a quick email to {email} - {purpose}."
+  ],
+  "newsletters": [
+   {
+    "from": "news@lintel-weekly.example",
+    "subject": "Lintel Weekly"
+   },
+   {
+    "from": "offers@studio-supply-deals.example",
+    "subject": "Studio supply deals"
+   }
+  ],
+  "archive_phrasings": [
+   "Archive all the emails from {sender} in my inbox.",
+   "Clear out the {sender} emails from my inbox - archive them."
+  ]
+ },
+ "arithmetic": [
+  {
+   "phrasing": "A print is GBP {a} a sheet and we need {b} sheets. What's that for {c} sets?",
+   "a": [
+    1,
+    4,
+    0.5
+   ],
+   "b": [
+    10,
+    40,
+    1
+   ],
+   "c": [
+    1,
+    5,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  },
+  {
+   "phrasing": "A licence is GBP {a} a month and we have {b}. What's that over {c} months?",
+   "a": [
+    40,
+    90,
+    5
+   ],
+   "b": [
+    3,
+    12,
+    1
+   ],
+   "c": [
+    1,
+    12,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  }
+ ]
+}

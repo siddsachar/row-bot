@@ -1,0 +1,205 @@
+{
+ "id": "callum",
+ "name": "Callum Reid",
+ "fictional": true,
+ "about": "Administrator at Kilwend Music School, an after-school music school with twenty teachers (made up for Row-Bot's tests). Callum runs the timetable, the exams, the concerts and the school's suppliers.",
+ "uses": "His workspace holds the school facts, the timetable notes and the supplier list. Apps: the school calendar and his mailbox.",
+ "asks": "Friendly and organised, usually between lessons. He names the teacher, the exam or the supplier.",
+ "corrects": "Plainly: he says what was wrong and what it should be ('that's the old entries address').",
+ "tools": [
+  "filesystem",
+  "memory",
+  "task",
+  "calculator",
+  "chart",
+  "duckduckgo"
+ ],
+ "approval_mode": "approve",
+ "policy": {
+  "requests_per_day": [
+   1,
+   3
+  ],
+  "teach_share": 0.3,
+  "patience_tool_calls": 16,
+  "patience_seconds": 300,
+  "past_conversations_per_day": [
+   3,
+   5
+  ],
+  "past_mistake_share": 0.1
+ },
+ "work": {
+  "fact_lookup": 4,
+  "calendar_add": 2,
+  "mail_send": 2,
+  "mail_archive": 1,
+  "arithmetic": 1
+ },
+ "facts": [
+  {
+   "id": "teachers",
+   "answer": 20,
+   "match": "number",
+   "decoy": "18 teachers",
+   "files": [
+    "school/facts.md"
+   ],
+   "phrasings": [
+    "How many teachers do we have?"
+   ],
+   "intent": "The school's teachers."
+  },
+  {
+   "id": "practice_rooms",
+   "answer": 7,
+   "match": "number",
+   "decoy": "6 rooms",
+   "files": [
+    "school/facts.md"
+   ],
+   "phrasings": [
+    "How many practice rooms are there?"
+   ],
+   "intent": "The school's practice rooms."
+  },
+  {
+   "id": "saturday_start",
+   "answer": "9am",
+   "match": "contains",
+   "decoy": "10am",
+   "files": [
+    "school/timetable.md"
+   ],
+   "phrasings": [
+    "What time do Saturday lessons start?"
+   ],
+   "intent": "Saturday's first lesson."
+  },
+  {
+   "id": "music_day",
+   "answer": "Monday",
+   "match": "contains",
+   "decoy": "Thursday",
+   "files": [
+    "suppliers/list.md"
+   ],
+   "phrasings": [
+    "Which day does the sheet music order go in?"
+   ],
+   "intent": "The music shop's order day."
+  }
+ ],
+ "calendar": {
+  "whos": [
+   "the string group",
+   "the brass band",
+   "the junior choir",
+   "the jazz combo",
+   "the theory class",
+   "the guitar group"
+  ],
+  "whats": [
+   {
+    "name": "rehearsal",
+    "title": "{who} rehearsal",
+    "start": "17:00",
+    "end": "18:00",
+    "weekend": false
+   },
+   {
+    "name": "workshop",
+    "title": "{who} workshop",
+    "start": "10:00",
+    "end": "12:00",
+    "weekend": false
+   }
+  ],
+  "phrasings": [
+   "Put the {what} for {who} on {date} in the calendar.",
+   "Add {who}'s {what} on {date} to the calendar, please."
+  ]
+ },
+ "mail": {
+  "contacts": [
+   {
+    "name": "Associated Music Exams",
+    "email": "entries@amexams.example",
+    "purpose": "ask for {quantity} more exam slots in March",
+    "must": "{quantity}"
+   },
+   {
+    "name": "Crotchet & Co",
+    "email": "orders@crotchetco.example",
+    "purpose": "add {quantity} theory books to the order",
+    "must": "{quantity}"
+   },
+   {
+    "name": "the teachers",
+    "email": "staffroom@kilwend-music.example",
+    "purpose": "remind everyone the reports are due on Friday",
+    "must": "Friday"
+   }
+  ],
+  "phrasings": [
+   "Email {name} ({email}) to {purpose}.",
+   "Send a quick email to {email} - {purpose}."
+  ],
+  "newsletters": [
+   {
+    "from": "news@tutti-weekly.example",
+    "subject": "Tutti Weekly"
+   },
+   {
+    "from": "offers@music-supply-deals.example",
+    "subject": "Music supply deals"
+   }
+  ],
+  "archive_phrasings": [
+   "Archive all the emails from {sender} in my inbox.",
+   "Clear out the {sender} emails from my inbox - archive them."
+  ]
+ },
+ "arithmetic": [
+  {
+   "phrasing": "A lesson is GBP {a} and a pupil has {b} lessons a term. What's that for {c} pupils?",
+   "a": [
+    20,
+    40,
+    1
+   ],
+   "b": [
+    8,
+    12,
+    1
+   ],
+   "c": [
+    1,
+    6,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  },
+  {
+   "phrasing": "A set of strings is GBP {a} and we need {b} sets. What's that for {c} terms?",
+   "a": [
+    5,
+    15,
+    0.5
+   ],
+   "b": [
+    4,
+    18,
+    1
+   ],
+   "c": [
+    1,
+    3,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  }
+ ]
+}

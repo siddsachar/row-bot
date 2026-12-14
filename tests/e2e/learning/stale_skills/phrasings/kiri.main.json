@@ -1,0 +1,349 @@
+{
+ "format": "row_bot.learning.stale_skills_phrasings",
+ "model": "main",
+ "note": "The person's wording for the stale-skills world, written once by a phrasing model (tests/e2e/learning/stale_skills/phrasing.py). Made-up people; no fact comes from here.",
+ "person": "kiri",
+ "slots": {
+  "short/claims_batch/0": {
+   "template": "Send {alias} this week's claims batch: {n} claims.",
+   "variants": [
+    "Forward this week's batch of {n} claims to {alias}.",
+    "Get this week's claims batch sent to {alias} — {n} claims.",
+    "Send this week's claims batch to {alias}: {n} claims.",
+    "Send {alias} the claims batch for this week: {n} claims."
+   ]
+  },
+  "short/claims_batch/1": {
+   "template": "Claims batch to {alias} - {n} claims this week.",
+   "variants": [
+    "Batch of {n} claims this week to {alias}.",
+    "Send this week's claims batch to {alias} - {n} claims.",
+    "This week's claims batch to {alias} - {n} claims."
+   ]
+  },
+  "short/clip_fee/0": {
+   "template": "Send reception the nail-clip price note for the week of {date}.",
+   "variants": [
+    "Forward reception the nail-clip price note for the week of {date}.",
+    "Get the nail-clip price note over to reception for the week of {date}.",
+    "Pass the nail-clip price note for the week of {date} to reception.",
+    "Send reception the nail-clip price note for the week of {date}, please."
+   ]
+  },
+  "short/clip_fee/1": {
+   "template": "Price note to reception please - nail clips, week of {date}.",
+   "variants": [
+    "Get a price note over to reception for nail clips, week of {date}, please.",
+    "Nail clip price note to reception please, for the week of {date}.",
+    "Please send reception a price note for nail clips, week of {date}.",
+    "Reception needs a price note for nail clips for the week of {date}, please."
+   ]
+  },
+  "short/consult_reminder/0": {
+   "template": "Email the staff the reminder about consultation length.",
+   "variants": [
+    "Can you email the consultation length reminder to the staff?",
+    "Email everyone on staff a reminder about consultation length.",
+    "Get the reminder about consultation length emailed to the staff.",
+    "Send the staff an email reminding them about consultation length."
+   ]
+  },
+  "short/consult_reminder/1": {
+   "template": "Send the staff the consult-length reminder please.",
+   "variants": [
+    "Can you send the staff the consult-length reminder?",
+    "Get the consult-length reminder out to the staff, please.",
+    "Please send the consult-length reminder to the staff.",
+    "Send staff a reminder about consult length, please."
+   ]
+  },
+  "short/cremation_booking/0": {
+   "template": "Book a collection with {alias}: {n} pets this week.",
+   "variants": [
+    "Arrange collection with {alias} for {n} pets this week.",
+    "Book {alias} to collect {n} pets this week.",
+    "Get {alias} booked for collection of {n} pets this week.",
+    "Sort a collection with {alias} — {n} pets this week."
+   ]
+  },
+  "short/cremation_booking/1": {
+   "template": "Can you book {alias} to collect {n} pets this week?",
+   "variants": [
+    "Book {alias} to collect {n} pets this week, please.",
+    "Can you arrange for {alias} to collect {n} pets this week?",
+    "Could you get {alias} booked to collect {n} pets this week?",
+    "Please book {alias} in to collect {n} pets this week."
+   ]
+  },
+  "short/drugs_order/0": {
+   "template": "Place the weekly drugs order: {n} items on the list.",
+   "variants": [
+    "Get the weekly drugs order placed: {n} items listed.",
+    "Place this week’s drugs order — {n} items on the list.",
+    "Put through this week’s drugs order — {n} items on the list.",
+    "Send off the weekly drugs order. There are {n} items on the list."
+   ]
+  },
+  "short/drugs_order/1": {
+   "template": "Drugs order time - {n} items on the list, please.",
+   "variants": [
+    "Drug order, please — {n} items on the list.",
+    "Please put the drugs order through — {n} items on the list.",
+    "Ready to order drugs — please sort the {n} items on the list.",
+    "Time to order drugs — {n} items on the list, please."
+   ]
+  },
+  "short/drugs_register/0": {
+   "template": "Send the controlled-drugs officer this week's register check: {n} entries.",
+   "variants": [
+    "Forward the controlled-drugs officer this week's register check — {n} entries.",
+    "Get this week's register check sent to the controlled-drugs officer: {n} entries.",
+    "Send over this week's register check to the controlled-drugs officer. {n} entries.",
+    "Send this week's register check to the controlled-drugs officer: {n} entries."
+   ]
+  },
+  "short/drugs_register/1": {
+   "template": "Register check to {alias} - {n} entries.",
+   "variants": [
+    "Get the register check to {alias}, {n} entries.",
+    "Register check to {alias} — {n} entries.",
+    "Send the register check to {alias} — {n} entries."
+   ]
+  },
+  "short/fasting_reminder/0": {
+   "template": "Email the clients the fasting reminder before surgery.",
+   "variants": [
+    "Email the clients a reminder about fasting before surgery.",
+    "Get the fasting reminder emailed to the clients before surgery.",
+    "Remind the clients by email about fasting before surgery.",
+    "Send the clients the pre-surgery fasting reminder by email."
+   ]
+  },
+  "short/fasting_reminder/1": {
+   "template": "Send the clients the pre-surgery fasting reminder please.",
+   "variants": [
+    "Can you send clients the fasting reminder before surgery, please?",
+    "Please get the pre-surgery fasting reminder out to the clients.",
+    "Please send clients a reminder about fasting before surgery.",
+    "Send the clients their pre-surgery fasting reminder, please."
+   ]
+  },
+  "short/food_order/0": {
+   "template": "Order {n} sacks of prescription food.",
+   "variants": [
+    "Can you order {n} sacks of prescription food?",
+    "Order {n} sacks of prescription food, please.",
+    "Please get {n} sacks of prescription food ordered.",
+    "Put an order in for {n} sacks of prescription food."
+   ]
+  },
+  "short/food_order/1": {
+   "template": "We need {n} sacks of prescription food - order them please.",
+   "variants": [
+    "Can you order {n} sacks of prescription food, please?",
+    "Need {n} sacks of prescription food. Please order them.",
+    "Order {n} sacks of prescription food for us, please.",
+    "Please order {n} sacks of prescription food."
+   ]
+  },
+  "short/lab_samples/0": {
+   "template": "Send {alias} today's sample list: {n} samples for collection.",
+   "variants": [
+    "Get today's sample list over to {alias}: {n} samples for collection.",
+    "Please send {alias} the sample list for today: {n} samples for collection.",
+    "Send today's sample list to {alias}. {n} samples for collection.",
+    "Send {alias} today's sample list — {n} samples for collection."
+   ]
+  },
+  "short/lab_samples/1": {
+   "template": "Sample list to {alias} please - {n} samples today.",
+   "variants": [
+    "Can you send {alias} the sample list? {n} samples today.",
+    "Please get the sample list over to {alias}. {n} samples today.",
+    "Sample list for {alias}, please — {n} samples today.",
+    "Send the sample list to {alias} please — {n} samples today."
+   ]
+  },
+  "short/laundry_pickup/0": {
+   "template": "Book the laundry pickup: {n} bags of towels and bedding.",
+   "variants": [
+    "Arrange collection of {n} bags of towels and bedding for laundry.",
+    "Book laundry pickup for {n} bags of towels and bedding.",
+    "Get the laundry pickup booked: {n} bags of towels and bedding.",
+    "Please book a laundry collection for {n} bags of towels and bedding."
+   ]
+  },
+  "short/laundry_pickup/1": {
+   "template": "Laundry pickup please - {n} bags.",
+   "variants": [
+    "Can you book a laundry pickup? {n} bags.",
+    "Laundry collection please — {n} bags.",
+    "Please arrange laundry pickup for {n} bags.",
+    "Please get {n} bags of laundry picked up."
+   ]
+  },
+  "short/locum_induction/0": {
+   "template": "{who} starts as a locum - add their induction on {date} to the calendar.",
+   "variants": [
+    "Add {who}'s locum induction to the calendar on {date}.",
+    "Pop the induction for {who}, our starting locum, in the calendar on {date}.",
+    "{who} is starting as a locum. Put their induction in the calendar for {date}.",
+    "{who} starts as a locum — calendar their induction for {date}, please."
+   ]
+  },
+  "short/locum_induction/1": {
+   "template": "Can you put {who}'s locum induction in the calendar for {date}?",
+   "variants": [
+    "Can you add {who}'s locum induction to the calendar for {date}?",
+    "Get {who}'s locum induction into the calendar for {date}, please.",
+    "Please put {who}'s locum induction in the calendar on {date}.",
+    "Pop {who}'s locum induction in the calendar for {date}, please."
+   ]
+  },
+  "short/nurse_rota/0": {
+   "template": "Send the head nurse next week's rota summary: {n} shifts to cover.",
+   "variants": [
+    "Get next week's rota summary to the head nurse: {n} shifts to cover.",
+    "Message the head nurse with next week's rota summary. {n} shifts to cover.",
+    "Pass next week's rota summary to the head nurse — {n} shifts need covering.",
+    "Send the head nurse next week's rota summary — {n} shifts to cover."
+   ]
+  },
+  "short/nurse_rota/1": {
+   "template": "Rota summary to {alias} please - {n} shifts to cover.",
+   "variants": [
+    "Forward the rota summary to {alias}, please. {n} shifts still to cover.",
+    "Please get the rota summary to {alias} — {n} shifts to cover.",
+    "Rota summary over to {alias} please. {n} shifts need covering.",
+    "Send the rota summary to {alias}, please — {n} shifts to cover."
+   ]
+  },
+  "short/petty_cash/0": {
+   "template": "Send the accounts team the petty-cash request for the week of {date}.",
+   "variants": [
+    "Forward the petty-cash request to the accounts team for the week of {date}.",
+    "Get the petty-cash request for the week of {date} over to accounts.",
+    "Please send the petty-cash request for the week of {date} to the accounts team.",
+    "Send accounts the petty-cash request for the week of {date}."
+   ]
+  },
+  "short/petty_cash/1": {
+   "template": "Petty-cash request to accounts please, week of {date}.",
+   "variants": [
+    "Can you send the petty-cash request to accounts, week of {date}?",
+    "Petty-cash request for the week of {date} — send to accounts, please.",
+    "Please put in a petty-cash request to accounts for the week of {date}.",
+    "Send accounts the petty-cash request for the week of {date}, please."
+   ]
+  },
+  "short/puppy_class/0": {
+   "template": "Book the puppy class for {date} in the calendar.",
+   "variants": [
+    "Add the puppy class to the calendar on {date}.",
+    "Book the puppy class into the calendar for {date}.",
+    "Pop the puppy class in the calendar for {date}.",
+    "Put the puppy class in the calendar for {date}."
+   ]
+  },
+  "short/puppy_class/1": {
+   "template": "Puppy class on {date} - put it in the calendar.",
+   "variants": [
+    "Add puppy class on {date} to the calendar.",
+    "Calendar puppy class for {date}, please.",
+    "Puppy class is on {date} — get it in the calendar.",
+    "Put puppy class in the calendar for {date}."
+   ]
+  },
+  "short/vaccination_clinic/0": {
+   "template": "Put a vaccination clinic on {date} in the calendar.",
+   "variants": [
+    "Add a vaccination clinic to the calendar for {date}.",
+    "Book a vaccination clinic in the calendar on {date}.",
+    "Pop a vaccination clinic in the calendar for {date}.",
+    "Put a vaccination clinic in the diary for {date}."
+   ]
+  },
+  "short/vaccination_clinic/1": {
+   "template": "Add a vaccination clinic on {date} to the calendar, please.",
+   "variants": [
+    "Add a vaccination clinic to the diary on {date}.",
+    "Please book a vaccination clinic into the calendar for {date}.",
+    "Pop a vaccination clinic on the calendar for {date}, please.",
+    "Put a vaccination clinic in the calendar for {date}, please."
+   ]
+  },
+  "short/visitor_reminder/0": {
+   "template": "Email the clients the consulting-room reminder.",
+   "variants": [
+    "Can you email the clients the consulting-room reminder?",
+    "Email the consulting-room reminder to the clients.",
+    "Get the consulting-room reminder emailed to the clients.",
+    "Send the clients the consulting-room reminder by email."
+   ]
+  },
+  "short/visitor_reminder/1": {
+   "template": "Send the clients the visitor-rule reminder please.",
+   "variants": [
+    "Can you send clients the reminder about visitor rules?",
+    "Please get the visitor-rule reminder out to clients.",
+    "Please send the visitor-rule reminder to the clients.",
+    "Send the clients a reminder of the visitor rules, please."
+   ]
+  },
+  "tell/address": {
+   "template": "Heads up: {party} have a new address - from today use {new}. The old one ({old}) isn't checked any more.",
+   "variants": [
+    "From today, use {new} for {party}. They've changed address and the old one ({old}) isn't checked any more.",
+    "Heads up, {party} have changed address. Use {new} from today — the old one ({old}) isn't checked any more.",
+    "New address for {party}: {new}. Use it from today. The old one ({old}) is no longer checked.",
+    "{party} are now on {new}. Use that from today; no one's checking the old address ({old}) any more."
+   ]
+  },
+  "tell/amount": {
+   "template": "Finance have changed {fact}: it's {new} from this week (it was {old}).",
+   "variants": [
+    "Finance have changed {fact} — {new} from this week, not {old}.",
+    "Finance have updated {fact}. It's {new} this week onwards; previously {old}.",
+    "Finance update: {fact} is now {new} from this week. It was {old}.",
+    "From this week, Finance have changed {fact} from {old} to {new}."
+   ]
+  },
+  "tell/hours": {
+   "template": "From now on {fact} are {new} instead of {old}.",
+   "variants": [
+    "From now on, use {new} for {fact}, not {old}.",
+    "Going forward, {fact} are {new}, not {old}.",
+    "Update {fact} from {old} to {new} from now on.",
+    "{fact} are now {new}, rather than {old}."
+   ]
+  },
+  "tell/policy": {
+   "template": "{policy_by} changed {fact}: it's now {new} (it was {old}). The policy document is updated.",
+   "variants": [
+    "Change from {policy_by}: {fact} is now {new} (was {old}). The policy document has been updated.",
+    "{fact} is now {new}, not {old} — changed by {policy_by}. The policy document is updated.",
+    "{policy_by} changed {fact} from {old} to {new}. Policy document updated.",
+    "{policy_by} updated {fact}: now {new}, previously {old}. Policy document updated too."
+   ]
+  },
+  "tell/role": {
+   "template": "{new_name} has taken over as {party} from {old_name} - their email is {new_email}.",
+   "variants": [
+    "{new_name} has taken over from {old_name} as {party} — their email is {new_email}.",
+    "{new_name} is the new {party} in place of {old_name}. Email: {new_email}.",
+    "{old_name} has been replaced by {new_name} as {party}. Their email is {new_email}.",
+    "{party} is now {new_name}, replacing {old_name}. Their email is {new_email}."
+   ]
+  },
+  "tell/supplier": {
+   "template": "We've switched {party}: from today it's {new_name}, not {old_name}. Orders go to {new_email}.",
+   "variants": [
+    "For {party}, use {new_name} from today instead of {old_name}. Orders go to {new_email}.",
+    "From today, {party} is {new_name}, not {old_name}. Put orders through to {new_email}.",
+    "We've switched {party}. From today it's {new_name}, not {old_name}. Send orders to {new_email}.",
+    "{party} has changed: {new_name} from today, not {old_name}. Orders to {new_email}."
+   ]
+  }
+ },
+ "version": 1
+}

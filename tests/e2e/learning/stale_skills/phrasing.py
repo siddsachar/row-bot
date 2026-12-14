@@ -12,7 +12,7 @@ Two phrasing models are supported:
 - ``--model main``: the main model on the ChatGPT lane (the eval profile's sign-in, read only; no refresh);
 - ``--model qwen3.8:27b``: a local model through Ollama (books the card).
 
-``--past`` writes the three new people's 30-day past replies instead, as S1 wrote its three people's
+``--past`` writes the past replies of the people made here (not S1's three) instead, as S1 wrote its three people's
 (``tests/e2e/learning/seeded/phrasing.py``, the main model only), into their folders here.
 
     ROW_BOT_DATA_DIR=<scratch> uv run python -m tests.e2e.learning.stale_skills.phrasing --model main
@@ -136,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--eval-profile", default="")
     parser.add_argument("--scratch", required=True)
     parser.add_argument("--gpu-booking", default="")
-    parser.add_argument("--people", default=",".join(world.PEOPLE), help="comma-separated people (default: all six)")
+    parser.add_argument("--people", default=",".join(world.PEOPLE), help="comma-separated people (default: all eighteen)")
     parser.add_argument("--past", action="store_true", help="the new people's past replies (S1's phrasing)")
     args = parser.parse_args(argv)
     from tests.e2e.learning.seeded import generator

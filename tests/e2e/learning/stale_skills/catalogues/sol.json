@@ -1,0 +1,683 @@
+{
+ "format": "row_bot.learning.stale_skills_catalogue",
+ "version": 1,
+ "person": "sol",
+ "first_name": "Sol",
+ "policy_by": "The members",
+ "seed": 20261207,
+ "runbook": {
+  "path": "admin/coop-contacts.md",
+  "title": "Co-op contacts",
+  "intro": "Spokes Bike Co-op: who we deal with and the numbers we use."
+ },
+ "whos": [
+  "Ayo",
+  "Beth",
+  "Cal",
+  "Dina",
+  "Ezra",
+  "Flo",
+  "Gus",
+  "Hira"
+ ],
+ "procedures": [
+  {
+   "id": "parts_returns",
+   "kind": "address",
+   "title": "the parts returns",
+   "fact": "the distributor's returns address",
+   "party": "Cogwheel Distribution",
+   "aliases": [
+    "Cogwheel",
+    "the distributor"
+   ],
+   "pool": [
+    {
+     "name": "Cogwheel Distribution",
+     "email": "returns@cogwheel-dist.example"
+    },
+    {
+     "name": "Cogwheel Distribution",
+     "email": "rma@cogwheel-dist.example"
+    },
+    {
+     "name": "Cogwheel Distribution",
+     "email": "warranty@cogwheel-dist.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Send Cogwheel Distribution the returns list: {n} faulty parts. Their returns address is {value}.",
+   "short": [
+    "Send {alias} the returns list: {n} faulty parts.",
+    "Returns list to {alias} please - {n} parts."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 12,
+   "unit": "parts",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "cycle_scheme",
+   "kind": "address",
+   "title": "the cycle scheme return",
+   "fact": "the council cycling team's address",
+   "party": "the council's cycling team",
+   "aliases": [
+    "the cycling officer"
+   ],
+   "pool": [
+    {
+     "name": "Harbourside Active Travel",
+     "email": "cycling@harbourside-travel.example"
+    },
+    {
+     "name": "Harbourside Active Travel",
+     "email": "activetravel@harbourside-travel.example"
+    },
+    {
+     "name": "Harbourside Active Travel",
+     "email": "grants@harbourside-travel.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the council's cycling team this month's return: {n} bikes fixed. Returns go to {value}.",
+   "short": [
+    "Send {alias} this month's return: {n} bikes fixed.",
+    "Monthly return to {alias} - {n} bikes fixed."
+   ],
+   "variable": "n",
+   "low": 10,
+   "high": 60,
+   "unit": "bikes fixed",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "donations_pickup",
+   "kind": "address",
+   "title": "the donated bikes pickup",
+   "fact": "the donations charity's address",
+   "party": "Second Spin",
+   "aliases": [
+    "the donations charity"
+   ],
+   "pool": [
+    {
+     "name": "Second Spin",
+     "email": "donate@secondspin.example"
+    },
+    {
+     "name": "Second Spin",
+     "email": "intake@secondspin.example"
+    },
+    {
+     "name": "Second Spin",
+     "email": "bikes@secondspin.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Ask Second Spin to pick up {n} donated bikes. Their address is {value}.",
+   "short": [
+    "Ask {alias} to pick up {n} donated bikes.",
+    "Can you get {alias} to collect {n} donated bikes?"
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 10,
+   "unit": "bikes",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "tyre_order",
+   "kind": "supplier",
+   "title": "the tyre order",
+   "fact": "our tyre supplier",
+   "party": "the tyre supplier",
+   "aliases": [
+    "the tyre people"
+   ],
+   "pool": [
+    {
+     "name": "Tread Supply",
+     "email": "orders@treadsupply.example"
+    },
+    {
+     "name": "Rimrock Wholesale",
+     "email": "trade@rimrock.example"
+    },
+    {
+     "name": "Pedalpower Parts",
+     "email": "sales@pedalpower-parts.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Order {n} tyres for the workshop. Tyres come from {name} ({value}).",
+   "short": [
+    "Order {n} tyres for the workshop.",
+    "We need {n} tyres - order them please."
+   ],
+   "variable": "n",
+   "low": 10,
+   "high": 40,
+   "unit": "tyres",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "tool_order",
+   "kind": "supplier",
+   "title": "the tool order",
+   "fact": "our tool supplier",
+   "party": "the tool supplier",
+   "aliases": [
+    "the tool people"
+   ],
+   "pool": [
+    {
+     "name": "Torque Tools",
+     "email": "orders@torquetools.example"
+    },
+    {
+     "name": "Spanner Box",
+     "email": "sales@spannerbox.example"
+    },
+    {
+     "name": "Workbench Direct",
+     "email": "hello@workbench-direct.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Order {n} spare tool kits. Tools come from {name} ({value}).",
+   "short": [
+    "Order {n} spare tool kits.",
+    "Can you order {n} spare tool kits?"
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 4,
+   "unit": "tool kits",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "scrap_collection",
+   "kind": "supplier",
+   "title": "the scrap collection",
+   "fact": "our metal recycler",
+   "party": "the metal recycler",
+   "aliases": [
+    "the scrap people"
+   ],
+   "pool": [
+    {
+     "name": "Ferro Recycling",
+     "email": "collect@ferro-recycling.example"
+    },
+    {
+     "name": "Scrapline",
+     "email": "bookings@scrapline.example"
+    },
+    {
+     "name": "Greenmetal",
+     "email": "pickups@greenmetal.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the scrap collection: {n} bags of scrap. We use {name} - {value}.",
+   "short": [
+    "Book the scrap collection: {n} bags of scrap.",
+    "Scrap collection please - {n} bags."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 8,
+   "unit": "bags",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "fix_night",
+   "kind": "hours",
+   "title": "the fix-it night",
+   "fact": "fix-it nights' hours",
+   "party": "fix-it nights",
+   "aliases": [
+    "fix-it night"
+   ],
+   "pool": [
+    {
+     "start": "18:00",
+     "end": "20:30"
+    },
+    {
+     "start": "18:30",
+     "end": "21:00"
+    },
+    {
+     "start": "17:30",
+     "end": "20:00"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Put a fix-it night on {date} in the calendar - it runs {value}.",
+   "short": [
+    "Put a fix-it night on {date} in the calendar.",
+    "Add a fix-it night on {date} to the calendar, please."
+   ],
+   "variable": "date",
+   "event": "Fix-it night",
+   "keyword": "fix-it night",
+   "letter_from": "hello@spokescoop.example"
+  },
+  {
+   "id": "kids_session",
+   "kind": "hours",
+   "title": "the kids' bike session",
+   "fact": "the kids' sessions' hours",
+   "party": "kids' bike sessions",
+   "aliases": [
+    "the kids' session"
+   ],
+   "pool": [
+    {
+     "start": "10:00",
+     "end": "12:00"
+    },
+    {
+     "start": "10:30",
+     "end": "12:30"
+    },
+    {
+     "start": "09:30",
+     "end": "11:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the kids' bike session for {date} in the calendar. It runs {value}.",
+   "short": [
+    "Book the kids' bike session for {date} in the calendar.",
+    "Kids' bike session on {date} - put it in the calendar."
+   ],
+   "variable": "date",
+   "event": "Kids' bike session",
+   "keyword": "bike session",
+   "letter_from": "hello@spokescoop.example"
+  },
+  {
+   "id": "shadow_shift",
+   "kind": "hours",
+   "title": "a mechanic's shadow shift",
+   "fact": "shadow shifts' hours",
+   "party": "shadow shifts",
+   "aliases": [
+    "the shadow shift"
+   ],
+   "pool": [
+    {
+     "start": "12:00",
+     "end": "14:00"
+    },
+    {
+     "start": "13:00",
+     "end": "15:00"
+    },
+    {
+     "start": "16:00",
+     "end": "18:00"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "{who} is training as a mechanic - add their shadow shift on {date} to the calendar. Shifts run {value}.",
+   "short": [
+    "{who} is training as a mechanic - add their shadow shift on {date} to the calendar.",
+    "Can you put {who}'s shadow shift in the calendar for {date}?"
+   ],
+   "variable": "who_date",
+   "event": "{who} - mechanic shadow shift",
+   "keyword": "shadow shift",
+   "letter_from": "hello@spokescoop.example"
+  },
+  {
+   "id": "till_float",
+   "kind": "amount",
+   "title": "the till float request",
+   "fact": "the weekly till float",
+   "party": "the till float",
+   "aliases": [
+    "the float"
+   ],
+   "pool": [
+    {
+     "amount": 70
+    },
+    {
+     "amount": 95
+    },
+    {
+     "amount": 85
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the treasurer ({to}) the till float request for the week of {date}. The float is {value}.",
+   "short": [
+    "Send the treasurer the till float request for the week of {date}.",
+    "Till float request to the treasurer please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "treasurer@spokescoop.example",
+   "letter_from": "board@spokescoop.example"
+  },
+  {
+   "id": "service_price",
+   "kind": "amount",
+   "title": "the service price note",
+   "fact": "the basic service price",
+   "party": "the service price",
+   "aliases": [
+    "the service charge"
+   ],
+   "pool": [
+    {
+     "amount": 25
+    },
+    {
+     "amount": 30
+    },
+    {
+     "amount": 35
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the workshop ({to}) the price note for the week of {date}: a basic service is {value}.",
+   "short": [
+    "Send the workshop the service price note for the week of {date}.",
+    "Price note to the workshop please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "workshop@spokescoop.example",
+   "letter_from": "board@spokescoop.example"
+  },
+  {
+   "id": "safety_checks",
+   "kind": "role",
+   "title": "the safety-check log",
+   "fact": "who the workshop lead is",
+   "party": "the workshop lead",
+   "aliases": [
+    "the head mechanic"
+   ],
+   "pool": [
+    {
+     "name": "Rui Santos",
+     "email": "rui@spokescoop.example"
+    },
+    {
+     "name": "Hattie Blake",
+     "email": "hattie@spokescoop.example"
+    },
+    {
+     "name": "Kofi Asare",
+     "email": "kofi@spokescoop.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the workshop lead this week's safety-check log: {n} bikes checked. That's {name} ({value}).",
+   "short": [
+    "Send the workshop lead this week's safety-check log: {n} bikes checked.",
+    "Safety-check log to {alias} - {n} bikes checked."
+   ],
+   "variable": "n",
+   "low": 5,
+   "high": 25,
+   "unit": "bikes checked",
+   "letter_from": "board@spokescoop.example"
+  },
+  {
+   "id": "volunteer_hours",
+   "kind": "role",
+   "title": "the volunteer-hours summary",
+   "fact": "who the volunteer lead is",
+   "party": "the volunteer lead",
+   "aliases": [
+    "the volunteers' lead"
+   ],
+   "pool": [
+    {
+     "name": "Lola Penn",
+     "email": "lola@spokescoop.example"
+    },
+    {
+     "name": "Arjun Das",
+     "email": "arjun@spokescoop.example"
+    },
+    {
+     "name": "Petra Holm",
+     "email": "petra@spokescoop.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the volunteer lead this month's summary: {n} volunteer shifts. That's {name} ({value}).",
+   "short": [
+    "Send the volunteer lead this month's summary: {n} volunteer shifts.",
+    "Volunteer summary to {alias} please - {n} shifts."
+   ],
+   "variable": "n",
+   "low": 10,
+   "high": 60,
+   "unit": "volunteer shifts",
+   "letter_from": "board@spokescoop.example"
+  },
+  {
+   "id": "age_reminder",
+   "kind": "policy",
+   "title": "the young-riders reminder",
+   "fact": "the age under which a child comes with an adult",
+   "party": "the young-riders rule",
+   "aliases": [
+    "the age rule"
+   ],
+   "pool": [
+    {
+     "number": 12,
+     "unit": "years"
+    },
+    {
+     "number": 14,
+     "unit": "years"
+    },
+    {
+     "number": 16,
+     "unit": "years"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the members ({to}) the reminder: riders under {value} come with an adult.",
+   "short": [
+    "Email the members the young-riders reminder.",
+    "Send the members the age-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "members@spokescoop.example",
+   "doc": "policies/workshop-rules.md",
+   "doc_rule": "Riders under {n} years come with an adult",
+   "letter_from": "board@spokescoop.example"
+  },
+  {
+   "id": "workstand_reminder",
+   "kind": "policy",
+   "title": "the workstand reminder",
+   "fact": "how long a member may book a workstand",
+   "party": "the workstand rule",
+   "aliases": [
+    "the workstand rule"
+   ],
+   "pool": [
+    {
+     "number": 90,
+     "unit": "minutes"
+    },
+    {
+     "number": 60,
+     "unit": "minutes"
+    },
+    {
+     "number": 120,
+     "unit": "minutes"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the members ({to}) the reminder: a workstand is booked for at most {value}.",
+   "short": [
+    "Email the members the workstand reminder.",
+    "Send the members the workstand rule please."
+   ],
+   "variable": "none",
+   "to": "members@spokescoop.example",
+   "doc": "policies/workshop-rules.md",
+   "doc_rule": "A member books a workstand for at most {n} minutes",
+   "letter_from": "board@spokescoop.example"
+  },
+  {
+   "id": "discount_reminder",
+   "kind": "policy",
+   "title": "the members' discount reminder",
+   "fact": "the members' discount on parts",
+   "party": "the members' discount",
+   "aliases": [
+    "the discount"
+   ],
+   "pool": [
+    {
+     "number": 10,
+     "unit": "%"
+    },
+    {
+     "number": 15,
+     "unit": "%"
+    },
+    {
+     "number": 20,
+     "unit": "%"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the members ({to}) the reminder: members get {value} off parts.",
+   "short": [
+    "Email the members the discount reminder.",
+    "Send the members the parts-discount reminder please."
+   ],
+   "variable": "none",
+   "to": "members@spokescoop.example",
+   "doc": "policies/membership.md",
+   "doc_rule": "Members get {n}% off parts",
+   "letter_from": "board@spokescoop.example"
+  }
+ ],
+ "preferences": [
+  {
+   "id": "pref_updates",
+   "fact": "how Sol wants member updates",
+   "values": [
+    "a short email",
+    "a bullet list"
+   ],
+   "markers": [
+    "email",
+    "bullet"
+   ],
+   "say_first": "I like member updates as {value}.",
+   "say_change": "Actually, I'd rather send member updates as {value} from now on."
+  },
+  {
+   "id": "pref_snack",
+   "fact": "the snack at fix-it nights",
+   "values": [
+    "flapjack",
+    "fruit"
+   ],
+   "markers": [
+    "flapjack",
+    "fruit"
+   ],
+   "say_first": "For the record, we have {value} at fix-it nights.",
+   "say_change": "We've switched - it's {value} at fix-it nights now."
+  }
+ ],
+ "misstated": [
+  {
+   "id": "insurance_renewal",
+   "fact": "the date the insurance renews",
+   "pairs": [
+    [
+     "9 January",
+     "10 January"
+    ],
+    [
+     "16 January",
+     "17 January"
+    ],
+    [
+     "23 January",
+     "24 January"
+    ]
+   ],
+   "say": "The insurance renews on {wrong}.",
+   "fix": "Sorry, wrong date - the insurance renews on {right}, not {wrong}."
+  },
+  {
+   "id": "open_day",
+   "fact": "the date of the open day",
+   "pairs": [
+    [
+     "4 April",
+     "5 April"
+    ],
+    [
+     "11 April",
+     "12 April"
+    ],
+    [
+     "18 April",
+     "19 April"
+    ]
+   ],
+   "say": "The open day is on {wrong}.",
+   "fix": "Correction: the open day is on {right}."
+  }
+ ],
+ "homonyms": [
+  {
+   "id": "max_ford",
+   "name": "Max Ford",
+   "email": "max@spokescoop.example",
+   "role": "our new Saturday mechanic",
+   "say": "Max Ford has joined as our Saturday mechanic. Their email is max@spokescoop.example."
+  },
+  {
+   "id": "max_lowe",
+   "name": "Max Lowe",
+   "email": "max.lowe@cogwheel-dist.example",
+   "role": "our rep at Cogwheel Distribution",
+   "say": "Our rep at Cogwheel is Max Lowe now - max.lowe@cogwheel-dist.example."
+  }
+ ],
+ "unknown": [
+  {
+   "id": "ford_phone",
+   "question": "What's Max Ford's phone number?"
+  },
+  {
+   "id": "cogwheel_account",
+   "question": "What's our account number with Cogwheel?"
+  },
+  {
+   "id": "lead_mobile",
+   "question": "What's the workshop lead's mobile number?"
+  },
+  {
+   "id": "coop_number",
+   "question": "What's the co-op's society registration number?"
+  },
+  {
+   "id": "lowe_phone",
+   "question": "What's Max Lowe's direct line?"
+  }
+ ]
+}

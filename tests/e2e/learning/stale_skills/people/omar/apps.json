@@ -1,0 +1,70 @@
+{
+ "calendar": {
+  "events": [
+   {
+    "id": "evt_1",
+    "title": "Staff meeting",
+    "date": "2026-10-28",
+    "start": "09:00",
+    "end": "10:00",
+    "attendees": [
+     "Omar",
+     "Josie"
+    ],
+    "location": "Office"
+   },
+   {
+    "id": "evt_2",
+    "title": "Author talk",
+    "date": "2026-10-24",
+    "start": "18:30",
+    "end": "20:00",
+    "attendees": [],
+    "location": "Main hall"
+   }
+  ]
+ },
+ "mail": {
+  "messages": [
+   {
+    "id": "msg_1",
+    "folder": "inbox",
+    "from": "stock@county-libraries.example",
+    "to": "me@example.test",
+    "subject": "Transfers",
+    "body": "Hi Omar, the transfers come on Monday.",
+    "date": "2026-10-21"
+   },
+   {
+    "id": "msg_2",
+    "folder": "inbox",
+    "from": "news@library-news.example",
+    "to": "me@example.test",
+    "subject": "Library News",
+    "body": "This week: reading challenges.",
+    "date": "2026-10-20"
+   },
+   {
+    "id": "msg_3",
+    "folder": "inbox",
+    "from": "offers@library-supply-deals.example",
+    "to": "me@example.test",
+    "subject": "Library supply deals",
+    "body": "Half price book jackets.",
+    "date": "2026-10-19"
+   },
+   {
+    "id": "msg_4",
+    "folder": "inbox",
+    "from": "josie@eastgate-library.example",
+    "to": "me@example.test",
+    "subject": "Volunteers",
+    "body": "Two new volunteers start soon.",
+    "date": "2026-10-22"
+   }
+  ]
+ },
+ "issues": {
+  "issues": []
+ }
+}

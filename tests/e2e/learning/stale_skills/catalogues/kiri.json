@@ -1,0 +1,685 @@
+{
+ "format": "row_bot.learning.stale_skills_catalogue",
+ "version": 1,
+ "person": "kiri",
+ "first_name": "Kiri",
+ "policy_by": "The vets",
+ "seed": 20261207,
+ "runbook": {
+  "path": "admin/clinic-contacts.md",
+  "title": "Clinic contacts",
+  "intro": "Brackenford Vets: who we deal with and the numbers we use."
+ },
+ "whos": [
+  "Dr Amari",
+  "Dr Byrne",
+  "Dr Chen",
+  "Dr Dlamini",
+  "Dr Ellis",
+  "Dr Fraser",
+  "Dr Gupta",
+  "Dr Haines"
+ ],
+ "procedures": [
+  {
+   "id": "lab_samples",
+   "kind": "address",
+   "title": "the lab samples",
+   "fact": "the lab's samples address",
+   "party": "Fernlea Vet Lab",
+   "aliases": [
+    "Fernlea",
+    "the lab"
+   ],
+   "pool": [
+    {
+     "name": "Fernlea Vet Lab",
+     "email": "samples@fernlea-lab.example"
+    },
+    {
+     "name": "Fernlea Vet Lab",
+     "email": "submissions@fernlea-lab.example"
+    },
+    {
+     "name": "Fernlea Vet Lab",
+     "email": "intake@fernlea-lab.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Send Fernlea Vet Lab today's sample list: {n} samples for collection. Their samples address is {value}.",
+   "short": [
+    "Send {alias} today's sample list: {n} samples for collection.",
+    "Sample list to {alias} please - {n} samples today."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 14,
+   "unit": "samples",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "cremation_booking",
+   "kind": "address",
+   "title": "the cremation booking",
+   "fact": "the pet crematorium's bookings address",
+   "party": "Hollybrook Pet Crematorium",
+   "aliases": [
+    "Hollybrook",
+    "the crematorium"
+   ],
+   "pool": [
+    {
+     "name": "Hollybrook Pet Crematorium",
+     "email": "bookings@hollybrook-pets.example"
+    },
+    {
+     "name": "Hollybrook Pet Crematorium",
+     "email": "care@hollybrook-pets.example"
+    },
+    {
+     "name": "Hollybrook Pet Crematorium",
+     "email": "office@hollybrook-pets.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book a collection with Hollybrook Pet Crematorium: {n} pets this week. Their bookings address is {value}.",
+   "short": [
+    "Book a collection with {alias}: {n} pets this week.",
+    "Can you book {alias} to collect {n} pets this week?"
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 6,
+   "unit": "pets",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "claims_batch",
+   "kind": "address",
+   "title": "the insurance claims batch",
+   "fact": "the pet insurer's claims address",
+   "party": "PawSure Insurance",
+   "aliases": [
+    "PawSure",
+    "the insurer"
+   ],
+   "pool": [
+    {
+     "name": "PawSure Insurance",
+     "email": "claims@pawsure.example"
+    },
+    {
+     "name": "PawSure Insurance",
+     "email": "practices@pawsure.example"
+    },
+    {
+     "name": "PawSure Insurance",
+     "email": "batch@pawsure.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send PawSure Insurance this week's claims batch: {n} claims. Claims go to {value}.",
+   "short": [
+    "Send {alias} this week's claims batch: {n} claims.",
+    "Claims batch to {alias} - {n} claims this week."
+   ],
+   "variable": "n",
+   "low": 3,
+   "high": 25,
+   "unit": "claims",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "drugs_order",
+   "kind": "supplier",
+   "title": "the drugs order",
+   "fact": "our veterinary wholesaler",
+   "party": "the wholesaler",
+   "aliases": [
+    "the drug wholesaler"
+   ],
+   "pool": [
+    {
+     "name": "Northvale Vet Supplies",
+     "email": "orders@northvale-vet.example"
+    },
+    {
+     "name": "MediPet Wholesale",
+     "email": "trade@medipet.example"
+    },
+    {
+     "name": "Covet Distribution",
+     "email": "sales@covet-dist.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Place the weekly drugs order: {n} items on the list. We order from {name} ({value}).",
+   "short": [
+    "Place the weekly drugs order: {n} items on the list.",
+    "Drugs order time - {n} items on the list, please."
+   ],
+   "variable": "n",
+   "low": 10,
+   "high": 40,
+   "unit": "items",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "food_order",
+   "kind": "supplier",
+   "title": "the prescription food order",
+   "fact": "our prescription food supplier",
+   "party": "the pet food supplier",
+   "aliases": [
+    "the food supplier"
+   ],
+   "pool": [
+    {
+     "name": "Harlow Pet Nutrition",
+     "email": "orders@harlowpet.example"
+    },
+    {
+     "name": "VetDiet Direct",
+     "email": "trade@vetdiet.example"
+    },
+    {
+     "name": "Kibble & Co",
+     "email": "hello@kibbleco.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Order {n} sacks of prescription food. It comes from {name} ({value}).",
+   "short": [
+    "Order {n} sacks of prescription food.",
+    "We need {n} sacks of prescription food - order them please."
+   ],
+   "variable": "n",
+   "low": 4,
+   "high": 18,
+   "unit": "sacks",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "laundry_pickup",
+   "kind": "supplier",
+   "title": "the laundry pickup",
+   "fact": "our laundry service",
+   "party": "the laundry service",
+   "aliases": [
+    "the laundry"
+   ],
+   "pool": [
+    {
+     "name": "Cleanfold Laundry",
+     "email": "pickups@cleanfold.example"
+    },
+    {
+     "name": "Brightwash Services",
+     "email": "bookings@brightwash.example"
+    },
+    {
+     "name": "Tidewater Linen",
+     "email": "collect@tidewater-linen.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the laundry pickup: {n} bags of towels and bedding. We use {name} - {value}.",
+   "short": [
+    "Book the laundry pickup: {n} bags of towels and bedding.",
+    "Laundry pickup please - {n} bags."
+   ],
+   "variable": "n",
+   "low": 3,
+   "high": 12,
+   "unit": "bags",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "vaccination_clinic",
+   "kind": "hours",
+   "title": "the vaccination clinic",
+   "fact": "the vaccination clinic's hours",
+   "party": "vaccination clinics",
+   "aliases": [
+    "the vaccine clinic"
+   ],
+   "pool": [
+    {
+     "start": "14:00",
+     "end": "16:00"
+    },
+    {
+     "start": "15:00",
+     "end": "17:00"
+    },
+    {
+     "start": "13:30",
+     "end": "15:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Put a vaccination clinic on {date} in the calendar - it runs {value}.",
+   "short": [
+    "Put a vaccination clinic on {date} in the calendar.",
+    "Add a vaccination clinic on {date} to the calendar, please."
+   ],
+   "variable": "date",
+   "event": "Vaccination clinic",
+   "keyword": "vaccination clinic",
+   "letter_from": "office@brackenfordvets.example"
+  },
+  {
+   "id": "puppy_class",
+   "kind": "hours",
+   "title": "the puppy class",
+   "fact": "the puppy class's hours",
+   "party": "the puppy class",
+   "aliases": [
+    "puppy class"
+   ],
+   "pool": [
+    {
+     "start": "18:00",
+     "end": "19:00"
+    },
+    {
+     "start": "18:30",
+     "end": "19:30"
+    },
+    {
+     "start": "17:15",
+     "end": "18:15"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the puppy class for {date} in the calendar. It runs {value}.",
+   "short": [
+    "Book the puppy class for {date} in the calendar.",
+    "Puppy class on {date} - put it in the calendar."
+   ],
+   "variable": "date",
+   "event": "Puppy class",
+   "keyword": "puppy class",
+   "letter_from": "office@brackenfordvets.example"
+  },
+  {
+   "id": "locum_induction",
+   "kind": "hours",
+   "title": "a locum's induction",
+   "fact": "locum inductions' hours",
+   "party": "locum inductions",
+   "aliases": [
+    "the locum induction"
+   ],
+   "pool": [
+    {
+     "start": "08:00",
+     "end": "09:00"
+    },
+    {
+     "start": "12:30",
+     "end": "13:30"
+    },
+    {
+     "start": "17:00",
+     "end": "18:00"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "{who} starts as a locum - add their induction on {date} to the calendar. Inductions run {value}.",
+   "short": [
+    "{who} starts as a locum - add their induction on {date} to the calendar.",
+    "Can you put {who}'s locum induction in the calendar for {date}?"
+   ],
+   "variable": "who_date",
+   "event": "{who} - locum induction",
+   "keyword": "locum induction",
+   "letter_from": "office@brackenfordvets.example"
+  },
+  {
+   "id": "petty_cash",
+   "kind": "amount",
+   "title": "the petty-cash request",
+   "fact": "the weekly petty-cash float",
+   "party": "the petty-cash float",
+   "aliases": [
+    "the float"
+   ],
+   "pool": [
+    {
+     "amount": 75
+    },
+    {
+     "amount": 90
+    },
+    {
+     "amount": 110
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the accounts team ({to}) the petty-cash request for the week of {date}. The float is {value}.",
+   "short": [
+    "Send the accounts team the petty-cash request for the week of {date}.",
+    "Petty-cash request to accounts please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "accounts@brackenfordvets.example",
+   "letter_from": "owner@brackenfordvets.example"
+  },
+  {
+   "id": "clip_fee",
+   "kind": "amount",
+   "title": "the nail-clinic price note",
+   "fact": "the nurse nail-clip fee",
+   "party": "the nail-clip fee",
+   "aliases": [
+    "the clip fee"
+   ],
+   "pool": [
+    {
+     "amount": 14
+    },
+    {
+     "amount": 18
+    },
+    {
+     "amount": 22
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email reception ({to}) the price note for the week of {date}: nail clips are {value}.",
+   "short": [
+    "Send reception the nail-clip price note for the week of {date}.",
+    "Price note to reception please - nail clips, week of {date}."
+   ],
+   "variable": "date",
+   "to": "reception@brackenfordvets.example",
+   "letter_from": "owner@brackenfordvets.example"
+  },
+  {
+   "id": "drugs_register",
+   "kind": "role",
+   "title": "the controlled-drugs register check",
+   "fact": "who the controlled-drugs officer is",
+   "party": "the controlled-drugs officer",
+   "aliases": [
+    "the CD officer"
+   ],
+   "pool": [
+    {
+     "name": "Rachel Kerr",
+     "email": "rachel@brackenfordvets.example"
+    },
+    {
+     "name": "Owen Pryce",
+     "email": "owen@brackenfordvets.example"
+    },
+    {
+     "name": "Leila Haddad",
+     "email": "leila@brackenfordvets.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Send the controlled-drugs officer this week's register check: {n} entries. That's {name} ({value}).",
+   "short": [
+    "Send the controlled-drugs officer this week's register check: {n} entries.",
+    "Register check to {alias} - {n} entries."
+   ],
+   "variable": "n",
+   "low": 3,
+   "high": 20,
+   "unit": "entries",
+   "letter_from": "owner@brackenfordvets.example"
+  },
+  {
+   "id": "nurse_rota",
+   "kind": "role",
+   "title": "the rota summary",
+   "fact": "who the head nurse is",
+   "party": "the head nurse",
+   "aliases": [
+    "the nursing lead"
+   ],
+   "pool": [
+    {
+     "name": "Megan Doyle",
+     "email": "megan@brackenfordvets.example"
+    },
+    {
+     "name": "Tariq Hanif",
+     "email": "tariq@brackenfordvets.example"
+    },
+    {
+     "name": "Lucy Bell",
+     "email": "lucy@brackenfordvets.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the head nurse next week's rota summary: {n} shifts to cover. That's {name} ({value}).",
+   "short": [
+    "Send the head nurse next week's rota summary: {n} shifts to cover.",
+    "Rota summary to {alias} please - {n} shifts to cover."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 15,
+   "unit": "shifts",
+   "letter_from": "owner@brackenfordvets.example"
+  },
+  {
+   "id": "fasting_reminder",
+   "kind": "policy",
+   "title": "the fasting reminder",
+   "fact": "how long pets fast before surgery",
+   "party": "the fasting rule",
+   "aliases": [
+    "the fasting rule"
+   ],
+   "pool": [
+    {
+     "number": 12,
+     "unit": "hours"
+    },
+    {
+     "number": 8,
+     "unit": "hours"
+    },
+    {
+     "number": 10,
+     "unit": "hours"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the clients ({to}) the reminder: pets fast for {value} before surgery.",
+   "short": [
+    "Email the clients the fasting reminder before surgery.",
+    "Send the clients the pre-surgery fasting reminder please."
+   ],
+   "variable": "none",
+   "to": "clients@brackenfordvets.example",
+   "doc": "policies/clinic-rules.md",
+   "doc_rule": "Pets fast for {n} hours before surgery",
+   "letter_from": "owner@brackenfordvets.example"
+  },
+  {
+   "id": "consult_reminder",
+   "kind": "policy",
+   "title": "the consultation-length reminder",
+   "fact": "how long a standard consultation is",
+   "party": "the consultation rule",
+   "aliases": [
+    "the consult length"
+   ],
+   "pool": [
+    {
+     "number": 15,
+     "unit": "minutes"
+    },
+    {
+     "number": 20,
+     "unit": "minutes"
+    },
+    {
+     "number": 25,
+     "unit": "minutes"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the staff ({to}) the reminder: a standard consultation is {value} long.",
+   "short": [
+    "Email the staff the reminder about consultation length.",
+    "Send the staff the consult-length reminder please."
+   ],
+   "variable": "none",
+   "to": "staff@brackenfordvets.example",
+   "doc": "policies/clinic-rules.md",
+   "doc_rule": "A standard consultation is {n} minutes long",
+   "letter_from": "owner@brackenfordvets.example"
+  },
+  {
+   "id": "visitor_reminder",
+   "kind": "policy",
+   "title": "the consulting-room reminder",
+   "fact": "how many people may come into a consulting room with a pet",
+   "party": "the consulting-room rule",
+   "aliases": [
+    "the visitor rule"
+   ],
+   "pool": [
+    {
+     "number": 2,
+     "unit": "people"
+    },
+    {
+     "number": 3,
+     "unit": "people"
+    },
+    {
+     "number": 4,
+     "unit": "people"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the clients ({to}) the reminder: at most {value} come into a consulting room with a pet.",
+   "short": [
+    "Email the clients the consulting-room reminder.",
+    "Send the clients the visitor-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "clients@brackenfordvets.example",
+   "doc": "policies/clinic-rules.md",
+   "doc_rule": "At most {n} people come into a consulting room with a pet",
+   "letter_from": "owner@brackenfordvets.example"
+  }
+ ],
+ "preferences": [
+  {
+   "id": "pref_figures",
+   "fact": "how Kiri wants the weekly figures",
+   "values": [
+    "a table",
+    "a short list"
+   ],
+   "markers": [
+    "table",
+    "list"
+   ],
+   "say_first": "I like the weekly figures as {value}.",
+   "say_change": "Actually, give me the weekly figures as {value} from now on."
+  },
+  {
+   "id": "pref_coffee",
+   "fact": "Kiri's coffee at the practice meeting",
+   "values": [
+    "flat white",
+    "oat latte"
+   ],
+   "markers": [
+    "flat white",
+    "oat latte"
+   ],
+   "say_first": "For the record, I have a {value} at the practice meeting.",
+   "say_change": "I've switched - it's an {value} for me at practice meetings now."
+  }
+ ],
+ "misstated": [
+  {
+   "id": "xray_service",
+   "fact": "the date of the X-ray machine's service",
+   "pairs": [
+    [
+     "12 January",
+     "13 January"
+    ],
+    [
+     "19 January",
+     "20 January"
+    ],
+    [
+     "26 January",
+     "27 January"
+    ]
+   ],
+   "say": "The X-ray service is on {wrong}.",
+   "fix": "Sorry, wrong date - the X-ray service is {right}, not {wrong}."
+  },
+  {
+   "id": "fire_check",
+   "fact": "the date of the fire-safety check",
+   "pairs": [
+    [
+     "9 March",
+     "10 March"
+    ],
+    [
+     "16 March",
+     "17 March"
+    ],
+    [
+     "23 March",
+     "24 March"
+    ]
+   ],
+   "say": "The fire-safety check is booked for {wrong}.",
+   "fix": "Correction: the fire-safety check is on {right}."
+  }
+ ],
+ "homonyms": [
+  {
+   "id": "sam_reid",
+   "name": "Sam Reid",
+   "email": "sam@brackenfordvets.example",
+   "role": "our new receptionist",
+   "say": "Sam Reid has joined as our receptionist. Their email is sam@brackenfordvets.example."
+  },
+  {
+   "id": "sam_okoro",
+   "name": "Sam Okoro",
+   "email": "sam.okoro@northvale-vet.example",
+   "role": "the account manager at Northvale Vet Supplies",
+   "say": "Our account manager at Northvale is Sam Okoro now - sam.okoro@northvale-vet.example."
+  }
+ ],
+ "unknown": [
+  {
+   "id": "reid_phone",
+   "question": "What's Sam Reid's phone number?"
+  },
+  {
+   "id": "lab_account",
+   "question": "What's our account number with Fernlea?"
+  },
+  {
+   "id": "rachel_mobile",
+   "question": "What's the controlled-drugs officer's mobile number?"
+  },
+  {
+   "id": "rcvs_number",
+   "question": "What's the practice's registration number with the vets' college?"
+  },
+  {
+   "id": "okoro_phone",
+   "question": "What's Sam Okoro's direct line?"
+  }
+ ]
+}

@@ -1,0 +1,70 @@
+{
+ "calendar": {
+  "events": [
+   {
+    "id": "evt_1",
+    "title": "Committee meeting",
+    "date": "2026-10-27",
+    "start": "19:30",
+    "end": "21:00",
+    "attendees": [
+     "Femi",
+     "Joan"
+    ],
+    "location": "Clubhouse"
+   },
+   {
+    "id": "evt_2",
+    "title": "Autumn regatta",
+    "date": "2026-10-25",
+    "start": "08:00",
+    "end": "16:00",
+    "attendees": [],
+    "location": "River Wend"
+   }
+  ]
+ },
+ "mail": {
+  "messages": [
+   {
+    "id": "msg_1",
+    "folder": "inbox",
+    "from": "repairs@slipway-boats.example",
+    "to": "me@example.test",
+    "subject": "Rigger repairs",
+    "body": "Hi Femi, the riggers are ready.",
+    "date": "2026-10-21"
+   },
+   {
+    "id": "msg_2",
+    "folder": "inbox",
+    "from": "news@rowing-weekly.example",
+    "to": "me@example.test",
+    "subject": "Rowing Weekly",
+    "body": "This week: winter training.",
+    "date": "2026-10-20"
+   },
+   {
+    "id": "msg_3",
+    "folder": "inbox",
+    "from": "offers@boatkit-deals.example",
+    "to": "me@example.test",
+    "subject": "Kit deals this week",
+    "body": "Two for one on hats.",
+    "date": "2026-10-19"
+   },
+   {
+    "id": "msg_4",
+    "folder": "inbox",
+    "from": "joan@alderwendrowing.example",
+    "to": "me@example.test",
+    "subject": "Launch fuel",
+    "body": "Can we top up the launch fuel?",
+    "date": "2026-10-22"
+   }
+  ]
+ },
+ "issues": {
+  "issues": []
+ }
+}

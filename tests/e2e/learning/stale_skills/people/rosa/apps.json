@@ -1,0 +1,70 @@
+{
+ "calendar": {
+  "events": [
+   {
+    "id": "evt_1",
+    "title": "Families' evening",
+    "date": "2026-10-27",
+    "start": "18:00",
+    "end": "19:30",
+    "attendees": [
+     "Rosa",
+     "Joy"
+    ],
+    "location": "Willow lounge"
+   },
+   {
+    "id": "evt_2",
+    "title": "Harvest lunch",
+    "date": "2026-10-23",
+    "start": "12:30",
+    "end": "14:00",
+    "attendees": [],
+    "location": "Dining room"
+   }
+  ]
+ },
+ "mail": {
+  "messages": [
+   {
+    "id": "msg_1",
+    "folder": "inbox",
+    "from": "bookings@wendct.example",
+    "to": "me@example.test",
+    "subject": "Thursday",
+    "body": "Hi Rosa, Thursday's minibus is confirmed.",
+    "date": "2026-10-21"
+   },
+   {
+    "id": "msg_2",
+    "folder": "inbox",
+    "from": "news@care-home-news.example",
+    "to": "me@example.test",
+    "subject": "Care Home News",
+    "body": "This week: winter activities.",
+    "date": "2026-10-20"
+   },
+   {
+    "id": "msg_3",
+    "folder": "inbox",
+    "from": "offers@activity-deals.example",
+    "to": "me@example.test",
+    "subject": "Activity supply deals",
+    "body": "Two for one on paints.",
+    "date": "2026-10-19"
+   },
+   {
+    "id": "msg_4",
+    "folder": "inbox",
+    "from": "joy@wendleigh-care.example",
+    "to": "me@example.test",
+    "subject": "Visitors",
+    "body": "Lots of visitors expected on Sunday.",
+    "date": "2026-10-22"
+   }
+  ]
+ },
+ "issues": {
+  "issues": []
+ }
+}

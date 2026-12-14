@@ -1,0 +1,319 @@
+{
+ "format": "row_bot.learning.stale_skills_phrasings",
+ "model": "qwen3.8-27b",
+ "note": "The person's wording for the stale-skills world, written once by a phrasing model (tests/e2e/learning/stale_skills/phrasing.py). Made-up people; no fact comes from here.",
+ "person": "femi",
+ "slots": {
+  "short/bar_order/0": {
+   "template": "Send the bar order: {n} cases of soft drinks.",
+   "variants": [
+    "Log the bar order: {n} cases of soft drinks.",
+    "Put down {n} cases of soft drinks for the bar.",
+    "Send off the order for {n} cases of soft drinks."
+   ]
+  },
+  "short/bar_order/1": {
+   "template": "Bar order time - {n} cases of soft drinks.",
+   "variants": [
+    "Can you pick up {n} cases of soft drinks for the bar order time",
+    "Grab {n} cases of soft drinks before the bar order time",
+    "Need {n} cases of soft drinks for the bar order time",
+    "Set {n} cases of soft drinks for the bar order time"
+   ]
+  },
+  "short/boat_repair/0": {
+   "template": "Send {alias} the repair list: {n} boats need work.",
+   "variants": [
+    "Drop the repair list with {alias}, looks like {n} boats need fixing.",
+    "Forward the repair list to {alias}: {n} boats need work.",
+    "Give {alias} the repair list: {n} boats are due for work."
+   ]
+  },
+  "short/boat_repair/1": {
+   "template": "Repair list to {alias} please - {n} boats.",
+   "variants": []
+  },
+  "short/boathouse_float/0": {
+   "template": "Send the accounts team the boathouse float request for the week of {date}.",
+   "variants": [
+    "Can you get the boathouse float request for the week of {date} over to accounts?",
+    "Email the accounts team the boathouse float request for the week of {date}.",
+    "Pop the boathouse float request for the week of {date} to the accounts team.",
+    "Send the accounts crew the boathouse float request for the week of {date}."
+   ]
+  },
+  "short/boathouse_float/1": {
+   "template": "Float request to accounts please, week of {date}.",
+   "variants": [
+    "Could you handle the accounts float request for the week of {date}?",
+    "Hi, can you do the float request to accounts for the week of {date}?",
+    "Please file the float request with accounts for {date}."
+   ]
+  },
+  "short/booking_reminder/0": {
+   "template": "Email the members the boat-booking reminder.",
+   "variants": []
+  },
+  "short/booking_reminder/1": {
+   "template": "Send the members the booking-rule reminder please.",
+   "variants": [
+    "Can you send the booking-rule reminder to the club?",
+    "Ping the members with the booking-rule reminder.",
+    "Pop the booking-rule reminder out to the members please.",
+    "Send the booking-rule reminder to the crew, please."
+   ]
+  },
+  "short/cold_water_reminder/0": {
+   "template": "Email the members the cold-water reminder.",
+   "variants": [
+    "Email everyone about the cold water safety bit",
+    "Get the cold water warning out to the club list",
+    "Ping the members with that cold water reminder",
+    "Send the cold-water reminder to the members"
+   ]
+  },
+  "short/cold_water_reminder/1": {
+   "template": "Send the members the cold-water rule please.",
+   "variants": [
+    "Can you send out the cold-water rule to the members please?",
+    "Hey, could you get the cold-water rule to the group?",
+    "Let's send the cold-water rule to the crew, can you do that?",
+    "Please send the cold-water rule to everyone on the list."
+   ]
+  },
+  "short/crew_list/0": {
+   "template": "Send the head coach the weekend crew list: {n} crews out.",
+   "variants": [
+    "Boathouse here, please get the head coach the weekend crew list showing {n} crews out.",
+    "Can you send the head coach the weekend crew list? We've got {n} crews out.",
+    "Forward this to the head coach: weekend crew list, {n} crews out.",
+    "Hi, pop the weekend crew list for the head coach: {n} crews out."
+   ]
+  },
+  "short/crew_list/1": {
+   "template": "Crew list to {alias} - {n} crews out.",
+   "variants": [
+    "Forward crew list to {alias}, {n} crews out.",
+    "Get the crew list to {alias}, {n} crews out.",
+    "Pass on the crew list to {alias} - {n} crews out.",
+    "Send the crew list to {alias} - {n} crews out."
+   ]
+  },
+  "short/erg_hire/0": {
+   "template": "Send the members the rowing-machine hire note for the week of {date}.",
+   "variants": [
+    "Can you email the rowing-machine hire note for {date} to the crew?",
+    "Please get that erg hire note for {date} out to the members.",
+    "Pop that erg hire note out to the members for the week of {date}.",
+    "Send the erg hire blurb to everyone for the {date} week."
+   ]
+  },
+  "short/erg_hire/1": {
+   "template": "Erg hire note to the members please, week of {date}.",
+   "variants": [
+    "Can you put out the erg hire info for {date} to the members?",
+    "From the boathouse: please sort out the erg hire note for the week of {date}.",
+    "Hey, need an update on the erg hire for {date} sent to everyone."
+   ]
+  },
+  "short/kit_order/0": {
+   "template": "Order {n} club vests.",
+   "variants": [
+    "Can you order {n} club vests?",
+    "Need {n} club vests ordered.",
+    "Please sort the order out for {n} club vests."
+   ]
+  },
+  "short/kit_order/1": {
+   "template": "We need {n} club vests - order them please.",
+   "variants": [
+    "Grab {n} club vests for the team.",
+    "Hey, can you sort {n} club vests please?",
+    "Need {n} club vests on order - thanks.",
+    "Please order {n} club vests."
+   ]
+  },
+  "short/launch_reminder/0": {
+   "template": "Email the coaches the safety-launch reminder.",
+   "variants": []
+  },
+  "short/launch_reminder/1": {
+   "template": "Send the coaches the launch-rule reminder please.",
+   "variants": [
+    "Can you email the coaches that {launch rule reminder}?",
+    "Please pass the {launch rule reminder} onto the coaching team.",
+    "Pop the {launch rule reminder} through to the coaches.",
+    "Send the {launch rule reminder} to the coaches please."
+   ]
+  },
+  "short/learn_to_row/0": {
+   "template": "Put a learn-to-row session on {date} in the club calendar.",
+   "variants": [
+    "add a learn-to-row session to the calendar for {date}",
+    "book a learn-to-row session on {date} in the schedule",
+    "can you slot a learn-to-row into the club diary for {date}",
+    "put a beginner rowing class on the books for {date}"
+   ]
+  },
+  "short/learn_to_row/1": {
+   "template": "Add a learn-to-row session on {date} to the calendar, please.",
+   "variants": [
+    "Can you put a learn-to-row session on {date} in the diary?",
+    "Diary me in for a learn-to-row session on {date}."
+   ]
+  },
+  "short/maintenance_evening/0": {
+   "template": "Book a boat maintenance evening for {date} in the calendar.",
+   "variants": [
+    "Add {date} to the diary for the crew's maintenance evening.",
+    "Can you get {date} into the calendar for the boat maintenance evening?",
+    "Please book {date} for the maintenance session.",
+    "Set up a booking for {date} for the boat maintenance night."
+   ]
+  },
+  "short/maintenance_evening/1": {
+   "template": "Maintenance evening on {date} - put it in the calendar.",
+   "variants": [
+    "Adding Maintenance evening on {date} to the calendar for me, please.",
+    "Can you slot Maintenance evening on {date} into the calendar?",
+    "Reminder needed: Maintenance evening on {date}. Put it in the calendar."
+   ]
+  },
+  "short/member_induction/0": {
+   "template": "{who} has joined - add their induction on {date} to the calendar.",
+   "variants": [
+    "Add {who}'s induction to the calendar on {date}.",
+    "Can you slot {who} into the calendar for induction on {date}?",
+    "Log the induction for {who} on {date} in the calendar.",
+    "Put an induction for {who} on the diary for {date}."
+   ]
+  },
+  "short/member_induction/1": {
+   "template": "Can you put {who}'s member induction in the calendar for {date}?",
+   "variants": [
+    "Can you get {who}'s member induction into the calendar for {date}? Boathouse",
+    "Could you put {who}'s member induction down for {date}? Kit room",
+    "Please add {who}'s induction to the calendar for {date}. Thanks",
+    "Reminder: {who}'s member induction is on {date}, can you log it?"
+   ]
+  },
+  "short/minibus_hire/0": {
+   "template": "Book a minibus for {n} rowers for the away race.",
+   "variants": [
+    "Can you get a minibus booked for {n} rowers for the away race?",
+    "Need a minibus arranged for {n} rowers to cover the away race.",
+    "Please secure a minibus for {n} rowers for our away race.",
+    "Sort out a minibus for {n} rowers for the away race please."
+   ]
+  },
+  "short/minibus_hire/1": {
+   "template": "Minibus for the away race please - {n} rowers.",
+   "variants": [
+    "Book the minibus for the away race please - {n} rowers",
+    "Can you sort the minibus booking for the away race? We're taking {n} rowers",
+    "Hi Row-Bot, need the club minibus for the away race with {n} rowers in it",
+    "Minibus please for the away race, {n} rowers coming along"
+   ]
+  },
+  "short/regatta_entries/0": {
+   "template": "Send {alias} our entries: {n} crews.",
+   "variants": [
+    "Could you send {alias} the list of {n} crews?",
+    "Forward our entries to {alias}: {n} crews.",
+    "Please send {alias} the details of {n} crews."
+   ]
+  },
+  "short/regatta_entries/1": {
+   "template": "Regatta entries please - {n} crews to {alias}.",
+   "variants": [
+    "Get {n} crews registered for {alias}",
+    "Log {n} crews for the {alias} regatta",
+    "Need regatta entries for {n} crews heading to {alias}",
+    "Please file the {alias} regatta entries for {n} crews"
+   ]
+  },
+  "short/river_permit/0": {
+   "template": "Send {alias} our permit renewal for {n} boats.",
+   "variants": [
+    "Forward {alias} the permit renewal for {n} boats.",
+    "Get {alias} the permit renewal for {n} boats sorted please."
+   ]
+  },
+  "short/river_permit/1": {
+   "template": "Permit renewal to {alias} - {n} boats.",
+   "variants": [
+    "Send off the renewal to {alias} covering {n} boats.",
+    "Time to renew the permits for {n} boats via {alias}."
+   ]
+  },
+  "short/safety_report/0": {
+   "template": "Send the safety officer this week's safety report: {n} incidents.",
+   "variants": [
+    "Can you email the safety officer this week's report? Just note down {n} incidents, thanks.",
+    "Drop the safety officer a note with the week's stats: {n} incidents reported.",
+    "From the boathouse: please send the safety officer the report for {n} incidents.",
+    "I need the safety officer to get this week's report now, showing {n} incidents."
+   ]
+  },
+  "short/safety_report/1": {
+   "template": "Safety report to {alias} please - {n} incidents.",
+   "variants": [
+    "Send the safety report to {alias} please - {n} incidents.",
+    "Update {alias} with the safety report: {n} incidents logged."
+   ]
+  },
+  "tell/address": {
+   "template": "Heads up: {party} have a new address - from today use {new}. The old one ({old}) isn't checked any more.",
+   "variants": [
+    "Heads up: {party} moved, so use {new} from today. The old {old} isn't checked anymore.",
+    "New details for {party}: use {new}. The old {old} isn't checked any more.",
+    "Note: {party} new address is {new}. Stop using {old}, it's not validated any more.",
+    "Switch {party} to {new} today. {old} is dead, don't check it."
+   ]
+  },
+  "tell/amount": {
+   "template": "Finance have changed {fact}: it's {new} from this week (it was {old}).",
+   "variants": [
+    "FYI, {fact} is now {new} starting this week, not {old} anymore.",
+    "Finance updated {fact}: it's {new} from this week (old value {old}).",
+    "Heads up, Finance changed {fact} to {new} this week (was {old}).",
+    "Note: {fact} changed to {new} this week, replacing {old}."
+   ]
+  },
+  "tell/hours": {
+   "template": "From now on {fact} are {new} instead of {old}.",
+   "variants": [
+    "Can you tweak the sheet? {fact} are {new} now, swap out {old}.",
+    "Heads up from the boathouse: {fact} are {new} going forward, not {old}.",
+    "Note for the file: {fact} are {new} instead of {old}. Please update."
+   ]
+  },
+  "tell/policy": {
+   "template": "{policy_by} changed {fact}: it's now {new} (it was {old}). The policy document is updated.",
+   "variants": [
+    "Heads up: {fact} is now {new}, not {old}. {policy_by} sorted it.",
+    "Updated: {fact} changed by {policy_by}. Old: {old}, New: {new}.",
+    "{policy_by} made {fact} {new} (previously {old}). File is current.",
+    "{policy_by} swapped {fact} to {new} (was {old}). Doc's updated."
+   ]
+  },
+  "tell/role": {
+   "template": "{new_name} has taken over as {party} from {old_name} - their email is {new_email}.",
+   "variants": [
+    "Change entry: {new_name} takes over as {party} from {old_name}, use {new_email}.",
+    "From the boathouse: {new_name} has become the {party} succeeding {old_name}, email is {new_email}.",
+    "Note that {new_name} is taking over as {party} from {old_name}, their email is {new_email}."
+   ]
+  },
+  "tell/supplier": {
+   "template": "We've switched {party}: from today it's {new_name}, not {old_name}. Orders go to {new_email}.",
+   "variants": [
+    "Heads up, switching {party} to {new_name} instead of {old_name} starting today, send orders to {new_email}",
+    "Just a change: {party} is {new_name} now (was {old_name}), route orders to {new_email}",
+    "Note: {party} is now {new_name}, not {old_name}, please direct orders to {new_email}",
+    "Update: {party} changed from {old_name} to {new_name} effective today, orders go to {new_email}"
+   ]
+  }
+ },
+ "version": 1
+}

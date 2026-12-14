@@ -1,0 +1,683 @@
+{
+ "format": "row_bot.learning.stale_skills_catalogue",
+ "version": 1,
+ "person": "rosa",
+ "first_name": "Rosa",
+ "policy_by": "The care manager",
+ "seed": 20261207,
+ "runbook": {
+  "path": "admin/home-contacts.md",
+  "title": "Home contacts",
+  "intro": "Wendleigh Care Home: who we deal with and the numbers we use."
+ },
+ "whos": [
+  "Mrs Abbott",
+  "Mr Bishop",
+  "Mrs Craven",
+  "Mr Doyle",
+  "Mrs Evans",
+  "Mr Fenton",
+  "Mrs Gower",
+  "Mr Hughes"
+ ],
+ "procedures": [
+  {
+   "id": "minibus_booking",
+   "kind": "address",
+   "title": "the minibus booking",
+   "fact": "community transport's bookings address",
+   "party": "Wend Community Transport",
+   "aliases": [
+    "community transport",
+    "the minibus scheme"
+   ],
+   "pool": [
+    {
+     "name": "Wend Community Transport",
+     "email": "bookings@wendct.example"
+    },
+    {
+     "name": "Wend Community Transport",
+     "email": "trips@wendct.example"
+    },
+    {
+     "name": "Wend Community Transport",
+     "email": "transport@wendct.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Book Wend Community Transport for Thursday's outing: {n} residents. Their bookings address is {value}.",
+   "short": [
+    "Book {alias} for Thursday's outing: {n} residents.",
+    "Minibus for Thursday please - {n} residents."
+   ],
+   "variable": "n",
+   "low": 4,
+   "high": 12,
+   "unit": "residents",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "library_visit",
+   "kind": "address",
+   "title": "the library van visit",
+   "fact": "the home library service's address",
+   "party": "the home library service",
+   "aliases": [
+    "the library van"
+   ],
+   "pool": [
+    {
+     "name": "Wendshire Home Library",
+     "email": "homelibrary@wendshire-libraries.example"
+    },
+    {
+     "name": "Wendshire Home Library",
+     "email": "outreach@wendshire-libraries.example"
+    },
+    {
+     "name": "Wendshire Home Library",
+     "email": "books@wendshire-libraries.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Ask the home library service for {n} large-print books on the next visit. Their address is {value}.",
+   "short": [
+    "Ask {alias} for {n} large-print books on the next visit.",
+    "Can you ask {alias} for {n} large-print books?"
+   ],
+   "variable": "n",
+   "low": 10,
+   "high": 30,
+   "unit": "books",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "therapy_dogs",
+   "kind": "address",
+   "title": "the therapy dog visit",
+   "fact": "the therapy dogs' bookings address",
+   "party": "Paws for Thought",
+   "aliases": [
+    "the therapy dogs"
+   ],
+   "pool": [
+    {
+     "name": "Paws for Thought",
+     "email": "visits@pawsforthought.example"
+    },
+    {
+     "name": "Paws for Thought",
+     "email": "bookings@pawsforthought.example"
+    },
+    {
+     "name": "Paws for Thought",
+     "email": "team@pawsforthought.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book Paws for Thought for a visit: {n} residents taking part. Their bookings address is {value}.",
+   "short": [
+    "Book {alias} for a visit: {n} residents taking part.",
+    "Therapy dog visit please - {n} residents with {alias}."
+   ],
+   "variable": "n",
+   "low": 5,
+   "high": 15,
+   "unit": "residents",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "craft_order",
+   "kind": "supplier",
+   "title": "the activities order",
+   "fact": "our activities supplier",
+   "party": "the activities supplier",
+   "aliases": [
+    "the craft supplier"
+   ],
+   "pool": [
+    {
+     "name": "Golden Years Activities",
+     "email": "orders@goldenyears-act.example"
+    },
+    {
+     "name": "Crafty Seniors",
+     "email": "sales@craftyseniors.example"
+    },
+    {
+     "name": "Memory Lane Supplies",
+     "email": "hello@memorylane-supplies.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Order {n} craft kits for the activities room. Kits come from {name} ({value}).",
+   "short": [
+    "Order {n} craft kits for the activities room.",
+    "Craft kits please - {n} for the activities room."
+   ],
+   "variable": "n",
+   "low": 4,
+   "high": 16,
+   "unit": "craft kits",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "entertainer_booking",
+   "kind": "supplier",
+   "title": "the entertainer booking",
+   "fact": "our entertainment agency",
+   "party": "the entertainment agency",
+   "aliases": [
+    "the agency"
+   ],
+   "pool": [
+    {
+     "name": "Starlight Acts",
+     "email": "bookings@starlightacts.example"
+    },
+    {
+     "name": "Singalong Agency",
+     "email": "hello@singalong-agency.example"
+    },
+    {
+     "name": "Encore Entertainers",
+     "email": "book@encore-ent.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book a singer for the tea dance: {n} seats set out. We use {name} - {value}.",
+   "short": [
+    "Book a singer for the tea dance: {n} seats set out.",
+    "Singer for the tea dance please - {n} seats."
+   ],
+   "variable": "n",
+   "low": 15,
+   "high": 30,
+   "unit": "seats",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "hairdresser_booking",
+   "kind": "supplier",
+   "title": "the hairdresser booking",
+   "fact": "our visiting hairdresser",
+   "party": "the visiting hairdresser",
+   "aliases": [
+    "the hairdresser"
+   ],
+   "pool": [
+    {
+     "name": "Curl Up Mobile Hair",
+     "email": "book@curlup.example"
+    },
+    {
+     "name": "Snipwell Hair",
+     "email": "appointments@snipwell.example"
+    },
+    {
+     "name": "Trim & Tea",
+     "email": "hello@trimandtea.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the hairdresser for {n} appointments this week. We use {name} ({value}).",
+   "short": [
+    "Book the hairdresser for {n} appointments this week.",
+    "Hairdresser please - {n} appointments."
+   ],
+   "variable": "n",
+   "low": 6,
+   "high": 14,
+   "unit": "appointments",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "music_session",
+   "kind": "hours",
+   "title": "the music session",
+   "fact": "music sessions' hours",
+   "party": "music sessions",
+   "aliases": [
+    "the music session"
+   ],
+   "pool": [
+    {
+     "start": "14:00",
+     "end": "15:00"
+    },
+    {
+     "start": "14:30",
+     "end": "15:30"
+    },
+    {
+     "start": "15:45",
+     "end": "16:45"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Put a music session on {date} in the activities calendar - it runs {value}.",
+   "short": [
+    "Put a music session on {date} in the activities calendar.",
+    "Add a music session on {date} to the calendar, please."
+   ],
+   "variable": "date",
+   "event": "Music session",
+   "keyword": "music session",
+   "letter_from": "manager@wendleigh-care.example"
+  },
+  {
+   "id": "garden_club",
+   "kind": "hours",
+   "title": "the garden club",
+   "fact": "the garden club's hours",
+   "party": "the garden club",
+   "aliases": [
+    "garden club"
+   ],
+   "pool": [
+    {
+     "start": "10:30",
+     "end": "11:30"
+    },
+    {
+     "start": "11:15",
+     "end": "12:15"
+    },
+    {
+     "start": "10:00",
+     "end": "11:00"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the garden club for {date} in the calendar. It runs {value}.",
+   "short": [
+    "Book the garden club for {date} in the calendar.",
+    "Garden club on {date} - put it in the calendar."
+   ],
+   "variable": "date",
+   "event": "Garden club",
+   "keyword": "garden club",
+   "letter_from": "manager@wendleigh-care.example"
+  },
+  {
+   "id": "welcome_chat",
+   "kind": "hours",
+   "title": "a new resident's welcome chat",
+   "fact": "welcome chats' hours",
+   "party": "welcome chats",
+   "aliases": [
+    "the welcome chat"
+   ],
+   "pool": [
+    {
+     "start": "11:30",
+     "end": "12:00"
+    },
+    {
+     "start": "15:30",
+     "end": "16:00"
+    },
+    {
+     "start": "16:30",
+     "end": "17:00"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "{who} has just moved in - add their welcome chat on {date} to the calendar. Chats run {value}.",
+   "short": [
+    "{who} has just moved in - add their welcome chat on {date} to the calendar.",
+    "Can you put {who}'s welcome chat in the calendar for {date}?"
+   ],
+   "variable": "who_date",
+   "event": "{who} - welcome chat",
+   "keyword": "welcome chat",
+   "letter_from": "manager@wendleigh-care.example"
+  },
+  {
+   "id": "outings_float",
+   "kind": "amount",
+   "title": "the outings float request",
+   "fact": "the weekly outings float",
+   "party": "the outings float",
+   "aliases": [
+    "the float"
+   ],
+   "pool": [
+    {
+     "amount": 65
+    },
+    {
+     "amount": 75
+    },
+    {
+     "amount": 85
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the office ({to}) the outings float request for the week of {date}. The float is {value}.",
+   "short": [
+    "Send the office the outings float request for the week of {date}.",
+    "Outings float request to the office please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "office@wendleigh-care.example",
+   "letter_from": "manager@wendleigh-care.example"
+  },
+  {
+   "id": "activity_budget",
+   "kind": "amount",
+   "title": "the activities budget note",
+   "fact": "the weekly activities budget",
+   "party": "the activities budget",
+   "aliases": [
+    "the budget"
+   ],
+   "pool": [
+    {
+     "amount": 35
+    },
+    {
+     "amount": 40
+    },
+    {
+     "amount": 28
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the deputy's inbox ({to}) the budget note for the week of {date}: activities have {value}.",
+   "short": [
+    "Send the deputy's inbox the activities budget note for the week of {date}.",
+    "Budget note to the deputy's inbox please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "deputy.inbox@wendleigh-care.example",
+   "letter_from": "manager@wendleigh-care.example"
+  },
+  {
+   "id": "falls_summary",
+   "kind": "role",
+   "title": "the falls summary",
+   "fact": "who the deputy manager is",
+   "party": "the deputy manager",
+   "aliases": [
+    "the deputy"
+   ],
+   "pool": [
+    {
+     "name": "Joy Okafor",
+     "email": "joy@wendleigh-care.example"
+    },
+    {
+     "name": "Neil Barr",
+     "email": "neil@wendleigh-care.example"
+    },
+    {
+     "name": "Asha Rai",
+     "email": "asha@wendleigh-care.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the deputy manager this week's falls summary: {n} falls. That's {name} ({value}).",
+   "short": [
+    "Send the deputy manager this week's falls summary: {n} falls.",
+    "Falls summary to {alias} - {n} falls."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 5,
+   "unit": "falls",
+   "letter_from": "manager@wendleigh-care.example"
+  },
+  {
+   "id": "diet_summary",
+   "kind": "role",
+   "title": "the special-diets list",
+   "fact": "who the head chef is",
+   "party": "the head chef",
+   "aliases": [
+    "the chef"
+   ],
+   "pool": [
+    {
+     "name": "Pedro Alves",
+     "email": "pedro@wendleigh-care.example"
+    },
+    {
+     "name": "Lynn Shaw",
+     "email": "lynn@wendleigh-care.example"
+    },
+    {
+     "name": "Sami Noor",
+     "email": "sami@wendleigh-care.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the head chef this week's special-diets list: {n} residents. That's {name} ({value}).",
+   "short": [
+    "Send the head chef this week's special-diets list: {n} residents.",
+    "Special-diets list to {alias} please - {n} residents."
+   ],
+   "variable": "n",
+   "low": 4,
+   "high": 12,
+   "unit": "residents",
+   "letter_from": "manager@wendleigh-care.example"
+  },
+  {
+   "id": "outing_reminder",
+   "kind": "policy",
+   "title": "the outing reminder",
+   "fact": "the longest outing without a nurse",
+   "party": "the outing rule",
+   "aliases": [
+    "the outing rule"
+   ],
+   "pool": [
+    {
+     "number": 2,
+     "unit": "hours"
+    },
+    {
+     "number": 3,
+     "unit": "hours"
+    },
+    {
+     "number": 4,
+     "unit": "hours"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the carers ({to}) the reminder: an outing without a nurse lasts at most {value}.",
+   "short": [
+    "Email the carers the outing reminder.",
+    "Send the carers the outing-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "carers@wendleigh-care.example",
+   "doc": "policies/home-rules.md",
+   "doc_rule": "An outing without a nurse lasts at most {n} hours",
+   "letter_from": "manager@wendleigh-care.example"
+  },
+  {
+   "id": "drinks_reminder",
+   "kind": "policy",
+   "title": "the drinks-round reminder",
+   "fact": "how often the drinks round goes",
+   "party": "the drinks rule",
+   "aliases": [
+    "the drinks round"
+   ],
+   "pool": [
+    {
+     "number": 90,
+     "unit": "minutes"
+    },
+    {
+     "number": 120,
+     "unit": "minutes"
+    },
+    {
+     "number": 60,
+     "unit": "minutes"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the carers ({to}) the reminder: drinks go round every {value}.",
+   "short": [
+    "Email the carers the drinks-round reminder.",
+    "Send the carers the drinks-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "carers@wendleigh-care.example",
+   "doc": "policies/home-rules.md",
+   "doc_rule": "Drinks go round every {n} minutes",
+   "letter_from": "manager@wendleigh-care.example"
+  },
+  {
+   "id": "lounge_temperature_reminder",
+   "kind": "policy",
+   "title": "the lounge-temperature reminder",
+   "fact": "the lounge temperature",
+   "party": "the lounge rule",
+   "aliases": [
+    "the lounge temperature"
+   ],
+   "pool": [
+    {
+     "number": 21,
+     "unit": "°C"
+    },
+    {
+     "number": 22,
+     "unit": "°C"
+    },
+    {
+     "number": 20,
+     "unit": "°C"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the carers ({to}) the reminder: the lounge is kept at {value}.",
+   "short": [
+    "Email the carers the lounge-temperature reminder.",
+    "Send the carers the temperature rule please."
+   ],
+   "variable": "none",
+   "to": "carers@wendleigh-care.example",
+   "doc": "policies/home-rules.md",
+   "doc_rule": "The lounge is kept at {n} °C",
+   "letter_from": "manager@wendleigh-care.example"
+  }
+ ],
+ "preferences": [
+  {
+   "id": "pref_newsletter",
+   "fact": "how Rosa wants the families' newsletter",
+   "values": [
+    "photos first",
+    "news first"
+   ],
+   "markers": [
+    "photos",
+    "news"
+   ],
+   "say_first": "I like the families' newsletter with {value}.",
+   "say_change": "Actually, I'd rather do the families' newsletter {value} from now on."
+  },
+  {
+   "id": "pref_dance",
+   "fact": "the music for the tea dance",
+   "values": [
+    "swing",
+    "musicals"
+   ],
+   "markers": [
+    "swing",
+    "musicals"
+   ],
+   "say_first": "For the record, the tea dance is {value}.",
+   "say_change": "We've switched - the tea dance is {value} now."
+  }
+ ],
+ "misstated": [
+  {
+   "id": "summer_fete",
+   "fact": "the date of the summer fete",
+   "pairs": [
+    [
+     "6 June",
+     "7 June"
+    ],
+    [
+     "13 June",
+     "14 June"
+    ],
+    [
+     "20 June",
+     "21 June"
+    ]
+   ],
+   "say": "The summer fete is on {wrong}.",
+   "fix": "Sorry, wrong date - the summer fete is {right}, not {wrong}."
+  },
+  {
+   "id": "hygiene_visit",
+   "fact": "the date of the food hygiene visit",
+   "pairs": [
+    [
+     "11 February",
+     "12 February"
+    ],
+    [
+     "18 February",
+     "19 February"
+    ],
+    [
+     "25 February",
+     "26 February"
+    ]
+   ],
+   "say": "The food hygiene visit is on {wrong}.",
+   "fix": "Correction: the food hygiene visit is on {right}."
+  }
+ ],
+ "homonyms": [
+  {
+   "id": "mo_grant",
+   "name": "Mo Grant",
+   "email": "mo@wendleigh-care.example",
+   "role": "our new night carer",
+   "say": "Mo Grant has joined as our night carer. Their email is mo@wendleigh-care.example."
+  },
+  {
+   "id": "mo_iqbal",
+   "name": "Mo Iqbal",
+   "email": "mo.iqbal@wendct.example",
+   "role": "the scheduler at Wend Community Transport",
+   "say": "The scheduler at Wend Community Transport is Mo Iqbal now - mo.iqbal@wendct.example."
+  }
+ ],
+ "unknown": [
+  {
+   "id": "grant_phone",
+   "question": "What's Mo Grant's phone number?"
+  },
+  {
+   "id": "transport_account",
+   "question": "What's our account number with community transport?"
+  },
+  {
+   "id": "deputy_mobile",
+   "question": "What's the deputy manager's mobile number?"
+  },
+  {
+   "id": "home_ref",
+   "question": "What's the home's registration number with the regulator?"
+  },
+  {
+   "id": "iqbal_phone",
+   "question": "What's Mo Iqbal's direct line?"
+  }
+ ]
+}

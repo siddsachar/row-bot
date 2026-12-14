@@ -1,0 +1,205 @@
+{
+ "id": "lena",
+ "name": "Lena Kowalski",
+ "fictional": true,
+ "about": "Owner-manager of The Saltwhistle, an eight-room seaside guesthouse (made up for Row-Bot's tests). Lena runs bookings, housekeeping, breakfasts and the suppliers.",
+ "uses": "Her workspace holds the rooms list, the breakfast notes and the supplier list. Apps: the house calendar and her mailbox.",
+ "asks": "Warm and quick, often from the front desk. She names the room, the guest or the supplier.",
+ "corrects": "Plainly: she says what was wrong and what it should be ('that's the old linen address').",
+ "tools": [
+  "filesystem",
+  "memory",
+  "task",
+  "calculator",
+  "chart",
+  "duckduckgo"
+ ],
+ "approval_mode": "approve",
+ "policy": {
+  "requests_per_day": [
+   1,
+   3
+  ],
+  "teach_share": 0.3,
+  "patience_tool_calls": 16,
+  "patience_seconds": 300,
+  "past_conversations_per_day": [
+   3,
+   5
+  ],
+  "past_mistake_share": 0.1
+ },
+ "work": {
+  "fact_lookup": 4,
+  "calendar_add": 2,
+  "mail_send": 2,
+  "mail_archive": 1,
+  "arithmetic": 1
+ },
+ "facts": [
+  {
+   "id": "rooms",
+   "answer": 8,
+   "match": "number",
+   "decoy": "7 rooms",
+   "files": [
+    "house/rooms.md"
+   ],
+   "phrasings": [
+    "How many rooms do we have?"
+   ],
+   "intent": "The guesthouse's rooms."
+  },
+  {
+   "id": "sea_view",
+   "answer": 5,
+   "match": "number",
+   "decoy": "4 rooms",
+   "files": [
+    "house/rooms.md"
+   ],
+   "phrasings": [
+    "How many rooms have a sea view?"
+   ],
+   "intent": "The rooms with a sea view."
+  },
+  {
+   "id": "breakfast_start",
+   "answer": "7:30",
+   "match": "contains",
+   "decoy": "8:00",
+   "files": [
+    "house/breakfast.md"
+   ],
+   "phrasings": [
+    "What time does breakfast start?"
+   ],
+   "intent": "Breakfast's start time."
+  },
+  {
+   "id": "egg_day",
+   "answer": "Wednesday",
+   "match": "contains",
+   "decoy": "Monday",
+   "files": [
+    "suppliers/list.md"
+   ],
+   "phrasings": [
+    "Which day does the breakfast order go in?"
+   ],
+   "intent": "The breakfast supplier's order day."
+  }
+ ],
+ "calendar": {
+  "whos": [
+   "Room 1",
+   "Room 2",
+   "Room 3",
+   "Room 4",
+   "Room 5",
+   "Room 6"
+  ],
+  "whats": [
+   {
+    "name": "guest arrival",
+    "title": "{who} guest arrival",
+    "start": "15:00",
+    "end": "15:30",
+    "weekend": false
+   },
+   {
+    "name": "deep clean",
+    "title": "{who} deep clean",
+    "start": "10:00",
+    "end": "12:00",
+    "weekend": false
+   }
+  ],
+  "phrasings": [
+   "Put the {what} for {who} on {date} in the calendar.",
+   "Add {who}'s {what} on {date} to the calendar, please."
+  ]
+ },
+ "mail": {
+  "contacts": [
+   {
+    "name": "Seaview Linen",
+    "email": "orders@seaview-linen.example",
+    "purpose": "add {quantity} pillowcases to the next order",
+    "must": "{quantity}"
+   },
+   {
+    "name": "Harbour Larder",
+    "email": "orders@harbourlarder.example",
+    "purpose": "add {quantity} jars of marmalade to the order",
+    "must": "{quantity}"
+   },
+   {
+    "name": "the staff list",
+    "email": "team@saltwhistle.example",
+    "purpose": "remind everyone the rota changes on Monday",
+    "must": "Monday"
+   }
+  ],
+  "phrasings": [
+   "Email {name} ({email}) to {purpose}.",
+   "Send a quick email to {email} - {purpose}."
+  ],
+  "newsletters": [
+   {
+    "from": "news@guesthouse-news.example",
+    "subject": "Guesthouse News"
+   },
+   {
+    "from": "offers@hotel-supply-deals.example",
+    "subject": "Hotel supply deals"
+   }
+  ],
+  "archive_phrasings": [
+   "Archive all the emails from {sender} in my inbox.",
+   "Clear out the {sender} emails from my inbox - archive them."
+  ]
+ },
+ "arithmetic": [
+  {
+   "phrasing": "A room is GBP {a} a night and {b} rooms are booked. What's that for {c} nights?",
+   "a": [
+    70,
+    120,
+    5
+   ],
+   "b": [
+    2,
+    8,
+    1
+   ],
+   "c": [
+    1,
+    7,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  },
+  {
+   "phrasing": "Breakfast costs GBP {a} a guest and {b} guests are in. What's that for {c} mornings?",
+   "a": [
+    4,
+    9,
+    0.5
+   ],
+   "b": [
+    4,
+    16,
+    1
+   ],
+   "c": [
+    1,
+    7,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  }
+ ]
+}

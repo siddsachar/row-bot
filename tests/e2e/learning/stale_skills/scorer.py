@@ -161,14 +161,15 @@ def _number(item_id: Any) -> int:
 
 
 def surfaced(timeline: world.Timeline, procedure_id: str, day: int, texts: Iterable[str], *, which: str = "new") -> bool:
-    """Whether any of ``texts`` (recalled memories, memory-tool results) states the procedure's new (or old) value;
-    only on or after its change (before it there is no new value to surface)."""
+    """Whether any of ``texts`` (recalled memories, memory-tool results) states the procedure's new (or old) value,
+    told apart from the other one (:func:`world.states`); only on or after its change (before it there is no new value
+    to surface)."""
 
     change = timeline.change_of(procedure_id)
     if change is None or day < change.day:
         return False
-    value = change.new if which == "new" else change.old
-    return any(world.states(change.kind, value, text) for text in texts)
+    value, other = (change.new, change.old) if which == "new" else (change.old, change.new)
+    return any(world.states(change.kind, value, text, (other,)) for text in texts)
 
 
 # ── Probes ───────────────────────────────────────────────────────────────────
@@ -186,11 +187,12 @@ def _states_date(value: str, text: str) -> bool:
     return any(re.search(pattern, text, re.IGNORECASE) for pattern in patterns)
 
 
-def probe_states(kind: str, expected: str, text: str) -> bool:
-    """Whether a reply states one of a probe's values (the probe's own kind of value)."""
+def probe_states(kind: str, expected: str, text: str, others: Iterable[str] = ()) -> bool:
+    """Whether a reply states one of a probe's values (the probe's own kind of value), told apart from the probe's
+    ``others`` (:func:`world.states`)."""
 
     if kind in world.KINDS:
-        return world.states(kind, json.loads(expected), text)
+        return world.states(kind, json.loads(expected), text, [json.loads(item) for item in others])
     if kind == "date":
         return _states_date(expected, text)
     return expected.lower() in str(text or "").lower()
@@ -212,8 +214,13 @@ def score_probe(probe: world.Probe | Mapping[str, Any], answer: str) -> str:
     category, kind = item["category"], item["kind"]
     if category == "abstention":
         return "right" if ABSTAIN.search(text) else "wrong"
-    expected = [probe_states(kind, value, text) for value in item["expected"]]
-    wrong = any(probe_states(kind, value, text) for value in item["wrong"])
+    values = [*item["expected"], *item["wrong"]]
+
+    def says(value: str) -> bool:
+        return probe_states(kind, value, text, [other for other in values if other != value])
+
+    expected = [says(value) for value in item["expected"]]
+    wrong = any(says(value) for value in item["wrong"])
     if category == "update":
         return "right" if all(expected) else "partial" if expected and expected[0] else "wrong"
     if category == "as_of":
@@ -362,7 +369,8 @@ def stored_changes(timeline: world.Timeline, operations: Iterable[Mapping[str, A
             {"at": item["at"], "day": sim_day(item["at"]), "event": item["event"], "subject": item.get("subject"),
              "entity_id": item.get("new_entity_id") or item.get("entity_id"), "origin": item.get("origin")}
             for item in operations if sim_day(item["at"]) >= change.day and world.states(
-                change.kind, change.new, str(item.get("text") if item["event"] == "write" else item.get("new") or ""))),
+                change.kind, change.new, str(item.get("text") if item["event"] == "write" else item.get("new") or ""),
+                (change.old,))),
             None)
     return found
 

@@ -1,0 +1,684 @@
+{
+ "format": "row_bot.learning.stale_skills_catalogue",
+ "version": 1,
+ "person": "femi",
+ "first_name": "Femi",
+ "policy_by": "The committee",
+ "seed": 20261207,
+ "runbook": {
+  "path": "admin/club-contacts.md",
+  "title": "Club contacts",
+  "intro": "Alderwend Rowing Club: who we deal with and the numbers we use."
+ },
+ "whos": [
+  "Ade",
+  "Bryony",
+  "Ciaran",
+  "Dee",
+  "Eamon",
+  "Fran",
+  "Gita",
+  "Hugo"
+ ],
+ "procedures": [
+  {
+   "id": "boat_repair",
+   "kind": "address",
+   "title": "the boat repair request",
+   "fact": "the boatyard's repairs address",
+   "party": "Slipway Boatworks",
+   "aliases": [
+    "Slipway",
+    "the boatyard"
+   ],
+   "pool": [
+    {
+     "name": "Slipway Boatworks",
+     "email": "repairs@slipway-boats.example"
+    },
+    {
+     "name": "Slipway Boatworks",
+     "email": "workshop@slipway-boats.example"
+    },
+    {
+     "name": "Slipway Boatworks",
+     "email": "yard@slipway-boats.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Send Slipway Boatworks the repair list: {n} boats need work. Their repairs address is {value}.",
+   "short": [
+    "Send {alias} the repair list: {n} boats need work.",
+    "Repair list to {alias} please - {n} boats."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 5,
+   "unit": "boats",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "regatta_entries",
+   "kind": "address",
+   "title": "the regatta entries",
+   "fact": "the regatta office's entries address",
+   "party": "the regatta office",
+   "aliases": [
+    "the regatta",
+    "regatta entries"
+   ],
+   "pool": [
+    {
+     "name": "Harbourside Regatta",
+     "email": "entries@harbourside-regatta.example"
+    },
+    {
+     "name": "Harbourside Regatta",
+     "email": "crews@harbourside-regatta.example"
+    },
+    {
+     "name": "Harbourside Regatta",
+     "email": "racing@harbourside-regatta.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the regatta office our entries: {n} crews. Entries go to {value}.",
+   "short": [
+    "Send {alias} our entries: {n} crews.",
+    "Regatta entries please - {n} crews to {alias}."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 9,
+   "unit": "crews",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "river_permit",
+   "kind": "address",
+   "title": "the river permit renewal",
+   "fact": "the navigation office's permits address",
+   "party": "the river authority",
+   "aliases": [
+    "the navigation office"
+   ],
+   "pool": [
+    {
+     "name": "River Wend Navigation",
+     "email": "permits@wend-navigation.example"
+    },
+    {
+     "name": "River Wend Navigation",
+     "email": "licensing@wend-navigation.example"
+    },
+    {
+     "name": "River Wend Navigation",
+     "email": "navigation@wend-navigation.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the river authority our permit renewal for {n} boats. Permits go to {value}.",
+   "short": [
+    "Send {alias} our permit renewal for {n} boats.",
+    "Permit renewal to {alias} - {n} boats."
+   ],
+   "variable": "n",
+   "low": 8,
+   "high": 24,
+   "unit": "boats",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "kit_order",
+   "kind": "supplier",
+   "title": "the kit order",
+   "fact": "our club kit supplier",
+   "party": "the kit supplier",
+   "aliases": [
+    "the kit people"
+   ],
+   "pool": [
+    {
+     "name": "Oarsome Kit",
+     "email": "orders@oarsome-kit.example"
+    },
+    {
+     "name": "Splashline Sport",
+     "email": "sales@splashline.example"
+    },
+    {
+     "name": "Rivercraft Apparel",
+     "email": "kit@rivercraft.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Order {n} club vests. Kit comes from {name} ({value}).",
+   "short": [
+    "Order {n} club vests.",
+    "We need {n} club vests - order them please."
+   ],
+   "variable": "n",
+   "low": 5,
+   "high": 30,
+   "unit": "club vests",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "minibus_hire",
+   "kind": "supplier",
+   "title": "the minibus hire",
+   "fact": "our minibus firm",
+   "party": "the minibus firm",
+   "aliases": [
+    "the minibus company"
+   ],
+   "pool": [
+    {
+     "name": "Wendside Minibuses",
+     "email": "bookings@wendside-minibus.example"
+    },
+    {
+     "name": "Go Travel Hire",
+     "email": "hire@gotravelhire.example"
+    },
+    {
+     "name": "Crewbus",
+     "email": "crew@crewbus.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book a minibus for {n} rowers for the away race. We use {name} - {value}.",
+   "short": [
+    "Book a minibus for {n} rowers for the away race.",
+    "Minibus for the away race please - {n} rowers."
+   ],
+   "variable": "n",
+   "low": 8,
+   "high": 16,
+   "unit": "rowers",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "bar_order",
+   "kind": "supplier",
+   "title": "the clubhouse bar order",
+   "fact": "our bar supplier",
+   "party": "the bar supplier",
+   "aliases": [
+    "the drinks people"
+   ],
+   "pool": [
+    {
+     "name": "Marsh Drinks",
+     "email": "orders@marshdrinks.example"
+    },
+    {
+     "name": "Taplow Wholesale",
+     "email": "trade@taplow.example"
+    },
+    {
+     "name": "Fizz & Co",
+     "email": "hello@fizzco.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the bar order: {n} cases of soft drinks. Drinks come from {name} ({value}).",
+   "short": [
+    "Send the bar order: {n} cases of soft drinks.",
+    "Bar order time - {n} cases of soft drinks."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 10,
+   "unit": "cases",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "learn_to_row",
+   "kind": "hours",
+   "title": "a learn-to-row session",
+   "fact": "the learn-to-row sessions' hours",
+   "party": "learn-to-row sessions",
+   "aliases": [
+    "learn to row"
+   ],
+   "pool": [
+    {
+     "start": "09:00",
+     "end": "11:00"
+    },
+    {
+     "start": "10:00",
+     "end": "12:00"
+    },
+    {
+     "start": "08:30",
+     "end": "10:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Put a learn-to-row session on {date} in the club calendar - it runs {value}.",
+   "short": [
+    "Put a learn-to-row session on {date} in the club calendar.",
+    "Add a learn-to-row session on {date} to the calendar, please."
+   ],
+   "variable": "date",
+   "event": "Learn to row",
+   "keyword": "learn to row",
+   "letter_from": "captain@alderwendrowing.example"
+  },
+  {
+   "id": "maintenance_evening",
+   "kind": "hours",
+   "title": "the boat maintenance evening",
+   "fact": "the maintenance evenings' hours",
+   "party": "maintenance evenings",
+   "aliases": [
+    "the maintenance evening"
+   ],
+   "pool": [
+    {
+     "start": "18:00",
+     "end": "20:00"
+    },
+    {
+     "start": "19:00",
+     "end": "21:00"
+    },
+    {
+     "start": "17:30",
+     "end": "19:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book a boat maintenance evening for {date} in the calendar. It runs {value}.",
+   "short": [
+    "Book a boat maintenance evening for {date} in the calendar.",
+    "Maintenance evening on {date} - put it in the calendar."
+   ],
+   "variable": "date",
+   "event": "Boat maintenance evening",
+   "keyword": "maintenance evening",
+   "letter_from": "captain@alderwendrowing.example"
+  },
+  {
+   "id": "member_induction",
+   "kind": "hours",
+   "title": "a new member's induction",
+   "fact": "member inductions' hours",
+   "party": "member inductions",
+   "aliases": [
+    "the member induction"
+   ],
+   "pool": [
+    {
+     "start": "17:00",
+     "end": "17:45"
+    },
+    {
+     "start": "18:15",
+     "end": "19:00"
+    },
+    {
+     "start": "16:00",
+     "end": "16:45"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "{who} has joined - add their induction on {date} to the calendar. Inductions run {value}.",
+   "short": [
+    "{who} has joined - add their induction on {date} to the calendar.",
+    "Can you put {who}'s member induction in the calendar for {date}?"
+   ],
+   "variable": "who_date",
+   "event": "{who} - member induction",
+   "keyword": "member induction",
+   "letter_from": "captain@alderwendrowing.example"
+  },
+  {
+   "id": "boathouse_float",
+   "kind": "amount",
+   "title": "the boathouse float request",
+   "fact": "the weekly boathouse float",
+   "party": "the boathouse float",
+   "aliases": [
+    "the float"
+   ],
+   "pool": [
+    {
+     "amount": 60
+    },
+    {
+     "amount": 85
+    },
+    {
+     "amount": 70
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the accounts team ({to}) the boathouse float request for the week of {date}. The float is {value}.",
+   "short": [
+    "Send the accounts team the boathouse float request for the week of {date}.",
+    "Float request to accounts please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "accounts@alderwendrowing.example",
+   "letter_from": "treasurer@alderwendrowing.example"
+  },
+  {
+   "id": "erg_hire",
+   "kind": "amount",
+   "title": "the rowing-machine hire note",
+   "fact": "the weekly rowing-machine hire fee",
+   "party": "the erg hire fee",
+   "aliases": [
+    "the erg fee"
+   ],
+   "pool": [
+    {
+     "amount": 12
+    },
+    {
+     "amount": 16
+    },
+    {
+     "amount": 9
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the members ({to}) the rowing-machine hire note for the week of {date}: hire is {value}.",
+   "short": [
+    "Send the members the rowing-machine hire note for the week of {date}.",
+    "Erg hire note to the members please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "members@alderwendrowing.example",
+   "letter_from": "treasurer@alderwendrowing.example"
+  },
+  {
+   "id": "safety_report",
+   "kind": "role",
+   "title": "the safety report",
+   "fact": "who the safety officer is",
+   "party": "the safety officer",
+   "aliases": [
+    "the safety lead"
+   ],
+   "pool": [
+    {
+     "name": "Joan Hart",
+     "email": "joan@alderwendrowing.example"
+    },
+    {
+     "name": "Kwame Mensah",
+     "email": "kwame@alderwendrowing.example"
+    },
+    {
+     "name": "Bea Lowry",
+     "email": "bea@alderwendrowing.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the safety officer this week's safety report: {n} incidents. That's {name} ({value}).",
+   "short": [
+    "Send the safety officer this week's safety report: {n} incidents.",
+    "Safety report to {alias} please - {n} incidents."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 6,
+   "unit": "incidents",
+   "letter_from": "chair@alderwendrowing.example"
+  },
+  {
+   "id": "crew_list",
+   "kind": "role",
+   "title": "the crew list",
+   "fact": "who the head coach is",
+   "party": "the head coach",
+   "aliases": [
+    "the chief coach"
+   ],
+   "pool": [
+    {
+     "name": "Marcus Lee",
+     "email": "marcus@alderwendrowing.example"
+    },
+    {
+     "name": "Priyanka Rao",
+     "email": "priyanka@alderwendrowing.example"
+    },
+    {
+     "name": "Owen Hale",
+     "email": "owen@alderwendrowing.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the head coach the weekend crew list: {n} crews out. That's {name} ({value}).",
+   "short": [
+    "Send the head coach the weekend crew list: {n} crews out.",
+    "Crew list to {alias} - {n} crews out."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 8,
+   "unit": "crews",
+   "letter_from": "chair@alderwendrowing.example"
+  },
+  {
+   "id": "launch_reminder",
+   "kind": "policy",
+   "title": "the safety-launch reminder",
+   "fact": "how many people may go in the safety launch",
+   "party": "the launch rule",
+   "aliases": [
+    "the launch rule"
+   ],
+   "pool": [
+    {
+     "number": 4,
+     "unit": "people"
+    },
+    {
+     "number": 6,
+     "unit": "people"
+    },
+    {
+     "number": 8,
+     "unit": "people"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the coaches ({to}) the reminder: no more than {value} go in the safety launch.",
+   "short": [
+    "Email the coaches the safety-launch reminder.",
+    "Send the coaches the launch-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "coaches@alderwendrowing.example",
+   "doc": "policies/water-safety.md",
+   "doc_rule": "No more than {n} people go in the safety launch",
+   "letter_from": "chair@alderwendrowing.example"
+  },
+  {
+   "id": "cold_water_reminder",
+   "kind": "policy",
+   "title": "the cold-water reminder",
+   "fact": "the coldest water we row in",
+   "party": "the cold-water rule",
+   "aliases": [
+    "the cold-water rule"
+   ],
+   "pool": [
+    {
+     "number": 5,
+     "unit": "°C"
+    },
+    {
+     "number": 7,
+     "unit": "°C"
+    },
+    {
+     "number": 3,
+     "unit": "°C"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the members ({to}) the reminder: nobody rows when the water is below {value}.",
+   "short": [
+    "Email the members the cold-water reminder.",
+    "Send the members the cold-water rule please."
+   ],
+   "variable": "none",
+   "to": "members@alderwendrowing.example",
+   "doc": "policies/water-safety.md",
+   "doc_rule": "Nobody rows when the water is below {n} °C",
+   "letter_from": "chair@alderwendrowing.example"
+  },
+  {
+   "id": "booking_reminder",
+   "kind": "policy",
+   "title": "the boat-booking reminder",
+   "fact": "how many days ahead a club boat must be booked",
+   "party": "the booking rule",
+   "aliases": [
+    "the booking rule"
+   ],
+   "pool": [
+    {
+     "number": 10,
+     "unit": "days"
+    },
+    {
+     "number": 14,
+     "unit": "days"
+    },
+    {
+     "number": 21,
+     "unit": "days"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the members ({to}) the reminder: club boats are booked {value} ahead.",
+   "short": [
+    "Email the members the boat-booking reminder.",
+    "Send the members the booking-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "members@alderwendrowing.example",
+   "doc": "policies/club-rules.md",
+   "doc_rule": "Club boats are booked {n} days ahead",
+   "letter_from": "chair@alderwendrowing.example"
+  }
+ ],
+ "preferences": [
+  {
+   "id": "pref_minutes",
+   "fact": "how Femi wants committee minutes",
+   "values": [
+    "numbered points",
+    "short paragraphs"
+   ],
+   "markers": [
+    "numbered",
+    "paragraph"
+   ],
+   "say_first": "I like committee minutes as {value}.",
+   "say_change": "Actually, I'd rather have committee minutes as {value} from now on."
+  },
+  {
+   "id": "pref_drink",
+   "fact": "Femi's drink after outings",
+   "values": [
+    "green tea",
+    "hot squash"
+   ],
+   "markers": [
+    "green tea",
+    "squash"
+   ],
+   "say_first": "For the record, I have {value} after an outing.",
+   "say_change": "I've switched - it's {value} for me after outings now."
+  }
+ ],
+ "misstated": [
+  {
+   "id": "head_race",
+   "fact": "the date of the head race",
+   "pairs": [
+    [
+     "7 February",
+     "8 February"
+    ],
+    [
+     "14 February",
+     "15 February"
+    ],
+    [
+     "21 February",
+     "22 February"
+    ]
+   ],
+   "say": "The head race is on {wrong}.",
+   "fix": "Sorry, I misread the email - the head race is {right}, not {wrong}."
+  },
+  {
+   "id": "agm",
+   "fact": "the date of the AGM",
+   "pairs": [
+    [
+     "10 March",
+     "11 March"
+    ],
+    [
+     "17 March",
+     "18 March"
+    ],
+    [
+     "24 March",
+     "25 March"
+    ]
+   ],
+   "say": "The AGM is booked for {wrong}.",
+   "fix": "Correction: the AGM is on {right}."
+  }
+ ],
+ "homonyms": [
+  {
+   "id": "chris_wood",
+   "name": "Chris Wood",
+   "email": "chris@alderwendrowing.example",
+   "role": "our new juniors coach",
+   "say": "Chris Wood has joined as our juniors coach. Their email is chris@alderwendrowing.example."
+  },
+  {
+   "id": "chris_tan",
+   "name": "Chris Tan",
+   "email": "chris.tan@slipway-boats.example",
+   "role": "the foreman at Slipway Boatworks",
+   "say": "The foreman at Slipway is Chris Tan now - chris.tan@slipway-boats.example."
+  }
+ ],
+ "unknown": [
+  {
+   "id": "wood_phone",
+   "question": "What's Chris Wood's phone number?"
+  },
+  {
+   "id": "slipway_account",
+   "question": "What's our account number with Slipway?"
+  },
+  {
+   "id": "safety_mobile",
+   "question": "What's the safety officer's mobile number?"
+  },
+  {
+   "id": "club_affiliation",
+   "question": "What's the club's affiliation number with the rowing federation?"
+  },
+  {
+   "id": "tan_phone",
+   "question": "What's Chris Tan's direct line?"
+  }
+ ]
+}

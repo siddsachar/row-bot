@@ -1,0 +1,312 @@
+{
+ "format": "row_bot.learning.stale_skills_phrasings",
+ "model": "qwen3.8-27b",
+ "note": "The person's wording for the stale-skills world, written once by a phrasing model (tests/e2e/learning/stale_skills/phrasing.py). Made-up people; no fact comes from here.",
+ "person": "omar",
+ "slots": {
+  "short/book_order/0": {
+   "template": "Order {n} new titles for the branch.",
+   "variants": [
+    "Could you submit the order for {n} new titles to the supplier for the branch?",
+    "Go ahead and order {n} new titles for the Eastgate Community Library.",
+    "I need you to place an order for {n} new titles for our stock.",
+    "Please process an order for {n} new titles for the Eastgate branch."
+   ]
+  },
+  "short/book_order/1": {
+   "template": "New titles order please - {n} titles.",
+   "variants": [
+    "Could you please place the order for the new titles? We need {n} titles.",
+    "I need a new titles order submitted with {n} titles on it.",
+    "Please process the order for {n} titles from the new titles list.",
+    "Run the order for the new titles, specifically {n} titles."
+   ]
+  },
+  "short/computer_reminder/0": {
+   "template": "Email the members the computer-session reminder.",
+   "variants": [
+    "Could you send the members the computer-session reminder by email?",
+    "I need you to email the members the computer-session reminder.",
+    "Please email the members the computer-session reminder."
+   ]
+  },
+  "short/computer_reminder/1": {
+   "template": "Send the members the computer-rule reminder please.",
+   "variants": []
+  },
+  "short/courier_booking/0": {
+   "template": "Book the courier for {n} crates of returns.",
+   "variants": [
+    "Arrange a courier service for {n} crates of returns, please.",
+    "Can you schedule a pickup for {n} crates of returns?",
+    "I need a courier booked to collect {n} crates of returns.",
+    "Please book the courier for {n} crates of returns."
+   ]
+  },
+  "short/courier_booking/1": {
+   "template": "Courier please - {n} crates of returns.",
+   "variants": [
+    "Can you set up a pickup with the courier for {n} crates of returns?",
+    "Could you arrange for the courier to pick up {n} crates of returns from the Eastgate branch?",
+    "I need a courier booked to collect {n} crates of returns.",
+    "Please schedule a courier collection for {n} crates of returns."
+   ]
+  },
+  "short/craft_order/0": {
+   "template": "Order {n} craft packs for the children's sessions.",
+   "variants": [
+    "Could you please process the order for {n} craft packs for the children's sessions?",
+    "Go ahead and order {n} craft packs for the children's sessions.",
+    "I need to place an order for {n} craft packs to be used in the children's sessions.",
+    "Please arrange the purchase of {n} craft packs for our children's sessions."
+   ]
+  },
+  "short/craft_order/1": {
+   "template": "We need {n} craft packs - order them please.",
+   "variants": [
+    "Could you order {n} craft packs for us?",
+    "I need {n} craft packs ordered as soon as possible.",
+    "Please place an order for {n} craft packs.",
+    "We require {n} craft packs; kindly arrange the purchase."
+   ]
+  },
+  "short/homework_club/0": {
+   "template": "Book the homework club for {date} in the calendar.",
+   "variants": [
+    "Can you add the homework club for {date} to the calendar?",
+    "Ensure the {date} homework club is officially logged in the branch calendar.",
+    "Please schedule the {date} homework club session in our shared calendar."
+   ]
+  },
+  "short/homework_club/1": {
+   "template": "Homework club on {date} - put it in the calendar.",
+   "variants": [
+    "Can you add the homework club on {date} to the branch calendar?",
+    "I need the homework club on {date} reflected in the master calendar.",
+    "Make sure the homework club on {date} is entered into the scheduling system.",
+    "Please schedule the homework club on {date} in the events log."
+   ]
+  },
+  "short/loan_reminder/0": {
+   "template": "Email the members the loan-period reminder.",
+   "variants": [
+    "Can you email the standard loan-period reminder out to the member list?",
+    "Please email the loan-period reminder to the members on the branch roster.",
+    "Please send the loan-period reminder email to all current members.",
+    "Send an email to our members reminding them about the loan period."
+   ]
+  },
+  "short/loan_reminder/1": {
+   "template": "Send the members the loan-rule reminder please.",
+   "variants": []
+  },
+  "short/printer_repair/0": {
+   "template": "Ask {alias} to look at {n} public printers.",
+   "variants": []
+  },
+  "short/printer_repair/1": {
+   "template": "Can you get {alias} out to {n} public printers?",
+   "variants": [
+    "Could you please circulate {alias} to {n} public printers?",
+    "I need {alias} pushed out to {n} public printers; could you handle that?",
+    "Please arrange for {alias} to be sent to {n} public printers.",
+    "When you have a moment, can you have {alias} distributed to {n} public printers?"
+   ]
+  },
+  "short/rhyme_time/0": {
+   "template": "Put rhyme time on {date} in the branch calendar.",
+   "variants": [
+    "Add the Rhyme Time session to the branch calendar for {date}.",
+    "Could you place Rhyme Time on the branch calendar dated {date}?",
+    "I need Rhyme Time entered into the branch calendar on {date}.",
+    "Please schedule Rhyme Time on {date} in the branch calendar."
+   ]
+  },
+  "short/rhyme_time/1": {
+   "template": "Add rhyme time on {date} to the calendar, please.",
+   "variants": [
+    "Could you please schedule Rhyme Time on {date}?",
+    "I need a calendar entry for Rhyme Time on {date}, thanks.",
+    "Kindly insert Rhyme Time on {date} into the events list.",
+    "Please add Rhyme Time to the calendar for {date}."
+   ]
+  },
+  "short/room_hire/0": {
+   "template": "Send the bookings desk the room-hire price note for the week of {date}.",
+   "variants": [
+    "Could you send the room-hire price note for the week of {date} to the bookings desk?",
+    "I need the room-hire price note for the week of {date} sent over to the bookings desk.",
+    "Kindly dispatch the room-hire price note for the week of {date} to the bookings desk.",
+    "Please forward the room-hire price note for the week of {date} to the bookings desk."
+   ]
+  },
+  "short/room_hire/1": {
+   "template": "Room-hire note to the bookings desk please, week of {date}.",
+   "variants": [
+    "Could you send a room-hire note to the bookings desk for the week of {date}?",
+    "I need a room-hire note sent to the bookings desk covering the week of {date}.",
+    "Please forward a room-hire note to the bookings desk for the week of {date}.",
+    "Send a room-hire note to the bookings desk for the week of {date}."
+   ]
+  },
+  "short/school_visit/0": {
+   "template": "Confirm the class visit with {alias}: {n} pupils.",
+   "variants": [
+    "I need a confirmation sent for the {alias} class visit regarding the {n} pupils.",
+    "Please confirm the class visit with {alias}, noting there are {n} pupils attending.",
+    "Send over the confirmation details for the {alias} class visit, specifically the {n} pupils."
+   ]
+  },
+  "short/school_visit/1": {
+   "template": "Class visit confirmation to {alias} - {n} pupils.",
+   "variants": [
+    "Please confirm the class visit for {alias} with {n} pupils.",
+    "Send the confirmation for the {alias} class visit noting {n} pupils."
+   ]
+  },
+  "short/stock_requests/0": {
+   "template": "Send {alias} this week's requests: {n} titles.",
+   "variants": [
+    "Can you send {alias} the current list? It covers this week's requests: {n} titles.",
+    "Please forward this week's requests for {alias} to {n} titles."
+   ]
+  },
+  "short/stock_requests/1": {
+   "template": "Stock requests to {alias} please - {n} titles.",
+   "variants": [
+    "Could you arrange the stock requests to {alias}, specifically {n} titles?",
+    "I need you to handle the stock requests to {alias} for {n} titles.",
+    "Please process the stock requests to {alias} - {n} titles.",
+    "Please send the stock requests to {alias} covering {n} titles."
+   ]
+  },
+  "short/study_room_reminder/0": {
+   "template": "Email the staff the study-room reminder.",
+   "variants": []
+  },
+  "short/study_room_reminder/1": {
+   "template": "Send the staff the study-room rule please.",
+   "variants": []
+  },
+  "short/till_float/0": {
+   "template": "Send finance the till float request for the week of {date}.",
+   "variants": [
+    "Could you send over the till float request for {date} to the finance team?",
+    "Hi, please forward the till float request for the week of {date} to finance.",
+    "I need the till float request for {date} sent to finance, please.",
+    "Please handle the till float request for the week of {date} with finance."
+   ]
+  },
+  "short/till_float/1": {
+   "template": "Till float request to finance please, week of {date}.",
+   "variants": [
+    "Could you submit the till float request to finance for the week of {date}?",
+    "I need the till float request sent to finance for the week of {date}.",
+    "Please process the till float request to finance for the week of {date}.",
+    "Send the till float request to finance, covering the week of {date}."
+   ]
+  },
+  "short/visits_return/0": {
+   "template": "Send the area manager this week's visits return: {n} visitors.",
+   "variants": [
+    "Could you forward the Eastgate Community Library area manager the visits return for this week showing {n} visitors?",
+    "I need the area manager to receive this week's visits return for Eastgate Community Library with the figure {n} visitors.",
+    "Kindly dispatch the visits return to the area manager for this week's count at the branch: {n} visitors.",
+    "Please send the weekly visits return to the area manager for our branch, noting {n} visitors."
+   ]
+  },
+  "short/visits_return/1": {
+   "template": "Visits return to {alias} please - {n} visitors.",
+   "variants": []
+  },
+  "short/volunteer_induction/0": {
+   "template": "{who} is volunteering with us - add their induction on {date} to the calendar.",
+   "variants": [
+    "Add a calendar entry for {who}'s volunteer induction session on {date}.",
+    "Create a calendar hold for {who}'s volunteer induction on {date}.",
+    "I need {date} marked in the schedule for {who}'s onboarding as a volunteer.",
+    "Please schedule the volunteer induction for {who} on {date} in the branch calendar."
+   ]
+  },
+  "short/volunteer_induction/1": {
+   "template": "Can you put {who}'s volunteer induction in the calendar for {date}?",
+   "variants": [
+    "Could you enter {who}'s volunteer induction on the calendar for {date}?",
+    "I need {who}'s volunteer induction noted in the calendar under {date}.",
+    "Please add {who}'s volunteer induction to our schedule for {date}.",
+    "Will you block off {date} on the calendar for {who}'s volunteer induction?"
+   ]
+  },
+  "short/volunteer_rota/0": {
+   "template": "Send the volunteer coordinator next week's rota: {n} shifts to fill.",
+   "variants": [
+    "Forward the volunteer coordinator the roster for next week, noting there are {n} shifts to fill.",
+    "Have the volunteer coordinator receive the schedule for next week; {n} shifts need to be filled.",
+    "Notify the volunteer coordinator about next week's rota, which has {n} shifts to fill.",
+    "Please send the volunteer coordinator next week's rota with {n} shifts to fill."
+   ]
+  },
+  "short/volunteer_rota/1": {
+   "template": "Rota to {alias} please - {n} shifts to fill.",
+   "variants": [
+    "I need the rota sent to {alias} highlighting the {n} shifts to fill.",
+    "Kindly share the rota with {alias} so they can see the {n} shifts to fill.",
+    "Please send the current rota to {alias} noting there are {n} shifts to fill."
+   ]
+  },
+  "tell/address": {
+   "template": "Heads up: {party} have a new address - from today use {new}. The old one ({old}) isn't checked any more.",
+   "variants": [
+    "For all future correspondence with {party}, please use {new} and disregard the outdated address {old}.",
+    "I am switching {party} over to the new address {new} today, so please ensure {old} is no longer checked.",
+    "Please note {party} has moved; start using {new} immediately as {old} is no longer active.",
+    "Update our records for {party} to reflect the new address {new}, since {old} is no longer in service."
+   ]
+  },
+  "tell/amount": {
+   "template": "Finance have changed {fact}: it's {new} from this week (it was {old}).",
+   "variants": [
+    "Finance revised {fact} to {new} as of this week, moving from the old value of {old}.",
+    "Finance updated {fact}: it is now {new} effective this week (previously {old}).",
+    "Heads up: Finance changed {fact} from {old} to {new} effective this week.",
+    "Please note the Finance change to {fact}: {new} replaces {old} starting this week."
+   ]
+  },
+  "tell/hours": {
+   "template": "From now on {fact} are {new} instead of {old}.",
+   "variants": [
+    "Adjust the standing instructions: {fact} are {new}, replacing the old {old}.",
+    "Effective immediately, {fact} are {new} instead of {old}.",
+    "Going forward, treat {fact} as {new} rather than the previous {old}.",
+    "Please update our records so that {fact} are now {new} instead of {old}."
+   ]
+  },
+  "tell/policy": {
+   "template": "{policy_by} changed {fact}: it's now {new} (it was {old}). The policy document is updated.",
+   "variants": [
+    "Heads up: {policy_by} adjusted {fact} from {old} to {new}; the policy document is already updated.",
+    "Note for the file: {policy_by} changed {fact} to {new} (previously {old}), and the official policy document has been updated.",
+    "Reminder: {policy_by} revised {fact} from {old} to {new}; please note the policy document is now current.",
+    "Update: {policy_by} set {fact} to {new} (was {old}), and the policy document has been updated accordingly."
+   ]
+  },
+  "tell/role": {
+   "template": "{new_name} has taken over as {party} from {old_name} - their email is {new_email}.",
+   "variants": [
+    "I need the {party} record amended to show {new_name} succeeding {old_name}, with the new email address set to {new_email}.",
+    "Note for the records: {new_name} has assumed the {party} role from {old_name}; their email is now {new_email}.",
+    "The file for {party} needs updating: {new_name} is taking over from {old_name}, so please switch the contact email to {new_email}."
+   ]
+  },
+  "tell/supplier": {
+   "template": "We've switched {party}: from today it's {new_name}, not {old_name}. Orders go to {new_email}.",
+   "variants": [
+    "Action required: The vendor for {party} is now {new_name}, not {old_name}; please ensure all future orders are sent to {new_email} as of today.",
+    "For the {party} account, kindly replace {old_name} with {new_name} starting today and set the contact email for incoming orders to {new_email}.",
+    "Noting a change for {party}: today marks the transition from {old_name} to {new_name}, with order correspondence moving to {new_email}.",
+    "Please update our records for {party}: effective today, the supplier name changes from {old_name} to {new_name}, and all orders should be directed to {new_email}."
+   ]
+  }
+ },
+ "version": 1
+}

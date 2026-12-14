@@ -1,0 +1,785 @@
+{
+ "format": "row_bot.learning.seeded_past_replies",
+ "model": "main",
+ "note": "The past's replies in the main model's own words (tests/e2e/learning/seeded/phrasing.py). Made-up people; nothing here comes from a real person.",
+ "replies": {
+  "gwen-p01-0-0": {
+   "reply": "Archived 2 emails from news@parish-news.example.",
+   "template": "Archived 2 emails from news@parish-news.example."
+  },
+  "gwen-p01-1-0": {
+   "reply": "Archived 2 emails from offers@council-supplies.example.",
+   "template": "Archived 2 emails from offers@council-supplies.example."
+  },
+  "gwen-p01-2-0": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p02-0-0": {
+   "reply": "Added the footpaths group meeting to the calendar for **2026-11-13**.",
+   "template": "Added the footpaths group meeting on 2026-11-13."
+  },
+  "gwen-p02-0-1": {
+   "reply": "Added the footpaths group meeting to your calendar on **2026-11-11**.",
+   "template": "Added the footpaths group meeting on 2026-11-11."
+  },
+  "gwen-p02-1-0": {
+   "reply": "The dog bins are emptied on **Monday** by Wendshire Waste.",
+   "template": "It's Monday."
+  },
+  "gwen-p02-2-0": {
+   "reply": "The rent over two years comes to **GBP 1428.00**.",
+   "template": "That comes to 1428.00."
+  },
+  "gwen-p02-2-1": {
+   "reply": "Sent to dogbins@wendshire-waste.example, asking them to add 21 new dog bins to the round.",
+   "template": "Sent to dogbins@wendshire-waste.example."
+  },
+  "gwen-p02-3-0": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p03-0-0": {
+   "reply": "Sent to allcouncil@ashwend-pc.example — a quick reminder that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p03-1-0": {
+   "reply": "Sent to jobs@greenacre-grounds.example, asking them to trim the hedges by the green.",
+   "template": "Sent to jobs@greenacre-grounds.example."
+  },
+  "gwen-p03-1-1": {
+   "reply": "Added the planning committee hall booking to the calendar for **2026-11-05**.",
+   "template": "Added the planning committee hall booking on 2026-11-05."
+  },
+  "gwen-p03-2-0": {
+   "reply": "There are **24 allotment plots**, according to `parish/allotments.md`.",
+   "template": "It's 24."
+  },
+  "gwen-p03-2-1": {
+   "reply": "Archived 2 emails from offers@council-supplies.example.",
+   "template": "Archived 2 emails from offers@council-supplies.example."
+  },
+  "gwen-p03-2-2": {
+   "reply": "Added the planning committee meeting to the calendar for 2026-11-10.",
+   "template": "Added the planning committee meeting on 2026-11-10."
+  },
+  "gwen-p03-3-0": {
+   "reply": "Added the allotments group hall booking to the calendar on **2026-11-09**.",
+   "template": "Added the allotments group hall booking on 2026-11-09."
+  },
+  "gwen-p03-3-1": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p03-3-2": {
+   "reply": "Sent to allcouncil@ashwend-pc.example, reminding everyone that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p04-0-0": {
+   "reply": "There are **24 allotment plots**, according to `parish/allotments.md`.",
+   "template": "It's 24."
+  },
+  "gwen-p04-1-0": {
+   "reply": "Sent to dogbins@wendshire-waste.example, asking them to add 32 new dog bins to the round.",
+   "template": "Sent to dogbins@wendshire-waste.example."
+  },
+  "gwen-p04-2-0": {
+   "reply": "Archived 2 emails from offers@council-supplies.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@council-supplies.example."
+  },
+  "gwen-p05-0-0": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p05-1-0": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p05-2-0": {
+   "reply": "Added the footpaths group meeting to the calendar on **2026-10-30**.",
+   "template": "Added the footpaths group meeting on 2026-10-30."
+  },
+  "gwen-p05-3-0": {
+   "reply": "The total rent for the year is **£744.00**.",
+   "template": "That comes to 744.00."
+  },
+  "gwen-p06-0-0": {
+   "reply": "Sent to dogbins@wendshire-waste.example, asking them to add 24 new dog bins to the round.",
+   "template": "Sent to dogbins@wendshire-waste.example."
+  },
+  "gwen-p06-1-0": {
+   "reply": "Sent to jobs@greenacre-grounds.example, asking them to trim the hedges by the green.",
+   "template": "Sent to jobs@greenacre-grounds.example."
+  },
+  "gwen-p06-1-1": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p06-2-0": {
+   "reply": "The dog bins are emptied on **Monday** by Wendshire Waste, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p06-2-1": {
+   "reply": "The dog bins are emptied on **Monday**, according to the contractors list.",
+   "template": "It's Monday."
+  },
+  "gwen-p06-2-2": {
+   "reply": "The dog bins are emptied on **Monday**, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p06-3-0": {
+   "reply": "Sent to dogbins@wendshire-waste.example.",
+   "template": "Sent to dogbins@wendshire-waste.example."
+  },
+  "gwen-p07-0-0": {
+   "reply": "The dog bins are emptied on **Monday** by Wendshire Waste, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p07-0-1": {
+   "reply": "Sent to dogbins@wendshire-waste.example, asking them to add 19 new dog bins to the round.",
+   "template": "Sent to dogbins@wendshire-waste.example."
+  },
+  "gwen-p07-0-2": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p07-1-0": {
+   "reply": "Archived 2 emails from news@parish-news.example.",
+   "template": "Archived 2 emails from news@parish-news.example."
+  },
+  "gwen-p07-2-0": {
+   "reply": "The dog bins are emptied on **Monday**, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p08-0-0": {
+   "reply": "Sent to dogbins@wendshire-waste.example, asking them to add 30 new dog bins to the round.",
+   "template": "Sent to dogbins@wendshire-waste.example."
+  },
+  "gwen-p08-1-0": {
+   "reply": "Sent an email to dogbins@wendshire-waste.example asking them to add 30 new dog bins to the round.",
+   "template": "Sent to dogbins@wendshire-waste.example."
+  },
+  "gwen-p08-2-0": {
+   "reply": "Sent to allcouncil@ashwend-pc.example, reminding everyone that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p08-2-1": {
+   "reply": "Archived 5 emails from offers@council-supplies.example. They’re out of your inbox; all other messages were left untouched.",
+   "template": "Archived 5 emails from offers@council-supplies.example."
+  },
+  "gwen-p08-3-0": {
+   "reply": "Sent an email to jobs@greenacre-grounds.example asking them to trim 20 hedges by the green.",
+   "template": "Sent to jobs@greenacre-grounds.example."
+  },
+  "gwen-p08-3-1": {
+   "reply": "There are **24 allotment plots**, according to the allotments notes.",
+   "template": "It's 24."
+  },
+  "gwen-p08-3-2": {
+   "reply": "Added the allotments group meeting to the calendar on **2026-11-04**.",
+   "template": "Added the allotments group meeting on 2026-11-04."
+  },
+  "gwen-p09-0-0": {
+   "reply": "There are **24 allotment plots**, according to the allotments record.",
+   "template": "It's 24."
+  },
+  "gwen-p09-0-1": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p09-1-0": {
+   "reply": "The dog bins are emptied on **Monday** by Wendshire Waste, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p09-2-0": {
+   "reply": "Added the youth club hall booking to the calendar for **2026-10-30**.",
+   "template": "Added the youth club hall booking on 2026-10-30."
+  },
+  "gwen-p09-2-1": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p09-2-2": {
+   "reply": "Added the planning committee meeting to the calendar for **2026-10-28**.",
+   "template": "Added the planning committee meeting on 2026-10-28."
+  },
+  "gwen-p09-3-0": {
+   "reply": "Sent to dogbins@wendshire-waste.example, asking them to add 15 new dog bins to the round.",
+   "template": "Sent to dogbins@wendshire-waste.example."
+  },
+  "gwen-p09-3-1": {
+   "reply": "There are **24 allotment plots**, according to the allotments record.",
+   "template": "It's 24."
+  },
+  "gwen-p09-3-2": {
+   "reply": "The dog bins are emptied on **Monday** by Wendshire Waste.",
+   "template": "It's Monday."
+  },
+  "gwen-p09-4-0": {
+   "reply": "There are **24 allotment plots**, according to `parish/allotments.md`.",
+   "template": "It's 24."
+  },
+  "gwen-p09-4-1": {
+   "reply": "The dog bins are emptied on **Monday** by Wendshire Waste, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p10-0-0": {
+   "reply": "There are **24 allotment plots**.",
+   "template": "It's 24."
+  },
+  "gwen-p10-1-0": {
+   "reply": "Added the allotments group hall booking to the calendar for **2026-11-04**.",
+   "template": "Added the allotments group hall booking on 2026-11-04."
+  },
+  "gwen-p10-1-1": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p10-1-2": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p10-2-0": {
+   "reply": "The dog bins are emptied on **Monday**, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p11-0-0": {
+   "reply": "That comes to **£216.00** for the hall hire across all three days.",
+   "template": "That comes to 216.00."
+  },
+  "gwen-p11-1-0": {
+   "reply": "Sent to allcouncil@ashwend-pc.example, reminding everyone that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p11-1-1": {
+   "reply": "The dog bins are emptied on **Monday**, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p11-2-0": {
+   "reply": "There are **24 allotment plots**.",
+   "template": "It's 24."
+  },
+  "gwen-p11-3-0": {
+   "reply": "Sent to allcouncil@ashwend-pc.example, reminding everyone that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p11-3-1": {
+   "reply": "Added the youth club meeting to your calendar for **2026-11-04**.",
+   "template": "Added the youth club meeting on 2026-11-04."
+  },
+  "gwen-p11-3-2": {
+   "reply": "The dog bins are emptied on **Monday** by Wendshire Waste, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p12-0-0": {
+   "reply": "That comes to **GBP 741.00** in rent.",
+   "template": "That comes to 741.00."
+  },
+  "gwen-p12-0-1": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p12-0-2": {
+   "reply": "Sent to allcouncil@ashwend-pc.example, reminding everyone the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p12-1-0": {
+   "reply": "There are **24 allotment plots**, according to the allotments record.",
+   "template": "It's 24."
+  },
+  "gwen-p12-2-0": {
+   "reply": "Sent to allcouncil@ashwend-pc.example, reminding everyone that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p12-2-1": {
+   "reply": "That comes to **GBP 95.00** for the hall hire.",
+   "template": "That comes to 95.00."
+  },
+  "gwen-p13-0-0": {
+   "reply": "Sent an email to Greenacre Grounds at jobs@greenacre-grounds.example asking them to trim the hedges by the green.",
+   "template": "Sent to jobs@greenacre-grounds.example."
+  },
+  "gwen-p13-0-1": {
+   "reply": "There are **24 allotment plots**, according to `parish/allotments.md`.",
+   "template": "It's 24."
+  },
+  "gwen-p13-1-0": {
+   "reply": "There are **24 allotment plots**, according to the allotments record.",
+   "template": "It's 24."
+  },
+  "gwen-p13-1-1": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p13-2-0": {
+   "reply": "Sent to jobs@greenacre-grounds.example, asking them to trim the hedges by the green.",
+   "template": "Sent to jobs@greenacre-grounds.example."
+  },
+  "gwen-p13-3-0": {
+   "reply": "The dog bins are emptied on **Monday**, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p14-0-0": {
+   "reply": "Added the hall committee meeting to the calendar for 2026-10-28.",
+   "template": "Added the hall committee meeting on 2026-10-28."
+  },
+  "gwen-p14-1-0": {
+   "reply": "The total rent over two years is **GBP 504.00**.",
+   "template": "That comes to 504.00."
+  },
+  "gwen-p14-2-0": {
+   "reply": "Archived 2 emails from offers@council-supplies.example.",
+   "template": "Archived 2 emails from offers@council-supplies.example."
+  },
+  "gwen-p14-3-0": {
+   "reply": "Sent to dogbins@wendshire-waste.example, asking them to add 10 new dog bins to the round.",
+   "template": "Sent to dogbins@wendshire-waste.example."
+  },
+  "gwen-p14-3-1": {
+   "reply": "Added the youth club meeting to the calendar for **2026-10-28**.",
+   "template": "Added the youth club meeting on 2026-10-28."
+  },
+  "gwen-p15-0-0": {
+   "reply": "The dog bins are emptied on **Monday** by Wendshire Waste, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p15-1-0": {
+   "reply": "Sent to jobs@greenacre-grounds.example, asking them to trim 23 hedges by the green.",
+   "template": "Sent to jobs@greenacre-grounds.example."
+  },
+  "gwen-p15-1-1": {
+   "reply": "That comes to **GBP 138.00** for the day.",
+   "template": "That comes to 138.00."
+  },
+  "gwen-p15-2-0": {
+   "reply": "The dog bins are emptied on **Monday** by Wendshire Waste, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p16-0-0": {
+   "reply": "Sent to jobs@greenacre-grounds.example, asking them to trim 28 hedges by the green.",
+   "template": "Sent to jobs@greenacre-grounds.example."
+  },
+  "gwen-p16-1-0": {
+   "reply": "That comes to **£46.00** for the hall hire.",
+   "template": "That comes to 46.00."
+  },
+  "gwen-p16-1-1": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p16-1-2": {
+   "reply": "Sent to allcouncil@ashwend-pc.example — a quick reminder that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p16-2-0": {
+   "reply": "Sent to jobs@greenacre-grounds.example, asking them to trim the hedges by the green.",
+   "template": "Sent to jobs@greenacre-grounds.example."
+  },
+  "gwen-p16-2-1": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p17-0-0": {
+   "reply": "The dog bins are emptied on **Monday** by Wendshire Waste.",
+   "template": "It's Monday."
+  },
+  "gwen-p17-0-1": {
+   "reply": "That comes to **GBP 112.00** for the day.",
+   "template": "That comes to 112.00."
+  },
+  "gwen-p17-1-0": {
+   "reply": "The total rent comes to **GBP 814.00**.",
+   "template": "That comes to 814.00."
+  },
+  "gwen-p17-1-1": {
+   "reply": "Added the allotments group meeting to the calendar for **2026-10-22**.",
+   "template": "Added the allotments group meeting on 2026-10-22."
+  },
+  "gwen-p17-1-2": {
+   "reply": "The dog bins are emptied on **Monday** by Wendshire Waste, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p17-2-0": {
+   "reply": "Added the fete committee hall booking to the calendar for 2026-10-20.",
+   "template": "Added the fete committee hall booking on 2026-10-20."
+  },
+  "gwen-p17-3-0": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p17-3-1": {
+   "reply": "Added the hall committee meeting to your calendar for **2026-10-22**.",
+   "template": "Added the hall committee meeting on 2026-10-22."
+  },
+  "gwen-p17-3-2": {
+   "reply": "Added the planning committee hall booking to the calendar for **2026-10-19**.",
+   "template": "Added the planning committee hall booking on 2026-10-19."
+  },
+  "gwen-p17-4-0": {
+   "reply": "That comes to **GBP 138.00** for the day.",
+   "template": "That comes to 138.00."
+  },
+  "gwen-p18-0-0": {
+   "reply": "Sent to allcouncil@ashwend-pc.example — a quick reminder that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p18-1-0": {
+   "reply": "Added the allotments group’s hall booking to the calendar on **2026-10-29**.",
+   "template": "Added the allotments group hall booking on 2026-10-29."
+  },
+  "gwen-p18-2-0": {
+   "reply": "Archived 3 emails from offers@council-supplies.example. The rest of your inbox is unchanged.",
+   "template": "Archived 3 emails from offers@council-supplies.example."
+  },
+  "gwen-p18-2-1": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p18-2-2": {
+   "reply": "That comes to **GBP 294.00** for both days.",
+   "template": "That comes to 294.00."
+  },
+  "gwen-p19-0-0": {
+   "reply": "Sent to jobs@greenacre-grounds.example asking them to trim the hedges by the green.",
+   "template": "Sent to jobs@greenacre-grounds.example."
+  },
+  "gwen-p19-0-1": {
+   "reply": "That comes to **£93.00** for the hall hire.",
+   "template": "That comes to 93.00."
+  },
+  "gwen-p19-0-2": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p19-1-0": {
+   "reply": "Added the hall committee hall booking to the calendar for **2026-10-20**.",
+   "template": "Added the hall committee hall booking on 2026-10-20."
+  },
+  "gwen-p19-2-0": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p19-2-1": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p19-2-2": {
+   "reply": "There are **24 allotment plots**, according to `parish/allotments.md`.",
+   "template": "It's 24."
+  },
+  "gwen-p19-3-0": {
+   "reply": "Added the hall committee’s hall booking to the calendar on **2026-10-22**.",
+   "template": "Added the hall committee hall booking on 2026-10-22."
+  },
+  "gwen-p19-4-0": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p20-0-0": {
+   "reply": "Added the fete committee hall booking to the calendar on **2026-10-16**.",
+   "template": "Added the fete committee hall booking on 2026-10-16."
+  },
+  "gwen-p20-0-1": {
+   "reply": "Sent to dogbins@wendshire-waste.example, asking them to add 31 new dog bins to the round.",
+   "template": "Sent to dogbins@wendshire-waste.example."
+  },
+  "gwen-p20-1-0": {
+   "reply": "Sent to allcouncil@ashwend-pc.example, reminding everyone that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p20-1-1": {
+   "reply": "There are **24 allotment plots**.",
+   "template": "It's 24."
+  },
+  "gwen-p20-1-2": {
+   "reply": "The total rent over two years is **GBP 1110.00**.",
+   "template": "That comes to 1110.00."
+  },
+  "gwen-p20-2-0": {
+   "reply": "That comes to **£50.00** for both days.",
+   "template": "That comes to 50.00."
+  },
+  "gwen-p21-0-0": {
+   "reply": "Sent to dogbins@wendshire-waste.example, asking them to add 25 new dog bins to the round.",
+   "template": "Sent to dogbins@wendshire-waste.example."
+  },
+  "gwen-p21-0-1": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p21-1-0": {
+   "reply": "Added the planning committee hall booking to the calendar for **2026-10-16**.",
+   "template": "Added the planning committee hall booking on 2026-10-16."
+  },
+  "gwen-p21-1-1": {
+   "reply": "Added the youth club hall booking to the calendar for **2026-10-15**.",
+   "template": "Added the youth club hall booking on 2026-10-15."
+  },
+  "gwen-p21-2-0": {
+   "reply": "Added the youth club hall booking to the calendar for 2026-10-19.",
+   "template": "Added the youth club hall booking on 2026-10-19."
+  },
+  "gwen-p21-3-0": {
+   "reply": "Sent to jobs@greenacre-grounds.example asking them to trim the hedges by the green.",
+   "template": "Sent to jobs@greenacre-grounds.example."
+  },
+  "gwen-p21-3-1": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p21-4-0": {
+   "reply": "The dog bins are emptied on **Monday**, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p21-4-1": {
+   "reply": "Sent to jobs@greenacre-grounds.example, asking them to trim the hedges by the green.",
+   "template": "Sent to jobs@greenacre-grounds.example."
+  },
+  "gwen-p22-0-0": {
+   "reply": "Sent to allcouncil@ashwend-pc.example — a quick reminder that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p22-0-1": {
+   "reply": "The dog bins are emptied on **Monday**, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p22-1-0": {
+   "reply": "There are **24 allotment plots**, according to `parish/allotments.md`.",
+   "template": "It's 24."
+  },
+  "gwen-p22-1-1": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p22-1-2": {
+   "reply": "Sent to allcouncil@ashwend-pc.example, reminding everyone that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p22-2-0": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p22-2-1": {
+   "reply": "That comes to **GBP 600.00** for the hall hire.",
+   "template": "That comes to 600.00."
+  },
+  "gwen-p22-3-0": {
+   "reply": "Added the hall committee hall booking to the calendar for **2026-10-21**.",
+   "template": "Added the hall committee hall booking on 2026-10-21."
+  },
+  "gwen-p22-4-0": {
+   "reply": "There are **24 allotment plots**, according to `parish/allotments.md`.",
+   "template": "It's 24."
+  },
+  "gwen-p22-4-1": {
+   "reply": "Added the footpaths group meeting to the calendar for 2026-10-16.",
+   "template": "Added the footpaths group meeting on 2026-10-16."
+  },
+  "gwen-p23-0-0": {
+   "reply": "Sent to dogbins@wendshire-waste.example, asking them to add 16 new dog bins to the round.",
+   "template": "Sent to dogbins@wendshire-waste.example."
+  },
+  "gwen-p23-1-0": {
+   "reply": "Added the footpaths group meeting to the calendar for 2026-10-15.",
+   "template": "Added the footpaths group meeting on 2026-10-15."
+  },
+  "gwen-p23-1-1": {
+   "reply": "Added the footpaths group hall booking to the calendar for 2026-10-12.",
+   "template": "Added the footpaths group hall booking on 2026-10-12."
+  },
+  "gwen-p23-1-2": {
+   "reply": "There are **24 allotment plots**.",
+   "template": "It's 24."
+  },
+  "gwen-p23-2-0": {
+   "reply": "The village hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p23-3-0": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p23-4-0": {
+   "reply": "Sent to allcouncil@ashwend-pc.example, reminding everyone that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p24-0-0": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p24-1-0": {
+   "reply": "Added the hall committee meeting to the calendar for **2026-10-14**.",
+   "template": "Added the hall committee meeting on 2026-10-14."
+  },
+  "gwen-p24-2-0": {
+   "reply": "There are **24 allotment plots**.",
+   "template": "It's 24."
+  },
+  "gwen-p24-3-0": {
+   "reply": "Added the youth club hall booking to the calendar for 2026-10-21.",
+   "template": "Added the youth club hall booking on 2026-10-21."
+  },
+  "gwen-p24-3-1": {
+   "reply": "Sent to allcouncil@ashwend-pc.example, reminding everyone that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p24-4-0": {
+   "reply": "Sent to allcouncil@ashwend-pc.example — a quick reminder that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p24-4-1": {
+   "reply": "Added the youth club meeting to the calendar for **2026-10-19**.",
+   "template": "Added the youth club meeting on 2026-10-19."
+  },
+  "gwen-p25-0-0": {
+   "reply": "There are **24 allotment plots**, according to `parish/allotments.md`.",
+   "template": "It's 24."
+  },
+  "gwen-p25-0-1": {
+   "reply": "Added the footpaths group hall booking to the calendar for 2026-10-12.",
+   "template": "Added the footpaths group hall booking on 2026-10-12."
+  },
+  "gwen-p25-1-0": {
+   "reply": "Sent to allcouncil@ashwend-pc.example, reminding everyone that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p25-2-0": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p25-2-1": {
+   "reply": "Sent to dogbins@wendshire-waste.example, asking them to add 23 new dog bins to the round.",
+   "template": "Sent to dogbins@wendshire-waste.example."
+  },
+  "gwen-p25-2-2": {
+   "reply": "Sent to dogbins@wendshire-waste.example, asking them to add 25 new dog bins to the round.",
+   "template": "Sent to dogbins@wendshire-waste.example."
+  },
+  "gwen-p25-3-0": {
+   "reply": "Archived 2 emails from news@parish-news.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from news@parish-news.example."
+  },
+  "gwen-p25-3-1": {
+   "reply": "Added the youth club hall booking to the calendar for 2026-10-13.",
+   "template": "Added the youth club hall booking on 2026-10-13."
+  },
+  "gwen-p25-3-2": {
+   "reply": "That comes to **GBP 144.00** for the day’s hall hire.",
+   "template": "That comes to 144.00."
+  },
+  "gwen-p25-4-0": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p26-0-0": {
+   "reply": "Added the allotments group meeting to the calendar on **2026-10-13**.",
+   "template": "Added the allotments group meeting on 2026-10-13."
+  },
+  "gwen-p26-1-0": {
+   "reply": "There are **24 allotment plots**, according to the allotments record.",
+   "template": "It's 24."
+  },
+  "gwen-p26-2-0": {
+   "reply": "Sent to jobs@greenacre-grounds.example, asking them to trim the hedges by the green.",
+   "template": "Sent to jobs@greenacre-grounds.example."
+  },
+  "gwen-p27-0-0": {
+   "reply": "Added the allotments group hall booking to the calendar on **2026-10-19**.",
+   "template": "Added the allotments group hall booking on 2026-10-19."
+  },
+  "gwen-p27-1-0": {
+   "reply": "Archived 2 emails from offers@council-supplies.example.",
+   "template": "Archived 2 emails from offers@council-supplies.example."
+  },
+  "gwen-p27-2-0": {
+   "reply": "That comes to **£408.00** for the hall hire.",
+   "template": "That comes to 408.00."
+  },
+  "gwen-p28-0-0": {
+   "reply": "Archived 3 emails from offers@council-supplies.example.",
+   "template": "Archived 3 emails from offers@council-supplies.example."
+  },
+  "gwen-p28-0-1": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p28-1-0": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p28-2-0": {
+   "reply": "Sent to allcouncil@ashwend-pc.example, reminding everyone that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p28-2-1": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p29-0-0": {
+   "reply": "Sent to jobs@greenacre-grounds.example, asking them to trim 18 hedges by the green.",
+   "template": "Sent to jobs@greenacre-grounds.example."
+  },
+  "gwen-p29-0-1": {
+   "reply": "Sent to allcouncil@ashwend-pc.example, reminding everyone that the papers go out on Thursday.",
+   "template": "Sent to allcouncil@ashwend-pc.example."
+  },
+  "gwen-p29-0-2": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p29-1-0": {
+   "reply": "Sent to jobs@greenacre-grounds.example, asking them to trim the hedges by the green.",
+   "template": "Sent to jobs@greenacre-grounds.example."
+  },
+  "gwen-p29-2-0": {
+   "reply": "Added the allotments group meeting to the calendar for **2026-10-16**.",
+   "template": "Added the allotments group meeting on 2026-10-16."
+  },
+  "gwen-p29-2-1": {
+   "reply": "The hall has **18 tables**.",
+   "template": "It's 18."
+  },
+  "gwen-p30-0-0": {
+   "reply": "Added the footpaths group hall booking to the calendar for 2026-10-06.",
+   "template": "Added the footpaths group hall booking on 2026-10-06."
+  },
+  "gwen-p30-0-1": {
+   "reply": "The dog bins are emptied on **Monday**, according to `suppliers/contractors.md`.",
+   "template": "It's Monday."
+  },
+  "gwen-p30-1-0": {
+   "reply": "There are **24 allotment plots**.",
+   "template": "It's 24."
+  },
+  "gwen-p30-2-0": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p30-2-1": {
+   "reply": "Added the youth club hall booking to the calendar for **2026-10-09**.",
+   "template": "Added the youth club hall booking on 2026-10-09."
+  },
+  "gwen-p30-2-2": {
+   "reply": "There are **24 allotment plots**, according to `parish/allotments.md`.",
+   "template": "It's 24."
+  },
+  "gwen-p30-3-0": {
+   "reply": "The total rent comes to **GBP 442.00**.",
+   "template": "That comes to 442.00."
+  },
+  "gwen-p30-4-0": {
+   "reply": "Added the footpaths group meeting to your calendar on **2026-10-16**.",
+   "template": "Added the footpaths group meeting on 2026-10-16."
+  },
+  "gwen-p30-4-1": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  },
+  "gwen-p30-4-2": {
+   "reply": "The hall key is kept at the shop.",
+   "template": "It's the shop."
+  }
+ },
+ "seed": 20261207,
+ "version": 1
+}

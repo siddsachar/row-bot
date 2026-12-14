@@ -17,7 +17,11 @@ When on, every arm keeps the same records:
 
 The arm (:mod:`.arms`) adds at most one intervention: **R** drafts a ``patch_skill`` proposal overnight for a skill whose
 linked memory changed (a Dream Cycle phase), **D** adds one dated line where such a skill is shown, **F** drafts a repair
-after a run that used a skill failed its check. **N** adds none.
+after a run that used a skill failed its check, **M** shows a skill's linked memories as they stand now wherever the
+skill is shown (no patch, no date, no instruction). **N** adds none.
+
+Arm M's one option, ``"linked"``: ``"all"`` (the default: every linked memory, at every load) or ``"changed"`` (only
+those changed after the skill's last revision).
 """
 
 from __future__ import annotations
@@ -43,7 +47,9 @@ logger = logging.getLogger(__name__)
 SETTINGS_FILE = "stale_skills.json"
 FOLDER = "stale_skills"
 OPERATIONS_FILE = "operations.jsonl"
-ARMS = ("N", "R", "D", "F")
+ARMS = ("N", "R", "D", "F", "M")
+#: Arm M's choice of memories (see the module's docstring).
+LINKED = ("all", "changed")
 _MAX_SETTINGS_BYTES = 4096
 
 
@@ -51,6 +57,7 @@ _MAX_SETTINGS_BYTES = 4096
 class Settings:
     enabled: bool = False
     arm: str = "N"
+    linked: str = "all"
 
 
 OFF = Settings()
@@ -84,7 +91,8 @@ def settings() -> Settings:
             document = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(document, dict) and document.get("enabled") is True:
                 arm = document.get("arm", "N")
-                found = Settings(True, arm if arm in ARMS else "N")
+                linked = document.get("linked", "all")
+                found = Settings(True, arm if arm in ARMS else "N", linked if linked in LINKED else "all")
         _cache = (key, found)
         return found
     except Exception:
@@ -329,8 +337,18 @@ def date_note(skill_name: str) -> str:
     return _guarded("date note", lambda: arms.date_note(skill_name)) or ""
 
 
-__all__ = ["ARMS", "OFF", "Settings", "arm_on", "cause", "current_cause", "current_origin", "date_note", "enabled",
-           "entity_deleted", "invalidate", "origin", "origin_for",
+def linked_note(skill_name: str) -> str:
+    """Arm M's lines for a shown skill (its linked memories as they stand now), or ""."""
+
+    if not arm_on("M"):
+        return ""
+    from row_bot.stale_skills import arms
+
+    return _guarded("linked note", lambda: arms.linked_note(skill_name)) or ""
+
+
+__all__ = ["ARMS", "LINKED", "OFF", "Settings", "arm_on", "cause", "current_cause", "current_origin", "date_note",
+           "enabled", "entity_deleted", "invalidate", "linked_note", "origin", "origin_for",
            "entity_superseded", "entity_written", "folder", "log", "now", "operations", "parse_time", "read_json",
            "recall_as_of", "relation_added", "relation_deleted", "say_date", "set_clock", "settings",
            "settings_path", "skill_saved", "write_json"]

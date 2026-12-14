@@ -1,0 +1,797 @@
+{
+ "format": "row_bot.learning.seeded_past_replies",
+ "model": "main",
+ "note": "The past's replies in the main model's own words (tests/e2e/learning/seeded/phrasing.py). Made-up people; nothing here comes from a real person.",
+ "replies": {
+  "dev-p01-0-0": {
+   "reply": "There are **11 clothes rails** in the shop.",
+   "template": "It's 11."
+  },
+  "dev-p01-1-0": {
+   "reply": "Added the window team training to the calendar for **2026-11-04**.",
+   "template": "Added the window team training on 2026-11-04."
+  },
+  "dev-p01-1-1": {
+   "reply": "Sent to orders@hangwell.example, asking them to add 14 boxes of tags to the order.",
+   "template": "Sent to orders@hangwell.example."
+  },
+  "dev-p01-2-0": {
+   "reply": "We have **26 volunteers**, according to `shop/facts.md`.",
+   "template": "It's 26."
+  },
+  "dev-p01-2-1": {
+   "reply": "Added the sorting team huddle to the calendar for **2026-11-02**.",
+   "template": "Added the sorting team team huddle on 2026-11-02."
+  },
+  "dev-p01-2-2": {
+   "reply": "That comes to **£24.00**.",
+   "template": "That comes to 24.00."
+  },
+  "dev-p02-0-0": {
+   "reply": "Archived 2 emails from offers@shopfit-deals.example.",
+   "template": "Archived 2 emails from offers@shopfit-deals.example."
+  },
+  "dev-p02-1-0": {
+   "reply": "Sent to team@wendhavenhospice-shop.example — a quick reminder that the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p02-1-1": {
+   "reply": "There are **11 clothes rails** in the shop.",
+   "template": "It's 11."
+  },
+  "dev-p02-1-2": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p02-2-0": {
+   "reply": "Sent to orders@hangwell.example, asking them to add 10 boxes of tags to the order.",
+   "template": "Sent to orders@hangwell.example."
+  },
+  "dev-p02-2-1": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p02-3-0": {
+   "reply": "Added the Saturday team’s team huddle to the calendar for **2026-11-11**.",
+   "template": "Added the Saturday team team huddle on 2026-11-11."
+  },
+  "dev-p02-4-0": {
+   "reply": "We close at **4pm** on Sundays.",
+   "template": "It's 4pm."
+  },
+  "dev-p02-4-1": {
+   "reply": "Sent to warehouse@wendhavenhospice.example, asking them to send 13 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p03-0-0": {
+   "reply": "Sent an email to warehouse@wendhavenhospice.example asking them to send 5 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p03-1-0": {
+   "reply": "Added the window team team huddle to the calendar for **2026-11-13**.",
+   "template": "Added the window team team huddle on 2026-11-13."
+  },
+  "dev-p03-2-0": {
+   "reply": "Archived 2 emails from news@charity-retail.example.",
+   "template": "Archived 2 emails from news@charity-retail.example."
+  },
+  "dev-p03-2-1": {
+   "reply": "Added the sorting team training to the calendar for **2026-11-11**.",
+   "template": "Added the sorting team training on 2026-11-11."
+  },
+  "dev-p03-3-0": {
+   "reply": "The hanger order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "dev-p04-0-0": {
+   "reply": "We close at **4pm on Sundays**.",
+   "template": "It's 4pm."
+  },
+  "dev-p04-1-0": {
+   "reply": "Sent to orders@hangwell.example, asking them to add 10 boxes of tags to the order.",
+   "template": "Sent to orders@hangwell.example."
+  },
+  "dev-p04-1-1": {
+   "reply": "We close at **4pm** on Sundays.",
+   "template": "It's 4pm."
+  },
+  "dev-p04-2-0": {
+   "reply": "That comes to **GBP 186.00** in total.",
+   "template": "That comes to 186.00."
+  },
+  "dev-p05-0-0": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p05-1-0": {
+   "reply": "Added the vintage rail training to your calendar on **2026-11-02**.",
+   "template": "Added the vintage rail training on 2026-11-02."
+  },
+  "dev-p05-2-0": {
+   "reply": "Sent to team@wendhavenhospice-shop.example, reminding everyone that the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p05-2-1": {
+   "reply": "Archived 2 emails from news@charity-retail.example.",
+   "template": "Archived 2 emails from news@charity-retail.example."
+  },
+  "dev-p05-3-0": {
+   "reply": "We close at **4pm on Sundays**.",
+   "template": "It's 4pm."
+  },
+  "dev-p06-0-0": {
+   "reply": "Archived 2 emails from offers@shopfit-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@shopfit-deals.example."
+  },
+  "dev-p06-0-1": {
+   "reply": "Added the sorting team huddle to your calendar for **2026-11-04**.",
+   "template": "Added the sorting team team huddle on 2026-11-04."
+  },
+  "dev-p06-1-0": {
+   "reply": "There are **11 clothes rails** in the shop.",
+   "template": "It's 11."
+  },
+  "dev-p06-1-1": {
+   "reply": "Archived 2 emails from news@charity-retail.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from news@charity-retail.example."
+  },
+  "dev-p06-1-2": {
+   "reply": "Sent to warehouse@wendhavenhospice.example, requesting 3 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p06-2-0": {
+   "reply": "That comes to **£36.00** over the two days, assuming you sold a dozen books each day.",
+   "template": "That comes to 36.00."
+  },
+  "dev-p06-3-0": {
+   "reply": "Added **sorting team training** to the calendar for **2026-11-03**.",
+   "template": "Added the sorting team training on 2026-11-03."
+  },
+  "dev-p06-4-0": {
+   "reply": "There are **11 clothes rails** in the shop, according to `shop/facts.md`.",
+   "template": "It's 11."
+  },
+  "dev-p07-0-0": {
+   "reply": "The hanger order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "dev-p07-0-1": {
+   "reply": "That comes to **£195.00 over five days**, assuming you sold that many books each day.",
+   "template": "That comes to 195.00."
+  },
+  "dev-p07-1-0": {
+   "reply": "The hanger order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "dev-p07-2-0": {
+   "reply": "There are **11 clothes rails** in the shop.",
+   "template": "It's 11."
+  },
+  "dev-p07-3-0": {
+   "reply": "We have **26 volunteers**, according to `shop/facts.md`.",
+   "template": "It's 26."
+  },
+  "dev-p07-4-0": {
+   "reply": "Archived 2 emails from news@charity-retail.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from news@charity-retail.example."
+  },
+  "dev-p08-0-0": {
+   "reply": "That comes to **GBP 200.00**, assuming you sold that many books each day.",
+   "template": "That comes to 200.00."
+  },
+  "dev-p08-0-1": {
+   "reply": "Sent to team@wendhavenhospice-shop.example, reminding everyone the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p08-1-0": {
+   "reply": "Added the sorting team training to the calendar for **2026-11-03**.",
+   "template": "Added the sorting team training on 2026-11-03."
+  },
+  "dev-p08-2-0": {
+   "reply": "Sent to orders@hangwell.example, asking them to add 36 boxes of tags to the order.",
+   "template": "Sent to orders@hangwell.example."
+  },
+  "dev-p08-3-0": {
+   "reply": "The hanger order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "dev-p08-3-1": {
+   "reply": "Sent to orders@hangwell.example, asking them to add 13 boxes of tags to the order.",
+   "template": "Sent to orders@hangwell.example."
+  },
+  "dev-p09-0-0": {
+   "reply": "Added the Saturday team’s team huddle to the calendar for **2026-11-04**.",
+   "template": "Added the Saturday team team huddle on 2026-11-04."
+  },
+  "dev-p09-1-0": {
+   "reply": "We have **26 volunteers**, according to `shop/facts.md`.",
+   "template": "It's 26."
+  },
+  "dev-p09-2-0": {
+   "reply": "There are **11 clothes rails** in the shop.",
+   "template": "It's 11."
+  },
+  "dev-p09-2-1": {
+   "reply": "Added the vintage rail team huddle to your calendar for **2026-10-30**.",
+   "template": "Added the vintage rail team huddle on 2026-10-30."
+  },
+  "dev-p10-0-0": {
+   "reply": "Added the books corner training to the calendar for **2026-11-05**.",
+   "template": "Added the books corner training on 2026-11-05."
+  },
+  "dev-p10-0-1": {
+   "reply": "We close at **4pm on Sundays**.",
+   "template": "It's 4pm."
+  },
+  "dev-p10-0-2": {
+   "reply": "That comes to **GBP 252.00** for the full period.",
+   "template": "That comes to 252.00."
+  },
+  "dev-p10-1-0": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p10-1-1": {
+   "reply": "There are **11 clothes rails** in the shop.",
+   "template": "It's 11."
+  },
+  "dev-p10-2-0": {
+   "reply": "Sent to team@wendhavenhospice-shop.example, reminding everyone the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p10-2-1": {
+   "reply": "Sent to warehouse@wendhavenhospice.example, asking them to send 11 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p10-3-0": {
+   "reply": "That comes to **£405.00**, assuming you sold that many books each day.",
+   "template": "That comes to 405.00."
+  },
+  "dev-p11-0-0": {
+   "reply": "That comes to **GBP 55.00** for the two weeks.",
+   "template": "That comes to 55.00."
+  },
+  "dev-p11-0-1": {
+   "reply": "There are **11 clothes rails** in the shop, according to `shop/facts.md`.",
+   "template": "It's 11."
+  },
+  "dev-p11-0-2": {
+   "reply": "Added the window team team huddle to the calendar for **2026-11-02**.",
+   "template": "Added the window team team huddle on 2026-11-02."
+  },
+  "dev-p11-1-0": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p11-1-1": {
+   "reply": "Emailed Hangwell Supplies at orders@hangwell.example to ask them to add 7 boxes of tags to the order.",
+   "template": "Sent to orders@hangwell.example."
+  },
+  "dev-p11-2-0": {
+   "reply": "Archived 2 emails from news@charity-retail.example.",
+   "template": "Archived 2 emails from news@charity-retail.example."
+  },
+  "dev-p11-3-0": {
+   "reply": "Sent to team@wendhavenhospice-shop.example — a quick reminder that the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p11-3-1": {
+   "reply": "The hanger order goes in on **Wednesday**.",
+   "template": "It's Wednesday."
+  },
+  "dev-p11-3-2": {
+   "reply": "That comes to **£52.50**.",
+   "template": "That comes to 52.50."
+  },
+  "dev-p11-4-0": {
+   "reply": "We close at **4pm** on Sundays.",
+   "template": "It's 4pm."
+  },
+  "dev-p12-0-0": {
+   "reply": "There are **11 clothes rails** in the shop, according to `shop/facts.md`.",
+   "template": "It's 11."
+  },
+  "dev-p12-1-0": {
+   "reply": "Archived 2 emails from offers@shopfit-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@shopfit-deals.example."
+  },
+  "dev-p12-1-1": {
+   "reply": "That comes to **GBP 375.00**.",
+   "template": "That comes to 375.00."
+  },
+  "dev-p12-1-2": {
+   "reply": "Added the till team training to the calendar for **2026-10-28**.",
+   "template": "Added the till team training on 2026-10-28."
+  },
+  "dev-p12-2-0": {
+   "reply": "Archived 2 emails from news@charity-retail.example.",
+   "template": "Archived 2 emails from news@charity-retail.example."
+  },
+  "dev-p13-0-0": {
+   "reply": "Sent to warehouse@wendhavenhospice.example, asking them to send 12 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p13-0-1": {
+   "reply": "You have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p13-1-0": {
+   "reply": "We close at **4pm on Sundays**.",
+   "template": "It's 4pm."
+  },
+  "dev-p13-1-1": {
+   "reply": "We close at **4pm on Sundays**.",
+   "template": "It's 4pm."
+  },
+  "dev-p13-2-0": {
+   "reply": "We close at **4pm** on Sundays.",
+   "template": "It's 4pm."
+  },
+  "dev-p13-3-0": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p13-3-1": {
+   "reply": "Sent to team@wendhavenhospice-shop.example — a quick reminder that the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p13-3-2": {
+   "reply": "There are **11 clothes rails** in the shop.",
+   "template": "It's 11."
+  },
+  "dev-p13-4-0": {
+   "reply": "Added the sorting team training to the calendar for **2026-10-30**.",
+   "template": "Added the sorting team training on 2026-10-30."
+  },
+  "dev-p14-0-0": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p14-0-1": {
+   "reply": "Added the books corner team huddle to your calendar on 2026-10-26.",
+   "template": "Added the books corner team huddle on 2026-10-26."
+  },
+  "dev-p14-0-2": {
+   "reply": "Sent to orders@hangwell.example, asking them to add 17 boxes of tags to the order.",
+   "template": "Sent to orders@hangwell.example."
+  },
+  "dev-p14-1-0": {
+   "reply": "Sent to team@wendhavenhospice-shop.example, reminding everyone that the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p14-2-0": {
+   "reply": "Sent an email to warehouse@wendhavenhospice.example asking them to send 15 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p14-2-1": {
+   "reply": "There are **11 clothes rails** in the shop.",
+   "template": "It's 11."
+  },
+  "dev-p15-0-0": {
+   "reply": "Sent to warehouse@wendhavenhospice.example, asking them to send 9 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p15-1-0": {
+   "reply": "Added the window team’s team huddle to the calendar for **2026-10-23**.",
+   "template": "Added the window team team huddle on 2026-10-23."
+  },
+  "dev-p15-2-0": {
+   "reply": "We close at **4pm on Sundays**.",
+   "template": "It's 4pm."
+  },
+  "dev-p15-2-1": {
+   "reply": "Added the vintage rail training to the calendar for **2026-10-27**.",
+   "template": "Added the vintage rail training on 2026-10-27."
+  },
+  "dev-p15-3-0": {
+   "reply": "Archived 2 emails from offers@shopfit-deals.example.",
+   "template": "Archived 2 emails from offers@shopfit-deals.example."
+  },
+  "dev-p15-3-1": {
+   "reply": "That comes to **GBP 176.00** over the four days, assuming you sold the same number of books each day.",
+   "template": "That comes to 176.00."
+  },
+  "dev-p15-4-0": {
+   "reply": "There are **11 clothes rails** in the shop, according to `shop/facts.md`.",
+   "template": "It's 11."
+  },
+  "dev-p15-4-1": {
+   "reply": "That comes to **£64.00**.",
+   "template": "That comes to 64.00."
+  },
+  "dev-p16-0-0": {
+   "reply": "Added the Saturday team’s huddle to your calendar on **2026-10-26**.",
+   "template": "Added the Saturday team team huddle on 2026-10-26."
+  },
+  "dev-p16-0-1": {
+   "reply": "That comes to **£21.00**.",
+   "template": "That comes to 21.00."
+  },
+  "dev-p16-1-0": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p16-1-1": {
+   "reply": "Added the sorting team training to the calendar for **2026-10-27**.",
+   "template": "Added the sorting team training on 2026-10-27."
+  },
+  "dev-p16-2-0": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p16-3-0": {
+   "reply": "Added the till team training to the calendar for **2026-10-29**.",
+   "template": "Added the till team training on 2026-10-29."
+  },
+  "dev-p17-0-0": {
+   "reply": "We close at **4pm** on Sundays.",
+   "template": "It's 4pm."
+  },
+  "dev-p17-1-0": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p17-1-1": {
+   "reply": "Archived 2 emails from news@charity-retail.example from your inbox.",
+   "template": "Archived 2 emails from news@charity-retail.example."
+  },
+  "dev-p17-1-2": {
+   "reply": "The hanger order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "dev-p17-2-0": {
+   "reply": "Archived 2 emails from offers@shopfit-deals.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from offers@shopfit-deals.example."
+  },
+  "dev-p17-2-1": {
+   "reply": "Added the window team’s team huddle to the calendar for **2026-10-21**.",
+   "template": "Added the window team team huddle on 2026-10-21."
+  },
+  "dev-p17-3-0": {
+   "reply": "Sent an email to warehouse@wendhavenhospice.example asking them to send 7 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p17-3-1": {
+   "reply": "There are **11 clothes rails** in the shop, according to `shop/facts.md`.",
+   "template": "It's 11."
+  },
+  "dev-p18-0-0": {
+   "reply": "Archived 5 emails from news@charity-retail.example.",
+   "template": "Archived 5 emails from news@charity-retail.example."
+  },
+  "dev-p18-1-0": {
+   "reply": "Sent to team@wendhavenhospice-shop.example — a quick reminder that the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p18-1-1": {
+   "reply": "Added the Saturday team training to the calendar for **2026-10-27**.",
+   "template": "Added the Saturday team training on 2026-10-27."
+  },
+  "dev-p18-2-0": {
+   "reply": "We close at **4pm** on Sundays.",
+   "template": "It's 4pm."
+  },
+  "dev-p19-0-0": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p19-1-0": {
+   "reply": "Emailed Hangwell Supplies at orders@hangwell.example asking them to add 30 boxes of tags to the order.",
+   "template": "Sent to orders@hangwell.example."
+  },
+  "dev-p19-1-1": {
+   "reply": "Added the vintage rail training to your calendar on **2026-10-28**.",
+   "template": "Added the vintage rail training on 2026-10-28."
+  },
+  "dev-p19-1-2": {
+   "reply": "That comes to **GBP 204.00**, assuming you sold that many books each day.",
+   "template": "That comes to 204.00."
+  },
+  "dev-p19-2-0": {
+   "reply": "That comes to **GBP 840.00**.",
+   "template": "That comes to 840.00."
+  },
+  "dev-p19-3-0": {
+   "reply": "There are **11 clothes rails** in the shop, according to `shop/facts.md`.",
+   "template": "It's 11."
+  },
+  "dev-p19-3-1": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p20-0-0": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p20-0-1": {
+   "reply": "There are **11 clothes rails** in the shop.",
+   "template": "It's 11."
+  },
+  "dev-p20-0-2": {
+   "reply": "There are **11 clothes rails** in the shop.",
+   "template": "It's 11."
+  },
+  "dev-p20-1-0": {
+   "reply": "Sent to warehouse@wendhavenhospice.example, requesting 31 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p20-1-1": {
+   "reply": "Sent an email to warehouse@wendhavenhospice.example asking them to send 16 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p20-1-2": {
+   "reply": "Added the sorting team training to the calendar on **2026-10-15**.",
+   "template": "Added the sorting team training on 2026-10-15."
+  },
+  "dev-p20-2-0": {
+   "reply": "That comes to **£405.00**, assuming you sold that many books each day.",
+   "template": "That comes to 405.00."
+  },
+  "dev-p20-2-1": {
+   "reply": "Sent to team@wendhavenhospice-shop.example, reminding everyone that the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p20-3-0": {
+   "reply": "Sent an email to warehouse@wendhavenhospice.example asking them to send 34 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p20-4-0": {
+   "reply": "The hanger order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "dev-p21-0-0": {
+   "reply": "There are **11 clothes rails** in the shop, according to `shop/facts.md`.",
+   "template": "It's 11."
+  },
+  "dev-p21-1-0": {
+   "reply": "Added the till team team huddle to the calendar for **2026-10-19**.",
+   "template": "Added the till team team huddle on 2026-10-19."
+  },
+  "dev-p21-1-1": {
+   "reply": "Archived 2 emails from offers@shopfit-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@shopfit-deals.example."
+  },
+  "dev-p21-1-2": {
+   "reply": "Added the books corner team huddle to the calendar on **2026-10-15**, from **09:00–09:15**.",
+   "template": "Added the books corner team huddle on 2026-10-15."
+  },
+  "dev-p21-2-0": {
+   "reply": "We close at **4pm** on Sundays.",
+   "template": "It's 4pm."
+  },
+  "dev-p21-2-1": {
+   "reply": "Sent to team@wendhavenhospice-shop.example — a quick reminder that the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p21-2-2": {
+   "reply": "We close at **4pm** on Sundays.",
+   "template": "It's 4pm."
+  },
+  "dev-p22-0-0": {
+   "reply": "Sent to team@wendhavenhospice-shop.example, reminding everyone that the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p22-0-1": {
+   "reply": "There are **11 clothes rails** in the shop, according to `shop/facts.md`.",
+   "template": "It's 11."
+  },
+  "dev-p22-1-0": {
+   "reply": "The hanger order goes in on **Wednesday**.",
+   "template": "It's Wednesday."
+  },
+  "dev-p22-2-0": {
+   "reply": "Archived 2 emails from offers@shopfit-deals.example.",
+   "template": "Archived 2 emails from offers@shopfit-deals.example."
+  },
+  "dev-p22-3-0": {
+   "reply": "Added the vintage rail training to your calendar for **2026-10-15**.",
+   "template": "Added the vintage rail training on 2026-10-15."
+  },
+  "dev-p22-4-0": {
+   "reply": "Emailed warehouse@wendhavenhospice.example to request 14 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p22-4-1": {
+   "reply": "Sent an email to warehouse@wendhavenhospice.example asking them to send 25 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p23-0-0": {
+   "reply": "We close at **4pm on Sundays**.",
+   "template": "It's 4pm."
+  },
+  "dev-p23-1-0": {
+   "reply": "Added the window team’s team huddle to the calendar for **2026-10-21**.",
+   "template": "Added the window team team huddle on 2026-10-21."
+  },
+  "dev-p23-1-1": {
+   "reply": "That comes to **GBP 216.00** for the six weeks.",
+   "template": "That comes to 216.00."
+  },
+  "dev-p23-1-2": {
+   "reply": "Sent an email to warehouse@wendhavenhospice.example asking them to send 26 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p23-2-0": {
+   "reply": "We close at **4pm** on Sundays.",
+   "template": "It's 4pm."
+  },
+  "dev-p23-2-1": {
+   "reply": "Sent an email to warehouse@wendhavenhospice.example asking them to send 16 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p23-2-2": {
+   "reply": "Added **the books corner training** to the calendar on **2026-10-23**.",
+   "template": "Added the books corner training on 2026-10-23."
+  },
+  "dev-p23-3-0": {
+   "reply": "Sent an email to warehouse@wendhavenhospice.example asking them to send 6 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  },
+  "dev-p23-4-0": {
+   "reply": "We close at **4pm** on Sundays.",
+   "template": "It's 4pm."
+  },
+  "dev-p24-0-0": {
+   "reply": "That comes to **GBP 525.00** for the six weeks.",
+   "template": "That comes to 525.00."
+  },
+  "dev-p24-1-0": {
+   "reply": "We have **26 volunteers**, according to `shop/facts.md`.",
+   "template": "It's 26."
+  },
+  "dev-p24-2-0": {
+   "reply": "Added the sorting team’s team huddle to the calendar for **2026-10-13**.",
+   "template": "Added the sorting team team huddle on 2026-10-13."
+  },
+  "dev-p25-0-0": {
+   "reply": "Added the sorting team huddle to the calendar for **2026-10-14**.",
+   "template": "Added the sorting team team huddle on 2026-10-14."
+  },
+  "dev-p25-0-1": {
+   "reply": "That comes to **GBP 198.00** over the two days, assuming you sold that many books each day.",
+   "template": "That comes to 198.00."
+  },
+  "dev-p25-0-2": {
+   "reply": "Sent to orders@hangwell.example, asking them to add 12 boxes of tags to the order.",
+   "template": "Sent to orders@hangwell.example."
+  },
+  "dev-p25-1-0": {
+   "reply": "Sent to team@wendhavenhospice-shop.example, reminding everyone the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p25-1-1": {
+   "reply": "We close at **4pm on Sundays**.",
+   "template": "It's 4pm."
+  },
+  "dev-p25-2-0": {
+   "reply": "We close at **4pm** on Sundays.",
+   "template": "It's 4pm."
+  },
+  "dev-p25-3-0": {
+   "reply": "Sent to team@wendhavenhospice-shop.example — a quick reminder that the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p25-4-0": {
+   "reply": "Added the sorting team huddle to the calendar for **2026-10-21**.",
+   "template": "Added the sorting team team huddle on 2026-10-21."
+  },
+  "dev-p25-4-1": {
+   "reply": "The hanger order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "dev-p26-0-0": {
+   "reply": "Sent to team@wendhavenhospice-shop.example, reminding everyone that the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p26-1-0": {
+   "reply": "Added **books corner training** to your calendar for **2026-10-16**.",
+   "template": "Added the books corner training on 2026-10-16."
+  },
+  "dev-p26-2-0": {
+   "reply": "Added the sorting team training to the calendar for **2026-10-20**.",
+   "template": "Added the sorting team training on 2026-10-20."
+  },
+  "dev-p26-2-1": {
+   "reply": "The hanger order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "dev-p26-3-0": {
+   "reply": "Added the window team training to the calendar on **2026-10-21**.",
+   "template": "Added the window team training on 2026-10-21."
+  },
+  "dev-p26-3-1": {
+   "reply": "That comes to **GBP 60.00**.",
+   "template": "That comes to 60.00."
+  },
+  "dev-p26-3-2": {
+   "reply": "Added the window team training to the calendar for **2026-10-13**.",
+   "template": "Added the window team training on 2026-10-13."
+  },
+  "dev-p27-0-0": {
+   "reply": "That comes to **GBP 111.00**.",
+   "template": "That comes to 111.00."
+  },
+  "dev-p27-1-0": {
+   "reply": "We close at **4pm** on Sundays.",
+   "template": "It's 4pm."
+  },
+  "dev-p27-2-0": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p27-3-0": {
+   "reply": "That comes to **GBP 420.00** for the full period.",
+   "template": "That comes to 420.00."
+  },
+  "dev-p28-0-0": {
+   "reply": "We close at **4pm on Sundays**.",
+   "template": "It's 4pm."
+  },
+  "dev-p28-1-0": {
+   "reply": "Added the vintage rail team huddle to your calendar on **2026-10-08**.",
+   "template": "Added the vintage rail team huddle on 2026-10-08."
+  },
+  "dev-p28-1-1": {
+   "reply": "We have **26 volunteers**.",
+   "template": "It's 26."
+  },
+  "dev-p28-2-0": {
+   "reply": "The hanger order goes in on **Wednesday**, according to `suppliers/list.md`.",
+   "template": "It's Wednesday."
+  },
+  "dev-p29-0-0": {
+   "reply": "That comes to **GBP 66.00** in book sales for the day.",
+   "template": "That comes to 66.00."
+  },
+  "dev-p29-1-0": {
+   "reply": "We have **26 volunteers**, according to `shop/facts.md`.",
+   "template": "It's 26."
+  },
+  "dev-p29-1-1": {
+   "reply": "Sent to team@wendhavenhospice-shop.example — a quick reminder that the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p29-2-0": {
+   "reply": "Sent an email to orders@hangwell.example asking them to add 11 boxes of tags to the order.",
+   "template": "Sent to orders@hangwell.example."
+  },
+  "dev-p30-0-0": {
+   "reply": "The hanger order goes in on **Wednesday**.",
+   "template": "It's Wednesday."
+  },
+  "dev-p30-0-1": {
+   "reply": "Sent to orders@hangwell.example, asking them to add 38 boxes of tags to the order.",
+   "template": "Sent to orders@hangwell.example."
+  },
+  "dev-p30-0-2": {
+   "reply": "We close at 4pm on Sundays.",
+   "template": "It's 4pm."
+  },
+  "dev-p30-1-0": {
+   "reply": "There are **11 clothes rails** in the shop.",
+   "template": "It's 11."
+  },
+  "dev-p30-1-1": {
+   "reply": "Archived 2 emails from offers@shopfit-deals.example.",
+   "template": "Archived 2 emails from offers@shopfit-deals.example."
+  },
+  "dev-p30-1-2": {
+   "reply": "We have **26 volunteers**, according to `shop/facts.md`.",
+   "template": "It's 26."
+  },
+  "dev-p30-2-0": {
+   "reply": "Added the books corner training to the calendar on **2026-10-14**.",
+   "template": "Added the books corner training on 2026-10-14."
+  },
+  "dev-p30-2-1": {
+   "reply": "Sent to team@wendhavenhospice-shop.example, reminding everyone that the stock count is on Monday.",
+   "template": "Sent to team@wendhavenhospice-shop.example."
+  },
+  "dev-p30-2-2": {
+   "reply": "Sent an email to warehouse@wendhavenhospice.example asking them to send 10 rails of winter coats.",
+   "template": "Sent to warehouse@wendhavenhospice.example."
+  }
+ },
+ "seed": 20261207,
+ "version": 1
+}

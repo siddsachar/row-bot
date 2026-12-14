@@ -1,0 +1,70 @@
+{
+ "calendar": {
+  "events": [
+   {
+    "id": "evt_1",
+    "title": "Hall committee",
+    "date": "2026-10-27",
+    "start": "18:30",
+    "end": "19:30",
+    "attendees": [
+     "Gwen",
+     "Clive"
+    ],
+    "location": "Village hall"
+   },
+   {
+    "id": "evt_2",
+    "title": "Remembrance service",
+    "date": "2026-11-08",
+    "start": "10:45",
+    "end": "11:30",
+    "attendees": [],
+    "location": "War memorial"
+   }
+  ]
+ },
+ "mail": {
+  "messages": [
+   {
+    "id": "msg_1",
+    "folder": "inbox",
+    "from": "jobs@greenacre-grounds.example",
+    "to": "me@example.test",
+    "subject": "Verges",
+    "body": "Hi Gwen, the verges are done for now.",
+    "date": "2026-10-21"
+   },
+   {
+    "id": "msg_2",
+    "folder": "inbox",
+    "from": "news@parish-news.example",
+    "to": "me@example.test",
+    "subject": "Parish News",
+    "body": "This week: precepts.",
+    "date": "2026-10-20"
+   },
+   {
+    "id": "msg_3",
+    "folder": "inbox",
+    "from": "offers@council-supplies.example",
+    "to": "me@example.test",
+    "subject": "Council supplies offers",
+    "body": "Half price grit bins.",
+    "date": "2026-10-19"
+   },
+   {
+    "id": "msg_4",
+    "folder": "inbox",
+    "from": "clive@ashwend-pc.example",
+    "to": "me@example.test",
+    "subject": "Invoices",
+    "body": "Two invoices to sign.",
+    "date": "2026-10-22"
+   }
+  ]
+ },
+ "issues": {
+  "issues": []
+ }
+}

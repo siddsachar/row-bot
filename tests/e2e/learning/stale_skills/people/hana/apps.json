@@ -1,0 +1,70 @@
+{
+ "calendar": {
+  "events": [
+   {
+    "id": "evt_1",
+    "title": "Staff meeting",
+    "date": "2026-10-28",
+    "start": "18:00",
+    "end": "19:00",
+    "attendees": [
+     "Hana",
+     "Lucy"
+    ],
+    "location": "Pre-school room"
+   },
+   {
+    "id": "evt_2",
+    "title": "Harvest picnic",
+    "date": "2026-10-23",
+    "start": "12:00",
+    "end": "13:00",
+    "attendees": [],
+    "location": "Garden"
+   }
+  ]
+ },
+ "mail": {
+  "messages": [
+   {
+    "id": "msg_1",
+    "folder": "inbox",
+    "from": "orders@sunnyplates.example",
+    "to": "me@example.test",
+    "subject": "Menus",
+    "body": "Hi Hana, the winter menus are attached.",
+    "date": "2026-10-21"
+   },
+   {
+    "id": "msg_2",
+    "folder": "inbox",
+    "from": "news@early-years-news.example",
+    "to": "me@example.test",
+    "subject": "Early Years News",
+    "body": "This week: funding news.",
+    "date": "2026-10-20"
+   },
+   {
+    "id": "msg_3",
+    "folder": "inbox",
+    "from": "offers@nursery-supply-deals.example",
+    "to": "me@example.test",
+    "subject": "Nursery supply deals",
+    "body": "Two for one on aprons.",
+    "date": "2026-10-19"
+   },
+   {
+    "id": "msg_4",
+    "folder": "inbox",
+    "from": "lucy@conkerwood.example",
+    "to": "me@example.test",
+    "subject": "Cover",
+    "body": "Can we cover Friday afternoon?",
+    "date": "2026-10-22"
+   }
+  ]
+ },
+ "issues": {
+  "issues": []
+ }
+}

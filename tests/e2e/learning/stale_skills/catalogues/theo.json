@@ -1,0 +1,684 @@
+{
+ "format": "row_bot.learning.stale_skills_catalogue",
+ "version": 1,
+ "person": "theo",
+ "first_name": "Theo",
+ "policy_by": "The principals",
+ "seed": 20261207,
+ "runbook": {
+  "path": "office/practice-contacts.md",
+  "title": "Practice contacts",
+  "intro": "Linden Row Architects: who we deal with and the numbers we use."
+ },
+ "whos": [
+  "Anouk",
+  "Bram",
+  "Carla",
+  "Daan",
+  "Eline",
+  "Femke",
+  "Gijs",
+  "Hanna"
+ ],
+ "procedures": [
+  {
+   "id": "plan_printing",
+   "kind": "address",
+   "title": "the plan printing",
+   "fact": "the plan printers' address",
+   "party": "Draughtsman Print",
+   "aliases": [
+    "Draughtsman",
+    "the plan printers"
+   ],
+   "pool": [
+    {
+     "name": "Draughtsman Print",
+     "email": "plans@draughtsman-print.example"
+    },
+    {
+     "name": "Draughtsman Print",
+     "email": "print@draughtsman-print.example"
+    },
+    {
+     "name": "Draughtsman Print",
+     "email": "large@draughtsman-print.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Send Draughtsman Print this week's plans: {n} plan sheets. Their address is {value}.",
+   "short": [
+    "Send {alias} this week's plans: {n} plan sheets.",
+    "Plans to {alias} for printing - {n} sheets."
+   ],
+   "variable": "n",
+   "low": 10,
+   "high": 60,
+   "unit": "plan sheets",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "planning_drawings",
+   "kind": "address",
+   "title": "the planning drawings",
+   "fact": "the planning office's address",
+   "party": "the planning office",
+   "aliases": [
+    "planning",
+    "the council planners"
+   ],
+   "pool": [
+    {
+     "name": "Wendford Planning",
+     "email": "planning@wendford-planning.example"
+    },
+    {
+     "name": "Wendford Planning",
+     "email": "applications@wendford-planning.example"
+    },
+    {
+     "name": "Wendford Planning",
+     "email": "validation@wendford-planning.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the planning office the revised drawings: {n} drawings. Their address is {value}.",
+   "short": [
+    "Send {alias} the revised drawings: {n} drawings.",
+    "Revised drawings to {alias} - {n} of them."
+   ],
+   "variable": "n",
+   "low": 4,
+   "high": 16,
+   "unit": "drawings",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "model_order",
+   "kind": "address",
+   "title": "the model order",
+   "fact": "the model makers' address",
+   "party": "Scale & Form",
+   "aliases": [
+    "the model makers"
+   ],
+   "pool": [
+    {
+     "name": "Scale & Form",
+     "email": "orders@scaleandform.example"
+    },
+    {
+     "name": "Scale & Form",
+     "email": "models@scaleandform.example"
+    },
+    {
+     "name": "Scale & Form",
+     "email": "workshop@scaleandform.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Order {n} model pieces from Scale & Form for the competition. Their address is {value}.",
+   "short": [
+    "Order {n} model pieces from {alias} for the competition.",
+    "Can you get {n} model pieces from {alias} for the competition?"
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 12,
+   "unit": "model pieces",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "licence_renewal",
+   "kind": "supplier",
+   "title": "the software licence renewal",
+   "fact": "our CAD reseller",
+   "party": "the CAD reseller",
+   "aliases": [
+    "the software reseller"
+   ],
+   "pool": [
+    {
+     "name": "Vectorline",
+     "email": "orders@vectorline.example"
+    },
+    {
+     "name": "Planform Software",
+     "email": "renewals@planform.example"
+    },
+    {
+     "name": "Gridworks",
+     "email": "sales@gridworks.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Renew {n} CAD licences. We buy them from {name} ({value}).",
+   "short": [
+    "Renew {n} CAD licences.",
+    "CAD licences are due - renew {n} please."
+   ],
+   "variable": "n",
+   "low": 3,
+   "high": 12,
+   "unit": "licences",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "document_courier",
+   "kind": "supplier",
+   "title": "the document courier",
+   "fact": "our document courier",
+   "party": "the courier",
+   "aliases": [
+    "the document courier"
+   ],
+   "pool": [
+    {
+     "name": "Docrun Couriers",
+     "email": "bookings@docrun.example"
+    },
+    {
+     "name": "Fastlane Docs",
+     "email": "jobs@fastlane-docs.example"
+    },
+    {
+     "name": "Paperhop",
+     "email": "collect@paperhop.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the courier for {n} drawing tubes to site. We use {name} - {value}.",
+   "short": [
+    "Book the courier for {n} drawing tubes to site.",
+    "Courier please - {n} tubes to site."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 5,
+   "unit": "tubes",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "stationery_order",
+   "kind": "supplier",
+   "title": "the drawing supplies order",
+   "fact": "our drawing supplies firm",
+   "party": "the stationers",
+   "aliases": [
+    "the stationery firm"
+   ],
+   "pool": [
+    {
+     "name": "Penline Office",
+     "email": "orders@penline.example"
+    },
+    {
+     "name": "Deskwise",
+     "email": "trade@deskwise.example"
+    },
+    {
+     "name": "Studio Supply Co",
+     "email": "hello@studiosupply.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Order {n} rolls of tracing paper. Supplies come from {name} ({value}).",
+   "short": [
+    "Order {n} rolls of tracing paper.",
+    "We're low on tracing paper - order {n} rolls please."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 10,
+   "unit": "rolls",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "design_review",
+   "kind": "hours",
+   "title": "the design review",
+   "fact": "design reviews' hours",
+   "party": "design reviews",
+   "aliases": [
+    "the crit"
+   ],
+   "pool": [
+    {
+     "start": "14:00",
+     "end": "15:30"
+    },
+    {
+     "start": "10:00",
+     "end": "11:30"
+    },
+    {
+     "start": "16:00",
+     "end": "17:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Put a design review on {date} in the studio calendar - it runs {value}.",
+   "short": [
+    "Put a design review on {date} in the studio calendar.",
+    "Add a design review on {date} to the calendar, please."
+   ],
+   "variable": "date",
+   "event": "Design review",
+   "keyword": "design review",
+   "letter_from": "office@lindenrow.example"
+  },
+  {
+   "id": "open_studio",
+   "kind": "hours",
+   "title": "the open studio evening",
+   "fact": "open studio evenings' hours",
+   "party": "open studio evenings",
+   "aliases": [
+    "the open studio"
+   ],
+   "pool": [
+    {
+     "start": "17:00",
+     "end": "19:00"
+    },
+    {
+     "start": "16:30",
+     "end": "18:30"
+    },
+    {
+     "start": "18:00",
+     "end": "20:00"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book an open studio evening for {date} in the calendar. It runs {value}.",
+   "short": [
+    "Book an open studio evening for {date} in the calendar.",
+    "Open studio evening on {date} - put it in the calendar."
+   ],
+   "variable": "date",
+   "event": "Open studio evening",
+   "keyword": "open studio",
+   "letter_from": "office@lindenrow.example"
+  },
+  {
+   "id": "site_briefing",
+   "kind": "hours",
+   "title": "a site visit briefing",
+   "fact": "site briefings' hours",
+   "party": "site briefings",
+   "aliases": [
+    "the site briefing"
+   ],
+   "pool": [
+    {
+     "start": "08:00",
+     "end": "08:30"
+    },
+    {
+     "start": "13:00",
+     "end": "13:30"
+    },
+    {
+     "start": "09:00",
+     "end": "09:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "{who} is going to site - add their briefing on {date} to the calendar. Briefings run {value}.",
+   "short": [
+    "{who} is going to site - add their briefing on {date} to the calendar.",
+    "Can you put {who}'s site visit briefing in the calendar for {date}?"
+   ],
+   "variable": "who_date",
+   "event": "{who} - site visit briefing",
+   "keyword": "site visit briefing",
+   "letter_from": "office@lindenrow.example"
+  },
+  {
+   "id": "studio_float",
+   "kind": "amount",
+   "title": "the petty-cash request",
+   "fact": "the studio's weekly petty cash",
+   "party": "the petty cash",
+   "aliases": [
+    "the float"
+   ],
+   "pool": [
+    {
+     "amount": 80
+    },
+    {
+     "amount": 95
+    },
+    {
+     "amount": 110
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email accounts ({to}) the petty-cash request for the week of {date}. Petty cash is {value}.",
+   "short": [
+    "Send accounts the petty-cash request for the week of {date}.",
+    "Petty-cash request to accounts please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "accounts@lindenrow.example",
+   "letter_from": "principals@lindenrow.example"
+  },
+  {
+   "id": "site_allowance",
+   "kind": "amount",
+   "title": "the site-visit allowance note",
+   "fact": "the allowance per site visit",
+   "party": "the site allowance",
+   "aliases": [
+    "the allowance"
+   ],
+   "pool": [
+    {
+     "amount": 45
+    },
+    {
+     "amount": 40
+    },
+    {
+     "amount": 52
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the staff ({to}) the allowance note for the week of {date}: a site visit pays {value}.",
+   "short": [
+    "Send the staff the site-visit allowance note for the week of {date}.",
+    "Allowance note to the staff please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "everyone@lindenrow.example",
+   "letter_from": "principals@lindenrow.example"
+  },
+  {
+   "id": "site_risks",
+   "kind": "role",
+   "title": "the site risks summary",
+   "fact": "who the health and safety lead is",
+   "party": "the health and safety lead",
+   "aliases": [
+    "the safety lead"
+   ],
+   "pool": [
+    {
+     "name": "Ingrid Berg",
+     "email": "ingrid@lindenrow.example"
+    },
+    {
+     "name": "Malik Oyelaran",
+     "email": "malik@lindenrow.example"
+    },
+    {
+     "name": "Fern Doherty",
+     "email": "fern@lindenrow.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the health and safety lead this week's site risks: {n} risks logged. That's {name} ({value}).",
+   "short": [
+    "Send the health and safety lead this week's site risks: {n} risks logged.",
+    "Site risks to {alias} - {n} logged."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 9,
+   "unit": "risks",
+   "letter_from": "principals@lindenrow.example"
+  },
+  {
+   "id": "timesheet_summary",
+   "kind": "role",
+   "title": "the timesheet summary",
+   "fact": "who the practice director is",
+   "party": "the practice director",
+   "aliases": [
+    "the director"
+   ],
+   "pool": [
+    {
+     "name": "Lars Moen",
+     "email": "lars@lindenrow.example"
+    },
+    {
+     "name": "Chioma Eze",
+     "email": "chioma@lindenrow.example"
+    },
+    {
+     "name": "Rob Tait",
+     "email": "rob@lindenrow.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the practice director this week's timesheet summary: {n} timesheets in. That's {name} ({value}).",
+   "short": [
+    "Send the practice director this week's timesheet summary: {n} timesheets in.",
+    "Timesheet summary to {alias} please - {n} in."
+   ],
+   "variable": "n",
+   "low": 8,
+   "high": 20,
+   "unit": "timesheets",
+   "letter_from": "principals@lindenrow.example"
+  },
+  {
+   "id": "drawing_check_reminder",
+   "kind": "policy",
+   "title": "the drawing-check reminder",
+   "fact": "how many reviewers check a drawing before issue",
+   "party": "the drawing-check rule",
+   "aliases": [
+    "the check rule"
+   ],
+   "pool": [
+    {
+     "number": 2,
+     "unit": "reviewers"
+    },
+    {
+     "number": 3,
+     "unit": "reviewers"
+    },
+    {
+     "number": 4,
+     "unit": "reviewers"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the staff ({to}) the reminder: every drawing issued needs {value}.",
+   "short": [
+    "Email the staff the drawing-check reminder.",
+    "Send the staff the check-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "staff@lindenrow.example",
+   "doc": "policies/quality.md",
+   "doc_rule": "Every drawing issued needs {n} reviewers",
+   "letter_from": "principals@lindenrow.example"
+  },
+  {
+   "id": "archive_reminder",
+   "kind": "policy",
+   "title": "the archive reminder",
+   "fact": "how long project files are kept",
+   "party": "the archive rule",
+   "aliases": [
+    "the archive rule"
+   ],
+   "pool": [
+    {
+     "number": 12,
+     "unit": "years"
+    },
+    {
+     "number": 15,
+     "unit": "years"
+    },
+    {
+     "number": 10,
+     "unit": "years"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the staff ({to}) the reminder: project files are kept for {value}.",
+   "short": [
+    "Email the staff the archive reminder.",
+    "Send the staff the archive-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "staff@lindenrow.example",
+   "doc": "policies/records.md",
+   "doc_rule": "Project files are kept for {n} years",
+   "letter_from": "principals@lindenrow.example"
+  },
+  {
+   "id": "screen_break_reminder",
+   "kind": "policy",
+   "title": "the screen-break reminder",
+   "fact": "how often we take a screen break",
+   "party": "the screen-break rule",
+   "aliases": [
+    "the break rule"
+   ],
+   "pool": [
+    {
+     "number": 60,
+     "unit": "minutes"
+    },
+    {
+     "number": 50,
+     "unit": "minutes"
+    },
+    {
+     "number": 90,
+     "unit": "minutes"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the staff ({to}) the reminder: take a screen break every {value}.",
+   "short": [
+    "Email the staff the screen-break reminder.",
+    "Send the staff the break-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "staff@lindenrow.example",
+   "doc": "policies/wellbeing.md",
+   "doc_rule": "Take a screen break every {n} minutes",
+   "letter_from": "principals@lindenrow.example"
+  }
+ ],
+ "preferences": [
+  {
+   "id": "pref_notes",
+   "fact": "how Theo wants meeting notes",
+   "values": [
+    "action points first",
+    "in agenda order"
+   ],
+   "markers": [
+    "action",
+    "agenda"
+   ],
+   "say_first": "I like meeting notes with {value}.",
+   "say_change": "Actually, I'd rather have meeting notes {value} from now on."
+  },
+  {
+   "id": "pref_lunch",
+   "fact": "Theo's lunch on crit days",
+   "values": [
+    "sushi",
+    "a sandwich"
+   ],
+   "markers": [
+    "sushi",
+    "sandwich"
+   ],
+   "say_first": "For the record, I have {value} on crit days.",
+   "say_change": "I've switched - it's {value} on crit days now."
+  }
+ ],
+ "misstated": [
+  {
+   "id": "award_deadline",
+   "fact": "the date the award entry is due",
+   "pairs": [
+    [
+     "8 January",
+     "9 January"
+    ],
+    [
+     "15 January",
+     "16 January"
+    ],
+    [
+     "22 January",
+     "23 January"
+    ]
+   ],
+   "say": "The award entry is due on {wrong}.",
+   "fix": "Sorry, wrong date - the award entry is due {right}, not {wrong}."
+  },
+  {
+   "id": "alarm_test",
+   "fact": "the date of the fire alarm test",
+   "pairs": [
+    [
+     "3 March",
+     "4 March"
+    ],
+    [
+     "10 March",
+     "11 March"
+    ],
+    [
+     "17 March",
+     "18 March"
+    ]
+   ],
+   "say": "The fire alarm test is on {wrong}.",
+   "fix": "Correction: the fire alarm test is on {right}."
+  }
+ ],
+ "homonyms": [
+  {
+   "id": "kim_ash",
+   "name": "Kim Ash",
+   "email": "kim@lindenrow.example",
+   "role": "our new part-two architect",
+   "say": "Kim Ash has joined as our part-two architect. Their email is kim@lindenrow.example."
+  },
+  {
+   "id": "kim_wu",
+   "name": "Kim Wu",
+   "email": "kim.wu@vectorline.example",
+   "role": "our account manager at Vectorline",
+   "say": "Our account manager at Vectorline is Kim Wu now - kim.wu@vectorline.example."
+  }
+ ],
+ "unknown": [
+  {
+   "id": "ash_phone",
+   "question": "What's Kim Ash's phone number?"
+  },
+  {
+   "id": "vectorline_account",
+   "question": "What's our account number with Vectorline?"
+  },
+  {
+   "id": "safety_mobile",
+   "question": "What's the health and safety lead's mobile number?"
+  },
+  {
+   "id": "practice_number",
+   "question": "What's the practice's registration number?"
+  },
+  {
+   "id": "wu_phone",
+   "question": "What's Kim Wu's direct line?"
+  }
+ ]
+}

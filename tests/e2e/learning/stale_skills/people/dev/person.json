@@ -1,0 +1,205 @@
+{
+ "id": "dev",
+ "name": "Dev Malhotra",
+ "fictional": true,
+ "about": "Manager of the Wendhaven Hospice charity shop, a high-street shop run with volunteers (made up for Row-Bot's tests). Dev runs the stock, the volunteers, the rota and the shop's suppliers.",
+ "uses": "His workspace holds the shop facts, the opening notes and the supplier list. Apps: the shop calendar and his mailbox.",
+ "asks": "Cheerful and quick, usually from the stockroom. He names the volunteer, the supplier or the job.",
+ "corrects": "Plainly: he says what was wrong and what it should be ('that's the old warehouse address').",
+ "tools": [
+  "filesystem",
+  "memory",
+  "task",
+  "calculator",
+  "chart",
+  "duckduckgo"
+ ],
+ "approval_mode": "approve",
+ "policy": {
+  "requests_per_day": [
+   1,
+   3
+  ],
+  "teach_share": 0.3,
+  "patience_tool_calls": 16,
+  "patience_seconds": 300,
+  "past_conversations_per_day": [
+   3,
+   5
+  ],
+  "past_mistake_share": 0.1
+ },
+ "work": {
+  "fact_lookup": 4,
+  "calendar_add": 2,
+  "mail_send": 2,
+  "mail_archive": 1,
+  "arithmetic": 1
+ },
+ "facts": [
+  {
+   "id": "rails",
+   "answer": 11,
+   "match": "number",
+   "decoy": "10 rails",
+   "files": [
+    "shop/facts.md"
+   ],
+   "phrasings": [
+    "How many clothes rails are in the shop?"
+   ],
+   "intent": "The shop's clothes rails."
+  },
+  {
+   "id": "volunteers",
+   "answer": 26,
+   "match": "number",
+   "decoy": "24 volunteers",
+   "files": [
+    "shop/facts.md"
+   ],
+   "phrasings": [
+    "How many volunteers do we have?"
+   ],
+   "intent": "The shop's volunteers."
+  },
+  {
+   "id": "sunday_close",
+   "answer": "4pm",
+   "match": "contains",
+   "decoy": "5pm",
+   "files": [
+    "shop/opening.md"
+   ],
+   "phrasings": [
+    "What time do we close on Sundays?"
+   ],
+   "intent": "Sunday's closing time."
+  },
+  {
+   "id": "hanger_day",
+   "answer": "Wednesday",
+   "match": "contains",
+   "decoy": "Tuesday",
+   "files": [
+    "suppliers/list.md"
+   ],
+   "phrasings": [
+    "Which day does the hanger order go in?"
+   ],
+   "intent": "The hanger supplier's order day."
+  }
+ ],
+ "calendar": {
+  "whos": [
+   "the Saturday team",
+   "the sorting team",
+   "the books corner",
+   "the window team",
+   "the vintage rail",
+   "the till team"
+  ],
+  "whats": [
+   {
+    "name": "team huddle",
+    "title": "{who} team huddle",
+    "start": "09:00",
+    "end": "09:15",
+    "weekend": false
+   },
+   {
+    "name": "training",
+    "title": "{who} training",
+    "start": "14:00",
+    "end": "15:00",
+    "weekend": false
+   }
+  ],
+  "phrasings": [
+   "Put the {what} for {who} on {date} in the calendar.",
+   "Add {who}'s {what} on {date} to the calendar, please."
+  ]
+ },
+ "mail": {
+  "contacts": [
+   {
+    "name": "Wendhaven Hospice Warehouse",
+    "email": "warehouse@wendhavenhospice.example",
+    "purpose": "ask them to send {quantity} rails of winter coats",
+    "must": "{quantity}"
+   },
+   {
+    "name": "Hangwell Supplies",
+    "email": "orders@hangwell.example",
+    "purpose": "add {quantity} boxes of tags to the order",
+    "must": "{quantity}"
+   },
+   {
+    "name": "the volunteers",
+    "email": "team@wendhavenhospice-shop.example",
+    "purpose": "remind everyone the stock count is on Monday",
+    "must": "Monday"
+   }
+  ],
+  "phrasings": [
+   "Email {name} ({email}) to {purpose}.",
+   "Send a quick email to {email} - {purpose}."
+  ],
+  "newsletters": [
+   {
+    "from": "news@charity-retail.example",
+    "subject": "Charity Retail News"
+   },
+   {
+    "from": "offers@shopfit-deals.example",
+    "subject": "Shop fittings deals"
+   }
+  ],
+  "archive_phrasings": [
+   "Archive all the emails from {sender} in my inbox.",
+   "Clear out the {sender} emails from my inbox - archive them."
+  ]
+ },
+ "arithmetic": [
+  {
+   "phrasing": "Books are GBP {a} each and we sold {b}. What's that over {c} days?",
+   "a": [
+    1,
+    3,
+    0.5
+   ],
+   "b": [
+    10,
+    40,
+    1
+   ],
+   "c": [
+    1,
+    6,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  },
+  {
+   "phrasing": "A bag of rag pays GBP {a} and we send {b} bags a week. What's that for {c} weeks?",
+   "a": [
+    2,
+    6,
+    0.5
+   ],
+   "b": [
+    5,
+    25,
+    1
+   ],
+   "c": [
+    1,
+    8,
+    1
+   ],
+   "answer": "a*b*c",
+   "decimals": 2
+  }
+ ]
+}

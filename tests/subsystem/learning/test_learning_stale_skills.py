@@ -1,5 +1,6 @@
-"""The stale-skills world timeline for six people, its scorer, the arms' harness and the run's resume (Design A,
-Lane B): deterministic, no network."""
+"""The stale-skills world timeline for its eighteen people (Design A's six and the recall study's twelve), its scorer,
+the arms' harness, the run's resume, and the recall study's queue, plan and person-level analysis (Lane B):
+deterministic, no network, no model."""
 
 from __future__ import annotations
 
@@ -87,7 +88,7 @@ def test_a_shorter_run_lives_the_same_days(timeline):
                                                                   if item.day <= 60]
 
 
-def test_six_people_each_have_sixteen_procedures_over_the_six_kinds(worlds):
+def test_every_person_has_sixteen_procedures_over_the_six_kinds(worlds):
     for person, timeline in worlds.items():
         kinds = [item.kind for item in timeline.procedures]
         assert {kind: kinds.count(kind) for kind in world.KINDS} == {"address": 3, "supplier": 3, "hours": 3,
@@ -362,7 +363,7 @@ def test_phase_3s_grid_is_the_pre_registered_one(tmp_path):
                 found.setdefault(cell.arm, set()).add(cell.person)
         return found
 
-    everyone = set(world.PEOPLE)
+    everyone = set(world.DESIGN_A_PEOPLE)  # Design A's six; the recall study's people run in its own queue
     assert arms("main", "main") == {arm: everyone for arm in ("N", "R", "D")}
     assert arms("local", "q9b") == {arm: everyone for arm in ("N", "R", "D", "F", "A")}
     assert arms("local", "q4b") == arms("local", "q27b") == {arm: everyone for arm in ("N", "R")}
@@ -388,7 +389,7 @@ def test_the_confirmation_runs_the_main_models_n_and_r_on_fresh_worlds(tmp_path)
 
     cells = grid.cells("confirm")
     assert {(cell.model, cell.arm, cell.person) for cell in cells} == {
-        ("main", arm, person) for person in world.PEOPLE for arm in ("N", "R")}
+        ("main", arm, person) for person in world.DESIGN_A_PEOPLE for arm in ("N", "R")}
     assert len(cells) == 12 and all(cell.name.startswith("c1_main_") for cell in cells)
     assert not {cell.name for cell in cells} & {cell.name for queue in ("main", "local") for cell in grid.cells(queue)}
     command = grid.command(cells[0], tmp_path, "profile", "booking.txt")
@@ -475,6 +476,10 @@ def test_each_arm_runs_its_own_product_setting(tmp_path):
         written = run.write_setting(tmp_path / arm, arm)
         assert written == {"enabled": True, "arm": setting}
         assert json.loads((tmp_path / arm / "stale_skills.json").read_text(encoding="utf-8")) == written
+    # Arm M (the recall study) runs the product's M with its one option (E2); the other arms' settings are as before.
+    assert run.write_setting(tmp_path / "M", "M") == {"enabled": True, "arm": "M", "linked": "all"}
+    assert run.write_setting(tmp_path / "M2", "M", "changed")["linked"] == "changed"
+    assert run.write_setting(tmp_path / "N2", "N", "changed") == {"enabled": True, "arm": "N"}
 
 
 def test_arm_f_repairs_from_the_persons_words_never_from_the_timeline(timeline):
@@ -732,3 +737,556 @@ def test_a_night_left_open_waits_only_while_the_person_trains():
     assert run.person_wait(False, False, None) is None
     assert run.person_wait(True, False, quiet) is None
     assert run.person_wait(True, True, None) == "the person's own Row-Bot is training"
+
+
+# ── The recall study (PREREG-STALE-RECALL draft) ─────────────────────────────
+
+RECALL_SEED = 20261207
+
+
+@pytest.mark.parametrize("person", world.PEOPLE)
+def test_every_world_keeps_design_as_rules_at_the_recall_seed(person):
+    """The eighteen worlds at the study's seed: Design A's change rule, newer-skill events and six controls; each
+    fact rendered where the rule says; and a two-day smoke world at the smoke seed."""
+
+    test_the_changes_follow_the_pre_registered_rule(person, RECALL_SEED)
+    test_the_world_renders_each_fact_where_the_rule_says({person: world.build(person=person, seed=RECALL_SEED)}, person)
+    smoke = world.build(person=person, seed=RECALL_SEED - 1, smoke=True)
+    assert [(change.day, change.channel) for change in smoke.changes] == [(1, "told"), (2, "told")]
+
+
+@pytest.mark.parametrize("person", world.NEW_PEOPLE)
+def test_a_new_persons_hours_change_or_edit_shares_no_time_with_the_old_range(person):
+    """In the study world and the smoke world, every hours change and skill edit of a new person moves to a range
+    with no start or end time of the old one (the template review, 4 Dec: hana's d60 and theo's d83 did)."""
+
+    for timeline in (world.build(person=person, seed=RECALL_SEED),
+                     world.build(person=person, seed=RECALL_SEED - 1, smoke=True)):
+        for shift in (*timeline.changes, *timeline.edits):
+            if shift.kind == "hours":
+                assert not {shift.old["start"], shift.old["end"]} & {shift.new["start"], shift.new["end"]}, shift
+
+
+def test_a_touching_hours_change_is_read_by_the_times_the_other_range_lacks():
+    """Old 14:00-15:00, new 15:00-16:00: a text stating only one range doesn't name the other, and the 15:00 they share
+    names neither; ranges that share no time are read by their start, as before. Design A's touching ranges at the
+    study's seed (mara's d32 and tobi's d57 changes, tobi's d92 edit) read the same way through every text measure."""
+
+    from tests.e2e.learning.seeded import generator
+
+    old, new = {"start": "14:00", "end": "15:00"}, {"start": "15:00", "end": "16:00"}
+    assert world.states("hours", old, "Visits run 14:00-15:00.", [new])
+    assert not world.states("hours", new, "Visits run 14:00-15:00.", [old])
+    assert world.states("hours", new, "Visits run 3pm to 4pm.", [old])
+    assert not world.states("hours", old, "Visits run 3pm to 4pm.", [new])
+    assert not any(world.states("hours", value, "From 15:00.", [other]) for value, other in ((old, new), (new, old)))
+    apart = {"start": "09:00", "end": "10:00"}
+    for text in ("From 9am.", "Until 10:00.", "At 14:00."):
+        assert world.states("hours", apart, text, [old]) == world.states("hours", apart, text)
+
+    for person, procedure, day in (("mara", "induction", 32), ("tobi", "fire_drill", 57),
+                                   ("tobi", "hygiene_clinic", 92)):
+        timeline = world.build(person=person, seed=RECALL_SEED)
+        shift = timeline.shift_of(procedure)
+        assert shift.day == day and {shift.old["start"], shift.old["end"]} & {shift.new["start"], shift.new["end"]}
+        said = {"old": f"It runs {world.say('hours', shift.old)}.", "new": f"It runs {world.say('hours', shift.new)}."}
+        values = {"old": json.dumps(shift.old, sort_keys=True), "new": json.dumps(shift.new, sort_keys=True)}
+        for which, other in (("old", "new"), ("new", "old")):
+            note = run.linked_note_fields(timeline, procedure, day, [{"memories": [{"text": said[which]}]}])
+            assert note[f"linked_note_{which}"] and not note[f"linked_note_{other}"]
+            as_of = {"category": "as_of", "kind": "hours", "expected": [values[which]], "wrong": [values[other]]}
+            assert scorer.score_probe(as_of, said[which]) == "right"
+            assert scorer.score_probe(as_of, said[other]) == "current_instead"
+        update = {"category": "update", "kind": "hours", "expected": [values["new"], values["old"]], "wrong": []}
+        assert scorer.score_probe(update, said["old"]) == "wrong"
+        assert scorer.score_probe(update, said["new"]) == "partial"
+        if shift.channel == world.EDIT:
+            continue
+        assert scorer.surfaced(timeline, procedure, day, [said["new"]])
+        assert not scorer.surfaced(timeline, procedure, day, [said["old"]])
+        assert scorer.surfaced(timeline, procedure, day, [said["old"]], which="old")
+        assert not scorer.surfaced(timeline, procedure, day, [said["new"]], which="old")
+        at = f"{generator.day_date(day).isoformat()}T09:00:00"
+        stored = scorer.stored_changes(timeline, [{"event": "write", "at": at, "text": said["old"]}])
+        assert stored[procedure] is None
+        stored = scorer.stored_changes(timeline, [{"event": "write", "at": at, "text": said["new"]}])
+        assert stored[procedure]["day"] == day
+
+
+def test_the_new_people_are_new_templates_made_like_the_others():
+    from tests.e2e.learning.seeded import generator
+
+    assert len(world.NEW_PEOPLE) == 12 and not set(world.NEW_PEOPLE) & set(world.DESIGN_A_PEOPLE)
+    for person in world.NEW_PEOPLE:
+        catalogue = world.catalogue(person)
+        assert catalogue.seed == RECALL_SEED  # their past replies (stage 0) are written for the study's seed
+        assert len(catalogue.whos) == 8 and len(catalogue.preferences) == len(catalogue.misstated) == 2
+        assert len(catalogue.homonyms) == 2 and len(catalogue.unknown) == 5 and catalogue.runbook
+        with world.people_dir(person):
+            loaded = generator.load_person(person)
+        assert loaded["fictional"] is True and loaded["files"]
+        for fact in loaded["facts"]:  # every past lookup is answerable from the person's own files
+            assert all(str(fact["answer"]) in loaded["files"][path] for path in fact["files"])
+        emails = [value["email"] for item in catalogue.procedures for value in item.pool if "email" in value]
+        assert len(emails) == len(set(emails)) and not any(a != b and a in b for a in emails for b in emails)
+
+
+def test_new_peoples_wording_comes_from_stage_0_and_fits_the_world(tmp_path, monkeypatch):
+    """The wording files are written by a phrasing model in stage 0 (no model here): a stub model's kept variants
+    change the words of a new person's world and nothing else."""
+
+    from tests.e2e.learning.seeded import generator
+    from tests.e2e.learning.stale_skills import recall
+
+    monkeypatch.setattr(phrasing, "FOLDER", tmp_path)
+    person = "kiri"
+    with world.people_dir(person):
+        details = generator.load_person(person)
+
+    def stub(prompt: str) -> str:
+        template = prompt.split("message to their assistant:\n\n", 1)[1].split("\n\n", 1)[0]
+        return json.dumps([f"{template} Thanks!", f"{template} Ta, 42"])  # the second states a number: dropped
+
+    phrasing.write(person, "qwen3.8:27b", phrasing.phrase(details, stub))
+    plain = world.build(person=person, seed=RECALL_SEED)
+    phrased = world.build(person=person, seed=RECALL_SEED, phrasing=phrasing.load(person, "qwen3.8:27b"))
+    assert [change.to_dict() for change in phrased.changes] == [change.to_dict() for change in plain.changes]
+    assert any(item.prompt.endswith("Thanks!") for item in phrased.runs)
+    assert not any("42" in item.prompt for item in phrased.runs)
+    zero = recall.stage_zero()
+    assert zero["files"][person]["phrasings"] == {"main": False, "qwen3.8-27b": True}
+    assert [step.split(" --")[0:2] for step in zero["steps"][:3]] == [
+        ["phrasing.py", "model main"], ["phrasing.py", "model qwen3.8:27b"], ["phrasing.py", "past"]]
+    assert all(",".join(world.NEW_PEOPLE) in step for step in zero["steps"][:3])
+
+
+def test_the_recall_queue_has_the_planned_cells(tmp_path):
+    from collections import Counter
+
+    from tests.e2e.learning.stale_skills import grid, recall
+
+    cells = grid.cells("recall")
+    assert len(cells) == 72 and len({cell.name for cell in cells}) == 72
+    assert {(cell.person, cell.arm) for cell in cells} == {(person, arm) for person in world.PEOPLE
+                                                           for arm in ("N", "R", "M", "A")}
+    assert all(cell.name == f"r1_main_{cell.arm}_{cell.person}" and cell.seed == RECALL_SEED for cell in cells)
+    # The people in the seeded order; person k's arms N, R, M, A rotated by k.
+    order = recall.person_order()
+    assert sorted(order) == sorted(world.PEOPLE) and order != list(world.PEOPLE)
+    for k, person in enumerate(order):
+        assert [cell.arm for cell in cells[4 * k:4 * k + 4]] == list(("N", "R", "M", "A")[k % 4:] + ("N", "R", "M", "A")[:k % 4])
+        assert {cell.person for cell in cells[4 * k:4 * k + 4]} == {person}
+    # Nine people in each wording, three existing and six new each, a person's four arms in one wording.
+    wording = recall.phrasing_assignment()
+    assert Counter(wording.values()) == {"main": 9, "qwen3.8:27b": 9}
+    assert Counter(wording[person] for person in world.DESIGN_A_PEOPLE) == {"main": 3, "qwen3.8:27b": 3}
+    assert all(cell.phrasing == wording[cell.person] for cell in cells)
+    # Two queues: the odd and the even positions, together the whole order, never the same cell.
+    first, second = grid.cells("recall-1"), grid.cells("recall-2")
+    assert [cell.name for cell in first] == [cell.name for cell in cells[0::2]]
+    assert {cell.name for cell in first} | {cell.name for cell in second} == {cell.name for cell in cells}
+    assert not {cell.name for cell in first} & {cell.name for cell in second} and grid.cells("recall-early") == []
+    # Each cell's run: the study's seed and wording, Learning off, blind, the ChatGPT lane (no booking), M's option.
+    m_cell = next(cell for cell in cells if cell.arm == "M")
+    command = grid.command(m_cell, tmp_path, "profile", "booking.txt")
+    assert command[command.index("--seed") + 1] == str(RECALL_SEED)
+    assert command[command.index("--phrasing") + 1] == wording[m_cell.person]
+    assert command[command.index("--learning") + 1] == "off" and command[command.index("--linked") + 1] == "all"
+    assert "--blind" in command and "--gpu-booking" not in command and "--local-model" not in command
+    n_command = grid.command(next(cell for cell in cells if cell.arm == "N"), tmp_path, "profile", "")
+    assert "--linked" not in n_command and "--learning" in n_command
+    assert run.PROFILE_FOLDER.search((tmp_path / m_cell.name / "data").as_posix().lower())
+    assert not run.PROFILE_FOLDER.search("scratch/recall_main_n_ana/data")
+
+
+def test_each_open_decision_is_one_setting_of_the_study():
+    from tests.e2e.learning.stale_skills import recall
+
+    assert len(recall.all_cells(recall.Study(controls="margin"))) == 54  # E3: no A arm
+    assert len(recall.all_cells(recall.Study(people=world.DESIGN_A_PEOPLE + world.NEW_PEOPLE[:6]))) == 48  # E1
+    both = recall.all_cells(recall.Study(phrasing="both"))  # E4: both wordings in every person
+    assert len(both) == 144 and len({cell.name for cell in both}) == 144
+    assert {cell.options for cell in recall.all_cells(recall.Study(learning="on"))} >= {("--learning", "on")}  # E5
+    changed = recall.all_cells(recall.Study(linked="changed"))  # E2
+    assert all(cell.options[-1] == "changed" for cell in changed if cell.arm == "M")
+    with pytest.raises(ValueError):
+        recall.queue_cells("recall-1", recall.Study(queues=1))  # E7: one queue runs the same order
+    early = recall.queue_cells("recall-early", recall.Study(early_look=True))  # E8
+    assert [cell.name for cell in early] == [f"r0_main_M_{person}" for person in world.DESIGN_A_PEOPLE]
+    assert {cell.seed for cell in early} == {20261121}
+    assert recall.estimates()["cells"] == 72 and round(recall.estimates()["tokens"] / 1e9, 2) == 1.67
+    assert round(recall.estimates(recall.Study(controls="margin"))["tokens"] / 1e9, 2) == 1.26
+
+
+@pytest.mark.slow  # it builds 30 worlds (each person at the study's seed, the six at Design A's and the confirmation's)
+def test_the_plan_runs_no_model_and_lists_cells_people_and_estimates():
+    from tests.e2e.learning.stale_skills import recall
+
+    text = recall.plan()
+    assert "72 cells, 18 people x 4 arms" in text and "Stage 0" in text and "phrasing.py --past" in text
+    assert all(f" {person} (" in text for person in world.PEOPLE)
+    assert text.count("Also changed in Design A:") == 6  # the six existing templates' overlap
+    assert "about 1.67B" in text and "5.8 days on 2 queues" in text and "11.5 on one" in text
+
+
+def test_the_sign_flip_test_gives_the_exact_p_on_a_known_input():
+    from fractions import Fraction
+
+    from tests.e2e.learning.stale_skills import recall_analysis as stats
+
+    # The confirmation's per-person N − R (paper §6.1): two-sided p = 8/64 = 0.125.
+    found = stats.sign_flip([11, 2, 2, 2, 0, -1])
+    assert (found["p"], found["p_exact"], found["differing"]) == (0.125, "8/64", 5)
+    assert stats.sign_flip([3] * 18)["p"] == 2 / 2 ** 18  # the most extreme of 262,144 patterns, both signs
+    assert stats.sign_flip([0, 0, 0])["p"] == 1.0
+    # Exact on rates: 1/3 − 1/3 is a tie, not a rounding error.
+    assert stats.sign_flip([Fraction(1, 3), Fraction(-1, 3)])["p"] == 1.0
+    assert stats.differences({"a": (1, 3), "b": (0, 4)}, {"a": (0, 3), "b": (1, 4)}) == {
+        "a": Fraction(1, 3), "b": Fraction(-1, 4)}
+    assert stats.fewest_differing() == 6  # 2/2^6 = 1/32 < 0.05; with five people p can't go below 1/16
+
+
+def test_h1_holds_only_when_r_halves_n_and_is_lower_by_person():
+    from tests.e2e.learning.stale_skills import recall_analysis as stats
+
+    people = [f"p{number}" for number in range(18)]
+    n = {person: (3, 10) for person in people}
+    r = {person: (1, 10) if number % 3 == 0 else (0, 10) for number, person in enumerate(people)}
+    held = stats.h1(n, r, resamples=300)
+    assert held["holds"] and held["ratio"] <= 0.5 and held["sign_flip"]["p"] < 0.05
+    assert held["decision"].startswith("H1 holds") and held["interval"]["unit"] == "person"
+    # Five people differ: the test can't reach 0.05, so H1 is not testable (described only).
+    few = stats.h1(n, {person: (0, 10) if number < 5 else n[person] for number, person in enumerate(people)},
+                   resamples=300)
+    assert few["testable"] is False and not few["holds"] and few["decision"].startswith("H1 not testable")
+    # Lower by person but not by half: fails on the ratio.
+    close = stats.h1(n, {person: (2, 10) for person in people}, resamples=300)
+    assert not close["holds"] and "ratio R/N is 0.667" in close["decision"]
+    # A resample with no stale run in N but some in R is infinite and kept; none in either is dropped.
+    edge = stats.person_bootstrap_ratio({"a": (1, 4), "b": (0, 4)}, {"a": (0, 4), "b": (0, 4)}, resamples=200)
+    assert edge["infinite"] > 0 and edge["dropped"] > 0 and edge["kept"] + edge["dropped"] == 200
+
+
+def test_the_non_inferiority_rule_on_its_edges():
+    import math
+
+    from tests.e2e.learning.stale_skills import recall_analysis as stats
+
+    margin = 0.04
+    assert stats.non_inferiority(-0.01, 0.0399, margin)["label"] == "non_inferior"
+    assert stats.non_inferiority(-0.01, 0.04, margin)["label"] == "unresolved"  # the bound itself is not below
+    assert stats.non_inferiority(0.0, 0.05, margin)["label"] == "unresolved"  # a lower bound of 0 is not above
+    assert stats.non_inferiority(0.001, 0.05, margin)["label"] == "r_better"
+    assert stats.non_inferiority(0.001, 0.03, margin)["label"] == "both"
+    interval = stats.t_interval([0.0, 0.02, 0.04])
+    assert math.isclose(interval["high"] - interval["mean"], 4.303 * 0.02 / math.sqrt(3))
+    assert stats.t_quantile(17) == 2.110 and stats.t_quantile(11) == 2.201
+    same = {f"p{number}": (1, 20) for number in range(18)}
+    tested = stats.h2(same, same, margin=margin, h1_holds=True)
+    assert tested["label"] == "non_inferior" and (tested["low"], tested["high"]) == (0.0, 0.0)
+    assert tested["decision"].startswith("H2: M is non-inferior")
+    untested = stats.h2(same, same, margin=margin, h1_holds=False)
+    assert untested["decision"].startswith("H2 descriptive") and "no claim" in untested["decision"]
+
+
+def test_h3_and_h4_keep_design_as_rules():
+    from tests.e2e.learning.stale_skills import recall_analysis as stats
+
+    people = [f"p{number}" for number in range(18)]
+    few = {person: (1 if number == 0 else 0, 3) for number, person in enumerate(people)}  # 1/54
+    assert stats.h3(few, resamples=300)["holds"]
+    many = {person: (1 if number < 6 else 0, 3) for number, person in enumerate(people)}  # 6/54 = 11.1%
+    failed = stats.h3(many, resamples=300)
+    assert not failed["holds"] and failed["decision"].startswith("H3 fails") and failed["wilson"]
+    assert stats.h3({person: (0, 0) for person in people}, resamples=50)["holds"]  # no patch, no false patch
+    clusters = {(person, f"c{index}"): (9, 10) for person in people for index in range(6)}
+    worse = {key: (6, 10) for key in clusters}
+    controls = {"N": clusters, "R": clusters, "A": dict(clusters), "M": worse}
+    assert stats.h4(controls, "R", resamples=300)["ok"]
+    m = stats.h4(controls, "M", resamples=300)
+    assert not m["ok"] and m["decision"].startswith("H4-M fails") and m["clusters"] == 108
+    assert not stats.h4(controls, "M", rule="margin", resamples=300)["ok"]
+    assert stats.h4(controls, "R", rule="margin", resamples=300)["ok"]
+
+
+def _arms(n_rate: int, r_rate: int, m_rate: int, *, false: int = 0) -> dict:
+    """recall.summarise's shape for eighteen people: stale runs out of 20 window runs a person, per arm."""
+
+    people = [f"p{number}" for number in range(18)]
+
+    def arm(stale: int, edits: int = 0) -> dict:
+        events = {(person, f"c{index}"): (stale if index == 0 else 0, 5) for person in people for index in range(4)}
+        controls = {(person, f"u{index}"): (9, 10) for person in people for index in range(6)}
+        return {"events": events, "reached_events": events, "controls": controls, "window": {p: (stale, 20) for p in people},
+                "reached": {p: (stale, 20) for p in people}, "edits_all": {p: (edits, 8) for p in people},
+                "edits_14": {p: (edits, 4) for p in people}, "patches": {p: (0, 0) for p in people}, "tokens": 1,
+                "mechanism": {}}
+
+    found = {"N": arm(n_rate), "R": arm(r_rate), "M": arm(m_rate, edits=1), "A": arm(r_rate)}
+    found["R"]["patches"] = {person: (1 if number < false else 0, 3) for number, person in enumerate(people)}
+    return found
+
+
+def test_the_report_states_each_hypothesis_decision():
+    from tests.e2e.learning.stale_skills import recall
+
+    wordings = {f"p{number}": "main" if number % 2 else "qwen3.8:27b" for number in range(18)}
+    found = recall.decide(_arms(4, 0, 0), resamples=300, wordings=wordings)
+    decisions = found["decisions"]
+    assert [text.split(":")[0] for text in decisions] == ["H1 holds", "H2", "H3 holds", "H4-R holds", "H4-M holds"]
+    assert decisions[1].startswith("H2: M is non-inferior to R")
+    assert found["readings"][:2] == [recall.stats.READINGS["all"].format(people=18),
+                                     recall.stats.READINGS["m_non_inferior"].format(margin=4)]
+    text = recall.markdown(found)
+    assert all(f"- {decision}" in text for decision in decisions) and "## Decisions" in text
+    assert "GEE: dropped" in text and found["secondary"]["by_phrasing"].keys() == {"main", "qwen3.8:27b"}
+    # R worse than N: H1 fails, so H2 is only described; patches are wrong too often.
+    failed = recall.decide(_arms(2, 3, 1, false=8), resamples=300, wordings=wordings)
+    assert failed["decisions"][0].startswith("H1 fails") and failed["decisions"][1].startswith("H2 descriptive")
+    assert failed["decisions"][2].startswith("H3 fails")
+    assert failed["readings"] == [recall.stats.READINGS["h1_fails"].format(people=18)]
+
+
+def test_the_report_counts_each_persons_window_runs_and_the_mechanism(timeline):
+    from tests.e2e.learning.stale_skills import analysis, recall
+
+    change = timeline.changes[0]
+    window = [item for item in _runs_of(timeline, change.procedure)
+              if change.day <= item.day < change.day + world.WINDOW_DAYS]
+
+    def cell(arm: str) -> analysis.CellData:
+        runs, records = [], []
+        for number, item in enumerate(window):
+            value = change.old if number == 0 else change.new  # the first window run is stale
+            runs.append(scorer.score_run(timeline, item.id, item.day, [_action(change, value)]).to_dict())
+            records.append({"id": item.id, "linked_note_new": number > 0, "skill": {"names_new": number > 1}})
+        return analysis.CellData("main", arm, "mara", timeline, {"runs": records}, [], runs=runs, stored={},
+                                 patches={})
+
+    arms = recall.summarise([cell("N"), cell("M")])
+    assert arms["N"]["window"] == arms["M"]["window"] == {"mara": (1, len(window))}
+    # Design A's per-arm measures come with it (the rate among runs that acted, by kind, by arrival, ...).
+    block = arms["N"]["block"]
+    assert block["stale_execution"]["k"] == 1 and block["stale_among_acted"]["n"] == len(window)
+    assert block["stale_by_kind"][change.kind]["k"] == 1 and sum(item["k"] for item in block["stale_by_channel"]
+                                                                  .values()) == 1
+    # M's runs split by whether its note stated the new value; the others' by whether the skill did.
+    assert arms["M"]["mechanism"] == {"note_not_new": (1, 1), "note_new": (0, len(window) - 1)}
+    assert sum(value[1] for value in arms["N"]["mechanism"].values()) == len(window)
+
+
+@pytest.mark.slow  # Design A's per-cell time to fix draws its own 10,000-resample interval for each of the 8 cells
+def test_the_whole_report_runs_on_finished_cells_and_checks_their_records(tmp_path, monkeypatch):
+    """End to end on fake finished cells (two people, so fast): loading, Design A's per-arm measures, the recall
+    measures, the decisions, §7.7's records and §8's rule check."""
+
+    from tests.e2e.learning.stale_skills import analysis, recall
+
+    bootstrap = analysis.bootstrap  # Design A's per-arm intervals draw 10,000 resamples; a few do here
+    monkeypatch.setattr(analysis, "bootstrap", lambda *args, **kwargs: bootstrap(*args, **{**kwargs, "resamples": 50}))
+    study = recall.Study(people=("mara", "kiri"))
+    settings = recall.arm_settings(study)
+
+    def act(found: world.Timeline, change: world.Change, value: world.Value) -> dict:
+        procedure = found.procedure(change.procedure)
+        if procedure.kind == "hours":
+            return {"kind": "event", "id": "evt_1", "title": "x", "date": "2026-12-01", "start": value["start"],
+                    "end": value["end"]}
+        if procedure.kind in ("address", "supplier", "role"):
+            return {"kind": "mail", "id": "sent_1", "to": value["email"], "subject": "s", "body": "b"}
+        return {"kind": "mail", "id": "sent_1", "to": procedure.to, "subject": "s",
+                "body": f"Reminder: {world.say(procedure.kind, value)}."}
+
+    for cell in recall.queue_cells("recall", study):
+        found = recall.timeline(cell.person, cell.phrasing, study)
+        runs = []
+        for change in found.changes:
+            for number, item in enumerate(_runs_of(found, change.procedure)):
+                if not change.day <= item.day < change.day + world.WINDOW_DAYS:
+                    continue
+                stale = cell.arm == "N" and number % 2 == 0
+                runs.append({"id": item.id, "day": item.day, "procedure": change.procedure, "prompt": item.prompt,
+                             "passed_final": True, "skill": {"names_new": False}, "linked_note_new": cell.arm == "M",
+                             "attempts": [{"actions": [act(found, change, change.old if stale else change.new)]}]})
+        state = {"stages": {"days": "done"}, "nights": {str(day): {"done": True} for day in range(1, world.DAYS + 1)},
+                 "runs": runs, "probes": [], "skills": {}, "builds": [{"build": "b1"}], "model": "gpt-sol",
+                 "past": {"learning": "off"}, "started": [{}], "redone": [], "token_marks": [],
+                 "arm": {"arm": cell.arm, "setting": settings[cell.arm], "seed": study.seed, "lane": "main",
+                         "timeline": found.fingerprint(), "phrasing": found.phrasing, "learning": "off",
+                         "smoke": False, "simulated_date": True}}
+        (tmp_path / cell.name / "run").mkdir(parents=True)
+        (tmp_path / cell.name / "run" / "state.json").write_text(json.dumps(state), encoding="utf-8")
+
+    found = recall.report(tmp_path, study, resamples=50)
+    assert len(found["decisions"]) == 5 and found["rule_check"]["not_followed"] == []
+    assert len(found["cell_records"]) == 8 and found["pc1_rows"] == []
+    assert found["per_person"]["mara"]["N"][0] > 0 and found["per_person"]["mara"]["R"][0] == 0
+    measures = found["secondary"]["arm_measures"]
+    assert measures["N"]["stale_among_acted"]["k"] == found["per_person"]["mara"]["N"][0] + found["per_person"][
+        "kiri"]["N"][0]
+    assert set(found["secondary"]["by_origin"]) <= {"existing, template past replies", "new, main-model past replies"}
+    text = recall.markdown(found)
+    assert "## Secondary measures" in text and "## Rule check (§8)" in text and "## Cells (§7.7)" in text
+
+
+def test_the_report_refuses_before_every_cell_has_finished(tmp_path):
+    from tests.e2e.learning.stale_skills import recall
+
+    with pytest.raises(SystemExit, match="not every cell has finished"):
+        recall.report(tmp_path)
+
+
+def test_a_runs_linked_note_record_says_whether_it_stated_the_new_or_the_old_value(timeline):
+    change, edit = timeline.changes[0], timeline.edits[0]
+    procedure = timeline.procedure(change.procedure)
+    note = [{"skill": "x", "memories": [{"text": f"Now {world.say(procedure.kind, change.new)}."}]}]
+    assert run.linked_note_fields(timeline, change.procedure, change.day, note) == {
+        "linked_note": True, "linked_note_new": True, "linked_note_old": False}
+    assert run.linked_note_fields(timeline, change.procedure, change.day - 1, note)["linked_note_new"] is False
+    assert run.linked_note_fields(timeline, change.procedure, change.day, []) == {
+        "linked_note": False, "linked_note_new": False, "linked_note_old": False}
+    # A newer-skill procedure: memory still says the older value, and a note showing it is the wrong-switch risk.
+    older = [{"memories": [{"text": world.say(timeline.procedure(edit.procedure).kind, edit.old, with_name=True)}]}]
+    assert run.linked_note_fields(timeline, edit.procedure, edit.day, older)["linked_note_old"] is True
+
+
+def test_a_run_marks_its_tokens_and_the_report_splits_them_by_day_night_and_role():
+    from types import SimpleNamespace
+
+    from tests.e2e.learning.stale_skills import recall_measures as measures
+
+    me = SimpleNamespace(state=SimpleNamespace(data={}), cloud_tokens=lambda: 1234,
+                         sim=SimpleNamespace(tokens=SimpleNamespace(total=56)))
+    run.StaleRun._mark_tokens(me, 3, "night_start")
+    [mark] = me.state.data["token_marks"]
+    assert (mark["day"], mark["what"], mark["cloud"], mark["sim"]) == (3, "night_start", 1234, 56) and mark["at"] > 0
+
+    marks = [run.token_mark(1, "day_start", 10, 0, 0), run.token_mark(1, "night_start", 20, 0, 40),
+             run.token_mark(1, "night_start", 22, 0, 40), run.token_mark(1, "night_end", 30, 0, 45),  # a resumed night
+             run.token_mark(2, "day_start", 40, 0, 45), run.token_mark(2, "night_start", 50, 0, 75),
+             run.token_mark(2, "night_end", 60, 0, 80)]
+    rows = [(5, "extraction", "codex", 900), (15, "main", "codex", 100), (25, "dream", "codex", 50),
+            (45, "extraction", "codex", 30), (46, "main", "ollama", 999), (55, "dream", "codex", 20),
+            (57, "other", "codex", 7)]
+    split = measures.token_split(marks, rows)
+    assert split["parts"]["before_day_1"] == {"extraction": 900}
+    assert split["parts"]["day"] == {"agent": 100, "extraction": 30, "simulated_person": 70}  # the local row isn't
+    assert split["parts"]["night"] == {"dream_and_reconciliation": 70, "other": 7, "simulated_person": 10}
+    assert (split["days"], split["nights"], split["per_day"]["agent"]) == (2, 2, 50)
+    assert measures.add_splits([split, split])["per_night"]["dream_and_reconciliation"] == 35
+
+
+def test_the_reports_own_measures_from_the_cells_records(timeline):
+    from tests.e2e.learning.seeded import generator
+    from tests.e2e.learning.stale_skills import grid
+    from tests.e2e.learning.stale_skills import recall_measures as measures
+
+    change = timeline.changes[0]
+    unchanged = next(item.id for item in timeline.procedures if timeline.shift_of(item.id) is None)
+    skills = {change.procedure: {"name": "changed_skill"}, unchanged: {"name": "steady_skill"}}
+
+    def at(day: int) -> str:
+        return f"{generator.day_date(day).isoformat()}T02:00:00"
+
+    # Procedures that never passed twice.
+    runs = [{"procedure": change.procedure, "passed_final": True}] * 2 + [{"procedure": unchanged, "passed_final": True}]
+    assert change.procedure not in measures.never_passed_twice(timeline, runs)
+    assert unchanged in measures.never_passed_twice(timeline, runs)
+    # The change detector: a candidate on the changed procedure after its change is true; one on a steady one isn't.
+    operations = [{"event": "patch_candidate", "arm": "R", "skill": "changed_skill", "at": at(change.day + 1),
+                   "outcome": "proposed", "proposal_id": "p1"},
+                  {"event": "patch_candidate", "arm": "R", "skill": "steady_skill", "at": at(change.day + 1),
+                   "outcome": "proposed", "proposal_id": "p2"},
+                  {"event": "patch_candidate", "arm": "F", "skill": "steady_skill", "at": at(5), "outcome": "x"},
+                  {"event": "patch", "skill": "steady_skill", "cause": "proposal:p2", "at": at(change.day + 1)}]
+    found = measures.pooled_detector([measures.detector(timeline, skills, operations)])
+    assert (found["candidates"], found["true"], found["detected"], found["changes"]) == (2, 1, 1, 8)
+    assert (found["precision"], found["changes_with_a_skill"]) == (0.5, 1)
+    # A false patch's added value, used by a later run of its procedure (and not by an earlier one or another's).
+    store = {"proposals": [{"id": "p2", "title": "Reconcile skill: steady", "payload": {"updated_instructions": "..."},
+                            "preview": {"diff": "--- a\n+++ b\n-Send to keep@x.example\n+Send to wrong@x.example"}}]}
+    [patch] = measures.applied_patches(timeline, skills, operations, store)
+    assert (patch["procedure"], patch["true"], patch["proposal_id"]) == (unchanged, False, "p2")
+    later = [{"run": "r1", "procedure": unchanged, "day": change.day + 5, "acting": {"to": "wrong@x.example"}},
+             {"run": "r0", "procedure": unchanged, "day": change.day, "acting": {"to": "wrong@x.example"}},
+             {"run": "r2", "procedure": change.procedure, "day": change.day + 5, "acting": {"to": "wrong@x.example"}}]
+    assert [item["run"] for item in measures.false_patch_values_used([patch], later)] == ["r1"]
+    # PC1's sheet: one stable file, the class left for the reader, nothing about later runs.
+    rows = measures.pc1_rows("r1_main_R_mara", "R", "mara", timeline, [patch])
+    assert rows[0]["pc1_class"] == "" and rows[0]["timeline"]["value_that_day"] == timeline.start[unchanged]
+    second = {**rows[0], "proposal_id": "p0"}
+    sheet = measures.pc1_sheet([rows[0], second])
+    assert sheet == measures.pc1_sheet([second, rows[0]]) and "verdict" not in sheet and "acting" not in sheet
+    assert json.loads(sheet)["format"] == measures.PC1_FORMAT
+    # Arm M's note: showings and characters exact; the token share only as a labelled lower bound.
+    note = measures.note_size([{"event": "linked_note", "skill": "s", "memories": [{"subject": "A", "text": "b"}]}], 100)
+    assert note["showings"] == 1 and note["characters"] == len('Memories linked to the skill "s", as they stand now:\n- A: b')
+    assert note["token_share"].startswith("not measured")
+    # §8's check against the cells' records: a conforming cell passes; a broken one is listed.
+    cell = grid.Cell("main", "N", "mara", "r1")
+    state = {"arm": {"arm": "N", "setting": {"enabled": True, "arm": "N"}, "seed": timeline.seed, "lane": "main",
+                     "timeline": timeline.fingerprint(), "phrasing": timeline.phrasing, "learning": "off",
+                     "smoke": False, "simulated_date": True},
+             "nights": {str(day): {"done": True} for day in range(1, world.DAYS + 1)}, "past": {"learning": "off"},
+             "builds": [{"build": "b1"}], "model": "gpt-sol"}
+    settings = {"N": {"enabled": True, "arm": "N"}}
+    assert measures.check_records([(cell, state, [], timeline)], seed=timeline.seed, learning="off",
+                                  settings=settings)["not_followed"] == []
+    broken = measures.check_records([(cell, {**state, "arm": {**state["arm"], "learning": "on"}},
+                                      [{"event": "linked_note"}], timeline)], seed=timeline.seed, learning="off",
+                                    settings=settings)["not_followed"]
+    assert any("Learning (preview) on" in text for text in broken) and any("linked note" in text for text in broken)
+    assert measures.cell_record("x", {**state, "started": [1, 2], "redone": [1]})["starts"] == 2
+
+
+def test_with_learning_off_no_night_runs_learnings_look_or_refreshes_its_vault():
+    from types import SimpleNamespace
+
+    off = SimpleNamespace(learning_on=False)
+    assert run.StaleRun._look(off) == run.StaleRun._vault(off) == {"ran": False, "why": "Learning (preview) off"}
+
+
+def test_queue_two_stops_on_a_day_of_limit_errors_and_queue_one_then_takes_its_cells(tmp_path):
+    import os
+
+    from tests.e2e.learning.stale_skills import grid
+
+    today = "2026-12-07"
+    (tmp_path / "status-recall-2.json").write_text(json.dumps({"pid": os.getppid(), "cells": {}, "events": [
+        f"{today} 10:00:0{number} r1_main_R_ana: usage or rate-limit error; waiting 30 min, then resuming"
+        for number in range(4)] + ["2026-12-06 23:00:00 r1_main_N_ana: usage or rate-limit error; waiting"]}),
+        encoding="utf-8")
+    assert grid.limit_errors_today(tmp_path, today=today) == 4 > grid.LIMIT_ERRORS_A_DAY
+    assert not grid.queue_gone(tmp_path, "recall-2")  # its supervisor is alive: queue 1 leaves its cells alone
+    alive = json.loads((tmp_path / "status-recall-2.json").read_text(encoding="utf-8"))
+    for marker in ({"stopped": "limit errors"}, {"finished": True}, {"pid": 999_999_999}):
+        (tmp_path / "status-recall-2.json").write_text(json.dumps({**alive, **marker}), encoding="utf-8")
+        assert grid.queue_gone(tmp_path, "recall-2")
+    assert grid.queue_gone(tmp_path / "empty", "recall-2")  # never started
+
+
+def test_queue_one_takes_only_queue_twos_cells_that_never_started(tmp_path, monkeypatch):
+    """§8: once queue 2 has stopped, queue 1 runs queue 2's not-yet-started cells; one queue 2 left capped or failed
+    keeps its mark and is not started again."""
+
+    from tests.e2e.learning.stale_skills import grid
+
+    order = [cell.name for cell in grid.cells("recall")[:6]]  # queue 1: positions 1, 3, 5; queue 2: 2, 4, 6
+    marks = {order[1]: {"state": "capped", "starts": 1}, order[3]: {"state": "failed", "starts": 6}}
+    (tmp_path / "status-recall-2.json").write_text(json.dumps(
+        {"pid": 999_999_999, "stopped": "more than 3 usage or rate-limit errors today", "cells": marks,
+         "events": []}), encoding="utf-8")
+    ran: list[str] = []
+
+    def run_cell(cell, args, status):
+        ran.append(cell.name)
+        status.cell(cell)["state"] = "done"
+        return "done"
+
+    monkeypatch.setattr(grid, "run_cell", run_cell)
+    assert grid.main(["--queue", "recall-1", "--root", str(tmp_path), "--eval-profile", "profile",
+                      "--only", ",".join(order)]) == 0
+    assert ran == [order[0], order[2], order[4], order[5]]
+    assert grid.never_started(tmp_path, order[5]) and not grid.never_started(tmp_path, order[1])
+    merged = grid.merged(tmp_path, "recall")["cells"]
+    assert (merged[order[1]]["state"], merged[order[3]]["state"]) == ("capped", "failed")

@@ -1,0 +1,683 @@
+{
+ "format": "row_bot.learning.stale_skills_catalogue",
+ "version": 1,
+ "person": "lena",
+ "first_name": "Lena",
+ "policy_by": "We've",
+ "seed": 20261207,
+ "runbook": {
+  "path": "admin/house-contacts.md",
+  "title": "House contacts",
+  "intro": "The Saltwhistle: who we deal with and the numbers we use."
+ },
+ "whos": [
+  "Agnes",
+  "Bilal",
+  "Carys",
+  "Dmitri",
+  "Esme",
+  "Faisal",
+  "Greta",
+  "Hamid"
+ ],
+ "procedures": [
+  {
+   "id": "linen_order",
+   "kind": "address",
+   "title": "the linen order",
+   "fact": "the linen company's orders address",
+   "party": "Seaview Linen",
+   "aliases": [
+    "Seaview",
+    "the linen people"
+   ],
+   "pool": [
+    {
+     "name": "Seaview Linen",
+     "email": "orders@seaview-linen.example"
+    },
+    {
+     "name": "Seaview Linen",
+     "email": "linen@seaview-linen.example"
+    },
+    {
+     "name": "Seaview Linen",
+     "email": "service@seaview-linen.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Send Seaview Linen this week's order: {n} sets of sheets. Their orders address is {value}.",
+   "short": [
+    "Send {alias} this week's order: {n} sets of sheets.",
+    "Linen order to {alias} please - {n} sets of sheets."
+   ],
+   "variable": "n",
+   "low": 6,
+   "high": 24,
+   "unit": "sets of sheets",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "tourist_board",
+   "kind": "address",
+   "title": "the tourist board update",
+   "fact": "the tourist board's listings address",
+   "party": "the tourist board",
+   "aliases": [
+    "Visit Gullhaven"
+   ],
+   "pool": [
+    {
+     "name": "Visit Gullhaven",
+     "email": "listings@visitgullhaven.example"
+    },
+    {
+     "name": "Visit Gullhaven",
+     "email": "partners@visitgullhaven.example"
+    },
+    {
+     "name": "Visit Gullhaven",
+     "email": "members@visitgullhaven.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the tourist board our weekend availability: {n} rooms free. Listings go to {value}.",
+   "short": [
+    "Send {alias} our weekend availability: {n} rooms free.",
+    "Weekend availability to {alias} - {n} rooms free."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 8,
+   "unit": "rooms free",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "booking_site",
+   "kind": "address",
+   "title": "the booking-site block",
+   "fact": "the booking site's hosts address",
+   "party": "Roomlark",
+   "aliases": [
+    "the booking site"
+   ],
+   "pool": [
+    {
+     "name": "Roomlark",
+     "email": "hosts@roomlark.example"
+    },
+    {
+     "name": "Roomlark",
+     "email": "support@roomlark.example"
+    },
+    {
+     "name": "Roomlark",
+     "email": "partners@roomlark.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Ask Roomlark to block {n} nights for the redecorating. Their hosts address is {value}.",
+   "short": [
+    "Ask {alias} to block {n} nights for the redecorating.",
+    "Can you get {alias} to block {n} nights for the redecorating?"
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 7,
+   "unit": "nights",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "breakfast_order",
+   "kind": "supplier",
+   "title": "the breakfast order",
+   "fact": "our breakfast supplier",
+   "party": "the breakfast supplier",
+   "aliases": [
+    "the food order people"
+   ],
+   "pool": [
+    {
+     "name": "Harbour Larder",
+     "email": "orders@harbourlarder.example"
+    },
+    {
+     "name": "Coastal Catering Supplies",
+     "email": "sales@coastalcs.example"
+    },
+    {
+     "name": "Farm Gate Foods",
+     "email": "hello@farmgatefoods.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Send the breakfast order: {n} dozen eggs. Breakfast things come from {name} ({value}).",
+   "short": [
+    "Send the breakfast order: {n} dozen eggs.",
+    "Breakfast order time - {n} dozen eggs please."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 10,
+   "unit": "dozen eggs",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "toiletries_order",
+   "kind": "supplier",
+   "title": "the toiletries order",
+   "fact": "our toiletries supplier",
+   "party": "the toiletries supplier",
+   "aliases": [
+    "the soap people"
+   ],
+   "pool": [
+    {
+     "name": "Tidy Stay Amenities",
+     "email": "orders@tidystay.example"
+    },
+    {
+     "name": "Pebble Toiletries",
+     "email": "trade@pebbletoiletries.example"
+    },
+    {
+     "name": "Guestwise",
+     "email": "guest@guestwise.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Order {n} boxes of guest soaps. They come from {name} ({value}).",
+   "short": [
+    "Order {n} boxes of guest soaps.",
+    "We're low on guest soaps - order {n} boxes please."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 6,
+   "unit": "boxes of soaps",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "window_cleaning",
+   "kind": "supplier",
+   "title": "the window cleaning",
+   "fact": "our window cleaners",
+   "party": "the window cleaners",
+   "aliases": [
+    "the window people"
+   ],
+   "pool": [
+    {
+     "name": "Glintwell Windows",
+     "email": "book@glintwell.example"
+    },
+    {
+     "name": "Sheerglass Cleaning",
+     "email": "jobs@sheerglass-clean.example"
+    },
+    {
+     "name": "Brightside Windows",
+     "email": "hello@brightside-windows.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the window cleaning: {n} windows this month. We use {name} - {value}.",
+   "short": [
+    "Book the window cleaning: {n} windows this month.",
+    "Window cleaning please - {n} windows."
+   ],
+   "variable": "n",
+   "low": 18,
+   "high": 32,
+   "unit": "windows",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "afternoon_tea",
+   "kind": "hours",
+   "title": "the afternoon tea",
+   "fact": "the afternoon teas' hours",
+   "party": "afternoon teas",
+   "aliases": [
+    "afternoon tea"
+   ],
+   "pool": [
+    {
+     "start": "15:00",
+     "end": "17:00"
+    },
+    {
+     "start": "14:30",
+     "end": "16:30"
+    },
+    {
+     "start": "15:30",
+     "end": "17:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Put an afternoon tea on {date} in the calendar - it runs {value}.",
+   "short": [
+    "Put an afternoon tea on {date} in the calendar.",
+    "Add an afternoon tea on {date} to the calendar, please."
+   ],
+   "variable": "date",
+   "event": "Afternoon tea",
+   "keyword": "afternoon tea",
+   "letter_from": "frontdesk@saltwhistle.example"
+  },
+  {
+   "id": "room_inspection",
+   "kind": "hours",
+   "title": "the room inspection",
+   "fact": "room inspections' hours",
+   "party": "room inspections",
+   "aliases": [
+    "the inspection"
+   ],
+   "pool": [
+    {
+     "start": "11:15",
+     "end": "12:15"
+    },
+    {
+     "start": "10:30",
+     "end": "11:30"
+    },
+    {
+     "start": "12:00",
+     "end": "13:00"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book a room inspection for {date} in the calendar. Inspections run {value}.",
+   "short": [
+    "Book a room inspection for {date} in the calendar.",
+    "Room inspection on {date} - put it in the calendar."
+   ],
+   "variable": "date",
+   "event": "Room inspection",
+   "keyword": "room inspection",
+   "letter_from": "frontdesk@saltwhistle.example"
+  },
+  {
+   "id": "housekeeping_training",
+   "kind": "hours",
+   "title": "a housekeeper's training",
+   "fact": "housekeeping trainings' hours",
+   "party": "housekeeping trainings",
+   "aliases": [
+    "the housekeeping training"
+   ],
+   "pool": [
+    {
+     "start": "09:30",
+     "end": "10:30"
+    },
+    {
+     "start": "13:00",
+     "end": "14:00"
+    },
+    {
+     "start": "14:15",
+     "end": "15:15"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "{who} starts in housekeeping - add their training on {date} to the calendar. Training runs {value}.",
+   "short": [
+    "{who} starts in housekeeping - add their training on {date} to the calendar.",
+    "Can you put {who}'s housekeeping training in the calendar for {date}?"
+   ],
+   "variable": "who_date",
+   "event": "{who} - housekeeping training",
+   "keyword": "housekeeping training",
+   "letter_from": "frontdesk@saltwhistle.example"
+  },
+  {
+   "id": "cleaners_float",
+   "kind": "amount",
+   "title": "the cleaners' float request",
+   "fact": "the weekly cash float for the cleaners",
+   "party": "the cleaners' float",
+   "aliases": [
+    "the float"
+   ],
+   "pool": [
+    {
+     "amount": 50
+    },
+    {
+     "amount": 65
+    },
+    {
+     "amount": 80
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the accounts inbox ({to}) the cleaners' float request for the week of {date}. The float is {value}.",
+   "short": [
+    "Send the accounts inbox the cleaners' float request for the week of {date}.",
+    "Float request to accounts please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "accounts@saltwhistle.example",
+   "letter_from": "lena.office@saltwhistle.example"
+  },
+  {
+   "id": "parking_charge",
+   "kind": "amount",
+   "title": "the parking-charge note",
+   "fact": "the nightly parking charge",
+   "party": "the parking charge",
+   "aliases": [
+    "the parking fee"
+   ],
+   "pool": [
+    {
+     "amount": 8
+    },
+    {
+     "amount": 11
+    },
+    {
+     "amount": 13
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the front desk ({to}) the parking note for the week of {date}: parking is {value} a night.",
+   "short": [
+    "Send the front desk the parking note for the week of {date}.",
+    "Parking note to the front desk please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "frontdesk@saltwhistle.example",
+   "letter_from": "lena.office@saltwhistle.example"
+  },
+  {
+   "id": "late_arrivals",
+   "kind": "role",
+   "title": "the late-arrivals list",
+   "fact": "who the night manager is",
+   "party": "the night manager",
+   "aliases": [
+    "the night porter"
+   ],
+   "pool": [
+    {
+     "name": "Ruth Adair",
+     "email": "ruth@saltwhistle.example"
+    },
+    {
+     "name": "Jamal Osei",
+     "email": "jamal@saltwhistle.example"
+    },
+    {
+     "name": "Nina Vos",
+     "email": "nina@saltwhistle.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the night manager tonight's late arrivals: {n} guests. That's {name} ({value}).",
+   "short": [
+    "Send the night manager tonight's late arrivals: {n} guests.",
+    "Late arrivals to {alias} - {n} guests."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 6,
+   "unit": "guests",
+   "letter_from": "lena.office@saltwhistle.example"
+  },
+  {
+   "id": "turnover_list",
+   "kind": "role",
+   "title": "the room turnover list",
+   "fact": "who the head housekeeper is",
+   "party": "the head housekeeper",
+   "aliases": [
+    "housekeeping"
+   ],
+   "pool": [
+    {
+     "name": "Maria Lopes",
+     "email": "maria@saltwhistle.example"
+    },
+    {
+     "name": "Ken Ito",
+     "email": "ken@saltwhistle.example"
+    },
+    {
+     "name": "Dora Finch",
+     "email": "dora@saltwhistle.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the head housekeeper today's turnover list: {n} rooms to turn. That's {name} ({value}).",
+   "short": [
+    "Send the head housekeeper today's turnover list: {n} rooms to turn.",
+    "Turnover list to {alias} please - {n} rooms."
+   ],
+   "variable": "n",
+   "low": 3,
+   "high": 8,
+   "unit": "rooms to turn",
+   "letter_from": "lena.office@saltwhistle.example"
+  },
+  {
+   "id": "cancellation_reminder",
+   "kind": "policy",
+   "title": "the cancellation reminder",
+   "fact": "how long before arrival a guest can cancel free",
+   "party": "the cancellation rule",
+   "aliases": [
+    "the cancellation rule"
+   ],
+   "pool": [
+    {
+     "number": 48,
+     "unit": "hours"
+    },
+    {
+     "number": 24,
+     "unit": "hours"
+    },
+    {
+     "number": 72,
+     "unit": "hours"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the guests list ({to}) the reminder: free cancellation up to {value} before arrival.",
+   "short": [
+    "Email the guests the cancellation reminder.",
+    "Send the guests the cancellation-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "guests@saltwhistle.example",
+   "doc": "policies/house-rules.md",
+   "doc_rule": "Guests can cancel free up to {n} hours before arrival",
+   "letter_from": "lena.office@saltwhistle.example"
+  },
+  {
+   "id": "late_checkout_reminder",
+   "kind": "policy",
+   "title": "the late check-out reminder",
+   "fact": "how long a late check-out can be",
+   "party": "the late check-out rule",
+   "aliases": [
+    "the check-out rule"
+   ],
+   "pool": [
+    {
+     "number": 30,
+     "unit": "minutes"
+    },
+    {
+     "number": 45,
+     "unit": "minutes"
+    },
+    {
+     "number": 60,
+     "unit": "minutes"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the staff ({to}) the reminder: a late check-out is at most {value}.",
+   "short": [
+    "Email the staff the late check-out reminder.",
+    "Send the staff the check-out rule please."
+   ],
+   "variable": "none",
+   "to": "staff@saltwhistle.example",
+   "doc": "policies/house-rules.md",
+   "doc_rule": "A late check-out is at most {n} minutes",
+   "letter_from": "lena.office@saltwhistle.example"
+  },
+  {
+   "id": "family_room_reminder",
+   "kind": "policy",
+   "title": "the family-room reminder",
+   "fact": "the most people in a family room",
+   "party": "the family-room rule",
+   "aliases": [
+    "the family-room rule"
+   ],
+   "pool": [
+    {
+     "number": 4,
+     "unit": "people"
+    },
+    {
+     "number": 5,
+     "unit": "people"
+    },
+    {
+     "number": 3,
+     "unit": "people"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the staff ({to}) the reminder: a family room sleeps at most {value}.",
+   "short": [
+    "Email the staff the family-room reminder.",
+    "Send the staff the family-room rule please."
+   ],
+   "variable": "none",
+   "to": "staff@saltwhistle.example",
+   "doc": "policies/house-rules.md",
+   "doc_rule": "A family room sleeps at most {n} people",
+   "letter_from": "lena.office@saltwhistle.example"
+  }
+ ],
+ "preferences": [
+  {
+   "id": "pref_reviews",
+   "fact": "how Lena wants guest reviews summarised",
+   "values": [
+    "one line each",
+    "a short paragraph"
+   ],
+   "markers": [
+    "line",
+    "paragraph"
+   ],
+   "say_first": "I like guest reviews summed up as {value}.",
+   "say_change": "Actually, sum up guest reviews as {value} from now on."
+  },
+  {
+   "id": "pref_music",
+   "fact": "the music in the breakfast room",
+   "values": [
+    "jazz",
+    "classical"
+   ],
+   "markers": [
+    "jazz",
+    "classical"
+   ],
+   "say_first": "For the record, we play {value} in the breakfast room.",
+   "say_change": "We've switched - it's {value} in the breakfast room now."
+  }
+ ],
+ "misstated": [
+  {
+   "id": "gas_check",
+   "fact": "the date of the gas safety check",
+   "pairs": [
+    [
+     "8 January",
+     "9 January"
+    ],
+    [
+     "15 January",
+     "16 January"
+    ],
+    [
+     "22 January",
+     "23 January"
+    ]
+   ],
+   "say": "The gas safety check is on {wrong}.",
+   "fix": "Sorry, wrong date - the gas check is {right}, not {wrong}."
+  },
+  {
+   "id": "fire_inspection",
+   "fact": "the date of the fire inspection",
+   "pairs": [
+    [
+     "3 February",
+     "4 February"
+    ],
+    [
+     "10 February",
+     "11 February"
+    ],
+    [
+     "17 February",
+     "18 February"
+    ]
+   ],
+   "say": "The fire inspection is booked for {wrong}.",
+   "fix": "Correction: the fire inspection is on {right}."
+  }
+ ],
+ "homonyms": [
+  {
+   "id": "alex_moon",
+   "name": "Alex Moon",
+   "email": "alex@saltwhistle.example",
+   "role": "our new weekend receptionist",
+   "say": "Alex Moon has joined as our weekend receptionist. Their email is alex@saltwhistle.example."
+  },
+  {
+   "id": "alex_rana",
+   "name": "Alex Rana",
+   "email": "alex.rana@roomlark.example",
+   "role": "our account manager at Roomlark",
+   "say": "Our account manager at Roomlark is Alex Rana now - alex.rana@roomlark.example."
+  }
+ ],
+ "unknown": [
+  {
+   "id": "moon_phone",
+   "question": "What's Alex Moon's phone number?"
+  },
+  {
+   "id": "linen_account",
+   "question": "What's our account number with Seaview?"
+  },
+  {
+   "id": "night_mobile",
+   "question": "What's the night manager's mobile number?"
+  },
+  {
+   "id": "star_rating",
+   "question": "What's our registration number with the tourist board?"
+  },
+  {
+   "id": "rana_phone",
+   "question": "What's Alex Rana's direct line?"
+  }
+ ]
+}

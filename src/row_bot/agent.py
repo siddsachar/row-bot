@@ -2194,6 +2194,11 @@ def _gather_turn_context_values(messages: list, *, shown_skill_ids: frozenset[st
             notes = [stale_skills.date_note(record.canonical_id) for record in [*stable_records, *turn_records]
                      if record.source == "manual"]
             fields.append(ContextField("skill_dates", "\n".join(note for note in notes if note)))
+        if stale_skills.arm_on("M"):
+            # Arm M (off by default): an active skill's linked memories as they stand now, no patch, no instruction.
+            notes = [stale_skills.linked_note(record.canonical_id) for record in [*stable_records, *turn_records]
+                     if record.source == "manual"]
+            fields.append(ContextField("skill_memories", "\n".join(note for note in notes if note)))
     except Exception:
         logger.debug("Turn skills skipped (non-fatal)", exc_info=True)
 

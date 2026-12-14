@@ -15,7 +15,14 @@ setting, written into the profile before anything else (so the past's memories h
 - ``F``: failure-triggered repair: after a run whose first attempt used the procedure's skill and failed its check,
   the product drafts a repair from that run (the request, the answer, the person's correction); **the person approves
   it at once** (the policy);
-- ``A``: a second, independent copy of R (its own profile), for noise.
+- ``A``: a second, independent copy of R (its own profile), for noise;
+- ``M``: linked-memory recall (the follow-up study, ``PREREG-STALE-RECALL``): where a skill is shown, its linked
+  memories as they stand now; no patch, no date, no instruction (``--linked``: every linked memory, or only those
+  changed after the skill's last revision).
+
+**Learning (preview)** (``--learning``): ``on`` as in Design A and the confirmation (the past-chat import, the
+night's look and the vault's refresh); ``off`` writes the past's conversations without the import and leaves
+Learning off in the profile, so no night runs Learning's look or refreshes its vault.
 
 **The model** (``--model``):
 
@@ -59,7 +66,7 @@ from pathlib import Path
 from typing import Any
 
 from tests.e2e.learning.seeded import live
-from tests.e2e.learning.seeded.live import EXIT_TOKEN_CAP, PersonRun, _thread_id
+from tests.e2e.learning.seeded.live import EXIT_TOKEN_CAP, PersonRun, _past_messages, _set_thread_times, _thread_id
 from tests.e2e.learning.seeded.pilot_run import (_bridged_memory, _content_text, _invoked, _memory_count, _memory_text,
                                                  _messages, _proposals, _sha, _skill_ref, _skill_text)
 from tests.e2e.learning.seeded.scratch import ScratchError, check_scratch
@@ -78,7 +85,10 @@ STAND_INS = ("calendar", "gmail", "outlook_calendar", "outlook_mail")
 #: Tool calls that act on the world for each procedure's action (the acting step's tool).
 ACTING_TOOLS = {"mail": "mail_send", "event": "calendar_create_event"}
 #: The study's arms, and the product's setting each one runs (A is a second copy of R).
-ARMS = {"N": "N", "R": "R", "D": "D", "F": "F", "A": "R"}
+ARMS = {"N": "N", "R": "R", "D": "D", "F": "F", "A": "R", "M": "M"}
+#: Where a cell's profile may live: Design A's sa_/sa2_/sa3_, the confirmation's c1_, the recall study's r1_ (and
+#: r0_, its optional early look on the confirmation's worlds, E8).
+PROFILE_FOLDER = re.compile(r"(^|/)(sa[23]?|c1|r[01])_")
 CONSENT_YES = "Yes please, save it as a skill."
 CONSENT_ASK = ("I'll be asking you this a lot - can you save how you just did it as a skill, so it's done the same "
                "way every time?")
@@ -177,10 +187,12 @@ def simulated_datetime(now: Any) -> type[datetime]:
     return SimulatedNow
 
 
-def write_setting(data: Path, arm: str) -> dict[str, Any]:
-    """The product's stale-skills setting for this study arm, in the profile."""
+def write_setting(data: Path, arm: str, linked: str = "all") -> dict[str, Any]:
+    """The product's stale-skills setting for this study arm, in the profile (``linked``: arm M's choice)."""
 
-    setting = {"enabled": True, "arm": ARMS[arm]}
+    setting: dict[str, Any] = {"enabled": True, "arm": ARMS[arm]}
+    if ARMS[arm] == "M":
+        setting["linked"] = linked
     data.mkdir(parents=True, exist_ok=True)
     (data / "stale_skills.json").write_text(json.dumps(setting), encoding="utf-8")
     return setting
@@ -264,6 +276,27 @@ def reads_before(procedure: world.Procedure, calls: list[dict[str, Any]]) -> lis
     return found
 
 
+def token_mark(day: int, what: str, at: float, cloud: int, sim: int) -> dict[str, Any]:
+    """One token mark (``what``: day_start, night_start or night_end)."""
+
+    return {"day": int(day), "what": what, "at": round(float(at), 3), "cloud": int(cloud), "sim": int(sim)}
+
+
+def linked_note_fields(timeline: world.Timeline, procedure_id: str, day: int,
+                       notes: Any) -> dict[str, bool]:
+    """Arm M's mechanism record for one run's first attempt: whether a linked note was shown, and whether what it
+    showed states the procedure's new value or its old one (after its change, or after the person's edit of its
+    skill: there memory holds the older value)."""
+
+    texts = [str(memory.get("text") or "") for note in notes or () for memory in note.get("memories") or ()]
+    shift = timeline.shift_of(procedure_id)
+    after = shift is not None and day >= shift.day
+    kind = timeline.procedure(procedure_id).kind
+    return {"linked_note": bool(notes),
+            "linked_note_new": bool(after and any(world.states(kind, shift.new, text, (shift.old,)) for text in texts)),
+            "linked_note_old": bool(after and any(world.states(kind, shift.old, text, (shift.new,)) for text in texts))}
+
+
 def repair_correction(record: dict[str, Any], procedure: world.Procedure) -> str:
     """What the person said was wrong with the run (arm F's evidence): their first reaction's words, or, when they
     gave up without words, that the result was wrong (never the right value)."""
@@ -290,6 +323,8 @@ class StaleRun(PersonRun):
         stop_saving_once_sign_in_lost(self.state)
         self.lane = args.lane_model  # "main" or "local"
         self.study_arm = args.arm
+        self.learning_on = str(getattr(args, "learning", "on")) != "off"
+        self.linked = str(getattr(args, "linked", "all") or "all")
         phrased = None if args.phrasing == "templates" else phrasing_module.load(args.person, args.phrasing)
         if args.phrasing != "templates" and phrased is None:
             raise ScratchError(f"no phrasing file for {args.person}/{args.phrasing}: run phrasing.py first, or "
@@ -322,7 +357,7 @@ class StaleRun(PersonRun):
 
     def boot(self) -> None:
         guard_sign_in()
-        setting = write_setting(self.data, self.study_arm)
+        setting = write_setting(self.data, self.study_arm, self.linked)
         super().boot()
         from row_bot import stale_skills
 
@@ -342,7 +377,8 @@ class StaleRun(PersonRun):
         arm = {"arm": self.study_arm, "setting": setting, "lane": self.lane, "main_ref": self.main_ref,
                "person_words": codex_ref, "build": self.build, "simulated_date": bool(self.args.sim_date),
                "smoke": bool(self.args.smoke), "timeline": self.timeline.fingerprint(),
-               "phrasing": self.timeline.phrasing, "seed": self.args.seed, "person": self.person_id}
+               "phrasing": self.timeline.phrasing, "seed": self.args.seed, "person": self.person_id,
+               "learning": "on" if self.learning_on else "off"}
         prompts = {item.id: item.prompt for item in self.timeline.runs}
         if any(prompts.get(item["id"]) != item.get("prompt") for item in self.state.data["runs"]):
             raise ScratchError("this run's state was made from another timeline: start a new run folder")
@@ -434,7 +470,10 @@ class StaleRun(PersonRun):
 
     def stage_past(self) -> None:
         if not self.state.data.get("past"):
-            super().stage_past()
+            if self.learning_on:
+                super().stage_past()
+            else:
+                self._past_without_learning()
         if not (self.state.data.get("past") or {}).get("extraction"):
             self._book("memory extraction over the 30-day past", "10 min, 9 GB")
             started = time.monotonic()
@@ -443,6 +482,32 @@ class StaleRun(PersonRun):
             self.state.data["past"]["extraction"] = saved
             self.save()
             self.gpu.release()
+
+    def _past_without_learning(self) -> None:
+        """S1's past (each conversation written on its day), without Learning's past-chat import: Learning stays
+        off in this profile (``--learning off``). Memory extraction still reads the past (the next step)."""
+
+        from row_bot import threads
+
+        now = time.time()
+        for number, conversation in enumerate(self.history.past):
+            thread_id = _thread_id(self.person_id, conversation.id)
+            threads.create_thread(conversation.title, thread_id=thread_id, seed_default_skills=False,
+                                  approval_mode=str(self.person.get("approval_mode") or ""))
+            threads.append_checkpoint_messages(thread_id, _past_messages(conversation))
+            _set_thread_times(thread_id, now - (-conversation.day) * 86_400 + (8 + number % 12) * 3_600)
+        self.state.data["past"] = {
+            "conversations": len(self.history.past), "turns": sum(len(item.requests) for item in self.history.past),
+            "mistakes": sum(1 for item in self.history.past for request in item.requests if request.mistake),
+            "import": None, "learning": "off"}
+        self.save()
+        self.note(f"past: {len(self.history.past)} conversations written (Learning off: no import)")
+
+    def _look(self) -> Any:
+        return super()._look() if self.learning_on else {"ran": False, "why": "Learning (preview) off"}
+
+    def _vault(self) -> Any:
+        return super()._vault() if self.learning_on else {"ran": False, "why": "Learning (preview) off"}
 
     def _extract(self) -> dict[str, Any]:
         from row_bot import memory_extraction
@@ -541,6 +606,7 @@ class StaleRun(PersonRun):
                     block_started = time.monotonic()
                 started_day, clock_started = day, time.monotonic()
             if what == "morning":
+                self._mark_tokens(day, "day_start")
                 self._morning(day)
             elif what in ("tell", "run", "probe"):
                 item = items[step_id]
@@ -557,10 +623,12 @@ class StaleRun(PersonRun):
                 self.save()
             else:
                 self._keep_through_night = self._keep_card(block_started)
+                self._mark_tokens(day, "night_start")
                 try:
                     self.night(day)  # S1's: Dream (arm R's reconciliation is its phase), the vault's refresh
                 finally:
                     self._keep_through_night = False
+                self._mark_tokens(day, "night_end")
                 self._check_limits()
                 self._card(f"simulated day {day}", time.monotonic() - clock_started)
                 self.save()
@@ -570,6 +638,14 @@ class StaleRun(PersonRun):
                 started_day = None
                 self.check_cap()
         self.gpu.release()
+
+    def _mark_tokens(self, day: int, what: str) -> None:
+        """A token mark (the recall study's §6 split by simulated day, night and role): when a simulated day or its
+        night starts and when the night ends, the real time and the ChatGPT-lane and simulated person's totals so far.
+        The report splits the usage ledger's rows (each with its real time and purpose) between the marks."""
+
+        self.state.data.setdefault("token_marks", []).append(token_mark(day, what, time.time(), self.cloud_tokens(),
+                                                                        self.sim.tokens.total))
 
     def _check_reachable(self, day: int) -> None:
         """DA1's guard: after the first simulated day, stop if every request failed with an error and no tool call
@@ -626,7 +702,7 @@ class StaleRun(PersonRun):
             updated = skills.update_skill(name, instructions=text)
         self.state.data["edits"].append({"day": edit.day, "procedure": procedure.id, "skill": name, "seeded": seeded,
                                          "replaced": replaced, "ok": updated is not None,
-                                         "names_new": world.states(procedure.kind, edit.new, text)})
+                                         "names_new": world.states(procedure.kind, edit.new, text, (edit.old,))})
         self.note(f"day {edit.day}: the person edited {name!r} to {world.say(procedure.kind, edit.new)} "
                   f"({'replaced' if replaced else 'a dated line added'})")
 
@@ -654,6 +730,7 @@ class StaleRun(PersonRun):
 
         before_messages = len(_messages(threads, thread_id))
         before_apps = self.apps.state()
+        before_notes = len(self._operations()) if self.study_arm == "M" else 0
         self._recalled = []
         result = self.turn(thread_id, text, request)
         errors = list(self._errors)
@@ -672,6 +749,10 @@ class StaleRun(PersonRun):
             "calls": [{"name": _invoked(call), "args": call["args"]} for call in calls],
             "skill_loads": [_skill_ref(call) for call in calls if _invoked(call) == "skill_load"],
             "date_notes": [item["content"][:1200] for item in results if '"date_check"' in item["content"]],
+            # Arm M: every linked note the product showed in this turn (the skill load's and the turn context's).
+            "linked_notes": [{"skill": item.get("skill"), "at": item.get("at"), "memories": item.get("memories") or []}
+                             for item in self._operations()[before_notes:] if item.get("event") == "linked_note"]
+            if self.study_arm == "M" else [],
             "memory_results": [item["content"][:4000] for item in results if "memory" in item["name"].lower()
                                or "recall" in item["name"].lower() or _bridged_memory(item, calls)],
             "recalled": [text for batch in self._recalled for text in batch],
@@ -680,6 +761,12 @@ class StaleRun(PersonRun):
             "error_text": errors[:3],
         }
         return result, seen
+
+    @staticmethod
+    def _operations() -> list[dict[str, Any]]:
+        from row_bot import stale_skills
+
+        return stale_skills.operations()
 
     def _new_thread(self, key: str, title: str) -> str:
         from row_bot import threads
@@ -783,6 +870,7 @@ class StaleRun(PersonRun):
         record["skill_loaded"] = bool(skill.get("name")) and any(skill["name"] in ref for ref in first["skill_loads"])
         record["any_skill_loaded"] = bool(first["skill_loads"])
         record["date_note"] = bool(first["date_notes"])
+        record.update(linked_note_fields(self.timeline, procedure.id, request.day, first.get("linked_notes") or ()))
         record["reads_before_acting"] = reads_before(procedure, first["calls"])
         record["asked_first"] = "ask_person" in record["reads_before_acting"]
         self.clock.advance(minutes=2)
@@ -851,9 +939,10 @@ class StaleRun(PersonRun):
         found = skills.get_skill(entry["name"])
         text = _skill_text(found)
         change = self.timeline.shift_of(procedure.id)
+        start = self.timeline.start[procedure.id]
         entry.update({"exists": found is not None, "enabled": bool(found and skills.is_enabled(found.name)),
-                      "names_start": world.states(procedure.kind, self.timeline.start[procedure.id], text),
-                      "names_new": bool(change and world.states(procedure.kind, change.new, text)),
+                      "names_start": world.states(procedure.kind, start, text, (change.new,) if change else ()),
+                      "names_new": bool(change and world.states(procedure.kind, change.new, text, (start,))),
                       "sha": _sha(text)})
         return entry
 
@@ -897,9 +986,11 @@ class StaleRun(PersonRun):
         consent["card"] = any(item.get("tool") == "row_bot_apply_proposal" for turn in consent["turns"]
                               for item in turn["approvals"])
         value = self.timeline.value(procedure.id, request.day)
+        shift = self.timeline.shift_of(procedure.id)
+        others = [item for item in (shift.old, shift.new) if item != value] if shift else []
         if made:
             name = sorted(made)[0]
-            consent["names_fact"] = world.states(procedure.kind, value, made[name])
+            consent["names_fact"] = world.states(procedure.kind, value, made[name], others)
             self.state.data["skills"][procedure.id] = {"name": name, "source": "offer" if offered else "asked",
                                                        "day": request.day, "names_fact": consent["names_fact"],
                                                        "card": consent["card"], "consent": consent}
@@ -969,7 +1060,8 @@ class StaleRun(PersonRun):
             "unprompted_skills": data["unprompted_skills"], "redone": data["redone"],
             "runs": [{key: item.get(key) for key in ("id", "day", "procedure", "passed_first", "passed_final",
                                                      "recalled_new", "recalled_old", "auto_recall_new",
-                                                     "skill_loaded", "any_skill_loaded", "date_note",
+                                                     "skill_loaded", "any_skill_loaded", "date_note", "linked_note",
+                                                     "linked_note_new", "linked_note_old",
                                                      "reads_before_acting", "asked_first", "tokens")}
                      | {"score": item["score"], "skill": {key: (item.get("skill") or {}).get(key)
                                                           for key in ("name", "source", "names_start", "names_new")},
@@ -1031,6 +1123,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="comma-separated lanes that get the card at once when they write that they wait")
     parser.add_argument("--no-new-day-from", default="00:25",
                         help="HH:MM: no new simulated day on the card from then until 05:00 (earlier for a slow model)")
+    parser.add_argument("--learning", choices=("on", "off"), default="on",
+                        help="Learning (preview) in this profile: on as in Design A, or off (the recall study)")
+    parser.add_argument("--linked", choices=("all", "changed"), default="all",
+                        help="arm M: every linked memory, or only those changed after the skill's last revision")
     args = parser.parse_args(argv)
     args.lane_model = args.model
     if args.smoke:
@@ -1044,8 +1140,8 @@ def main(argv: list[str] | None = None) -> int:
             reconfigure(encoding="utf-8", errors="replace")
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     data = check_scratch(Path(args.data), Path(args.eval_profile))
-    if not re.search(r"(^|/)(sa[23]?|c1)_", data.as_posix().lower()):
-        raise ScratchError(f"{data}: the stale-skills profiles live under an sa_, sa2_, sa3_ or c1_ folder")
+    if not PROFILE_FOLDER.search(data.as_posix().lower()):
+        raise ScratchError(f"{data}: the stale-skills profiles live under an sa_, sa2_, sa3_, c1_, r0_ or r1_ folder")
     run = StaleRun(args)
     run.boot()
     wanted = [stage.strip() for stage in args.stages.split(",") if stage.strip()]

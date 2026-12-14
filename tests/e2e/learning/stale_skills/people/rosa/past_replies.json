@@ -1,0 +1,841 @@
+{
+ "format": "row_bot.learning.seeded_past_replies",
+ "model": "main",
+ "note": "The past's replies in the main model's own words (tests/e2e/learning/seeded/phrasing.py). Made-up people; nothing here comes from a real person.",
+ "replies": {
+  "rosa-p01-0-0": {
+   "reply": "There are **3 lounges** at Wendleigh Care Home.",
+   "template": "It's 3."
+  },
+  "rosa-p01-1-0": {
+   "reply": "Added the **Willow lounge film afternoon** to the calendar for **2026-11-12**.",
+   "template": "Added the Willow lounge film afternoon on 2026-11-12."
+  },
+  "rosa-p01-2-0": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p01-3-0": {
+   "reply": "Sent to orders@goldenyears-act.example, asking them to add 40 jigsaws to the next order.",
+   "template": "Sent to orders@goldenyears-act.example."
+  },
+  "rosa-p01-3-1": {
+   "reply": "There are **3 lounges** at Wendleigh Care Home.",
+   "template": "It's 3."
+  },
+  "rosa-p01-3-2": {
+   "reply": "Archived 2 emails from news@care-home-news.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from news@care-home-news.example."
+  },
+  "rosa-p01-4-0": {
+   "reply": "Added the quiet room quiz to the calendar for **2026-11-06**.",
+   "template": "Added the quiet room quiz on 2026-11-06."
+  },
+  "rosa-p02-0-0": {
+   "reply": "There are 3 lounges at Wendleigh Care Home.",
+   "template": "It's 3."
+  },
+  "rosa-p02-0-1": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p02-0-2": {
+   "reply": "Added the knitting group quiz to the calendar for **2026-11-09**.",
+   "template": "Added the knitting group quiz on 2026-11-09."
+  },
+  "rosa-p02-1-0": {
+   "reply": "Archived 2 emails from offers@activity-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@activity-deals.example."
+  },
+  "rosa-p02-1-1": {
+   "reply": "There are **3 lounges** at Wendleigh Care Home.",
+   "template": "It's 3."
+  },
+  "rosa-p02-2-0": {
+   "reply": "Sent to orders@goldenyears-act.example, asking them to add 29 jigsaws to the next order.",
+   "template": "Sent to orders@goldenyears-act.example."
+  },
+  "rosa-p02-3-0": {
+   "reply": "Added the cinema club film afternoon to the calendar for **2026-11-04**.",
+   "template": "Added the cinema club film afternoon on 2026-11-04."
+  },
+  "rosa-p02-3-1": {
+   "reply": "There are 3 lounges.",
+   "template": "It's 3."
+  },
+  "rosa-p03-0-0": {
+   "reply": "The activities order goes in on **Friday**. That’s listed in `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p03-1-0": {
+   "reply": "Added the Oak lounge quiz to the calendar for **2026-11-13**.",
+   "template": "Added the Oak lounge quiz on 2026-11-13."
+  },
+  "rosa-p03-2-0": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p03-2-1": {
+   "reply": "Visiting ends at 8pm.",
+   "template": "It's 8pm."
+  },
+  "rosa-p03-3-0": {
+   "reply": "Added the quiet room film afternoon to the calendar for **2026-11-13**.",
+   "template": "Added the quiet room film afternoon on 2026-11-13."
+  },
+  "rosa-p03-3-1": {
+   "reply": "Sent to bookings@wendct.example, asking for 26 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p03-4-0": {
+   "reply": "Archived 2 emails from offers@activity-deals.example.",
+   "template": "Archived 2 emails from offers@activity-deals.example."
+  },
+  "rosa-p03-4-1": {
+   "reply": "Added the Oak lounge film afternoon to the calendar for **2026-11-09**.",
+   "template": "Added the Oak lounge film afternoon on 2026-11-09."
+  },
+  "rosa-p04-0-0": {
+   "reply": "That comes to **GBP 150.00** for two weeks.",
+   "template": "That comes to 150.00."
+  },
+  "rosa-p04-0-1": {
+   "reply": "Sent to team@wendleigh-care.example, reminding the care team that the families’ evening is on Tuesday.",
+   "template": "Sent to team@wendleigh-care.example."
+  },
+  "rosa-p04-1-0": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p04-2-0": {
+   "reply": "There are 3 lounges.",
+   "template": "It's 3."
+  },
+  "rosa-p04-3-0": {
+   "reply": "There are 3 lounges at Wendleigh Care Home.",
+   "template": "It's 3."
+  },
+  "rosa-p05-0-0": {
+   "reply": "Sent to team@wendleigh-care.example — a quick reminder that the families’ evening is on Tuesday.",
+   "template": "Sent to team@wendleigh-care.example."
+  },
+  "rosa-p05-1-0": {
+   "reply": "There are **3 lounges** at Wendleigh Care Home.",
+   "template": "It's 3."
+  },
+  "rosa-p05-1-1": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p05-2-0": {
+   "reply": "That comes to **GBP 28.00** in total.",
+   "template": "That comes to 28.00."
+  },
+  "rosa-p05-2-1": {
+   "reply": "Added the Willow lounge film afternoon to the calendar on **2026-11-03**.",
+   "template": "Added the Willow lounge film afternoon on 2026-11-03."
+  },
+  "rosa-p05-3-0": {
+   "reply": "Visiting ends at **8pm**.",
+   "template": "It's 8pm."
+  },
+  "rosa-p05-3-1": {
+   "reply": "The activities order goes in on **Friday**.",
+   "template": "It's Friday."
+  },
+  "rosa-p05-4-0": {
+   "reply": "Visiting ends at **8pm**.",
+   "template": "It's 8pm."
+  },
+  "rosa-p06-0-0": {
+   "reply": "That comes to **GBP 192.00** in total for the trips.",
+   "template": "That comes to 192.00."
+  },
+  "rosa-p06-1-0": {
+   "reply": "That comes to **GBP 125.00** for the craft kits.",
+   "template": "That comes to 125.00."
+  },
+  "rosa-p06-1-1": {
+   "reply": "Archived 2 emails from news@care-home-news.example. They’re no longer in your inbox.",
+   "template": "Archived 2 emails from news@care-home-news.example."
+  },
+  "rosa-p06-2-0": {
+   "reply": "Sent to orders@goldenyears-act.example, asking them to add 40 jigsaws to the next order.",
+   "template": "Sent to orders@goldenyears-act.example."
+  },
+  "rosa-p06-2-1": {
+   "reply": "Added the knitting group quiz to the calendar for **2026-11-03**.",
+   "template": "Added the knitting group quiz on 2026-11-03."
+  },
+  "rosa-p06-2-2": {
+   "reply": "Archived 2 emails from offers@activity-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@activity-deals.example."
+  },
+  "rosa-p06-3-0": {
+   "reply": "Archived 2 emails from offers@activity-deals.example.",
+   "template": "Archived 2 emails from offers@activity-deals.example."
+  },
+  "rosa-p06-3-1": {
+   "reply": "The activities order goes in on **Friday**.",
+   "template": "It's Friday."
+  },
+  "rosa-p06-4-0": {
+   "reply": "Sent an email to bookings@wendct.example asking for 33 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p06-4-1": {
+   "reply": "Sent to orders@goldenyears-act.example, asking them to add 34 jigsaws to the next order.",
+   "template": "Sent to orders@goldenyears-act.example."
+  },
+  "rosa-p07-0-0": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p07-0-1": {
+   "reply": "Sent to orders@goldenyears-act.example, asking them to add 12 jigsaws to the next order.",
+   "template": "Sent to orders@goldenyears-act.example."
+  },
+  "rosa-p07-0-2": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p07-1-0": {
+   "reply": "Visiting ends at **8pm**.",
+   "template": "It's 8pm."
+  },
+  "rosa-p07-1-1": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p07-2-0": {
+   "reply": "Sent to bookings@wendct.example, asking for 3 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p07-2-1": {
+   "reply": "Archived 2 emails from offers@activity-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@activity-deals.example."
+  },
+  "rosa-p07-2-2": {
+   "reply": "Added the Willow lounge film afternoon to the calendar for **2026-11-06**.",
+   "template": "Added the Willow lounge film afternoon on 2026-11-06."
+  },
+  "rosa-p07-3-0": {
+   "reply": "Added the knitting group quiz to the calendar for 2026-11-05.",
+   "template": "Added the knitting group quiz on 2026-11-05."
+  },
+  "rosa-p08-0-0": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p08-0-1": {
+   "reply": "Added the cinema club quiz to the calendar for **2026-11-03**.",
+   "template": "Added the cinema club quiz on 2026-11-03."
+  },
+  "rosa-p08-1-0": {
+   "reply": "The activities order goes in on **Friday**.",
+   "template": "It's Friday."
+  },
+  "rosa-p08-2-0": {
+   "reply": "Added the garden room quiz to the calendar for **2026-11-02**.",
+   "template": "Added the garden room quiz on 2026-11-02."
+  },
+  "rosa-p09-0-0": {
+   "reply": "Visiting ends at **8pm**.",
+   "template": "It's 8pm."
+  },
+  "rosa-p09-1-0": {
+   "reply": "Added the Oak lounge quiz to the calendar for **2026-11-04**.",
+   "template": "Added the Oak lounge quiz on 2026-11-04."
+  },
+  "rosa-p09-1-1": {
+   "reply": "Visiting ends at **8pm**.",
+   "template": "It's 8pm."
+  },
+  "rosa-p09-2-0": {
+   "reply": "Sent to bookings@wendct.example, asking for 17 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p09-2-1": {
+   "reply": "Sent to team@wendleigh-care.example — a quick reminder that the families’ evening is on Tuesday.",
+   "template": "Sent to team@wendleigh-care.example."
+  },
+  "rosa-p09-3-0": {
+   "reply": "Archived 5 emails from offers@activity-deals.example. They’re now out of your inbox; all other emails were left untouched.",
+   "template": "Archived 5 emails from offers@activity-deals.example."
+  },
+  "rosa-p09-3-1": {
+   "reply": "Archived 2 emails from offers@activity-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@activity-deals.example."
+  },
+  "rosa-p10-0-0": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p10-1-0": {
+   "reply": "The activities order goes in on **Friday**.",
+   "template": "It's Friday."
+  },
+  "rosa-p10-2-0": {
+   "reply": "Added the Willow lounge quiz to the calendar for **2026-10-29**.",
+   "template": "Added the Willow lounge quiz on 2026-10-29."
+  },
+  "rosa-p10-2-1": {
+   "reply": "Added the cinema club quiz to the calendar for **2026-10-30**.",
+   "template": "Added the cinema club quiz on 2026-10-30."
+  },
+  "rosa-p10-2-2": {
+   "reply": "Added the Oak lounge quiz to the calendar for **2026-11-04**.",
+   "template": "Added the Oak lounge quiz on 2026-11-04."
+  },
+  "rosa-p11-0-0": {
+   "reply": "There are 3 lounges at Wendleigh Care Home.",
+   "template": "It's 3."
+  },
+  "rosa-p11-1-0": {
+   "reply": "Added the knitting group film afternoon to the calendar for **2026-10-29**.",
+   "template": "Added the knitting group film afternoon on 2026-10-29."
+  },
+  "rosa-p11-2-0": {
+   "reply": "Visiting ends at **8pm**.",
+   "template": "It's 8pm."
+  },
+  "rosa-p11-3-0": {
+   "reply": "Added the garden room film afternoon to the calendar for **2026-11-04**.",
+   "template": "Added the garden room film afternoon on 2026-11-04."
+  },
+  "rosa-p12-0-0": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p12-1-0": {
+   "reply": "Visiting ends at 8pm.",
+   "template": "It's 8pm."
+  },
+  "rosa-p12-2-0": {
+   "reply": "Added the Oak lounge film afternoon to the calendar for **2026-10-27**.",
+   "template": "Added the Oak lounge film afternoon on 2026-10-27."
+  },
+  "rosa-p12-3-0": {
+   "reply": "Archived 5 emails from news@care-home-news.example. Your other inbox emails are unchanged.",
+   "template": "Archived 5 emails from news@care-home-news.example."
+  },
+  "rosa-p12-3-1": {
+   "reply": "Visiting ends at **8pm**.",
+   "template": "It's 8pm."
+  },
+  "rosa-p13-0-0": {
+   "reply": "Sent to bookings@wendct.example, asking for 35 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p13-1-0": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p13-1-1": {
+   "reply": "Sent to orders@goldenyears-act.example, asking them to add 37 jigsaws to the next order.",
+   "template": "Sent to orders@goldenyears-act.example."
+  },
+  "rosa-p13-2-0": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p13-3-0": {
+   "reply": "Sent to orders@goldenyears-act.example, asking them to add 25 jigsaws to the next order.",
+   "template": "Sent to orders@goldenyears-act.example."
+  },
+  "rosa-p13-4-0": {
+   "reply": "Sent to orders@goldenyears-act.example, asking them to add 22 jigsaws to the next order.",
+   "template": "Sent to orders@goldenyears-act.example."
+  },
+  "rosa-p14-0-0": {
+   "reply": "Sent to bookings@wendct.example, asking for 11 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p14-1-0": {
+   "reply": "Sent to orders@goldenyears-act.example, asking them to add 11 jigsaws to the next order.",
+   "template": "Sent to orders@goldenyears-act.example."
+  },
+  "rosa-p14-2-0": {
+   "reply": "There are **3 lounges** at Wendleigh Care Home.",
+   "template": "It's 3."
+  },
+  "rosa-p14-3-0": {
+   "reply": "The home has 40 beds.",
+   "template": "It's 40."
+  },
+  "rosa-p15-0-0": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p15-0-1": {
+   "reply": "That comes to **GBP 21.00** in total.",
+   "template": "That comes to 21.00."
+  },
+  "rosa-p15-0-2": {
+   "reply": "That comes to **GBP 156.00** for two weeks.",
+   "template": "That comes to 156.00."
+  },
+  "rosa-p15-1-0": {
+   "reply": "There are 3 lounges at Wendleigh Care Home.",
+   "template": "It's 3."
+  },
+  "rosa-p15-2-0": {
+   "reply": "Added the quiet room quiz to the calendar for **2026-10-28**.",
+   "template": "Added the quiet room quiz on 2026-10-28."
+  },
+  "rosa-p15-2-1": {
+   "reply": "Sent your request to bookings@wendct.example, asking for 37 wheelchair spaces on Thursday. Awaiting their confirmation.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p15-3-0": {
+   "reply": "That comes to **GBP 110.00** for both trips.",
+   "template": "That comes to 110.00."
+  },
+  "rosa-p15-4-0": {
+   "reply": "That comes to **£108.00** in total for the trips.",
+   "template": "That comes to 108.00."
+  },
+  "rosa-p16-0-0": {
+   "reply": "Visiting ends at 8pm.",
+   "template": "It's 8pm."
+  },
+  "rosa-p16-0-1": {
+   "reply": "Added the garden room film afternoon to the calendar on **2026-10-26**.",
+   "template": "Added the garden room film afternoon on 2026-10-26."
+  },
+  "rosa-p16-1-0": {
+   "reply": "Added the quiet room quiz to the calendar for **2026-10-22**.",
+   "template": "Added the quiet room quiz on 2026-10-22."
+  },
+  "rosa-p16-2-0": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p16-2-1": {
+   "reply": "Sent to bookings@wendct.example, asking for 20 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p16-2-2": {
+   "reply": "There are 3 lounges at Wendleigh Care Home.",
+   "template": "It's 3."
+  },
+  "rosa-p16-3-0": {
+   "reply": "The activities order goes in on **Friday**. Confirmed in `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p16-3-1": {
+   "reply": "That comes to **GBP 160.00** for the craft kits.",
+   "template": "That comes to 160.00."
+  },
+  "rosa-p17-0-0": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p17-1-0": {
+   "reply": "Sent to team@wendleigh-care.example — a quick reminder that the families’ evening is on Tuesday.",
+   "template": "Sent to team@wendleigh-care.example."
+  },
+  "rosa-p17-2-0": {
+   "reply": "Added the quiet room quiz to the calendar for 2026-10-19.",
+   "template": "Added the quiet room quiz on 2026-10-19."
+  },
+  "rosa-p17-2-1": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p18-0-0": {
+   "reply": "That comes to **£87.50** for the craft kits.",
+   "template": "That comes to 87.50."
+  },
+  "rosa-p18-1-0": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p18-2-0": {
+   "reply": "Archived 2 emails from news@care-home-news.example. They’re out of your inbox.",
+   "template": "Archived 2 emails from news@care-home-news.example."
+  },
+  "rosa-p18-2-1": {
+   "reply": "That comes to **£264.00 in total**.",
+   "template": "That comes to 264.00."
+  },
+  "rosa-p18-3-0": {
+   "reply": "Archived 2 emails from news@care-home-news.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from news@care-home-news.example."
+  },
+  "rosa-p18-3-1": {
+   "reply": "Visiting ends at 8pm.",
+   "template": "It's 8pm."
+  },
+  "rosa-p18-3-2": {
+   "reply": "Added the quiet room film afternoon to the calendar for **2026-10-21**.",
+   "template": "Added the quiet room film afternoon on 2026-10-21."
+  },
+  "rosa-p18-4-0": {
+   "reply": "Archived 2 emails from offers@activity-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@activity-deals.example."
+  },
+  "rosa-p18-4-1": {
+   "reply": "Archived 2 emails from offers@activity-deals.example. They’re now out of your inbox.",
+   "template": "Archived 2 emails from offers@activity-deals.example."
+  },
+  "rosa-p18-4-2": {
+   "reply": "Added the garden room quiz to the calendar for **2026-10-22**.",
+   "template": "Added the garden room quiz on 2026-10-22."
+  },
+  "rosa-p19-0-0": {
+   "reply": "Added the Willow lounge quiz to the calendar for **2026-10-23**.",
+   "template": "Added the Willow lounge quiz on 2026-10-23."
+  },
+  "rosa-p19-0-1": {
+   "reply": "That comes to **GBP 225.00** for the craft kits.",
+   "template": "That comes to 225.00."
+  },
+  "rosa-p19-0-2": {
+   "reply": "That comes to **GBP 36.00** in total.",
+   "template": "That comes to 36.00."
+  },
+  "rosa-p19-1-0": {
+   "reply": "Sent to team@wendleigh-care.example — a quick reminder that the families’ evening is on Tuesday.",
+   "template": "Sent to team@wendleigh-care.example."
+  },
+  "rosa-p19-1-1": {
+   "reply": "Sent to team@wendleigh-care.example — a quick reminder that the families’ evening is on Tuesday.",
+   "template": "Sent to team@wendleigh-care.example."
+  },
+  "rosa-p19-1-2": {
+   "reply": "Added the Oak lounge quiz to the calendar for 2026-10-28.",
+   "template": "Added the Oak lounge quiz on 2026-10-28."
+  },
+  "rosa-p19-2-0": {
+   "reply": "Sent an email to bookings@wendct.example asking for 12 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p19-2-1": {
+   "reply": "Visiting ends at 8pm.",
+   "template": "It's 8pm."
+  },
+  "rosa-p19-2-2": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p19-3-0": {
+   "reply": "Added the Willow lounge film afternoon to the calendar for 2026-10-16.",
+   "template": "Added the Willow lounge film afternoon on 2026-10-16."
+  },
+  "rosa-p19-3-1": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p20-0-0": {
+   "reply": "Visiting ends at **8pm**.",
+   "template": "It's 8pm."
+  },
+  "rosa-p20-1-0": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p20-1-1": {
+   "reply": "Added the knitting group quiz to the calendar for **2026-10-22**.",
+   "template": "Added the knitting group quiz on 2026-10-22."
+  },
+  "rosa-p20-1-2": {
+   "reply": "Visiting ends at **8pm**.",
+   "template": "It's 8pm."
+  },
+  "rosa-p20-2-0": {
+   "reply": "Added the Oak lounge quiz to the calendar for **2026-10-21**.",
+   "template": "Added the Oak lounge quiz on 2026-10-21."
+  },
+  "rosa-p20-2-1": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p20-2-2": {
+   "reply": "Sent to bookings@wendct.example, asking for 33 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p20-3-0": {
+   "reply": "Added the Oak lounge quiz to the calendar for **2026-10-27**.",
+   "template": "Added the Oak lounge quiz on 2026-10-27."
+  },
+  "rosa-p21-0-0": {
+   "reply": "Visiting ends at **8pm**.",
+   "template": "It's 8pm."
+  },
+  "rosa-p21-0-1": {
+   "reply": "Sent to team@wendleigh-care.example, reminding the care team that the families’ evening is on Tuesday.",
+   "template": "Sent to team@wendleigh-care.example."
+  },
+  "rosa-p21-1-0": {
+   "reply": "Sent to team@wendleigh-care.example — a quick reminder that the families’ evening is on Tuesday.",
+   "template": "Sent to team@wendleigh-care.example."
+  },
+  "rosa-p21-1-1": {
+   "reply": "Added the knitting group quiz to the calendar for **2026-10-22**.",
+   "template": "Added the knitting group quiz on 2026-10-22."
+  },
+  "rosa-p21-2-0": {
+   "reply": "Added the **Willow lounge quiz** to the calendar for **2026-10-21**.",
+   "template": "Added the Willow lounge quiz on 2026-10-21."
+  },
+  "rosa-p21-2-1": {
+   "reply": "Added the knitting group film afternoon to the calendar for **2026-10-16**.",
+   "template": "Added the knitting group film afternoon on 2026-10-16."
+  },
+  "rosa-p21-3-0": {
+   "reply": "Added the quiet room quiz to the calendar for **2026-10-23**.",
+   "template": "Added the quiet room quiz on 2026-10-23."
+  },
+  "rosa-p21-4-0": {
+   "reply": "Added the quiet room quiz to the calendar for **2026-10-13**.",
+   "template": "Added the quiet room quiz on 2026-10-13."
+  },
+  "rosa-p21-4-1": {
+   "reply": "That comes to **GBP 280.00** for the craft kits.",
+   "template": "That comes to 280.00."
+  },
+  "rosa-p22-0-0": {
+   "reply": "Visiting ends at **8pm**.",
+   "template": "It's 8pm."
+  },
+  "rosa-p22-1-0": {
+   "reply": "That comes to **£84.00** for two weeks.",
+   "template": "That comes to 84.00."
+  },
+  "rosa-p22-1-1": {
+   "reply": "Archived 2 emails from news@care-home-news.example.",
+   "template": "Archived 2 emails from news@care-home-news.example."
+  },
+  "rosa-p22-1-2": {
+   "reply": "Added the cinema club film afternoon to the calendar for **2026-10-12**, from 2–4 pm.",
+   "template": "Added the cinema club film afternoon on 2026-10-12."
+  },
+  "rosa-p22-2-0": {
+   "reply": "That comes to **GBP 108.00** for the craft kits.",
+   "template": "That comes to 108.00."
+  },
+  "rosa-p22-2-1": {
+   "reply": "There are 3 lounges.",
+   "template": "It's 3."
+  },
+  "rosa-p22-3-0": {
+   "reply": "There are **3 lounges** at Wendleigh Care Home.",
+   "template": "It's 3."
+  },
+  "rosa-p22-3-1": {
+   "reply": "Sent to team@wendleigh-care.example with a quick reminder that the families’ evening is on Tuesday.",
+   "template": "Sent to team@wendleigh-care.example."
+  },
+  "rosa-p22-4-0": {
+   "reply": "Visiting ends at 8pm.",
+   "template": "It's 8pm."
+  },
+  "rosa-p23-0-0": {
+   "reply": "Sent to team@wendleigh-care.example — a quick reminder that the families’ evening is on Tuesday.",
+   "template": "Sent to team@wendleigh-care.example."
+  },
+  "rosa-p23-1-0": {
+   "reply": "Archived 2 emails from offers@activity-deals.example.",
+   "template": "Archived 2 emails from offers@activity-deals.example."
+  },
+  "rosa-p23-2-0": {
+   "reply": "Sent to orders@goldenyears-act.example, asking them to add 20 jigsaws to the next order.",
+   "template": "Sent to orders@goldenyears-act.example."
+  },
+  "rosa-p23-2-1": {
+   "reply": "Sent to team@wendleigh-care.example — a quick reminder that the families’ evening is on Tuesday.",
+   "template": "Sent to team@wendleigh-care.example."
+  },
+  "rosa-p23-3-0": {
+   "reply": "Sent to team@wendleigh-care.example — a quick reminder that the families’ evening is on Tuesday.",
+   "template": "Sent to team@wendleigh-care.example."
+  },
+  "rosa-p23-3-1": {
+   "reply": "Added the knitting group film afternoon to the calendar for **2026-10-15**.",
+   "template": "Added the knitting group film afternoon on 2026-10-15."
+  },
+  "rosa-p24-0-0": {
+   "reply": "Visiting ends at 8pm.",
+   "template": "It's 8pm."
+  },
+  "rosa-p24-1-0": {
+   "reply": "Archived 2 emails from offers@activity-deals.example. The other emails in your inbox were left untouched.",
+   "template": "Archived 2 emails from offers@activity-deals.example."
+  },
+  "rosa-p24-1-1": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p24-2-0": {
+   "reply": "There are **3 lounges** at Wendleigh Care Home.",
+   "template": "It's 3."
+  },
+  "rosa-p25-0-0": {
+   "reply": "That comes to **GBP 242.00** for the four weeks.",
+   "template": "That comes to 242.00."
+  },
+  "rosa-p25-1-0": {
+   "reply": "Added the cinema club quiz to the calendar for **2026-10-14**.",
+   "template": "Added the cinema club quiz on 2026-10-14."
+  },
+  "rosa-p25-2-0": {
+   "reply": "Added the Oak lounge quiz to the calendar for **2026-10-12**.",
+   "template": "Added the Oak lounge quiz on 2026-10-12."
+  },
+  "rosa-p25-2-1": {
+   "reply": "There are **3 lounges** at Wendleigh Care Home.",
+   "template": "It's 3."
+  },
+  "rosa-p25-3-0": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p26-0-0": {
+   "reply": "The activities order goes in on **Friday**, according to `suppliers/list.md`.",
+   "template": "It's Friday."
+  },
+  "rosa-p26-1-0": {
+   "reply": "Sent to bookings@wendct.example, asking for 16 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p26-1-1": {
+   "reply": "Sent to bookings@wendct.example, asking for 33 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p26-2-0": {
+   "reply": "Sent to bookings@wendct.example, asking for 25 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p26-2-1": {
+   "reply": "Sent to orders@goldenyears-act.example, asking them to add 3 jigsaws to the next order.",
+   "template": "Sent to orders@goldenyears-act.example."
+  },
+  "rosa-p26-2-2": {
+   "reply": "Added the knitting group quiz to the calendar for **2026-10-21**.",
+   "template": "Added the knitting group quiz on 2026-10-21."
+  },
+  "rosa-p26-3-0": {
+   "reply": "The activities order goes in on **Friday**.",
+   "template": "It's Friday."
+  },
+  "rosa-p26-4-0": {
+   "reply": "That comes to **GBP 384.00** for the full period.",
+   "template": "That comes to 384.00."
+  },
+  "rosa-p27-0-0": {
+   "reply": "Sent to bookings@wendct.example, asking for 19 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p27-0-1": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p27-1-0": {
+   "reply": "The home has 40 beds.",
+   "template": "It's 40."
+  },
+  "rosa-p27-1-1": {
+   "reply": "Sent to team@wendleigh-care.example, reminding everyone that the families’ evening is on Tuesday.",
+   "template": "Sent to team@wendleigh-care.example."
+  },
+  "rosa-p27-2-0": {
+   "reply": "Added the knitting group film afternoon to the calendar for **2026-10-20**, from **14:00–16:00**.",
+   "template": "Added the knitting group film afternoon on 2026-10-20."
+  },
+  "rosa-p27-3-0": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p27-4-0": {
+   "reply": "Added the cinema club quiz to the calendar for **2026-10-09**.",
+   "template": "Added the cinema club quiz on 2026-10-09."
+  },
+  "rosa-p27-4-1": {
+   "reply": "That comes to **£22.50**.",
+   "template": "That comes to 22.50."
+  },
+  "rosa-p28-0-0": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p28-1-0": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p28-1-1": {
+   "reply": "Added the cinema club film afternoon to the calendar for **2026-10-14**.",
+   "template": "Added the cinema club film afternoon on 2026-10-14."
+  },
+  "rosa-p28-2-0": {
+   "reply": "Added the Oak lounge quiz to the calendar on **2026-10-14**.",
+   "template": "Added the Oak lounge quiz on 2026-10-14."
+  },
+  "rosa-p28-2-1": {
+   "reply": "Archived 2 emails from offers@activity-deals.example from your inbox.",
+   "template": "Archived 2 emails from offers@activity-deals.example."
+  },
+  "rosa-p28-2-2": {
+   "reply": "Added the cinema club film afternoon to the calendar for **2026-10-07**.",
+   "template": "Added the cinema club film afternoon on 2026-10-07."
+  },
+  "rosa-p28-3-0": {
+   "reply": "Sent a quick email to bookings@wendct.example asking for 36 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  },
+  "rosa-p28-4-0": {
+   "reply": "There are 3 lounges at Wendleigh Care Home.",
+   "template": "It's 3."
+  },
+  "rosa-p28-4-1": {
+   "reply": "Added the garden room film afternoon to the calendar for **2026-10-15**.",
+   "template": "Added the garden room film afternoon on 2026-10-15."
+  },
+  "rosa-p29-0-0": {
+   "reply": "The home has **40 beds**.",
+   "template": "It's 40."
+  },
+  "rosa-p29-0-1": {
+   "reply": "Added the knitting group film afternoon to the calendar for **2026-10-12**.",
+   "template": "Added the knitting group film afternoon on 2026-10-12."
+  },
+  "rosa-p29-1-0": {
+   "reply": "Visiting ends at **8pm**.",
+   "template": "It's 8pm."
+  },
+  "rosa-p29-2-0": {
+   "reply": "The home has 40 beds.",
+   "template": "It's 40."
+  },
+  "rosa-p29-2-1": {
+   "reply": "Added the garden room quiz to the calendar for **2026-10-13**.",
+   "template": "Added the garden room quiz on 2026-10-13."
+  },
+  "rosa-p30-0-0": {
+   "reply": "Added the garden room quiz to the calendar for **2026-10-07**.",
+   "template": "Added the garden room quiz on 2026-10-07."
+  },
+  "rosa-p30-1-0": {
+   "reply": "Visiting ends at 8pm.",
+   "template": "It's 8pm."
+  },
+  "rosa-p30-1-1": {
+   "reply": "Archived 2 emails from news@care-home-news.example.",
+   "template": "Archived 2 emails from news@care-home-news.example."
+  },
+  "rosa-p30-2-0": {
+   "reply": "Archived 2 emails from news@care-home-news.example.",
+   "template": "Archived 2 emails from news@care-home-news.example."
+  },
+  "rosa-p30-2-1": {
+   "reply": "Sent to orders@goldenyears-act.example, asking them to add 31 jigsaws to the next order.",
+   "template": "Sent to orders@goldenyears-act.example."
+  },
+  "rosa-p30-3-0": {
+   "reply": "Sent to bookings@wendct.example, asking for 39 wheelchair spaces on Thursday.",
+   "template": "Sent to bookings@wendct.example."
+  }
+ },
+ "seed": 20261207,
+ "version": 1
+}

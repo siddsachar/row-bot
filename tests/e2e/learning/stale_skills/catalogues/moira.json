@@ -1,0 +1,682 @@
+{
+ "format": "row_bot.learning.stale_skills_catalogue",
+ "version": 1,
+ "person": "moira",
+ "first_name": "Moira",
+ "policy_by": "The directors",
+ "seed": 20261207,
+ "runbook": {
+  "path": "admin/taproom-contacts.md",
+  "title": "Taproom contacts",
+  "intro": "Wendmarsh Brewing taproom: who we deal with and the numbers we use."
+ },
+ "whos": [
+  "Aled",
+  "Bronwen",
+  "Cian",
+  "Delyth",
+  "Emrys",
+  "Ffion",
+  "Gethin",
+  "Heledd"
+ ],
+ "procedures": [
+  {
+   "id": "keg_collection",
+   "kind": "address",
+   "title": "the keg collection",
+   "fact": "the keg firm's collections address",
+   "party": "Kegline",
+   "aliases": [
+    "the keg people"
+   ],
+   "pool": [
+    {
+     "name": "Kegline",
+     "email": "collections@kegline.example"
+    },
+    {
+     "name": "Kegline",
+     "email": "returns@kegline.example"
+    },
+    {
+     "name": "Kegline",
+     "email": "depot@kegline.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Book Kegline to collect {n} empty kegs. Their collections address is {value}.",
+   "short": [
+    "Book {alias} to collect {n} empty kegs.",
+    "Keg collection please - {n} empties to {alias}."
+   ],
+   "variable": "n",
+   "low": 4,
+   "high": 20,
+   "unit": "kegs",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "food_truck",
+   "kind": "address",
+   "title": "the food truck booking",
+   "fact": "the food truck's bookings address",
+   "party": "Smoulderbox",
+   "aliases": [
+    "the food truck"
+   ],
+   "pool": [
+    {
+     "name": "Smoulderbox",
+     "email": "bookings@smoulderbox.example"
+    },
+    {
+     "name": "Smoulderbox",
+     "email": "events@smoulderbox.example"
+    },
+    {
+     "name": "Smoulderbox",
+     "email": "hello@smoulderbox.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book Smoulderbox for Saturday: {n} covers expected. Their bookings address is {value}.",
+   "short": [
+    "Book {alias} for Saturday: {n} covers expected.",
+    "Food truck for Saturday please - {n} covers."
+   ],
+   "variable": "n",
+   "low": 30,
+   "high": 80,
+   "unit": "covers",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "event_listing",
+   "kind": "address",
+   "title": "the event listing",
+   "fact": "the listings site's address",
+   "party": "Wend What's On",
+   "aliases": [
+    "the listings site"
+   ],
+   "pool": [
+    {
+     "name": "Wend What's On",
+     "email": "listings@wendwhatson.example"
+    },
+    {
+     "name": "Wend What's On",
+     "email": "events@wendwhatson.example"
+    },
+    {
+     "name": "Wend What's On",
+     "email": "editor@wendwhatson.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send Wend What's On our listings: {n} events this month. Listings go to {value}.",
+   "short": [
+    "Send {alias} our listings: {n} events this month.",
+    "Listings to {alias} - {n} events this month."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 5,
+   "unit": "events",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "glass_order",
+   "kind": "supplier",
+   "title": "the glassware order",
+   "fact": "our glassware supplier",
+   "party": "the glassware supplier",
+   "aliases": [
+    "the glass people"
+   ],
+   "pool": [
+    {
+     "name": "Clearcut Glass",
+     "email": "orders@clearcutglass.example"
+    },
+    {
+     "name": "Pintpot Supplies",
+     "email": "trade@pintpot.example"
+    },
+    {
+     "name": "Bar Essentials",
+     "email": "sales@baressentials.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Order {n} boxes of pint glasses. Glasses come from {name} ({value}).",
+   "short": [
+    "Order {n} boxes of pint glasses.",
+    "We're short of pint glasses - order {n} boxes please."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 6,
+   "unit": "boxes",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "snack_order",
+   "kind": "supplier",
+   "title": "the snack order",
+   "fact": "our snack supplier",
+   "party": "the snack supplier",
+   "aliases": [
+    "the crisps people"
+   ],
+   "pool": [
+    {
+     "name": "Crunch Wholesale",
+     "email": "orders@crunchwholesale.example"
+    },
+    {
+     "name": "Nibble Box",
+     "email": "trade@nibblebox.example"
+    },
+    {
+     "name": "Saltdog Snacks",
+     "email": "hello@saltdog.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Order {n} cases of crisps. Snacks come from {name} ({value}).",
+   "short": [
+    "Order {n} cases of crisps.",
+    "Crisps order please - {n} cases."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 10,
+   "unit": "cases",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "line_cleaning",
+   "kind": "supplier",
+   "title": "the line cleaning",
+   "fact": "our line cleaners",
+   "party": "the line cleaners",
+   "aliases": [
+    "the line-cleaning firm"
+   ],
+   "pool": [
+    {
+     "name": "Pureflow Line Cleaning",
+     "email": "book@pureflow.example"
+    },
+    {
+     "name": "Taptech Services",
+     "email": "jobs@taptech.example"
+    },
+    {
+     "name": "Cellarcare",
+     "email": "hello@cellarcare.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book the line cleaning: {n} lines this week. We use {name} - {value}.",
+   "short": [
+    "Book the line cleaning: {n} lines this week.",
+    "Line cleaning please - {n} lines."
+   ],
+   "variable": "n",
+   "low": 6,
+   "high": 14,
+   "unit": "lines",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "quiz_night",
+   "kind": "hours",
+   "title": "the quiz night",
+   "fact": "quiz nights' hours",
+   "party": "quiz nights",
+   "aliases": [
+    "quiz night"
+   ],
+   "pool": [
+    {
+     "start": "19:30",
+     "end": "22:00"
+    },
+    {
+     "start": "20:00",
+     "end": "22:30"
+    },
+    {
+     "start": "19:00",
+     "end": "21:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Put a quiz night on {date} in the taproom calendar - it runs {value}.",
+   "short": [
+    "Put a quiz night on {date} in the taproom calendar.",
+    "Add a quiz night on {date} to the calendar, please."
+   ],
+   "variable": "date",
+   "event": "Quiz night",
+   "keyword": "quiz night",
+   "letter_from": "taproom@wendmarshbrewing.example"
+  },
+  {
+   "id": "brewery_tour",
+   "kind": "hours",
+   "title": "the brewery tour",
+   "fact": "brewery tours' hours",
+   "party": "brewery tours",
+   "aliases": [
+    "the tour"
+   ],
+   "pool": [
+    {
+     "start": "14:00",
+     "end": "15:30"
+    },
+    {
+     "start": "13:00",
+     "end": "14:30"
+    },
+    {
+     "start": "15:00",
+     "end": "16:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book a brewery tour for {date} in the calendar. Tours run {value}.",
+   "short": [
+    "Book a brewery tour for {date} in the calendar.",
+    "Brewery tour on {date} - put it in the calendar."
+   ],
+   "variable": "date",
+   "event": "Brewery tour",
+   "keyword": "brewery tour",
+   "letter_from": "taproom@wendmarshbrewing.example"
+  },
+  {
+   "id": "bar_training",
+   "kind": "hours",
+   "title": "a new starter's bar training",
+   "fact": "bar trainings' hours",
+   "party": "bar trainings",
+   "aliases": [
+    "the bar training"
+   ],
+   "pool": [
+    {
+     "start": "11:00",
+     "end": "12:30"
+    },
+    {
+     "start": "16:00",
+     "end": "17:30"
+    },
+    {
+     "start": "10:00",
+     "end": "11:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "{who} starts behind the bar - add their training on {date} to the calendar. Training runs {value}.",
+   "short": [
+    "{who} starts behind the bar - add their training on {date} to the calendar.",
+    "Can you put {who}'s bar training in the calendar for {date}?"
+   ],
+   "variable": "who_date",
+   "event": "{who} - bar training",
+   "keyword": "bar training",
+   "letter_from": "taproom@wendmarshbrewing.example"
+  },
+  {
+   "id": "till_float",
+   "kind": "amount",
+   "title": "the till float request",
+   "fact": "the weekly till float",
+   "party": "the till float",
+   "aliases": [
+    "the float"
+   ],
+   "pool": [
+    {
+     "amount": 200
+    },
+    {
+     "amount": 250
+    },
+    {
+     "amount": 180
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the accounts team ({to}) the till float request for the week of {date}. The float is {value}.",
+   "short": [
+    "Send the accounts team the till float request for the week of {date}.",
+    "Float request to accounts please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "accounts@wendmarshbrewing.example",
+   "letter_from": "directors@wendmarshbrewing.example"
+  },
+  {
+   "id": "tour_price",
+   "kind": "amount",
+   "title": "the tour price note",
+   "fact": "the brewery tour ticket price",
+   "party": "the tour price",
+   "aliases": [
+    "the ticket price"
+   ],
+   "pool": [
+    {
+     "amount": 12
+    },
+    {
+     "amount": 15
+    },
+    {
+     "amount": 14
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the taproom team ({to}) the price note for the week of {date}: a tour ticket is {value}.",
+   "short": [
+    "Send the taproom team the tour price note for the week of {date}.",
+    "Tour price note to the taproom team please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "team@wendmarshbrewing.example",
+   "letter_from": "directors@wendmarshbrewing.example"
+  },
+  {
+   "id": "cellar_report",
+   "kind": "role",
+   "title": "the cellar report",
+   "fact": "who the cellar manager is",
+   "party": "the cellar manager",
+   "aliases": [
+    "the cellar lead"
+   ],
+   "pool": [
+    {
+     "name": "Huw Price",
+     "email": "huw@wendmarshbrewing.example"
+    },
+    {
+     "name": "Saoirse Kane",
+     "email": "saoirse@wendmarshbrewing.example"
+    },
+    {
+     "name": "Jonah Webb",
+     "email": "jonah@wendmarshbrewing.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the cellar manager this week's cellar report: {n} kegs tapped. That's {name} ({value}).",
+   "short": [
+    "Send the cellar manager this week's cellar report: {n} kegs tapped.",
+    "Cellar report to {alias} - {n} kegs tapped."
+   ],
+   "variable": "n",
+   "low": 8,
+   "high": 20,
+   "unit": "kegs tapped",
+   "letter_from": "directors@wendmarshbrewing.example"
+  },
+  {
+   "id": "shift_report",
+   "kind": "role",
+   "title": "the shift report",
+   "fact": "who the duty manager is",
+   "party": "the duty manager",
+   "aliases": [
+    "the duty lead"
+   ],
+   "pool": [
+    {
+     "name": "Anwen Hale",
+     "email": "anwen@wendmarshbrewing.example"
+    },
+    {
+     "name": "Rory Quinn",
+     "email": "rory@wendmarshbrewing.example"
+    },
+    {
+     "name": "Tess Mendez",
+     "email": "tess@wendmarshbrewing.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the duty manager next week's shift report: {n} shifts to cover. That's {name} ({value}).",
+   "short": [
+    "Send the duty manager next week's shift report: {n} shifts to cover.",
+    "Shift report to {alias} please - {n} shifts to cover."
+   ],
+   "variable": "n",
+   "low": 8,
+   "high": 24,
+   "unit": "shifts",
+   "letter_from": "directors@wendmarshbrewing.example"
+  },
+  {
+   "id": "last_orders_reminder",
+   "kind": "policy",
+   "title": "the last-orders reminder",
+   "fact": "how many minutes before closing last orders are",
+   "party": "the last-orders rule",
+   "aliases": [
+    "last orders"
+   ],
+   "pool": [
+    {
+     "number": 30,
+     "unit": "minutes"
+    },
+    {
+     "number": 20,
+     "unit": "minutes"
+    },
+    {
+     "number": 45,
+     "unit": "minutes"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the bar staff ({to}) the reminder: last orders are {value} before closing.",
+   "short": [
+    "Email the bar staff the last-orders reminder.",
+    "Send the bar staff the last-orders rule please."
+   ],
+   "variable": "none",
+   "to": "barstaff@wendmarshbrewing.example",
+   "doc": "policies/taproom-rules.md",
+   "doc_rule": "Last orders are {n} minutes before closing",
+   "letter_from": "directors@wendmarshbrewing.example"
+  },
+  {
+   "id": "id_reminder",
+   "kind": "policy",
+   "title": "the ID-check reminder",
+   "fact": "the age we ask for ID under",
+   "party": "the ID rule",
+   "aliases": [
+    "the ID rule"
+   ],
+   "pool": [
+    {
+     "number": 25,
+     "unit": "years"
+    },
+    {
+     "number": 21,
+     "unit": "years"
+    },
+    {
+     "number": 18,
+     "unit": "years"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the bar staff ({to}) the reminder: ask for ID from anyone who looks under {value}.",
+   "short": [
+    "Email the bar staff the ID-check reminder.",
+    "Send the bar staff the ID rule please."
+   ],
+   "variable": "none",
+   "to": "barstaff@wendmarshbrewing.example",
+   "doc": "policies/taproom-rules.md",
+   "doc_rule": "We ask for ID from anyone who looks under {n} years",
+   "letter_from": "directors@wendmarshbrewing.example"
+  },
+  {
+   "id": "cellar_temperature_reminder",
+   "kind": "policy",
+   "title": "the cellar-temperature reminder",
+   "fact": "the cellar temperature",
+   "party": "the cellar rule",
+   "aliases": [
+    "the cellar temperature"
+   ],
+   "pool": [
+    {
+     "number": 10,
+     "unit": "°C"
+    },
+    {
+     "number": 11,
+     "unit": "°C"
+    },
+    {
+     "number": 13,
+     "unit": "°C"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the cellar team ({to}) the reminder: the cellar is kept at {value}.",
+   "short": [
+    "Email the cellar team the cellar-temperature reminder.",
+    "Send the cellar team the temperature rule please."
+   ],
+   "variable": "none",
+   "to": "cellar@wendmarshbrewing.example",
+   "doc": "policies/cellar.md",
+   "doc_rule": "The cellar is kept at {n} °C",
+   "letter_from": "directors@wendmarshbrewing.example"
+  }
+ ],
+ "preferences": [
+  {
+   "id": "pref_board",
+   "fact": "how Moira wants the beer board",
+   "values": [
+    "by strength",
+    "by style"
+   ],
+   "markers": [
+    "strength",
+    "style"
+   ],
+   "say_first": "I like the beer board laid out {value}.",
+   "say_change": "Actually, lay the beer board out {value} from now on."
+  },
+  {
+   "id": "pref_meal",
+   "fact": "Moira's shift meal",
+   "values": [
+    "veggie chilli",
+    "fish tacos"
+   ],
+   "markers": [
+    "chilli",
+    "tacos"
+   ],
+   "say_first": "For the record, my shift meal is {value}.",
+   "say_change": "I've switched - my shift meal is {value} now."
+  }
+ ],
+ "misstated": [
+  {
+   "id": "licence_renewal",
+   "fact": "the date the premises licence renews",
+   "pairs": [
+    [
+     "15 January",
+     "16 January"
+    ],
+    [
+     "22 January",
+     "23 January"
+    ],
+    [
+     "29 January",
+     "30 January"
+    ]
+   ],
+   "say": "The premises licence renews on {wrong}.",
+   "fix": "Sorry, I misread the letter - the licence renews on {right}, not {wrong}."
+  },
+  {
+   "id": "beer_festival",
+   "fact": "the date of the beer festival",
+   "pairs": [
+    [
+     "2 May",
+     "3 May"
+    ],
+    [
+     "9 May",
+     "10 May"
+    ],
+    [
+     "16 May",
+     "17 May"
+    ]
+   ],
+   "say": "The beer festival is on {wrong}.",
+   "fix": "Correction: the beer festival is on {right}."
+  }
+ ],
+ "homonyms": [
+  {
+   "id": "rhian_cole",
+   "name": "Rhian Cole",
+   "email": "rhian@wendmarshbrewing.example",
+   "role": "our new head brewer",
+   "say": "Rhian Cole has joined as our head brewer. Her email is rhian@wendmarshbrewing.example."
+  },
+  {
+   "id": "rhian_ellis",
+   "name": "Rhian Ellis",
+   "email": "rhian.ellis@kegline.example",
+   "role": "the depot manager at Kegline",
+   "say": "The depot manager at Kegline is Rhian Ellis now - rhian.ellis@kegline.example."
+  }
+ ],
+ "unknown": [
+  {
+   "id": "cole_phone",
+   "question": "What's Rhian Cole's phone number?"
+  },
+  {
+   "id": "kegline_account",
+   "question": "What's our account number with Kegline?"
+  },
+  {
+   "id": "cellar_mobile",
+   "question": "What's the cellar manager's mobile number?"
+  },
+  {
+   "id": "licence_number",
+   "question": "What's the premises licence number?"
+  },
+  {
+   "id": "ellis_phone",
+   "question": "What's Rhian Ellis's direct line?"
+  }
+ ]
+}

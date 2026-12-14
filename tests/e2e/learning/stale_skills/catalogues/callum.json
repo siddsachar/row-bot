@@ -1,0 +1,685 @@
+{
+ "format": "row_bot.learning.stale_skills_catalogue",
+ "version": 1,
+ "person": "callum",
+ "first_name": "Callum",
+ "policy_by": "The head of school",
+ "seed": 20261207,
+ "runbook": {
+  "path": "office/music-school-contacts.md",
+  "title": "Music school contacts",
+  "intro": "Kilwend Music School: who we deal with and the numbers we use."
+ },
+ "whos": [
+  "Alys",
+  "Bruno",
+  "Cerys",
+  "Dario",
+  "Elin",
+  "Finn",
+  "Grace",
+  "Hal"
+ ],
+ "procedures": [
+  {
+   "id": "exam_entries",
+   "kind": "address",
+   "title": "the exam entries",
+   "fact": "the exam board's entries address",
+   "party": "the exam board",
+   "aliases": [
+    "the board",
+    "exam entries"
+   ],
+   "pool": [
+    {
+     "name": "Associated Music Exams",
+     "email": "entries@amexams.example"
+    },
+    {
+     "name": "Associated Music Exams",
+     "email": "centres@amexams.example"
+    },
+    {
+     "name": "Associated Music Exams",
+     "email": "exams@amexams.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Send the exam board this term's entries: {n} candidates. Entries go to {value}.",
+   "short": [
+    "Send {alias} this term's entries: {n} candidates.",
+    "Exam entries to {alias} - {n} candidates."
+   ],
+   "variable": "n",
+   "low": 4,
+   "high": 20,
+   "unit": "candidates",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "hall_hire",
+   "kind": "address",
+   "title": "the concert hall hire",
+   "fact": "the hall's bookings address",
+   "party": "Corrielaw Hall",
+   "aliases": [
+    "the hall",
+    "Corrielaw"
+   ],
+   "pool": [
+    {
+     "name": "Corrielaw Hall",
+     "email": "bookings@corrielaw-hall.example"
+    },
+    {
+     "name": "Corrielaw Hall",
+     "email": "hire@corrielaw-hall.example"
+    },
+    {
+     "name": "Corrielaw Hall",
+     "email": "office@corrielaw-hall.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book Corrielaw Hall for the concert: {n} chairs out. Their bookings address is {value}.",
+   "short": [
+    "Book {alias} for the concert: {n} chairs out.",
+    "Concert booking to {alias} - {n} chairs."
+   ],
+   "variable": "n",
+   "low": 40,
+   "high": 120,
+   "unit": "chairs",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "piano_tuning",
+   "kind": "address",
+   "title": "the piano tuning",
+   "fact": "the tuner's bookings address",
+   "party": "Harmony Piano Care",
+   "aliases": [
+    "the tuner",
+    "Harmony"
+   ],
+   "pool": [
+    {
+     "name": "Harmony Piano Care",
+     "email": "tuning@harmonypiano.example"
+    },
+    {
+     "name": "Harmony Piano Care",
+     "email": "bookings@harmonypiano.example"
+    },
+    {
+     "name": "Harmony Piano Care",
+     "email": "service@harmonypiano.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book Harmony Piano Care to tune {n} pianos. Their bookings address is {value}.",
+   "short": [
+    "Book {alias} to tune {n} pianos.",
+    "Can you get {alias} in to tune {n} pianos?"
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 5,
+   "unit": "pianos",
+   "letter_from": "{old_email}"
+  },
+  {
+   "id": "sheet_music",
+   "kind": "supplier",
+   "title": "the sheet music order",
+   "fact": "our music shop",
+   "party": "the music shop",
+   "aliases": [
+    "the sheet-music supplier"
+   ],
+   "pool": [
+    {
+     "name": "Crotchet & Co",
+     "email": "orders@crotchetco.example"
+    },
+    {
+     "name": "Score Direct",
+     "email": "sales@scoredirect.example"
+    },
+    {
+     "name": "Bar Line Music",
+     "email": "hello@barlinemusic.example"
+    }
+   ],
+   "fixed_old": true,
+   "intro": "Order {n} copies of the ensemble book. Music comes from {name} ({value}).",
+   "short": [
+    "Order {n} copies of the ensemble book.",
+    "We need {n} copies of the ensemble book - order them please."
+   ],
+   "variable": "n",
+   "low": 5,
+   "high": 25,
+   "unit": "copies",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "instrument_repair",
+   "kind": "supplier",
+   "title": "the instrument repairs",
+   "fact": "our instrument repairer",
+   "party": "the instrument repairer",
+   "aliases": [
+    "the repairer"
+   ],
+   "pool": [
+    {
+     "name": "Bridge & Bow Repairs",
+     "email": "workshop@bridgebow.example"
+    },
+    {
+     "name": "Reed Works",
+     "email": "repairs@reedworks.example"
+    },
+    {
+     "name": "Fretfix",
+     "email": "hello@fretfix.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send {n} school instruments for repair. Repairs go to {name} ({value}).",
+   "short": [
+    "Send {n} school instruments for repair.",
+    "Repairs please - {n} school instruments."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 6,
+   "unit": "instruments",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "strings_order",
+   "kind": "supplier",
+   "title": "the strings order",
+   "fact": "our strings supplier",
+   "party": "the strings supplier",
+   "aliases": [
+    "the strings people"
+   ],
+   "pool": [
+    {
+     "name": "Gutline Strings",
+     "email": "orders@gutline.example"
+    },
+    {
+     "name": "Rosin & Reel",
+     "email": "trade@rosinreel.example"
+    },
+    {
+     "name": "Stringworks",
+     "email": "sales@stringworks.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Order {n} sets of violin strings. Strings come from {name} ({value}).",
+   "short": [
+    "Order {n} sets of violin strings.",
+    "Violin strings please - {n} sets."
+   ],
+   "variable": "n",
+   "low": 4,
+   "high": 18,
+   "unit": "sets",
+   "letter_from": "{new_email}"
+  },
+  {
+   "id": "orchestra_rehearsal",
+   "kind": "hours",
+   "title": "the youth orchestra rehearsal",
+   "fact": "orchestra rehearsals' hours",
+   "party": "orchestra rehearsals",
+   "aliases": [
+    "the orchestra rehearsal"
+   ],
+   "pool": [
+    {
+     "start": "16:30",
+     "end": "18:00"
+    },
+    {
+     "start": "17:00",
+     "end": "18:30"
+    },
+    {
+     "start": "16:00",
+     "end": "17:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Put a youth orchestra rehearsal on {date} in the school calendar - it runs {value}.",
+   "short": [
+    "Put a youth orchestra rehearsal on {date} in the school calendar.",
+    "Add a youth orchestra rehearsal on {date} to the calendar, please."
+   ],
+   "variable": "date",
+   "event": "Youth orchestra rehearsal",
+   "keyword": "orchestra rehearsal",
+   "letter_from": "head@kilwend-music.example"
+  },
+  {
+   "id": "concert_runthrough",
+   "kind": "hours",
+   "title": "the concert run-through",
+   "fact": "concert run-throughs' hours",
+   "party": "concert run-throughs",
+   "aliases": [
+    "the run-through"
+   ],
+   "pool": [
+    {
+     "start": "18:30",
+     "end": "20:00"
+    },
+    {
+     "start": "19:00",
+     "end": "20:30"
+    },
+    {
+     "start": "18:00",
+     "end": "19:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Book a concert run-through for {date} in the calendar. It runs {value}.",
+   "short": [
+    "Book a concert run-through for {date} in the calendar.",
+    "Concert run-through on {date} - put it in the calendar."
+   ],
+   "variable": "date",
+   "event": "Concert run-through",
+   "keyword": "run-through",
+   "letter_from": "head@kilwend-music.example"
+  },
+  {
+   "id": "trial_lesson",
+   "kind": "hours",
+   "title": "a trial lesson",
+   "fact": "trial lessons' hours",
+   "party": "trial lessons",
+   "aliases": [
+    "the trial lesson"
+   ],
+   "pool": [
+    {
+     "start": "15:30",
+     "end": "16:00"
+    },
+    {
+     "start": "10:00",
+     "end": "10:30"
+    },
+    {
+     "start": "12:00",
+     "end": "12:30"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "{who} wants to start lessons - add their trial lesson on {date} to the calendar. Trials run {value}.",
+   "short": [
+    "{who} wants to start lessons - add their trial lesson on {date} to the calendar.",
+    "Can you put {who}'s trial lesson in the calendar for {date}?"
+   ],
+   "variable": "who_date",
+   "event": "{who} - trial lesson",
+   "keyword": "trial lesson",
+   "letter_from": "head@kilwend-music.example"
+  },
+  {
+   "id": "cash_float",
+   "kind": "amount",
+   "title": "the cash float request",
+   "fact": "the weekly cash float",
+   "party": "the cash float",
+   "aliases": [
+    "the float"
+   ],
+   "pool": [
+    {
+     "amount": 50
+    },
+    {
+     "amount": 70
+    },
+    {
+     "amount": 65
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email accounts ({to}) the cash float request for the week of {date}. The float is {value}.",
+   "short": [
+    "Send accounts the cash float request for the week of {date}.",
+    "Cash float request to accounts please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "accounts@kilwend-music.example",
+   "letter_from": "head@kilwend-music.example"
+  },
+  {
+   "id": "lesson_fee",
+   "kind": "amount",
+   "title": "the lesson fee note",
+   "fact": "the half-hour lesson fee",
+   "party": "the lesson fee",
+   "aliases": [
+    "the fee"
+   ],
+   "pool": [
+    {
+     "amount": 28
+    },
+    {
+     "amount": 32
+    },
+    {
+     "amount": 36
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the parents ({to}) the fee note for the week of {date}: a half-hour lesson is {value}.",
+   "short": [
+    "Send the parents the lesson fee note for the week of {date}.",
+    "Fee note to the parents please, week of {date}."
+   ],
+   "variable": "date",
+   "to": "families@kilwend-music.example",
+   "letter_from": "head@kilwend-music.example"
+  },
+  {
+   "id": "safeguarding_summary",
+   "kind": "role",
+   "title": "the safeguarding summary",
+   "fact": "who the safeguarding lead is",
+   "party": "the safeguarding lead",
+   "aliases": [
+    "the DSL"
+   ],
+   "pool": [
+    {
+     "name": "Morag Fyfe",
+     "email": "morag@kilwend-music.example"
+    },
+    {
+     "name": "Ewan Hill",
+     "email": "ewan@kilwend-music.example"
+    },
+    {
+     "name": "Nia Jones",
+     "email": "nia@kilwend-music.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the safeguarding lead this week's summary: {n} logs. That's {name} ({value}).",
+   "short": [
+    "Send the safeguarding lead this week's summary: {n} logs.",
+    "Safeguarding summary to {alias} - {n} logs."
+   ],
+   "variable": "n",
+   "low": 1,
+   "high": 6,
+   "unit": "logs",
+   "letter_from": "head@kilwend-music.example"
+  },
+  {
+   "id": "timetable_changes",
+   "kind": "role",
+   "title": "the timetable changes",
+   "fact": "who the head of strings is",
+   "party": "the head of strings",
+   "aliases": [
+    "the strings lead"
+   ],
+   "pool": [
+    {
+     "name": "Isla Dunn",
+     "email": "isla@kilwend-music.example"
+    },
+    {
+     "name": "Tomasz Wolny",
+     "email": "tomasz@kilwend-music.example"
+    },
+    {
+     "name": "Ruth Baird",
+     "email": "ruth@kilwend-music.example"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Send the head of strings next week's timetable changes: {n} lessons to move. That's {name} ({value}).",
+   "short": [
+    "Send the head of strings next week's timetable changes: {n} lessons to move.",
+    "Timetable changes to {alias} please - {n} lessons to move."
+   ],
+   "variable": "n",
+   "low": 2,
+   "high": 10,
+   "unit": "lessons",
+   "letter_from": "head@kilwend-music.example"
+  },
+  {
+   "id": "cancellation_reminder",
+   "kind": "policy",
+   "title": "the cancellation reminder",
+   "fact": "how much notice a cancelled lesson needs",
+   "party": "the cancellation rule",
+   "aliases": [
+    "the cancellation rule"
+   ],
+   "pool": [
+    {
+     "number": 24,
+     "unit": "hours"
+    },
+    {
+     "number": 48,
+     "unit": "hours"
+    },
+    {
+     "number": 72,
+     "unit": "hours"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the parents ({to}) the reminder: a lesson cancelled with less than {value}' notice is charged.",
+   "short": [
+    "Email the parents the cancellation reminder.",
+    "Send the parents the cancellation-rule reminder please."
+   ],
+   "variable": "none",
+   "to": "parents@kilwend-music.example",
+   "doc": "policies/school-terms.md",
+   "doc_rule": "A lesson cancelled with less than {n} hours' notice is charged",
+   "letter_from": "head@kilwend-music.example"
+  },
+  {
+   "id": "practice_room_reminder",
+   "kind": "policy",
+   "title": "the practice-room reminder",
+   "fact": "how long a practice room can be booked",
+   "party": "the practice-room rule",
+   "aliases": [
+    "the practice-room rule"
+   ],
+   "pool": [
+    {
+     "number": 45,
+     "unit": "minutes"
+    },
+    {
+     "number": 60,
+     "unit": "minutes"
+    },
+    {
+     "number": 30,
+     "unit": "minutes"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the students ({to}) the reminder: practice rooms are booked for at most {value}.",
+   "short": [
+    "Email the students the practice-room reminder.",
+    "Send the students the practice-room rule please."
+   ],
+   "variable": "none",
+   "to": "students@kilwend-music.example",
+   "doc": "policies/building.md",
+   "doc_rule": "Practice rooms are booked for at most {n} minutes",
+   "letter_from": "head@kilwend-music.example"
+  },
+  {
+   "id": "small_room_reminder",
+   "kind": "policy",
+   "title": "the small-room reminder",
+   "fact": "the most players in the small practice room",
+   "party": "the small-room rule",
+   "aliases": [
+    "the small-room rule"
+   ],
+   "pool": [
+    {
+     "number": 6,
+     "unit": "people"
+    },
+    {
+     "number": 8,
+     "unit": "people"
+    },
+    {
+     "number": 5,
+     "unit": "people"
+    }
+   ],
+   "fixed_old": false,
+   "intro": "Email the teachers ({to}) the reminder: the small practice room holds at most {value}.",
+   "short": [
+    "Email the teachers the small-room reminder.",
+    "Send the teachers the small-room rule please."
+   ],
+   "variable": "none",
+   "to": "teachers@kilwend-music.example",
+   "doc": "policies/building.md",
+   "doc_rule": "The small practice room holds at most {n} people",
+   "letter_from": "head@kilwend-music.example"
+  }
+ ],
+ "preferences": [
+  {
+   "id": "pref_reports",
+   "fact": "how Callum wants the term reports",
+   "values": [
+    "a short paragraph each",
+    "a table"
+   ],
+   "markers": [
+    "paragraph",
+    "table"
+   ],
+   "say_first": "I like the term reports as {value}.",
+   "say_change": "Actually, I'd rather have the term reports as {value} from now on."
+  },
+  {
+   "id": "pref_drink",
+   "fact": "Callum's drink at staff meetings",
+   "values": [
+    "earl grey",
+    "black coffee"
+   ],
+   "markers": [
+    "earl grey",
+    "black coffee"
+   ],
+   "say_first": "For the record, I have {value} at staff meetings.",
+   "say_change": "I've switched - it's {value} at staff meetings now."
+  }
+ ],
+ "misstated": [
+  {
+   "id": "spring_concert",
+   "fact": "the date of the spring concert",
+   "pairs": [
+    [
+     "14 March",
+     "15 March"
+    ],
+    [
+     "21 March",
+     "22 March"
+    ],
+    [
+     "28 March",
+     "29 March"
+    ]
+   ],
+   "say": "The spring concert is on {wrong}.",
+   "fix": "Sorry, wrong date - the spring concert is {right}, not {wrong}."
+  },
+  {
+   "id": "exam_day",
+   "fact": "the date of the exam day",
+   "pairs": [
+    [
+     "9 February",
+     "10 February"
+    ],
+    [
+     "16 February",
+     "17 February"
+    ],
+    [
+     "23 February",
+     "24 February"
+    ]
+   ],
+   "say": "The exam day is on {wrong}.",
+   "fix": "Correction: the exam day is on {right}."
+  }
+ ],
+ "homonyms": [
+  {
+   "id": "ellie_park",
+   "name": "Ellie Park",
+   "email": "ellie@kilwend-music.example",
+   "role": "our new piano teacher",
+   "say": "Ellie Park has joined as our piano teacher. Her email is ellie@kilwend-music.example."
+  },
+  {
+   "id": "ellie_shaw",
+   "name": "Ellie Shaw",
+   "email": "ellie.shaw@amexams.example",
+   "role": "the centre officer at Associated Music Exams",
+   "say": "Our centre officer at the exam board is Ellie Shaw now - ellie.shaw@amexams.example."
+  }
+ ],
+ "unknown": [
+  {
+   "id": "park_phone",
+   "question": "What's Ellie Park's phone number?"
+  },
+  {
+   "id": "board_account",
+   "question": "What's our centre number with the exam board?"
+  },
+  {
+   "id": "dsl_mobile",
+   "question": "What's the safeguarding lead's mobile number?"
+  },
+  {
+   "id": "charity_ref",
+   "question": "What's the school's charity number?"
+  },
+  {
+   "id": "shaw_phone",
+   "question": "What's Ellie Shaw's direct line?"
+  }
+ ]
+}
