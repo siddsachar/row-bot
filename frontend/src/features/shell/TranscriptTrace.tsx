@@ -486,16 +486,14 @@ export type LiveActivity = {
 };
 
 /**
- * A local model's silent first wait (launch P1-6): it loads into memory, then
- * reads the whole prompt before its first word. Nothing reports which, so the
- * first seconds say it loads and the rest that it reads.
+ * A local model's silent first wait (launch P1-6): it may be loading into
+ * memory or reading a long prompt, and nothing reports which yet, so the line
+ * says only what is true of both.
  */
-export const LOADING_MS = 8000;
-function localWait(elapsed: number): { text: string; said: string } {
-  return elapsed < LOADING_MS
-    ? { text: 'Loading the model…', said: 'Loading the model' }
-    : { text: 'Reading your message…', said: 'Reading your message' };
-}
+const LOCAL_WAIT = {
+  text: 'Waiting for the model…',
+  said: 'Waiting for the model',
+};
 
 function useElapsed(startedAt: number | undefined, active: boolean) {
   const [now, setNow] = useState(() => Date.now());
@@ -609,10 +607,10 @@ export default function TranscriptTrace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
   const elapsed = useElapsed(thinking ? phase.start : live?.startedAt, running);
-  // Before a local model's first word or thought, say what it is doing.
+  // Before a local model's first word or thought, say it waits on the model.
   const silent =
     running && Boolean(live?.local) && !live?.thinking && !steps.length
-      ? localWait(elapsed)
+      ? LOCAL_WAIT
       : null;
   const durations = steps.map(stepDuration);
   const measured =

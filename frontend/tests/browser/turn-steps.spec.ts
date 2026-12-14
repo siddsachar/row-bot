@@ -162,7 +162,7 @@ test('a turn of several steps shows each step’s words, activity and media in o
   await everywhere(page, info, 'turn-steps-reloaded');
 });
 
-test('a local model says it loads, then reads, while nothing has come back yet (P1-6)', async ({
+test('a local model says it waits for the model while nothing has come back yet (P1-6)', async ({
   page,
 }, info) => {
   // The chat's model runs on this computer: its workspace says so.
@@ -183,20 +183,14 @@ test('a local model says it loads, then reads, while nothing has come back yet (
   await page.getByRole('button', { name: 'Send', exact: true }).click();
 
   const live = transcript(page).locator('.message-live');
-  await expect(live).toContainText('Loading the model…');
+  await expect(live).toContainText('Waiting for the model…');
   await expect(live).not.toContainText('Thinking…');
-  await expect(live.getByRole('status')).toHaveText('Loading the model');
+  await expect(live.getByRole('status')).toHaveText('Waiting for the model');
   held = (await fixtureState(page)).calls
     .filter((call) => call.case === 'silent-wait')
     .at(-1);
   expect(held).toBeDefined();
-  await everywhere(page, info, 'local-wait-loading');
-
-  // Past its first seconds, the wait is the model reading the prompt.
-  await expect(live).toContainText('Reading your message…', {
-    timeout: 15_000,
-  });
-  await everywhere(page, info, 'local-wait-reading');
+  await everywhere(page, info, 'local-wait');
 
   await releaseProducer(page, held!);
   held = undefined;
