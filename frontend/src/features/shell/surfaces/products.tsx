@@ -153,7 +153,10 @@ function Photo({
   kept?: KeptPhotos;
   onOpen?: () => void;
 }) {
-  const url = useProductImage(conversationId, product, number, kept);
+  const fetched = useProductImage(conversationId, product, number, kept);
+  // A photo whose bytes the browser can't draw shows as missing, not as a square left waiting for good.
+  const [broken, setBroken] = useState('');
+  const url = fetched && fetched === broken ? null : fetched;
   // The photo this frame has drawn. Until it has, the frame keeps its square: a lazy, async image has no
   // height before it decodes, and the gallery's own-shape frame would fold to nothing (S9). One the
   // browser already has (a photo gone back to) is drawn before the frame is painted.
@@ -197,6 +200,7 @@ function Photo({
       loading="lazy"
       decoding="async"
       onLoad={() => setDrawn(url)}
+      onError={() => setBroken(url)}
     />
   );
   const state = drawn === url ? undefined : 'decoding';

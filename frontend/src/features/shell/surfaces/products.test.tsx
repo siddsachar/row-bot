@@ -254,6 +254,26 @@ it('a gallery photo on its way says so, and one that never comes shows as missin
   }
 });
 
+it('a gallery photo the browser can’t draw shows as missing, not as a square left waiting', async () => {
+  show([{ component: 'Product', product: TEAPOT.id }]);
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Show the photos of Stoneware Teapot',
+    }),
+  );
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.error(
+    await within(dialog).findByRole('img', {
+      name: 'Stoneware Teapot, photo 1 of 3',
+    }),
+  );
+  expect(
+    within(dialog).getByRole('img', {
+      name: 'Picture 1 of 3 couldn’t be loaded',
+    }),
+  ).toHaveAttribute('data-state', 'missing');
+});
+
 it('a product no longer kept says so instead of showing anything made up', async () => {
   show([{ component: 'Product', product: 'prod-9999999999' }]);
 
