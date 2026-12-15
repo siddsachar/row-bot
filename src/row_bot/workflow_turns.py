@@ -324,8 +324,11 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
             _note_denial(task, denied, done)
     elif status == "completed":
         noticed = result if result.strip() else answer
-        notice = ("; ".join(item["result"] for item in done) or _saved_unless_answered(noticed or reply, run)
-                  or _first_line(noticed) or _first_line(reply) or "Finished.")
+        # A result written after the notes is the run's own account, even one that says what comes next ("…and
+        # will follow up"), so it's never swapped for the files saved (15 Dec, qwen3.8:27b inbox runs).
+        saved = "" if result.strip() else _saved_unless_answered(noticed or reply, run)
+        notice = ("; ".join(item["result"] for item in done) or saved or _first_line(noticed) or _first_line(reply)
+                  or "Finished.")
     elif status == "stopped":
         notice = "You stopped it."
     else:

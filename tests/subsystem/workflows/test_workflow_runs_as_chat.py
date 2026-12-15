@@ -284,6 +284,30 @@ def test_a_runs_notice_is_the_result_it_writes_after_keeping_its_notes(  # noqa:
     assert (done["status"], done["notice"]) == ("completed", notice)
 
 
+def test_a_result_after_the_notes_that_mentions_what_comes_next_is_still_the_notice(workflows, platform):  # noqa: F811
+    """qwen3.8:27b, 15 Dec: an inbox run saved replies.md, kept its notes, then wrote its result, which ends on a
+    drafted reply that says "I'll send"; its notice was "Finished: saved replies.md.", not that result."""
+    from row_bot.agent import ToolCallPayload
+    result = ("Done — I drafted short replies to both inbox emails and saved them in replies.md.\n\n- **Maya (Order "
+              "1042):** told her I'm locating it.\n- **Tom (Invoice copy):** Confirmed I'll send last month's invoice.")
+    write = ToolCallPayload("Write file", raw_name="workspace_write_file", call_id="write-1")
+    keep = ToolCallPayload("Update workflow", raw_name="task_update", call_id="notes-1")
+    call = AIMessage(content="", id=fixture_id("inbox:call"), tool_calls=[
+        {"name": "workspace_write_file", "args": {"file_path": "replies.md"}, "id": "write-1"}])
+    saved = ToolMessage(content="Saved replies.md in the workspace (~/Row-Bot/replies.md).",
+                        name="workspace_write_file", tool_call_id="write-1", id=fixture_id("inbox:saved"))
+    final = AIMessage(content=result, id=fixture_id("inbox:result"))
+    fake = Recording((("tool_call", write), ("tool_done", {"tool_call_id": "write-1", "name": "Write file"}),
+                      ("tool_call", keep), ("tool_done", {"tool_call_id": "notes-1", "name": "Update workflow"}),
+                      ("token", result), CheckpointCommit((call, saved, final), final.id), ("done", result)))
+    task = create(workflows, "Draft replies to the inbox.", name="Email replies")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == (
+        "completed", "Done — I drafted short replies to both inbox emails and saved them in replies.md.")
+
+
 @pytest.mark.parametrize("heading", ["## Meetings & schedule", "**Meetings & schedule**"])
 def test_a_runs_notice_skips_an_answer_that_opens_with_a_heading(workflows, platform, heading):  # noqa: F811
     """A3: a morning brief's notice said only "Meetings & schedule", its first section's title."""
