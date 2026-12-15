@@ -190,7 +190,8 @@ def test_full_hatch_paints_guide_and_expressions_then_selects_new_living_pack_on
     result = r.start()
     assert result.status == "completed" and result.selected and result.completed_clips == result.total_clips == 9
     assert len(r.calls) == 9 and result.retained_copy
-    assert [source for _, _, source in r.calls] == ["buddy-guide.png"] + ["buddy-base.png"] * 8
+    # "oo" and "ee" are edited from the painted 'ah', so they keep that mouth's style and place.
+    assert [source for _, _, source in r.calls] == ["buddy-guide.png"] + ["buddy-base.png"] * 6 + ["buddy-talk.png"] * 2
     assert {selection for _, selection, _ in r.calls} == {"openai/reviewed-image"}
     pack = r.assets.load_buddy_pack(result.pack_id, strict=True)
     assert pack.runtime == "living" and pack.patches_path is not None
@@ -295,7 +296,7 @@ def test_motion_retry_creates_distinct_pack_preserving_original_active_bytes(hat
     descriptor = r.client.client_service._pack(first.pack_id)[0]
     second = r.start(mode="motion", source_pack_id=first.pack_id, source_pack_revision=descriptor.revision)
     assert second.status == "completed" and second.pack_id != first.pack_id
-    assert len(r.calls) == 17 and [source for _, _, source in r.calls[9:]] == ["buddy-base.png"] * 8
+    assert len(r.calls) == 17 and [source for _, _, source in r.calls[9:]] == ["buddy-base.png"] * 6 + ["buddy-talk.png"] * 2
     assert {path.name: path.read_bytes() for path in original.iterdir()} == before
 
 

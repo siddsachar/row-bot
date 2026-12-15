@@ -141,10 +141,12 @@ _LIMB_WORDS = {
 }
 _KEEP = ("Keep everything else exactly the same: the same character, pose, position, size, colours and lighting, "
          "and the same flat solid magenta (#FF00FF) background. No text.")
-#: The painted "oo" and "ee" stay in the character's own simple cartoon language and take the closed mouth's place.
-_CARTOON_MOUTH = ("Draw it in the character's own simple cartoon style, like its open 'ah' mouth would be: a dark "
-                  "outline around a dark inside with a little pink tongue, no lips, no teeth. No trace of the closed "
-                  "mouth may remain. If the character shows no mouth, add one in the same style. ")
+#: "oo" and "ee" are edited from the character's own open 'ah' (its "talk" edit), not from the closed painting,
+#: so they keep that mouth's style, colours and place: a beak stays a beak, a glowing face glows, pixel art keeps
+#: its pixels. A prompt alone can't say that for every character.
+FROM_TALK = frozenset({"mouth_o", "mouth_e"})
+_FROM_AH = ("This character's mouth is open as if saying 'ah'. Change only that open mouth into a new shape, keeping "
+            "exactly its style, colours, outline and place, so it is clearly the same mouth: ")
 
 
 def paint_prompt(description: str, family: Family) -> str:
@@ -171,11 +173,9 @@ EXPRESSION_PROMPTS = {
     "focused": ("Change only the face: concentrating, eyes slightly narrowed, brows a little lowered, mouth neutral. "
                 + _KEEP),
     "surprised": "Change only the face: surprised, eyes wide open, brows raised, a small round open mouth. " + _KEEP,
-    "mouth_o": ("Change only the mouth: replace the closed mouth, in exactly the same place, with a small round open "
-                "mouth as if saying 'oo', about half as wide as the closed mouth. " + _CARTOON_MOUTH + _KEEP),
-    "mouth_e": ("Change only the mouth: replace the closed mouth, in exactly the same place, with a flat open "
-                "mouth as if saying 'ee': exactly as wide as the closed mouth and never wider, curving up slightly "
-                "like a smile, and a thin slit of an opening, about a quarter as tall as it is wide. " + _CARTOON_MOUTH + _KEEP),
+    "mouth_o": _FROM_AH + "a small round opening as if saying 'oo', about a third as wide. " + _KEEP,
+    "mouth_e": (_FROM_AH + "a wide, flat opening as if saying 'ee', about as wide, curving up slightly like a smile "
+                "and much less tall. " + _KEEP),
 }
 
 REPAINT_PROMPT = (

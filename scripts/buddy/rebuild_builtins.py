@@ -167,6 +167,18 @@ def _shipped_patches(folder: pathlib.Path, rig: dict) -> dict[str, living_hatch.
     return patches
 
 
+def _with_patch(art_png: bytes, patch: living_hatch.Patch) -> bytes:
+    """The art with one patch on (the look saying 'ah', say), as a PNG."""
+    with Image.open(io.BytesIO(art_png)) as source:
+        art = source.convert("RGBA")
+    x, y, width, height = patch.at
+    image = patch.image.resize((round(width * art.width), round(height * art.height)), Image.Resampling.LANCZOS)
+    art.alpha_composite(image, (round(x * art.width), round(y * art.height)))
+    out = io.BytesIO()
+    art.save(out, "PNG")
+    return out.getvalue()
+
+
 def _mouth_at(rig: dict) -> tuple[float, float, float]:
     """Where the look's mouth is (normalised on the art) and how wide; a mouthless look's talk patch stands in."""
     if rig.get("mouth"):
@@ -238,9 +250,10 @@ def mouths(pack: str, paint, *, work_root: pathlib.Path, pace: float, write: boo
     art_png = (folder / "art.png").read_bytes()
     rig = json.loads((folder / "rig.json").read_text(encoding="utf-8"))
     cut = living_art.cut_out(art_png, size=living_hatch.ART_SIZE)
-    base = living_hatch.edit_source(art_png)
-    (work / "base.png").write_bytes(base)
     patches = _shipped_patches(folder, rig)
+    # Like a Hatch, "oo" and "ee" are edited from the look's own open 'ah', so they keep its style and place.
+    base = living_hatch.edit_source(_with_patch(art_png, patches["talk"]))
+    (work / "base.png").write_bytes(base)
     for position, kind in enumerate(MOUTHS):
         edited = work / f"{kind}.png"
         if not edited.exists():
