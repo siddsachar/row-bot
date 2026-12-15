@@ -81,6 +81,23 @@ def test_a_click_is_shown_at_its_screen_point_before_the_input_and_waits_the_mot
     assert settled["seq"] > aimed["seq"] and stage.times[settled["seq"]] >= clicked[0]
 
 
+def test_between_steps_the_stage_says_row_bot_is_thinking_and_acting_again_before_the_next_input(
+        turn, desktop, stage):
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Microsoft Edge")
+    # The model has the picture: deciding, said once.
+    assert [event["state"] for event in events(stage, "state")][-1] == "thinking"
+    states_before = len(events(stage, "state"))
+    click(turn, result, "Sign out")
+    after = events(stage, "state")[states_before:]
+    # Acting before the spark flies, thinking again once the click is done.
+    assert [event["state"] for event in after] == ["acting", "thinking"]
+    acting = after[0]
+    aimed = events(stage, "point")[0]
+    assert acting["seq"] < aimed["seq"] < after[1]["seq"]
+    assert acting["label"] == after[1]["label"] == "Row-Bot is using Microsoft Edge"
+
+
 def test_calm_motion_gives_the_spark_longer_and_no_stage_means_no_wait(turn, desktop, computer, stage, clock):
     turn.mode = "full"
     result = turn.call("screenshot", app="Microsoft Edge")
@@ -144,9 +161,11 @@ def test_the_stage_follows_the_session_state_acting_paused_waiting_and_done(turn
                                                                            clock):
     turn.mode = "full"
     result = turn.call("screenshot", app="Mail")
-    acting = events(stage, "state")[-1]
+    # Working in Mail, and now the model has its picture: thinking.
+    acting, thinking = events(stage, "state")[-2:]
     assert (acting["state"], acting["app"], acting["conversation_id"]) == ("acting", "Mail", "chat-1")
     assert acting["rect"] == [100.0, 100.0, 900.0, 700.0]
+    assert (thinking["state"], thinking["app"]) == ("thinking", "Mail")
 
     turn.mode, turn.answers = "approve", [False]
     seen = []
@@ -157,7 +176,7 @@ def test_the_stage_follows_the_session_state_acting_paused_waiting_and_done(turn
     send = desktop.window(601).screen_point(desktop.window(601).control("Send").centre())
     # The ring on the stage marks the button the approval is about.
     assert math.dist((waiting["x"], waiting["y"]), send) <= 1.5
-    assert events(stage, "state")[-1]["state"] == "acting"  # The person said no: back to work.
+    assert events(stage, "state")[-1]["state"] == "thinking"  # The person said no: the model decides again.
 
     turn.mode = "full"
     turn.call("screenshot", app="Mail")
@@ -206,7 +225,7 @@ def test_no_input_goes_while_an_approval_waits_so_nothing_row_bot_sends_can_pres
     turn.while_asked = parallel_click
     click(turn, result, "Send")
     assert tried and set(tried) == {("waiting", 0)}
-    # The person said yes: the approved click itself goes, and the session works again.
+    # The person said yes: the approved click itself goes, and the model decides its next step.
     send = desktop.window(601).screen_point(desktop.window(601).control("Send").centre())
     assert math.dist(desktop.inputs[-1]["screen"], send) <= 1.5
-    assert events(stage, "state")[-1]["state"] == "acting"
+    assert events(stage, "state")[-1]["state"] == "thinking"

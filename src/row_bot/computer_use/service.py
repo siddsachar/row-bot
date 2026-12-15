@@ -125,6 +125,10 @@ class _Session:
     state: str = "working"  # working | waiting_approval | waiting_person | paused
     doing: str = ""
     mark: tuple[float, float] | None = None
+    # Between steps the model is deciding: Buddy's stage says so until the next step is announced.
+    thinking: bool = False
+    # What the pill says while Row-Bot works in this window (teach mode says it is showing).
+    words: str = ""
     armed_after: float = math.inf
     # The person's own input: when it last came, when the pause it caused began, the seconds paused since
     # Row-Bot last said so, and whether the window may have changed since Row-Bot's last picture.
@@ -418,12 +422,25 @@ class ComputerUseService:
         window = session.window
         if window is None:
             return
-        words = words or f"Row-Bot is using {window.app}"
+        if session.state == "working" and words:
+            session.words = words
+        words = words or (session.words if session.state == "working" else "") or f"Row-Bot is using {window.app}"
         if session.bar is not None:
             session.bar.show(words, window.bounds)
         mark = session.shot.to_screen(*session.mark) if session.mark and session.shot else None
-        self._publish(presence.state(_PRESENCE_STATES.get(session.state, "acting"), conversation_id=session.thread_id,
-                                     label=words, app=window.app, rect=window.bounds, mark=mark))
+        state = ("thinking" if session.state == "working" and session.thinking
+                 else _PRESENCE_STATES.get(session.state, "acting"))
+        self._publish(presence.state(state, conversation_id=session.thread_id, label=words, app=window.app,
+                                     rect=window.bounds, mark=mark))
+
+    def _think(self, session: _Session, thinking: bool) -> None:
+        """The model has the picture and is deciding (or has decided): the stage and pill say which."""
+
+        with self._lock:
+            changed = session.thinking != thinking
+            session.thinking = thinking
+        if changed and session.state == "working":
+            self._show(session)
 
     # ── Buddy's stage ────────────────────────────────────────────────────────
 
@@ -837,6 +854,7 @@ class ComputerUseService:
     def _select(self, session: _Session, window: Window) -> Shot:
         with self._lock:
             session.window = window
+            session.words = ""
             session.last_control = session.last_point = session.last_box = None
             self._revision += 1
         self._bar(session)
@@ -909,10 +927,14 @@ class ComputerUseService:
 
     def screenshot(self, app: str = "") -> Shot:
         if app:
-            return self.use(app)
+            shot = self.use(app)
+            self._think(self._current(), True)
+            return shot
         session = self._current()
         self._require_window(session)
-        return self._capture(session)
+        shot = self._capture(session)
+        self._think(session, True)
+        return shot
 
     def latest(self) -> Shot | None:
         with self._lock:
@@ -946,7 +968,9 @@ class ComputerUseService:
         if action == "wait":
             waited = max(0.5, min(float(seconds or 2), 10.0))
             self._pause(waited)
-            return f"Waited {waited:g} seconds.", self._capture(session)
+            shot = self._capture(session)
+            self._think(session, True)
+            return f"Waited {waited:g} seconds.", shot
 
         point: tuple[float, float] | None = None
         if action in {"click", "double_click", "right_click", "drag"} or (action == "scroll" and x is not None):
@@ -1037,6 +1061,7 @@ class ComputerUseService:
             with self._lock:
                 session.doing = shown
                 self._revision += 1
+            self._think(session, False)
             self._announce(session, action, shot, point, end, text, ahead)
             bar.busy(True)
             try:
@@ -1064,6 +1089,7 @@ class ComputerUseService:
             self._pause(self.SETTLE_SECONDS)
             after = self._capture(session)
         self._arm(session)
+        self._think(session, True)
         return done, after
 
     def show(self, shape: str, *, x: float | None = None, y: float | None = None, to_x: float | None = None,
