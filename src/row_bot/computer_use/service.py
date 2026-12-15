@@ -10,7 +10,7 @@ is using the computer and ends with that turn. The session:
   place of the Stop bar, or the Tk Stop bar when the pill can't show
   (``stage_bar``); Esc or Stop end the turn at once, as the chat's own Stop
   does from any device. The stage is never in the model's pictures (they are
-  of one window) but is on the screen, so screen recordings show it;
+  of one window), and is left out of screen recordings too (D3);
 - teach mode (``show``): marks a place for the person and sends no input;
 - pauses while the person uses their own mouse and keyboard ("Paused while
   you use the computer"); once they stop for a moment it goes on by itself,

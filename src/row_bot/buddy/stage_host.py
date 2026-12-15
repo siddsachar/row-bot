@@ -18,8 +18,9 @@ one of them. While Row-Bot works the page sends none, and a new run makes every 
 again before anything else.
 
 The model's pictures are pictures of one app window, so the stage is never in them; computer use also
-never offers these windows as apps (their titles). Row-Bot's own screen recordings show it, as they show
-what Row-Bot did.
+never offers these windows as apps (their titles). The stage windows are also left out of every screen
+capture and recording, Row-Bot's own included (D3), while the person still sees them; the pill shows in
+recordings, with Buddy, what Row-Bot is doing and Stop.
 """
 
 from __future__ import annotations
@@ -244,7 +245,10 @@ class StageHost:
         action = payload.get("action")
         if action == "stage_ready" and set(payload) == {"action"}:
             native.prepare(window)
-            # The stage never takes a click; the pill takes clicks (Stop) but never the focus.
+            # The stage never takes a click and is never in a recording (D3), from before it first shows;
+            # the pill takes clicks (Stop) but never the focus.
+            if surface == "stage":
+                native.hide_from_capture(window)
             native.set_click_through(window, surface == "stage")
             native.place(window, self._frame(window, surface, display))
             self._on_ui(window.show)
