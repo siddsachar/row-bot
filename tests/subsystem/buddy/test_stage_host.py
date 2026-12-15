@@ -32,10 +32,6 @@ class Native:
         self.calls.append(("through", window.options["title"], through))
         return True
 
-    def hide_from_capture(self, window: Any) -> bool:
-        self.calls.append(("hidden from capture", window.options["title"]))
-        return True
-
     def place(self, window: Any, frame: Rect) -> bool:
         self.calls.append(("place", window.options["title"], frame))
         return True
@@ -89,11 +85,6 @@ def test_a_page_shows_only_once_drawn_the_stage_takes_no_clicks_and_the_pill_sit
     assert ("show",) in stage.calls and ("show",) in pill.calls and ("show",) not in _left.calls
     assert ("through", "Row-Bot stage", True) in native.calls
     assert ("through", "Row-Bot pill", False) in native.calls
-    # The stage is left out of recordings and screenshots (D3), from before it first shows; the pill is not.
-    assert native.calls.count(("hidden from capture", "Row-Bot stage")) == 1
-    assert ("hidden from capture", "Row-Bot pill") not in native.calls
-    assert native.calls.index(("hidden from capture", "Row-Bot stage")) < native.calls.index(
-        ("through", "Row-Bot stage", True))
     assert ("place", "Row-Bot stage", Rect(0, 0, 3840, 2100)) in native.calls
     width = round(PILL_WIDTH * 1.5)
     assert native.calls[-1] == ("place", "Row-Bot pill", Rect((3840 - width) // 2, round(PILL_MARGIN * 1.5), width,

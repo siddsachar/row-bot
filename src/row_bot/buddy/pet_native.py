@@ -24,7 +24,6 @@ logger = logging.getLogger(__name__)
 class PetNative(Protocol):
     def prepare(self, window: Any) -> bool: ...
     def set_click_through(self, window: Any, through: bool) -> bool: ...
-    def hide_from_capture(self, window: Any) -> bool: ...
     def place(self, window: Any, frame: Rect) -> bool: ...
     def cursor(self) -> tuple[float, float] | None: ...
     def frame(self, window: Any) -> Rect | None: ...
@@ -60,8 +59,6 @@ class _Windows:
         u.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
         u.GetDpiForWindow.argtypes = [wt.HWND]
         u.GetDpiForWindow.restype = ctypes.c_uint
-        u.SetWindowDisplayAffinity.argtypes = [wt.HWND, wt.DWORD]
-        u.SetWindowDisplayAffinity.restype = wt.BOOL
         self.shell32 = ctypes.windll.shell32
         self.shell32.SHQueryUserNotificationState.argtypes = [ctypes.POINTER(ctypes.c_int)]
         self.pid = os.getpid()
@@ -103,13 +100,6 @@ class _Windows:
             if wanted != style:
                 self.user32.SetWindowLongPtrW(hwnd, self.GWL_EXSTYLE, wanted)
             return True
-        except Exception:
-            return False
-
-    def hide_from_capture(self, window: Any) -> bool:
-        """Left out of every screen capture and recording (Windows 10 2004 and later); shown on the screen."""
-        try:
-            return bool(self.user32.SetWindowDisplayAffinity(self._hwnd(window), 0x11))  # WDA_EXCLUDEFROMCAPTURE
         except Exception:
             return False
 
@@ -253,14 +243,6 @@ class _Mac:
     def set_click_through(self, window: Any, through: bool) -> bool:
         try:
             self.on_main(window.native.setIgnoresMouseEvents_, bool(through))
-            return True
-        except Exception:
-            return False
-
-    def hide_from_capture(self, window: Any) -> bool:
-        """Not shared with screen captures and recordings (NSWindowSharingNone); shown on the screen."""
-        try:
-            self.on_main(window.native.setSharingType_, 0)
             return True
         except Exception:
             return False
