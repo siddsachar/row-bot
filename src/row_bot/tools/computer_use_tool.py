@@ -31,7 +31,8 @@ class ComputerInput(BaseModel):
 
     action: str = Field(description=(
         "screenshot, click, double_click, right_click, type, key, scroll, drag, wait, open_app, list_apps or "
-        "show"))
+        "show (when the person asks where or how to do something themselves: marks the place on their screen, "
+        "clicks nothing)"))
     app: str | None = Field(default=None, description=(
         "For screenshot or open_app: the app's name, or words from its window's title. Later actions use that "
         "window."))
@@ -393,9 +394,8 @@ DESCRIPTION = (
     "copy of Row-Bot, are fine. Start with list_apps, then "
     "screenshot or open_app with app=. Each action returns what it did, the window's controls with their x,y "
     "and, if you see images, its picture: check it before the next step. "
-    "x,y are in the latest screenshot. Click a field before you type. When the person asks where or how to do "
-    "something themselves, show them instead: action show marks the place on their screen with a few words of "
-    "text and clicks nothing. For websites use the browser tools unless the person asks for their own browser."
+    "x,y are in the latest screenshot. Click a field before you type. For websites use the browser tools "
+    "unless the person asks for their own browser."
 )
 
 

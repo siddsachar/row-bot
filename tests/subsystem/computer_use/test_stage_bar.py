@@ -13,7 +13,7 @@ import pytest
 from row_bot.buddy.presence import PresenceBus
 from row_bot.computer_use.stage_bar import CLOSE_AFTER_SECONDS, FALLBACK_SECONDS, StageBar
 
-pytestmark = [pytest.mark.subsystem]
+pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 
 
 class Helper:
