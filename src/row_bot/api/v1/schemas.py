@@ -648,6 +648,8 @@ class PresenceEvent(WireModel):
     points: list[list[PresenceCoordinate]] | None = Field(default=None, max_length=16)
     # A point that has landed: what Row-Bot said it was about to do is done.
     done: bool = False
+    # A state's window: where it shows something (boxes only), so notes go to empty space first.
+    busy: list[list[PresenceCoordinate]] | None = Field(default=None, max_length=160)
 
 
 class StopPayload(WireModel):

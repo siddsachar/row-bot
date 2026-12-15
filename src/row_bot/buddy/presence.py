@@ -64,9 +64,18 @@ def _points(values: Sequence[Sequence[float]]) -> list[list[float]]:
     return points
 
 
+#: The most boxes of the window's content a state event carries (the stage keeps its notes off them).
+MOST_BUSY = 160
+
+
 def state(kind: str, *, conversation_id: str = "", label: str = "", app: str = "",
-          rect: Sequence[float] | None = None, mark: Sequence[float] | None = None) -> dict[str, Any]:
-    """Row-Bot's state: the pill's words, the app and window it works in, the point it waits on."""
+          rect: Sequence[float] | None = None, mark: Sequence[float] | None = None,
+          busy: Sequence[Sequence[float]] | None = None) -> dict[str, Any]:
+    """Row-Bot's state: the pill's words, the app and window it works in, the point it waits on.
+
+    *busy*: where the window shows something (boxes only, never what they say), so Buddy's notes find
+    empty space first.
+    """
 
     if kind not in STATES:
         raise ValueError(f"unknown presence state {kind!r}")
@@ -74,6 +83,8 @@ def state(kind: str, *, conversation_id: str = "", label: str = "", app: str = "
                              "label": _text(label, "label"), "app": _text(app, "app"), "rect": _rect(rect)}
     if mark is not None:
         event["x"], event["y"] = _number(mark[0]), _number(mark[1])
+    if busy:
+        event["busy"] = [box for box in (_rect(item) for item in list(busy)[:MOST_BUSY]) if box]
     return event
 
 

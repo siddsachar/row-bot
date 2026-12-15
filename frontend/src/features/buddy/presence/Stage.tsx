@@ -267,13 +267,16 @@ export function Stage({
   // One object per place, so a re-render never restarts the glide.
   const sparkX = scene.spark?.at.x;
   const sparkY = scene.spark?.at.y;
-  const target = useMemo(
-    () =>
-      sparkX === undefined || sparkY === undefined
-        ? null
-        : toLocal({ x: sparkX, y: sparkY }, display, ppu),
-    [sparkX, sparkY, display, ppu],
-  );
+  const boxX = scene.spark?.box?.[0];
+  const boxY = scene.spark?.box?.[1];
+  // On a control the spark lands on its ring's corner, so what the control says stays readable.
+  const target = useMemo(() => {
+    if (sparkX === undefined || sparkY === undefined) return null;
+    if (boxX === undefined || boxY === undefined)
+      return toLocal({ x: sparkX, y: sparkY }, display, ppu);
+    const corner = toLocal({ x: boxX, y: boxY }, display, ppu);
+    return { x: corner.x - 4, y: corner.y - 4 };
+  }, [sparkX, sparkY, boxX, boxY, display, ppu]);
   const { shown: spark, trail } = useSpark(target, motion, reduced);
   const landed = Boolean(
     spark && target && spark.x === target.x && spark.y === target.y,
@@ -286,6 +289,8 @@ export function Stage({
         ? local(scene.spark.box)
         : [target.x - 6, target.y - 6, 12, 12]
       : null;
+  // Where the app shows something: notes, the ghost and Buddy find empty space first.
+  const busy = scene.busy.map(local);
   // Waiting on the control Row-Bot was about to use: the amber ring goes round it, not over its words.
   const ringBox: Box | null =
     ring &&
@@ -339,7 +344,7 @@ export function Stage({
 
   // What Buddy says, and where it perches: beside the spark's target, else the step, the cards or the window.
   const replaying = scene.replayAt !== null && step < stepCount;
-  const words: { text: string; done: boolean } | null =
+  const words: { text: string; done: boolean; step?: number } | null =
     scene.state === 'waiting'
       ? { text: 'Waiting for your OK', done: false }
       : scene.state === 'paused'
@@ -350,8 +355,9 @@ export function Stage({
             ? { text: scene.spark.why, done: scene.spark.done }
             : stepMark
               ? {
-                  text: `${numbered.get(stepMark.id)!.step}. ${stepMark.event.text}`,
+                  text: stepMark.event.text ?? '',
                   done: false,
+                  step: numbered.get(stepMark.id)!.step,
                 }
               : done && !cards.length
                 ? { text: 'Done', done: true }
@@ -392,9 +398,7 @@ export function Stage({
     });
   // Buddy says the step it is on beside that mark: its own label would only repeat it.
   const narrated =
-    showBuddy && stepMark && words?.text.startsWith(`${step}. `)
-      ? stepMark.id
-      : null;
+    showBuddy && stepMark && words?.step === step ? stepMark.id : null;
   const notes = scene.marks.filter(
     (item) =>
       item.kind === 'caption' ||
@@ -419,13 +423,38 @@ export function Stage({
       },
       near: near ?? area,
       gap: item.kind === 'annotate' ? 16 : 12,
+      // Another step's words only where nothing is: else its badge says which it is, and Buddy says it in turn.
+      optional:
+        item.kind === 'annotate' &&
+        showBuddy &&
+        numbered.get(item.id)?.step !== step,
     });
   }
-  const placed = layout(wants, area, blocked);
+  const placed = layout(wants, area, blocked, busy);
   let index = 0;
   const ghostAt = ghost && ghostNear ? placed[index++] : null;
   const buddyAt = showBuddy ? placed[index++] : null;
   const noteAt = notes.map(() => placed[index++]);
+  // A step whose words are not drawn beside it shows its number on the mark.
+  const badged = new Set<number>();
+  const badges = annotations.flatMap((item) => {
+    const number = numbered.get(item.id);
+    // One badge a step, on its first mark (a step may be an arrow and the box it points at).
+    if (!number || badged.has(number.step)) return [];
+    badged.add(number.step);
+    const position = notes.indexOf(item);
+    if (position >= 0 && noteAt[position]) return [];
+    const tail = item.event.points?.[0];
+    const at = tail
+      ? toLocal({ x: tail[0], y: tail[1] }, display, ppu)
+      : (() => {
+          const shape = shapeBox(item);
+          return shape ? { x: shape[0] + 4, y: shape[1] + 4 } : null;
+        })();
+    return at ? [{ id: item.id, step: number.step, at }] : [];
+  });
+  // Cards: each numbered with its message; the line to it only while the card is pointed at.
+  const [pointed, setPointed] = useState<number | null>(null);
 
   // Buddy faces what it is about, from the side of its box nearest it.
   const facing = anchor ? centre(anchor) : null;
@@ -563,16 +592,21 @@ export function Stage({
               <g key={`link-${item.id}`} className="stage-link">
                 <rect
                   className="stage-source"
+                  data-pointed={pointed === item.id || undefined}
                   x={source[0]}
                   y={source[1]}
                   width={source[2]}
                   height={source[3]}
                   rx={6}
                 />
-                <path
-                  d={`M${from.x},${from.y} C${(from.x + to.x) / 2},${from.y} ${(from.x + to.x) / 2},${to.y} ${to.x},${to.y}`}
-                />
-                <circle cx={to.x} cy={to.y} r={3.5} />
+                {pointed === item.id && (
+                  <>
+                    <path
+                      d={`M${from.x},${from.y} C${(from.x + to.x) / 2},${from.y} ${(from.x + to.x) / 2},${to.y} ${to.x},${to.y}`}
+                    />
+                    <circle cx={to.x} cy={to.y} r={3.5} />
+                  </>
+                )}
               </g>
             );
           })}
@@ -591,6 +625,42 @@ export function Stage({
           )
         )}
       </svg>
+      {cardsAt &&
+        cards.map((item, position) => {
+          const source = item.event.rect ? local(item.event.rect as Box) : null;
+          return source ? (
+            <span
+              key={`source-${item.id}`}
+              className="stage-step stage-badge"
+              aria-hidden
+              style={{
+                left: source[0] - 10,
+                top: source[1] + source[3] / 2 - 10,
+              }}
+            >
+              {position + 1}
+            </span>
+          ) : null;
+        })}
+      {badges.map((badge) => (
+        <span
+          key={`badge-${badge.id}-${scene.replayAt ?? 0}`}
+          className="stage-step stage-badge"
+          data-current={(badge.step === step && stepCount > 1) || undefined}
+          aria-hidden
+          style={
+            {
+              left: badge.at.x - 10,
+              top: badge.at.y - 10,
+              '--delay': `${
+                scene.replayAt !== null ? (badge.step - 1) * STEP_MS : 0
+              }ms`,
+            } as CSSProperties
+          }
+        >
+          {badge.step}
+        </span>
+      ))}
       {!reduced &&
         trail.map((at, position) => (
           <div
@@ -640,6 +710,9 @@ export function Stage({
               {words && (
                 <span className="stage-bubble-words" role="status">
                   {words.done && <Check size={14} aria-hidden />}
+                  {words.step !== undefined && (
+                    <span className="stage-step">{words.step}</span>
+                  )}
                   {words.text}
                 </span>
               )}
@@ -689,6 +762,7 @@ export function Stage({
       )}
       {notes.map((item, position) => {
         const at = noteAt[position];
+        if (!at) return null;
         const number = numbered.get(item.id);
         return (
           <div
@@ -726,14 +800,25 @@ export function Stage({
             {cards.length === 1 ? 'note' : 'notes'}
           </header>
           <ol>
-            {cards.map((item) => (
-              <li key={item.id} className="stage-card">
+            {cards.map((item, position) => (
+              <li
+                key={item.id}
+                className={`stage-card${done ? ' stage-hit' : ''}`}
+                data-pointed={pointed === item.id || undefined}
+                onMouseEnter={() => setPointed(item.id)}
+                onMouseLeave={() => setPointed(null)}
+                onFocus={() => setPointed(item.id)}
+                onBlur={() => setPointed(null)}
+              >
+                <i className="stage-step stage-card-number" aria-hidden>
+                  {position + 1}
+                </i>
                 <strong>{item.event.title}</strong>
                 {item.event.body && <span>{item.event.body}</span>}
                 {done && (
                   <button
                     type="button"
-                    className="stage-card-dismiss stage-hit"
+                    className="stage-card-dismiss"
                     aria-label={`Dismiss ${item.event.title}`}
                     title="Dismiss"
                     onClick={() => onDismiss(item.id)}

@@ -150,51 +150,77 @@ export type Want = {
   gap?: number;
   /** Try the corners first (Buddy): clear of a row or column of controls. */
   corner?: boolean;
+  /** Drawn only in empty space: none (null) when every place covers something. */
+  optional?: boolean;
 };
+
+/** How far out each try goes, past the gap: the nearest empty space wins. */
+const REACH = [0, 28, 64, 112, 176];
 
 /**
  * Where each `want` sits (CSS pixels), in order: beside what it is about,
- * inside `area`, never over anything `blocked` nor anything placed before it.
- * Sides are tried right, below, left, above, then the corners; when nothing
- * is free, the place that covers least.
+ * inside `area`, never over anything `blocked` nor anything placed before it,
+ * and over nothing `busy` (where the app shows something) while there is
+ * empty space near. Sides are tried right, below, left, above, then the
+ * corners, a step further out each round; when nothing is free, the place
+ * that covers least.
  */
-export function layout(wants: Want[], area: Box, blocked: Box[]): Box[] {
+export function layout(
+  wants: Want[],
+  area: Box,
+  blocked: Box[],
+  busy: Box[] = [],
+): Array<Box | null> {
   const taken = [...blocked];
-  return wants.map(({ size, near, gap = 12, corner = false }) => {
-    const [x, y, width, height] = near;
-    const { width: w, height: h } = size;
-    const middle = y + height / 2 - h / 2;
-    const sides: Point[] = [
-      { x: x + width + gap, y: middle },
-      { x: x + width + gap, y },
-      { x, y: y + height + gap },
-      { x: x - gap - w, y: middle },
-      { x, y: y - gap - h },
-    ];
-    const corners: Point[] = [
-      { x: x + width + gap, y: y + height + gap },
-      { x: x - gap - w, y: y + height + gap },
-      { x: x + width + gap, y: y - gap - h },
-      { x: x - gap - w, y: y - gap - h },
-    ];
-    const options: Point[] = [
-      ...(corner ? [...corners, ...sides] : [...sides, ...corners]),
-      { x: x + width - w, y: y + height + gap },
-      { x: x + width - w, y: y - gap - h },
-    ];
-    const boxes = options.map((at): Box => {
-      const left = Math.min(Math.max(at.x, area[0]), area[0] + area[2] - w);
-      const top = Math.min(Math.max(at.y, area[1]), area[1] + area[3] - h);
-      return [left, top, w, h];
-    });
-    const cost = (candidate: Box) =>
-      taken.reduce((sum, other) => sum + overlap(candidate, other), 0);
-    const chosen =
-      boxes.find((candidate) => cost(candidate) === 0) ??
-      boxes.reduce((best, candidate) =>
-        cost(candidate) < cost(best) ? candidate : best,
-      );
-    taken.push(chosen);
-    return chosen;
-  });
+  return wants.map(
+    ({ size, near, gap = 12, corner = false, optional = false }) => {
+      const [x, y, width, height] = near;
+      const { width: w, height: h } = size;
+      const middle = y + height / 2 - h / 2;
+      // A note that may be left out stays near what it is about, or is not drawn.
+      const reaches = optional ? REACH.slice(0, 3) : REACH;
+      const options = reaches.flatMap((reach): Point[] => {
+        const g = gap + reach;
+        const sides: Point[] = [
+          { x: x + width + g, y: middle },
+          { x: x + width + g, y },
+          { x, y: y + height + g },
+          { x: x - g - w, y: middle },
+          { x, y: y - g - h },
+        ];
+        const corners: Point[] = [
+          { x: x + width + g, y: y + height + g },
+          { x: x - g - w, y: y + height + g },
+          { x: x + width + g, y: y - g - h },
+          { x: x - g - w, y: y - g - h },
+        ];
+        return [
+          ...(corner ? [...corners, ...sides] : [...sides, ...corners]),
+          { x: x + width - w, y: y + height + g },
+          { x: x + width - w, y: y - g - h },
+        ];
+      });
+      const boxes = options.map((at): Box => {
+        const left = Math.min(Math.max(at.x, area[0]), area[0] + area[2] - w);
+        const top = Math.min(Math.max(at.y, area[1]), area[1] + area[3] - h);
+        return [left, top, w, h];
+      });
+      const cost = (candidate: Box, against: Box[]) =>
+        against.reduce((sum, other) => sum + overlap(candidate, other), 0);
+      const clear = boxes.filter((candidate) => cost(candidate, taken) === 0);
+      const empty = clear.find((candidate) => cost(candidate, busy) === 0);
+      if (!empty && optional) return null;
+      const chosen =
+        empty ??
+        (clear.length
+          ? clear.reduce((best, candidate) =>
+              cost(candidate, busy) < cost(best, busy) ? candidate : best,
+            )
+          : boxes.reduce((best, candidate) =>
+              cost(candidate, taken) < cost(best, taken) ? candidate : best,
+            ));
+      taken.push(chosen);
+      return chosen;
+    },
+  );
 }

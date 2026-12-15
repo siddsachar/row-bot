@@ -59,6 +59,31 @@ async function boxes(page: Page, selectors: string[]): Promise<Rect[][]> {
   );
 }
 
+/** Where the stand-in app shows words: each text's own box. */
+async function words(page: Page): Promise<Rect[]> {
+  return page.evaluate(() => {
+    const found: Rect[] = [];
+    const walker = document.createTreeWalker(
+      document.querySelector('.review-app')!,
+      NodeFilter.SHOW_TEXT,
+    );
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent?.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const box of range.getClientRects())
+        if (box.width && box.height)
+          found.push({
+            left: box.left,
+            right: box.right,
+            top: box.top,
+            bottom: box.bottom,
+          });
+    }
+    return found;
+  });
+}
+
 test.beforeEach(() => {
   test.skip(
     !test.info().project.name.endsWith('-desktop'),
@@ -100,9 +125,14 @@ for (const mode of ['light', 'dark'] as const) {
     expect(meets(buddy, ring)).toBe(false);
     await screenshot(page, testInfo, `stage-pointing-${mode}`);
 
-    // Landed: the same place, in the past tense.
+    // Landed: the same place, in the past tense; the spark fades into the ring, so the cell's value reads.
     await stage(page, 'sheet', 3, sheet);
     await expect(page.locator('.stage-bubble')).toHaveText('Clicked "D14"');
+    await expect(page.locator('.stage-spark[data-landed]')).toHaveCSS(
+      'opacity',
+      '0',
+    );
+    await expect(page.locator('.stage-target')).toBeVisible();
     await screenshot(page, testInfo, `stage-clicked-${mode}`);
 
     // Typing, then a note: the words about to go in beside the cell, the note clear of both.
@@ -126,6 +156,11 @@ for (const mode of ['light', 'dark'] as const) {
       [buddyNow, note],
     ])
       expect(meets(a, b)).toBe(false);
+    // In empty cells: neither covers a word of the sheet ("Total", the "Bonus month" note).
+    for (const word of await words(page)) {
+      expect(meets(ghost, word)).toBe(false);
+      expect(meets(note, word)).toBe(false);
+    }
     await screenshot(page, testInfo, `stage-typing-${mode}`);
 
     // Waiting on the person: the amber ring on Send, Buddy beside it.
@@ -136,13 +171,26 @@ for (const mode of ['light', 'dark'] as const) {
     );
     await screenshot(page, testInfo, `stage-waiting-${mode}`);
 
-    // Cards beside the window, under a header naming it, each linked to its message.
+    // Cards beside the window, under a header naming it, each numbered with its message;
+    // no line crosses the mail until a card is pointed at.
     await stage(page, 'cards', 5, { app: 'outlook', mode });
     await expect(page.locator('.stage-card')).toHaveCount(3);
     await expect(page.locator('.stage-cards-head')).toHaveText(
       'From Outlook · 3 notes',
     );
-    await expect(page.locator('.stage-link')).toHaveCount(3);
+    await expect(page.locator('.stage-source')).toHaveCount(3);
+    await expect(page.locator('.stage-card-number')).toHaveText([
+      '1',
+      '2',
+      '3',
+    ]);
+    await expect(page.locator('.stage-badge')).toHaveText(['1', '2', '3']);
+    await expect(page.locator('.stage-link path')).toHaveCount(0);
+    await page.locator('.stage-card').nth(2).hover();
+    await expect(page.locator('.stage-link path')).toHaveCount(1);
+    await screenshot(page, testInfo, `stage-cards-pointed-${mode}`);
+    await page.mouse.move(4, 4);
+    await expect(page.locator('.stage-link path')).toHaveCount(0);
     const [[cards], [window]] = await boxes(page, [
       '.stage-cards',
       '.review-app',
@@ -159,34 +207,65 @@ for (const mode of ['light', 'dark'] as const) {
     await expect(page.locator('.stage-arrow')).toBeVisible();
     await expect(page.locator('.stage-box')).toBeVisible();
     await expect(page.locator('.stage-spark')).toHaveCount(0);
-    // Buddy says the step it is on beside that mark; the others keep their numbered labels.
-    await expect(page.locator('.stage-annotate')).toHaveText([
-      '1Open Appearance in the sidebar',
-    ]);
+    // Buddy says the step it is on, its number a badge as on the mark; another step's words
+    // show only in empty space beside it (here there is none, so its badge stands for it).
     await expect(page.locator('.stage-bubble')).toHaveText(
-      '2. Choose Dark under Theme',
+      '2Choose Dark under Theme',
     );
+    await expect(page.locator('.stage-bubble .stage-step')).toHaveText('2');
+    await expect(page.locator('.stage-badge')).toHaveText(['1', '2']);
     const [labels, marks] = await boxes(page, [
       '.stage-annotate, .stage-bubble',
       '.stage-mark-group',
     ]);
     for (const label of labels)
       for (const mark of marks) expect(meets(label, mark)).toBe(false);
+    const [notes] = await boxes(page, ['.stage-annotate']);
+    for (const word of await words(page))
+      for (const label of notes) expect(meets(label, word)).toBe(false);
     await screenshot(page, testInfo, `stage-teach-${mode}`);
 
     // After the run: Show again walks the steps from the first.
     await stage(page, 'teach', 5, { app: 'settings', mode });
     await page.getByRole('button', { name: 'Show again' }).click();
     await expect(page.locator('.stage-bubble-words')).toHaveText(
-      '1. Open Appearance in the sidebar',
+      '1Open Appearance in the sidebar',
     );
     await expect(page.locator('.stage-bubble-words')).toHaveText(
-      '2. Choose Dark under Theme',
+      '2Choose Dark under Theme',
     );
     await expect(
       page.getByRole('button', { name: 'Show again' }),
     ).toBeVisible();
     await screenshot(page, testInfo, `stage-teach-done-${mode}`);
+  });
+
+  test(`Buddy's stage holds still under reduced motion in ${mode}`, async ({
+    page,
+  }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await appearance(page, mode);
+    // No glide and no trail: the spark is on its corner at once.
+    await stage(page, 'sheet', 5, { app: 'sheet', mode });
+    await expect(page.locator('.buddy-stage')).toHaveAttribute(
+      'data-reduced',
+      'true',
+    );
+    await expect(page.locator('.stage-trail')).toHaveCount(0);
+    await expect(page.locator('.stage-ghost')).toBeVisible();
+    await screenshot(page, testInfo, `stage-reduced-typing-${mode}`);
+    // Teach marks drawn whole, not stroked on.
+    await stage(page, 'teach', 4, { app: 'settings', mode });
+    await expect(page.locator('.stage-circle')).toBeVisible();
+    const animated = await page.evaluate(() =>
+      [...document.querySelectorAll('.stage-mark, .stage-badge')].some(
+        (element) =>
+          getComputedStyle(element).animationName !== 'none' &&
+          parseFloat(getComputedStyle(element).animationDuration) > 0.01,
+      ),
+    );
+    expect(animated).toBe(false);
+    await screenshot(page, testInfo, `stage-reduced-teach-${mode}`);
   });
 
   test(`Buddy's pill says what Row-Bot is doing, asks in place and stops it in ${mode}`, async ({
@@ -234,26 +313,3 @@ for (const mode of ['light', 'dark'] as const) {
     await accessibility(page, testInfo, `pill-axe-${mode}`);
   });
 }
-
-test("Buddy's stage costs little once its spark has landed", async ({
-  page,
-  browserName,
-}) => {
-  test.skip(browserName !== 'chromium', "Chromium's own task timings");
-  // The stage sits over the whole desktop for the length of a run: at rest it must not keep drawing much.
-  await stage(page, 'sheet', 3);
-  await expect(page.locator('.stage-target')).toBeVisible();
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Performance.enable');
-  const busy = async () => {
-    const { metrics } = await cdp.send('Performance.getMetrics');
-    return metrics.find((metric) => metric.name === 'TaskDuration')!.value;
-  };
-  await page.waitForTimeout(1500); // the glide, the ring's entrance and Buddy's reach end
-  const before = await busy();
-  await page.waitForTimeout(2000);
-  const spent = (await busy()) - before;
-  console.log(`stage at rest: ${((spent / 2) * 100).toFixed(1)}% of a core`);
-  // Buddy breathes and blinks at rest: under 8% of one core over two seconds.
-  expect(spent).toBeLessThan(0.16);
-});

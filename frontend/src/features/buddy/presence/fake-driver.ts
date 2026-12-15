@@ -61,6 +61,61 @@ export const PLACES = {
   ],
 } as const;
 
+const range = (count: number) => Array.from({ length: count }, (_, i) => i);
+const cell = (col: number, row: number) => [
+  159 + col * 110,
+  200 + (row - 1) * 24,
+  110,
+  24,
+];
+/**
+ * Where each stand-in app shows something, as Cua's control boxes give it
+ * (boxes only): the stage keeps its notes off them while there is room.
+ */
+export const BUSY = {
+  sheet: [
+    [115, 144, 893, 32],
+    ...range(8).map((col) => [159 + col * 110, 176, 110, 24]),
+    ...range(24).map((row) => [115, 200 + row * 24, 44, 24]),
+    ...range(14).flatMap((row) => range(4).map((col) => cell(col, row + 1))),
+    cell(4, 1),
+    cell(4, 13),
+  ],
+  outlook: [
+    [115, 144, 893, 36],
+    ...range(7).map((i) => [115, 186 + i * 34, 160, 34]),
+    ...range(9).map((i) => [275, 180 + i * 64, 320, 64]),
+    [615, 196, 370, 28],
+    [615, 226, 220, 20],
+    [615, 260, 370, 120],
+  ],
+  reply: [
+    [115, 144, 893, 36],
+    ...range(7).map((i) => [115, 186 + i * 34, 160, 34]),
+    ...range(9).map((i) => [275, 180 + i * 64, 320, 64]),
+    [611, 192, 76, 32],
+    [697, 192, 76, 32],
+    [611, 240, 381, 30],
+    [611, 270, 381, 30],
+    [611, 314, 381, 100],
+    [611, 432, 381, 80],
+  ],
+  settings: [
+    [127, 112, 140, 28],
+    [127, 146, 860, 28],
+    [151, 188, 80, 16],
+    ...range(7).map((i) => [139, 216 + i * 36, 184, 32]),
+    [363, 200, 160, 32],
+    [363, 236, 240, 20],
+    [363, 270, 50, 20],
+    ...[363, 539, 715].map((x) => [x, 296, 160, 110]),
+    [363, 440, 70, 20],
+    [363, 466, 220, 34],
+    [363, 530, 60, 20],
+    [363, 556, 170, 20],
+  ],
+} as const;
+
 function drafts(name: StoryboardName, d: Box): Array<[number, Draft]> {
   const sx = d[2] / DESIGN.width;
   const sy = d[3] / DESIGN.height;
@@ -77,6 +132,7 @@ function drafts(name: StoryboardName, d: Box): Array<[number, Draft]> {
     y: y(b[1] + b[3] / 2),
   });
   const window = rect(PLACES.window);
+  const busy = (app: keyof typeof BUSY) => ({ busy: BUSY[app].map(rect) });
   const cell = rect(PLACES.d14);
   const sheet = 'Budget.xlsx – Excel';
   const clicking = (target: readonly number[], words: string): Draft => ({
@@ -92,7 +148,16 @@ function drafts(name: StoryboardName, d: Box): Array<[number, Draft]> {
   switch (name) {
     case 'sheet':
       return [
-        [0, state('acting', 'Fix the totals in Budget.xlsx', window, sheet)],
+        [
+          0,
+          state(
+            'acting',
+            'Fix the totals in Budget.xlsx',
+            window,
+            sheet,
+            busy('sheet'),
+          ),
+        ],
         [400, clicking(PLACES.d14, 'Clicking "D14"')],
         [760, clicked(PLACES.d14, 'Clicked "D14"')],
         [
@@ -116,7 +181,16 @@ function drafts(name: StoryboardName, d: Box): Array<[number, Draft]> {
       ];
     case 'paused':
       return [
-        [0, state('acting', 'Fix the totals in Budget.xlsx', window, sheet)],
+        [
+          0,
+          state(
+            'acting',
+            'Fix the totals in Budget.xlsx',
+            window,
+            sheet,
+            busy('sheet'),
+          ),
+        ],
         [300, clicking(PLACES.d14, 'Clicking "D14"')],
         [
           600,
@@ -125,7 +199,16 @@ function drafts(name: StoryboardName, d: Box): Array<[number, Draft]> {
       ];
     case 'approval':
       return [
-        [0, state('acting', 'Reply to Leah about Friday', window, 'Outlook')],
+        [
+          0,
+          state(
+            'acting',
+            'Reply to Leah about Friday',
+            window,
+            'Outlook',
+            busy('reply'),
+          ),
+        ],
         [300, clicking(PLACES.send, 'Clicking "Send"')],
         [
           700,
@@ -134,14 +217,23 @@ function drafts(name: StoryboardName, d: Box): Array<[number, Draft]> {
             'Row-Bot is waiting for your OK in the chat',
             window,
             'Outlook',
-            mid(PLACES.send),
+            { ...mid(PLACES.send), ...busy('reply') },
           ),
         ],
       ];
     case 'teach': {
       const page = 'Settings – Microsoft Edge';
       return [
-        [0, state('thinking', 'Where do I turn on dark mode?', window, page)],
+        [
+          0,
+          state(
+            'thinking',
+            'Where do I turn on dark mode?',
+            window,
+            page,
+            busy('settings'),
+          ),
+        ],
         [
           400,
           {
@@ -174,7 +266,16 @@ function drafts(name: StoryboardName, d: Box): Array<[number, Draft]> {
     }
     case 'cards':
       return [
-        [0, state('acting', 'Summarise my unread mail', window, 'Outlook')],
+        [
+          0,
+          state(
+            'acting',
+            'Summarise my unread mail',
+            window,
+            'Outlook',
+            busy('outlook'),
+          ),
+        ],
         ...(
           [
             ['Leah Ortiz', 'Friday works; she booked the room for 10:00.'],

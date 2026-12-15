@@ -39,6 +39,8 @@ export type Scene = {
   label: string;
   app: string;
   window: Box | null;
+  /** Where the window shows something (boxes only): notes find empty space first. */
+  busy: Box[];
   /** The point an approval waits on (the ring). */
   ring: Point | null;
   /** Where Row-Bot is about to act, and the control's box there; `done` once it has. */
@@ -69,6 +71,7 @@ export const EMPTY_SCENE: Scene = {
   label: '',
   app: '',
   window: null,
+  busy: [],
   ring: null,
   spark: null,
   ghost: null,
@@ -114,6 +117,11 @@ export function reduce(scene: Scene, event: PresenceEvent, now: number): Scene {
         label: event.label ?? '',
         app: done ? next.app : (event.app ?? ''),
         window: done ? next.window : box(event.rect),
+        busy: event.busy?.length
+          ? event.busy.map(box).filter((item): item is Box => item !== null)
+          : done
+            ? next.busy
+            : [],
         ring: state === 'waiting' ? point(event) : null,
         // Done keeps its cards and teach marks a while; a new run starts without the old marks.
         ...(done

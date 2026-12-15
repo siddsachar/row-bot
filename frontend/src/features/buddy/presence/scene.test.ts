@@ -172,7 +172,7 @@ describe("Buddy's stage geometry", () => {
       ],
       area,
       [target],
-    );
+    ) as number[][];
     const meets = (a: number[], b: number[]) =>
       a[0] < b[0] + b[2] &&
       b[0] < a[0] + a[2] &&
@@ -187,6 +187,58 @@ describe("Buddy's stage geometry", () => {
     }
     // The first want sits right beside its target, centred on it.
     expect(placed[0]).toEqual([611, 498, 300, 52]);
+  });
+
+  it('puts a note in the nearest empty space before it covers what the app shows', () => {
+    const area: [number, number, number, number] = [0, 0, 1440, 900];
+    const row: [number, number, number, number] = [159, 488, 440, 24];
+    // A sheet: rows 1-14 hold words in columns A-D, and a note sits right of row 13.
+    const busy: Array<[number, number, number, number]> = [
+      ...Array.from({ length: 14 }, (_, index) =>
+        [0, 1, 2, 3].map((col): [number, number, number, number] => [
+          159 + col * 110,
+          200 + index * 24,
+          110,
+          24,
+        ]),
+      ).flat(),
+      [599, 488, 110, 24],
+    ];
+    const [note] = layout(
+      [{ size: { width: 240, height: 32 }, near: row }],
+      area,
+      [row],
+      busy,
+    );
+    const meets = (a: number[], b: number[]) =>
+      a[0] < b[0] + b[2] &&
+      b[0] < a[0] + a[2] &&
+      a[1] < b[1] + b[3] &&
+      b[1] < a[1] + a[3];
+    expect(busy.some((box) => meets(note!, box))).toBe(false);
+    // Near the row it is about: right beside it, past what the app shows.
+    expect(note![0]).toBeGreaterThanOrEqual(599);
+    expect(note![1]).toBeGreaterThanOrEqual(512);
+    expect(note![1]).toBeLessThan(560);
+
+    // With nothing empty near, an optional note is left out, and a needed one covers least.
+    const full: Array<[number, number, number, number]> = [[0, 0, 1440, 900]];
+    expect(
+      layout(
+        [{ size: { width: 240, height: 32 }, near: row, optional: true }],
+        area,
+        [row],
+        full,
+      ),
+    ).toEqual([null]);
+    expect(
+      layout(
+        [{ size: { width: 240, height: 32 }, near: row }],
+        area,
+        [row],
+        full,
+      )[0],
+    ).not.toBeNull();
   });
 
   it('maps screen units to CSS pixels on a scaled display', () => {

@@ -78,6 +78,23 @@ _PRESENCE_STATES = {"working": "acting", "paused": "paused", "waiting_approval":
 _POINTER_SLACK = 3
 
 
+def _busy(shot: Shot | None, window: Window) -> list[tuple[float, float, float, float]]:
+    """Where the window shows words: its labelled controls' boxes (never the words), smallest first.
+
+    Containers (a quarter of the window or more) say nothing about empty space and are left out.
+    """
+
+    if shot is None or shot.window.window_id != window.window_id:
+        return []
+    _left, _top, width, height = window.bounds
+    quarter = width * height / 4
+    boxes = sorted(
+        {tuple(float(value) for value in element.bounds) for element in shot.elements
+         if (element.label or element.value) and 0 < element.bounds[2] * element.bounds[3] < quarter},
+        key=lambda box: box[2] * box[3])
+    return boxes[:presence.MOST_BUSY]
+
+
 class ComputerError(RuntimeError):
     """What went wrong, in words the model and the person read, and how to fix it."""
 
@@ -431,7 +448,7 @@ class ComputerUseService:
         state = ("thinking" if session.state == "working" and session.thinking
                  else _PRESENCE_STATES.get(session.state, "acting"))
         self._publish(presence.state(state, conversation_id=session.thread_id, label=words, app=window.app,
-                                     rect=window.bounds, mark=mark))
+                                     rect=window.bounds, mark=mark, busy=_busy(session.shot, window)))
 
     def _think(self, session: _Session, thinking: bool) -> None:
         """The model has the picture and is deciding (or has decided): the stage and pill say which."""

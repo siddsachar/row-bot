@@ -229,3 +229,18 @@ def test_no_input_goes_while_an_approval_waits_so_nothing_row_bot_sends_can_pres
     send = desktop.window(601).screen_point(desktop.window(601).control("Send").centre())
     assert math.dist(desktop.inputs[-1]["screen"], send) <= 1.5
     assert events(stage, "state")[-1]["state"] == "thinking"
+
+
+def test_the_stage_learns_where_the_window_shows_words_but_never_the_words(turn, desktop, stage):
+    turn.mode = "full"
+    turn.call("screenshot", app="Microsoft Edge")
+
+    shown = events(stage, "state")[-1]
+    shot = turn.service._session.shot  # the picture the model was just given
+    labelled = {tuple(float(v) for v in element.bounds) for element in shot.elements
+                if element.label or element.value}
+    # Boxes of the window's labelled controls, so Buddy's notes find empty space first.
+    assert shown["busy"] and {tuple(box) for box in shown["busy"]} <= labelled
+    # Nothing a control says reaches the stage.
+    words = {text for element in shot.elements for text in (element.label, element.value) if text}
+    assert not any(word in str(shown) for word in words if len(word) > 3)
