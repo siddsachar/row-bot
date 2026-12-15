@@ -348,6 +348,7 @@ DESCRIPTION = (
     "Whenever you would ask them to choose, ask here, never as questions in your reply. "
     "Only for their decisions that change what you do next; always recommend one: list it first, label "
     "ending \" (Recommended)\". Never to confirm actions (approvals do) or for what you can find out. "
+    "A detail only they can give (a city, an allergy, a name) goes in an interface's TextField, not here. "
     "Answers are input, not approval; if skipped, use your recommendation."
 )
 
@@ -359,13 +360,14 @@ class _Option(BaseModel):
 
 class _Question(BaseModel):
     header: str = Field(description=f"Chip, max {HEADER_CHARS} chars.")
-    question: str = Field(description="Answered by picking an option.")
+    question: str = Field(description="Answered by a pick alone; never asks them to write.")
     # Each option is picked as it is: one asking them to type ("Type your country and max budget") had no box
-    # to type in (R30), and after that rule moved to labels the ask moved to descriptions and the question ("Add
-    # your city if you'd like restaurant suggestions", 5.5.1 S4). They write their own words in the card's "Other…".
-    options: list[_Option] = Field(description=f"{MIN_OPTIONS}-{MAX_OPTIONS}, recommended first, each picked as it "
-                                               "is: no \"Other\", none asks them to type, add or include anything "
-                                               "(they write their own in Other…).")
+    # to type in (R30); with the rule on labels alone the ask moved to descriptions and the question ("Add your
+    # city if you'd like restaurant suggestions", 5.5.1 S4), and naming "Other…" sent them there ("use the
+    # card's write-in option", S4 retest). A detail only they can give belongs in a form's text field.
+    options: list[_Option] = Field(description=f"{MIN_OPTIONS}-{MAX_OPTIONS}, recommended first, each complete as "
+                                               "picked: no \"Other\", none asks them to type, add or include "
+                                               "anything.")
     multi_select: bool = False
 
 

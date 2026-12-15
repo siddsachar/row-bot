@@ -286,17 +286,20 @@ def test_a_header_longer_than_its_chip_is_shortened_not_refused(header, chip):
     assert question["header"] == chip
 
 
-def test_the_model_is_told_every_choice_is_picked_as_it_is_and_typing_goes_in_other() -> None:
-    """R30, then 5.5.1 S4: a card offers no box to type in beside an option, so an option or question asking the
-    person to type ("Add your city or neighborhood if you'd like restaurant suggestions") can't be answered. Once
-    the rule was on the options alone, the ask moved into each option's description and the question."""
+def test_the_model_is_told_a_choice_is_complete_as_picked_and_a_detail_only_they_know_goes_in_a_form() -> None:
+    """R30, then 5.5.1 S4: a card has no box beside an option, so an option or question asking the person to type
+    ("Add your city or neighborhood if you'd like restaurant suggestions") can't be answered. With the rule on labels
+    alone the ask moved into descriptions and the question; naming "Other…" sent them there ("use the card's
+    write-in option"). A detail only they can give is asked in an interface's text field instead."""
     from row_bot.questions import build_tool
 
-    schema = build_tool().tool_call_schema.model_json_schema()
+    tool = build_tool()
+    schema = tool.tool_call_schema.model_json_schema()
     question = schema["$defs"]["_Question"]["properties"]
     option = schema["$defs"]["_Option"]["properties"]
 
-    assert "picking" in question["question"]["description"]
-    assert "picking" in option["description"]["description"]
+    assert "never asks them to write" in question["question"]["description"]
+    assert "what picking it means" in option["description"]["description"]
     rule = question["options"]["description"]
-    assert "type, add or include" in rule and "Other…" in rule
+    assert "type, add or include" in rule and "Other…" not in rule
+    assert "only they can give" in tool.description and "TextField" in tool.description
