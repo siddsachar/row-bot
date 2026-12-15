@@ -222,6 +222,28 @@ def test_a_run_that_only_says_what_it_does_next_is_noticed_by_the_files_it_saved
     assert (done["status"], done["notice"]) == ("completed", "Finished: saved receipts-2026-12.csv.")
 
 
+@pytest.mark.parametrize("progress", [VERIFIED, "Updating the task notes for the next run."])
+def test_a_runs_notice_is_the_result_it_writes_after_keeping_its_notes(workflows, platform, progress):  # noqa: F811
+    """Both "Nightly receipts" runs in the launch clips (14 Dec) said what they would do next with the task_update
+    call and wrote the result after it: the notice is that result."""
+    from row_bot.agent import ToolCallPayload
+    result = "Added 3 new receipts; your December total so far is **$52.10**."
+    keep = ToolCallPayload("Update workflow", raw_name="task_update", call_id="notes-1")
+    call = AIMessage(content=progress, id=fixture_id("receipts:notes"), tool_calls=[
+        {"name": "task_update", "args": {"notes": "Receipts up to 14 Dec."}, "id": "notes-1"}])
+    kept = ToolMessage(content="Updated task. Notes: 22 characters kept", name="task_update",
+                       tool_call_id="notes-1", id=fixture_id("receipts:kept"))
+    final = AIMessage(content=result, id=fixture_id("receipts:result"))
+    fake = Recording((("token", progress), ("tool_call", keep),
+                      ("tool_done", {"tool_call_id": "notes-1", "name": "Update workflow"}), ("token", result),
+                      CheckpointCommit((call, kept, final), final.id), ("done", result)))
+    task = create(workflows, "Total this month's receipts into a CSV.", name="Nightly receipts")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", "Added 3 new receipts; your December total so far is $52.10.")
+
+
 @pytest.mark.parametrize("heading", ["## Meetings & schedule", "**Meetings & schedule**"])
 def test_a_runs_notice_skips_an_answer_that_opens_with_a_heading(workflows, platform, heading):  # noqa: F811
     """A3: a morning brief's notice said only "Meetings & schedule", its first section's title."""

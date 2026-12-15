@@ -320,7 +320,7 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
             _note_denial(task, denied, done)
     elif status == "completed":
         notice = ("; ".join(item["result"] for item in done) or _saved_unless_answered(answer or reply, run)
-                  or _first_line(answer) or _first_line(reply) or "Finished.")
+                  or _first_line(_without_notes_lines(answer)) or _first_line(reply) or "Finished.")
     elif status == "stopped":
         notice = "You stopped it."
     else:
@@ -384,6 +384,18 @@ _HEADING = re.compile(r"#{1,6}\s|(\*\*|__)[^*_]+(\*\*|__):?$")
 # line, which shows as plain text (5.4.1 real-user test R6).
 _LIST_MARKER = re.compile(r"^(?:[-*+]|\d{1,3}[.)])\s+")
 _EMPHASIS = re.compile(r"(\*\*|__|\*)(?=\S)(.+?)(?<=\S)\1")
+
+
+# A step that only speaks of keeping the run's notes ("Now I'll update the task notes for the next run.").
+_NOTES_LINE = re.compile(r"\btask notes\b|\bnotes\b[^.\n]*\bnext run\b", re.IGNORECASE)
+
+
+def _without_notes_lines(answer: str) -> str:
+    """*answer* without the steps that only speak of keeping its notes, when another step is there: a run says so
+    with its task_update call and may write its result after it (launch clips, 14 Dec), or before it (F4)."""
+    steps = [step for step in re.split(r"\n\s*\n", answer or "") if step.strip()]
+    kept = [step for step in steps if not _NOTES_LINE.search(step)]
+    return "\n\n".join(kept) if kept else answer
 
 
 def _first_line(text: str) -> str:
