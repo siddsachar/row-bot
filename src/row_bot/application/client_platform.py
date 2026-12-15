@@ -1552,6 +1552,12 @@ class ClientPlatformService:
             if waiting:
                 # A new message replaces the turn that was waiting: its card goes, since nothing can go on with it.
                 _withdraw_turn_approvals(target, only=waiting)
+            try:
+                # A workflow's chat carried on after its run failed: the person has dealt with it (Needs you).
+                from row_bot.tasks import settle_failed_run
+                settle_failed_run(thread_id=target)
+            except sqlite3.Error:
+                _LOG.debug("Could not settle the failed run of %s", target, exc_info=True)
             return started
         if kind == "conversation.stop":
             return self.stop_conversation(target, str(payload.get("generation_id") or ""))

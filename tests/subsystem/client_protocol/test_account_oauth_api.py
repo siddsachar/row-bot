@@ -185,6 +185,52 @@ def test_google_auth_saves_one_sign_in_and_retains_original_command(tmp_path, mo
     assert owner.execute_account_auth(**command) == receipt
 
 
+def test_signing_in_to_google_again_clears_monitors_token_expired_at_once(tmp_path, monkeypatch, keychain):
+    """Reconnecting Google left "Gmail OAuth: Token expired" on Home and Monitor until the person ran a diagnosis:
+    the new sign-in checks Gmail and Calendar again now."""
+    from types import SimpleNamespace
+
+    from row_bot import status_checks
+    from row_bot.application import client_diagnosis
+    from row_bot.status_checks import CheckResult
+
+    class Scheduler:
+        def __init__(self) -> None:
+            self.jobs: dict = {}
+
+        def add_job(self, func, *, id, args=(), replace_existing=False):
+            assert replace_existing
+            self.jobs[id] = SimpleNamespace(func=func, args=args)
+
+    _google_ready(tmp_path, monkeypatch, token={"token": "old-token"})
+    gmail = {"status": "warn", "detail": "Token expired"}
+    monkeypatch.setattr(status_checks, "check_gmail_oauth",
+                        lambda: CheckResult("Gmail OAuth", gmail["status"], gmail["detail"], settings_tab="Apps"))
+    monkeypatch.setattr(status_checks, "check_calendar_oauth",
+                        lambda: CheckResult("Calendar OAuth", "ok", "Valid", settings_tab="Apps"))
+    monkeypatch.setattr(status_checks, "NETWORK_CHECKS", (status_checks.check_gmail_oauth,))
+    monkeypatch.setattr(client_diagnosis, "_scheduler", None)
+    client_diagnosis.set_hourly_network_checks(True)
+    client_diagnosis.run_connection_checks()
+
+    def kept() -> dict:
+        return {check["id"]: (check["status"], check["detail"])
+                for check in client_diagnosis.read_system_health()["checks"]}
+
+    assert kept()["gmail-oauth"] == ("warn", "Token expired")
+
+    scheduler = Scheduler()
+    monkeypatch.setattr(client_diagnosis, "_scheduler", scheduler)
+    monkeypatch.setattr(owner, "_google_flow", lambda: b'{"token":"new-token"}')
+    monkeypatch.setattr(owner, "Thread", ImmediateThread)
+    gmail.update(status="ok", detail="Valid")
+    assert owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "start"))[
+        "phase"] == "completed"
+    job = scheduler.jobs[f"{client_diagnosis.ACCOUNT_JOB}_google"]
+    job.func(*job.args)
+    assert kept()["gmail-oauth"] == ("ok", "Valid") and kept()["calendar-oauth"] == ("ok", "Valid")
+
+
 def test_disconnect_requires_confirmation_and_removes_only_account_tokens(tmp_path, monkeypatch, keychain):
     _google_ready(tmp_path, monkeypatch, token={"token": "google-token"})
     snapshot = owner.read_account_auth(account="google")
