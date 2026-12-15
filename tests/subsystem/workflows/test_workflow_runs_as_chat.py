@@ -328,6 +328,12 @@ def test_a_runs_notice_skips_an_answer_that_opens_with_a_heading(workflows, plat
     ("Saved the summary:\n\n## Totals\n\n```csv\nshop,amount\n```\n\n- **Spent:** 35.50 this month.",
      "Saved the summary: Spent: 35.50 this month."),
     ("Here's the table:\n\n| Shop | Amount |\n|---|---|\n| Corner Cafe | 8.40 |", "Here's the table:"),
+    # qwen3.8:27b, 15 Dec: a bold last line is what was said, not a section's title; a bold line over a table is.
+    ("Done. I created receipts-2026-12.csv with all of them:\n\n| Date | Amount |\n|---|---|\n| 3 Dec | 10.60 |\n\n"
+     "**Your December total so far: 35.50**", "Done. I created receipts-2026-12.csv with all of them: Your December total "
+     "so far: 35.50"),
+    ("Done, all three:\n\n**receipts-2026-12.csv**\n| Date | Amount |\n|---|---|\n\n**Total: 35.50** across 3 receipts.",
+     "Done, all three: Total: 35.50 across 3 receipts."),
 ])
 def test_a_runs_notice_that_ends_with_a_colon_goes_on_with_its_next_line_of_prose(  # noqa: F811
         workflows, platform, answer, notice):  # noqa: F811

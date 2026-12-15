@@ -389,6 +389,13 @@ def _delivers(task: Mapping[str, Any], status: str) -> bool:
 _HEADING = re.compile(r"#{1,6}\s|(\*\*|__)[^*_]+(\*\*|__):?$")
 
 
+def _heading(lines: Sequence[str], index: int) -> bool:
+    """Whether *lines*[*index*] is a section's title. A line of only bold words is one only when something
+    follows it: the last line ("**Your December total so far: 35.50**", qwen3.8:27b, 15 Dec) is what was said."""
+    match = _HEADING.match(lines[index])
+    return bool(match) and (not match.group(1) or index + 1 < len(lines))
+
+
 # A list item's marker ("- ", "* ", "1. ") and inline emphasis ("**Meetings:**", "*now*"), kept out of a notice
 # line, which shows as plain text (5.4.1 real-user test R6).
 _LIST_MARKER = re.compile(r"^(?:[-*+]|\d{1,3}[.)])\s+")
@@ -401,7 +408,7 @@ def _first_line(text: str, *, go_on: bool = False) -> str:
     line of prose after it, past a table, a heading or code ("…to receipts-2026-12.csv:" then the table, then "Your
     December total: 35.50.", qwen3.8:27b, 15 Dec)."""
     lines = [line.strip() for line in str(text or "").splitlines() if line.strip().strip("#*_ ").strip()]
-    at = next((index for index, line in enumerate(lines) if not _HEADING.match(line)), 0)
+    at = next((index for index in range(len(lines)) if not _heading(lines, index)), 0)
     said = _plain(lines[at]) if lines else ""
     if go_on and said.endswith(":"):
         said = f"{said} {_prose_after(lines[at + 1:])}".strip()
@@ -415,10 +422,10 @@ def _plain(line: str) -> str:
 def _prose_after(lines: Sequence[str]) -> str:
     """The first of *lines* that is prose: not a table row, a heading, or in or around a code block."""
     in_code = False
-    for line in lines:
+    for index, line in enumerate(lines):
         if line.startswith(("```", "~~~")):
             in_code = not in_code
-        elif not in_code and not line.startswith("|") and not _HEADING.match(line):
+        elif not in_code and not line.startswith("|") and not _heading(lines, index):
             return _plain(line)
     return ""
 
