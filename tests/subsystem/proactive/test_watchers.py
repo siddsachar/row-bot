@@ -226,7 +226,9 @@ def test_dates_said_in_chat_become_moments_from_the_memorys_words(monkeypatch):
 
 
 @pytest.mark.parametrize("maya,insurance", [
-    ("Maya's birthday is 19 December", "car insurance renews 16 December"),  # As the clip's memories said it.
+    ("Maya's birthday is 19 December", "car insurance renews 16 December"),
+    ("Maya is the user's sister. Her birthday is 19 December. She has a garden.",  # The clip's memories, as saved.
+     "Car insurance renews 16 December 2026; user plans to compare quotes the morning before (15 December 2026)."),
     ("Maya's birthday: 19 Dec", "Car insurance renewal on December 16th"),
 ])
 def test_dates_said_tersely_still_become_moments(monkeypatch, maya, insurance):
