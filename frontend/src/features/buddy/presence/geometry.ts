@@ -138,3 +138,63 @@ export function displayOf(displays: Box[], target: Box | Point): Box | null {
     displays.find((display) => contains(display, at)) ?? displays[0] ?? null
   );
 }
+
+const overlap = (a: Box, b: Box) =>
+  Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])) *
+  Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]));
+
+/** Something to place beside what it is about (CSS pixels). */
+export type Want = {
+  size: { width: number; height: number };
+  near: Box;
+  gap?: number;
+  /** Try the corners first (Buddy): clear of a row or column of controls. */
+  corner?: boolean;
+};
+
+/**
+ * Where each `want` sits (CSS pixels), in order: beside what it is about,
+ * inside `area`, never over anything `blocked` nor anything placed before it.
+ * Sides are tried right, below, left, above, then the corners; when nothing
+ * is free, the place that covers least.
+ */
+export function layout(wants: Want[], area: Box, blocked: Box[]): Box[] {
+  const taken = [...blocked];
+  return wants.map(({ size, near, gap = 12, corner = false }) => {
+    const [x, y, width, height] = near;
+    const { width: w, height: h } = size;
+    const middle = y + height / 2 - h / 2;
+    const sides: Point[] = [
+      { x: x + width + gap, y: middle },
+      { x: x + width + gap, y },
+      { x, y: y + height + gap },
+      { x: x - gap - w, y: middle },
+      { x, y: y - gap - h },
+    ];
+    const corners: Point[] = [
+      { x: x + width + gap, y: y + height + gap },
+      { x: x - gap - w, y: y + height + gap },
+      { x: x + width + gap, y: y - gap - h },
+      { x: x - gap - w, y: y - gap - h },
+    ];
+    const options: Point[] = [
+      ...(corner ? [...corners, ...sides] : [...sides, ...corners]),
+      { x: x + width - w, y: y + height + gap },
+      { x: x + width - w, y: y - gap - h },
+    ];
+    const boxes = options.map((at): Box => {
+      const left = Math.min(Math.max(at.x, area[0]), area[0] + area[2] - w);
+      const top = Math.min(Math.max(at.y, area[1]), area[1] + area[3] - h);
+      return [left, top, w, h];
+    });
+    const cost = (candidate: Box) =>
+      taken.reduce((sum, other) => sum + overlap(candidate, other), 0);
+    const chosen =
+      boxes.find((candidate) => cost(candidate) === 0) ??
+      boxes.reduce((best, candidate) =>
+        cost(candidate) < cost(best) ? candidate : best,
+      );
+    taken.push(chosen);
+    return chosen;
+  });
+}

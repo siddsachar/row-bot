@@ -39,6 +39,11 @@ class Native:
     def scale(self, window: Any) -> float:
         return self._scale
 
+    pointer: tuple[float, float] | None = None
+
+    def cursor(self) -> tuple[float, float] | None:
+        return self.pointer
+
 
 def make(native: Native | None = None, displays=(MAIN, LEFT)):
     made: list[Window] = []
@@ -146,3 +151,47 @@ def test_buddy_stands_aside_while_the_stage_is_up_and_only_the_pill_says_where_r
     assert host.page(pill, {"action": "stage_target", "x": True, "y": 900}) is None
     host.hide()
     assert buddy.calls == [("acting", True), ("clear_of", 1200.0, 900.0), ("acting", False)]
+
+
+def test_once_done_the_stage_takes_clicks_only_over_its_own_buttons_and_a_new_run_takes_none():
+    """A card's Dismiss and teach mode's Show again work after Row-Bot is done; everywhere else, and from the
+    moment Row-Bot works again, the stage lets every click through to the apps under it."""
+
+    native = Native()
+    made: list[Window] = []
+
+    def create(**options):
+        made.append(Window(options))
+        return made[-1]
+
+    host = StageHost(create_window=create, screens=lambda: [MAIN], attach=None, port=8476, native=native,
+                     on_ui_thread=lambda function, *args: function(*args), poll_every=None)
+    assert host.show()
+    stage, pill = made
+    through = lambda: [call[2] for call in native.calls if call[:2] == ("through", "Row-Bot stage")]  # noqa: E731
+
+    dismiss = [3000, 400, 40, 40]
+    assert host.page(stage, {"action": "stage_hit", "rects": [dismiss]}) == {"accepted": True}
+    # Only the stage says where its buttons are, on its own display, a few at most.
+    assert host.page(pill, {"action": "stage_hit", "rects": [dismiss]}) is None
+    assert host.page(stage, {"action": "stage_hit", "rects": [[5000, 400, 40, 40]]}) is None
+    assert host.page(stage, {"action": "stage_hit", "rects": [[3000, 400, True, 40]]}) is None
+    assert host.page(stage, {"action": "stage_hit", "rects": [dismiss] * 9}) is None
+    assert through() == []
+
+    native.pointer = (3020, 420)
+    assert host.track()
+    native.pointer = (2000, 420)
+    host.track()
+    assert through() == [False, True]
+
+    # Row-Bot works again: before anything else, the stage takes no click, even under the pointer.
+    native.pointer = (3020, 420)
+    host.track()
+    assert host.show()
+    assert through()[-1] is True and not host.track()
+
+    assert host.page(stage, {"action": "stage_hit", "rects": [dismiss]}) == {"accepted": True}
+    assert through()[-1] is False
+    host.hide()
+    assert not host.track()

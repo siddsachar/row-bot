@@ -1,17 +1,21 @@
 import { Square } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import { BuddyAvatar } from '../BuddyAvatar';
 import type { LivingBuddyHandle } from '../living/LivingBuddy';
 import type { BuddyMediaLoader } from '../media';
 import type { BuddyPack, BuddySnapshot } from '../../shell/BuddyControls';
-import { IconButton } from '../../../ui/primitives';
+import { Button, IconButton } from '../../../ui/primitives';
 import type { Point, Scene } from './scene';
+import type { PillApproval } from './use-pill-approval';
 import './stage.css';
 
 /**
  * Buddy's pill (WP5): in place of the Tk Stop bar while the stage is up.
- * Buddy, what Row-Bot is doing, Esc and Stop. Its window takes clicks but
- * never the keyboard, so the app Row-Bot works in keeps its focus.
+ * Buddy, what Row-Bot is doing, Esc and Stop. While computer use waits for
+ * the person's OK on a plain yes-or-no, Deny and Approve sit here too
+ * (computer use sends no input meanwhile, so only the person presses them).
+ * Its window takes clicks but never the keyboard, so the app Row-Bot works
+ * in keeps its focus.
  */
 type Props = {
   scene: Scene;
@@ -24,6 +28,9 @@ type Props = {
   spark: Point | null;
   onStop: (() => void) | null;
   stopping: boolean;
+  /** The look's colour, or null for the app's accent. */
+  accent: string | null;
+  approval: PillApproval | null;
 };
 
 const WORDS: Record<NonNullable<Scene['state']>, string> = {
@@ -35,14 +42,23 @@ const WORDS: Record<NonNullable<Scene['state']>, string> = {
   done: 'Done',
 };
 
-export function Pill({ scene, buddy, spark, onStop, stopping }: Props) {
+export function Pill({
+  scene,
+  buddy,
+  spark,
+  onStop,
+  stopping,
+  accent,
+  approval,
+}: Props) {
   const handle = useRef<LivingBuddyHandle | null>(null);
   const since = scene.spark?.since;
   useEffect(() => {
     if (since !== undefined) handle.current?.trigger('point');
   }, [since]);
   const state = scene.state ?? 'acting';
-  const label = scene.label || WORDS[state];
+  const asking = state === 'waiting' && approval !== null;
+  const label = asking ? approval.words : scene.label || WORDS[state];
   const activity =
     state === 'acting'
       ? ('tool' as const)
@@ -59,6 +75,9 @@ export function Pill({ scene, buddy, spark, onStop, stopping }: Props) {
       data-state={state}
       role="status"
       aria-live="polite"
+      style={
+        accent ? ({ '--look-accent': accent } as CSSProperties) : undefined
+      }
     >
       <div className="pill-buddy">
         {buddy && (
@@ -82,15 +101,37 @@ export function Pill({ scene, buddy, spark, onStop, stopping }: Props) {
           <span className="pill-app">{scene.app}</span>
         )}
       </div>
+      {asking && (
+        <div className="pill-answer">
+          <Button
+            className="pill-answer-button"
+            variant="secondary"
+            disabled={approval.busy}
+            onClick={() => approval.decide('reject')}
+          >
+            Deny
+          </Button>
+          <Button
+            className="pill-answer-button"
+            variant="primary"
+            disabled={approval.busy}
+            onClick={() => approval.decide('approve')}
+          >
+            Approve
+          </Button>
+        </div>
+      )}
       {onStop && state !== 'done' && (
         <>
-          <kbd className="pill-key" aria-hidden="true">
-            Esc
-          </kbd>
+          {!asking && (
+            <kbd className="pill-key" aria-hidden="true">
+              Esc
+            </kbd>
+          )}
           <IconButton
             label="Stop"
             hint="Stop Row-Bot (Esc)"
-            variant="secondary"
+            variant="danger"
             className="pill-stop"
             disabled={stopping}
             onClick={onStop}

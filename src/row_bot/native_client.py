@@ -43,7 +43,7 @@ _SAVED_KEPT = 8
 _BUDDY_ACTIONS = frozenset({"status", "dock", "hide", "ready"})
 # The desktop pet's own window: its layout (bubble open or not), the pixels that
 # take clicks, drags, and what it should look at. Answers carry only these keys.
-_PET_ACTIONS = frozenset({"layout", "hit", "drag", "state", "stage_ready", "stage_pill", "stage_done",
+_PET_ACTIONS = frozenset({"layout", "hit", "drag", "state", "stage_ready", "stage_pill", "stage_done", "stage_hit",
                           "stage_target"})
 _PET_ANSWER = frozenset({"accepted", "side", "expanded", "width", "height", "petX", "petY", "cursor", "landed",
                          "perched", "following"})

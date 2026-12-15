@@ -40,7 +40,8 @@ class ComputerInput(BaseModel):
     to_x: int | None = Field(default=None, description="Drag end X")
     to_y: int | None = Field(default=None, description="Drag end Y")
     text: str | None = Field(default=None, description=(
-        "For type: the text, typed where the last click put the caret. For show: a few words beside the mark"))
+        "For type: the text, typed where the last click put the caret. For show: the step in a few words that "
+        'name the control, e.g. "Open the View menu"; one show per step, in order (Buddy numbers them)'))
     keys: str | None = Field(default=None, description="For key: one key or chord, e.g. enter, tab, ctrl+s")
     scroll: str | None = Field(default=None, description='For scroll: "down", "up 3", "left" or "right"')
     seconds: float | None = Field(default=None, description="For wait: 1-10 seconds (default 2)")

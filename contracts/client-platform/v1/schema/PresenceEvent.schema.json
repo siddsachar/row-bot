@@ -20,6 +20,11 @@
       "title": "Conversation Id",
       "type": "string"
     },
+    "done": {
+      "default": false,
+      "title": "Done",
+      "type": "boolean"
+    },
     "kind": {
       "enum": [
         "state",

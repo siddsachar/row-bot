@@ -4,6 +4,7 @@ import type { ClientPlatform } from '../../../platform/types';
 import { useGlobalBuddy } from '../use-global-buddy';
 import { rememberBuddyMedia } from '../BuddyAvatar';
 import { useReducedMotion } from '../media';
+import { useLookAccent } from './accent';
 import { isStoryboard, storyboard } from './fake-driver';
 import {
   contains,
@@ -18,6 +19,7 @@ import { Pill } from './Pill';
 import { finished, type Box } from './scene';
 import { Stage } from './Stage';
 import { useScene, type SceneSource } from './use-scene';
+import { usePillApproval, type PillApproval } from './use-pill-approval';
 
 /**
  * The stage or pill window's page (`?surface=stage|pill&display=x,y,w,h`).
@@ -61,7 +63,7 @@ export default function Surface({
     }
     return { kind: 'live', controller, surface };
   }, [params, controller, surface, display]);
-  const { scene, connected } = useScene(source);
+  const { scene, connected, dismiss, replay } = useScene(source);
   const reduced = useReducedMotion();
   const { snapshot, pack } = useGlobalBuddy(controller);
   const motion: Motion = snapshot?.preferences.animation_intensity ?? 'normal';
@@ -74,6 +76,7 @@ export default function Surface({
       ),
     [controller],
   );
+  const accent = useLookAccent(pack, loadMedia);
   const [size, setSize] = useState({ width: innerWidth, height: innerHeight });
   useEffect(() => {
     const resized = () => setSize({ width: innerWidth, height: innerHeight });
@@ -148,6 +151,16 @@ export default function Surface({
 
   const [stopping, setStopping] = useState(false);
   useEffect(() => setStopping(false), [scene.conversationId]);
+  const live = usePillApproval(
+    controller,
+    scene.conversationId,
+    surface === 'pill' && source.kind === 'live' && scene.state === 'waiting',
+  );
+  // The browser suite's storyboard: the approval Row-Bot would read, answered nowhere.
+  const approval: PillApproval | null =
+    source.kind === 'storyboard' && scene.state === 'waiting'
+      ? { words: 'Send from Outlook?', busy: false, decide: () => undefined }
+      : live;
 
   if (surface === 'stage')
     return (
@@ -157,6 +170,25 @@ export default function Surface({
         ppu={ppu}
         motion={motion}
         reduced={reduced}
+        buddy={
+          snapshot && pack && snapshot.preferences.visible !== false
+            ? { snapshot, pack, loadMedia }
+            : null
+        }
+        accent={accent}
+        onDismiss={dismiss}
+        onReplay={replay}
+        onHits={(boxes) =>
+          void platform.buddyPet({
+            action: 'stage_hit',
+            rects: boxes.map(([x, y, width, height]) => [
+              display[0] + x * ppu,
+              display[1] + y * ppu,
+              width * ppu,
+              height * ppu,
+            ]),
+          })
+        }
       />
     );
   const frame = pillFrame(onDisplay, ppu, side);
@@ -170,6 +202,8 @@ export default function Surface({
       buddy={snapshot && pack ? { snapshot, pack, loadMedia } : null}
       spark={spark}
       stopping={stopping}
+      accent={accent}
+      approval={approval}
       onStop={
         conversation
           ? () => {

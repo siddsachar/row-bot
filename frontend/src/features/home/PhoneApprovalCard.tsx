@@ -8,33 +8,7 @@ import { Button } from '../../ui/primitives';
 import { openApprovalSheet, WaitingSince } from '../shell/InPlaceApproval';
 import { readPendingApprovalsNow } from '../shell/pending-approvals';
 import { resolveApproval } from '../shell/resolve-approval';
-import { approvalQuestion } from '../shell/tool-activity';
-
-/** The action in the card's own words: "Commit changes?", "Turn on Web Search?". */
-function actionWords(view: ApprovalView): string {
-  if (view.setup?.kind === 'tool') return `Turn on ${view.setup.label}?`;
-  if (view.setting_change) return `Change ${view.setting_change.label}?`;
-  return (
-    view.question ||
-    approvalQuestion(view.action_label ?? '', view.app ?? undefined)
-  );
-}
-
-/**
- * Whether Deny and Approve may sit on Home's card. Anything that needs more
- * than yes or no (a question, a folder to pick, a post to read in full) or
- * costs money opens its own card in the sheet instead.
- */
-function answersInline(view: ApprovalView): boolean {
-  return (
-    !view.questions?.length &&
-    view.setup?.kind !== 'folder' &&
-    view.setup?.kind !== 'clone' &&
-    !view.x_post &&
-    !view.price &&
-    !view.payment
-  );
-}
+import { actionWords, answersInline } from '../shell/approval-inline';
 
 /**
  * A waiting approval on the phone's Home (D4): the action, the chat it is in

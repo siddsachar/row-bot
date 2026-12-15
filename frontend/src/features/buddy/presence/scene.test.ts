@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { PresenceEvent } from '../../../api/types';
 import { storyboard } from './fake-driver';
-import { arc, beside, glideMs, pillFrame, toLocal } from './geometry';
+import { arc, beside, glideMs, layout, pillFrame, toLocal } from './geometry';
 import {
   EMPTY_SCENE,
   LIFETIMES,
   MOST_CARDS,
+  dismiss,
   finished,
   nextExpiry,
   prune,
   reduce,
+  replay,
+  steps,
   type Scene,
 } from './scene';
 
@@ -28,9 +31,23 @@ const event = (seq: number, draft: Partial<PresenceEvent>): PresenceEvent =>
 describe("Buddy's stage scene", () => {
   it('points, then shows the words about to be typed, which fade on their own', () => {
     const beats = storyboard('sheet', display).map((beat) => beat.event);
-    const scene = play(beats.slice(0, 3), 1000);
+    // Before the click the words say what comes next; once it lands, what was done, on the same spark.
+    const aiming = play(beats.slice(0, 2), 500);
+    expect(aiming.spark).toMatchObject({
+      why: 'Clicking "D14"',
+      done: false,
+      since: 500,
+    });
+    const landed = reduce(aiming, beats[2], 900);
+    expect(landed.spark).toMatchObject({
+      why: 'Clicked "D14"',
+      done: true,
+      since: 500,
+      at: aiming.spark!.at,
+    });
+    const scene = play(beats.slice(0, 4), 1000);
     expect(scene.state).toBe('acting');
-    expect(scene.spark?.at).toEqual({ x: 1178, y: 744 });
+    expect(scene.spark?.at).toEqual({ x: 967, y: 838 });
     expect(scene.ghost?.text).toBe('=SUM(D2:D13)');
     expect(prune(scene, 1000 + LIFETIMES.ghost - 1).ghost).not.toBeNull();
     expect(prune(scene, 1000 + LIFETIMES.ghost).ghost).toBeNull();
@@ -67,7 +84,7 @@ describe("Buddy's stage scene", () => {
     const beats = storyboard('approval', display).map((beat) => beat.event);
     const waiting = play(beats);
     expect(waiting.state).toBe('waiting');
-    expect(waiting.ring).toEqual({ x: 1536, y: 1152 });
+    expect(waiting.ring).toEqual({ x: 1154, y: 333 });
     const done = reduce(waiting, event(9, { kind: 'state', state: 'done' }), 0);
     expect(done.ring).toBeNull();
     expect(done.spark).toBeNull();
@@ -76,7 +93,7 @@ describe("Buddy's stage scene", () => {
 
   it('keeps teach marks until cleared or a while after the run, and a done stage closes only after a run', () => {
     const beats = storyboard('teach', display).map((beat) => beat.event);
-    const scene = play(beats);
+    const scene = play(beats.slice(0, 4));
     expect(scene.marks.map((mark) => mark.event.shape)).toEqual([
       'circle',
       'arrow',
@@ -106,7 +123,72 @@ describe("Buddy's stage scene", () => {
   });
 });
 
+describe("Buddy's teach steps and the person's own buttons", () => {
+  it('numbers steps by their words, an outline joining the step before it', () => {
+    const beats = storyboard('teach', display).map((beat) => beat.event);
+    const scene = play(beats.slice(0, 4));
+    expect([...steps(scene.marks).values()]).toEqual([
+      { step: 1, first: true },
+      { step: 2, first: true },
+      { step: 2, first: false },
+    ]);
+  });
+
+  it('shows the steps again on request and keeps them a while longer, then they go', () => {
+    const beats = storyboard('teach', display).map((beat) => beat.event);
+    const done = play(beats, 1000);
+    expect(done.state).toBe('done');
+    expect(nextExpiry(done)).toBe(1000 + LIFETIMES.taught);
+    const again = replay(done, 20000);
+    expect(again.replayAt).toBe(20000);
+    expect(nextExpiry(again)).toBe(20000 + LIFETIMES.taught);
+    expect(finished(prune(again, 20000 + LIFETIMES.taught))).toBe(true);
+    // A new run forgets it.
+    expect(
+      reduce(again, event(99, { kind: 'state', state: 'acting' }), 21000)
+        .replayAt,
+    ).toBeNull();
+    // Nothing to show again: nothing changes.
+    expect(replay(EMPTY_SCENE, 5)).toBe(EMPTY_SCENE);
+  });
+
+  it('dismisses one card and leaves the others', () => {
+    const beats = storyboard('cards', display).map((beat) => beat.event);
+    const scene = play(beats);
+    const [first, ...rest] = scene.marks;
+    expect(dismiss(scene, first.id).marks).toEqual(rest);
+  });
+});
+
 describe("Buddy's stage geometry", () => {
+  it('lays notes out clear of the target, the marks and each other', () => {
+    const area: [number, number, number, number] = [0, 0, 1440, 900];
+    const target: [number, number, number, number] = [489, 512, 110, 24];
+    const placed = layout(
+      [
+        { size: { width: 300, height: 52 }, near: target },
+        { size: { width: 256, height: 160 }, near: target },
+        { size: { width: 240, height: 32 }, near: [159, 488, 440, 24] },
+      ],
+      area,
+      [target],
+    );
+    const meets = (a: number[], b: number[]) =>
+      a[0] < b[0] + b[2] &&
+      b[0] < a[0] + a[2] &&
+      a[1] < b[1] + b[3] &&
+      b[1] < a[1] + a[3];
+    for (const [index, box] of placed.entries()) {
+      expect(meets(box, target)).toBe(false);
+      for (const other of placed.slice(index + 1))
+        expect(meets(box, other)).toBe(false);
+      expect(box[0] >= 0 && box[1] >= 0).toBe(true);
+      expect(box[0] + box[2] <= 1440 && box[1] + box[3] <= 900).toBe(true);
+    }
+    // The first want sits right beside its target, centred on it.
+    expect(placed[0]).toEqual([611, 498, 300, 52]);
+  });
+
   it('maps screen units to CSS pixels on a scaled display', () => {
     expect(toLocal({ x: 2660, y: 300 }, [100, 0, 2560, 1440], 2)).toEqual({
       x: 1280,

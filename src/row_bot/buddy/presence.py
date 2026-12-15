@@ -77,10 +77,14 @@ def state(kind: str, *, conversation_id: str = "", label: str = "", app: str = "
     return event
 
 
-def point(x: float, y: float, *, why: str = "", rect: Sequence[float] | None = None) -> dict[str, Any]:
-    """Row-Bot is about to click, scroll or drag here."""
+def point(x: float, y: float, *, why: str = "", rect: Sequence[float] | None = None,
+          done: bool = False) -> dict[str, Any]:
+    """Row-Bot is about to click, scroll or drag here (*why*: "Clicking "D14""); with *done*, it has."""
 
-    return {"kind": "point", "x": _number(x), "y": _number(y), "why": _text(why, "why"), "rect": _rect(rect)}
+    event = {"kind": "point", "x": _number(x), "y": _number(y), "why": _text(why, "why"), "rect": _rect(rect)}
+    if done:
+        event["done"] = True
+    return event
 
 
 def typing(text: str, *, rect: Sequence[float] | None = None, at: Sequence[float] | None = None) -> dict[str, Any]:

@@ -1,8 +1,9 @@
 /*
  * Buddy's stage (WP2–WP4) and pill (WP5). The stage draws over any app, so
- * it keeps to a few marks: one accent, readable type at a distance, soft
- * shadows, nothing that takes a click. Reduced motion: no glide, pulse,
- * draw-on or caret.
+ * it keeps to Buddy and a few marks in the look's own colour: readable type
+ * at a distance, soft shadows, nothing that takes a click while Row-Bot
+ * works. Reduced motion: no glide, trail, pulse, draw-on or caret; things
+ * appear with a short fade.
  */
 html[data-surface],
 html[data-surface] body,
@@ -11,6 +12,7 @@ html[data-surface] #root {
 }
 
 .buddy-stage {
+  --mark: var(--look-accent, var(--accent-solid));
   position: fixed;
   inset: 0;
   pointer-events: none;
@@ -20,13 +22,17 @@ html[data-surface] #root {
 .buddy-stage * {
   pointer-events: none;
 }
+/* Once Row-Bot is done, the stage's own buttons take clicks (the host lets them). */
+.buddy-stage[data-state='done'] .stage-hit {
+  pointer-events: auto;
+}
 .buddy-stage[data-state='paused'] {
-  opacity: 0.4;
+  opacity: 0.45;
 }
 .buddy-stage[data-state='done'] {
   opacity: 0;
   transition-duration: 480ms;
-  transition-delay: 600ms;
+  transition-delay: 700ms;
 }
 .buddy-stage:is(:has(.stage-card), :has(.stage-mark))[data-state='done'] {
   opacity: 1;
@@ -39,54 +45,68 @@ html[data-surface] #root {
 
 .stage-window {
   fill: none;
-  stroke: var(--accent-solid);
+  stroke: var(--mark);
   stroke-width: 2;
   stroke-opacity: 0.45;
   filter: drop-shadow(
-    0 0 10px color-mix(in srgb, var(--accent-solid) 45%, transparent)
+    0 0 10px color-mix(in srgb, var(--mark) 45%, transparent)
   );
 }
 .buddy-stage[data-state='waiting'] .stage-window {
   stroke: var(--status-warning-text);
 }
 
-.stage-spark {
+/* The spark: the look's colour, a white rim, a short trail while it flies. */
+.stage-spark,
+.stage-trail {
   position: absolute;
   left: -9px;
   top: -9px;
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: var(--accent-solid);
-  border: 2px solid var(--accent-on-solid);
-  box-shadow:
-    0 0 0 4px color-mix(in srgb, var(--accent-solid) 28%, transparent),
-    0 2px 10px rgb(0 0 0 / 0.35);
+  background: var(--mark);
   will-change: transform;
 }
+.stage-spark {
+  border: 2.5px solid #fff;
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--mark) 30%, transparent),
+    0 2px 10px rgb(0 0 0 / 0.4);
+}
+/* Landed, it shrinks to a dot so the words under it stay readable. */
 .stage-spark[data-landed] {
+  left: -6px;
+  top: -6px;
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
   animation: stage-land 420ms var(--ease-out);
+  transition:
+    width 160ms var(--ease-out),
+    height 160ms var(--ease-out),
+    left 160ms var(--ease-out),
+    top 160ms var(--ease-out);
 }
 @keyframes stage-land {
-  0% {
-    box-shadow:
-      0 0 0 4px color-mix(in srgb, var(--accent-solid) 28%, transparent),
-      0 2px 10px rgb(0 0 0 / 0.35);
-  }
   40% {
     box-shadow:
-      0 0 0 14px color-mix(in srgb, var(--accent-solid) 0%, transparent),
-      0 2px 10px rgb(0 0 0 / 0.35);
+      0 0 0 16px color-mix(in srgb, var(--mark) 0%, transparent),
+      0 2px 10px rgb(0 0 0 / 0.4);
   }
 }
 
 .stage-target {
-  fill: color-mix(in srgb, var(--accent-solid) 10%, transparent);
-  stroke: var(--accent-solid);
-  stroke-width: 2;
+  fill: color-mix(in srgb, var(--mark) 12%, transparent);
+  stroke: var(--mark);
+  stroke-width: 2.5;
   animation: stage-ring 360ms var(--ease-out);
   transform-box: fill-box;
   transform-origin: center;
+}
+.stage-target[data-done] {
+  fill: color-mix(in srgb, var(--mark) 6%, transparent);
+  stroke-opacity: 0.6;
 }
 @keyframes stage-ring {
   from {
@@ -110,72 +130,155 @@ html[data-surface] #root {
   }
 }
 
-.stage-mark {
+/* Teach mode: a marker's strokes, drawn on one step after another. */
+.stage-mark-group {
+  --delay: 0ms;
+}
+.stage-mark,
+.stage-mark-under {
   fill: none;
-  stroke: var(--accent-solid);
-  stroke-width: 3;
   stroke-linecap: round;
   stroke-linejoin: round;
-  filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.35));
 }
-.stage-circle {
+.stage-mark {
+  stroke: var(--mark);
+  stroke-width: 4;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.35));
+}
+.stage-mark-under {
+  stroke: color-mix(in srgb, var(--mark) 26%, transparent);
+  stroke-width: 13;
+  animation: stage-fade 300ms var(--ease-out) both;
+  animation-delay: calc(var(--delay) + 260ms);
+}
+.stage-circle,
+.stage-box,
+.stage-arrow {
   stroke-dasharray: 1;
-  animation: stage-draw 520ms var(--ease-out) both;
+  animation: stage-draw 560ms var(--ease-out) both;
+  animation-delay: var(--delay);
+}
+.stage-arrow-head {
+  animation: stage-fade 160ms var(--ease-out) both;
+  animation-delay: calc(var(--delay) + 480ms);
 }
 @keyframes stage-draw {
   from {
     stroke-dashoffset: 1;
   }
 }
-.stage-arrowhead {
-  fill: var(--accent-solid);
+@keyframes stage-fade {
+  from {
+    opacity: 0;
+  }
 }
 .stage-carry {
   fill: none;
-  stroke: var(--accent-solid);
+  stroke: var(--mark);
   stroke-width: 2.5;
   stroke-dasharray: 7 6;
 }
 
+/* Cards: what they come from, linked to it. */
+.stage-link path {
+  fill: none;
+  stroke: var(--mark);
+  stroke-width: 1.5;
+  stroke-opacity: 0.7;
+}
+.stage-link circle {
+  fill: var(--mark);
+}
+.stage-source {
+  fill: color-mix(in srgb, var(--mark) 8%, transparent);
+  stroke: var(--mark);
+  stroke-width: 1.5;
+  stroke-opacity: 0.55;
+}
+
 .stage-chip,
 .stage-ghost,
-.stage-card {
+.stage-card,
+.stage-cards-head,
+.stage-bubble {
   position: absolute;
   color: var(--text-primary);
-  background: color-mix(in srgb, var(--surface-raised) 94%, transparent);
+  background: var(--surface-raised);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-overlay);
 }
 .stage-chip {
-  max-width: 240px;
-  padding: 5px 11px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 300px;
+  padding: 5px 12px 5px 10px;
   border-radius: 999px;
   font-size: 13px;
-  line-height: 18px;
+  line-height: 20px;
   font-weight: var(--weight-medium);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  animation: stage-in 200ms var(--ease-out);
+  animation: stage-in 220ms var(--ease-out) both;
+  animation-delay: var(--delay, 0ms);
+}
+.stage-chip[data-done] {
+  color: var(--text-secondary);
 }
 .stage-annotate {
-  border-color: var(--accent-solid);
+  border-color: color-mix(in srgb, var(--mark) 60%, var(--border-subtle));
+  animation-delay: calc(var(--delay, 0ms) + 380ms);
+}
+.stage-annotate[data-current] {
+  border-color: var(--mark);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--mark) 22%, transparent),
+    var(--shadow-overlay);
+}
+.stage-step {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--mark);
+  color: #fff;
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+}
+/* Buddy's note: a chip led by a dot in the look's colour. */
+.stage-caption::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mark);
 }
 .stage-ghost {
-  max-width: 440px;
-  padding: 10px 16px;
+  max-width: 460px;
+  padding: 10px 16px 10px 22px;
   border-radius: 12px;
-  border-left: 4px solid var(--accent-solid);
   font-size: 22px;
   line-height: 30px;
   font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   animation: stage-in 180ms var(--ease-out);
 }
-.stage-ghost-text {
-  opacity: 0.88;
+.stage-ghost::before {
+  content: '';
+  position: absolute;
+  left: 9px;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--mark);
 }
 .stage-caret {
   display: inline-block;
@@ -183,7 +286,7 @@ html[data-surface] #root {
   height: 24px;
   margin-left: 3px;
   vertical-align: -4px;
-  background: var(--accent-solid);
+  background: var(--mark);
   animation: stage-caret 1s steps(1) infinite;
 }
 @keyframes stage-caret {
@@ -191,22 +294,111 @@ html[data-surface] #root {
     opacity: 0;
   }
 }
+
+/* Buddy on the stage: it follows the spark to a perch beside it. */
+.stage-buddy {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 96px;
+  height: 96px;
+  filter: drop-shadow(0 6px 14px rgb(0 0 0 / 0.28));
+  transition: transform var(--follow-ms) cubic-bezier(0.22, 1.2, 0.36, 1);
+  will-change: transform;
+}
+.stage-buddy .buddy-avatar-frame {
+  width: 100%;
+  height: 100%;
+}
+.stage-bubble {
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 256px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: var(--weight-medium);
+  transition: transform var(--follow-ms) cubic-bezier(0.22, 1.2, 0.36, 1);
+  animation: stage-fade 180ms var(--ease-out);
+}
+.stage-bubble[data-side='left'] {
+  border-bottom-left-radius: 4px;
+}
+.stage-bubble[data-side='right'] {
+  border-bottom-right-radius: 4px;
+}
+.stage-bubble-words {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.stage-bubble[data-done] .stage-bubble-words {
+  color: var(--text-secondary);
+}
+.stage-bubble[data-done] svg {
+  color: var(--status-success-text, var(--mark));
+}
+.stage-replay {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid var(--mark);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mark) 10%, var(--surface-raised));
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.stage-replay:hover {
+  background: color-mix(in srgb, var(--mark) 20%, var(--surface-raised));
+}
+
 .stage-cards {
   position: absolute;
   width: 300px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+}
+.stage-cards ol {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.stage-cards-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin-bottom: 12px;
+  padding: 0 12px;
+  border-radius: 999px;
+  width: fit-content;
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+  animation: stage-in 200ms var(--ease-out) both;
+}
+.stage-cards-mark {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--mark);
 }
 .stage-card {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 12px 14px;
+  min-height: 88px;
+  padding: 12px 36px 12px 16px;
   border-radius: var(--radius-card);
   font-size: 14px;
   line-height: 20px;
@@ -217,6 +409,24 @@ html[data-surface] #root {
 }
 .stage-card span {
   color: var(--text-secondary);
+}
+.stage-card-dismiss {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.stage-card-dismiss:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 @keyframes stage-in {
   from {
@@ -301,7 +511,7 @@ html[data-surface] #root {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--accent-solid);
+  background: var(--look-accent, var(--accent-solid));
   animation: pill-breathe 1.8s ease-in-out infinite;
 }
 .buddy-pill[data-state='paused'] .pill-dot {
@@ -320,8 +530,51 @@ html[data-surface] #root {
     opacity: 0.35;
   }
 }
-.pill-stop svg {
-  color: var(--status-danger-text);
+/* One solid Stop in both themes. */
+.buddy-pill .pill-stop {
+  background: #d92d20;
+  border-color: #d92d20;
+  color: #fff;
+}
+.buddy-pill .pill-stop:hover:not(:disabled) {
+  background: #b42318;
+  border-color: #b42318;
+}
+.buddy-pill .pill-stop svg {
+  color: #fff;
+}
+.pill-answer {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+/* The overlay loads no app button styles: the pill draws its own two. */
+.buddy-pill .pill-answer-button {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font: 500 13px / 1 inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.buddy-pill .pill-answer-button.primary {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: var(--accent-on-solid);
+}
+.buddy-pill .pill-answer-button:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.buddy-pill .pill-answer-button:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent-solid));
+  outline-offset: 2px;
+}
+.buddy-pill .pill-answer-button:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 .pill-key {
   flex: none;
@@ -337,5 +590,21 @@ html[data-surface] #root {
   .buddy-stage *,
   .buddy-pill * {
     animation: none !important;
+  }
+  .stage-buddy,
+  .stage-bubble {
+    transition: opacity 120ms linear;
+  }
+  /* No movement: things only fade in, briefly. */
+  .buddy-stage
+    :is(
+      .stage-chip,
+      .stage-bubble,
+      .stage-card,
+      .stage-cards-head,
+      .stage-mark-group,
+      .stage-ghost
+    ) {
+    animation: stage-fade 120ms linear both !important;
   }
 }

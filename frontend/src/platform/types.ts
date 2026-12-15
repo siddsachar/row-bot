@@ -118,7 +118,8 @@ export type BuddyPetRequest =
     }
   | { action: 'stage_done' }
   // Where Row-Bot is about to act, in screen units: the desktop pet hops clear of it.
-  | { action: 'stage_target'; x: number; y: number };
+  | { action: 'stage_target'; x: number; y: number }
+  | { action: 'stage_hit'; rects: number[][] };
 export type BuddyPetState = {
   side: 'left' | 'right';
   expanded: boolean;

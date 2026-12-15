@@ -69,6 +69,9 @@ _SHELL_PROCESSES = frozenset({
 # Processes that host other apps' windows (Store apps, Python apps): their windows go by their titles.
 _FRAME_HOSTS = frozenset({"applicationframehost", "python", "pythonw"})
 _DONE = {"click": "Clicked", "double_click": "Double-clicked", "right_click": "Right-clicked"}
+# The stage says what comes next before the input ("Clicking "D14""), then what was done.
+_AHEAD = {"click": "Clicking", "double_click": "Double-clicking", "right_click": "Right-clicking",
+          "drag": "Dragging", "scroll": "Scrolling"}
 # The stage's state for each of the session's.
 _PRESENCE_STATES = {"working": "acting", "paused": "paused", "waiting_approval": "waiting", "waiting_person": "waiting"}
 # How far (physical pixels) the pointer may be from where a click aimed: Cua rounds to whole pixels.
@@ -436,14 +439,15 @@ class ComputerUseService:
             logger.debug("Buddy's stage missed a presence event", exc_info=True)
 
     def _announce(self, session: _Session, action: str, shot: Shot, point: tuple[float, float] | None,
-                  end: tuple[float, float] | None, text: str) -> None:
-        """Before the input: show where it goes (and what will be typed), then give the spark its lead."""
+                  end: tuple[float, float] | None, text: str, ahead: str = "") -> None:
+        """Before the input: show where it goes and what comes next ("Clicking "D14""), or what will be
+        typed, then give the spark its lead."""
 
         if point is not None and end is not None:
             event = presence.carry(shot.to_screen(*point), shot.to_screen(*end), label="Dragging")
         elif point is not None:
             at = shot.to_screen(*point)
-            event = presence.point(*at, why=session.doing, rect=shot.control_box(*point))
+            event = presence.point(*at, why=ahead, rect=shot.control_box(*point))
         elif action == "type":
             # Computer use has refused a password, code or card field before this; a key-shaped value in an
             # ordinary field still never shows.
@@ -454,6 +458,16 @@ class ComputerUseService:
             return
         self._publish(event)
         self._pause(self._bus().lead())
+
+    def _no_input_while_asking(self, session: _Session) -> None:
+        """No input goes while an approval waits for the person: Buddy's pill shows Approve and Deny then,
+        and nothing Row-Bot sends (a click from a parallel step, say) may land on them."""
+
+        with self._lock:
+            asking = session.state == "waiting_approval"
+        if asking:
+            raise ComputerError("Row-Bot is waiting for the person's OK and sends no input meanwhile.",
+                                code="waiting", fix="Wait for the person's answer, then take a screenshot.")
 
     def _set_state(self, session: _Session, state: str, words: str = "") -> None:
         with self._lock:
@@ -973,6 +987,7 @@ class ComputerUseService:
             self._ask_first(session, consequence, point)
 
         arguments: dict[str, Any] = {"pid": window.pid, "window_id": window.window_id, "delivery_mode": "foreground"}
+        ahead = ""
         if action in _DONE:
             tool = action
             arguments.update(zip(("x", "y"), shot.to_cua(*point)))
@@ -980,6 +995,8 @@ class ComputerUseService:
             done = f"{_DONE[action]} at {round(point[0])},{round(point[1])}{name}."
             shown = (f'{_DONE[action]} "{control.label[:60]}"' if control and control.label
                      else f"{_DONE[action]} in the window")
+            ahead = (f'{_AHEAD[action]} "{control.label[:60]}"' if control and control.label
+                     else f"{_AHEAD[action]} here")
         elif action == "drag":
             tool = "drag"
             (from_x, from_y), (end_x, end_y) = shot.to_cua(*point), shot.to_cua(*end)
@@ -1008,6 +1025,7 @@ class ComputerUseService:
                 arguments.update(zip(("x", "y"), shot.to_cua(*point)))
             done = f"Scrolled {direction} {amount}."
             shown = f"Scrolled {direction}"
+            ahead = f"Scrolling {direction}"
         else:
             raise ComputerError(f'"{action}" isn\'t an action.', code="input", fix=f"Use one of: {', '.join(ACTIONS)}.")
 
@@ -1019,11 +1037,12 @@ class ComputerUseService:
             with self._lock:
                 session.doing = shown
                 self._revision += 1
-            self._announce(session, action, shot, point, end, text)
+            self._announce(session, action, shot, point, end, text, ahead)
             bar.busy(True)
             try:
                 if before_input is not None:
                     before_input(shot, point)
+                self._no_input_while_asking(session)
                 response = self._call(session, tool, arguments)
             finally:
                 bar.busy(False)
@@ -1034,6 +1053,9 @@ class ComputerUseService:
                                     code="driver", fix="Take a screenshot and try again.")
             if action in _DONE and shot.scaling is not None:
                 self._check_pointer(window, shot, point, arguments, response)
+            if point is not None and end is None:  # The spark settles: what it said it would do is done.
+                self._publish(presence.point(*shot.to_screen(*point), why=shown, rect=shot.control_box(*point),
+                                             done=True))
             if action in {"click", "double_click"}:
                 with self._lock:
                     session.last_control = control

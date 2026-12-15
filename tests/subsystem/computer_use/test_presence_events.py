@@ -68,13 +68,17 @@ def test_a_click_is_shown_at_its_screen_point_before_the_input_and_waits_the_mot
 
     click(turn, result, "Sign out")
 
-    [aimed] = events(stage, "point")
+    aimed, settled = events(stage, "point")
     landed = desktop.inputs[-1]["screen"]
     assert math.dist((aimed["x"], aimed["y"]), landed) <= 1.5
-    # The control's own box comes with it, so the spark's ring fits the button.
-    assert aimed["rect"] is not None and aimed["why"] == 'Clicked "Sign out"'
+    # The control's own box comes with it, so the spark's ring fits the button; the words say what comes next.
+    assert aimed["rect"] is not None and aimed["why"] == 'Clicking "Sign out"' and "done" not in aimed
     # Published first; the click went one Motion lead later.
     assert clicked == [stage.times[aimed["seq"]] + MOTION_LEAD["normal"]]
+    # Then the spark settles on the same place: done, in the past tense.
+    assert (settled["x"], settled["y"], settled["rect"]) == (aimed["x"], aimed["y"], aimed["rect"])
+    assert settled["done"] is True and settled["why"] == 'Clicked "Sign out"'
+    assert settled["seq"] > aimed["seq"] and stage.times[settled["seq"]] >= clicked[0]
 
 
 def test_calm_motion_gives_the_spark_longer_and_no_stage_means_no_wait(turn, desktop, computer, stage, clock):
@@ -83,7 +87,7 @@ def test_calm_motion_gives_the_spark_longer_and_no_stage_means_no_wait(turn, des
     clicked = sent_at(desktop, clock, "click")
     stage.motion["value"] = "quiet"  # type: ignore[attr-defined]
     click(turn, result, "Sign out")
-    [aimed] = events(stage, "point")
+    aimed = events(stage, "point")[0]
     assert clicked[0] - stage.times[aimed["seq"]] == pytest.approx(MOTION_LEAD["quiet"])
     assert MOTION_LEAD["quiet"] > MOTION_LEAD["normal"] > MOTION_LEAD["expressive"]
 
@@ -91,7 +95,7 @@ def test_calm_motion_gives_the_spark_longer_and_no_stage_means_no_wait(turn, des
     computer._presence = quiet
     before = clock.now
     click(turn, turn.call("screenshot", app="Microsoft Edge"), "Sign out")
-    assert clicked[1] == before and len(events(quiet, "point")) == 1
+    assert clicked[1] == before and len(events(quiet, "point")) == 2
 
 
 def test_esc_while_the_spark_flies_means_no_click_at_all(turn, desktop, computer, stage, clock, stopped_turns):
@@ -177,3 +181,32 @@ def test_buddys_stage_and_pill_are_never_apps_row_bot_can_use(turn, desktop):
     listed = turn.call("list_apps")
     assert "Row-Bot stage" not in listed and "Row-Bot pill" not in listed
     assert "Notepad" in listed
+
+
+def test_no_input_goes_while_an_approval_waits_so_nothing_row_bot_sends_can_press_approve_on_the_pill(
+        turn, desktop, computer, stage):
+    """Buddy's pill shows Approve and Deny while computer use waits for the person's OK. Computer use is one
+    session at a time, and while it waits it sends no input at all, so no click of Row-Bot's own (a parallel
+    step's, aimed anywhere, the pill's place included) can answer its approval."""
+
+    from row_bot.computer_use.service import ComputerError
+
+    turn.mode = "full"
+    result = turn.call("screenshot", app="Mail")
+    turn.mode, turn.answers = "approve", [True]
+    tried: list[tuple[str, int]] = []
+
+    def parallel_click(_card) -> None:
+        before = len(desktop.inputs)
+        x, y = controls(result)["Message"]
+        with pytest.raises(ComputerError) as refused:
+            computer.act("click", x=x, y=y)
+        tried.append((refused.value.code, len(desktop.inputs) - before))
+
+    turn.while_asked = parallel_click
+    click(turn, result, "Send")
+    assert tried and set(tried) == {("waiting", 0)}
+    # The person said yes: the approved click itself goes, and the session works again.
+    send = desktop.window(601).screen_point(desktop.window(601).control("Send").centre())
+    assert math.dist(desktop.inputs[-1]["screen"], send) <= 1.5
+    assert events(stage, "state")[-1]["state"] == "acting"

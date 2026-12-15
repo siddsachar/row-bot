@@ -20,9 +20,13 @@ afterEach(() => {
 const display = [0, 0, 1280, 800] as [number, number, number, number];
 
 /** A controller whose presence stream sends `events`, then stays open until aborted. */
-function harness(events: PresenceEvent[]) {
+function harness(
+  events: PresenceEvent[],
+  approvals: Record<string, unknown> = {},
+) {
   const commands: [string, string][] = [];
   const controller = {
+    ...approvals,
     getSnapshot: () => ({ handshake: null }),
     subscribe: () => () => {},
     presenceLive: (_surface: string, signal: AbortSignal) =>
@@ -70,10 +74,11 @@ describe("Buddy's stage and pill pages", () => {
     );
     await act(async () => {});
     expect(requests[0]).toEqual({ action: 'stage_ready' });
-    // Click-through and silent to assistive tech: the pill says what is happening.
-    expect(
-      container.querySelector('.buddy-stage')?.getAttribute('aria-hidden'),
-    ).toBe('true');
+    // While Row-Bot works nothing on the stage takes a click, and it asks for none.
+    expect(container.querySelector('.stage-hit')).toBeNull();
+    expect(requests.some((request) => request.action === 'stage_hit')).toBe(
+      false,
+    );
     expect(requests).not.toContainEqual({ action: 'stage_done' });
     await act(async () => {
       vi.advanceTimersByTime(1300);
@@ -145,6 +150,30 @@ describe("Buddy's stage and pill pages", () => {
     vi.unstubAllGlobals();
   });
 
+  it('once done, a card can be dismissed: the stage says where its buttons are', async () => {
+    const { controller, platform, requests } = harness(
+      storyboard('cards', display).map((beat) => beat.event),
+    );
+    render(
+      <Surface
+        controller={controller}
+        platform={platform}
+        surface="stage"
+        params={params('stage')}
+      />,
+    );
+    await act(async () => {});
+    expect(screen.getByLabelText('From Outlook').textContent).toContain(
+      'From Outlook · 3 notes',
+    );
+    const hit = requests.filter((request) => request.action === 'stage_hit');
+    expect(hit.at(-1)).toMatchObject({ action: 'stage_hit' });
+    expect((hit.at(-1) as { rects: number[][] }).rects).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss Payroll' }));
+    expect(screen.queryByText('Payroll')).toBeNull();
+    expect(screen.getByText('Leah Ortiz')).toBeTruthy();
+  });
+
   it('waits for the person in amber', async () => {
     const { controller, platform } = harness(
       storyboard('approval', display).map((beat) => beat.event),
@@ -160,7 +189,80 @@ describe("Buddy's stage and pill pages", () => {
     await act(async () => {});
     expect(screen.getByRole('status').dataset.state).toBe('waiting');
     expect(screen.getByRole('status').textContent).toContain(
-      'Approve in Row-Bot',
+      'waiting for your OK',
     );
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  it('answers a plain yes-or-no from the pill, as the card answers it; a payment stays on its card', async () => {
+    const pending = {
+      id: 'approval-1',
+      source: 'conversation',
+      kind: 'approval',
+      title: 'Reply to Leah',
+      what: 'Send',
+      requested_at: '2026-12-15T00:00:00Z',
+      expires_at: null,
+      conversation_id: 'demo-conversation',
+      task_id: null,
+    };
+    const view = {
+      nonce: 'n-1',
+      revision: 'r-1',
+      question: 'Send from Outlook?',
+    };
+    const intent = vi.fn(async () => ({
+      command_id: 'c',
+      status: 'completed',
+    }));
+    const { controller, platform } = harness(
+      storyboard('approval', display).map((beat) => beat.event),
+      {
+        pendingApprovals: async () => ({ items: [pending] }),
+        approval: async () => view,
+        intent,
+      },
+    );
+    render(
+      <Surface
+        controller={controller}
+        platform={platform}
+        surface="pill"
+        params={params('pill')}
+      />,
+    );
+    await act(async () => {});
+    expect(screen.getByRole('status').textContent).toContain(
+      'Send from Outlook?',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await act(async () => {});
+    expect(intent).toHaveBeenCalledWith(
+      'approval-1',
+      'approval.resolve',
+      { decision: 'approve', nonce: 'n-1' },
+      'r-1',
+    );
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    cleanup();
+
+    const paying = harness(
+      storyboard('approval', display).map((beat) => beat.event),
+      {
+        pendingApprovals: async () => ({ items: [pending] }),
+        approval: async () => ({ ...view, payment: { amount: '60.00' } }),
+        intent,
+      },
+    );
+    render(
+      <Surface
+        controller={paying.controller}
+        platform={paying.platform}
+        surface="pill"
+        params={params('pill')}
+      />,
+    );
+    await act(async () => {});
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
   });
 });

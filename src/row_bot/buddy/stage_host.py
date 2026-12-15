@@ -12,6 +12,11 @@ to the other edge when Row-Bot is about to click under it. The stage page closes
 is done (``stage_done``), and the server closes it too a moment later. Without the OS helpers (a window
 that could take clicks) there is no stage: computer use keeps its Tk Stop bar.
 
+Once Row-Bot is done, the stage's own buttons (a card's Dismiss, teach mode's Show again) take clicks: the
+page says where they are (``stage_hit``), and the stage window takes clicks only while the pointer is over
+one of them. While Row-Bot works the page sends none, and a new run makes every stage window click-through
+again before anything else.
+
 The model's pictures are pictures of one app window, so the stage is never in them; computer use also
 never offers these windows as apps (their titles). Row-Bot's own screen recordings show it, as they show
 what Row-Bot did.
@@ -34,6 +39,9 @@ PILL_TITLE = "Row-Bot pill"
 # The pill's size and its gap from the display's edge, in CSS pixels.
 PILL_WIDTH, PILL_HEIGHT, PILL_MARGIN = 480, 64, 12
 SIDES = ("top", "bottom")
+# How often the pointer is checked while the stage has buttons, and at most how many it may have.
+HIT_POLL_SECONDS = 0.04
+MOST_HITS = 8
 
 
 def _box(display: ScreenArea) -> str:
@@ -79,6 +87,7 @@ class StageHost:
         platform: str | None = None,
         on_ui_thread: Callable[..., Any] | None = None,
         pet: Any = None,
+        poll_every: float | None = HIT_POLL_SECONDS,
     ) -> None:
         self._create_window = create_window
         self._screens = screens
@@ -94,6 +103,11 @@ class StageHost:
         self._side = "top"
         # The desktop pet, which gets out of Row-Bot's way while the stage is up (acting, clear_of).
         self._pet = pet
+        # The stage's buttons once Row-Bot is done (screen units), and whether each window is click-through.
+        self._hits: dict[Any, list[Rect]] = {}
+        self._through: dict[Any, bool] = {}
+        self._poll_every = poll_every
+        self._polling: threading.Event | None = None
 
     def _tell_pet(self, method: str, *args: Any) -> None:
         if self._pet is not None:
@@ -114,6 +128,8 @@ class StageHost:
             return False
         with self._lock:
             if self._windows:
+                self._hits.clear()  # A new run: the stage takes no click at all.
+                self.track()
                 return True
             displays = [area for area in self._screens() if area.width > 0 and area.height > 0]
             if not displays:
@@ -159,8 +175,48 @@ class StageHost:
         with self._lock:
             self._windows.pop(window, None)
 
+    def track(self) -> bool:
+        """One look at the pointer: a stage window takes clicks only while it is over one of its buttons.
+        Whether any stage window still has buttons."""
+
+        native = self._native
+        if native is None:
+            return False
+        with self._lock:
+            hits = {window: list(rects) for window, rects in self._hits.items()}
+            stages = [window for window, (surface, _display) in self._windows.items() if surface == "stage"]
+        cursor = native.cursor() if hits else None
+        for window in stages:
+            over = cursor is not None and any(rect.contains(*cursor) for rect in hits.get(window, ()))
+            if self._through.get(window, True) != (not over):
+                native.set_click_through(window, not over)
+                self._through[window] = not over
+        return bool(hits)
+
+    def _poll(self) -> None:
+        if self._poll_every is None:
+            return
+        with self._lock:
+            if self._polling is not None or not self._hits:
+                return
+            stop = self._polling = threading.Event()
+
+        def run() -> None:
+            while not stop.wait(self._poll_every) and self.track():
+                pass
+            with self._lock:
+                if self._polling is stop:
+                    self._polling = None
+
+        threading.Thread(target=run, name="buddy-stage-hits", daemon=True).start()
+
     def hide(self) -> bool:
         with self._lock:
+            if self._polling is not None:
+                self._polling.set()
+                self._polling = None
+            self._hits.clear()
+            self._through.clear()
             windows, self._windows = list(self._windows), {}
         for window in windows:
             try:
@@ -208,10 +264,40 @@ class StageHost:
                         and math.isfinite(payload[key]) for key in ("x", "y"))):
             self._tell_pet("clear_of", float(payload["x"]), float(payload["y"]))
             return {"accepted": True}
+        if action == "stage_hit" and surface == "stage" and set(payload) == {"action", "rects"}:
+            rects = _hits(payload["rects"], display)
+            if rects is None:
+                return None
+            with self._lock:
+                if rects:
+                    self._hits[window] = rects
+                else:
+                    self._hits.pop(window, None)
+            self.track()
+            self._poll()
+            return {"accepted": True}
         if action == "stage_done" and set(payload) == {"action"}:
             self.hide()
             return {"accepted": True}
         return None
+
+
+def _hits(value: object, display: ScreenArea) -> list[Rect] | None:
+    """A stage page's buttons: at most a few boxes on its own display (screen units), or None if malformed."""
+
+    if not isinstance(value, list) or len(value) > MOST_HITS:
+        return None
+    rects: list[Rect] = []
+    for box in value:
+        if not (isinstance(box, list) and len(box) == 4 and all(
+                isinstance(item, (int, float)) and not isinstance(item, bool) and math.isfinite(item) for item in box)):
+            return None
+        rect = Rect(*(float(item) for item in box))
+        if (rect.width <= 0 or rect.height <= 0 or rect.x < display.x or rect.y < display.y
+                or rect.right > display.x + display.width or rect.bottom > display.y + display.height):
+            return None
+        rects.append(rect)
+    return rects
 
 
 def stage_callback(host: StageHost, window: Any) -> Callable[[dict[str, Any]], dict[str, Any] | None]:

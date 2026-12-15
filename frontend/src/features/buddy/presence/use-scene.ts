@@ -1,15 +1,28 @@
-import { useEffect, useReducer, useState } from 'react';
+import { useCallback, useEffect, useReducer, useState } from 'react';
 import type { ClientController } from '../../../api/controller';
 import type { PresenceEvent } from '../../../api/types';
 import type { Beat } from './fake-driver';
-import { EMPTY_SCENE, nextExpiry, prune, reduce, type Scene } from './scene';
+import {
+  dismiss,
+  EMPTY_SCENE,
+  nextExpiry,
+  prune,
+  reduce,
+  replay,
+  type Scene,
+} from './scene';
 
-type Action = { event: PresenceEvent; now: number } | { prune: number };
+type Action =
+  | { event: PresenceEvent; now: number }
+  | { prune: number }
+  | { dismiss: number }
+  | { replay: number };
 
 function step(scene: Scene, action: Action): Scene {
-  return 'event' in action
-    ? reduce(scene, action.event, action.now)
-    : prune(scene, action.prune);
+  if ('event' in action) return reduce(scene, action.event, action.now);
+  if ('dismiss' in action) return dismiss(scene, action.dismiss);
+  if ('replay' in action) return replay(scene, action.replay);
+  return prune(scene, action.prune);
 }
 
 /** Where the stage's events come from: the server's stream, or a storyboard. */
@@ -25,6 +38,9 @@ export type SceneSource =
 export function useScene(source: SceneSource): {
   scene: Scene;
   connected: boolean;
+  /** The person's own: dismiss a card, see teach mode's steps again. */
+  dismiss: (id: number) => void;
+  replay: () => void;
 } {
   const [scene, dispatch] = useReducer(step, EMPTY_SCENE);
   const [connected, setConnected] = useState(source.kind === 'storyboard');
@@ -95,5 +111,13 @@ export function useScene(source: SceneSource): {
     return () => window.clearTimeout(timer);
   }, [scene]);
 
-  return { scene, connected };
+  const dismissMark = useCallback(
+    (id: number) => dispatch({ dismiss: id }),
+    [],
+  );
+  const replaySteps = useCallback(
+    () => dispatch({ replay: performance.now() }),
+    [],
+  );
+  return { scene, connected, dismiss: dismissMark, replay: replaySteps };
 }
