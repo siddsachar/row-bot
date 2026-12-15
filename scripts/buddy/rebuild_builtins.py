@@ -12,6 +12,27 @@
         so a rerun only pays for what is missing; delete a file to repaint it.
         A review sheet of every patch lands beside them.
 
+    python scripts/buddy/rebuild_builtins.py mouths --estimate [pack ...]
+        What painting the schema-3 mouths ("oo" and "ee") would take: per look,
+        the edits still to paint. Spends nothing and reaches nothing.
+
+    python scripts/buddy/rebuild_builtins.py mouths --placeholder [pack ...]
+        The whole pipeline with mouths drawn here instead of painted: patches,
+        atlas, schema-3 rig and a review sheet in .tmp/buddy-mouths/<pack>/.
+        Never touches the shipped looks. Spends nothing.
+
+    python scripts/buddy/rebuild_builtins.py mouths --chatgpt [--pace S] [--write] [pack ...]
+        Paint the mouths with gpt-image-2 through Row-Bot's own ChatGPT-plan
+        image route (the one Hatch and the image tool use), on the scratch
+        profile in ROW_BOT_DATA_DIR, which must sit in this checkout's .tmp and
+        be signed in to ChatGPT by its owner. Nothing here reads, prints or moves
+        the sign-in. Edits are kept in .local/buddy-rebuild/<pack>/ (a rerun
+        paints only what is missing); one edit at a time, S seconds apart. The
+        first refusal or plan limit stops the run. Without --write it only
+        stages patches, rig and review sheet beside the edits; --write puts them
+        into static/buddy/builtins/<pack>/ (after the review: a look whose
+        painted mouths look wrong keeps its loudness mouth, so leave it out).
+
 The hand-tuned bones in each rig.json are kept; only patches (and, when the
 blink finds the same number of eyes, their exact ellipses) are replaced.
 """
@@ -26,6 +47,7 @@ import os
 import pathlib
 import sys
 import tempfile
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SOURCES = ROOT / "scripts" / "buddy" / "sources"
@@ -34,8 +56,12 @@ WORK = ROOT / ".local" / "buddy-rebuild"
 PACKS = ("ember", "glyph", "lumen", "orbit", "pixel", "sprout")
 MODEL = "gpt-image-2"
 
+MOUTHS = ("mouth_o", "mouth_e")
+PREVIEW = ROOT / ".tmp" / "buddy-mouths"
+
 # Importing row_bot runs data-folder repairs: point it at a throwaway folder, never a real profile.
 os.environ.setdefault("ROW_BOT_DATA_DIR", tempfile.mkdtemp(prefix="buddy-rebuild-"))
+os.environ.setdefault("ROW_BOT_INSTALL_COUNT", "0")
 sys.path.insert(0, str(ROOT / "src"))
 
 from PIL import Image  # noqa: E402
@@ -119,11 +145,158 @@ def _review(work: pathlib.Path, art_png: bytes, patches: dict[str, living_hatch.
     sheet.convert("RGB").save(work / "review.png")
 
 
+# ── Painted mouths (pack schema 3) ─────────────────────────────────────────
+
+
+def living_looks() -> list[str]:
+    """Every built-in look with a rig (Minimal is an orb, with nothing to paint)."""
+    return sorted(folder.name for folder in BUILTINS.iterdir() if (folder / "rig.json").is_file())
+
+
+def _shipped_patches(folder: pathlib.Path, rig: dict) -> dict[str, living_hatch.Patch]:
+    """The look's patches as shipped, cut back out of its atlas, so the mouths join them."""
+    with Image.open(folder / living_hatch.PATCHES_FILE) as source:
+        atlas = source.convert("RGBA")
+    patches = {}
+    for kind, entry in rig.get("patches", {}).items():
+        x, y, width, height = entry["atlas"]
+        patches[kind] = living_hatch.Patch(kind, atlas.crop((x, y, x + width, y + height)), tuple(entry["at"]))
+    return patches
+
+
+def _mouth_at(rig: dict) -> tuple[float, float, float]:
+    """Where the look's mouth is (normalised on the art) and how wide; a mouthless look's talk patch stands in."""
+    if rig.get("mouth"):
+        (x, y), (rx, _) = rig["mouth"]["center"], rig["mouth"]["radius"]
+        return x, y, max(rx, 0.018)
+    x, y, width, height = rig["patches"]["talk"]["at"]
+    return x + width / 2, y + height * 0.62, width * 0.12
+
+
+def placeholder_paint(base_png: bytes, kind: str, rig: dict) -> bytes:
+    """A stand-in for a painted edit: the base with a plain dark mouth drawn on, for proving the pipeline."""
+    from PIL import ImageDraw
+
+    with Image.open(io.BytesIO(base_png)) as source:
+        image = source.convert("RGB")
+    x, y, half = _mouth_at(rig)
+    cx, cy, side = x * image.width, y * image.height, half * image.width
+    rx, ry = (side * 0.75, side * 0.85) if kind == "mouth_o" else (side * 1.6, side * 0.45)
+    ImageDraw.Draw(image).ellipse((cx - rx, cy - ry, cx + rx, cy + ry), fill=(48, 22, 34),
+                                  outline=(20, 10, 14), width=3)
+    out = io.BytesIO()
+    image.save(out, "PNG")
+    return out.getvalue()
+
+
+def chatgpt_painter():
+    """gpt-image-2 edits through Row-Bot's own ChatGPT-plan route, on the scratch profile's own sign-in."""
+    profile = pathlib.Path(os.environ["ROW_BOT_DATA_DIR"]).resolve()
+    if not profile.is_relative_to((ROOT / ".tmp").resolve()):
+        sys.exit("Set ROW_BOT_DATA_DIR to the signed-in scratch profile inside this checkout's .tmp.")
+    from row_bot.providers.codex_media import CODEX_IMAGE_MODEL, codex_image, codex_images_plan_note
+
+    if note := codex_images_plan_note():
+        sys.exit(note)
+
+    def paint(base_png: bytes, kind: str, _rig: dict) -> bytes:
+        source = "data:image/png;base64," + base64.b64encode(base_png).decode("ascii")
+        painted = codex_image(CODEX_IMAGE_MODEL, living_hatch.EXPRESSION_PROMPTS[kind], size="1024x1024",
+                              quality="high", source=source)
+        if not painted:
+            raise RuntimeError("ChatGPT sent no image back.")
+        return base64.b64decode(painted)
+
+    return paint
+
+
+def estimate(packs: list[str]) -> None:
+    """Per look, the mouth edits still to paint; the totals. Reaches nothing."""
+    total = 0
+    print(f"{'look':8}  {'mouth':6}  to paint")
+    for pack in packs:
+        rig = json.loads((BUILTINS / pack / "rig.json").read_text(encoding="utf-8"))
+        missing = [kind for kind in MOUTHS if not (WORK / pack / f"{kind}.png").exists()]
+        total += len(missing)
+        shown = "drawn" if rig.get("mouth") else "none"
+        print(f"{pack:8}  {shown:6}  {len(missing)} ({', '.join(missing) or 'all kept'})")
+    print(f"{len(packs)} looks, {total} image edits (gpt-image-2, 1024x1024, high), one at a time.")
+    print("On the ChatGPT plan they cost no money: each counts against the plan's image limit (a Free plan has "
+          "none). The first look's run times one edit; the rest follow at that pace.")
+
+
+def mouths(pack: str, paint, *, work_root: pathlib.Path, pace: float, write: bool) -> bool:
+    """Paint (or reuse) the look's two mouth edits, then build its schema-3 patches, rig and review sheet."""
+    folder = BUILTINS / pack
+    work = work_root / pack
+    work.mkdir(parents=True, exist_ok=True)
+    art_png = (folder / "art.png").read_bytes()
+    rig = json.loads((folder / "rig.json").read_text(encoding="utf-8"))
+    cut = living_art.cut_out(art_png, size=living_hatch.ART_SIZE)
+    base = living_hatch.edit_source(art_png)
+    (work / "base.png").write_bytes(base)
+    patches = _shipped_patches(folder, rig)
+    for position, kind in enumerate(MOUTHS):
+        edited = work / f"{kind}.png"
+        if not edited.exists():
+            if position and pace:
+                time.sleep(pace)
+            print(f"{pack}: painting {kind} …", flush=True)
+            started = time.monotonic()
+            edited.write_bytes(paint(base, kind, rig))
+            print(f"{pack}: {kind} in {time.monotonic() - started:.0f} s", flush=True)
+        patch = living_hatch.extract_patch(kind, cut, edited.read_bytes(), _face(rig))
+        if patch is None:
+            print(f"{pack}: {kind} dropped (nothing changed, or the character drifted)")
+        else:
+            patches[kind] = patch
+    painted = [kind for kind in MOUTHS if kind in patches]
+    atlas, meta = living_hatch.pack_atlas(list(patches.values()))
+    rig["patches"] = meta
+    if painted:
+        rig["schema"] = 3
+    _review(work, art_png, {kind: patches[kind] for kind in ("talk", *painted) if kind in patches})
+    target = folder if write else work
+    (target / living_hatch.PATCHES_FILE).write_bytes(atlas)
+    (target / "rig.json").write_text(json.dumps(rig, indent=2) + "\n", encoding="utf-8", newline="\n")
+    print(f"{pack}: mouths {painted or 'none'}; {len(atlas) // 1024} KB atlas in {target}; "
+          f"review {work / 'review.png'}")
+    return len(painted) == len(MOUTHS)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("step", choices=("art", "expressions"))
-    parser.add_argument("packs", nargs="*", metavar="pack", help="default: all six")
+    parser.add_argument("step", choices=("art", "expressions", "mouths"))
+    parser.add_argument("packs", nargs="*", metavar="pack", help="default: all six (mouths: every living look)")
+    how = parser.add_mutually_exclusive_group()
+    how.add_argument("--estimate", action="store_true", help="mouths: count what is left to paint")
+    how.add_argument("--placeholder", action="store_true", help="mouths: draw stand-in mouths, paint nothing")
+    how.add_argument("--chatgpt", action="store_true", help="mouths: paint on the scratch profile's ChatGPT plan")
+    parser.add_argument("--pace", type=float, default=20.0, help="mouths: seconds between paintings")
+    parser.add_argument("--write", action="store_true", help="mouths: put the result into the shipped look")
     arguments = parser.parse_args()
+    if arguments.step == "mouths":
+        packs = arguments.packs or living_looks()
+        if unknown := sorted(set(packs) - set(living_looks())):
+            parser.error(f"unknown look: {', '.join(unknown)}")
+        if arguments.estimate:
+            estimate(packs)
+            return
+        if arguments.placeholder:
+            if arguments.write:
+                parser.error("placeholder mouths never go into a shipped look")
+            for pack in packs:
+                mouths(pack, placeholder_paint, work_root=PREVIEW, pace=0, write=False)
+            return
+        if not arguments.chatgpt:
+            parser.error("mouths needs --estimate, --placeholder or --chatgpt")
+        paint = chatgpt_painter()
+        for pack in packs:
+            try:
+                mouths(pack, paint, work_root=WORK, pace=arguments.pace, write=arguments.write)
+            except RuntimeError as refused:  # A plan limit or a refusal: stop, never another provider.
+                sys.exit(f"{pack}: stopped: {refused}")
+        return
     packs = arguments.packs or list(PACKS)
     if unknown := sorted(set(packs) - set(PACKS)):
         parser.error(f"unknown pack: {', '.join(unknown)}")
