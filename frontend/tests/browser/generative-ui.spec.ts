@@ -130,6 +130,70 @@ test('product cards show what Row-Bot read, and their buttons answer the chat', 
   ).toBeVisible();
 });
 
+test('going back to a gallery photo on a phone keeps its frame and the arrows where they were (S9)', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'chromium-phone', 'A phone pass');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await newConversation(page);
+  await composer(page).fill('genui products fixture');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const card = page
+    .getByRole('log', { name: 'Conversation' })
+    .getByRole('article', { name: 'Stoneware Teapot, 1.2 litres' });
+  await card
+    .getByRole('button', { name: /^Show the photos of Stoneware Teapot/ })
+    .click();
+  const gallery = page.getByRole('dialog');
+  const photo = gallery.locator('.genui-gallery .genui-product-photo');
+  await expect(photo.locator('img')).toBeVisible();
+  await expect(photo).not.toHaveAttribute('data-state');
+  const first = await photo.locator('img').getAttribute('src');
+  await gallery.getByRole('button', { name: 'Next photo' }).click();
+  await expect(gallery.getByText('2 of 3')).toBeVisible();
+  await expect(photo).not.toHaveAttribute('data-state');
+  const settled = await photo.boundingBox();
+  const nav = await gallery.locator('.genui-gallery-nav').boundingBox();
+
+  // Every frame from the press until the photo is drawn again: the frame never folds, the arrows never move.
+  const frames = page.evaluate(
+    () =>
+      new Promise<{ height: number; nav: number }[]>((done) => {
+        const seen: { height: number; nav: number }[] = [];
+        const started = performance.now();
+        const tick = () => {
+          const frame = document.querySelector(
+            '.genui-gallery .genui-product-photo',
+          );
+          const arrows = document.querySelector('.genui-gallery-nav');
+          seen.push({
+            height: frame?.getBoundingClientRect().height ?? 0,
+            nav: arrows?.getBoundingClientRect().top ?? 0,
+          });
+          if (performance.now() - started < 1500) requestAnimationFrame(tick);
+          else done(seen);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  await gallery.getByRole('button', { name: 'Previous photo' }).click();
+  const seen = await frames;
+  await expect(gallery.getByText('1 of 3')).toBeVisible();
+  expect(seen.length).toBeGreaterThan(10);
+  expect(Math.min(...seen.map((frame) => frame.height))).toBeGreaterThan(
+    settled!.height - 1,
+  );
+  for (const frame of seen)
+    expect(Math.abs(frame.nav - nav!.y)).toBeLessThan(1);
+  // The photo already fetched, not a new copy of it.
+  await expect(photo.locator('img')).toHaveAttribute('src', first!);
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await screenshot(page, info, `gallery-back-phone-${scheme}`);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+});
+
 test('a reply draws an interface the person edits and presses', async ({
   page,
 }, info) => {

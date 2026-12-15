@@ -917,8 +917,8 @@ button.genui-product-photo:focus-visible {
 .genui-gallery .genui-product-photo {
   width: min(100%, 72vh);
 }
-/* A photo shown takes its own shape; one still loading, or that couldn't be fetched, keeps the card's
-   square and its fill instead of an empty line. */
+/* A photo shown takes its own shape; one still loading, still decoding, or that couldn't be fetched,
+   keeps the card's square and its fill instead of an empty line (S9). */
 .genui-gallery .genui-product-photo:not([data-state]) {
   aspect-ratio: auto;
   background: transparent;

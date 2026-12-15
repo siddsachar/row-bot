@@ -10,7 +10,13 @@ import {
   Sparkles,
   Star,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import type { ProductView } from '../../../api/types';
 import { useOptionalRuntime } from '../../../runtime';
 import { useOverlay } from '../../../ui/overlays';
@@ -62,17 +68,29 @@ function useProduct(conversationId: string, productId: string): Loaded {
 /** A photo that hasn't come in this long is given up on, so its slot never waits for ever. */
 const PHOTO_WAIT_MS = 20_000;
 
+/**
+ * The photos a gallery has fetched, by number, kept while it's open: going back to one shows it at once
+ * instead of fetching and decoding it again (S9). The gallery revokes them when it closes.
+ */
+type KeptPhotos = Map<number, string>;
+
 /** Photo n of a product as an object URL; '' while loading, null when it can't be shown. */
 function useProductImage(
   conversationId: string,
   productId: string,
   number: number,
+  kept?: KeptPhotos,
 ): string | null {
   const controller = useOptionalRuntime()?.controller;
-  const [url, setUrl] = useState<string | null>('');
+  const [url, setUrl] = useState<string | null>(() => kept?.get(number) ?? '');
   useEffect(() => {
     if (!controller || !conversationId || number < 1) {
       setUrl(null);
+      return;
+    }
+    const known = kept?.get(number);
+    if (known) {
+      setUrl(known);
       return;
     }
     const abort = new AbortController();
@@ -89,15 +107,16 @@ function useProductImage(
         if (abort.signal.aborted) return;
         if (!blob) return setUrl(null);
         made = URL.createObjectURL(blob);
+        kept?.set(number, made);
         setUrl(made);
       })
       .catch(() => !abort.signal.aborted && setUrl(null));
     return () => {
       window.clearTimeout(giveUp);
       abort.abort();
-      if (made) URL.revokeObjectURL(made);
+      if (made && !kept) URL.revokeObjectURL(made);
     };
-  }, [controller, conversationId, productId, number]);
+  }, [controller, conversationId, productId, number, kept]);
   return url;
 }
 
@@ -122,6 +141,7 @@ function Photo({
   number,
   name,
   place,
+  kept,
   onOpen,
 }: {
   conversationId: string;
@@ -130,9 +150,19 @@ function Photo({
   name: string;
   /** Where this photo sits in a gallery ("2 of 8"), said while it loads or when it can't be shown. */
   place?: string;
+  kept?: KeptPhotos;
   onOpen?: () => void;
 }) {
-  const url = useProductImage(conversationId, product, number);
+  const url = useProductImage(conversationId, product, number, kept);
+  // The photo this frame has drawn. Until it has, the frame keeps its square: a lazy, async image has no
+  // height before it decodes, and the gallery's own-shape frame would fold to nothing (S9). One the
+  // browser already has (a photo gone back to) is drawn before the frame is painted.
+  const [drawn, setDrawn] = useState('');
+  const image = useRef<HTMLImageElement>(null);
+  useLayoutEffect(() => {
+    const shown = image.current;
+    if (url && shown?.complete && shown.naturalWidth > 0) setDrawn(url);
+  }, [url]);
   if (!url)
     return (
       <span
@@ -157,18 +187,33 @@ function Photo({
         )}
       </span>
     );
-  const image = <img src={url} alt={name} loading="lazy" decoding="async" />;
+  const photo = (
+    // Its own element per photo, so the last one is never left showing under this one's number.
+    <img
+      key={url}
+      ref={image}
+      src={url}
+      alt={name}
+      loading="lazy"
+      decoding="async"
+      onLoad={() => setDrawn(url)}
+    />
+  );
+  const state = drawn === url ? undefined : 'decoding';
   return onOpen ? (
     <button
       type="button"
       className="genui-product-photo"
+      data-state={state}
       aria-label={`Show the photos of ${name}`}
       onClick={onOpen}
     >
-      {image}
+      {photo}
     </button>
   ) : (
-    <span className="genui-product-photo">{image}</span>
+    <span className="genui-product-photo" data-state={state}>
+      {photo}
+    </span>
   );
 }
 
@@ -180,6 +225,14 @@ function Gallery({
   product: ProductView;
 }) {
   const [shown, setShown] = useState(1);
+  const [kept] = useState<KeptPhotos>(() => new Map());
+  useEffect(
+    () => () => {
+      kept.forEach((url) => URL.revokeObjectURL(url));
+      kept.clear();
+    },
+    [kept],
+  );
   const step = (by: number) =>
     setShown((at) => ((at - 1 + by + product.images) % product.images) + 1);
   const keys = (event: KeyboardEvent) => {
@@ -195,6 +248,7 @@ function Gallery({
         number={shown}
         name={`${product.name}, photo ${shown} of ${product.images}`}
         place={`${shown} of ${product.images}`}
+        kept={kept}
       />
       {product.images > 1 && (
         <div className="genui-gallery-nav">

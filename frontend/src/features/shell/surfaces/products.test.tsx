@@ -182,6 +182,46 @@ it('the photos open as a gallery that steps between them', async () => {
   expect(within(dialog).getByText('1 of 3')).toBeTruthy();
 });
 
+it('a gallery photo keeps its square until it is drawn, and going back to one reuses it until the gallery closes (S9)', async () => {
+  let n = 0;
+  URL.createObjectURL = vi.fn(() => `blob:photo-${++n}`);
+  const controller = show([{ component: 'Product', product: TEAPOT.id }]);
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Show the photos of Stoneware Teapot',
+    }),
+  );
+  const dialog = await screen.findByRole('dialog');
+  const frame = () =>
+    dialog.querySelector('.genui-gallery .genui-product-photo') as HTMLElement;
+  const photo = async (number: number) => {
+    const image = await within(dialog).findByRole('img', {
+      name: `Stoneware Teapot, photo ${number} of 3`,
+    });
+    // Fetched but not yet decoded: the frame is still the square, not a line with no height.
+    expect(frame()).toHaveAttribute('data-state', 'decoding');
+    fireEvent.load(image);
+    expect(frame()).not.toHaveAttribute('data-state');
+    return image.getAttribute('src');
+  };
+  const first = await photo(1);
+  vi.mocked(controller.productImage).mockClear(); // the card's and the gallery's first fetches
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Next photo' }));
+  expect(await photo(2)).not.toBe(first);
+  fireEvent.click(
+    within(dialog).getByRole('button', { name: 'Previous photo' }),
+  );
+  expect(await photo(1)).toBe(first); // the object URL it already had
+  expect(
+    vi.mocked(controller.productImage).mock.calls.map((call) => call[2]),
+  ).toEqual([2]);
+
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+  await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith(first);
+});
+
 it('a gallery photo on its way says so, and one that never comes shows as missing', async () => {
   const controller = show([{ component: 'Product', product: TEAPOT.id }]);
   fireEvent.click(
