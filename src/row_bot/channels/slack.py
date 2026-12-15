@@ -43,6 +43,7 @@ from row_bot.channels import auth as ch_auth
 from row_bot.channels import conversations as ch_conversations
 from row_bot.channels import runtime as ch_runtime
 from row_bot.channels.streaming import (
+    ChannelDeliveryRejected,
     ChannelDeliveryResult,
     ChannelDeliveryUncertain,
     confirmed_channel_effect,
@@ -508,6 +509,22 @@ def _slack_retry_after(exc: Exception) -> float | None:
     return None
 
 
+def _response_ts(response) -> str:
+    """The message ts in a Slack answer: slack_sdk's (Async)SlackResponse keeps it in ``.data``, a fake or older
+    handle may be a dict, a ts may be given as it is. Never the response's text (S17: appendStream got it)."""
+    data = response if isinstance(response, dict) else getattr(response, "data", None)
+    if isinstance(data, dict):
+        return str(data.get("ts") or data.get("stream_ts") or (data.get("message") or {}).get("ts") or "")
+    return response if isinstance(response, str) else ""
+
+
+def _slack_refused(exc: Exception) -> bool:
+    """Slack answered the call with ``ok: false`` (a SlackApiError): nothing was posted by it."""
+    response = getattr(exc, "response", None)
+    data = response if isinstance(response, dict) else getattr(response, "data", None)
+    return isinstance(data, dict) and data.get("ok") is False
+
+
 class SlackStreamTransport:
     """Slack native-stream/edit transport for the shared streaming engine."""
 
@@ -544,13 +561,17 @@ class SlackStreamTransport:
                 log.info("Slack native stream failed; falling back to edit", exc_info=True)
                 self._selected_mode = "edit"
                 self.transport_name = "slack:edit"
+            except Exception as exc:
+                if _slack_refused(exc):
+                    raise ChannelDeliveryRejected(str(exc)) from exc  # The reply is posted instead.
+                raise
         return await self._edit_start(text)
 
     @confirmed_channel_effect
     async def update(self, handle, text: str, *, final: bool = False):
-        if self._selected_mode == "native":
-            return await self._native_update(handle, text, final=final)
         try:
+            if self._selected_mode == "native":
+                return await self._native_update(handle, text, final=final)
             return await self.client.chat_update(
                 channel=self.channel_id,
                 ts=self._handle_ts(handle),
@@ -560,6 +581,9 @@ class SlackStreamTransport:
             retry_after = _slack_retry_after(exc)
             if retry_after is not None:
                 raise ChannelRateLimitError(str(exc), retry_after=retry_after) from exc
+            if _slack_refused(exc):
+                # Slack refused it (a stream it can't find, say): the reply is posted instead (S17).
+                raise ChannelDeliveryRejected(str(exc)) from exc
             raise
 
     @confirmed_channel_effect
@@ -579,7 +603,7 @@ class SlackStreamTransport:
                 if retry_after is not None:
                     raise ChannelRateLimitError(str(exc), retry_after=retry_after) from exc
                 raise
-            refs.append(resp.get("ts") if isinstance(resp, dict) else resp)
+            refs.append(_response_ts(resp) or resp)
         return refs
 
     async def cleanup_preview(self, handle) -> None:
@@ -648,14 +672,7 @@ class SlackStreamTransport:
         return {"thread_ts": self.thread_ts} if self.thread_ts else {}
 
     def _handle_ts(self, handle) -> str:
-        if isinstance(handle, dict):
-            return str(
-                handle.get("ts")
-                or handle.get("stream_ts")
-                or (handle.get("message") or {}).get("ts")
-                or ""
-            )
-        return str(handle or "")
+        return _response_ts(handle)
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -1053,7 +1070,7 @@ async def _send_slack_interrupt_approval_card(
             **({} if question else {"blocks": _slack_interrupt_blocks(interrupt_data)}),
             **({"thread_ts": thread_ts} if thread_ts else {}),
         )
-        msg_ts = str(resp.get("ts") or "") if isinstance(resp, dict) else ""
+        msg_ts = _response_ts(resp)
         _store_slack_interrupt(
             channel_id=channel_id,
             interrupt_data=interrupt_data,
