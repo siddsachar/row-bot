@@ -192,6 +192,21 @@ test('going back to a gallery photo on a phone keeps its frame and the arrows wh
     await screenshot(page, info, `gallery-back-phone-${scheme}`);
   }
   await page.emulateMedia({ colorScheme: 'light' });
+
+  // A photo that never draws (its bytes aren't an image) is the calm square: no broken-image mark or
+  // alt text painted, but still named for a screen reader.
+  await page.route('**/images/3', (route) =>
+    route.fulfill({ status: 200, contentType: 'image/png', body: 'not a png' }),
+  );
+  await gallery.getByRole('button', { name: 'Previous photo' }).click();
+  await expect(gallery.getByText('3 of 3')).toBeVisible();
+  await expect(photo).toHaveAttribute('data-state', 'decoding');
+  const broken = gallery.getByRole('img', {
+    name: 'Stoneware Teapot, 1.2 litres, photo 3 of 3',
+  });
+  await expect(broken).toBeAttached();
+  await expect(broken).toHaveCSS('opacity', '0');
+  await screenshot(page, info, 'gallery-undrawn-phone-light');
 });
 
 test('a reply draws an interface the person edits and presses', async ({
