@@ -368,7 +368,7 @@ class _Question(BaseModel):
     # card's write-in option", S4 retest). A detail only they can give belongs in a form's text field.
     options: list[_Option] = Field(description=f"{MIN_OPTIONS}-{MAX_OPTIONS}, recommended first, each complete as "
                                                "picked: no \"Other\", none asks them to type, add or include "
-                                               "anything.")
+                                               "anything, now or later.")
     multi_select: bool = False
 
 

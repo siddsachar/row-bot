@@ -301,7 +301,8 @@ def test_the_model_is_told_a_choice_is_complete_as_picked_and_a_detail_only_they
     assert "never asks them to write" in question["question"]["description"]
     assert "what picking it means" in option["description"]["description"]
     rule = question["options"]["description"]
-    assert "type, add or include" in rule and "Other…" not in rule
+    # "tell me roughly how many after" deferred the ask instead (qwen, S4 retest).
+    assert "type, add or include anything, now or later" in rule and "Other…" not in rule
     # ...after the card, which keeps the choices: asked for a card, Sol drew one form for everything (S4 retest 2).
     assert "Keep their choices here" in tool.description
     assert "only they can give" in tool.description and "TextField" in tool.description
