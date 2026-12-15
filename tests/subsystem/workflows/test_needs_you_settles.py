@@ -87,3 +87,27 @@ def test_carrying_a_failed_run_on_in_its_chat_settles_it(service, monkeypatch):
     # Only the workflow whose chat went on leaves the list.
     assert _needs_you(monkeypatch) == [f"workflow:{other}"]
     assert _statuses(tasks, task_id) == ["failed"]
+
+
+def test_a_task_database_from_before_this_keeps_its_failed_run_listed_and_can_dismiss_it(
+        tmp_path, monkeypatch, reload_for_data_dir):
+    """An older profile's runs gain the settled time unset: what needed the person still does, until dealt with."""
+    import sqlite3
+
+    data = tmp_path / "data"
+    data.mkdir()
+    with sqlite3.connect(data / "tasks.db") as conn:
+        conn.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, name TEXT NOT NULL, prompts TEXT NOT NULL, "
+                     "created_at TEXT NOT NULL, enabled INTEGER DEFAULT 1)")
+        conn.execute("CREATE TABLE task_runs (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, thread_id TEXT NOT NULL, "
+                     "started_at TEXT NOT NULL, finished_at TEXT, status TEXT DEFAULT 'running')")
+        conn.execute("INSERT INTO tasks (id, name, prompts, created_at) "
+                     "VALUES ('oldtask', 'Release kit', '[\"hello\"]', '2026-01-01T00:00:00')")
+        conn.execute("INSERT INTO task_runs VALUES ('oldrun', 'oldtask', 'thread-1', '2026-12-15T13:00:00', "
+                     "'2026-12-15T13:02:36', 'failed')")
+    (tasks,) = reload_for_data_dir(data, "row_bot.tasks")
+
+    assert _needs_you(monkeypatch) == ["workflow:oldtask"]
+    assert tasks.settle_failed_run(task_id="oldtask") is True
+    assert _needs_you(monkeypatch) == []
+    assert _statuses(tasks, "oldtask") == ["failed"]
