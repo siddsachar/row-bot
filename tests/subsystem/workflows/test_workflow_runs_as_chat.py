@@ -321,6 +321,25 @@ def test_a_runs_notice_skips_an_answer_that_opens_with_a_heading(workflows, plat
 
 
 @pytest.mark.parametrize(("answer", "notice"), [
+    # qwen3.8:27b, 15 Dec: the total was after the table, and the notice stopped at the colon.
+    ("Done — I added all three receipts to receipts-2026-12.csv:\n\n| Date | Shop | Amount |\n|------|------|------|\n"
+     "| Dec 3 | Green Leaf Grocer | 10.60 |\n\nYour December total so far: **35.50**.",
+     "Done — I added all three receipts to receipts-2026-12.csv: Your December total so far: 35.50."),
+    ("Saved the summary:\n\n## Totals\n\n```csv\nshop,amount\n```\n\n- **Spent:** 35.50 this month.",
+     "Saved the summary: Spent: 35.50 this month."),
+    ("Here's the table:\n\n| Shop | Amount |\n|---|---|\n| Corner Cafe | 8.40 |", "Here's the table:"),
+])
+def test_a_runs_notice_that_ends_with_a_colon_goes_on_with_its_next_line_of_prose(  # noqa: F811
+        workflows, platform, answer, notice):  # noqa: F811
+    fake = Recording(reply(answer, ("token", answer)))
+    task = create(workflows, "Total this month's receipts into a CSV.", name="Nightly receipts")
+
+    done = run(workflows, platform, fake, task)
+
+    assert (done["status"], done["notice"]) == ("completed", notice)
+
+
+@pytest.mark.parametrize(("answer", "notice"), [
     ("**Saturday 6 December**\n\n- **Meetings:** Nothing on the calendar today.\n- **Weather:** Sunny.",
      "Meetings: Nothing on the calendar today."),
     ("1. *Call* the bank about the __card__.\n2. Pay rent.", "Call the bank about the card."),

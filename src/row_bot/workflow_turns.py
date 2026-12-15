@@ -327,7 +327,8 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
         # A result written after the notes is the run's own account, even one that says what comes next ("…and
         # will follow up"), so it's never swapped for the files saved (15 Dec, qwen3.8:27b inbox runs).
         saved = "" if result.strip() else _saved_unless_answered(noticed or reply, run)
-        notice = ("; ".join(item["result"] for item in done) or saved or _first_line(noticed) or _first_line(reply)
+        notice = ("; ".join(item["result"] for item in done) or saved or _first_line(noticed, go_on=True)
+                  or _first_line(reply, go_on=True)
                   or "Finished.")
     elif status == "stopped":
         notice = "You stopped it."
@@ -394,13 +395,32 @@ _LIST_MARKER = re.compile(r"^(?:[-*+]|\d{1,3}[.)])\s+")
 _EMPHASIS = re.compile(r"(\*\*|__|\*)(?=\S)(.+?)(?<=\S)\1")
 
 
-def _first_line(text: str) -> str:
+def _first_line(text: str, *, go_on: bool = False) -> str:
     """The first line with words, after a heading when words follow it (a brief that opens "## Meetings"), as plain
-    text: without a list marker or emphasis marks."""
+    text: without a list marker or emphasis marks. With *go_on*, a line that ends with ":" goes on with the next
+    line of prose after it, past a table, a heading or code ("…to receipts-2026-12.csv:" then the table, then "Your
+    December total: 35.50.", qwen3.8:27b, 15 Dec)."""
     lines = [line.strip() for line in str(text or "").splitlines() if line.strip().strip("#*_ ").strip()]
-    said = next((line for line in lines if not _HEADING.match(line)), lines[0] if lines else "")
-    said = _EMPHASIS.sub(r"\2", _LIST_MARKER.sub("", said))
-    return said.strip("#*_ ").strip()[:240]
+    at = next((index for index, line in enumerate(lines) if not _HEADING.match(line)), 0)
+    said = _plain(lines[at]) if lines else ""
+    if go_on and said.endswith(":"):
+        said = f"{said} {_prose_after(lines[at + 1:])}".strip()
+    return said[:240]
+
+
+def _plain(line: str) -> str:
+    return _EMPHASIS.sub(r"\2", _LIST_MARKER.sub("", line)).strip("#*_ ").strip()
+
+
+def _prose_after(lines: Sequence[str]) -> str:
+    """The first of *lines* that is prose: not a table row, a heading, or in or around a code block."""
+    in_code = False
+    for line in lines:
+        if line.startswith(("```", "~~~")):
+            in_code = not in_code
+        elif not in_code and not line.startswith("|") and not _HEADING.match(line):
+            return _plain(line)
+    return ""
 
 
 def _outbound_names() -> set[str]:
