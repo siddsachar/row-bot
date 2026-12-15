@@ -1978,6 +1978,7 @@ class ClientPlatformService:
             last_reply = ""  # What the model wrote after its last tool call.
             run_answer: list[str] = []  # The same for a workflow's run, which its notes for the next run don't end (F4).
             run_earlier: list[str] = []  # What the run wrote before each later tool call, latest last.
+            run_result: list[str] | None = None  # What it wrote after its last task_update (its result).
             notes_calls: set[str] = set()
             after_notes = False  # The words after its notes are a new step, a new paragraph.
             used_tools = False
@@ -2083,9 +2084,12 @@ class ClientPlatformService:
                             if piece:
                                 _append_step_words(run_answer, piece, after_notes)
                                 after_notes = False
+                                if run_result is not None:
+                                    run_result.append(piece)
                         elif event[0] in {"tool_call", "tool_done"}:
                             last_reply = ""  # A progress line before a tool isn't how the turn ended (F7).
                             after_notes = _keeps_notes(event, notes_calls)
+                            run_result = [] if after_notes else None
                             if not after_notes:
                                 if "".join(run_answer).strip():
                                     run_earlier.append("".join(run_answer))
@@ -2140,7 +2144,8 @@ class ClientPlatformService:
                     # A workflow's run moves on when its turn ends: its next message, or its outcome (F31).
                     from row_bot.workflow_turns import after_turn as after_workflow_turn, run_answer as answer_of
                     after_workflow_turn(conversation_id, status=status, reply=final_text, error_text=error_text,
-                                        answer=answer_of(run_earlier, "".join(run_answer)))
+                                        answer=answer_of(run_earlier, "".join(run_answer)),
+                                        result="".join(run_result or ()))
                 self.finish_execution(handle, status)
                 with _turn_end_step(conversation_id, "linked conversations"):
                     # The reply to a message from another conversation goes back to it, and the next waiting

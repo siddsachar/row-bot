@@ -119,7 +119,8 @@ def with_notes(task: Mapping[str, Any], prompt: str, *, held: list[dict[str, str
         return f"{lead}\n\n---\n\n{prompt}" if lead else prompt
     return (f"{lead}\n\nBefore this run ends, keep them current for the next run with "
             f"task_update(task_id=\"{task_id}\", notes=...): what you checked and when, ids you'll need again, "
-            f"and what's left. Replace them whole, in plain sentences; under {NOTES_LIMIT:,} characters."
+            f"and what's left. Replace them whole, in plain sentences; under {NOTES_LIMIT:,} characters. Keep them "
+            f"first, then end with your result for the person: it's what they see of this run."
             f"\n\n---\n\n{prompt}")
 
 
@@ -204,11 +205,14 @@ def run_answer(earlier: Sequence[str], last: str) -> str:
     return next((text for text in reversed(earlier) if text.strip() and not stopped_on_next_step(text)), last)
 
 
-def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str = "", answer: str = "") -> None:
+def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str = "", answer: str = "",
+               result: str = "") -> None:
     """A turn in a conversation ended: move its workflow run on, if one is going there.
 
     *answer* is what the model wrote after its last tool call (its notes for the next run aside): the run's
-    notice quotes it and its channels get it, not the progress lines the turn opened with (G19, F4).
+    notice quotes it and its channels get it, not the progress lines the turn opened with (G19, F4). *result* is
+    the part of it written after its last task_update: the run is told to keep its notes first and end with its
+    result, so the notice quotes that when there is any.
 
     Runs in the turn's own producer before the turn is finished, so the next message is
     scheduled in time to follow it; the run's end (delivery, notices) runs in the background.
@@ -235,7 +239,7 @@ def after_turn(conversation_id: str, *, status: str, reply: str, error_text: str
                 kind=KIND, prompt=tasks.expand_template_vars(sent[done], task_id=str(task["id"])),
                 note=_note(task, done, len(sent), "")))
             return
-        _finish_later(run, task, "completed", reply, answer=answer)
+        _finish_later(run, task, "completed", reply, answer=answer, result=result)
         return
     if status == "stopped":
         _finish_later(run, task, "stopped", reply)
@@ -293,18 +297,18 @@ def _about(seconds: float) -> str:
 
 
 def _finish_later(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str, reply: str,
-                  *, reason: str = "", answer: str = "") -> None:
+                  *, reason: str = "", answer: str = "", result: str = "") -> None:
     from row_bot import tasks
     from row_bot.application.client_platform import run_in_background
     tasks.forget_active_run(str(run["thread_id"]))
     with _LOCK:
         _ATTEMPTS.pop(str(run["id"]), None)
-    run_in_background(lambda: _finish(run, task, status, reply, reason, answer),
+    run_in_background(lambda: _finish(run, task, status, reply, reason, answer, result),
                       name=f"workflow-run-end-{run['id']}")
 
 
 def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str, reply: str, reason: str,
-            answer: str = "") -> None:
+            answer: str = "", result: str = "") -> None:
     from row_bot import tasks
     run_id, thread_id = str(run["id"]), str(run["thread_id"])
     done = actions(thread_id, str(run.get("first_message_id") or ""))
@@ -319,8 +323,9 @@ def _finish(run: Mapping[str, Any], task: Mapping[str, Any] | None, status: str,
         if task is not None:
             _note_denial(task, denied, done)
     elif status == "completed":
-        notice = ("; ".join(item["result"] for item in done) or _saved_unless_answered(answer or reply, run)
-                  or _first_line(_without_notes_lines(answer)) or _first_line(reply) or "Finished.")
+        noticed = result if result.strip() else answer
+        notice = ("; ".join(item["result"] for item in done) or _saved_unless_answered(noticed or reply, run)
+                  or _first_line(noticed) or _first_line(reply) or "Finished.")
     elif status == "stopped":
         notice = "You stopped it."
     else:
@@ -384,18 +389,6 @@ _HEADING = re.compile(r"#{1,6}\s|(\*\*|__)[^*_]+(\*\*|__):?$")
 # line, which shows as plain text (5.4.1 real-user test R6).
 _LIST_MARKER = re.compile(r"^(?:[-*+]|\d{1,3}[.)])\s+")
 _EMPHASIS = re.compile(r"(\*\*|__|\*)(?=\S)(.+?)(?<=\S)\1")
-
-
-# A step that only speaks of keeping the run's notes ("Now I'll update the task notes for the next run.").
-_NOTES_LINE = re.compile(r"\btask notes\b|\bnotes\b[^.\n]*\bnext run\b", re.IGNORECASE)
-
-
-def _without_notes_lines(answer: str) -> str:
-    """*answer* without the steps that only speak of keeping its notes, when another step is there: a run says so
-    with its task_update call and may write its result after it (launch clips, 14 Dec), or before it (F4)."""
-    steps = [step for step in re.split(r"\n\s*\n", answer or "") if step.strip()]
-    kept = [step for step in steps if not _NOTES_LINE.search(step)]
-    return "\n\n".join(kept) if kept else answer
 
 
 def _first_line(text: str) -> str:
