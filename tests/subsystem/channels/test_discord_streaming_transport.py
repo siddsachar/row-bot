@@ -33,14 +33,20 @@ class FakeDiscordMessage:
         self.channel.operations.append(("delete", self.id))
 
 
+async def _shown() -> None:
+    return None
+
+
 class FakeDiscordChannel:
     def __init__(self) -> None:
         self.messages: list[FakeDiscordMessage] = []
         self.operations: list[tuple[str, Any]] = []
         self.fail_next_message_final_edit = False
 
-    async def trigger_typing(self) -> None:
+    def typing(self):
+        """As discord.py 2's Messageable.typing(): awaiting it shows the typing indicator once."""
         self.operations.append(("typing", None))
+        return _shown()
 
     async def send(self, content: str = "", **kwargs: Any) -> FakeDiscordMessage:
         message = FakeDiscordMessage(self, content)
