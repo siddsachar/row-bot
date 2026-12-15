@@ -32,6 +32,9 @@
         stages patches, rig and review sheet beside the edits; --write puts them
         into static/buddy/builtins/<pack>/ (after the review: a look whose
         painted mouths look wrong keeps its loudness mouth, so leave it out).
+        --hint TEXT adds a line to this run's prompts only (say, for a
+        pixel-art look: draw it in the same pixels); delete the edit to repaint
+        it. --drop mouth_o|mouth_e leaves a painted mouth out of what is written.
 
 The hand-tuned bones in each rig.json are kept; only patches (and, when the
 blink finds the same number of eyes, their exact ellipses) are replaced.
@@ -189,7 +192,7 @@ def placeholder_paint(base_png: bytes, kind: str, rig: dict) -> bytes:
     return out.getvalue()
 
 
-def chatgpt_painter():
+def chatgpt_painter(hint: str = ""):
     """gpt-image-2 edits through Row-Bot's own ChatGPT-plan route, on the scratch profile's own sign-in."""
     profile = pathlib.Path(os.environ["ROW_BOT_DATA_DIR"]).resolve()
     if not profile.is_relative_to((ROOT / ".tmp").resolve()):
@@ -201,7 +204,8 @@ def chatgpt_painter():
 
     def paint(base_png: bytes, kind: str, _rig: dict) -> bytes:
         source = "data:image/png;base64," + base64.b64encode(base_png).decode("ascii")
-        painted = codex_image(CODEX_IMAGE_MODEL, living_hatch.EXPRESSION_PROMPTS[kind], size="1024x1024",
+        prompt = f"{living_hatch.EXPRESSION_PROMPTS[kind]} {hint}".strip()
+        painted = codex_image(CODEX_IMAGE_MODEL, prompt, size="1024x1024",
                               quality="high", source=source)
         if not painted:
             raise RuntimeError("ChatGPT sent no image back.")
@@ -225,7 +229,8 @@ def estimate(packs: list[str]) -> None:
           "none). The first look's run times one edit; the rest follow at that pace.")
 
 
-def mouths(pack: str, paint, *, work_root: pathlib.Path, pace: float, write: bool) -> bool:
+def mouths(pack: str, paint, *, work_root: pathlib.Path, pace: float, write: bool,
+           drop: tuple[str, ...] = ()) -> bool:
     """Paint (or reuse) the look's two mouth edits, then build its schema-3 patches, rig and review sheet."""
     folder = BUILTINS / pack
     work = work_root / pack
@@ -248,7 +253,7 @@ def mouths(pack: str, paint, *, work_root: pathlib.Path, pace: float, write: boo
         patch = living_hatch.extract_patch(kind, cut, edited.read_bytes(), _face(rig))
         if patch is None:
             print(f"{pack}: {kind} dropped (nothing changed, or the character drifted)")
-        else:
+        elif kind not in drop:
             patches[kind] = patch
     painted = [kind for kind in MOUTHS if kind in patches]
     atlas, meta = living_hatch.pack_atlas(list(patches.values()))
@@ -261,7 +266,7 @@ def mouths(pack: str, paint, *, work_root: pathlib.Path, pace: float, write: boo
     (target / "rig.json").write_text(json.dumps(rig, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"{pack}: mouths {painted or 'none'}; {len(atlas) // 1024} KB atlas in {target}; "
           f"review {work / 'review.png'}")
-    return len(painted) == len(MOUTHS)
+    return len(painted) == len(MOUTHS) - len(drop)
 
 
 def main() -> None:
@@ -274,6 +279,9 @@ def main() -> None:
     how.add_argument("--chatgpt", action="store_true", help="mouths: paint on the scratch profile's ChatGPT plan")
     parser.add_argument("--pace", type=float, default=20.0, help="mouths: seconds between paintings")
     parser.add_argument("--write", action="store_true", help="mouths: put the result into the shipped look")
+    parser.add_argument("--hint", default="", help="mouths: a line added to this run's prompts only")
+    parser.add_argument("--drop", action="append", choices=MOUTHS, default=[],
+                        help="mouths: leave this painted mouth out of what is written")
     arguments = parser.parse_args()
     if arguments.step == "mouths":
         packs = arguments.packs or living_looks()
@@ -290,10 +298,11 @@ def main() -> None:
             return
         if not arguments.chatgpt:
             parser.error("mouths needs --estimate, --placeholder or --chatgpt")
-        paint = chatgpt_painter()
+        paint = chatgpt_painter(arguments.hint)
         for pack in packs:
             try:
-                mouths(pack, paint, work_root=WORK, pace=arguments.pace, write=arguments.write)
+                mouths(pack, paint, work_root=WORK, pace=arguments.pace, write=arguments.write,
+                       drop=tuple(arguments.drop))
             except RuntimeError as refused:  # A plan limit or a refusal: stop, never another provider.
                 sys.exit(f"{pack}: stopped: {refused}")
         return
