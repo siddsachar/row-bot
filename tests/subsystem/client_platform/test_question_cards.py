@@ -302,4 +302,6 @@ def test_the_model_is_told_a_choice_is_complete_as_picked_and_a_detail_only_they
     assert "what picking it means" in option["description"]["description"]
     rule = question["options"]["description"]
     assert "type, add or include" in rule and "Other…" not in rule
+    # ...after the card, which keeps the choices: asked for a card, Sol drew one form for everything (S4 retest 2).
+    assert "Keep their choices here" in tool.description
     assert "only they can give" in tool.description and "TextField" in tool.description

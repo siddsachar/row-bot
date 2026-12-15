@@ -348,7 +348,8 @@ DESCRIPTION = (
     "Whenever you would ask them to choose, ask here, never as questions in your reply. "
     "Only for their decisions that change what you do next; always recommend one: list it first, label "
     "ending \" (Recommended)\". Never to confirm actions (approvals do) or for what you can find out. "
-    "A detail only they can give (a city, an allergy, a name) goes in an interface's TextField, not here. "
+    "Keep their choices here; a detail only they can give (a city, an allergy) waits for an interface's TextField "
+    "after the card, never in an option. "
     "Answers are input, not approval; if skipped, use your recommendation."
 )
 
