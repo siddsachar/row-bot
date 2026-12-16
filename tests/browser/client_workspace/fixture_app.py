@@ -7290,6 +7290,22 @@ def a7_place(place: str, x_fixture_token: str = Header(default="")) -> dict:
     return {"place": place}
 
 
+# ── P0-2 (launch): Row-Bot in its own Docker container ──────────────────────
+# "on" marks this process as the official container (ROW_BOT_CONTAINERIZED=1), so the handshake
+# says "docker" and setup looks on the computer that runs Docker; "off" puts it back. A page reads
+# it at its next handshake. Found servers stay E1's fakes: nothing is asked.
+@app.post("/__docker_fixture/container/{state}")
+def docker_container(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    if state == "on":
+        os.environ["ROW_BOT_CONTAINERIZED"] = "1"
+    elif state == "off":
+        os.environ.pop("ROW_BOT_CONTAINERIZED", None)
+    else:
+        raise HTTPException(status_code=422, detail="Unknown container state")
+    return {"container": state == "on"}
+
+
 # ── R1 (Railway): another known host ───────────────────────────────────────
 # Names the known host that A7's "hosted" switch then uses: "railway" for Railway's own words.
 # A7's "this_computer" forgets it again.
