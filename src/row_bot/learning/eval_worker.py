@@ -130,7 +130,7 @@ def result_problem(name: str, content: Any) -> str:
             if name == "tool_search" and found.get("ok") and not found.get("results"):
                 return "no_match"
     lowered = head[:600].lower()
-    if "is not a valid tool" in lowered:
+    if "is not a valid tool" in lowered or lowered.startswith("there is no tool named"):
         return "unknown_tool"
     if "validation error" in lowered or "error invoking tool" in lowered or "field required" in lowered:
         return "invalid_arguments"
