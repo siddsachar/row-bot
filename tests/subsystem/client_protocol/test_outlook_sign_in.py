@@ -1,6 +1,7 @@
-"""Outlook through the person's own Microsoft app (N10): a public client (no secret) signs in with PKCE on this
-computer or with Microsoft's device code from another device; only the refresh token is kept, in the keychain,
-and it never reaches a result, a log or the client. Microsoft's sign-in and Graph are fakes on loopback."""
+"""Outlook through Row-Bot's Microsoft app or the person's own (N10, O1): a public client (no secret) signs in
+with PKCE on this computer or with Microsoft's device code from another device; only the refresh token is kept, in
+the keychain, and it never reaches a result, a log or the client. Microsoft's sign-in and Graph are fakes on
+loopback."""
 
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from tests.subsystem.plugins.conftest import MemoryKeyring
 
 pytestmark = [pytest.mark.subsystem, pytest.mark.platform]
 PHONE = Device(on_this_computer=False)
+ANOTHER_APP = "99999999-2222-3333-4444-555555555555"
 
 
 @pytest.fixture
@@ -257,3 +259,53 @@ def test_disconnecting_forgets_the_sign_in_and_its_access(microsoft):
     assert account_tokens.read("microsoft") is None and microsoft_account._ACCESS == {}
     with pytest.raises(microsoft_account.SignInError):
         microsoft_account.graph("GET", "/me")
+
+
+
+def test_with_row_bots_own_app_outlook_signs_in_with_nothing_to_register(microsoft, monkeypatch):
+    """Row-Bot's multi-tenant public client is the default: no registration, nothing saved for it."""
+    monkeypatch.setattr(microsoft_account, "ROW_BOT_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setattr(owner, "Thread", ImmediateThread)
+    monkeypatch.setattr(owner, "_open_browser", browser(microsoft))
+    before = owner.read_account_auth(account="microsoft")
+    assert (before["configured"], before["app"], before["state"]) == (True, "row_bot", "not_authenticated")
+    receipt = _send("start")
+    assert receipt["phase"] == "completed" and receipt["snapshot"]["state"] == "connected", receipt
+    (authorize,) = microsoft.seen("GET", "/common/oauth2/v2.0/authorize")
+    assert authorize.query["client_id"] == CLIENT_ID  # Work, school and personal accounts alike.
+    assert account_tokens.read("microsoft")["client_id"] == CLIENT_ID
+    assert account_tokens.read("microsoft_client") is None  # Row-Bot's app is never saved as the person's own.
+
+
+def test_with_row_bots_own_app_another_device_signs_in_with_a_code(microsoft, monkeypatch):
+    monkeypatch.setattr(microsoft_account, "ROW_BOT_CLIENT_ID", CLIENT_ID)
+    queued = []
+    monkeypatch.setattr(owner, "Thread", _queued(queued))
+    waiting = _send("start", device=PHONE)
+    assert waiting["phase"] == "running" and waiting["device_code"]["user_code"] == "ABCD-EFGH"
+    (asked,) = microsoft.seen("POST", "/common/oauth2/v2.0/devicecode")
+    assert asked.form["client_id"] == CLIENT_ID
+    target, args = queued[0]
+    target(*args)
+    done = owner.read_account_auth_receipt(owner_id="local", command_id=waiting["command_id"])
+    assert done["phase"] == "completed" and done["snapshot"]["state"] == "connected"
+
+
+def test_your_own_app_is_used_instead_of_row_bots_and_each_sign_in_keeps_its_app(microsoft, monkeypatch):
+    monkeypatch.setattr(microsoft_account, "ROW_BOT_CLIENT_ID", ANOTHER_APP)
+    _signed_in(microsoft)  # With the person's own app, saved before Row-Bot had one.
+    snapshot = owner.read_account_auth(account="microsoft")
+    assert (snapshot["app"], snapshot["state"]) == ("own", "saved_unchecked")
+    assert microsoft_account.client() == {"client_id": CLIENT_ID, "tenant": "common"}
+    assert microsoft_account.graph("GET", "/me")["mail"] == ADDRESS  # It keeps working with its own app.
+    # A sign-in made with Row-Bot's app needs a new one once the person saves their own.
+    account_tokens.write("microsoft", {**account_tokens.read("microsoft"), "client_id": ANOTHER_APP})
+    assert owner.read_account_auth(account="microsoft")["state"] == "invalid"
+
+
+def test_without_row_bots_own_app_outlook_needs_yours(microsoft, monkeypatch):
+    monkeypatch.setattr(microsoft_account, "ROW_BOT_CLIENT_ID", "")
+    snapshot = owner.read_account_auth(account="microsoft")
+    assert (snapshot["configured"], snapshot["app"], snapshot["state"]) == (False, None, "not_configured")
+    _register()
+    assert owner.read_account_auth(account="microsoft")["app"] == "own"

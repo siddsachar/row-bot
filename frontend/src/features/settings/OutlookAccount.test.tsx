@@ -23,8 +23,9 @@ import {
   type SettingsMutationIO,
 } from './SettingsSnapshotPanels';
 
-// Outlook through your own Microsoft app (N10): its registration guide, its
-// sign-in here or with a code from another device, and its states.
+// Outlook (N10, O1): a sign-in with Row-Bot's Microsoft app, or the person's
+// own app's registration guide; a sign-in here or with a code from another
+// device, and its states.
 
 type Accounts = SettingsSnapshot['accounts'];
 type State = Exclude<AccountAuthSnapshot['state'], 'partial'>;
@@ -63,7 +64,11 @@ function accounts(state: State, configured = state !== 'not_configured') {
   } satisfies Accounts;
 }
 
-function mount(state: State, signIn: 'this_computer' | 'device') {
+function mount(
+  state: State,
+  signIn: 'this_computer' | 'device',
+  auth: Partial<AccountAuthSnapshot> = {},
+) {
   const snapshot = (patch: Partial<AccountAuthSnapshot> = {}) =>
     ({
       schema_version: 1,
@@ -75,6 +80,7 @@ function mount(state: State, signIn: 'this_computer' | 'device') {
       sign_in: signIn,
       sign_in_blocker: null,
       address: state === 'connected' || state === 'invalid' ? ADDRESS : null,
+      ...auth,
       ...patch,
     }) satisfies AccountAuthSnapshot;
   const controller = {
@@ -214,6 +220,30 @@ it('guides the one-time app registration and saves the app’s client ID', async
     ),
   );
   expect(await screen.findByText('Your Microsoft app is saved.')).toBeVisible();
+});
+
+it('signs in with Row-Bot’s Microsoft app: nothing to register, and your own app is an option (O1)', async () => {
+  const { controller } = mount('not_authenticated', 'this_computer', {
+    app: 'row_bot',
+  });
+  const guide = screen.getByRole('region', { name: 'Connect Outlook' });
+  const start = await within(guide).findByRole('button', {
+    name: 'Sign in with Microsoft',
+  });
+  expect(start).toBeEnabled();
+  expect(outlookRow()).toHaveTextContent(
+    'Mail and calendar. Sending and invitations always ask first.',
+  );
+  // The registration is folded away under the sign-in, not a step to do.
+  expect(screen.getByText('Use your own Microsoft app')).toBeVisible();
+  expect(screen.getByText(/Name it Row-Bot/)).not.toBeVisible();
+  fireEvent.click(start);
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledWith(
+      'microsoft',
+      expect.objectContaining({ action: 'start' }),
+    ),
+  );
 });
 
 it('signs in from another device with Microsoft’s code', async () => {

@@ -67,7 +67,7 @@ const WAYS: Record<string, string> = {
 /** How an account built into Row-Bot connects: none of them takes a key. */
 const BUILT_IN_ACCOUNTS: Record<string, string> = {
   'builtin:account:google': 'your own Google sign-in',
-  'builtin:account:microsoft': 'your own Microsoft app and sign-in',
+  'builtin:account:microsoft': 'your own Microsoft sign-in',
   'builtin:account:x': 'your own X app and sign-in',
 };
 

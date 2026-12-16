@@ -1387,6 +1387,8 @@ class AccountAuthSnapshot(WireModel):
     ) = None
     # Who is signed in ("you@yourdomain.com"), when the account says (Microsoft's).
     address: str | None = Field(default=None, max_length=256)
+    # Which Microsoft app Outlook signs in with: Row-Bot's or the person's own (O1).
+    app: Literal["row_bot", "own"] | None = None
 
 
 class AccountAuthCommand(WireModel):

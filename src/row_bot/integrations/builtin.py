@@ -103,7 +103,7 @@ def _accounts(only: str = "") -> list[dict]:
                                                     "google": "Gmail and Calendar through your own Google sign-in.",
                                                     "x": "Read and post on X through your own app.",
                                                     "microsoft": "Outlook mail and calendar through your own Microsoft "
-                                                                 "app."}[account]))
+                                                                 "sign-in."}[account]))
     return found
 
 

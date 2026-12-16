@@ -2022,12 +2022,13 @@ it('names a built-in way as itself, not as the app it is one way to', async () =
   expect(screen.queryByRole('button', { name: 'Try it' })).toBeNull();
 });
 
-it('says an Outlook account works through the person’s own Microsoft app, never a key (U8)', async () => {
+it('says an Outlook account works through the person’s own Microsoft sign-in, never a key (U8, O1)', async () => {
   const outlook = entry({
     id: 'builtin:account:microsoft',
     kind: 'builtin',
     name: 'Outlook account',
-    description: 'Outlook mail and calendar through your own Microsoft app.',
+    description:
+      'Outlook mail and calendar through your own Microsoft sign-in.',
     app: {
       id: 'outlook',
       name: 'Outlook',
@@ -2053,7 +2054,7 @@ it('says an Outlook account works through the person’s own Microsoft app, neve
   });
   expect(
     await screen.findByText(
-      'Part of Row-Bot: it works through your own Microsoft app and sign-in.',
+      'Part of Row-Bot: it works through your own Microsoft sign-in.',
     ),
   ).toBeVisible();
   expect(screen.queryByText(/sign-in or key/)).toBeNull();
