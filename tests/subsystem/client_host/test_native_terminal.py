@@ -314,7 +314,7 @@ def test_windows_interrupt_stops_the_shells_running_command_but_not_the_shell(mo
     assert not console.terminated and not shell.terminated
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell's registry entry")
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell's engine file")
 def test_windows_powershells_version_is_read_without_starting_it(monkeypatch) -> None:
     """The prompt's platform line names Windows PowerShell's version as PowerShell itself would, and no
     PowerShell starts to say it."""
