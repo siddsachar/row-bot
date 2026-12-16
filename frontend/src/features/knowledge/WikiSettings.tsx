@@ -774,7 +774,7 @@ export default function WikiSettings({
     return (
       <SettingsGroup
         title="Wiki vault"
-        note="Publishes your saved knowledge as Markdown files. Checking sync and opening articles only read: they change nothing and use no model."
+        note="Publishes your memories as linked Markdown files. Checking sync and opening articles only read: they change nothing and use no model."
         anchor="wiki-vault"
         surface={false}
         className="settings-knowledge-wiki-panel"
@@ -868,7 +868,7 @@ export default function WikiSettings({
           <p className="eyebrow">Knowledge publishing</p>
           <h2>Wiki vault</h2>
           <p>
-            Publishes your saved knowledge as Markdown files. Checking sync and
+            Publishes your memories as linked Markdown files. Checking sync and
             opening articles only read: they change nothing and use no model.
           </p>
         </div>

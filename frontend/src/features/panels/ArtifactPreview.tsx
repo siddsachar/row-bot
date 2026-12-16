@@ -494,25 +494,24 @@ export default function ArtifactPreview({
   });
   // The Review button counts the page's suggestions: one quick check per
   // saved version and page while the panel shows it; a failed check shows
-  // no count.
+  // no count. A panel that closes, or moves on to another page, ends its
+  // check: one still waiting its turn would keep a timer and read for nothing.
   const designSession = design?.session;
   const checkRevision =
     current?.resource_revision === resourceRevision ? resourceRevision : '';
   const checkPage = current?.page_id ?? '';
   useEffect(() => {
     if (!visible || !designSession || !checkRevision || !checkPage) return;
-    let active = true;
+    const abort = new AbortController();
     const key = `${resourceId}:${checkRevision}:${checkPage}`;
     designSession
-      .review({ page_id: checkPage, scope: 'page' })
+      .review({ page_id: checkPage, scope: 'page' }, abort.signal)
       .then((value) => {
-        if (active && value.resource_revision === checkRevision)
+        if (!abort.signal.aborted && value.resource_revision === checkRevision)
           setSuggestions({ key, count: value.finding_count });
       })
       .catch(() => undefined);
-    return () => {
-      active = false;
-    };
+    return () => abort.abort();
   }, [visible, designSession, resourceId, checkRevision, checkPage]);
   const suggestionCount =
     suggestions?.key === `${resourceId}:${checkRevision}:${checkPage}`

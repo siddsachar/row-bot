@@ -805,7 +805,8 @@ it('On this computer shows what is running first, then every way to run models a
     'llama.cpp server (your own)',
     'Download with Row-Bot (llama.cpp)',
   ]);
-  expect(ways.querySelector('.primary')).toBeNull(); // none is the primary way
+  // A server is running: none is the primary way.
+  expect(ways.querySelector('.primary')).toBeNull();
   expect(
     within(ways).getByRole('link', { name: 'Set up LM Studio' }),
   ).toHaveAttribute(
@@ -826,6 +827,136 @@ it('On this computer shows what is running first, then every way to run models a
   await waitFor(() =>
     expect(mock.controller.localServers).toHaveBeenCalledTimes(2),
   );
+});
+
+it('looks for Ollama every 3 s only while Setup is open, and stops when it closes', async () => {
+  const { unmount } = render(
+    <MemoryRouter>
+      <FirstRun
+        snapshot={snapshot}
+        actions={{ choose: vi.fn(), finish: vi.fn() }}
+      />
+    </MemoryRouter>,
+  );
+  await waitFor(() =>
+    expect(mock.controller.localRuntime).toHaveBeenCalledTimes(1),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3100);
+  });
+  expect(mock.controller.localRuntime).toHaveBeenCalledTimes(2);
+
+  unmount();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(mock.controller.localRuntime).toHaveBeenCalledTimes(2);
+});
+
+it('with nothing running here, setup leads with Row-Bot’s download, open and recommended, the other ways below (P1-3)', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(localModels());
+  mock.controller.localServers.mockResolvedValue({
+    schema_version: 1,
+    servers: [],
+  });
+  show();
+  fireEvent.click(screen.getByRole('button', { name: /On this computer/ }));
+
+  // The Download button is there at once, naming its size, as the primary action.
+  const download = await screen.findByRole('button', {
+    name: 'Download 10.5 GB',
+  });
+  expect(download).toBeVisible();
+  expect(download).toHaveClass('primary');
+  const ways = screen.getByRole('list', {
+    name: 'Ways to run models on this computer',
+  });
+  const rows = within(ways).getAllByRole('listitem');
+  expect(rows.map((row) => row.querySelector('strong')?.textContent)).toEqual([
+    'Download with Row-Bot (llama.cpp)Recommended',
+    'Ollama',
+    'LM Studio',
+    'vLLM',
+    'llama.cpp server (your own)',
+  ]);
+  // Open, its Download is the action: no Set up beside it to repeat it.
+  expect(
+    within(rows[0]).queryByRole('button', {
+      name: 'Set up Download with Row-Bot (llama.cpp)',
+    }),
+  ).toBeNull();
+  // The others stay as they were, secondary.
+  expect(ways.querySelectorAll('.primary')).toHaveLength(1);
+});
+
+it('in Docker, setup looks on the computer that runs Docker and says what works there (P0-2)', async () => {
+  setPlace({ kind: 'server' });
+  mock.controller.getSnapshot.mockReturnValue({
+    handshake: { application_capabilities: ['docker'] },
+  });
+  mock.controller.localServers.mockResolvedValue({
+    schema_version: 1,
+    servers: [],
+  });
+  mock.controller.localRuntime.mockResolvedValue({
+    ...runtime('not_installed'),
+    platform: 'linux',
+    on_this_computer: false,
+  });
+  mock.controller.localModelRuntime.mockResolvedValue({
+    ...localModels(),
+    on_this_computer: false,
+  });
+  show();
+  const choices = screen.getByRole('group', {
+    name: 'How should Row-Bot think?',
+  });
+  await within(choices).findByText(
+    'Not running on the computer that runs Docker yet',
+  );
+  fireEvent.click(
+    within(choices).getByRole('button', { name: /On your Row-Bot server/ }),
+  );
+
+  const found = await screen.findByRole('region', {
+    name: 'Found on the computer that runs Docker',
+  });
+  await within(found).findByText(
+    'No model server is running on the computer that runs Docker right now. Start Ollama or LM Studio there, then check again.',
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Set up Ollama' }));
+  expect(
+    screen.getByRole('heading', {
+      name: 'Run Ollama on the computer that runs Docker',
+    }),
+  ).toBeVisible();
+  expect(screen.getByText('OLLAMA_HOST=0.0.0.0 ollama serve')).toBeVisible();
+  // It says where it looks and how often, and doesn't spin forever.
+  const looking = screen.getByText(
+    'Row-Bot looks for it at host.docker.internal:11434 every few seconds.',
+  );
+  expect(looking.querySelector('.spin')).toBeNull();
+  expect(screen.getByRole('link', { name: 'Download Ollama' })).toHaveAttribute(
+    'href',
+    'https://ollama.com/download',
+  );
+
+  // Row-Bot's own download has nothing to set up in a container: its row
+  // says so and offers a model server by its address instead.
+  const download = screen
+    .getByRole('list', { name: 'Ways to run models on this computer' })
+    .querySelector<HTMLElement>('[data-way="row_bot"]')!;
+  expect(download).toHaveTextContent(
+    'Not in Docker: Row-Bot can’t run a model inside its container. Connect a model server by its address instead.',
+  );
+  expect(within(download).queryByRole('button')).toBeNull();
+  expect(
+    within(download).getByRole('link', { name: 'Add a model server' }),
+  ).toHaveAttribute('href', '/settings/models?add=custom-endpoint&from=setup');
+  // Nothing found, but in Docker Row-Bot's download can't lead.
+  expect(download).not.toHaveAttribute('data-lead');
+  expect(screen.queryByText('Recommended')).toBeNull();
 });
 
 it('names the port Ollama really answers on, not always its default (G20)', async () => {

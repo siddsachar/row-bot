@@ -62,6 +62,9 @@ IDLE_SECONDS = 1800.0
 CHECK_EVERY_SECONDS = 5.0
 # Loading the router takes a second; a model loads on its first request (the transport waits for it).
 START_SECONDS = 60.0
+# A model's first load reads it from disk into the card: a 27B (18 GB) took 40 s from an NVMe disk on an RTX 5090,
+# and a slower disk takes minutes. Long enough for any of the catalog's models from a hard disk.
+LOAD_SECONDS = 600.0
 MISSED_HEALTH = 3
 STOP_SECONDS = 10.0
 RUN_FOLDER = "run"
@@ -254,7 +257,8 @@ class _Http:
         self._client: Any = None
         self._lock = threading.Lock()
 
-    def request(self, method: str, url: str, *, key: str | None = None, timeout: float = 5.0) -> tuple[int, Any]:
+    def request(self, method: str, url: str, *, key: str | None = None, timeout: float = 5.0,
+                json_body: Any = None) -> tuple[int, Any]:
         import httpx
 
         with self._lock:
@@ -262,7 +266,7 @@ class _Http:
                 self._client = httpx.Client(trust_env=False)
             client = self._client
         headers = {"Authorization": f"Bearer {key}"} if key else {}
-        response = client.request(method, url, headers=headers, timeout=timeout)
+        response = client.request(method, url, headers=headers, timeout=timeout, json=json_body)
         try:
             payload = response.json() if response.content else None
         except ValueError:
@@ -357,6 +361,20 @@ class LocalServer:
             except ServerError as error:
                 self.last_failure = error.code
                 return None
+
+    def load(self, connection: Connection, model_id: str, *, timeout: float = LOAD_SECONDS) -> bool:
+        """Load ``model_id`` now and wait until it answers (one token), for up to ``timeout`` seconds. A model
+        loads on its first request, so a check that asks it first waits for the load within its own limits;
+        loaded here, the check asks a model that is ready. True when it answered."""
+
+        try:
+            status, _ = self._http.request(
+                "POST", f"{connection.base_url}/chat/completions", key=connection.api_key, timeout=timeout,
+                json_body={"model": model_id, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1})
+        except Exception:  # noqa: BLE001 - the check that follows says what is wrong
+            logger.warning("The model on this computer didn't load in %.0f s", timeout, exc_info=True)
+            return False
+        return status == 200
 
     def _argv(self, executable: Path, port: int) -> list[str]:
         return [*self._command(executable), "--host", "127.0.0.1", "--port", str(int(port)), "--offline",

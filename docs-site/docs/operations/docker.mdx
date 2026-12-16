@@ -97,6 +97,16 @@ In Docker, the downloaded files live in the `/data` cache, so the named volume p
 
 After changing an embedding provider or model, rebuild the document and memory vectors from this screen. A cloud embedding provider is a separate opt-in choice and sends the indexed text to that provider; the recommended default stays local after the initial download.
 
+## Use A Model On The Computer That Runs Docker
+
+Row-Bot in Docker doesn't download or run a chat model itself. To keep your chats on your own hardware, run a model server on the computer that runs Docker, and Row-Bot finds it there:
+
+- **Ollama:** in its container, Row-Bot looks for Ollama at `host.docker.internal:11434`, so a running Ollama with a model pulled shows in setup under **Found on the computer that runs Docker**. To use an Ollama somewhere else, set `OLLAMA_HOST` in the container's environment.
+- **LM Studio, vLLM or a llama.cpp server:** setup asks the same computer on each one's usual port and lists what answers; **Use** connects it.
+- **Any other OpenAI-compatible server:** **Add a model server** opens Settings → Models with its address to fill in.
+
+Docker Desktop on Windows and macOS gives every container the name `host.docker.internal`. On Linux, the compose file adds it (`extra_hosts`), and the model server has to listen beyond loopback for the container to reach it, for example `OLLAMA_HOST=0.0.0.0 ollama serve`. That also opens the port to your local network unless a firewall blocks it.
+
 ## Stop, Restart, Reboot, And Replace
 
 Normal stop and start retain the container and named volume:
