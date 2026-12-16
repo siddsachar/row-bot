@@ -6,7 +6,8 @@ It speaks the few endpoints Row-Bot uses:
 - ``GET /models`` and ``/v1/models``: every preset with its status (unloaded, loaded);
 - ``GET /slots?model=<id>``: whether a request is being answered (``POST /__busy`` sets it);
 - ``POST /v1/chat/completions``: loads the named model (a child process, as the real router starts one
-  per model) and answers "ready" (streamed when asked);
+  per model) and answers "ready" (streamed when asked). ``FAKE_LLAMA_LOAD_SECONDS`` makes a load take that
+  long, the model "loading" meanwhile, and every request for it waits, as the real router's do;
 - ``POST /models/unload``;
 - ``POST /__crash``: the process ends at once.
 
@@ -23,6 +24,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -51,16 +53,24 @@ def main() -> int:
     status = {name: "unloaded" for name in _presets(_arg(argv, "--models-preset"))}
     children: dict[str, subprocess.Popen] = {}
     busy = {"value": False}
+    load_seconds = float(os.environ.get("FAKE_LLAMA_LOAD_SECONDS") or 0)
+    loading = threading.Lock()
 
     def load(name: str) -> None:
-        if name in children:
-            return
-        for other in list(children):  # --models-max 1
-            children.pop(other).kill()
-            status[other] = "unloaded"
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-        children[name] = child
-        status[name] = "loaded"
+        with loading:  # one load at a time: a request that arrives during a load waits for it
+            with lock:
+                if name in children:
+                    return
+                for other in list(children):  # --models-max 1
+                    children.pop(other).kill()
+                    status[other] = "unloaded"
+                status[name] = "loading"
+            if load_seconds:
+                time.sleep(load_seconds)
+            with lock:
+                child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+                children[name] = child
+                status[name] = "loaded"
         folder = os.environ.get("FAKE_LLAMA_CHILDREN", "")
         if folder:
             with open(os.path.join(folder, f"{name}.pid"), "w", encoding="utf-8") as handle:
@@ -128,8 +138,7 @@ def main() -> int:
                 if name not in status:
                     self._send(400, {"error": {"message": f"model {name} not found"}})
                     return
-                with lock:
-                    load(name)
+                load(name)
                 if body.get("stream"):
                     chunks = [{"choices": [{"index": 0, "delta": {"role": "assistant", "content": "ready"}}]},
                               {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}]

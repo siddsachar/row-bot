@@ -34,6 +34,18 @@ it('never suggests Row-Bot’s own address for a server on this computer', () =>
   });
 });
 
+it('in Docker, suggests each server on the computer that runs Docker', () => {
+  expect(
+    localServers({ port: '8243', protocol: 'http:' }, true).map(
+      ({ url }) => url,
+    ),
+  ).toEqual([
+    'http://host.docker.internal:1234/v1',
+    'http://host.docker.internal:8000/v1',
+    'http://host.docker.internal:8080/v1',
+  ]);
+});
+
 it('opens llama.cpp on another port when Row-Bot is on 8080, and says why', async () => {
   render(
     <ProviderConfiguration

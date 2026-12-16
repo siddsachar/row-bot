@@ -60,8 +60,73 @@ async function reviewShots(page: Page, name: string, focus?: Locator) {
 }
 
 test.afterEach(async ({ page }) => {
+  await fixture(page, '/__docker_fixture/container/off');
+  await fixture(page, '/__a7_fixture/place/this_computer');
   await fixture(page, '/__e1_fixture/local-runtime/restore');
   await fixture(page, '/__p10_fixture/first-run/restore');
+});
+
+test('in Docker, setup looks on the computer that runs Docker and every way says what works there (P0-2)', async ({
+  page,
+}, testInfo) => {
+  await fixture(page, '/__e1_fixture/local-runtime/fresh?found=none');
+  await fixture(page, '/__p10_fixture/first-run/fresh?runtime=not_installed');
+  await fixture(page, '/__a7_fixture/place/server');
+  await fixture(page, '/__docker_fixture/container/on');
+  await page.goto('/app-v2/');
+  const choices = page.getByRole('group', {
+    name: 'How should Row-Bot think?',
+  });
+  await expect(choices).toContainText(
+    'Not running on the computer that runs Docker yet',
+  );
+  await choices.getByRole('button', { name: /On your Row-Bot server/ }).click();
+
+  const found = page.getByRole('region', {
+    name: 'Found on the computer that runs Docker',
+  });
+  await expect(found).toContainText(
+    'Start Ollama or LM Studio there, then check again.',
+  );
+  const panel = page.locator('.first-run-panel').first();
+  await reviewShots(page, 'docker-1-found', panel);
+
+  const ways = page.getByRole('list', {
+    name: 'Ways to run models on this computer',
+  });
+  await ways.getByRole('button', { name: 'Set up Ollama' }).click();
+  await expect(
+    page.getByRole('heading', {
+      name: 'Run Ollama on the computer that runs Docker',
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      'Row-Bot looks for it at host.docker.internal:11434 every few seconds.',
+    ),
+  ).toBeVisible();
+  await screenshot(page, testInfo, 'docker-ollama');
+  await accessibility(page, testInfo, 'docker-ollama-axe');
+  await assertNoOverflow(page);
+  await reviewShots(
+    page,
+    'docker-2-ollama',
+    page.locator('[data-way="ollama"]'),
+  );
+
+  const row = page.locator('[data-way="row_bot"]');
+  await expect(row).toContainText(
+    'Not in Docker: Row-Bot can’t run a model inside its container.',
+  );
+  await expect(row.getByRole('button')).toHaveCount(0);
+  await screenshot(page, testInfo, 'docker-download');
+  await assertNoOverflow(page);
+  await reviewShots(page, 'docker-3-download', row);
+
+  await row.getByRole('link', { name: 'Add a model server' }).click();
+  await expect(page).toHaveURL(
+    /\/settings\/models\?add=custom-endpoint&from=setup$/,
+  );
 });
 
 test('On this computer: what is running first, every way to run models as an equal row, and Row-Bot’s download in one of them', async ({

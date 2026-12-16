@@ -17,6 +17,7 @@ from typing import Any, Literal
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
+from row_bot.computer_use import timing
 from row_bot.computer_use.service import ACTIONS, SETUP_FIX, ComputerError, get_computer_use_service
 from row_bot.tools import registry
 from row_bot.tools.base import BaseTool
@@ -166,53 +167,60 @@ def computer(
 
     action = str(action or "").strip().casefold()
     service = get_computer_use_service()
-    thread_id = generation_id = ""
-    try:
-        if action not in ACTIONS:
-            raise ComputerError(f'"{action}" isn\'t an action.', code="input", fix=f"Use one of: {', '.join(ACTIONS)}.")
-        thread_id, generation_id = _context()
-        _setup()
-        service.begin(thread_id, generation_id)
-        # The person's own mouse and keyboard pause Row-Bot; once they stop, it goes on by itself.
-        paused, fresh, still = service.settle(refresh=action in _AIMED)
-        lead = _paused_words(paused)
-        if still:
-            return (f"{lead}They are still using it, so nothing was done for this call. Call computer again to go "
-                    "on once they stop.")
-        if fresh is not None:
-            said = lead or "The person used the computer since your last picture. "
-            return _result(said + "Nothing was done for this call; this is the window now: take your next step from it, "
-                           "not from your last picture.", fresh, thread_id)
-        if action == "list_apps":
-            result = lead + service.list_apps()
-        elif action == "open_app":
-            opened = service.open_app(str(app or ""))
-            if (capture := _screen_capture(thread_id)) is not None:
-                capture.act("open")  # A new window: a video's camera eases out before it.
-            result = _result(lead + (f"Opened {app}." if app else "Opened."), opened, thread_id)
-        elif action == "screenshot":
-            shot = service.screenshot(str(app or ""))
-            result = _result(lead + "Took a screenshot.", shot, thread_id)
-        else:
-            if app:
-                service.use(str(app))
-            capture = _screen_capture(thread_id)
-            try:
-                done, shot = service.act(action, x=x, y=y, to_x=to_x, to_y=to_y, text=str(text or ""),
-                                         keys=str(keys or ""), scroll=str(scroll or ""), seconds=seconds,
-                                         before_input=_logger(capture, action) if capture is not None else None)
-            finally:
-                if capture is not None:
-                    capture.act_done()
-            result = _result(lead + done, shot, thread_id)
-        service.note_problem(thread_id, None)
-        return result
-    except ComputerError as error:
-        if thread_id and error.code.startswith(("setup", "permission")):
-            service.note_problem(thread_id, error, generation_id)
-        return error.text()
-    except concurrent.futures.CancelledError:
-        raise
+    # One log line per call with the time in each phase (CU-WP0).
+    with service.timed(action) as step:
+        thread_id = generation_id = ""
+        try:
+            if action not in ACTIONS:
+                raise ComputerError(f'"{action}" isn\'t an action.', code="input",
+                                    fix=f"Use one of: {', '.join(ACTIONS)}.")
+            thread_id, generation_id = _context()
+            _setup()
+            service.begin(thread_id, generation_id)
+            # The person's own mouse and keyboard pause Row-Bot; once they stop, it goes on by itself.
+            with timing.phase("person"):
+                paused, fresh, still = service.settle(refresh=action in _AIMED)
+            lead = _paused_words(paused)
+            if still:
+                step.outcome = "person_busy"
+                return (f"{lead}They are still using it, so nothing was done for this call. Call computer again to go "
+                        "on once they stop.")
+            if fresh is not None:
+                step.outcome = "refreshed"
+                said = lead or "The person used the computer since your last picture. "
+                return _result(said + "Nothing was done for this call; this is the window now: take your next step "
+                               "from it, not from your last picture.", fresh, thread_id)
+            if action == "list_apps":
+                result = lead + service.list_apps()
+            elif action == "open_app":
+                opened = service.open_app(str(app or ""))
+                if (capture := _screen_capture(thread_id)) is not None:
+                    capture.act("open")  # A new window: a video's camera eases out before it.
+                result = _result(lead + (f"Opened {app}." if app else "Opened."), opened, thread_id)
+            elif action == "screenshot":
+                shot = service.screenshot(str(app or ""))
+                result = _result(lead + "Took a screenshot.", shot, thread_id)
+            else:
+                if app:
+                    service.use(str(app))
+                capture = _screen_capture(thread_id)
+                try:
+                    done, shot = service.act(action, x=x, y=y, to_x=to_x, to_y=to_y, text=str(text or ""),
+                                             keys=str(keys or ""), scroll=str(scroll or ""), seconds=seconds,
+                                             before_input=_logger(capture, action) if capture is not None else None)
+                finally:
+                    if capture is not None:
+                        capture.act_done()
+                result = _result(lead + done, shot, thread_id)
+            service.note_problem(thread_id, None)
+            return result
+        except ComputerError as error:
+            step.outcome = error.code
+            if thread_id and error.code.startswith(("setup", "permission")):
+                service.note_problem(thread_id, error, generation_id)
+            return error.text()
+        except concurrent.futures.CancelledError:
+            raise
 
 
 # What a screen recording logs of each action (C9): clicks and typing on their control, scrolls on the whole screen.

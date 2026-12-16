@@ -1,6 +1,7 @@
 """Phase 3 real-service browser fixture with synthetic provider boundaries only."""
 from __future__ import annotations
 
+import asyncio
 import json
 import base64
 import functools
@@ -7288,6 +7289,22 @@ def a7_place(place: str, x_fixture_token: str = Header(default="")) -> dict:
     return {"place": place}
 
 
+# ── P0-2 (launch): Row-Bot in its own Docker container ──────────────────────
+# "on" marks this process as the official container (ROW_BOT_CONTAINERIZED=1), so the handshake
+# says "docker" and setup looks on the computer that runs Docker; "off" puts it back. A page reads
+# it at its next handshake. Found servers stay E1's fakes: nothing is asked.
+@app.post("/__docker_fixture/container/{state}")
+def docker_container(state: str, x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    if state == "on":
+        os.environ["ROW_BOT_CONTAINERIZED"] = "1"
+    elif state == "off":
+        os.environ.pop("ROW_BOT_CONTAINERIZED", None)
+    else:
+        raise HTTPException(status_code=422, detail="Unknown container state")
+    return {"container": state == "on"}
+
+
 # ── R1 (Railway): another known host ───────────────────────────────────────
 # Names the known host that A7's "hosted" switch then uses: "railway" for Railway's own words.
 # A7's "this_computer" forgets it again.
@@ -11157,6 +11174,7 @@ def b4_watch(payload: dict, x_fixture_token: str = Header(default="")) -> dict:
 def b4_reset(x_fixture_token: str = Header(default="")) -> dict:
     """Stop every watch and put their cards away; remove the workflows made from them."""
     predecessor._authorize(x_fixture_token)
+    _b4_release_live()
     from row_bot import tasks, waits
 
     waits._read_page = _b4_page
@@ -11167,6 +11185,48 @@ def b4_reset(x_fixture_token: str = Header(default="")) -> dict:
             tasks.delete_task(task["id"])
     waits._publish()
     return {"ok": True}
+
+
+# A window's live stream, held until the spec lets it go: a change made meanwhile, after the window's screens
+# read, is what its first frame must still show (the live baseline).
+_b4_live_hold: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
+
+
+class _B4LiveHold:
+    def __init__(self, inner) -> None:
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send) -> None:
+        hold = _b4_live_hold
+        if hold is not None and scope["type"] == "http" and scope["path"] in {"/api/v1/live", "/api/v1/live/poll"}:
+            await hold[1].wait()
+        await self.inner(scope, receive, send)
+
+
+app.add_middleware(_B4LiveHold)
+
+
+@app.post("/__b4_fixture/live/hold")
+async def b4_live_hold(x_fixture_token: str = Header(default="")) -> dict:
+    """Hold every window's live stream (and long poll) before it reaches the server, until released."""
+    global _b4_live_hold
+    predecessor._authorize(x_fixture_token)
+    _b4_live_hold = (asyncio.get_running_loop(), asyncio.Event())
+    return {"ok": True}
+
+
+@app.post("/__b4_fixture/live/release")
+def b4_live_release(x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    _b4_release_live()
+    return {"ok": True}
+
+
+def _b4_release_live() -> None:
+    global _b4_live_hold
+    hold, _b4_live_hold = _b4_live_hold, None
+    if hold is not None:
+        hold[0].call_soon_threadsafe(hold[1].set)
 
 
 # D1 Always allow: "Run the tests always allow fixture" runs `npm test` in a fixture code folder through the

@@ -162,6 +162,106 @@ def test_slack_long_output_uses_final_send_split_and_preview_cleanup() -> None:
     assert [op for op, _kwargs in operations][-1] == "delete"
 
 
+def _sdk_response(data: dict[str, Any]):
+    """An answer as slack_sdk gives it: an AsyncSlackResponse, not a dict."""
+    from slack_sdk.web.async_slack_response import AsyncSlackResponse
+
+    return AsyncSlackResponse(client=None, http_verb="POST", api_url="https://slack.com/api/x", req_args={},
+                              data=data, headers={}, status_code=200)
+
+
+class SdkSlackClient(FakeSlackClient):
+    """Answers as slack_sdk does, and refuses a stream call whose ts isn't a stream it started (invalid_ts)."""
+
+    def __init__(self, *, native: bool = True, refuse: set[str] = frozenset(), unknown: set[str] = frozenset()):
+        super().__init__(native=native)
+        self.refuse, self.unknown = set(refuse), set(unknown)
+
+    def _answer(self, name: str, ts: Any, data: dict[str, Any]):
+        from slack_sdk.errors import SlackApiError
+
+        if name in self.unknown:
+            raise TimeoutError("no answer")
+        if name in self.refuse or (name.endswith("_stream") and ts != "stream-ts"):
+            self.operations.append((f"{name}_refused", {"ts": ts}))
+            raise SlackApiError("invalid_ts", _sdk_response({"ok": False, "error": "invalid_ts"}))
+        return _sdk_response(data)
+
+    async def chat_postMessage(self, **kwargs: Any):
+        self.operations.append(("post", kwargs))
+        return _sdk_response({"ok": True, "channel": kwargs.get("channel"), "ts": f"ts-{len(self.operations)}"})
+
+    async def chat_update(self, **kwargs: Any):
+        self.operations.append(("update", kwargs))
+        return _sdk_response({"ok": True, "ts": kwargs.get("ts")})
+
+    async def _chat_startStream(self, **kwargs: Any):
+        if "start_stream" in self.refuse:
+            return self._answer("start_stream", None, {})
+        self.operations.append(("start_stream", kwargs))
+        return _sdk_response({"ok": True, "channel": kwargs.get("channel"), "ts": "stream-ts"})
+
+    async def _chat_appendStream(self, **kwargs: Any):
+        answer = self._answer("append_stream", kwargs.get("ts"), {"ok": True})
+        self.operations.append(("append_stream", kwargs))
+        return answer
+
+    async def _chat_stopStream(self, **kwargs: Any):
+        answer = self._answer("stop_stream", kwargs.get("ts"), {"ok": True})
+        self.operations.append(("stop_stream", kwargs))
+        return answer
+
+
+def _run(client: FakeSlackClient, final_text: str = "I checked: order 1042 ships today.", mode: str = "auto"):
+    async def run_case():
+        return await _consumer(client, mode=mode).consume_events(_events(("token", "I")), final_text=final_text)
+
+    return asyncio.run(run_case())
+
+
+def test_slack_native_stream_uses_the_ts_of_slack_sdks_answer() -> None:
+    """S17: slack_sdk's answer isn't a dict, so appendStream got the whole answer's text as its ts and the reply
+    stayed at "I…" in Slack."""
+    client = SdkSlackClient()
+
+    result = _run(client)
+
+    assert (result.delivered, result.transport, result.fallback_sent) == (True, "slack:native", False)
+    assert [(op, kwargs.get("ts")) for op, kwargs in client.operations if op != "start_stream"] == [
+        ("append_stream", "stream-ts"), ("stop_stream", "stream-ts")]
+
+
+def test_slack_edit_stream_updates_the_message_slack_sdk_posted() -> None:
+    client = SdkSlackClient(native=False)
+
+    result = _run(client, mode="edit")
+
+    assert result.delivered is True
+    assert [kwargs["ts"] for op, kwargs in client.operations if op == "update"] == ["ts-1", "ts-1"]
+
+
+@pytest.mark.parametrize("refused", ["stop_stream", "append_stream", "start_stream"])
+def test_a_reply_slack_refuses_to_stream_is_posted_instead(refused: str) -> None:
+    """S17: a stream Slack can't find or won't take never leaves the reply unsent: it's posted as a message."""
+    final = "I checked: order 1042 ships today."
+    client = SdkSlackClient(refuse={refused})
+
+    result = _run(client, final_text=final)
+
+    assert (result.delivered, result.fallback_sent) == (True, True)
+    assert [kwargs.get("text") for op, kwargs in client.operations if op == "post"] == [final]
+
+
+def test_a_stream_whose_outcome_is_unknown_is_not_posted_twice() -> None:
+    """No answer from Slack may still have shown the reply: it isn't posted again (delivery semantics)."""
+    client = SdkSlackClient(unknown={"stop_stream"})
+
+    result = _run(client)
+
+    assert (result.delivered, result.error) == (False, "delivery_unconfirmed")
+    assert [op for op, _kwargs in client.operations if op == "post"] == []
+
+
 def test_slack_goal_callback_preserves_no_duplicate_final(monkeypatch: pytest.MonkeyPatch) -> None:
     from row_bot.channels import slack
 

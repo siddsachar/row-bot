@@ -11,11 +11,13 @@ import json
 
 import pytest
 
+from row_bot.proactive.dates import DatesWatcher
 from row_bot.proactive.follow_ups import ChatsWatcher, MailWatcher
 from row_bot.proactive.meetings import CalendarWatcher
 from row_bot.proactive.model import Desktop
+from row_bot.proactive.sources import MemorySource
 from tests.subsystem.proactive.conftest import AT_DESK, at, balanced, start_day
-from tests.subsystem.proactive.fakes import FakeCalendar, FakeChats, FakeMail, meeting, thread
+from tests.subsystem.proactive.fakes import FakeCalendar, FakeChats, FakeMail, meeting, remember, thread
 
 pytestmark = pytest.mark.subsystem
 
@@ -335,3 +337,25 @@ def test_an_unclear_or_failed_triage_is_silence(proactive, answer):
     proactive.engine.tick(at("2026-11-16 09:00"), desktop=AT_DESK)
 
     assert proactive.store.list_moments() == []
+
+
+@pytest.mark.parametrize("subject,words,saved,now", [
+    # A one-off date already past when it was saved: never next year's (scanned just before "3 March" comes round).
+    ("Tax return", "The filing deadline was 3 March.", "2026-12-14 09:00", "2027-03-01 12:00"),
+    # The date's kind and the date in different sentences don't pair.
+    ("Maya", "It's Maya's birthday soon. The party is on 16 December.", "2026-12-14 09:00", "2026-12-14 12:00"),
+    # A passing mention is no birthday.
+    ("User", "My birthday party planning doc, updated 16 December.", "2026-12-14 09:00", "2026-12-14 12:00"),
+    # Someone else's birthday is not this memory's.
+    ("Ben", "Ben is planning a party; Ana's birthday is on 16 December.", "2026-12-14 09:00", "2026-12-14 12:00"),
+    # English only: other words give no date, so no moment.
+    ("Maya", "L'anniversaire de Maya est le 16 décembre.", "2026-12-14 09:00", "2026-12-14 12:00"),
+])
+def test_a_date_the_memorys_words_dont_clearly_give_makes_no_moment(proactive, monkeypatch, subject, words,
+                                                                     saved, now):
+    remember(monkeypatch, (subject, words, saved))
+    proactive.watchers.register(DatesWatcher(MemorySource()))
+
+    proactive.engine.tick(at(now), desktop=AT_DESK)
+
+    assert proactive.store.list_moments() == [] and proactive.sent == []
