@@ -82,3 +82,19 @@ def meeting(event_id: str, start: float, *, title: str = "Design review", people
 def thread(thread_id: str, at: float, *, other: str = "ana@example.com", subject: str = "The Q4 deck",
            snippet: str = "") -> MailThread:
     return MailThread("gmail", thread_id, f"{thread_id}-last", other, subject, at, snippet)
+
+
+def remember(monkeypatch: Any, *memories: tuple[str, str, str]) -> None:
+    """Memory holds these (subject, description, saved at "YYYY-MM-DD HH:MM" local) as a chat saves them: words, no
+    date properties."""
+    from datetime import datetime
+
+    from row_bot import knowledge_graph
+
+    entities = [{"id": f"m{index}", "subject": subject, "description": description, "properties": "{}",
+                 "created_at": datetime.fromisoformat(saved).astimezone().isoformat(),
+                 "updated_at": datetime.fromisoformat(saved).astimezone().isoformat()}
+                for index, (subject, description, saved) in enumerate(memories)]
+    monkeypatch.setattr(knowledge_graph, "iter_entities_snapshot", lambda *args, **kwargs: iter(entities))
+    monkeypatch.setattr(knowledge_graph, "get_entity",
+                        lambda entity_id: next((entity for entity in entities if entity["id"] == entity_id), None))

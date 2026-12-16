@@ -1,3 +1,5 @@
+import { DOCKER_HOST } from '../local-runtime/useInDocker';
+
 export type LocalServer = {
   profile: string;
   name: string;
@@ -25,11 +27,16 @@ function ownPort(origin: Pick<Location, 'port' | 'protocol'>) {
  */
 export function localServers(
   origin: Pick<Location, 'port' | 'protocol'> = window.location,
+  inDocker = false,
 ): readonly LocalServer[] {
   const own = ownPort(origin);
   return USUAL.map((server) => {
     const url = new URL(server.url);
-    if (url.port !== own) return server;
+    // In Row-Bot's Docker container, localhost is the container itself: the
+    // server runs on the computer that runs Docker.
+    if (inDocker) url.hostname = DOCKER_HOST;
+    if (url.port !== own)
+      return inDocker ? { ...server, url: url.href } : server;
     url.port = String(Number(own) + 1);
     return {
       ...server,
@@ -39,5 +46,10 @@ export function localServers(
   });
 }
 
-export const localServer = (profile: string | null | undefined) =>
-  localServers().find((server) => server.profile === profile);
+export const localServer = (
+  profile: string | null | undefined,
+  inDocker = false,
+) =>
+  localServers(window.location, inDocker).find(
+    (server) => server.profile === profile,
+  );
