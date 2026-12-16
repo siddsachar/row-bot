@@ -1000,6 +1000,13 @@
 .local-model .actions .button {
   gap: 8px;
 }
+/* Phones: each download is a full-width button, its label on one line (#1432 review). */
+@media (max-width: 767px) {
+  .local-model .actions .button {
+    flex: 1 1 100%;
+    white-space: nowrap;
+  }
+}
 .local-model-progress {
   display: grid;
   gap: 6px;
