@@ -265,7 +265,9 @@ def test_an_app_is_found_by_its_name_or_words_from_its_title(turn, desktop):
 
 # ── Save dialogs (R24) ───────────────────────────────────────────────────────
 
-SAVE_LINE = "A Save dialog: click the File name box, type the full path, then press Enter; don't browse the folder list."
+def save_line(x: int, y: int) -> str:
+    return (f"A Save dialog: click the File name box at {x},{y}, type the full path, then press Enter; don't browse "
+            "the folder list.")
 
 
 def test_a_save_as_dialog_says_to_type_the_path_and_no_other_window_does(turn, desktop):
@@ -279,9 +281,10 @@ def test_a_save_as_dialog_says_to_type_the_path_and_no_other_window_does(turn, d
             FakeControl("Button", "Save", (640, 540, 110, 34)),
         ]))
 
-    assert SAVE_LINE in turn.call("screenshot", app="Save As").splitlines()
-    assert SAVE_LINE not in turn.call("screenshot", app="notes.txt")
-    assert SAVE_LINE not in turn.call("screenshot", app="Microsoft Edge")
+    dialog = turn.call("screenshot", app="Save As")
+    assert save_line(*controls(dialog)["File name:"]) in dialog.splitlines()
+    assert "A Save dialog" not in turn.call("screenshot", app="notes.txt")
+    assert "A Save dialog" not in turn.call("screenshot", app="Microsoft Edge")
 
 
 def test_a_save_sheet_inside_its_apps_window_says_it_too(turn, desktop):
@@ -295,7 +298,8 @@ def test_a_save_sheet_inside_its_apps_window_says_it_too(turn, desktop):
             FakeControl("Button", "Save", (640, 300, 110, 34)),
         ]))
 
-    assert SAVE_LINE in turn.call("screenshot", app="TextEdit")
+    sheet = turn.call("screenshot", app="TextEdit")
+    assert save_line(*controls(sheet)["Save As:"]) in sheet.splitlines()
 
 
 # ── This Row-Bot's own page (R15) ────────────────────────────────────────────
