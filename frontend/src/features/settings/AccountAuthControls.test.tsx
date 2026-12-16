@@ -425,14 +425,14 @@ it('tells another device a Google Desktop app client can’t return to it, and w
   expect(
     (await screen.findAllByText(/Your Google client is a Desktop app/)).length,
   ).toBeGreaterThan(0);
-  expect(
-    screen.getAllByText(/Create a client of type Web application/).length,
-  ).toBeGreaterThan(0);
+  expect(screen.getAllByText(/choose Web application/).length).toBeGreaterThan(
+    0,
+  );
   expect(screen.getAllByText(redirect).length).toBeGreaterThan(0);
   expect(
     screen.getAllByRole('button', { name: 'Copy Google redirect URI' }).length,
   ).toBeGreaterThan(0);
-  expect(screen.queryByText(/type Desktop app/)).toBeNull();
+  expect(screen.queryByText(/keep Desktop app/)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Reconnect Google' })).toBeNull();
 });
 
@@ -513,4 +513,78 @@ it('lists each X account with its handle, name and ID, adds another and removes 
       }),
     ),
   );
+});
+
+it('saves a Google client pasted from Quick setup and never keeps its secret on screen (G1)', async () => {
+  const { controller } = page({
+    ...accounts,
+    gmail: {
+      ...accounts.gmail,
+      configured: false,
+      authentication_state: 'not_configured',
+    },
+    calendar: {
+      ...accounts.calendar,
+      configured: false,
+      authentication_state: 'not_configured',
+    },
+  });
+  expect(
+    screen.getByRole('link', { name: /Open Quick setup/ }),
+  ).toHaveAttribute('href', expect.stringContaining('clientType=desktop'));
+  fireEvent.change(await screen.findByLabelText('Client ID'), {
+    target: { value: ' 123-abc.apps.googleusercontent.com ' },
+  });
+  const secret = screen.getByLabelText('Client secret');
+  expect(secret).toHaveAttribute('type', 'password');
+  fireEvent.change(secret, { target: { value: 'GOCSPX-private-fixture' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save Google client' }));
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledWith(
+      'google',
+      expect.objectContaining({
+        action: 'import_credentials',
+        credentials_json: JSON.stringify({
+          client_id: '123-abc.apps.googleusercontent.com',
+          client_secret: 'GOCSPX-private-fixture',
+        }),
+      }),
+    ),
+  );
+  expect(screen.getByLabelText('Client secret')).toHaveValue('');
+});
+
+it('says which of Gmail and Calendar Google wasn’t allowed, and asks for it again (G1)', async () => {
+  const { controller } = page({
+    ...accounts,
+    gmail: { ...accounts.gmail, authentication_state: 'connected' },
+    calendar: {
+      ...accounts.calendar,
+      authentication_state: 'not_authenticated',
+    },
+  });
+  expect(
+    await screen.findByText(/Gmail only · Google wasn’t allowed Calendar/),
+  ).toBeVisible();
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Allow Calendar too' }),
+  );
+  await waitFor(() =>
+    expect(controller.accountAuthCommand).toHaveBeenCalledWith(
+      'google',
+      expect.objectContaining({ action: 'start' }),
+    ),
+  );
+});
+
+it('says when Google ended a Testing client’s sign-in, and opens the guide (G1)', async () => {
+  page(accounts, (controller) =>
+    controller.accountAuth.mockImplementation(async (account) =>
+      auth(account, { ...DESKTOP, sign_in_ends_at: '2026-12-01T09:00:00Z' }),
+    ),
+  );
+  expect(
+    await screen.findByText(/Google ended this sign-in on .*after 7 days/),
+  ).toBeVisible();
+  expect(screen.getByRole('link', { name: /Open Quick setup/ })).toBeVisible();
 });

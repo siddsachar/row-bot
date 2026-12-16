@@ -17,7 +17,6 @@ import {
   Cloud,
   Download,
   CloudSun,
-  FileKey,
   Files,
   Folder,
   FolderOpen,
@@ -5125,7 +5124,6 @@ function GoogleAccount({
     gmail.authentication_state,
     calendar.authentication_state,
   ]);
-  const place = usePlace();
   const configured = gmail.configured || calendar.configured;
   const usable = auth && auth.snapshot;
   // Row-Bot's public callback, when this device signs in through it: Google
@@ -5134,6 +5132,23 @@ function GoogleAccount({
   const wrongClient =
     auth?.snapshot?.sign_in_blocker === 'desktop_client' ||
     auth?.snapshot?.sign_in_blocker === 'redirect_not_listed';
+  const [clientId, setClientId] = useState('');
+  const [clientSecret, setClientSecret] = useState('');
+  // Google lets the person untick Gmail or Calendar: the one left out.
+  const missing = !signedIn(state)
+    ? ''
+    : gmail.authentication_state === 'not_authenticated'
+      ? 'Gmail'
+      : calendar.authentication_state === 'not_authenticated'
+        ? 'Calendar'
+        : '';
+  const allowed = missing === 'Gmail' ? 'Calendar' : 'Gmail';
+  // When Google said the sign-in ends: a client still in Testing.
+  const ends = parseTimestamp(auth?.snapshot?.sign_in_ends_at ?? null);
+  const ended = Boolean(ends && ends.getTime() <= Date.now());
+  const endsOn = ends ? absoluteTime(ends) : '';
+  const testing =
+    'Google ends sign-ins from a client in Testing after 7 days. A Personal mode client (step 1) doesn’t need that.';
   return (
     <AccountRow
       anchor="google"
@@ -5142,13 +5157,32 @@ function GoogleAccount({
       tone="5"
       state={state}
       meta={
-        state === 'reconnect'
-          ? 'Gmail and Calendar · the sign-in expired or was turned down'
-          : state === 'unchecked'
-            ? 'Gmail and Calendar · signed in; Check confirms it works'
-            : signedIn(state)
-              ? 'Gmail and Calendar'
-              : 'Gmail and Calendar. Sending and changes always ask first.'
+        state === 'reconnect' && ended ? (
+          `Google ended this sign-in on ${endsOn}. ${testing}`
+        ) : state === 'reconnect' ? (
+          'Gmail and Calendar · the sign-in expired or was turned down'
+        ) : missing ? (
+          <>
+            {allowed} only · Google wasn’t allowed {missing}.{' '}
+            {usable && auth.canSignIn && (
+              <Button
+                className="settings-link"
+                disabled={auth.locked}
+                onClick={auth.start}
+              >
+                Allow {missing} too
+              </Button>
+            )}
+          </>
+        ) : ends && signedIn(state) ? (
+          `Gmail and Calendar · this sign-in ends on ${endsOn}. ${testing}`
+        ) : state === 'unchecked' ? (
+          'Gmail and Calendar · signed in; Check confirms it works'
+        ) : signedIn(state) ? (
+          'Gmail and Calendar'
+        ) : (
+          'Gmail and Calendar. Sending and changes always ask first.'
+        )
       }
       actions={
         usable && (
@@ -5163,62 +5197,86 @@ function GoogleAccount({
         )
       }
       feedback={auth?.feedback}
+      guideOpen={ended}
       guide={[
-        {
-          id: 'project',
-          text: 'Sign in to Google Cloud and create a project for Row-Bot. Any name works.',
-          link: {
-            href: ACCOUNT_LINKS.googleProject,
-            label: 'Create a project',
-          },
-        },
-        {
-          id: 'apis',
-          text: 'Turn on the Gmail and Google Calendar APIs for that project, in one step.',
-          link: {
-            href: ACCOUNT_LINKS.googleApis,
-            label: 'Turn on both APIs',
-          },
-        },
-        {
-          id: 'branding',
-          text: 'Give your sign-in a name, such as “My Row-Bot”, and your email address.',
-          link: {
-            href: ACCOUNT_LINKS.googleBranding,
-            label: 'Open Branding',
-          },
-        },
-        {
-          id: 'audience',
-          text: 'Choose External, then add your own Google address as a test user.',
-          link: {
-            href: ACCOUNT_LINKS.googleAudience,
-            label: 'Open Audience',
-          },
-        },
         redirect
           ? {
-              id: 'client',
-              text: 'Create a client of type Web application, add this address under Authorised redirect URIs, and download its file straight away: Google shows its secret only then. Choose that file under Google sign-in file; any file name works.',
+              id: 'quick',
+              text: 'Open Google’s Quick setup for your own account. Create a new project (any name), choose Web application, add this address under Authorized redirect URIs, keep “Use this client for an AI-powered agent” ticked, agree to Google’s policy and choose Continue. It works only for your Google account, so Google doesn’t need to verify it.',
               link: {
-                href: ACCOUNT_LINKS.googleClient,
-                label: 'Create the client',
+                href: ACCOUNT_LINKS.googlePersonalWeb,
+                label: 'Open Quick setup',
               },
               copy: { value: redirect, label: 'Google redirect URI' },
               done: configured && !wrongClient,
             }
           : {
-              id: 'client',
-              text: 'Create a client of type Desktop app and download its file straight away: Google shows its secret only then. Choose that file under Google sign-in file; any file name works.',
+              id: 'quick',
+              text: 'Open Google’s Quick setup for your own account. Create a new project (any name), keep Desktop app and “Use this client for an AI-powered agent”, agree to Google’s policy and choose Continue. It works only for your Google account, so Google doesn’t need to verify it.',
               link: {
-                href: ACCOUNT_LINKS.googleClient,
-                label: 'Create the client',
+                href: ACCOUNT_LINKS.googlePersonalDesktop,
+                label: 'Open Quick setup',
               },
               done: configured,
             },
         {
+          id: 'client',
+          text: 'Paste the Client ID and Client secret Google shows. They stay in your keychain.',
+          done: configured && !wrongClient,
+          children: usable && (
+            <form
+              className="stack"
+              onSubmit={(event) => {
+                event.preventDefault();
+                auth.saveGoogleClient(clientId, clientSecret);
+                setClientSecret('');
+              }}
+            >
+              <Field label="Client ID">
+                <Input
+                  value={clientId}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={
+                    configured
+                      ? 'Saved; paste another to replace it'
+                      : '1234567890-abc123.apps.googleusercontent.com'
+                  }
+                  onChange={(event) => setClientId(event.target.value)}
+                />
+              </Field>
+              <Field label="Client secret">
+                <Input
+                  type="password"
+                  value={clientSecret}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => setClientSecret(event.target.value)}
+                />
+              </Field>
+              <div className="action-cluster">
+                <Button
+                  type="submit"
+                  className="small"
+                  aria-label="Save Google client"
+                  disabled={
+                    auth.locked || !clientId.trim() || !clientSecret.trim()
+                  }
+                >
+                  Save
+                </Button>
+                <span className="muted">or use a client file you have</span>
+                <SignInFileButton
+                  disabled={auth.locked}
+                  onFile={auth.importFile}
+                />
+              </div>
+            </form>
+          ),
+        },
+        {
           id: 'authenticate',
-          text: 'Sign in to Google in your browser. While your Google app is in Testing, Google asks you to sign in again every 7 days; publishing it in Audience stops that, and Google then warns that the app is unverified, which is fine for your own use.',
+          text: 'Sign in with Google in your browser, and allow Gmail and Calendar.',
           done: signedIn(state),
           children:
             usable &&
@@ -5282,26 +5340,6 @@ function GoogleAccount({
             ],
           },
         ]}
-      />
-      <SettingsItem
-        sub
-        label="Google sign-in file"
-        help={`The client file from your Google Cloud project: a Desktop app, or a Web application to sign in from other devices. Its location stays ${place.on}.`}
-        bind={false}
-        control={
-          <>
-            <span className="settings-folder-chip">
-              <FileKey size={14} aria-hidden />
-              <span>{configured ? 'File saved' : 'No file yet'}</span>
-            </span>
-            {usable && (
-              <SignInFileButton
-                disabled={auth.locked}
-                onFile={auth.importFile}
-              />
-            )}
-          </>
-        }
       />
     </AccountRow>
   );
