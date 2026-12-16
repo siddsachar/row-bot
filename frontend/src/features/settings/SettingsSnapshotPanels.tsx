@@ -4844,11 +4844,11 @@ function AccountRow({
   actions?: ReactNode;
   feedback?: ReactNode;
   guide: ConnectStep[];
-  /** Open the guide although the account is signed in (nothing else fixes it). */
+  /** Open the guide, and drop its "Done", although the account is signed in (nothing else fixes it). */
   guideOpen?: boolean;
   children?: ReactNode;
 }) {
-  const done = signedIn(state);
+  const done = signedIn(state) && !guideOpen;
   return (
     <div className="settings-account" data-setting-anchor={anchor}>
       <SettingsItem
@@ -4872,7 +4872,7 @@ function AccountRow({
         className="settings-group-disclosure settings-divided settings-account-guide"
         summary={`How to set up ${name}`}
         meta={`${done ? 'Done · ' : ''}${guide.length} steps`}
-        defaultOpen={!done || guideOpen}
+        defaultOpen={!done}
       >
         <ConnectSheet title={`Connect ${name}`} titleHidden steps={guide} />
       </Disclosure>
@@ -5277,7 +5277,7 @@ function GoogleAccount({
         {
           id: 'authenticate',
           text: 'Sign in with Google in your browser, and allow Gmail and Calendar.',
-          done: signedIn(state),
+          done: signedIn(state) && !ended,
           children:
             usable &&
             (auth.canSignIn ? (

@@ -587,4 +587,11 @@ it('says when Google ended a Testing client’s sign-in, and opens the guide (G1
     await screen.findByText(/Google ended this sign-in on .*after 7 days/),
   ).toBeVisible();
   expect(screen.getByRole('link', { name: /Open Quick setup/ })).toBeVisible();
+  // Signing in is to do again, not ticked off.
+  expect(
+    screen.getByText('How to set up Google').closest('.settings-account'),
+  ).not.toHaveTextContent('Done ·');
+  expect(
+    screen.getByText(/Sign in with Google in your browser/).closest('li'),
+  ).not.toHaveAttribute('data-done');
 });
