@@ -146,7 +146,7 @@ def read_document_queue(*, kind: str = "batches", batch_id: str | None = None,
             (SELECT count(*) FROM document_jobs j WHERE j.batch_id=b.id AND j.status='failed') failed_count,
             1 matched FROM document_batches b WHERE {where} ORDER BY b.created_at,b.id"""
 
-        def leave_out_removed(_conn, tables):
+        def leave_out_removed(_conn: Connection, tables: set[str]) -> str:
             # A batch whose every document was removed is no longer being added (S5): its rows stay for the
             # removal's history, but it doesn't list as Completed. A store without removals has none.
             if "document_removals" not in tables:
