@@ -836,6 +836,17 @@ button.genui-product-photo:focus-visible {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: opacity 120ms ease-out;
+}
+/* Until it's drawn, a photo stays out of sight (its alt still read), so the square shows no broken-image
+   mark or alt text, then fades in (S9). */
+.genui-product-photo[data-state='decoding'] img {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .genui-product-photo img {
+    transition: none;
+  }
 }
 .genui-product-body {
   display: grid;
@@ -917,8 +928,8 @@ button.genui-product-photo:focus-visible {
 .genui-gallery .genui-product-photo {
   width: min(100%, 72vh);
 }
-/* A photo shown takes its own shape; one still loading, or that couldn't be fetched, keeps the card's
-   square and its fill instead of an empty line. */
+/* A photo shown takes its own shape; one still loading, still decoding, or that couldn't be fetched,
+   keeps the card's square and its fill instead of an empty line (S9). */
 .genui-gallery .genui-product-photo:not([data-state]) {
   aspect-ratio: auto;
   background: transparent;

@@ -1717,6 +1717,10 @@ def create_router(
             session_id=str(body.client_session_id) if body.client_session_id else None,
             group_id=str(body.client_group_id) if body.client_group_id else None,
         )
+        from row_bot.application import live_updates
+
+        # Read under the revisions' own lock, so it never tears against a publish.
+        current.live_baseline = live_updates.live_updates.frame()
         security.rate(current, "query")
         discovery = await call(choices)
         local_owner = on_this_computer(context)
@@ -12926,8 +12930,15 @@ def create_router(
     # names and revisions only; clients read the state itself through the
     # APIs above. One stream per window, a long poll where a proxy holds the
     # stream back. Bursts within a tick reach a client as one frame.
+    def _with_baseline(frame: dict, current: Any) -> dict:
+        """A window's first frame, with where things stood as it signed in (same server process only)."""
+        baseline = current.live_baseline
+        if not baseline or baseline["epoch"] != frame["epoch"]:
+            return frame
+        return {**frame, "baseline": {"revision": baseline["revision"], "topics": baseline["topics"]}}
+
     @router.get("/live")
-    async def live(request: Request) -> StreamingResponse:
+    async def live(request: Request, baseline: bool = False) -> StreamingResponse:
         current = await session(request, lane="observation")
         security.enter_live(current)
         from row_bot.application import live_updates
@@ -12944,8 +12955,11 @@ def create_router(
                     security.session(await _context(request, reuse=True), current.id, current.csrf)
                     frame = live_updates.live_updates.frame()
                     if sent != (frame["epoch"], frame["revision"]):
+                        if baseline and sent is None:
+                            frame = _with_baseline(frame, current)
                         sent = (frame["epoch"], frame["revision"])
-                        yield "event: live\ndata: " + dto.LiveFrame.model_validate(frame).model_dump_json() + "\n\n"
+                        yield ("event: live\ndata: "
+                               + dto.LiveFrame.model_validate(frame).model_dump_json(exclude_unset=True) + "\n\n")
                         heartbeat = security.clock()
                     elif security.clock() - heartbeat >= 15:
                         yield ": heartbeat\n\n"
@@ -12964,7 +12978,7 @@ def create_router(
         )
 
     @router.get("/live/poll")
-    async def live_poll(request: Request, after: int = 0, epoch: str = "") -> JSONResponse:
+    async def live_poll(request: Request, after: int = 0, epoch: str = "", baseline: bool = False) -> JSONResponse:
         current = await session(request, lane="observation")
         if after < 0 or len(epoch) > 128:
             raise ProtocolError("invalid_command", 422)
@@ -12985,7 +12999,7 @@ def create_router(
             security.session(await _context(request), current.id, current.csrf)
         finally:
             security.leave_live(current)
-        return await respond(request, dto.LiveFrame, frame)
+        return await respond(request, dto.LiveFrame, _with_baseline(frame, current) if baseline else frame)
 
     @router.get("/choices")
     async def model_choices(request: Request) -> JSONResponse:

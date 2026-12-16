@@ -1,5 +1,5 @@
 {
- "fetched_at": "2026-12-12T01:17:40+00:00",
+ "fetched_at": "2026-12-14T20:10:32+00:00",
  "providers": {
   "alibaba": {
    "ZHIPU/GLM-5.2": {
@@ -2171,6 +2171,15 @@
     "tool_call": true,
     "vision": true
    },
+   "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "dphn/Dolphin-Mistral-24B-Venice-Edition": {
     "context": 128000,
     "output": [
@@ -2623,6 +2632,15 @@
    }
   },
   "minimax": {
+   "DeepSeek-Flash": {
+    "context": 1000000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "MiniMax-M2": {
     "context": 204800,
     "output": [
@@ -2696,6 +2714,15 @@
     "vision": true
    },
    "MiniMax-M4": {
+    "context": 1000000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "MiniMax-M4-Highspeed": {
     "context": 1000000,
     "output": [
      "text"
@@ -3080,7 +3107,7 @@
     "vision": false
    },
    "nvidia/ising-calibration-1.5-31b": {
-    "context": 262144,
+    "context": 131072,
     "output": [
      "text"
     ],
@@ -3134,7 +3161,7 @@
     "vision": false
    },
    "nvidia/nemotron-3.5-content-safety": {
-    "context": 128000,
+    "context": 131072,
     "output": [
      "text"
     ],
@@ -3605,42 +3632,6 @@
     "tool_call": true,
     "vision": true
    },
-   "gpt-5": {
-    "context": 400000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
-   "gpt-5-mini": {
-    "context": 400000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
-   "gpt-5-nano": {
-    "context": 400000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
-   "gpt-5-pro": {
-    "context": 400000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
    "gpt-5.1": {
     "context": 400000,
     "output": [
@@ -3794,6 +3785,15 @@
     "tool_call": true,
     "vision": true
    },
+   "gpt-6-luna-healthcare": {
+    "context": 1050000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "gpt-6-sol": {
     "context": 1050000,
     "output": [
@@ -3822,6 +3822,15 @@
     "vision": true
    },
    "gpt-6.1-terra": {
+    "context": 1050000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "gpt-6.1-terra-healthcare": {
     "context": 1050000,
     "output": [
      "text"
@@ -3875,6 +3884,15 @@
     "tool_call": true,
     "vision": true
    },
+   "gpt-6.3-astra-healthcare": {
+    "context": 1050000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
    "gpt-daybreak-blue-latest": {
     "context": 1050000,
     "output": [
@@ -3900,24 +3918,6 @@
     ],
     "reasoning": false,
     "tool_call": false,
-    "vision": true
-   },
-   "o3": {
-    "context": 200000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
-    "vision": true
-   },
-   "o3-pro": {
-    "context": 200000,
-    "output": [
-     "text"
-    ],
-    "reasoning": true,
-    "tool_call": true,
     "vision": true
    },
    "text-embedding-3-large": {
@@ -6267,6 +6267,15 @@
     "vision": true
    },
    "deepseek/deepseek-v4.1-flash-1017:tee": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "deepseek/deepseek-v4.1-flash-1214": {
     "context": 1048576,
     "output": [
      "text"
@@ -8849,6 +8858,15 @@
    },
    "z-ai/glm-5.3-prime": {
     "context": 1000000,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": false
+   },
+   "z-ai/glm-5.3:free": {
+    "context": 1048576,
     "output": [
      "text"
     ],
@@ -12213,6 +12231,15 @@
     "vision": true
    },
    "deepseek/deepseek-v4.1-flash-1017-ultrafast": {
+    "context": 1048576,
+    "output": [
+     "text"
+    ],
+    "reasoning": true,
+    "tool_call": true,
+    "vision": true
+   },
+   "deepseek/deepseek-v4.1-flash-1214": {
     "context": 1048576,
     "output": [
      "text"
