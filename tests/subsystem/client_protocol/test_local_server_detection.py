@@ -202,3 +202,71 @@ def test_the_known_ports_are_each_runtimes_usual_one_on_loopback():
     assert {(item.kind, item.port) for item in found.KNOWN} == {
         ("ollama", 11434), ("lmstudio", 1234), ("vllm", 8000), ("llama_cpp", 8080), ("llama_cpp", 8081)}
     assert found.HOST == "127.0.0.1"
+
+
+@pytest.fixture
+def in_docker(monkeypatch):
+    """Row-Bot's own container: Docker's name for the computer around it leads to the loopback fakes."""
+
+    import socket
+
+    resolve = socket.getaddrinfo
+    looked_up: list[str] = []
+
+    def docker_names(host, *args, **kwargs):
+        if host == "host.docker.internal":
+            looked_up.append(host)
+            host = "127.0.0.1"
+        return resolve(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", docker_names)
+    monkeypatch.setenv("ROW_BOT_CONTAINERIZED", "1")
+    monkeypatch.delenv("ROW_BOT_HOSTED_BY", raising=False)
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    return looked_up
+
+
+def test_in_docker_the_computer_that_runs_docker_is_asked_and_use_connects_there(servers, in_docker):
+    view = found.detect()
+
+    assert [server["base_url"] for server in view["servers"]] == [
+        f"http://host.docker.internal:{servers['ollama'].port}",
+        f"http://host.docker.internal:{servers['studio'].port}/v1"]
+    connected = found.connect("lmstudio", servers["studio"].port, "gemma-4")
+    assert len(connected["model_refs"]) == 2
+    assert found.detect()["servers"][1]["provider_id"] == connected["provider_id"]  # saved at the host's address
+
+
+def test_in_docker_ollama_is_on_the_computer_that_runs_docker_unless_ollama_host_says_otherwise(in_docker, monkeypatch):
+    from row_bot import models as runtime_models
+
+    assert runtime_models._ollama_base_url() == "http://host.docker.internal:11434"
+    monkeypatch.setenv("OLLAMA_HOST", "http://ollama:11434")
+    assert runtime_models._ollama_base_url() == "http://ollama:11434"
+
+
+def test_a_known_hosts_container_never_asks_the_computer_around_it(servers, in_docker, monkeypatch):
+    from row_bot import models as runtime_models
+
+    monkeypatch.setenv("ROW_BOT_HOSTED_BY", "pikapods")
+
+    view = found.detect()
+
+    assert view["servers"][0]["base_url"] == f"http://127.0.0.1:{servers['ollama'].port}"
+    assert runtime_models._ollama_base_url() == "http://127.0.0.1:11434"
+    assert in_docker == []
+
+
+def test_the_handshake_says_when_row_bot_runs_in_its_docker_container(monkeypatch):
+    monkeypatch.delenv("ROW_BOT_CONTAINERIZED", raising=False)
+    monkeypatch.delenv("ROW_BOT_HOSTED_BY", raising=False)
+    client, _, _ = client_app(remote=True)
+    with client:
+        data, _ = bootstrap(client)
+        assert "docker" not in data["application_capabilities"]
+        monkeypatch.setenv("ROW_BOT_CONTAINERIZED", "1")
+        data, _ = bootstrap(client)
+        assert "docker" in data["application_capabilities"]
+        monkeypatch.setenv("ROW_BOT_HOSTED_BY", "pikapods")
+        data, _ = bootstrap(client)
+        assert "docker" not in data["application_capabilities"]

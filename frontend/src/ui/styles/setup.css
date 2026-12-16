@@ -507,6 +507,9 @@
   color: var(--text-secondary);
   font-size: var(--text-14);
 }
+.first-run-steps > li {
+  min-width: 0;
+}
 .first-run-download {
   justify-self: start;
   gap: 8px;
@@ -530,9 +533,12 @@
   background: var(--surface);
 }
 .first-run-command code {
-  overflow-x: auto;
+  /* Wraps in its box, on a phone too: a scrolling box would need a keyboard
+     stop of its own, and the copy button copies the whole command. */
+  min-width: 0;
   font: var(--text-13) / 1.5 var(--font-mono);
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .first-run-models ul,
 .first-run-providers {
