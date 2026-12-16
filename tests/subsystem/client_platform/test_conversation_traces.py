@@ -464,6 +464,7 @@ _INVALID_ARGUMENTS = (
     _INVALID_ARGUMENTS,
     '{"ok": false, "error": "Each question needs a header. Fix the questions and call ask_person again."}',
     "Error: ask_persn is not a valid tool, try one of [ask_person, web_search].",
+    "There is no tool named ask_persn, and nothing ran. Did you mean ask_person(questions)?",
 ])
 def test_a_call_the_model_must_send_again_is_public_as_a_quiet_correction_never_its_error(result):
     """U11: the step list showed "Error invoking tool 'ask_person' with kwargs …" and red steps."""
