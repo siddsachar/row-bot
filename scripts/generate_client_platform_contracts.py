@@ -711,10 +711,34 @@ OPENED_BY_CLICK = (
 )
 
 
+# What a design's panel reads as it shows, beside its preview (OPENED_BY_CLICK): its editing state, palette,
+# lifecycle, controls, review, presentation and publication. The server counts each as a view; paced as
+# queries, a design opened again and again sends more than the server's view lane takes (429s).
+ARTIFACT_PANEL_READS = (
+    "/conversations/{conversation_id}/artifacts/{binding_id}/editing",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/palette",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/lifecycle",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/design-controls",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/design-review",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/presentation",
+    "/conversations/{conversation_id}/artifacts/{binding_id}/publication",
+)
+
+
+def _paths_pattern(listed: tuple[str, ...]) -> str:
+    """One regular expression for these routes, matching a path with or without its query."""
+    paths = [re.sub(r"\\\{[a-z_]+\\\}", "[^/?]+", re.escape(path)).replace("/", "\\/") for path in listed]
+    return "/^(?:" + "|".join(paths) + ")(?:\\?|$)/"
+
+
 def opened_by_click_pattern() -> str:
     """One regular expression for OPENED_BY_CLICK, matching a path with or without its query."""
-    paths = [re.sub(r"\\\{[a-z_]+\\\}", "[^/?]+", re.escape(path)).replace("/", "\\/") for path in OPENED_BY_CLICK]
-    return "/^(?:" + "|".join(paths) + ")(?:\\?|$)/"
+    return _paths_pattern(OPENED_BY_CLICK)
+
+
+def artifact_panel_pattern() -> str:
+    """One regular expression for ARTIFACT_PANEL_READS, matching a path with or without its query."""
+    return _paths_pattern(ARTIFACT_PANEL_READS)
 
 
 # Byte responses that carry synthesized speech for the browser to play.
@@ -838,17 +862,22 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // each of these as a view read too.)
   const view = /^\/conversations\/[^/?]+(?:\/(?:open|workspace|delegated|answer-state|goals|links))?(?:\?|$)/.test(path)
     || /^\/approvals\/[^/?]+(?:\?|$)/.test(path)
-    // A surface's values filled in on this computer, and the Home Board, are read as they are shown.
-    || method === 'POST' && /^\/conversations\/[^/]+\/surface-data$/.test(path)
     // A product card's facts and photos (J3), read as the card shows.
     || method === 'GET' && /^\/conversations\/[^/]+\/products\/prod-[0-9a-f]{10}$/.test(path)
+    // The Home Board, read as it is shown.
     || method === 'GET' && path === '/boards'
     // A guide Row-Bot cited, the rest of a reply, a memory, a file or a workflow's runs: what the
     // person's click opened in place (OPENED_BY_CLICK in the generator).
     || method === 'GET' && __OPENED_BY_CLICK__.test(path)
+    // What a design's panel reads as it shows: the server counts these as views too (ARTIFACT_PANEL_READS).
+    || method === 'GET' && __ARTIFACT_PANEL_READS__.test(path)
     // A sandbox's card in a chat reads its sandbox, and again while it starts (§5).
     || method === 'GET' && /^\/(?:deliveries\/[^/?]+|video-edits(?:\/[^/?]+)?|video-projects\/[^/?]+|pages\/page-[0-9a-f]{8}|monitor\/scheduled-posts|row-bot-sandboxes)(?:\?|$)/.test(path)
     || method === 'GET' && /^(?:\/conversations\/[^/?]+)?\/buddy(?:\/packs(?:\/[^/?]+)?)?(?:\?|$)/.test(path);
+  // Reads sent as a POST, read as they show: a surface's values filled in on this computer, and the
+  // composer's state (its slash commands, what the draft can do). The server counts them as views, so they
+  // are paced as views, not as commands in the mutation lane.
+  const viewPost = method === 'POST' && /^\/conversations\/[^/]+\/(?:surface-data|composer\/query)$/.test(path);
   // Following a computer-use session (about once a second) is observation.
   const observation = path.startsWith('/events') || path.startsWith('/live') || /^\/conversations\/[^/]+\/subscriptions$/.test(path) || /^\/subscriptions\/[^/]+$/.test(path)
     || method === 'GET' && /^\/conversations\/[^/]+\/computer(?:\/preview)?(?:\?|$)/.test(path);
@@ -869,7 +898,7 @@ async function pace(proof: SessionProof | undefined, path: string, method: strin
   // once as a page opens, so they have their own lane and never hold up a card's read. The server counts
   // them in the same lane, so what the client lets through it also answers.
   const media = method === 'GET' && /^(?:\/attachments\/[^/?]+(?:\/(?:thumbnail|webm))?|\/video-projects\/[^/?]+\/scenes\/[^/?]+\/frame|\/conversations\/[^/?]+\/(?:products\/[^/?]+\/images\/\d+|artifacts\/[^/?]+\/assets\/[^/?]+\/thumbnail)|(?:\/conversations\/[^/?]+)?\/buddy\/packs\/[^/?]+\/media\/[^/?]+)(?:\?|$)/.test(path);
-  const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
+  const lane = terminal ? 'terminal' : observation ? 'observation' : media ? 'media' : viewPost ? 'view' : method === 'GET' ? (view ? 'view' : 'query') : 'mutation';
   let lanes = budgets.get(proof);
   if (!lanes) { lanes = new Map(); budgets.set(proof, lanes); }
   const [capacity, rate] = lane === 'terminal' ? [200, 100] : lane === 'query' ? [20, 2] : lane === 'view' ? [50, 4] : lane === 'media' ? [100, 20] : lane === 'observation' ? [100, 10] : [8, 1];
@@ -2146,9 +2175,9 @@ export const poll = (base: string, proof: SessionProof, subscription_id: string,
   jsonRequest(base, '/events/poll' + query({subscription_id,cursor,notices_after:notices?.after,notices_epoch:notices?.epoch}), 'EventPage', proof, 'GET', undefined, undefined, signal);
 export const getNotices = (base: string, proof: SessionProof, notices?: NoticePosition, signal?: AbortSignal): Promise<NoticePage> =>
   jsonRequest(base, '/notices' + query({after:notices?.after,epoch:notices?.epoch}), 'NoticePage', proof, 'GET', undefined, undefined, signal);
-/** App-wide live updates (B407), long-polled: the frame once its revision passes `after` (or after 25 s). */
+/** App-wide live updates (B407), long-polled: the frame once its revision passes `after` (or after 25 s). A first poll asks for the baseline. */
 export const pollLive = (base: string, proof: SessionProof, position?: {after: number; epoch: string}, signal?: AbortSignal): Promise<LiveFrame> =>
-  jsonRequest(base, '/live/poll' + query({after:position?.after,epoch:position?.epoch}), 'LiveFrame', proof, 'GET', undefined, undefined, signal);
+  jsonRequest(base, '/live/poll' + query({after:position?.after,epoch:position?.epoch,baseline:position ? undefined : 1}), 'LiveFrame', proof, 'GET', undefined, undefined, signal);
 export const acknowledge = (base: string, proof: SessionProof, subscription: string, cursor: string, signal?: AbortSignal): Promise<Acknowledged> =>
   jsonRequest(base, `/subscriptions/${id(subscription)}/ack`, 'Acknowledged', proof, 'PUT', {cursor}, undefined, signal);
 export const unsubscribe = (base: string, proof: SessionProof, subscription: string, signal?: AbortSignal, keepalive = false): Promise<Unsubscribed> =>
@@ -2279,7 +2308,7 @@ export async function* observeEvents(base: string, proof: SessionProof, subscrip
 /** App-wide live updates (B407): which background state changed, as topic revisions only. */
 export async function* observeLive(base: string, proof: SessionProof, signal?: AbortSignal): AsyncGenerator<LiveFrame> {
   signal?.throwIfAborted();
-  const response = await fetch(`${base}/api/v1/live`, {
+  const response = await fetch(`${base}/api/v1/live?baseline=1`, {
     credentials: 'same-origin', cache: 'no-store', headers: proofHeaders(proof), signal,
   });
   if (!response.ok) throw validateWire<Problem>('Problem', await response.json());
@@ -2441,7 +2470,8 @@ export async function sendApprovalCommand(base: string, approval: string, comman
   if (!isCommand(command) || command.type !== 'approval.resolve') throw new Error('invalid_command');
   return jsonRequest(base, `/approvals/${id(approval)}/commands`, 'CommandReceipt', proof, 'POST', command, key, signal);
 }
-'''.strip().replace("__OPENED_BY_CLICK__", opened_by_click_pattern()))
+'''.strip().replace("__OPENED_BY_CLICK__", opened_by_click_pattern())
+          .replace("__ARTIFACT_PANEL_READS__", artifact_panel_pattern()))
     return "\n".join(lines) + "\n"
 
 
@@ -2535,6 +2565,10 @@ def outputs() -> dict[Path, str]:
         elif suffix in {"/notices", "/live/poll"}:
             query_parameters = [("after", False, {"type": "integer", "minimum": 0}),
                                 ("epoch", False, {"type": "string", "maxLength": 128})]
+            if suffix == "/live/poll":
+                query_parameters.append(("baseline", False, {"type": "boolean"}))
+        elif suffix == "/live":
+            query_parameters = [("baseline", False, {"type": "boolean"})]
         elif suffix.endswith("/chunks"):
             query_parameters = [("offset", True, {"type": "integer", "minimum": 0, "maximum": 26214400})]
         elif suffix == "/uploads":
@@ -2584,10 +2618,12 @@ def outputs() -> dict[Path, str]:
             operation["description"] = "SSE domain data validates Event; snapshot_required data validates StreamReset; notice data validates NoticeFrame. IDs are signed cursors; notice frames carry none."
         if suffix == "/live":
             operation["description"] = ("SSE live data validates LiveFrame: topic names and revisions only, never content. "
-                                        "The first frame is sent at once; later frames when a revision moves on (bursts coalesce).")
+                                        "The first frame is sent at once; later frames when a revision moves on (bursts coalesce). "
+                                        "With `baseline`, the first frame also carries the revisions as the window signed in.")
         if suffix == "/live/poll":
             operation["description"] = ("Long poll: answers with the LiveFrame once its revision passes `after` (at once for "
-                                        "another epoch), or after 25 seconds.")
+                                        "another epoch), or after 25 seconds. With `baseline`, it also carries the "
+                                        "revisions as the window signed in.")
         if suffix == "/documents/uploads/commands":
             operation["requestBody"] = {"required": True, "content": {
                 "application/vnd.row-bot.document-upload-v1": {"schema": {"type": "string", "format": "binary",

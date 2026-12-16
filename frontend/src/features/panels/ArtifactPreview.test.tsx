@@ -1905,6 +1905,40 @@ function reviewWith(count: number): DesignSessionOwner['review'] {
   }));
 }
 
+it('a closed panel ends its page check, so none waits on for a panel that is gone', async () => {
+  const signals: AbortSignal[] = [];
+  const review = vi.fn<DesignSessionOwner['review']>(
+    (_scope, _options, signal) => {
+      signals.push(signal);
+      // Waits its turn, as a check behind other reads does.
+      return new Promise(() => undefined);
+    },
+  );
+  const view = await act(async () =>
+    render(
+      <ArtifactPreview
+        resourceId="deck-a"
+        resourceRevision="resource-1"
+        visible
+        load={vi.fn(async () => snapshot())}
+        loadEditing={vi.fn(async () => editing())}
+        edit={vi.fn()}
+        design={{
+          session: designSession(
+            vi.fn(async () => designControls()),
+            review,
+          ),
+          onDraftText: vi.fn(),
+        }}
+      />,
+    ),
+  );
+  await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
+  expect(signals[0]!.aborted).toBe(false);
+  view.unmount();
+  expect(signals[0]!.aborted).toBe(true);
+});
+
 it('groups the toolbar, and Review and Versions open from it beside the three inspector tabs (B247)', async () => {
   const user = userEvent.setup();
   const review = reviewWith(2);

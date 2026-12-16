@@ -12,7 +12,7 @@ The Row-Bot user guide: install, first steps, everyday use, settings, connection
 
 Row-Bot is a personal AI assistant that runs on your own computer. It chats, remembers what matters to you, works with your documents and apps, browses the web and uses the apps on your computer while you watch, runs workflows on a schedule, and makes designs and code. Your data stays on your machine, and you choose which models it uses, from a free local model to the ChatGPT, Claude or Grok plan you already have. Use it on your desktop, from your phone, or as a private server.
 
-These pages describe Row-Bot 5.5.0.
+These pages describe Row-Bot 5.5.1.
 
 ## Start Here
 
@@ -325,7 +325,7 @@ Your server has no graphics card, so it can't run chat models itself. To use mod
 Opening your Row-Bot's address on another device isn't enough: Row-Bot doesn't know that browser yet. Sign the new device in from one that's already signed in:
 
 - **After your first answer,** a card in that chat offers **Add Row-Bot to your phone**. On a computer, choose **Show the code** and scan it with your phone's camera. The phone signs in once and stays signed in.
-- **Any time later,** open **Settings › Devices & remote access** and choose **Connect a phone or computer**. **Copy link** gives the same one-time sign-in as a link, for a device without a camera.
+- **Any time later,** open **Settings › Devices & remote access** and, under **Connect a phone or computer**, choose **Connect**. **Copy link** gives the same one-time sign-in as a link, for a device without a camera.
 
 Then add Row-Bot to your phone's home screen, so it opens like an app:
 
@@ -804,7 +804,7 @@ Connect Ollama, llama.cpp, vLLM or LM Studio as a custom endpoint, and reach a m
 
 # Use Your Own Model Server
 
-Row-Bot can use models that run on a computer you control, such as a desktop with a good graphics card, through a **custom endpoint**. Row-Bot talks to it the way it talks to OpenAI, through the server's OpenAI-compatible API. Ollama, llama.cpp (`llama-server`), vLLM and LM Studio all have one, and so do LocalAI, LiteLLM, SGLang and oMLX.
+Row-Bot can use models that run on a computer you control, such as a desktop with a good graphics card, through a **custom endpoint**. Row-Bot talks to it the way it talks to OpenAI, through the server's OpenAI-compatible API. Ollama, llama.cpp (`llama-server`), vLLM and LM Studio all have one, and so do LocalAI, LiteLLM, SGLang, oMLX and Rapid-MLX.
 
 On this page, **your model server** is the computer that runs the models. **Your Row-Bot** may run somewhere else: the desktop app on a laptop, Docker on a home server, or a hosted Row-Bot on the internet.
 
@@ -880,6 +880,11 @@ vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --max-model-len 32768 --ap
 - Start the LiteLLM proxy with your models in its config file (`litellm --config config.yaml`). It listens on port 4000. **Base URL:** `http://127.0.0.1:4000/v1`. **Server type:** **LiteLLM**.
 - Turn on **API key required** and paste the proxy's key: its master key, or a virtual key you made for Row-Bot. It is not the key of a provider behind the proxy; those stay in LiteLLM's config.
 - The model picker lists the model names from LiteLLM's config.
+
+### Rapid-MLX and oMLX
+
+- Choose **Rapid-MLX** for a Rapid-MLX server, which runs on an Apple Silicon Mac and starts with `rapid-mlx serve <model>` (usual base URL `http://localhost:8000/v1`), or **oMLX** for the oMLX server. The Rapid-MLX profile sends messages as OpenAI content parts, so images reach vision models; the oMLX profile sends plain text.
+- Turn on **API key required** if you started Rapid-MLX with `--api-key`. Rapid-MLX sets the model's context size on the server.
 
 ## Reach It From Anywhere
 
@@ -1280,7 +1285,7 @@ If you keep skipping one kind, Row-Bot quiets it by itself and says so in **Your
 - what it dropped and why, such as **Dropped: Team lunch was cancelled**;
 - what it plans to do, such as a brief for your 14:00, with **Take over** (opens a chat with the work so far) and **Cancel**.
 
-Expand an entry to see what changed, what happened to each candidate, and what went to your main model. The filter above the list shows **All**, **Shown**, **Silent** or **Planned**. The page's **⋯ › Clear activity…** deletes the log.
+Under **All**, checks in a row with nothing shown between them read as one line, such as **Checked workflows: nothing new · 34 checks since 2:00 PM** (or **34 checks since 2:00 PM, nothing shown** when they found different things); open it to see each check with its time. Expand an entry to see what changed, what happened to each candidate, and what went to your main model. The filter above the list shows **All**, **Shown**, **Silent** or **Planned**. The page's **⋯ › Clear activity…** deletes the log.
 
 ## Turn It Down Or Off
 
@@ -2129,7 +2134,7 @@ Row-Bot can answer questions about itself in the chat: how to do something, wher
 
 Ask in your own words, such as "how do I turn off install stats?" or "where do I change the Dream Cycle hours?". Row-Bot searches its guides and answers in steps:
 
-- Each setting it names is a chip, such as **Preferences › Dream Cycle**. Select it to open that row in Settings, highlighted, just as **Find a setting** does.
+- Each setting it names is a chip, such as **Memory › Dream Cycle**. Select it to open that row in Settings, highlighted, just as **Find a setting** does.
 - The guide it used is a chip too. Select it to read that guide in a sheet beside the chat (from the bottom on a phone), opened at the section it cited. **Open on row-bot.ai** opens the same page on the web.
 - If the guides don't cover something, Row-Bot says so instead of guessing.
 
@@ -2142,11 +2147,24 @@ For some settings Row-Bot offers to make the change for you. It checks the value
 - **Hands-off**: it makes the change and records it.
 - **Block**: it changes nothing.
 
-Row-Bot can change your models (main, vision, image and video), the reading limit, its name and personality, **Learn new skills**, the Dream Cycle and its hours, **Live captions**, **Log detail**, which skills are available or pinned, and which tools are on.
+Row-Bot can change:
+
+- Your models: main, vision, image and video, and the reading limit. If you name a model you haven't starred yet, from a provider you've connected, Row-Bot stars it as part of the change. The card says when a model costs money: billed to your key, from your credits, or counted against your plan.
+- This chat: its model, how hard it thinks, and a stricter approval level (**Ask** or **Block**). Only you make a chat's level looser, in its menu. A change shows in the chat's controls at once and holds from your next message.
+- Its name and personality, **Learn new skills**, the Dream Cycle and its hours, and where Row-Bot opens.
+- The look: light or dark, the colour theme, density and **Reduce transparency**. Every open Row-Bot window shows the change at once.
+- Voice: who listens when you **Talk**, who speaks the replies, the read-aloud voice and speed, your language, **When you pause**, **Push to talk**, the wake word and **Live captions**.
+- **Log detail**, the update channel, which skills are available or pinned, and which tools are on, **Memory** included.
+
+It can also pause **Learning** or turn it off, and open the log folder.
+
+To use a provider you haven't connected, Row-Bot shows a **Connect** card. It opens that provider in **Settings › Models**, where you add its key or sign in. Your key never appears in the chat. Once it's connected, tell Row-Bot to carry on, or press **Not now** to go on without it.
+
+Row-Bot can also download what something needs, when you ask: what **Talk**, dictation and spoken replies need ("set up voice"), a faster speech model for **Talk**, its own browser, the search model for documents and memory, or a model to run on this computer ("download the recommended local model"). Its card says what it downloads, how big it is and where it comes from. Only you approve a download, at every approval level, **Hands-off** included. Undo doesn't remove a download; remove it in Settings.
 
 After a change, its card in the chat offers **Undo**. Undo puts the old value back at once, with nothing to approve. If the setting has changed again since, Undo leaves it alone and says so. You can also ask Row-Bot to change it back.
 
-Some settings stay yours alone. Row-Bot shows where they are but never changes them: approval levels, keys and sign-ins, devices and remote access, install stats, Learning, access to Row-Bot's data folder, updates, the workspace folder, appearance, anything that downloads or installs, and anything that deletes.
+Some settings stay yours alone. Row-Bot shows where they are but never changes them: approval levels (apart from making a chat stricter), keys and sign-ins, devices and remote access, install stats, resuming or turning on **Learning** and what it learns from, access to Row-Bot's data folder, the workspace folder, other downloads and installs, and anything that deletes. Updates have their own steps: Row-Bot checks for one and installs it when you approve.
 
 ## What's Wrong?
 
@@ -2162,7 +2180,7 @@ Type **/status** in the composer for a short summary: the version and any update
 
 ## In Chat Apps
 
-In Telegram, Slack and other chat apps, Row-Bot writes settings as words, such as "Dream Cycle (Settings › Preferences)", and guides as their page on row-bot.ai.
+In Telegram, Slack and other chat apps, Row-Bot writes settings as words, such as "Dream Cycle (Settings › Memory)", and guides as their page on row-bot.ai.
 
 ## Progressive Tools And Skills
 
@@ -2205,7 +2223,7 @@ Use **Row-Bot Status** inside a child run when you need to distinguish globally 
 
 ## Auto And Compatibility Modes
 
-Open **Settings → Tools → How tools are offered**:
+Open **Settings → Tools**, then **Advanced** at the end of the page (**How tools are offered**):
 
 - **Only the ones a request needs (recommended)** keeps the prompt compact and discovers enabled external integrations as needed.
 - **All of them, every time** is the eager compatibility mode. It sends every enabled external tool schema that survives the same provider and policy filters, which can use substantially more model context.
@@ -2259,7 +2277,7 @@ To use a profile in an existing conversation, choose it from the composer's **+ 
 
 A goal is useful when work needs more than one turn. Set it from the conversation's details card: choose **Set a goal**, describe **What should this conversation achieve?**, and choose **Start goal**. Row-Bot starts at once and keeps going turn after turn; it stops for approvals and when it needs you.
 
-- **No turn limit by default.** Overnight and multi-day goals keep going while they make progress. Set an optional **Turn limit** or **Time limit (hours)** when you want one. A default turn limit for new goals is in Settings › Models › Limits for long work.
+- **No turn limit by default.** Overnight and multi-day goals keep going while they make progress. Set an optional **Turn limit** or **Time limit (hours)** when you want one. A default turn limit for new goals is in Settings › Models › Limits › Limits for long work.
 - **Smart stop.** Row-Bot pauses the goal and says why when it stops making progress (no progress in the last 2 turns) or the same step fails 3 times. When a provider's usage limit stops a turn, the goal waits and continues by itself once the limit resets, if the provider says when.
 - **Checked every turn.** After each turn Row-Bot checks the goal's progress. If it can't check it 2 times in a row, for example because the model it uses is unavailable, the goal pauses instead of going on unchecked, and you get a notification. **Resume** tries again.
 - **Pauses when Row-Bot closes.** Goals that were working come back paused the next time you open Row-Bot, with one notice, such as "2 goals paused when Row-Bot closed". Choose **Resume** on a goal, in its conversation, to continue from its last saved turn. A goal waiting for your approval keeps waiting. A restart Row-Bot makes itself (installing an update) lets them continue by themselves.
@@ -2292,7 +2310,7 @@ A completed agent's result is evidence for the parent, not automatic permission 
 
 For coding work, a parent can assign an agent to an existing local folder. Row-Bot registers that folder as the agent's code folder and applies writer ownership to the resolved folder, not merely the process working directory. Agents assigned to distinct folders or worktrees can write in parallel; writers targeting the same folder wait and run serially.
 
-New runs also receive a checkpointed work budget with no step limit to set: a run goes on while it makes progress. Settings › Models › **Limits for long work** shows helper levels, helpers at a time, and the optional helper time limit. Extra agents wait in a first-in, first-out queue when capacity is full; changing a setting affects new runs, not work already in progress.
+New runs also receive a checkpointed work budget with no step limit to set: a run goes on while it makes progress. Settings › Models › **Limits** › **Limits for long work** shows helper levels, helpers at a time, and the optional helper time limit. Extra agents wait in a first-in, first-out queue when capacity is full; changing a setting affects new runs, not work already in progress.
 
 If a run appears stuck, open its conversation to read its last update before stopping it. If several agents edit the same resource, give them distinct folders or worktrees, narrow their ownership, or run them sequentially. Keep consequential final actions with the parent and a human approval point.
 
@@ -2602,7 +2620,7 @@ For the relationship between thread history, memory, documents, the graph, Wiki 
 ## Where To Find It
 
 - **Home › Knowledge** is where you see and manage memories.
-- **Settings › Memory** turns memory on or off, shows graph health, configures the [Wiki Vault](/docs/knowledge/wiki-vault), and holds **Delete all knowledge**.
+- **Settings › Memory** turns memory on or off, shows graph health, configures the [Wiki Vault](/docs/knowledge/wiki-vault), and holds **Delete all memories**.
 - **Settings › Documents** configures document search and its embedding model.
 
 ## Views
@@ -2629,7 +2647,7 @@ Select several memories to delete them together, up to 100 at a time. Use **Add 
 
 ## Dream Cycle
 
-Dream Cycle tidies memory overnight: it merges duplicates, enriches thin memories and infers missing links. Turn it on and choose its hours in **Settings › Preferences › Overnight tidy-up**. **Run Dream Cycle** on the Knowledge tab reviews what it would do and runs it now after you confirm. Its history is in [Monitor](/docs/monitor/).
+Dream Cycle tidies memory overnight: it merges duplicates, enriches thin memories and infers missing links. Turn it on and choose its hours in **Settings › Memory › Overnight tidy-up**. **Run Dream Cycle** on the Knowledge tab reviews what it would do and runs it now after you confirm. Its history is in [Monitor](/docs/monitor/).
 
 ## Common Workflow
 
@@ -2664,8 +2682,8 @@ Wiki Vault writes your memories and their connections as linked Markdown article
 ## Configure The Vault
 
 1. Open **Settings › Memory** and find **Wiki vault**.
-2. Turn on **Enable Wiki Vault** and choose the vault folder with **Browse**. Choosing a folder needs the Row-Bot desktop app; pick a folder separate from application code and important personal notes while you test.
-3. Save the configuration, then use **Rebuild managed wiki files** to write every article.
+2. Turn on **Publish to a wiki vault** and choose the vault folder with **Choose…** (**Change…** once one is set). Choosing a folder needs the Row-Bot desktop app; pick a folder separate from application code and important personal notes while you test.
+3. Choose **Use selected vault**, then **⋯ › Rebuild vault files** to write every article. **⋯ › Open vault folder** opens it, and **⋯ › Check vault sync** reads it again without changing anything.
 4. Open the articles in your editor and check links, titles and source notes.
 
 Articles have readable names: a memory called "Garden plan" becomes `Garden plan.md` in the folder for its type. When two memories share a name, or a note of your own already uses it, Row-Bot adds a short code to the new file name instead of overwriting anything. A renamed memory's article is renamed with it.
@@ -2685,7 +2703,8 @@ The vault is local, but it is deliberately easy to open in other software or syn
 ## Troubleshooting
 
 - If articles are missing, check that memory is on and the vault folder reads **Available**, then rebuild.
-- If **Browse** opens no folder picker, use the Row-Bot desktop app; a browser can't choose folders on this computer.
+- If **Choose…** opens no folder picker, use the Row-Bot desktop app; a browser can't choose folders on this computer.
+- If the status says to choose the folder again, choose the same folder with **Change…**: Row-Bot reads only a folder chosen in the desktop app, and choosing the same one again is enough.
 - If links duplicate, run Knowledge repair before rebuilding the vault.
 - If private material appears, correct or remove its source memory, rebuild, and review the destination before sharing.
 
@@ -2771,7 +2790,7 @@ Learning is on from the start. Home says so once, "Row-Bot learns from your corr
 | Recording your own chats, workflows and goals, on this computer | **Also learn from the last 30 days of chats** |
 | **Teach**, and noticing when you correct, stop or retry a reply | **Try experimental learning**: practice tasks, the quick question and comparing ways of learning |
 | Each night, finding what to improve, drafting changes, testing them and asking you first | **Train during quiet hours**: a personal model, which asks before it downloads anything |
-| **Create skills while chatting** | |
+| **Create skills while chatting**, in Settings › Skills | |
 
 Learning's own model calls use your default model, up to the **Monthly limit** (2M tokens unless you change it), and only on nights with something to fix. Local models don't count. To stop all of it, switch off **Learning** in Settings › Learning.
 
@@ -2783,7 +2802,7 @@ Learning's own model calls use your default model, up to the **Monthly limit** (
    - **Learn from**: **My chats**, **Workflows and goals**, and **Also learn from the last 30 days of chats**.
    - **Using changes**: **Ask me first** (the default) or **Use changes that pass their tests**. New personal-model versions always ask.
    - **Spending**: Learning uses your default model to find and test improvements. **Monthly limit** caps how many of its tokens Learning uses each month; it's 2M tokens unless you change it. Local models don't count.
-   - **When**: quiet hours, shared with Dream Cycle. **Change** opens their hours in Settings › Preferences.
+   - **When**: quiet hours, shared with Dream Cycle. **Change** opens their hours in Settings › Memory.
 3. Choose **Turn on Learning**. Nothing downloads: a personal model is set up on its own, in [Personal Model](/docs/learning/personal-model#get-it-started).
 4. A notice says "Learning is on." with **Open Learning**, and a **Learning** tab appears in Home.
 
@@ -3564,6 +3583,8 @@ Computer use is off by default. It works in Row-Bot on this computer: in a chat,
 4. On a Mac, allow Row-Bot in **Accessibility** and **Screen Recording** (the buttons open them), then choose **Check setup**.
 5. Turn on **Computer use**. **Test with Calculator** opens Calculator and takes a picture of it to show it works.
 
+If you ask Row-Bot to use an app before computer use is set up, the chat shows these same steps on a card. Only you press them, at any approval level, Hands-off included. Once it's ready, the chat carries on with your request.
+
 **Use your own Cua Driver** accepts a separately reviewed copy after a version check; **Remove Cua Driver** deletes Row-Bot's copy and turns computer use off.
 
 ## What You See
@@ -3630,7 +3651,7 @@ Choose **Home**, then the **Monitor** tab. When something needs you, the sidebar
 Row-Bot keeps the last result of every check, with its time, so the tiles stay current when you switch tabs or restart the app.
 
 - **Checks on this computer** (disk space, databases, the scheduler, memory extraction, Dream Cycle, the search index, documents, the wiki vault, channels and the chosen model) run by themselves at start-up and every 15 minutes. They make no network requests.
-- **Connection checks** contact your model providers, accounts and the internet. They run once an hour while **Check connections every hour** is on, and whenever you choose **Run diagnosis**. Turn the switch off to run them only when you ask.
+- **Connection checks** contact your model providers, accounts and the internet. They run once an hour while **Check connections every hour** is on in Settings › System › Privacy, and whenever you choose **Run diagnosis**. Turn the switch off to run them only when you ask; Monitor's **Hourly connection checks** row says which and opens it.
 - A check that turns red raises the sidebar's attention indicator and appears in Overview's **Needs you**.
 
 ## Needs Attention And Fixes
@@ -3668,7 +3689,7 @@ Six tiles summarise the areas Row-Bot depends on: **Model runtime**, **Apps**, *
 
 ## Logs
 
-**Logs** shows Row-Bot's local log. Filter by level, **Search logs**, **Follow** new lines, **Collapse repeats**, and **Copy** the visible lines.
+**Logs** shows Row-Bot's local log. It opens on **Problems** (warnings and errors); **All** shows every line. Filter by level, **Search logs**, **Follow** new lines, **Collapse repeats**, and **Copy** the visible lines.
 
 ## Common Workflow
 
@@ -3685,8 +3706,8 @@ Check results, logs and maintenance history are local Row-Bot data. Logs may inc
 ## Troubleshooting
 
 - If a tile shows **Checking…**, the first checks are still running.
-- If a connection check is old, choose **Run diagnosis** or turn on **Check connections every hour**.
-- If Dream Cycle never runs, turn it on in **Settings › Preferences › Overnight tidy-up**.
+- If a connection check is old, choose **Run diagnosis** or turn on **Check connections every hour** in Settings › System › Privacy.
+- If Dream Cycle never runs, turn it on in **Settings › Memory › Overnight tidy-up**.
 - If a channel keeps stopping, open its app in **Settings › Apps** (such as **Apps › Telegram**), choose **Open**, and check its credentials before restarting it.
 
 ## Home: Insights
@@ -3760,7 +3781,7 @@ On a phone, Row-Bot's Browser pane and pages fill the screen, with **Back** to t
 
 ## Connect A Phone
 
-1. On the computer running Row-Bot, open **Settings › Devices & remote access** and choose **Connect a phone or computer**. The command palette finds it as "phone".
+1. On the computer running Row-Bot, open **Settings › Devices & remote access** and, under **Connect a phone or computer**, choose **Connect**. The command palette finds it as "phone".
 2. Choose **How will it reach this computer?**: **Tailscale** (private and encrypted, recommended), **Same Wi-Fi** (at home or the office, over HTTP), **Internet** (from anywhere, through your public link), or another address you set up yourself.
 3. Choose how long it should **Stay signed in**: **30 days** or **12 hours**.
 4. **Scan the code** with the phone's camera, or open the shown address on it.
@@ -3882,7 +3903,7 @@ Wiki Vault writes a readable view of selected graph material. The graph remains 
 ## Configure And Review It
 
 - Review memories in [Knowledge](/docs/knowledge/) (Home › Knowledge) and investigate changes in [Monitor](/docs/monitor/).
-- Turn memory on or off, check graph health and configure Wiki output in [Memory Settings](/docs/settings/knowledge); Dream Cycle's hours are in Settings › Preferences, and Learning uses the same hours.
+- Turn memory on or off, check graph health and configure Wiki output in [Memory Settings](/docs/settings/knowledge); Dream Cycle's hours are there too, and Learning uses the same hours.
 - Review the lessons Learning uses in [Lessons](/docs/learning/lessons), and set Learning up in [Learning Settings](/docs/settings/learning).
 - Configure indexed files in [Documents Settings](/docs/settings/documents).
 - Set up the export folder in [Wiki Vault](/docs/knowledge/wiki-vault) and correct mistakes with [Provenance And Repair](/docs/knowledge/provenance-repair).
@@ -4024,13 +4045,13 @@ Open it with **Settings** at the bottom of the sidebar. The pages are grouped do
 
 | Group | Page | What it changes |
 | --- | --- | --- |
-| **General** | [Preferences](/docs/settings/preferences) | The assistant's name and personality, how Row-Bot opens, and the overnight Dream Cycle. |
+| **General** | [Preferences](/docs/settings/preferences) | The assistant's name and personality, and how Row-Bot opens. |
 | | [Appearance](/docs/settings/preferences#appearance) | Theme, accent colour, density and transparency on this device, and panel sizes. |
 | | [Buddy](/docs/settings/buddy) | Your companion's look, personality and motion, and the desktop overlay. |
 | | [Learning](/docs/settings/learning) | Learning on or off, what it learns from, how changes are used, its monthly limit, the personal model, creating skills while chatting, and learning data. |
 | **Models** | [Models](/docs/settings/models) | The main model and the models for Vision, Image and Video, your starred models, the connected providers ([how to connect each](/docs/settings/providers)), limits for long work, and the catalog. |
 | | [Voice](/docs/settings/voice) | Talk, dictation and read-aloud. |
-| **Knowledge** | [Memory](/docs/settings/knowledge) | Remembering on or off, graph health and the wiki vault. Memories themselves live in Home › Knowledge. |
+| **Knowledge** | [Memory](/docs/settings/knowledge) | Remembering on or off, the overnight Dream Cycle, graph health and the wiki vault. Memories themselves live in Home › Knowledge. |
 | | [Documents](/docs/settings/documents) | Files Row-Bot can search, and where search runs. |
 | | [Tracker](/docs/settings/tracker) | Habits, symptoms and health events you track. |
 | **Capabilities** | [Tools](/docs/settings/tools) | Capability loading, search tools, built-in tools and custom tools. |
@@ -4067,11 +4088,11 @@ Credentials belong in Providers or in an app's setup in Apps (accounts and chann
 
 Route: /docs/settings/preferences
 
-Set the assistant's name and personality, how Row-Bot opens, the overnight Dream Cycle, and this device's appearance.
+Set the assistant's name and personality, how Row-Bot opens, and this device's appearance.
 
 # Settings: Preferences
 
-Preferences are personal choices: how Row-Bot introduces itself, how it opens, and when it tidies memory overnight. **Appearance**, the page after it in the **General** group, sets how Row-Bot looks on this device.
+Preferences are personal choices: how Row-Bot introduces itself and how it opens. **Appearance**, the page after it in the **General** group, sets how Row-Bot looks on this device.
 
 ## Where To Find It
 
@@ -4082,7 +4103,7 @@ Open **Settings**, then choose **Preferences** in the **General** group, or sear
 - **Name** is the assistant's name.
 - **Personality** sets the assistant's default tone; a preview shows how it sounds.
 
-**Learn new skills** is now **Create skills while chatting**, in [Settings › Learning](/docs/settings/learning#while-chatting). It works with Learning on or off.
+**Learn new skills** is now **Create skills while chatting**, in [Settings › Skills](/docs/settings/skills#while-chatting). It works with Learning on or off.
 
 ## Opening Row-Bot
 
@@ -4090,7 +4111,7 @@ Open **Settings**, then choose **Preferences** in the **General** group, or sear
 
 ## Overnight Tidy-Up
 
-**Dream Cycle** tidies memory while you are away: it merges duplicates, enriches thin memories and infers missing links. Choose the **Hours** it may run (start and end hour). [Learning](/docs/learning/) works in the same hours. Its runs appear in Monitor's **History**, and Home › Knowledge can run it at any time.
+**Dream Cycle** is on [Settings › Memory](/docs/settings/knowledge#overnight-tidy-up), with Review memory. The **Dream Cycle** row here opens it.
 
 ## Appearance
 
@@ -4107,7 +4128,7 @@ A preview shows the result as you choose. In the command palette, "dark mode", "
 ## What Moved
 
 - **Updates** (background downloads, Restart to update, Repair and the update channel) is its own page in the **System** group. See [Updates](/docs/operations/updates).
-- **Import from another assistant** (Hermes Agent or OpenClaw) is on **Settings › Data**, with back up and restore. See [Operations, Data, And Recovery](/docs/operations/#back-up).
+- **Import from another assistant** is on **Settings › Data**, with back up and restore: memories from ChatGPT, Claude or Gemini, or everything from Hermes Agent or OpenClaw. See [Operations, Data, And Recovery](/docs/operations/#back-up).
 
 ## What Is Saved
 
@@ -4115,7 +4136,7 @@ Preferences are global local settings. Appearance is saved on each device. Exist
 
 ## Privacy And Safety
 
-These settings stay on your computer. Dream Cycle works on local memory and uses your chosen model when it needs one, which may be a hosted provider.
+These settings stay on your computer.
 
 ## Control-Level Reference
 
@@ -4124,7 +4145,6 @@ The [generated Settings Controls reference](/docs/reference/generated/settings-c
 ## Troubleshooting
 
 - If the app opens in the wrong place, change **Open in** and restart Row-Bot.
-- If Dream Cycle never runs, check that it is on and that its hours include times your computer is awake.
 - If the look differs between devices, that is expected: Appearance is saved per device.
 
 ## Settings: Buddy
@@ -4253,7 +4273,7 @@ Turn Learning off or on, choose what it learns from, how changes are used, its m
 
 # Settings: Learning
 
-Settings › Learning turns [Learning](/docs/learning/) off and on and holds all its settings: what it learns from, how changes are used, how much it may spend, experimental learning, the personal model, and the learning data on this computer. Learning is on from the start; experimental learning, reading past chats and the personal model are off until you turn them on. **Create skills while chatting** is here too, with Learning on or off.
+Settings › Learning turns [Learning](/docs/learning/) off and on and holds all its settings: what it learns from, how changes are used, how much it may spend, experimental learning, the personal model, and the learning data on this computer. Learning is on from the start; experimental learning, reading past chats and the personal model are off until you turn them on. **Create skills while chatting** is in [Settings › Skills](/docs/settings/skills#while-chatting); a row here says whether it is on and opens it.
 
 ## Where To Find It
 
@@ -4315,7 +4335,7 @@ Learning uses your default model to find and test improvements. **Monthly limit*
 
 ### Quiet Hours
 
-When Learning does its work: the same hours as Dream Cycle. **Change** opens them in Settings › Preferences › Overnight tidy-up.
+When Learning does its work: the same hours as Dream Cycle. **Change** opens them in Settings › Memory › Overnight tidy-up.
 
 ## Experimental
 
@@ -4331,7 +4351,7 @@ They use more of the **Monthly limit**.
 
 See [Personal Model](/docs/learning/personal-model) for what each part does.
 
-- **Train during quiet hours** (off unless you turn it on): trains a model of your own on your work while you're away. Turning it on, on a computer that can train, asks to download the training engine and the starting model ("Download the training engine and Qwen3.5 9B?"): **Download** or **Not now**. Off, a run starts only when you choose **Train now**.
+- **Train during quiet hours** (off unless you turn it on): trains a model of your own on your work while you're away. Turning it on, on a computer that can train, asks to download the training engine and the starting model ("Download the training engine and Qwen3.5 9B?"): **Download** or **Not now**. Off, a run starts only when you choose **Train now**. While it is off and nothing is downloaded, **Where to train**, the training engine and the starting model stay out of sight.
 - **Where to train**: **This computer** or **Hugging Face**. Hugging Face uses your own account, priced before each run.
 - **Training engine**: installed and its size, with **Remove** (it asks first: nothing trains until you download it again), or **Download…**. It shows the download while it runs.
 - **Starting model**: its name, licence and that it comes from Hugging Face, with its size or download size. **Change…** (when training on this computer) opens the starting models, with **Other models**; **Delete** removes a downloaded one (it asks first), and **Download…** downloads it.
@@ -4347,7 +4367,7 @@ See [Training On Hugging Face](/docs/learning/hugging-face).
 
 ## While Chatting
 
-**Create skills while chatting** lets Row-Bot offer to save multi-step work as a skill under a reply ([Save how Row-Bot did something](/docs/skills/#save-how-row-bot-did-something)) and suggest improvements to the skills it uses. Nothing is saved until you approve. Turn it off to keep the skill library exactly as you set it. It works with Learning on or off. It used to be **Learn new skills** in Settings › Preferences.
+**Create skills while chatting** is in [Settings › Skills](/docs/settings/skills#while-chatting), with the skill drafts it makes. It works with Learning on or off; the row here says whether it is on and opens it.
 
 ## Learning Data
 
@@ -4500,7 +4520,7 @@ After refreshing the MiniMax catalog, select **MiniMax H3 Image** or **MiniMax H
 
 ## Local
 
-**Local** lists every way models run on this computer, with equal weight: Ollama, LM Studio, vLLM and llama.cpp servers you connected, and Row-Bot's own download. Each row says whether it is connected and how many models it has; **Manage** opens it in Settings › Providers. The **+** icon (**Add a way to run models locally**) shows every way as a row with **Set up** (the server form with that runtime picked, or Row-Bot's download) and **Get it** (the runtime's own site).
+**Local** lists every way models run on this computer, with equal weight: Ollama, LM Studio, vLLM and llama.cpp servers you connected, and Row-Bot's own download. Each row says whether it is connected and how many models are installed; **Manage** opens it in Settings › Providers. The **+** icon (**Add a way to run models locally**) shows every way as a row with **Set up** (the server form with that runtime picked, or Row-Bot's download) and **Get it** (the runtime's own site).
 
 **Download with Row-Bot (llama.cpp)** is one entry among them, shown once something is downloaded. Its line says what it runs on (for example "NVIDIA GeForce RTX 4070 (12 GB) · NVIDIA (CUDA 13)") and whether it is ready, running or downloading, and how much disk it takes.
 
@@ -4540,11 +4560,13 @@ A link to `/settings/models?provider=<id>` opens that provider's sheet.
 
 ## Cloud Reading Limit
 
-**Cloud models › Cloud reading limit** sets the most Row-Bot sends a cloud model at once. **Automatic** uses all the model reads; **Limit…** sets a smaller number of tokens, to keep requests smaller. It never changes models on this computer: their context is in each model's own settings.
+**Limits** holds two kinds of limit, folded until you open it: how much Row-Bot sends a cloud model at once, and limits for long work.
+
+**Limits › Cloud reading limit** sets the most Row-Bot sends a cloud model at once. **Automatic** uses all the model reads; **Limit…** sets a smaller number of tokens, to keep requests smaller. It never changes models on this computer: their context is in each model's own settings.
 
 ## Limits For Long Work
 
-These limits apply to new runs; work in progress keeps the limits it started with. **Recommended limits** restores the defaults. A run has no step limit to set: it goes on while it makes progress, and after a very long run of steps asks **Keep going?**.
+**Limits › Limits for long work** apply to new runs; work in progress keeps the limits it started with. **Recommended limits** restores the defaults. A run has no step limit to set: it goes on while it makes progress, and after a very long run of steps asks **Keep going?**.
 
 | Limit | Meaning |
 | --- | --- |
@@ -4561,7 +4583,7 @@ The **Catalog** lists every model your providers offer. Search it and filter by 
 - A starred model is in **Your models**, listed first wherever you choose a model: every job's picker and the composer's model picker, for the jobs it can do. It says **In your models**.
 - A provider with nothing starred lists all its ready models in the pickers; starring one keeps its list to your stars.
 
-The status line at the top says how many models there are to choose from, and from how many providers. **Refresh catalog** asks your providers what is available now. The lists also keep themselves current: about a minute after Row-Bot starts and then every six hours, a catalog older than six hours is read again from your connected providers (their model lists only, with no prompt and no tokens). Connecting a provider reads its list at once. With no cloud provider connected, nothing is contacted.
+The status line at the top says how many models are ready, and from how many providers. The Catalog's providers say how many of their models are ready (for example "6 of 12 chat models ready"). **Refresh catalog** asks your providers what is available now. The lists also keep themselves current: about a minute after Row-Bot starts and then every six hours, a catalog older than six hours is read again from your connected providers (their model lists only, with no prompt and no tokens). Connecting a provider reads its list at once. With no cloud provider connected, nothing is contacted.
 
 ## Common Workflow
 
@@ -4607,7 +4629,7 @@ Open **Settings**, then choose **Voice** in the **Models** group, or search for 
 ## Controls
 
 - **Talk** chooses what listens to you (**Listen with**): Whisper on the computer running Row-Bot (the default), or a cloud speech service with your own key: **Deepgram Nova-3**, **AssemblyAI Realtime**, **OpenAI Live Transcribe** or **Gemini Transcribe Live**. Each cloud choice shows its approximate price a minute, says your voice goes to that company while you talk, and says **needs key** until its key is saved. Deepgram and AssemblyAI keys are added right there (**Add**); OpenAI and Google use the key in **Settings › Models › Providers**. **Live captions** shows your words while you speak.
-- **When you pause** sets how soon Row-Bot answers after you stop speaking: **Give me time to think**, **Balanced** (the default) or **Answer quickly**.
+- **When you pause** sets how soon Row-Bot answers after you stop speaking: **Give me time**, **Balanced** (the default) or **Answer quickly**.
 - **Push to talk** makes Row-Bot listen only while you hold **Hold to talk** in the voice bar, or hold **Space** while you aren't typing in Row-Bot's window. With it on, the Windows app adds **Hold a key to talk** (**Off**, the default, **Ctrl + Alt + Space**, **Ctrl + Shift + Space** or **F13**): that key works while voice is open, even when another app is in front. It is kept on this computer. The Mac app doesn't offer it yet.
 - **On a phone** says when a phone stops listening (see [Phones](/docs/voice-and-buddy/#home-and-phones)).
 - **Faster speech models** (under **Talk**) lists the speech models Row-Bot can download for Talk, with the one recommended for this computer first and why: **Moonshine Base** (111 MB, English) on a processor or a Mac, **Nemotron Speech Streaming** (464 MB, English) on an NVIDIA graphics card the speech runtime can use. A faster speech model writes your words down as you speak, so your side of the captions appears live and Row-Bot answers sooner after you stop. Nothing downloads until you press **Download**; the button names the size, the row shows progress, **Stop** keeps what arrived and the next **Download** resumes it. A finished download becomes what Talk listens with. **Remove** deletes a model (Talk goes back to Whisper if it was using it). **Talk listens with** chooses between Whisper and the models you downloaded. Whisper stays available, and Dictate keeps using Whisper.
@@ -4615,7 +4637,7 @@ Open **Settings**, then choose **Voice** in the **Models** group, or search for 
 - **Dictation** (**Dictate with**) turns your speech into composer text on the computer running Row-Bot, with the Whisper **Speech model** size you choose. Voice notes you send Row-Bot on a chat app are transcribed with the same choice, in the language set under **Language**.
 - **Language** says what you speak in Talk, Dictate and chat-app voice notes. **Detect automatically** (the default) hears which language you speak. When it can't tell (a short phrase such as "yes", or when it isn't sure), it keeps the last language it heard clearly, English until then. Choose a language if it still guesses wrong. Whisper understands every language in the list; SenseVoice understands Chinese, English, Japanese and Korean; Moonshine Base and Nemotron Speech Streaming understand English only. When the engine Talk or Dictate listens with can't understand your language (the one you chose, or one Row-Bot keeps hearing you speak), the group says so and offers **Use Whisper**; Row-Bot never switches engines on its own.
 - **Voices for other languages** (under **Language**, once Kokoro is installed): an answer in Spanish, French, Hindi, Italian or Brazilian Portuguese is spoken with a voice for that language, and you can pick which one; English answers keep the voice chosen under **Read aloud**. Kokoro can't speak other languages (German, Japanese, Chinese or Arabic, for example) yet: those answers stay on screen, and the voice bar says so.
-- **Read aloud** sets the voice Row-Bot speaks with (**Speak with**): Kokoro, on the computer running Row-Bot (the default), or a cloud voice with your own key: **ElevenLabs Flash**, **Cartesia Sonic** or **Gemini Flash TTS**. The choice speaks Read aloud on a reply, Talk's spoken answers and voice-note replies on chat apps, so with a cloud voice their text goes to that company; the group says so, with the approximate price. A cloud voice speaks the languages its company lists (ElevenLabs 32, Cartesia 44, Gemini over 130), so **Language** says which ones it can't. **Voice** picks one of the voice's ready-made voices, and **Speech speed** applies to Kokoro. Until Kokoro is installed, the group says so and offers **Install** (a one-time download of the model and voices from GitHub).
+- **Read aloud** sets the voice Row-Bot speaks with (**Speak with**): Kokoro, on the computer running Row-Bot (the default), or a cloud voice with your own key: **ElevenLabs Flash**, **Cartesia Sonic** or **Gemini Flash TTS**. The choice speaks Read aloud on a reply, Talk's spoken answers and voice-note replies on chat apps, so with a cloud voice their text goes to that company; the group says so, with the approximate price. A cloud voice speaks the languages its company lists (ElevenLabs 32, Cartesia 44, Gemini over 130), so **Language** says which ones it can't. **Voice** picks one of the voice's ready-made voices, and **Speech speed** (0.75×, **Normal**, 1.25× or 1.5×) applies to Kokoro. Until Kokoro is installed, the group says so and offers **Install** (a one-time download of the model and voices from GitHub).
 - **Describe a voice**: with Gemini, **Describe the voice** ("warm and unhurried") goes with each sentence and sets how it sounds. With ElevenLabs, **Describe a voice** and **Make this voice** ask ElevenLabs to make a new voice from your words alone and save it in your ElevenLabs account (ElevenLabs bills it); it then appears in **Voice** as **Your described voice**. Row-Bot never makes a voice from a recording, and you describe how a voice sounds, not who it is.
 - **Wake word** (**Hey Row-Bot**) appears only on the computer running Row-Bot (in the Row-Bot app, or a browser on that computer), never on a phone or another device. It is off until you turn it on. Then, while a Row-Bot window is open, saying "Hey Row-Bot" starts Row-Bot Voice in the open chat, or in a new chat if none is open. It listens on this computer only: nothing is recorded or sent anywhere.
 - **Test voice**, beside **Voice**, plays the test phrase in this browser, not on the computer running Row-Bot.
@@ -4631,8 +4653,8 @@ Talk and Dictate start from a chat's composer or Home's Ask box, not the compact
 ## Common Workflow
 
 1. Use Dictate first if you want to review text before sending.
-2. Use Talk for a spoken conversation: Row-Bot answers when you pause, and you can talk over it to interrupt. If it answers before you have finished, set **When you pause** to **Give me time to think**, or turn on **Push to talk**.
-3. For Talk, download the faster speech model recommended for this computer; Whisper stays the default until you do. Install and select SenseVoice Small when you want the optional FunASR engine.
+2. Use Talk for a spoken conversation: Row-Bot answers when you pause, and you can talk over it to interrupt. If it answers before you have finished, set **When you pause** to **Give me time**, or turn on **Push to talk**.
+3. For Talk, download the faster speech model recommended for this computer; Whisper stays the default until you do. Install SenseVoice Small (under **Speech models** › **More languages**) and select it when you want the optional FunASR engine.
 4. Treat the SenseVoice install as a deliberate approximately 940 MB ModelScope download. After verification, normal transcription stays local and cache-only.
 5. Choose Live voice from a chat's Talk menu when you want the most natural conversation and accept that audio goes to that provider, at its price.
 
@@ -4673,13 +4695,13 @@ The [generated Settings Controls reference](/docs/reference/generated/settings-c
 - If SenseVoice is missing or invalid, use its install or reinstall action in Voice settings. Source installs also require the `voice` extra.
 - SenseVoice is unavailable on Intel macOS because the required CPU PyTorch and Torchaudio wheels are not published for that runtime; use local Whisper there.
 - If a Live voice provider is unavailable, add its API key in Providers.
-- If Talk answers before you have finished, set **When you pause** to **Give me time to think**, turn on **Push to talk**, or use Dictate.
+- If Talk answers before you have finished, set **When you pause** to **Give me time**, turn on **Push to talk**, or use Dictate.
 
 ## Settings: Memory
 
 Route: /docs/settings/knowledge
 
-Turn remembering on or off, check graph health, configure the wiki vault, and delete all knowledge in Settings Memory.
+Turn remembering on or off, set the overnight Dream Cycle, check graph health, configure the wiki vault, and delete all knowledge in Settings Memory.
 
 # Settings: Memory
 
@@ -4691,7 +4713,13 @@ Open **Settings**, then choose **Memory** in the **Knowledge** group, or search 
 
 ## Remembering
 
-**Enable Memory** decides whether Row-Bot saves useful facts from conversations and recalls them later. A link opens Home › Knowledge to manage what is saved.
+**Enable Memory** decides whether Row-Bot saves useful facts from conversations and recalls them later. **Your memories** opens Home › Knowledge, where you manage what is saved.
+
+**Import memories** brings what ChatGPT, Claude, Gemini or another assistant knows about you; you check each memory before it is saved. To bring everything over from Hermes Agent or OpenClaw, use **Settings › Data › Import from another assistant**, which also opens Import memories.
+
+## Overnight Tidy-Up
+
+**Dream Cycle** tidies memory while you are away: it merges duplicates, enriches thin memories and infers missing links. Choose the **Hours** it may run (start and end hour). [Learning](/docs/learning/) works in the same hours. Its runs appear in Monitor's **History**, and Home › Knowledge can run it at any time. **Review memory**, above it, is a clean-up you run yourself and approve change by change.
 
 ## Graph Health
 
@@ -4701,13 +4729,12 @@ Open **Settings**, then choose **Memory** in the **Knowledge** group, or search 
 
 **Wiki vault** writes your memories as linked Markdown articles in a folder you choose, and brings your edits back. See [Wiki Vault](/docs/knowledge/wiki-vault).
 
-## Delete All Knowledge
+## Delete All Memories
 
-**Delete all knowledge** permanently removes the saved graph after reviewing exactly what will go. Row-Bot-managed wiki files and local indexes are cleaned up; files outside Row-Bot's managed wiki are kept. Back up first if you might want it back.
+**Delete all memories** permanently removes the saved graph after reviewing exactly what will go. Row-Bot-managed wiki files and local indexes are cleaned up; files outside Row-Bot's managed wiki are kept. Back up first if you might want it back.
 
 ## Related Settings
 
-- Dream Cycle's hours are in **Settings › Preferences › Overnight tidy-up**.
 - Where memory and document search runs, and its search model, are in **Settings › Documents**.
 
 ## Common Workflow
@@ -4723,7 +4750,7 @@ Memories live in local Row-Bot data. They are sent to a model provider only as r
 
 ## Privacy And Safety
 
-The wiki vault is a folder other software can read or sync; treat it as an export. Deleting all knowledge cannot be undone without a backup.
+Dream Cycle works on local memory and uses your chosen model when it needs one, which may be a hosted provider. The wiki vault is a folder other software can read or sync; treat it as an export. Deleting all knowledge cannot be undone without a backup.
 
 ## Control-Level Reference
 
@@ -4733,7 +4760,8 @@ The [generated Settings Controls reference](/docs/reference/generated/settings-c
 
 - If recall feels stale, rebuild the memory index in Settings › Documents.
 - If Row-Bot remembers something wrong, edit or archive the memory in Home › Knowledge.
-- If Dream Cycle is noisy, change its hours or turn it off in Settings › Preferences.
+- If Dream Cycle is noisy, change its hours or turn it off under **Overnight tidy-up**.
+- If Dream Cycle never runs, check that it is on and that its hours include times your computer is awake.
 
 ## Settings: Documents
 
@@ -4849,6 +4877,8 @@ Open **Settings**, then choose **Tools** in the **Capabilities** group, or searc
 
 ## Capability Loading
 
+**How tools are offered** is under **Advanced** at the end of the page, since it rarely changes.
+
 - **Only the ones a request needs (recommended)** lets Row-Bot search enabled MCP, plugin, Custom Tool and channel capabilities when a request needs them. The tools Row-Bot uses all the time (pages, questions, helpers, the shell and background processes, workflows, memory and the web) are always there; rarely used built-in ones, such as the tracker, video editing and the updater, are found the same way as app tools.
 - **All of them, every time** is the eager compatibility mode. It sends every enabled external schema allowed by the current provider and policy, which can consume more context.
 
@@ -4856,7 +4886,7 @@ Both modes preserve tool enablement, provider compatibility, Agent Profile restr
 
 ## Search & Knowledge Tools
 
-**Search & Knowledge Tools** enables or disables configured research and reference tools such as arXiv, DuckDuckGo, Tavily web search, Wikipedia, Wolfram Alpha, and YouTube. Provider-specific setup fields store the credentials required by optional search services.
+**Search and knowledge tools** turns research and reference tools on or off: arXiv, DuckDuckGo, Tavily web search, Wikipedia, Wolfram Alpha and YouTube. A tool that needs a key says **Needs a key**; **Add key** opens its key field. Keys stay in your system keychain.
 
 ## Built-In Tools
 
@@ -4895,7 +4925,7 @@ For the full runtime model, see [Progressive Tools And Skills](/docs/guides/prog
 
 Route: /docs/settings/skills
 
-Find, add, try, update, and remove skills, and open the skill editor to create or edit one.
+Find, add, try, update, and remove skills, open the skill editor to create or edit one, and choose whether Row-Bot offers new skills while chatting.
 
 # Settings: Skills
 
@@ -4905,9 +4935,13 @@ Skills are instruction packs that teach Row-Bot how to approach a kind of work. 
 
 Open **Settings**, then choose **Skills** in the **Capabilities** group, or search for it with **Find a setting**. The command palette's **Add a skill** opens it too.
 
+## While Chatting
+
+**Create skills while chatting** lets Row-Bot offer to save multi-step work as a skill under a reply ([Save how Row-Bot did something](/docs/skills/#save-how-row-bot-did-something)) and suggest improvements to the skills it uses. Nothing is saved until you approve. Turn it off to keep the skill library exactly as you set it. It works with Learning on or off. It used to be **Learn new skills** in Settings › Preferences, and then in Settings › Learning, which still links here. The drafts it makes wait just below it, under **Waiting for your review**.
+
 ## Find A Skill
 
-Search by name or by the job, such as "pdf". Search is instant and local; nothing you type leaves this computer. **Search online catalogs** also asks the live catalogs, such as ClawHub, and sends them your search words. The page lists **Your skills** first, then **Featured** and **All skills**. **Add from link or file** adds a skill from a skill page, a GitHub repository, or a .zip or .skill file; nothing is fetched until you agree on the skill's page.
+Search by name or by the job, such as "pdf". Search is instant and local; nothing you type leaves this computer. **Search online catalogs** also asks the live catalogs, such as ClawHub, and sends them your search words. The page lists **Your skills** first, then **Featured**, then Row-Bot's own skills folded into one row (**14 built-in skills**, say; one that needs attention stays in Your skills), and **All skills**. A search lists the built-in skills with the rest. **Add from link or file** adds a skill from a skill page, a GitHub repository, or a .zip or .skill file; nothing is fetched until you agree on the skill's page.
 
 ## The Skill Page
 
@@ -4934,7 +4968,7 @@ Type `/` in a chat and choose the skill from the **Skills** group. Chosen in an 
 
 ## Create Or Edit A Skill
 
-**Create a skill** opens the skill editor for a new skill. On a skill's page, **⋯ › Advanced settings** opens the editor for that one skill, where you edit it, pin it, and review proposed changes to it.
+**Create a skill** opens the skill editor for a new skill. Its name, the one you type after **/**, is made from the display name ("Weekly review" becomes `weekly_review`); **Change** lets you pick another. On a skill's page, **⋯ › Advanced settings** opens the editor for that one skill, where you edit it, pin it, and review proposed changes to it.
 
 ## Old Links
 
@@ -4970,7 +5004,7 @@ Open **Settings**, then choose **Payments** in the **Capabilities** group, or se
 
 ## Controls
 
-- **Payments** turns Payments on or off. It stays off until you set a monthly limit.
+- **Payments** turns Payments on or off. The first time, turning it on asks for a monthly limit (**Turn on Payments**), then turns on.
 - **Pause payments** stops every payment not yet sent, and Link's open requests, at once. While paused, a banner shows at the top of the page; only you can resume, with **Resume payments**.
 - **A way to pay** shows the ways Row-Bot can pay:
   - **Pay on the website**: Row-Bot fills in the order and you pick or enter your card on the shop's own page. Nothing to connect.
@@ -5093,7 +5127,7 @@ Some ways to connect are part of Row-Bot itself, so their cards and pages say **
 - the **Telegram**, **WhatsApp**, **Discord**, **Slack** and **Text messages** (SMS) channels;
 - tools that use your own key: **Tavily web search** (a Tavily key) and **Wolfram Alpha**.
 
-A built-in way is set up and changed in its own settings, not with a setup sheet. Its **Set up** (or **Open** once it is set up), and **⋯ › Open its settings**, open those settings for that one account, channel or tool only, with **Back** to the app page:
+A built-in way is set up and changed in its own settings, not with a setup sheet. Its **Set up** (or **Open** once it is set up), and **⋯ › Open its settings**, open those settings for that one account, channel or tool only, with **Back** to the app page. When the built-in way is the only way to an app and isn't set up yet (Google, Telegram), opening the app goes straight to those settings, and **Back** returns to Apps:
 
 - an account opens its step-by-step guide, **Check**, **Reconnect** and **Disconnect**, and what Row-Bot may do with it. See [Accounts And Authorisation](/docs/integrations/accounts).
 - a channel opens its connect steps, **Start** and **Stop**, pairing and paired accounts. See [Channels](/docs/integrations/channels).
@@ -5240,6 +5274,7 @@ Open **Settings**, then choose **System** in the **System** group, or search for
 
 Risky actions still ask first, as each conversation's **Approvals** setting decides.
 
+- **Approval level** is not set here: each chat chooses it with the shield beside the message box (**Ask**, the default, **Auto**, **Hands-off** or **Block**). This row says so, so **Find a setting** finds it; actions you always allow are in Settings › Activity.
 - **Run commands** turns the shell tool on or off. The command palette can flip it too ("turn off shell").
 - **Work with files** controls the file tools.
 - **Browser and computer use** opens their setup:
@@ -5254,7 +5289,8 @@ Risky actions still ask first, as each conversation's **Approvals** setting deci
 
 - **Install stats** is one row: **Share install stats**, on by default, turns it on or off, and its status says when it last sent. This is the only place Row-Bot shows it. **Details** under it, closed until you open it, says exactly what goes, when, where and for how long; see [Install Stats](/docs/privacy-safety#install-stats). Where `ROW_BOT_INSTALL_COUNT=0` turned it off, the row says so instead of showing a switch.
 - **Delete what was sent…** is inside **Details** once something may have been sent. After you confirm, it asks Row-Bot's stats service to delete everything it holds for this installation, and turns install stats off.
-- **What else Row-Bot contacts**, also closed until you open it, lists the rest and why, one line each: **update checks** (GitHub, about once a day; see [Updates](/docs/operations/updates#what-updates-contact)), **connection checks** (every hour while **Check connections every hour** is on in Monitor) and **catalogs** (model lists and the Apps & Skills catalogs, when you connect, refresh or update them, or on a schedule you turn on). The models, tools, apps and channels you use contact their own services.
+- **Check connections every hour**, on by default, lets Row-Bot check once an hour that it can reach the internet (Cloudflare's 1.1.1.1), Ollama, your providers and your accounts. Turned off, those checks run only when you choose **Run diagnosis** in Monitor. It used to be in Monitor, which now shows whether it is on and links here.
+- **What else Row-Bot contacts**, also closed until you open it, lists the rest and why, one line each: **update checks** (GitHub, about once a day; see [Updates](/docs/operations/updates#what-updates-contact)), **connection checks** (every hour while **Check connections every hour**, just above, is on) and **catalogs** (model lists and the Apps & Skills catalogs, when you connect, refresh or update them, or on a schedule you turn on). The models, tools, apps and channels you use contact their own services.
 
 ## Advanced System Settings
 
@@ -5323,7 +5359,7 @@ A list of each area, with its size and a line on what it holds:
 
 - **Chats and files**: your chats, memory, attachments and the files in your workspace. **Open folder** opens it.
 - **Learning**: what Learning keeps to learn from, and its model versions. The link opens Learning settings.
-- **Sandboxes**: each sandbox's own chats, data and workspace. **Manage sandboxes** opens Settings › Data › Sandboxes.
+- **Sandboxes**: each sandbox's own chats, data and workspace. **Manage sandboxes** opens the Sandboxes panel in Settings › Data.
 - **Videos**: your video projects and their drafts. **Open folder** opens it.
 - **Backups**: backups, and copies Row-Bot kept before a restore or a memory change.
 - **Logs and caches**: logs, crash reports, catalogs Row-Bot keeps to start faster, and unfinished temporary files.
@@ -5685,7 +5721,7 @@ The review sheet shows **Why Row-Bot offered this**, **What it will do** and the
 - **Edit** changes its name, what it does, when to use it, what changes each time, its steps and its checks. Your edit is final: no model rewrites it.
 - **Reject** asks why, and Row-Bot won't offer that task again for a while.
 
-Nothing is saved until you approve, and a draft never adds links, addresses, credentials or permission to skip approvals: Row-Bot drafts again once without them, then stops. A draft you leave waits in **Settings › Skills** under **Skill proposals**, marked **From** its chat; deleting the chat deletes the draft. Row-Bot's own offers follow the **Learn new skills** switch in Settings › Preferences (**Create skills while chatting** with Learning); **Save as skill** is always there.
+Nothing is saved until you approve, and a draft never adds links, addresses, credentials or permission to skip approvals: Row-Bot drafts again once without them, then stops. A draft you leave waits in **Settings › Skills** under **Skill proposals**, marked **From** its chat; deleting the chat deletes the draft. Row-Bot's own offers follow **Create skills while chatting** in Settings › Skills (once **Learn new skills** in Settings › Preferences); **Save as skill** is always there.
 
 ## Show Row-Bot How
 
@@ -6368,7 +6404,7 @@ To restore a hand-made copy, restore related databases and files as one set whil
 
 ## Import From Another Assistant
 
-**Settings › Data › Import from another assistant** scans Hermes Agent (the folder `HERMES_HOME` names, `~/.hermes`, or `%LOCALAPPDATA%\hermes` on Windows) or OpenClaw data on this computer and lists what it found and where each item goes. Nothing is written until you confirm. What you already have is never replaced unless you turn on **Replace what you already have**, and then a backup is kept first. First launch offers it when it finds one of them.
+**Settings › Data › Import from another assistant** is the one place to import. **Memories from ChatGPT, Claude or Gemini** opens **Import memories**, the same as Settings › Memory's, for what a chat assistant knows about you. **Everything from Hermes Agent or OpenClaw** scans Hermes Agent (the folder `HERMES_HOME` names, `~/.hermes`, or `%LOCALAPPDATA%\hermes` on Windows) or OpenClaw data on this computer and lists what it found and where each item goes. Nothing is written until you confirm. What you already have is never replaced unless you turn on **Replace what you already have**, and then a backup is kept first. First launch offers it when it finds one of them. On a phone, both rows say to import on your computer.
 
 - **Memories** (Hermes's `memories/MEMORY.md` and `USER.md`; OpenClaw's `MEMORY.md`, `USER.md` and daily notes) open in **Import memories** for you to check. Nothing is saved to memory until you import them there.
 - **Past chats** (Hermes's `state.db`) are offered unticked. Ticked, they wait in **Import memories** too, where Row-Bot can look in what you wrote for memories if you turn that on.
@@ -6391,11 +6427,11 @@ A sandbox is a second Row-Bot, separate from your own, for trying things before 
 - try a workflow, skill, plugin, MCP server or agent you aren't sure of yet;
 - reproduce a problem without risking your own chats and data, then copy its diagnostics for a bug report.
 
-**Settings › Data › Sandboxes** makes one. A new sandbox starts empty: name it, choose the sign-ins it may use, choose **New sandbox**, then bring in what you want to try. A workflow, skill, MCP server or agent page also has **Try in a sandbox**, which reuses a sandbox or makes one, brings that item in and opens it. **New chat ▾** opens a running one. These show only on the computer Row-Bot runs on, never over remote access or on a paired phone.
+**Settings › Data** has one **Sandboxes** row, with how many you have and how many are running; it opens them in their own panel, where you make one. A new sandbox starts empty: name it, choose the sign-ins it may use, choose **New sandbox**, then bring in what you want to try. A workflow, skill, MCP server or agent page also has **Try in a sandbox**, which reuses a sandbox or makes one, brings that item in and opens it. **New chat ▾** opens a running one. These show only on the computer Row-Bot runs on, never over remote access or on a paired phone.
 
 Ask Row-Bot in a chat and it can make, start and open one too, without an approval: making one changes nothing of yours. The chat shows it as a card, the same as its row here, with **Open**, **Stop** or **Start**, **Save as starting point**, **Reset** and **Delete**, and a **More** menu. Row-Bot opens it in its own browser only when you want to watch it.
 
-- **Sign-ins it may use**: a new one may use the API keys you saved in Row-Bot, your ChatGPT or Grok sign-in and your Claude plan, all switched on at first; switch off any it shouldn't have. When Row-Bot makes one from a chat, it asks you once which. Each key is copied into the sandbox's own entry in this computer's keychain (never into a file), kept by **Reset**, and removed by **Delete**. Its row says which it uses. A ChatGPT or Grok sign-in is lent instead, never copied: while the sandbox runs it asks your Row-Bot for a current access token, and only your Row-Bot renews it. Stopping or deleting the sandbox, or quitting Row-Bot, ends the lending, and the sandbox then says the sign-in is unavailable. Your Claude plan runs your own Claude app with its own sign-in on this computer, as your Row-Bot does; Row-Bot never reads or copies a Claude credential. Left off, Claude stays unavailable in that sandbox. Models on this computer work without a sign-in: a new sandbox's model menu lists them, along with the models of the sign-ins it may use.
+- **Sign-ins it may use**: a new one may use the API keys you saved in Row-Bot, your ChatGPT or Grok sign-in and your Claude plan, all switched off at first; switch on any it should have. When Row-Bot makes one from a chat, it asks you once which. Each key is copied into the sandbox's own entry in this computer's keychain (never into a file), kept by **Reset**, and removed by **Delete**. Its row says which it uses. A ChatGPT or Grok sign-in is lent instead, never copied: while the sandbox runs it asks your Row-Bot for a current access token, and only your Row-Bot renews it. Stopping or deleting the sandbox, or quitting Row-Bot, ends the lending, and the sandbox then says the sign-in is unavailable. Your Claude plan runs your own Claude app with its own sign-in on this computer, as your Row-Bot does; Row-Bot never reads or copies a Claude credential. Left off, Claude stays unavailable in that sandbox. Models on this computer work without a sign-in: a new sandbox's model menu lists them, along with the models of the sign-ins it may use.
 - **Start** runs it on this computer only, with its own chats, settings, memory and workspace. It starts with your preferences as they are when it's made or reset to empty: your appearance, voice and speech settings, vision, context sizes and image and video models, never a key. It keeps its address from one start to the next, so an open tab or a bookmark still works, unless something else on this computer took that port. A sandbox Row-Bot makes from a chat starts with that chat's model when it can use it (a model on this computer, or one of the sign-ins it may use), otherwise with the first of those sign-ins' own default model. With no sign-in and no model on this computer, its card says **No model yet**: sign in inside it. Chats in a sandbox Row-Bot made start at the approval level of the chat that made it (Hands-off becomes Auto), so a try isn't left waiting on an approval in a window you can't see; change it there like any chat's.
 - **Open** signs your browser in to it with a one-time link. Row-Bot's own browser can open it the same way, to watch it. There, Row-Bot sends without asking (to the sandbox's chat, or its stand-in delivery targets), as it reaches no one; paying, deleting, account changes and uploads in a sandbox still ask.
 - **Its mark**: every window of a sandbox says **Sandbox · separate from your data** in the sidebar (on a phone, a sandbox icon in the header): it has its own chats, memory and files, and nothing in it changes your Row-Bot.
@@ -6576,7 +6612,7 @@ Normal desktop launches remain local-first. They listen on loopback, where the d
 
 Open **Settings › Devices & remote access** from any signed-in owner session, including on a phone. The command palette finds it as "phone" or "connect device".
 
-1. Choose **Connect a phone or computer**.
+1. Under **Connect a phone or computer**, choose **Connect**.
 2. Choose **How will it reach this computer?**: **Tailscale** (private and encrypted HTTPS, recommended), **Same Wi-Fi** (a direct address on your network, over HTTP), **Internet** (from anywhere, through your public link), or **Another address** (a DNS alias, hostname or other browser-facing address you set up yourself, entered as its exact HTTP or HTTPS origin).
 3. Choose how long it should **Stay signed in**: **30 days** or **12 hours**.
 4. **Scan the code** on the other device, or open the shown address there. Codes work only once; **Show a new code** replaces an expired one.
@@ -7419,7 +7455,7 @@ The trajectory and `summary.json` list each refused action.
 
 ### The text a run adds
 
-The model reads Row-Bot's normal prompts. A headless run adds one line to its tool-use rules: it never fetches a published benchmark or coding-exercise task's tests or reference solution, even when they are public; ordinary docs and library lookups, and the tests already in its workspace, are unaffected. It changes four more lines, the ones that would otherwise send it to a person:
+The model reads Row-Bot's normal prompts. A headless run adds one rule to its tool-use rules, for tasks from published AI benchmarks and evaluation sets only: it never looks the task's answer up. It doesn't open the benchmark's registry, hub or repository, fetch or reach the project's upstream (its source, fix or remote), search the machine for hidden tests or answers, dig git's unreachable objects for a fix, or search the web for the task's own identifiers. Installing declared dependencies, reading the repository's own files and git log, docs and library sources, and running the tests in its workspace are unaffected. The rule is about published benchmarks, not coursework or exams, and the app's chats, workflows and channels never get it. It changes four more lines, the ones that would otherwise send it to a person:
 
 - the result of a refused action;
 - the answer to a question;
@@ -7518,7 +7554,7 @@ External calls happen when you choose or enable something that needs them: hoste
 
 An installed Row-Bot also keeps itself up to date: about once a day it asks GitHub for a new release and, unless you turn background downloads off, downloads the changed files from GitHub and, when libraries changed, from the Python Package Index and PyTorch. Every file is checked against a published checksum, and update checks and downloads carry no account, usage or personal data. See [Updates](/docs/operations/updates#what-updates-contact).
 
-Row-Bot also contacts these on its own, as Settings › System › Privacy lists: about once a day, while your Claude plan is set up, it asks Anthropic's release location for the newest Claude Code and, when it's newer, installs it while Claude isn't answering; every hour it checks that it can reach the internet (Cloudflare's 1.1.1.1), Ollama and the accounts you connected, while **Check connections every hour** is on in Monitor; model lists update about a minute after start-up and then every six hours when they are older than six hours, only while a cloud provider is connected, and whenever you connect a provider or choose Refresh; and the Apps & Skills catalogs update when you choose Update or turn on their catalog schedule (a model-list refresh also reads OpenRouter's public model list for context sizes, and, at most once an hour, [models.dev](https://models.dev)'s open catalogue of what each model can do: whether it takes tools and images, how much it reads, and what it makes. Row-Bot uses it only where a provider's own list doesn't say; the request carries nothing but itself, and when it fails Row-Bot uses the copy it saved or the one bundled with the release).
+Row-Bot also contacts these on its own, as Settings › System › Privacy lists: about once a day, while your Claude plan is set up, it asks Anthropic's release location for the newest Claude Code and, when it's newer, installs it while Claude isn't answering; every hour it checks that it can reach the internet (Cloudflare's 1.1.1.1), Ollama and the accounts you connected, while **Check connections every hour** is on in Settings › System › Privacy; model lists update about a minute after start-up and then every six hours when they are older than six hours, only while a cloud provider is connected, and whenever you connect a provider or choose Refresh; and the Apps & Skills catalogs update when you choose Update or turn on their catalog schedule (a model-list refresh also reads OpenRouter's public model list for context sizes, and, at most once an hour, [models.dev](https://models.dev)'s open catalogue of what each model can do: whether it takes tools and images, how much it reads, and what it makes. Row-Bot uses it only where a provider's own list doesn't say; the request carries nothing but itself, and when it fails Row-Bot uses the copy it saved or the one bundled with the release).
 
 ### Every Connection At A Glance
 
@@ -7538,7 +7574,7 @@ Row-Bot also contacts these on its own, as Settings › System › Privacy lists
 | Install stats | Row-Bot's stats service (Cloudflare) | About once a day | A random ID, the version and the system. See [Install Stats](#install-stats) |
 | Finding local model servers | This computer only (127.0.0.1): Ollama's, LM Studio's, vLLM's and llama.cpp's usual ports | When you open **On this computer** in Setup, or choose Check again | A request for the model list; nothing leaves this computer |
 | Updates | GitHub, and when libraries change, the Python Package Index and PyTorch | About once a day, and when downloading an update | Nothing personal. See [Updates](/docs/operations/updates#what-updates-contact) |
-| Connection checks | Cloudflare's 1.1.1.1, Ollama and your connected accounts | Every hour, while **Check connections every hour** is on in Monitor | A simple reachability check |
+| Connection checks | Cloudflare's 1.1.1.1, Ollama and your connected accounts | Every hour, while **Check connections every hour** is on in Settings › System › Privacy | A simple reachability check |
 | Model lists | Your connected model providers, OpenRouter's public model list, models.dev's model catalogue (at most hourly) | About a minute after start-up and every six hours when older than six hours, while a cloud provider is connected; and when you connect a provider or refresh | Nothing personal: no prompt, no tokens |
 | Apps & Skills catalogs | Each catalog's source | When you update, or on the schedule you turn on | Nothing personal |
 | ffmpeg, for video editing | The Python Package Index (`files.pythonhosted.org`) | Once, after you approve its card | Nothing personal; checked against its fingerprint |
@@ -8402,7 +8438,6 @@ Group: General. Open in Row-Bot: `/app-v2/settings/preferences`. Guide: [/docs/s
 | Personality | behaviour tone | `/app-v2/settings/preferences#identity.personality` | `frontend/src/features/settings/model.ts#identity.personality` |
 | Open Row-Bot in | window mode app native browser launch | `/app-v2/settings/preferences#window_mode` | `frontend/src/features/settings/model.ts#window_mode` |
 | Desktop notifications | notify alerts sound toast workflow finished timer approval | `/app-v2/settings/preferences#desktop_notifications` | `frontend/src/features/settings/model.ts#desktop_notifications` |
-| Dream Cycle | overnight tidy-up background consolidation hours | `/app-v2/settings/preferences#dream-cycle` | `frontend/src/features/settings/model.ts#dream-cycle` |
 
 ## Appearance Controls
 
@@ -8437,7 +8472,6 @@ Security: Learning is on from the start, for learning from your corrections; exp
 
 | Setting | Search keywords | Open in Row-Bot | Source |
 | --- | --- | --- | --- |
-| Create skills while chatting | learn new skills self-improvement improve | `/app-v2/settings/learning#identity.self_improvement_enabled` | `frontend/src/features/settings/model.ts#identity.self_improvement_enabled` |
 | Learn from | chats workflows goals past 30 days | `/app-v2/settings/learning#learning-sources` | `frontend/src/features/settings/model.ts#learning-sources` |
 | Learning monthly limit | tokens spending budget | `/app-v2/settings/learning#monthly_token_limit` | `frontend/src/features/settings/model.ts#monthly_token_limit` |
 | Experimental learning | practice quick question compare methods trials | `/app-v2/settings/learning#learning-experimental` | `frontend/src/features/settings/model.ts#learning-experimental` |
@@ -8453,7 +8487,7 @@ Security: Watching for changes happens on this computer; short summaries of what
 | Setting | Search keywords | Open in Row-Bot | Source |
 | --- | --- | --- | --- |
 | Proactive level | off quiet balanced eager speak first how much | `/app-v2/settings/proactive#level` | `frontend/src/features/settings/model.ts#level` |
-| Quiet hours | night do not disturb focus | `/app-v2/settings/proactive#quiet-hours` | `frontend/src/features/settings/model.ts#quiet-hours` |
+| Do not disturb | night do not disturb focus quiet hours | `/app-v2/settings/proactive#quiet-hours` | `frontend/src/features/settings/model.ts#quiet-hours` |
 | Desktop context for timing | idle locked call focus activity privacy | `/app-v2/settings/proactive#desktop-context` | `frontend/src/features/settings/model.ts#desktop-context` |
 | Sources | mail calendar chats memory workflows monitor privacy | `/app-v2/settings/proactive#sources` | `frontend/src/features/settings/model.ts#sources` |
 | What to bring up | follow-ups meeting prep morning brief dates changes workflow ideas quieted | `/app-v2/settings/proactive#kinds` | `frontend/src/features/settings/model.ts#kinds` |
@@ -8473,7 +8507,7 @@ Security: Credentials are stored through the configured secret store; values are
 | On this computer | ollama local models computer | `/app-v2/settings/models#providers-local` | `frontend/src/features/settings/model.ts#providers-local` |
 | Subscriptions | claude chatgpt codex grok xai sign in plan account | `/app-v2/settings/models#providers-subscription` | `frontend/src/features/settings/model.ts#providers-subscription` |
 | API providers | api key credentials openai anthropic claude gemini google openrouter mistral groq deepseek | `/app-v2/settings/models#providers-api` | `frontend/src/features/settings/model.ts#providers-api` |
-| Custom endpoints | base url openai compatible self-hosted | `/app-v2/settings/models#custom-endpoints` | `frontend/src/features/settings/model.ts#custom-endpoints` |
+| Your servers | custom endpoints base url openai compatible self-hosted | `/app-v2/settings/models#connections` | `frontend/src/features/settings/model.ts#connections` |
 | Main model | default model chat brain | `/app-v2/settings/models#default-model` | `frontend/src/features/settings/model.ts#default-model` |
 | Backup model | fallback outage down offline failover | `/app-v2/settings/models#backup-model` | `frontend/src/features/settings/model.ts#backup-model` |
 | Vision model | camera images screenshots see look | `/app-v2/settings/models#vision-model` | `frontend/src/features/settings/model.ts#vision-model` |
@@ -8497,7 +8531,7 @@ Dependencies: Voice extras, provider credentials, and OS audio permissions may b
 | Push to talk | hold to talk space hotkey hold a key | `/app-v2/settings/voice#runtime.push_to_talk` | `frontend/src/features/settings/model.ts#runtime.push_to_talk` |
 | Microphone and speaker | input output headset headphones audio device | `/app-v2/settings/voice#devices` | `frontend/src/features/settings/model.ts#devices` |
 | Dictation |  | `/app-v2/settings/voice#dictation` | `frontend/src/features/settings/model.ts#dictation` |
-| Speech model | whisper model size transcription | `/app-v2/settings/voice#local.whisper_model` | `frontend/src/features/settings/model.ts#local.whisper_model` |
+| Speech models | whisper sensevoice faster streaming model size transcription download | `/app-v2/settings/voice#speech-models` | `frontend/src/features/settings/model.ts#speech-models` |
 | Read aloud | text to speech tts kokoro voice elevenlabs cartesia gemini describe a voice | `/app-v2/settings/voice#read-aloud` | `frontend/src/features/settings/model.ts#read-aloud` |
 | Speak with | cloud voice text to speech elevenlabs cartesia | `/app-v2/settings/voice#runtime.speech_output_provider` | `frontend/src/features/settings/model.ts#runtime.speech_output_provider` |
 | Language | language detect automatically voice notes | `/app-v2/settings/voice#language` | `frontend/src/features/settings/model.ts#language` |
@@ -8509,6 +8543,7 @@ Group: Knowledge. Open in Row-Bot: `/app-v2/settings/knowledge`. Guide: [/docs/s
 
 | Setting | Search keywords | Open in Row-Bot | Source |
 | --- | --- | --- | --- |
+| Dream Cycle | overnight tidy-up background consolidation hours | `/app-v2/settings/knowledge#dream-cycle` | `frontend/src/features/settings/model.ts#dream-cycle` |
 | Graph health | memory graph entities relations | `/app-v2/settings/knowledge#memory-graph` | `frontend/src/features/settings/model.ts#memory-graph` |
 | Wiki vault | obsidian markdown vault path folder | `/app-v2/settings/knowledge#wiki-vault` | `frontend/src/features/settings/model.ts#wiki-vault` |
 
@@ -8552,6 +8587,7 @@ Security: Adding a skill turns it on; scripts inside a skill never run when it i
 | --- | --- | --- | --- |
 | Find or add skills | your skills library hub browse discover public clawhub install | `/app-v2/settings/skills#skill-library` | `frontend/src/features/settings/model.ts#skill-library` |
 | Create a skill | new write make own | `/app-v2/settings/skills/new` | `frontend/src/features/settings/model.ts#new-skill` |
+| Create skills while chatting | learn new skills self-improvement improve | `/app-v2/settings/skills#identity.self_improvement_enabled` | `frontend/src/features/settings/model.ts#identity.self_improvement_enabled` |
 
 ## Payments Controls
 
@@ -8597,7 +8633,9 @@ Security: Filesystem, shell, browser, and Computer Use controls can widen local 
 | Work with files | file operations read write delete | `/app-v2/settings/system#file-operations` | `frontend/src/features/settings/model.ts#file-operations` |
 | Browser and computer use | websites apps cua automation runtime chromium | `/app-v2/settings/system#browser-computer-use` | `frontend/src/features/settings/model.ts#browser-computer-use` |
 | Log detail | log level logging logs diagnostics debug | `/app-v2/settings/system#logging.level` | `frontend/src/features/settings/model.ts#logging.level` |
+| Approval level | approvals ask auto hands-off block shield per chat autonomy default level reviewer | `/app-v2/settings/system#approval-level` | `frontend/src/features/settings/model.ts#approval-level` |
 | Install stats | share install stats privacy telemetry statistics analytics install count delete what was sent | `/app-v2/settings/system#install-stats` | `frontend/src/features/settings/model.ts#install-stats` |
+| Check connections every hour | hourly connection checks network diagnosis monitor internet providers accounts privacy | `/app-v2/settings/system#connection-checks` | `frontend/src/features/settings/model.ts#connection-checks` |
 | What else Row-Bot contacts | privacy network internet connections phone home updates catalogs | `/app-v2/settings/system#contacts` | `frontend/src/features/settings/model.ts#contacts` |
 | Blocked commands | shell patterns deny never run | `/app-v2/settings/system#shell.blocked_patterns` | `frontend/src/features/settings/model.ts#shell.blocked_patterns` |
 
@@ -8682,12 +8720,12 @@ Generated reference for messaging channels.
 
 | ID | Channel | Description | Configuration | Capabilities |
 | --- | --- | --- | --- | --- |
-| discord | Discord | Row-Bot - Discord Channel Adapter =================================== Discord bot using discord.py with Gateway Intents (WebSocket) | Bot Token, Your Discord User ID (optional) | buttons, document_in, document_out, photo_in, photo_out, reactions, slash_commands, streaming, typing, voice_in |
+| discord | Discord | Row-Bot - Discord Channel Adapter =================================== Discord bot using discord.py with Gateway Intents (WebSocket) | Bot token, Your Discord user ID (optional) | buttons, document_in, document_out, photo_in, photo_out, reactions, slash_commands, streaming, typing, voice_in |
 | passive-catalog | Passive Catalog | Static metadata for rendering core channels before adapters are loaded |  | buttons, document_in, document_out, photo_in, photo_out, reactions, streaming, typing, voice_in |
-| slack | Slack | Row-Bot - Slack Channel Adapter ================================ Socket Mode Slack bot that bridges messages to the Row-Bot agent | App Token (xapp-...), Bot Token (xoxb-...), Your Slack User ID (optional) | buttons, document_in, document_out, photo_in, photo_out, reactions, slash_commands, streaming, voice_in |
-| sms | SMS | Row-Bot - SMS Channel Adapter (Twilio) ======================================= SMS/MMS channel using Twilio REST API for outbound | Account SID, Auth Token, Twilio Phone Number, Your Phone Number | slash_commands |
-| telegram | Telegram | Row-Bot - Telegram Channel Adapter ================================== Long-polling Telegram bot that bridges messages to the Row-Bot agent | Bot Token, Your Telegram User ID | buttons, document_in, document_out, photo_in, photo_out, reactions, streaming, typing, voice_in |
-| whatsapp | WhatsApp | Row-Bot - WhatsApp Channel Adapter ==================================== WhatsApp bot using Baileys via a Node.js bridge subprocess | Your Phone Number (optional) | document_in, document_out, photo_in, photo_out, reactions, slash_commands, streaming, typing, voice_in |
+| slack | Slack | Row-Bot - Slack Channel Adapter ================================ Socket Mode Slack bot that bridges messages to the Row-Bot agent | App token (starts xapp-), Bot token (starts xoxb-), Your Slack user ID (optional) | buttons, document_in, document_out, photo_in, photo_out, reactions, slash_commands, streaming, voice_in |
+| sms | SMS | Row-Bot - SMS Channel Adapter (Twilio) ======================================= SMS/MMS channel using Twilio REST API for outbound | Account SID, Auth token, Twilio phone number, Your phone number | slash_commands |
+| telegram | Telegram | Row-Bot - Telegram Channel Adapter ================================== Long-polling Telegram bot that bridges messages to the Row-Bot agent | Bot token, Your Telegram user ID | buttons, document_in, document_out, photo_in, photo_out, reactions, streaming, typing, voice_in |
+| whatsapp | WhatsApp | Row-Bot - WhatsApp Channel Adapter ==================================== WhatsApp bot using Baileys via a Node.js bridge subprocess | Your phone number (optional) | document_in, document_out, photo_in, photo_out, reactions, slash_commands, streaming, typing, voice_in |
 
 ## Skills
 
@@ -9186,7 +9224,7 @@ The Monitor tab answers: is everything healthy, what needs attention, and what h
 - **Needs attention** lists problems with a one-click fix, such as **Restart** a stopped channel or **Reconnect** an account.
 - **Health tiles** show each area's latest checks; open one for every check and its fix.
 - **Run diagnosis** runs every check now; **Copy diagnosis report** copies a summary for support.
-- **Check connections every hour** controls the checks that contact your providers, accounts and the internet.
+- **Hourly connection checks** says whether the checks that contact your providers, accounts and the internet run every hour; its arrow opens the switch in [Settings › System › Privacy](/docs/settings/system).
 - **Activity**, **Maintenance**, **History** and **Logs** show what ran and why.
 
 ## Next Step
@@ -9250,7 +9288,7 @@ Settings no longer has an Accounts page; the GitHub, Google, Outlook and X accou
 
 # Settings: Accounts
 
-Settings no longer has an Accounts page. Your GitHub, Google, Outlook and X accounts are apps now: open **Settings › Apps** and choose **GitHub**, **Google**, **Outlook** or **X**. On the app's page the account is a **Built in** way to connect, and **Set up** (or **Open** once it is set up) opens that one account's own settings: its setup guide, **Check**, **Reconnect** and **Disconnect**, and what Row-Bot may do with it.
+Settings no longer has an Accounts page. Your GitHub, Google, Outlook and X accounts are apps now: open **Settings › Apps** and choose **GitHub**, **Google**, **Outlook** or **X**. On the app's page the account is a **Built in** way to connect, and **Set up** (or **Open** once it is set up) opens that one account's own settings (when it is the app's only way and isn't set up yet, opening the app goes straight there): its setup guide, **Check**, **Reconnect** and **Disconnect**, and what Row-Bot may do with it.
 
 Read [Settings: Apps](/docs/settings/apps#built-in-ways-to-connect) and [Accounts And Authorisation](/docs/integrations/accounts).
 
@@ -9264,7 +9302,7 @@ Settings no longer has a Channels page; Telegram, WhatsApp, Discord, Slack and S
 
 # Settings: Channels
 
-Settings no longer has a Channels page. Each channel is an app now: open **Settings › Apps** and choose **Telegram**, **WhatsApp**, **Discord**, **Slack** or **Text messages** (SMS); the **Communication** category lists them together. On the app's page the channel is a **Built in** way to connect, and **Set up** (or **Open** once it is set up) opens that one channel's own settings: its connect steps, **Start** and **Stop**, pairing, and paired accounts.
+Settings no longer has a Channels page. Each channel is an app now: open **Settings › Apps** and choose **Telegram**, **WhatsApp**, **Discord**, **Slack** or **Text messages** (SMS); the **Communication** category lists them together. On the app's page the channel is a **Built in** way to connect, and **Set up** (or **Open** once it is set up) opens that one channel's own settings (when it is the app's only way and isn't set up yet, opening the app goes straight there): its connect steps, **Start** and **Stop**, pairing, and paired accounts.
 
 Read [Settings: Apps](/docs/settings/apps#built-in-ways-to-connect) and [Channels](/docs/integrations/channels).
 

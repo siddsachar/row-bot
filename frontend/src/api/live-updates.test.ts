@@ -98,6 +98,31 @@ describe('live updates (B407)', () => {
     updates.stop();
   });
 
+  it('reads again what changed between the window signing in and its first frame, and only that', async () => {
+    const live = stream();
+    const updates = new LiveUpdates(live.transport, noWait);
+    const waits = vi.fn();
+    const approvals = vi.fn();
+    updates.subscribe('waits', waits);
+    updates.subscribe('approvals', approvals);
+    updates.start();
+    // The screens read as they opened; a watch was made before the stream's
+    // first frame, which already carries it.
+    live.send({
+      ...frame(5, { waits: 1, approvals: 2 }),
+      baseline: frame(4, { waits: 0, approvals: 2 }),
+    });
+    await flush();
+    expect(waits).toHaveBeenCalledTimes(1);
+    expect(approvals).not.toHaveBeenCalled();
+    // Later frames compare with the last one, as before.
+    live.send(frame(6, { waits: 1, approvals: 3 }));
+    await flush();
+    expect(waits).toHaveBeenCalledTimes(1);
+    expect(approvals).toHaveBeenCalledTimes(1);
+    updates.stop();
+  });
+
   it('reads every topic again after a reconnect, and after the window comes back', async () => {
     const live = stream();
     const updates = new LiveUpdates(live.transport, noWait);

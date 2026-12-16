@@ -99,7 +99,8 @@ def test_the_preview_says_where_a_moment_really_went_and_never_a_bubble_it_never
         assert items == [("meeting:a", "home", False), ("meeting:b", "notification", True)], level
 
 
-def test_settings_say_which_sources_are_connected_and_each_kinds_last_30_days(proactive):
+def test_settings_say_which_sources_are_connected_and_each_kinds_last_30_days(proactive, monkeypatch):
+    import time
     from types import SimpleNamespace
 
     proactive.mail.append(SimpleNamespace(name="gmail", available=lambda: True))
@@ -116,7 +117,9 @@ def test_settings_say_which_sources_are_connected_and_each_kinds_last_30_days(pr
     client, _service, _active = client_app()
     with client:
         _data, headers = bootstrap(client)
-        read = client.get("/api/v1/proactive/settings", headers=headers).json()
+        with monkeypatch.context() as clock:  # The read counts back 30 days from its clock: a day after the moment.
+            clock.setattr(time, "time", lambda: at("2026-11-17 09:00"))
+            read = client.get("/api/v1/proactive/settings", headers=headers).json()
         assert not read["introduced"]
         changed = client.put("/api/v1/proactive/settings", json={"introduced": True}, headers=headers).json()
     connected = {source["id"]: source["connected"] for source in read["sources"]}

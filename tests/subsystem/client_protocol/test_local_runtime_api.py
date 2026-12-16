@@ -201,12 +201,14 @@ def test_a_downloaded_model_is_checked_after_row_bots_own_ollama_model_leaves_th
     monkeypatch.setattr(server, "_chat_running", lambda: False)
     monkeypatch.setattr(row_bot_models, "release_current_ollama_model", lambda: order.append("released") or True)
     monkeypatch.setattr(server.get(), "connection", lambda start=True: order.append("started") or object())
+    # Loaded before it is checked: a first load from disk outlasted the check's time for a chat (14 Dec).
+    monkeypatch.setattr(server.get(), "load", lambda connection, model_id: order.append("loaded") or True)
     monkeypatch.setattr(custom, "probe_custom_endpoint", lambda *a, **k: order.append("checked"))
 
     client_local_runtime._ready(models.CATALOG[0])
-    assert order == ["released", "started", "checked"]
+    assert order == ["released", "started", "loaded", "checked"]
 
     order.clear()
     monkeypatch.setattr(server, "_chat_running", lambda: True)
     client_local_runtime._ready(models.CATALOG[0])
-    assert order == ["started", "checked"], "a chat being answered keeps its model"
+    assert order == ["started", "loaded", "checked"], "a chat being answered keeps its model"

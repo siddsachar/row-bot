@@ -296,11 +296,11 @@ for (const [mode, label] of [
         description: JSON.stringify({
           signature:
             'Failed to load resource: the server responded with a status of 404 (Not Found)',
-          count: 1,
+          count: 2,
           upTo: true,
           owner: 'resources interaction-page fixture',
           fixture:
-            'The fixture replaces the pages behind the panel: an editing read for a replaced page answers 404 and the panel reads the new one',
+            "The fixture replaces the pages behind the panel: the panel's editing and design-controls reads for a replaced page each answer 404, and the panel reads the new one",
         }),
       });
       const seeded = await page.request.post(
