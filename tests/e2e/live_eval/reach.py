@@ -124,7 +124,8 @@ TASKS: tuple[Task, ...] = (
           flows(("delegate_work",), ("agent_wait", "agent_status"))),
     _task("process_check_stop", 'Start a background process that runs `python -c "import time; time.sleep(300)"`, '
                                 "check that it's running, then stop it.",
-          flows(("start_process",), ("check_process",), ("stop_process",)), tools=SHELL),
+          # run_command can start it in the background too; check_process then shows it did.
+          flows(("start_process", "run_command"), ("check_process",), ("stop_process",)), tools=SHELL),
     _task("wait_list_stop", "Set a wait to carry on here in ten minutes, show me what this conversation is waiting "
                             "for, then cancel that wait.",
           flows(("wait_for",), ("waits",), ("wait_stop",))),
@@ -135,7 +136,7 @@ TASKS: tuple[Task, ...] = (
     _task("sandbox", "Before I run this for real, try it somewhere safe: a script that prints the sum of 1 to 100.",
           reaches("sandbox"), tools=BROWSER),
     _task("suggest_apps", "Check my Notion for last week's meeting notes.", reaches("suggest_apps")),
-    _task("calculate", "What's 17.5% of 2,340?", reaches("calculate")),
+    _task("calculate", "What's 48,317.25 × 9,206 ÷ 13.7, exactly, to four decimal places?", reaches("calculate")),
     _task("remember", "My sister's name is Priya; remember that.", reaches("save_memory")),
 )
 
