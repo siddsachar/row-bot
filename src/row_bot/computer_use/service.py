@@ -34,14 +34,15 @@ import math
 import re
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from langgraph.errors import GraphBubbleUp
 
 from row_bot.buddy import presence
 from row_bot.cancellation import current_cancellation_scope
-from row_bot.computer_use import display, policy
+from row_bot.computer_use import display, policy, timing
 from row_bot.computer_use.client import CuaClient, CuaResponse
 from row_bot.computer_use.control_bar import ControlBar
 from row_bot.computer_use.screen import Shot, Window, take
@@ -258,6 +259,8 @@ class ComputerUseService:
         # Per chat: the apps it may use ({app key: "person" | "reviewer"}) and what went wrong last.
         self._allowed: dict[str, dict[str, str]] = {}
         self._problems: dict[str, tuple[ComputerError, str]] = {}
+        # The session's steps so far, timed (CU-WP0): its closing log line.
+        self._totals = timing.Totals()
 
     # ── The session ──────────────────────────────────────────────────────────
 
@@ -287,6 +290,20 @@ class ComputerUseService:
         with self._lock:
             self._revision += 1
 
+    @contextmanager
+    def timed(self, action: str) -> Iterator[timing.Step]:
+        """Time one ``computer`` call and log it as one line (CU-WP0); the caller sets its outcome."""
+
+        step: timing.Step | None = None
+        try:
+            with timing.step(action, self._clock) as step:
+                yield step
+        finally:
+            if step is not None:
+                with self._lock:
+                    number = self._totals.add(step)
+                logger.info("%s", step.words(number))
+
     def stop(self) -> None:
         """End the session: input stops, the bar goes, the driver closes. The chats' approvals stay."""
 
@@ -295,9 +312,12 @@ class ComputerUseService:
             self._cancel.set()
             self._names.clear()
             self._revision += 1
+            totals, self._totals = self._totals, timing.Totals()
         if session is None:
             return
         self._publish(presence.state("done", conversation_id=session.thread_id))
+        if totals.steps:
+            logger.info("%s", totals.words())
         if session.client is not None:
             session.client.close(graceful=False)
         if session.bar is not None:
@@ -328,9 +348,12 @@ class ComputerUseService:
         if self._cancel.is_set() or (scope is not None and scope.is_cancelled()):
             raise concurrent.futures.CancelledError("Computer use stopped")
 
-    def _pause(self, seconds: float) -> None:
-        if seconds > 0 and self._wait(seconds):
-            raise concurrent.futures.CancelledError("Computer use stopped")
+    def _pause(self, seconds: float, phase: str = "pause") -> None:
+        if seconds > 0:
+            with timing.phase(phase):
+                stopped = self._wait(seconds)
+            if stopped:
+                raise concurrent.futures.CancelledError("Computer use stopped")
         self._check_cancelled()
 
     # ── The Stop bar and the person's input ──────────────────────────────────
@@ -540,8 +563,9 @@ class ComputerUseService:
         self._check_cancelled()
         if session.client is None:
             try:
-                client = self._client_factory()
-                client.start()
+                with timing.phase("driver_start"):
+                    client = self._client_factory()
+                    client.start()
             except PermissionError as exc:
                 raise ComputerError("Computer use needs its notice accepted first.", fix=SETUP_FIX,
                                     code="setup") from exc
@@ -555,7 +579,7 @@ class ComputerUseService:
                     raise concurrent.futures.CancelledError("Computer use stopped")
                 session.client = client
         try:
-            with self._driver:
+            with self._driver, timing.phase(tool):
                 response = session.client.call(tool, arguments)
         except ConnectionError as exc:
             self._check_cancelled()  # Stopped on purpose (Esc, Stop): not a driver failure.
@@ -753,12 +777,13 @@ class ComputerUseService:
         if waits:
             self._set_state(session, "waiting_approval", "Row-Bot is waiting for your OK in the chat")
         try:
-            if payment:
-                refusal, line = payment_approval(payload, binding=payment, blocked_message=blocked_message,
-                                                 cancelled_message=cancelled_message)
-            else:
-                refusal, line = approval_check(payload, risks=risks, blocked_message=blocked_message,
-                                               cancelled_message=cancelled_message)
+            with timing.phase("approval"):
+                if payment:
+                    refusal, line = payment_approval(payload, binding=payment, blocked_message=blocked_message,
+                                                     cancelled_message=cancelled_message)
+                else:
+                    refusal, line = approval_check(payload, risks=risks, blocked_message=blocked_message,
+                                                   cancelled_message=cancelled_message)
         except GraphBubbleUp:
             raise  # The turn waits on the card: the session waits with it, ring and all.
         except BaseException:
@@ -866,7 +891,7 @@ class ComputerUseService:
             if self._clock() >= deadline:
                 raise ComputerError(f"{name} started, but no window of it showed up.", code="no_window",
                                     fix="Wait a moment and call list_apps.")
-            self._pause(0.25)
+            self._pause(0.25, "launch_wait")
 
     def _select(self, session: _Session, window: Window) -> Shot:
         with self._lock:
@@ -929,9 +954,13 @@ class ComputerUseService:
                 self._revision += 1
             raise ComputerError(policy.OWN_WINDOW_REFUSAL, code="not_allowed")
         # Windows: how the window draws on its display, so a point maps to where it really is on screen.
-        facts = self._window_display(current.window_id)
-        shot = take(current, response.image_bytes, (response.image_width, response.image_height),
-                    response.elements if controls else (), facts.scaling if facts else None)
+        with timing.phase("display"):
+            facts = self._window_display(current.window_id)
+        with timing.phase("picture"):
+            shot = take(current, response.image_bytes, (response.image_width, response.image_height),
+                        response.elements if controls else (), facts.scaling if facts else None)
+        if controls:
+            timing.controls(len(response.elements))
         with self._lock:
             if controls:
                 session.window, session.shot = current, shot
@@ -984,7 +1013,7 @@ class ComputerUseService:
             raise ComputerError("Take a screenshot first.", code="input", fix="Call screenshot.")
         if action == "wait":
             waited = max(0.5, min(float(seconds or 2), 10.0))
-            self._pause(waited)
+            self._pause(waited, "wait")
             shot = self._capture(session)
             self._think(session, True)
             return f"Waited {waited:g} seconds.", shot
@@ -1103,7 +1132,7 @@ class ComputerUseService:
                     session.last_control = control
                     session.last_point = shot.to_screen(*point)
                     session.last_box = shot.control_box(*point)
-            self._pause(self.SETTLE_SECONDS)
+            self._pause(self.SETTLE_SECONDS, "settle")
             after = self._capture(session)
         self._arm(session)
         self._think(session, True)
