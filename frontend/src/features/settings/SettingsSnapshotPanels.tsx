@@ -4872,7 +4872,7 @@ function AccountRow({
       <Disclosure
         className="settings-group-disclosure settings-divided settings-account-guide"
         summary={`How to set up ${name}`}
-        meta={`${done ? 'Done · ' : ''}${guide.length} steps`}
+        meta={`${done ? 'Done · ' : ''}${guide.length} ${guide.length === 1 ? 'step' : 'steps'}`}
         defaultOpen={!done || guideOpen}
       >
         <ConnectSheet title={`Connect ${name}`} titleHidden steps={guide} />

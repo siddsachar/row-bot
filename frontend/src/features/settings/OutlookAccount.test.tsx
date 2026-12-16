@@ -234,6 +234,7 @@ it('signs in with Row-Bot’s Microsoft app: nothing to register, and your own a
   expect(outlookRow()).toHaveTextContent(
     'Mail and calendar. Sending and invitations always ask first.',
   );
+  expect(screen.getByText('1 step')).toBeVisible(); // Signing in is all there is.
   // The registration is folded away under the sign-in, not a step to do.
   expect(screen.getByText('Use your own Microsoft app')).toBeVisible();
   expect(screen.getByText(/Name it Row-Bot/)).not.toBeVisible();
