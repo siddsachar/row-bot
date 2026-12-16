@@ -311,8 +311,8 @@ def google_sign_in_ends_at() -> str | None:
 def state(name: str) -> str:
     """One sign-in's state from its last check or its own expiry: ``connected`` or ``invalid`` while it is as
     its last check left it; otherwise ``not_authenticated`` (none saved), ``expired`` (the access ran out
-    and there is no refresh token) or ``saved_unchecked``. A Google sign-in with neither Gmail's nor Calendar's
-    access is ``invalid``: it needs signing in again."""
+    and there is no refresh token, or Google's end for the sign-in has passed) or ``saved_unchecked``. A Google
+    sign-in with neither Gmail's nor Calendar's access is ``invalid``: it needs signing in again."""
     with _LOCK:
         text = _text(name)
         checked = _CHECKS.get(name)
@@ -321,6 +321,9 @@ def state(name: str) -> str:
     value = _parse(text) or {}
     if name == "google" and not any(_covers(value, (scope,)) for scope in GOOGLE_SCOPES):
         return "invalid"  # Neither Gmail's nor Calendar's access: it needs signing in again.
+    ends = _moment(value.get(GOOGLE_ENDS)) if name == "google" else None
+    if ends is not None and ends <= datetime.now(timezone.utc):
+        return "expired"  # Google said when it ends this sign-in (a client in Testing), and that has passed.
     if checked is not None and checked[0] == hashlib.sha256(text.encode("utf-8")).hexdigest():
         return "connected" if checked[1] else "invalid"
     expiry = value.get("expiry", value.get("expires_at"))

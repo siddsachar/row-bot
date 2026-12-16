@@ -193,3 +193,14 @@ def test_when_google_says_a_testing_sign_in_ends_row_bot_keeps_it_through_a_refr
     account_tokens.google_credentials()
     assert account_tokens.read("google")["token"] == "fixture-refreshed"
     assert owner.read_account_auth(account="google")["sign_in_ends_at"] == finished["snapshot"]["sign_in_ends_at"]
+
+
+def test_a_testing_sign_in_past_the_end_google_gave_needs_signing_in_again(tmp_path, monkeypatch, keychain):
+    """Its refresh token is still saved, but Google has ended it: Row-Bot says so without asking Google."""
+    _google_ready(tmp_path, monkeypatch)
+    _sign_in_here(monkeypatch, _grant(f"{GMAIL} {CALENDAR}", refresh_token_expires_in=WEEK))
+    assert account_tokens.state("google") == "connected"
+    saved = account_tokens.read("google")
+    account_tokens.write("google", {**saved, account_tokens.GOOGLE_ENDS: "2020-01-01T00:00:00Z"})
+    assert account_tokens.state("google") == "expired"
+    assert owner.read_account_auth(account="google")["state"] == "expired"
