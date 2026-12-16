@@ -317,7 +317,8 @@ def test_windows_interrupt_stops_the_shells_running_command_but_not_the_shell(mo
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell's registry entry")
 def test_windows_powershells_version_is_read_without_starting_it(monkeypatch) -> None:
     """The prompt's platform line names Windows PowerShell's version as PowerShell itself would, and no
-    PowerShell starts to say it."""
+    PowerShell starts to say it. A Windows update can leave the registry's revision behind PowerShell's own
+    (5.1.26100.33822 against .34029 on a December runner image), so the line is held to the same build."""
     from row_bot import terminal_pty
 
     path = shutil.which("powershell")
@@ -329,5 +330,6 @@ def test_windows_powershells_version_is_read_without_starting_it(monkeypatch) ->
     monkeypatch.setattr(terminal_pty, "detect_shell", lambda: (path, "powershell"))
     monkeypatch.setattr(terminal_pty.subprocess, "run", lambda *args, **kwargs: started.append(args))
 
-    assert terminal_pty.detect_platform()["shell_version"] == asked
+    read = terminal_pty.detect_platform()["shell_version"]
+    assert read.split(".")[:3] == asked.split(".")[:3]
     assert asked.startswith("5.") and started == []
