@@ -81,6 +81,21 @@ def test_complete_removal_deletes_its_index_and_keeps_the_document_copies(stack)
     assert docs.remove_document_details(doc["job"].id, removal_id=result["removal_id"]) == result
 
 
+def test_a_removed_document_is_no_longer_being_added(stack):
+    """S5 (5.5.1 real-user test): after Removal complete, Being added still listed the document as Completed."""
+    from row_bot.application.document_job_commands import read_document_queue
+
+    doc, other = document(stack), document(stack, "other.txt")
+    queue = lambda: [item.id for item in read_document_queue(validate=lambda: None).items]  # noqa: E731
+    assert queue() == [doc["job"].batch_id, other["job"].batch_id]
+
+    assert stack["docs"].remove_document_details(doc["job"].id)["removed"]
+
+    assert queue() == [other["job"].batch_id]
+    # Its rows stay for the removal's history, as the saved documents list shows it (removed).
+    assert stack["service"].get_job(doc["job"].id).status == "completed"
+
+
 def test_complete_removal_deletes_the_copy_processing_took(stack):
     """R11: processing leaves a full copy of the source in work/<id>; removing the document deletes it, and only the
     retained source copy stays."""
