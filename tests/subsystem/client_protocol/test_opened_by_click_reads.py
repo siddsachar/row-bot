@@ -80,3 +80,38 @@ def test_every_click_opened_route_answers_while_background_reads_wait(service):
 
     assert {path: status for path, status in answered.items() if status == 429} == {}
     assert {path: status for path, status in refused.items() if status != 429} == {}
+
+
+def test_the_client_paces_a_design_panels_reads_in_the_lane_the_server_counts(service):
+    """A design's panel reads (its preview, editing state, lifecycle, review…) are views on the server,
+    so the client paces them as views too: paced as queries, a design opened again and again sent more
+    than the server's view lane takes, and the server refused them (429)."""
+    generator = _generator()
+    client_view = [re.compile(pattern[1:-1].replace("\\/", "/"))
+                   for pattern in (generator.opened_by_click_pattern(), generator.artifact_panel_pattern())]
+    prefix = "/conversations/{conversation_id}/artifacts/{binding_id}/"
+    panel = sorted(path for method, path, _, _ in generator.OPERATIONS
+                   if method == "get" and path.startswith(prefix)
+                   and not path.endswith("/thumbnail") and "/exports/" not in path)
+    assert set(generator.ARTIFACT_PANEL_READS) < set(panel)
+    assert [path for path in panel if not any(view.match(_fill(path)) for view in client_view)] == []
+
+    security = ClientSecurity("fixture-instance", clock=lambda: 10)
+    app = create_client_platform_app(service, security=security, choices=lambda: {"models": [], "capabilities": []},
+                                     session_authenticator=person_window)
+    required = _required_queries(app)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234),
+                    raise_server_exceptions=False) as client:
+        handshake, headers = bootstrap(client)
+        current = security._sessions[handshake["client_session_id"]]
+        _use_up(security, current, "query")
+        answered, refused = {}, {}
+        for path in panel:
+            params = dict.fromkeys(required["/api/v1" + path], "1")
+            current.buckets.pop("view", None)
+            answered[path] = client.get("/api/v1" + _fill(path), params=params, headers=headers).status_code
+            _use_up(security, current, "view")
+            refused[path] = client.get("/api/v1" + _fill(path), params=params, headers=headers).status_code
+
+    assert {path: status for path, status in answered.items() if status == 429} == {}
+    assert {path: status for path, status in refused.items() if status != 429} == {}

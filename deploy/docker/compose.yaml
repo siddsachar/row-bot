@@ -50,6 +50,10 @@ services:
       ROW_BOT_SECRETS_DIR: /run/secrets
     ports:
       - "${ROW_BOT_BIND_ADDRESS:-127.0.0.1}:${ROW_BOT_HOST_PORT:-8080}:8080"
+    # Ollama or LM Studio on the computer that runs Docker: Docker Desktop names it by itself, Linux
+    # needs this line.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - row_bot_data:/data
       - type: volume

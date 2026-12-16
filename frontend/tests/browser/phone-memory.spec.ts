@@ -199,13 +199,14 @@ test.describe('desktop', () => {
 
     await page.goto('/app-v2/settings/knowledge');
     await expect(
-      page.getByRole('link', { name: 'Open Knowledge' }),
+      page.getByRole('link', { name: 'Your memories', exact: true }),
     ).toBeVisible();
     for (const name of ['Import memories', 'Review memory'])
       await expect(page.getByRole('button', { name })).toBeVisible();
     await expect(page.getByText('Groups of linked memories')).toBeVisible();
+    // The phone's row carries the count; the computer's says what Knowledge holds.
     await expect(
-      page.getByRole('link', { name: /^Your memories/ }),
+      page.getByRole('link', { name: /^Your memories \(/ }),
     ).toHaveCount(0);
     await expect(
       page.getByText('The graph, import and clean-up are on your computer.'),

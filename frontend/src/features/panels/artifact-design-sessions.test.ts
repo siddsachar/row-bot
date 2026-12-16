@@ -408,3 +408,36 @@ it('ends a change to an element that is gone quietly, with nothing left to recov
   ).rejects.toThrow('artifact_design_unconfirmed');
   expect(f.entry.getSnapshot().attempt?.status).toBe('uncertain');
 });
+
+it('ends a review read when its caller cancels it, before or while it waits', async () => {
+  const f = fixture();
+  const seen: AbortSignal[] = [];
+  vi.mocked(f.owner.review).mockImplementation(
+    (_scope, _options, signal) =>
+      new Promise((_resolve, reject) => {
+        seen.push(signal);
+        signal.addEventListener('abort', () =>
+          reject(new DOMException('Cancelled', 'AbortError')),
+        );
+      }),
+  );
+  const cancel = new AbortController();
+  const waiting = f.entry.review(
+    { page_id: 'p1', scope: 'page' },
+    cancel.signal,
+  );
+  expect(seen[0]?.aborted).toBe(false);
+  cancel.abort();
+  expect(seen[0]?.aborted).toBe(true);
+  await expect(waiting).rejects.toThrow();
+  // Already cancelled: the read starts cancelled, so it never waits its turn.
+  void f.entry
+    .review({ page_id: 'p1', scope: 'page' }, cancel.signal)
+    .catch(() => undefined);
+  expect(seen[1]?.aborted).toBe(true);
+  // Without a caller's signal the read lasts until the session hides it.
+  void f.entry.review({ page_id: 'p1', scope: 'page' }).catch(() => undefined);
+  expect(seen[2]?.aborted).toBe(false);
+  f.entry.hide();
+  expect(seen[2]?.aborted).toBe(true);
+});

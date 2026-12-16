@@ -178,6 +178,18 @@ def model_name(ref: str) -> str:
     if not parsed:
         return str(ref or "the model")[:128]
     provider, model_id = parsed
+    if provider.startswith("custom_openai_"):
+        # A server's models are named where the endpoint is kept ("Qwen3.8 27B · 4-bit" for Row-Bot's own).
+        try:
+            from row_bot.providers.custom import get_custom_endpoint
+
+            for item in (get_custom_endpoint(provider) or {}).get("models") or ():
+                if isinstance(item, dict) and model_id in (item.get("model_id"), item.get("id")):
+                    value = item.get("display_name")
+                    if isinstance(value, str) and value.strip():
+                        return value.strip()[:128]
+        except Exception:
+            logger.debug("The endpoint could not be read for a model's name", exc_info=True)
     try:
         from row_bot.providers.model_catalog_cache import read_model_catalog_cache
 

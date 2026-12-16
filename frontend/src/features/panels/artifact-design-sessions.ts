@@ -290,9 +290,16 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
       )
         throw new Error('resource_binding_revoked');
     }
-    async function query<T>(read: (signal: AbortSignal) => Promise<T>) {
+    /** A read the session owns; `cancel` also ends it, when its caller goes away first. */
+    async function query<T>(
+      read: (signal: AbortSignal) => Promise<T>,
+      cancel?: AbortSignal,
+    ) {
       guard();
       const controller = new AbortController();
+      const stop = () => controller.abort();
+      if (cancel?.aborted) stop();
+      cancel?.addEventListener('abort', stop, { once: true });
       queries.add(controller);
       try {
         const result = await read(controller.signal);
@@ -301,6 +308,7 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
         return result;
       } finally {
         queries.delete(controller);
+        cancel?.removeEventListener('abort', stop);
       }
     }
     function accept(
@@ -463,8 +471,10 @@ export function createArtifactDesignSessions(owner: DesignSessionOwner) {
         query((signal) => owner.load(scope, options, signal)),
       thumbnail: (asset: string) =>
         query((signal) => owner.assetThumbnail(scope, asset, signal)),
-      review: (options: Parameters<DesignControlsProps['review']>[0]) =>
-        query((signal) => owner.review(scope, options, signal)),
+      review: (
+        options: Parameters<DesignControlsProps['review']>[0],
+        cancel?: AbortSignal,
+      ) => query((signal) => owner.review(scope, options, signal), cancel),
       draftFix: (
         finding_id: string,
         page_id: string,
