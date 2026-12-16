@@ -28,7 +28,7 @@ import {
   SummaryChip,
 } from './anatomy';
 import { ConnectSheet, CopyValue, type ConnectStep } from './ConnectSheet';
-import { CHANNEL_GUIDES, START_NOTES } from './connect-guides';
+import { CHANNEL_GUIDES, START_NOTES, slackAppLink } from './connect-guides';
 
 export type ChannelFieldStatus = {
   key: string;
@@ -39,6 +39,8 @@ export type ChannelFieldStatus = {
   configured: boolean | null;
   source: string;
   fingerprint: string;
+  /** What the service said a saved secret reaches ("@row_bot in Acme"), when it was saved (S1). */
+  checked_as?: string | null;
   externally_managed: boolean;
   writable: boolean;
   /** A switch's current value (toggle fields only). */
@@ -119,6 +121,8 @@ export type ChannelReceipt = {
   status: string;
   operation?: ChannelOperation | null;
   code?: string | null;
+  /** Why the service refused a secret being saved (S1). */
+  detail?: string | null;
   pairing_code?: string | null;
   channel?: ChannelStatus | null;
 };
@@ -298,7 +302,9 @@ function savedLine(field: ChannelFieldStatus): string {
     return 'Supplied by the environment. Saving a value here overrides it.';
   if (field.source === 'legacy api_keys')
     return 'Saved in the older key store; Row-Bot moves it to the channel keyring at start.';
-  return `Saved via ${field.source || 'channel storage'}${field.fingerprint ? ` (${field.fingerprint})` : ''}.`;
+  const saved = `Saved via ${field.source || 'channel storage'}${field.fingerprint ? ` (${field.fingerprint})` : ''}.`;
+  // What the service said it reaches when it was saved (S1).
+  return field.checked_as ? `${saved} It’s ${field.checked_as}.` : saved;
 }
 
 /**
@@ -374,6 +380,8 @@ export default function ChannelSettings({
   voiceSpeaks,
 }: ChannelSettingsProps) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  // Slack's app follows a thread without a mention only when the person ticks it (S1).
+  const [slackThreads, setSlackThreads] = useState(false);
   // Outward or unlinking actions ask first: a test message to the person's
   // own account, and WhatsApp's Reset session.
   const [confirm, setConfirm] = useState<{
@@ -576,23 +584,28 @@ export default function ChannelSettings({
       if (!session.getSnapshot().active) return false;
       if (receipt.command_id !== attempt.command.command_id) throw Error();
       if (receipt.status === 'completed') {
+        // A secret the service refused isn't saved: it stays in its field to fix (S1).
+        const refused = receipt.code === 'channel_secret_rejected';
         const fieldKey = attempt.command.payload.field_key;
         const drafts = { ...session.getSnapshot().drafts };
-        if (fieldKey)
+        if (fieldKey && !refused)
           delete drafts[`${attempt.command.payload.channel_id}:${fieldKey}`];
         session.update({
           pending: null,
           busy: '',
           drafts,
           pairingCode: receipt.pairing_code ?? '',
-          message:
-            receipt.code === 'channel_start_failed'
+          message: refused
+            ? (receipt.detail ?? 'That wasn’t accepted. Copy it again.')
+            : receipt.code === 'channel_start_failed'
               ? 'The adapter reported that it did not start. Review its configuration.'
-              : attempt.command.payload.operation === 'test'
-                ? 'Test message sent. Check the channel on your phone.'
-                : 'Channel action completed.',
+              : receipt.code === 'channel_secret_unchecked'
+                ? 'Saved. Row-Bot couldn’t reach the service to check it.'
+                : attempt.command.payload.operation === 'test'
+                  ? 'Test message sent. Check the channel on your phone.'
+                  : 'Channel action completed.',
         });
-        return receipt.code !== 'channel_start_failed';
+        return !refused && receipt.code !== 'channel_start_failed';
       } else if (receipt.status === 'rejected') {
         session.update({
           pending: null,
@@ -725,6 +738,29 @@ export default function ChannelSettings({
     const guide = CHANNEL_GUIDES[channel.channel_id];
     const steps: ConnectStep[] = (guide ?? []).map((step, index) => {
       const field = step.field ? fields.get(step.field) : undefined;
+      if (step.slackApp)
+        return {
+          id: `guide-${index}`,
+          text: step.text,
+          link: {
+            href: slackAppLink(slackThreads),
+            label: 'Create the Slack app',
+          },
+          done: fields.get('bot_token')?.configured === true,
+          children: (
+            <label className="connect-check">
+              <input
+                type="checkbox"
+                checked={slackThreads}
+                onChange={(event) => setSlackThreads(event.target.checked)}
+              />
+              <span>
+                Also answer replies in a thread without a mention. Slack then
+                lets the app read messages in the channels you add it to.
+              </span>
+            </label>
+          ),
+        };
       return {
         id: `guide-${index}`,
         text: step.text,

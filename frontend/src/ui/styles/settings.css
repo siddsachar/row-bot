@@ -3962,6 +3962,16 @@ a.settings-row-open:hover {
   margin-inline-start: 3px;
   vertical-align: -1px;
 }
+.connect-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+.connect-check > input {
+  margin-top: 3px;
+}
 .connect-copy {
   display: flex;
   flex-wrap: wrap;

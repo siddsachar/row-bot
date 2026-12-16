@@ -12,6 +12,7 @@ import ChannelSettings, {
   type ChannelPage,
   type ChannelReceipt,
 } from './ChannelSettings';
+import { SLACK_SCOPES, type slackManifest } from './connect-guides';
 
 const revision = 'a'.repeat(64);
 const page: ChannelPage = {
@@ -156,6 +157,79 @@ it('says what a channel carries in one short line, both ways first', async () =>
       'Messages, plus photos and voice notes both ways; sends files. Reactions too.',
     ),
   ).toBeVisible();
+});
+
+it('creates the Slack app from Row-Bot’s manifest, with thread replies one tick away (S1)', async () => {
+  render(<ChannelSettings {...options()} />);
+  await openSyntheticChannel();
+  const manifest = () => {
+    const href = screen
+      .getByRole('link', { name: /Create the Slack app/ })
+      .getAttribute('href')!;
+    expect(href).toMatch(
+      /^https:\/\/api\.slack\.com\/apps\?new_app=1&manifest_json=/,
+    );
+    return JSON.parse(
+      decodeURIComponent(href.split('manifest_json=')[1]),
+    ) as ReturnType<typeof slackManifest>;
+  };
+  const plain = manifest();
+  expect(plain.oauth_config.scopes.bot).toEqual(SLACK_SCOPES);
+  expect(plain.settings.event_subscriptions.bot_events).toEqual([
+    'app_mention',
+    'message.im',
+  ]);
+  // No public address: Socket Mode, and approval buttons need interactivity.
+  expect(plain.settings.socket_mode_enabled).toBe(true);
+  expect(plain.settings.interactivity.is_enabled).toBe(true);
+  expect(plain.features.app_home.messages_tab_enabled).toBe(true);
+  fireEvent.click(
+    screen.getByRole('checkbox', { name: /answer replies in a thread/ }),
+  );
+  const threads = manifest();
+  expect(threads.oauth_config.scopes.bot).toEqual(
+    expect.arrayContaining(['channels:history', 'groups:history']),
+  );
+  expect(threads.settings.event_subscriptions.bot_events).toEqual(
+    expect.arrayContaining(['message.channels', 'message.groups']),
+  );
+});
+
+it('says what a saved Slack token reaches, and a token Slack refused stops Connect and stays to fix (S1)', async () => {
+  const props = options();
+  props.load.mockResolvedValue({
+    ...page,
+    items: [
+      {
+        ...page.items[0],
+        fields: [
+          { ...page.items[0].fields[0], checked_as: '@row_bot in Acme' },
+        ],
+      },
+    ],
+  });
+  props.execute.mockImplementation(async (command) => ({
+    command_id: command.command_id,
+    status: 'completed',
+    operation: command.payload.operation,
+    code: 'channel_secret_rejected',
+    detail: 'Slack didn’t accept this bot token (invalid_auth).',
+    channel: page.items[0],
+  }));
+  render(<ChannelSettings {...props} />);
+  await openSyntheticChannel();
+  expect(await screen.findByText(/It’s @row_bot in Acme\./)).toBeVisible();
+  const input = await screen.findByLabelText(/Bot token/);
+  fireEvent.change(input, { target: { value: 'xoxb-private-wrong' } });
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Connect Synthetic Slack' }),
+  );
+  expect(
+    await screen.findByText(/Slack didn’t accept this bot token/),
+  ).toBeVisible();
+  // Not started, and the token stays in its field to fix.
+  expect(props.execute).toHaveBeenCalledTimes(1);
+  expect(input).toHaveValue('xoxb-private-wrong');
 });
 
 it('connects in one click: saves the write-only token, then starts (audit #3)', async () => {
