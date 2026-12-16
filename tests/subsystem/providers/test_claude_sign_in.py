@@ -199,6 +199,10 @@ def test_wrong_code_keeps_claudes_prompt_and_the_right_one_connects_then_it_clos
         assert value["status"] == "ended" and value["ended"] == "exited"
         assert value["plan"]["state"] == "ready" and value["plan"]["plan"] == "Claude Max"
         assert panel.started[0].closed
+        # Signed in here: from now on a signed-out Claude Code is a problem Row-Bot says (S6).
+        from row_bot.providers import claude_subscription
+
+        assert claude_subscription.signed_in_before()
         ended = _type(client, headers, identifier, "more\r")
         assert ended.status_code == 409 and ended.json()["code"] == "claude_sign_in_ended"
 
