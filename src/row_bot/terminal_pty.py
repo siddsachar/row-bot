@@ -78,8 +78,8 @@ def detect_shell() -> tuple[str, str]:
     return shell, shell_type
 
 
-# Windows PowerShell keeps its version in the registry, the same text as ``$PSVersionTable.PSVersion``, so the
-# first prompt of every run doesn't have to start a PowerShell to ask it.
+# Windows PowerShell keeps its version in the registry, the same build as ``$PSVersionTable.PSVersion`` (an update
+# can leave the revision behind), so the first prompt of every run doesn't have to start a PowerShell to ask it.
 _WINDOWS_POWERSHELL_KEY = r"SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine"
 
 
