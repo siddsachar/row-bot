@@ -234,6 +234,26 @@ def _warn_unknown_host(value: str) -> None:
     )
 
 
+# Docker's name, inside a container, for the computer that runs Docker: Docker Desktop gives it to
+# every container, and on Linux the compose file adds it (``host-gateway``).
+DOCKER_HOST = "host.docker.internal"
+
+
+def docker_host(environ: Mapping[str, str] | None = None) -> str | None:
+    """Docker's name for the computer around Row-Bot's own container, where the person's model servers
+    run; None outside the official container (``ROW_BOT_CONTAINERIZED``).
+
+    A known host's container is left out: the computer around it is the hosting company's, not the
+    person's.
+    """
+    from row_bot.runtime_paths import is_containerized_runtime
+
+    env = os.environ if environ is None else environ
+    if not is_containerized_runtime(env) or hosted_by(env) is not None:
+        return None
+    return DOCKER_HOST
+
+
 def server_place(environ: Mapping[str, str] | None = None) -> Place:
     """The place for a message with no single reader (U7): a known host, a headless server, or the desktop app.
 
@@ -272,6 +292,6 @@ def on_server(environ: Mapping[str, str] | None = None, *, remote: bool | None =
 
 
 __all__ = [
-    "HOSTED_BY_ENV", "KNOWN_HOSTS", "RAILWAY_PAGES", "TRIAL_MEMORY_BYTES", "Host", "Place", "hosted_by", "on_server",
+    "DOCKER_HOST", "HOSTED_BY_ENV", "KNOWN_HOSTS", "RAILWAY_PAGES", "TRIAL_MEMORY_BYTES", "Host", "Place", "docker_host", "hosted_by", "on_server",
     "railway_pages", "request_place", "server_place", "trial", "where_row_bot_runs",
 ]

@@ -32,11 +32,7 @@ async function shoot(
   appearance: 'light' | 'dark',
 ) {
   await assertNoOverflow(page);
-  await screenshot(
-    page,
-    info,
-    `${name}-${phone(info) ? 'phone' : 'desktop'}-${appearance}`,
-  );
+  await screenshot(page, info, `${name}-desktop-${appearance}`);
 }
 
 for (const appearance of ['light', 'dark'] as const) {
@@ -45,21 +41,24 @@ for (const appearance of ['light', 'dark'] as const) {
   }, info) => {
     await fixture(page, '/__mr_fixture/seed');
     await page.emulateMedia({ colorScheme: appearance });
+    await page.goto('/app-v2/settings/knowledge');
+    const entry = page.getByRole('button', {
+      name: 'Review memory',
+      exact: true,
+    });
     if (phone(info)) {
-      // Settings › Memory leaves clean-up to the computer on a phone (B4).
-      await page.goto('/app-v2/settings/knowledge');
-    } else {
-      // Settings › Memory offers it, above the Dream Cycle's overnight tidy-up.
-      await page.goto('/app-v2/settings/knowledge');
-      const entry = page.getByRole('button', {
-        name: 'Review memory',
-        exact: true,
-      });
-      await entry.scrollIntoViewIfNeeded();
-      await expect(entry).toBeVisible();
-      await shoot(page, info, 'p-dream-cycle-entry', appearance);
-      await page.goto('/app-v2/?tab=knowledge');
+      // Clean-up is on the computer (B4): a phone says so and offers no review.
+      await expect(
+        page.getByText('The graph, import and clean-up are on your computer.'),
+      ).toBeVisible();
+      await expect(entry).toHaveCount(0);
+      return;
     }
+    // Settings › Memory offers it, above the Dream Cycle's overnight tidy-up.
+    await entry.scrollIntoViewIfNeeded();
+    await expect(entry).toBeVisible();
+    await shoot(page, info, 'p-dream-cycle-entry', appearance);
+    await page.goto('/app-v2/?tab=knowledge');
     await page
       .getByRole('button', { name: 'Review memory', exact: true })
       .click();
