@@ -6329,6 +6329,12 @@ ul.sandbox-items-said {
   border-radius: var(--radius-card);
   background: var(--surface-raised);
 }
+/* Add's list of ways is its own card: one border, not a box in a box. */
+.local-model-settings-add:has(> .local-ways) {
+  padding: 0;
+  border: 0;
+  background: none;
+}
 
 /* Appearance: a colour dot in each Colour theme option. */
 .appearance-swatch {
