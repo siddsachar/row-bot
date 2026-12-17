@@ -269,6 +269,8 @@ const FIELD_SIZING =
 
 /** Below this composer width the composer is a single line. */
 const SINGLE_LINE_COMPOSER = 480;
+// How long a sent message shows as yours before it says it is still sending.
+const SENDING_AFTER_MS = 3000;
 
 /**
  * What the transcript's rows share: card actions, who speaks (B271), the
@@ -505,6 +507,18 @@ export default function Conversation({
     id: string;
     text: string;
   } | null>(null);
+  // A sent message shows as yours at once; only a send that takes a while
+  // says it is still sending (launch clips, 14 Dec).
+  const [pendingSlow, setPendingSlow] = useState(false);
+  useEffect(() => {
+    setPendingSlow(false);
+    if (!pending) return;
+    const timer = window.setTimeout(
+      () => setPendingSlow(true),
+      SENDING_AFTER_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [pending]);
   const [targetSelection, setTargets] = useState<Record<string, string[]>>({});
   const [unknown, setUnknown] = useState<{
     key: string;
@@ -1646,6 +1660,8 @@ export default function Conversation({
     let checking = false;
     let sendControls = controls;
     let sendRevision = state.conversation?.revision ?? '';
+    // Whether the sent text left the composer before Row-Bot had it.
+    let cleared = false;
     try {
       claim = commandReceipts.read(scope);
       checking = Boolean(claim);
@@ -1689,6 +1705,14 @@ export default function Conversation({
           value: capturedDraft,
         };
         setPending({ conversation: target, id: claim.steeringId!, text });
+        // The sent text leaves the composer with its bubble, at once (launch
+        // clips, 14 Dec: with both showing it, a busy local model's 2.4 s to
+        // accept read as a stuck or doubled send). It comes back if the send
+        // doesn't go through.
+        if (controller.getDraft(target) === capturedDraft) {
+          controller.setDraft(target, { text: '', attachments: [] });
+          cleared = true;
+        }
         // Sending is reading the latest: the chat follows the message and its
         // reply, never leaving them behind a "new" pill (U34).
         followingLatest.current = true;
@@ -1712,6 +1736,7 @@ export default function Conversation({
         )
           return;
         left = true;
+        cleared = false;
         const captured = submittedDraft.current;
         if (
           captured?.commandId === sent.commandId &&
@@ -1808,8 +1833,27 @@ export default function Conversation({
         } else setError(safe, claim ? () => void recover() : undefined);
       }
     } finally {
+      // Not taken: back in its conversation's composer, even after switching away.
+      restoreComposer();
       receiptOperation.current = false;
       if (receiptAlive.current) setBusy(false);
+    }
+    // A send that didn't go through puts its text back, ahead of anything
+    // typed since, as it was before it left the composer.
+    function restoreComposer() {
+      const captured = submittedDraft.current;
+      if (!cleared || !claim || captured?.commandId !== claim.commandId) return;
+      cleared = false;
+      const now = controller.getDraft(target);
+      controller.setDraft(
+        target,
+        now.text || now.attachments.length
+          ? {
+              text: `${captured.value.text}\n\n${now.text}`.trim(),
+              attachments: [...captured.value.attachments, ...now.attachments],
+            }
+          : captured.value,
+      );
     }
   }
   function send(
@@ -3284,6 +3328,17 @@ export default function Conversation({
   const pendingShown =
     pending?.conversation === id &&
     !rows.some((row) => row.message_id === pending.id);
+  // Quiet at first; still on its way after a while; or an attempt that ended
+  // without Row-Bot confirming it (it may have arrived: Check message says).
+  const pendingState = !pendingShown
+    ? ''
+    : busy
+      ? pendingSlow
+        ? 'Sending…'
+        : ''
+      : unknown?.claim.steeringId === pending.id
+        ? 'Not confirmed yet'
+        : '';
   const lastRow = items.at(-1)?.row;
   const lastSpeaker = lastRow && !lastRow.note ? lastRow.role : null;
   const listedTitle = state.conversations.find((item) => item.id === id)?.title;
@@ -4025,7 +4080,7 @@ export default function Conversation({
               {pendingShown && (
                 <article
                   className="message message-user message-pending"
-                  aria-label="You message awaiting confirmation"
+                  aria-label="You message, sending"
                   data-message-id={pending.id}
                 >
                   {lastSpeaker !== 'user' && <TurnMarker role="user" />}
@@ -4033,9 +4088,11 @@ export default function Conversation({
                     <div className="message-text">
                       <SafeMarkdown text={pending.text} />
                     </div>
-                    <small className="message-delivery-state">
-                      Awaiting confirmation
-                    </small>
+                    {pendingState && (
+                      <small className="message-delivery-state">
+                        {pendingState}
+                      </small>
+                    )}
                   </div>
                 </article>
               )}
@@ -4072,6 +4129,7 @@ export default function Conversation({
                           stopping: generation?.status === 'stopping',
                           startedAt: runStartedAt,
                           answering,
+                          local: Boolean(state.workspace?.model_status?.local),
                         }}
                       >
                         {browserLive && (

@@ -120,6 +120,28 @@ def test_settings_reads_claude_code_afresh_after_a_sign_in_in_a_terminal(store, 
     assert _card()["claude_plan"]["plan"] == "Claude Pro"
 
 
+def test_claude_counts_as_used_here_only_once_the_person_used_it(store):
+    """S6 (5.5.1 real-user test): a fresh profile listed this computer's Claude models by itself, and Home then
+    said Claude "isn't signed in any more" though the person never signed in to it here."""
+    from row_bot.providers.config import update_provider_config
+
+    def listed(cfg):
+        entry = cfg.setdefault("providers", {}).setdefault(claude.CLAUDE_SUBSCRIPTION_PROVIDER_ID, {})
+        entry["catalog_cache"] = {"models": [{"id": SONNET}]}
+
+    update_provider_config(listed)
+    assert not claude.signed_in_before()
+
+    claude.remember_context_window(SONNET, 200_000)  # A Claude reply ran here.
+    assert claude.signed_in_before()
+
+
+def test_a_sign_in_in_row_bot_counts_as_used_here(store):
+    assert not claude.signed_in_before()
+    claude.note_signed_in_here()
+    assert claude.signed_in_before()
+
+
 # ── A model call ─────────────────────────────────────────────────────────────
 
 

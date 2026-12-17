@@ -109,8 +109,8 @@ def test_one_sign_in_refreshed_by_gmail_and_calendar_keeps_both_apps_working(pro
 
 def test_separate_gmail_and_calendar_sign_ins_are_never_merged_or_deleted(profile, keychain):
     """Before 3.12 Gmail and Calendar each signed in on their own (two grants), and 5.0.0 kept both files.
-    Gmail's grant moves; Calendar's file stays, Calendar reads as signed out and Google as needing a new
-    sign-in, which then replaces both."""
+    Gmail's grant moves; Calendar's file stays and Calendar reads as signed out (its "Allow Calendar too"), while
+    Gmail works; a new sign-in then replaces both."""
     own = {**_CALENDAR, "refresh_token": "calendar-own-refresh", "scopes": _CAL}
     (profile / "gmail/token.json").write_text(json.dumps({**_GMAIL, "scopes": _MAIL}), encoding="utf-8")
     (profile / "calendar/token.json").write_text(json.dumps(own), encoding="utf-8")
@@ -120,7 +120,7 @@ def test_separate_gmail_and_calendar_sign_ins_are_never_merged_or_deleted(profil
     assert (profile / "calendar/token.json").read_bytes() == kept and not (profile / "gmail/token.json").exists()
     assert gmail_tool.GmailTool().is_authenticated() and not calendar_tool.CalendarTool().is_authenticated()
     account_tokens.record_check("google", "valid")  # A check of the token says nothing about Calendar's access.
-    assert account_tokens.state("google") == "invalid"
+    assert account_tokens.state("google") == "connected" and account_tokens.google_granted() == {"gmail"}
     account_tokens.write("google", {**_GMAIL, "scopes": _MAIL, "token": "refreshed"})  # Gmail's refresh.
     assert account_tokens.migrate() == {"migrated": 0, "kept": 1}  # The next start.
     assert (profile / "calendar/token.json").read_bytes() == kept

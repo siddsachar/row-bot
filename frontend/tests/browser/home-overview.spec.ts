@@ -412,6 +412,51 @@ test('busy profile: Needs you under the Ask box, then Recent and Today', async (
   await shoot(page, info, 'busy');
 });
 
+test('a failed workflow seen to is dismissed from Needs you with its ×', async ({
+  context,
+  page,
+}, info) => {
+  // Without the approval: a phone fetches an approval's details, which this staging doesn't answer.
+  const staged = { ...busy, approvals: [], problems: [...busy.problems!] };
+  const dismissed: string[] = [];
+  await stage(context, page, staged);
+  await page.route('**/api/v1/monitor/workflow-failures/*', (route) => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    dismissed.push(new URL(route.request().url()).pathname.split('/').pop()!);
+    staged.problems = staged.problems.filter(
+      (problem) => (problem as { id: string }).id !== 'workflow:t-stock',
+    );
+    return route.fulfill({ json: { dismissed: true } });
+  });
+  const { home, summary } = await openHome(page);
+  await expect(summary).toHaveText('2 things need you.');
+  const needs = home.getByRole('list', { name: 'Needs you' });
+  await expect(needs.getByText('Stock count failed')).toBeVisible();
+  await expect(
+    needs.getByRole('button', { name: 'Run Stock count again' }),
+  ).toBeVisible();
+  // The whole column has come in, so before and after are pictured alike.
+  await expect(
+    home.getByText('Row-Bot learns from your corrections'),
+  ).toBeVisible();
+  if (!phone(info))
+    await expect(
+      home.getByText('Documents: Rebuild recommended'),
+    ).toBeVisible();
+  await expect(
+    home.getByRole('list', { name: 'Recent' }).getByRole('button'),
+  ).toHaveCount(3);
+  await shoot(page, info, 'dismiss-before');
+
+  await needs.getByRole('button', { name: 'Dismiss Stock count' }).click();
+
+  await expect(needs.getByText('Stock count failed')).toHaveCount(0);
+  await expect(summary).toHaveText('1 thing needs you.');
+  await expect(needs.getByText('Sign in to Notion')).toBeVisible();
+  expect(dismissed).toEqual(['t-stock']);
+  await shoot(page, info, 'dismiss-after');
+});
+
 test('all quiet: recent chats and what was learned, nothing waiting', async ({
   context,
   page,

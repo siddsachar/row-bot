@@ -131,7 +131,7 @@ def test_google_auth_cancellation_discards_late_credentials(tmp_path, monkeypatc
     profile = _google_ready(tmp_path, monkeypatch)
     captured = []
     monkeypatch.setattr(owner, "Thread", _queued(captured))
-    monkeypatch.setattr(owner, "_google_flow", lambda: b'{"token":"fixture"}')
+    monkeypatch.setattr(owner, "_google_flow", lambda job: json.loads('{"token":"fixture"}'))
     snapshot = owner.read_account_auth(account="google")
     command = _command(snapshot, "start")
     running = owner.execute_account_auth(**command)
@@ -148,7 +148,7 @@ def test_google_auth_revoked_before_callback_keeps_prior_tokens(tmp_path, monkey
     _google_ready(tmp_path, monkeypatch, token={"token": "original"})
     queued = []
     monkeypatch.setattr(owner, "Thread", _queued(queued))
-    monkeypatch.setattr(owner, "_google_flow", lambda: b'{"token":"new"}')
+    monkeypatch.setattr(owner, "_google_flow", lambda job: json.loads('{"token":"new"}'))
     snapshot = owner.read_account_auth(account="google")
     command = _command(snapshot, "start")
     owner.execute_account_auth(**command, validate=lambda: (_ for _ in ()).throw(RuntimeError("revoked")))
@@ -160,7 +160,7 @@ def test_google_auth_revoked_before_callback_keeps_prior_tokens(tmp_path, monkey
 
 def test_a_sign_in_the_keychain_cannot_keep_fails_and_is_never_written_to_a_file(tmp_path, monkeypatch, keychain):
     profile = _google_ready(tmp_path, monkeypatch, token={"token": "original"})
-    monkeypatch.setattr(owner, "_google_flow", lambda: b'{"token":"new"}')
+    monkeypatch.setattr(owner, "_google_flow", lambda job: json.loads('{"token":"new"}'))
     monkeypatch.setattr(owner, "Thread", ImmediateThread)
     snapshot = owner.read_account_auth(account="google")
     def refused(*_args):
@@ -173,7 +173,7 @@ def test_a_sign_in_the_keychain_cannot_keep_fails_and_is_never_written_to_a_file
 
 def test_google_auth_saves_one_sign_in_and_retains_original_command(tmp_path, monkeypatch, keychain):
     profile = _google_ready(tmp_path, monkeypatch, token={"token": "old-token"})
-    monkeypatch.setattr(owner, "_google_flow", lambda: b'{"token":"new-token"}')
+    monkeypatch.setattr(owner, "_google_flow", lambda job: json.loads('{"token":"new-token"}'))
     monkeypatch.setattr(owner, "Thread", ImmediateThread)
     snapshot = owner.read_account_auth(account="google")
     command = _command(snapshot, "start")
@@ -183,6 +183,52 @@ def test_google_auth_saves_one_sign_in_and_retains_original_command(tmp_path, mo
     assert receipt["snapshot"]["state"] == "connected"
     assert account_tokens.read("google") == {"token": "new-token"} and _no_files(profile)
     assert owner.execute_account_auth(**command) == receipt
+
+
+def test_signing_in_to_google_again_clears_monitors_token_expired_at_once(tmp_path, monkeypatch, keychain):
+    """Reconnecting Google left "Gmail OAuth: Token expired" on Home and Monitor until the person ran a diagnosis:
+    the new sign-in checks Gmail and Calendar again now."""
+    from types import SimpleNamespace
+
+    from row_bot import status_checks
+    from row_bot.application import client_diagnosis
+    from row_bot.status_checks import CheckResult
+
+    class Scheduler:
+        def __init__(self) -> None:
+            self.jobs: dict = {}
+
+        def add_job(self, func, *, id, args=(), replace_existing=False):
+            assert replace_existing
+            self.jobs[id] = SimpleNamespace(func=func, args=args)
+
+    _google_ready(tmp_path, monkeypatch, token={"token": "old-token"})
+    gmail = {"status": "warn", "detail": "Token expired"}
+    monkeypatch.setattr(status_checks, "check_gmail_oauth",
+                        lambda: CheckResult("Gmail OAuth", gmail["status"], gmail["detail"], settings_tab="Apps"))
+    monkeypatch.setattr(status_checks, "check_calendar_oauth",
+                        lambda: CheckResult("Calendar OAuth", "ok", "Valid", settings_tab="Apps"))
+    monkeypatch.setattr(status_checks, "NETWORK_CHECKS", (status_checks.check_gmail_oauth,))
+    monkeypatch.setattr(client_diagnosis, "_scheduler", None)
+    client_diagnosis.set_hourly_network_checks(True)
+    client_diagnosis.run_connection_checks()
+
+    def kept() -> dict:
+        return {check["id"]: (check["status"], check["detail"])
+                for check in client_diagnosis.read_system_health()["checks"]}
+
+    assert kept()["gmail-oauth"] == ("warn", "Token expired")
+
+    scheduler = Scheduler()
+    monkeypatch.setattr(client_diagnosis, "_scheduler", scheduler)
+    monkeypatch.setattr(owner, "_google_flow", lambda job: json.loads('{"token":"new-token"}'))
+    monkeypatch.setattr(owner, "Thread", ImmediateThread)
+    gmail.update(status="ok", detail="Valid")
+    assert owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "start"))[
+        "phase"] == "completed"
+    job = scheduler.jobs[f"{client_diagnosis.ACCOUNT_JOB}_google"]
+    job.func(*job.args)
+    assert kept()["gmail-oauth"] == ("ok", "Valid") and kept()["calendar-oauth"] == ("ok", "Valid")
 
 
 def test_disconnect_requires_confirmation_and_removes_only_account_tokens(tmp_path, monkeypatch, keychain):
@@ -205,7 +251,7 @@ def test_another_device_without_a_public_address_manages_an_account_but_cannot_s
     computer Row-Bot runs on, so another device is told so before any flow starts."""
     _google_ready(tmp_path, monkeypatch, token={"token": "google-token"})
     flows = []
-    monkeypatch.setattr(owner, "_google_flow", lambda: flows.append("google") or b"{}")
+    monkeypatch.setattr(owner, "_google_flow", lambda job: flows.append("google") or {})
     monkeypatch.setattr(owner, "Thread", ImmediateThread)
     remote, _, active = client_app(remote=True)
     with remote:
@@ -425,14 +471,12 @@ def test_the_desktop_app_keeps_the_loopback_sign_in_and_x_callback(tmp_path, mon
     ("signed_out", "failed"),  # The session that started it has gone.
     ("cancelled", "cancelled"),  # Cancelled in Row-Bot before Google sent the browser back.
     ("expired", "failed"),  # The callback came after the sign-in expired.
-    ("partial_grant", "failed"),  # Calendar's access was left out.
     ("duplicated", "still_waiting"),  # Two states in one callback.
 ])
 def test_a_callback_saves_nothing_unless_it_finishes_its_own_waiting_sign_in(
         tmp_path, monkeypatch, keychain, case, outcome):
     profile = _web_client_ready(tmp_path, monkeypatch, token={"token": "original"})
-    seen = _provider(monkeypatch, lambda request: _google_grant(
-        request, scope="https://mail.google.com/" if case == "partial_grant" else _GOOGLE_SCOPES))
+    seen = _provider(monkeypatch, _google_grant)
     if case == "expired":
         monkeypatch.setattr(owner, "LINK_TTL", 0)
     phone, browser, active = _phone()
@@ -455,7 +499,7 @@ def test_a_callback_saves_nothing_unless_it_finishes_its_own_waiting_sign_in(
     assert back.status_code == 400 and "fixture-code" not in back.text
     assert account_tokens.read("google") == {"token": "original"} and _no_files(profile)
     assert finished["phase"] == ("running" if outcome == "still_waiting" else outcome)
-    assert bool(seen) == (case == "partial_grant")  # Only a callback for a live sign-in reaches Google.
+    assert not seen  # Only a callback for a live sign-in reaches Google.
     if outcome == "still_waiting":
         assert finished["authorization_url"] == receipt["authorization_url"]
 
@@ -525,7 +569,7 @@ def test_a_desktop_app_client_cannot_return_to_another_device(tmp_path, monkeypa
     """Google allows a Desktop app client only loopback redirects: the phone is told
     to use a Web application client, and is shown the redirect URI it must list."""
     _google_ready(tmp_path, monkeypatch, token={"token": "original"})
-    monkeypatch.setattr(owner, "_google_flow", lambda: pytest.fail("no browser opens on the host"))
+    monkeypatch.setattr(owner, "_google_flow", lambda job: pytest.fail("no browser opens on the host"))
     phone, _, _ = _phone()
     with phone:
         _, headers = bootstrap(phone)
@@ -549,7 +593,7 @@ def test_account_auth_api_local_start_receipt_and_cancel(tmp_path, monkeypatch, 
     profile = _google_ready(tmp_path, monkeypatch)
     queued = []
     monkeypatch.setattr(owner, "Thread", _queued(queued))
-    monkeypatch.setattr(owner, "_google_flow", lambda: b'{"token":"fixture"}')
+    monkeypatch.setattr(owner, "_google_flow", lambda job: json.loads('{"token":"fixture"}'))
     local, _, _ = client_app()
     with local:
         _, headers = bootstrap(local)
@@ -811,7 +855,7 @@ def test_a_first_google_sign_in_turns_on_the_access_its_setup_reviewed(tmp_path,
     from row_bot.tools import registry
 
     _google_ready(tmp_path, monkeypatch)
-    monkeypatch.setattr(owner, "_google_flow", lambda: b'{"token":"first-token"}')
+    monkeypatch.setattr(owner, "_google_flow", lambda job: json.loads('{"token":"first-token"}'))
     monkeypatch.setattr(owner, "Thread", ImmediateThread)
     registry.set_enabled("gmail", False)
     registry.set_enabled("calendar", False)
@@ -826,7 +870,7 @@ def test_signing_in_again_keeps_the_access_switches_as_they_were(tmp_path, monke
     from row_bot.tools import registry
 
     _google_ready(tmp_path, monkeypatch, token={"token": "old-token"})
-    monkeypatch.setattr(owner, "_google_flow", lambda: b'{"token":"new-token"}')
+    monkeypatch.setattr(owner, "_google_flow", lambda job: json.loads('{"token":"new-token"}'))
     monkeypatch.setattr(owner, "Thread", ImmediateThread)
     registry.set_enabled("gmail", True)
     registry.set_enabled("calendar", False)  # The person turned Calendar off.

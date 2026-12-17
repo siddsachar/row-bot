@@ -1387,6 +1387,8 @@ class AccountAuthSnapshot(WireModel):
     ) = None
     # Who is signed in ("you@yourdomain.com"), when the account says (Microsoft's).
     address: str | None = Field(default=None, max_length=256)
+    # When Google said its sign-in ends (ISO, UTC): a client in Testing. None when it said nothing.
+    sign_in_ends_at: str | None = Field(default=None, max_length=40)
 
 
 class AccountAuthCommand(WireModel):
@@ -3706,6 +3708,9 @@ class ChannelFieldStatus(WireModel):
     configured: bool | None
     source: str = Field(max_length=64)
     fingerprint: str = Field(max_length=128)
+    # What the service said a saved secret reaches ("@row_bot in Acme"), checked when it was saved (S1).
+    checked_as: str | None = Field(default=None, max_length=200)
+    checked_link: str | None = Field(default=None, max_length=2000)
     externally_managed: bool
     writable: bool
     # A switch's current value (field_type "toggle" only); other fields never show theirs.
@@ -3794,6 +3799,8 @@ class ChannelReceipt(WireModel):
     status: Literal["completed", "partial", "rejected"]
     operation: ChannelOperation | None = None
     code: str | None = Field(default=None, max_length=128)
+    # What a secret being saved reaches ("@row_bot in Acme"), or why the service refused it.
+    detail: str | None = Field(default=None, max_length=300)
     pairing_code: str | None = Field(default=None, max_length=32)
     channel: ChannelStatus | None = None
 
@@ -6483,6 +6490,12 @@ class AttentionProblem(WireModel):
 
 class MemoryNoticeDismissed(WireModel):
     """The out-of-memory notice is gone until the next such restart (U8); false when there was none."""
+
+    dismissed: bool
+
+
+class WorkflowFailureDismissed(WireModel):
+    """A workflow's failed run left Needs you; false when its newest run didn't need the person."""
 
     dismissed: bool
 

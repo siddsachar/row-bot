@@ -60,8 +60,9 @@ The version you left stays installed, and Row-Bot doesn't switch back to it by i
 Most updates download in the background. A few can't, and Settings › Updates shows **Version X needs the full installer** with **Download the full installer**, which downloads the installer for your system from GitHub. This happens when:
 
 - the release moves Row-Bot to a newer version of Python,
-- a library that changed has no ready-made package for your system, or
-- your version is too old to update in place.
+- a library that changed has no ready-made package for your system,
+- your version is too old to update in place, or
+- on a Mac, Row-Bot.app itself is older than 5.5.1. A background update never replaces the app, and an older app's menu-bar **Open Row-Bot**, **Open in Browser** and **Buddy** do nothing; the full installer updates it.
 
 Run the installer as you did the first time. Your data and settings stay.
 

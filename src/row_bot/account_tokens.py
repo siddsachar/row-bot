@@ -43,6 +43,11 @@ MAX_BYTES = 64 * 1024
 X_ACCOUNT = re.compile(r"^x:[0-9]{1,20}$")
 # What Row-Bot's one Google sign-in asks for: Gmail's and Calendar's scopes (their tools' own constants).
 GOOGLE_SCOPES = ("https://mail.google.com/", "https://www.googleapis.com/auth/calendar")
+# The tool each of those scopes serves; Google lets the person allow one and untick the other.
+GOOGLE_TOOLS = {"gmail": GOOGLE_SCOPES[0], "calendar": GOOGLE_SCOPES[1]}
+# When Google said a sign-in's refresh token ends (its ``refresh_token_expires_in``, given for a client in Testing),
+# kept beside the grant; absent when Google said nothing.
+GOOGLE_ENDS = "row_bot_refresh_ends_at"
 _LOCK = threading.RLock()
 _GOOGLE_REFRESH = threading.Lock()  # One refresh at a time; others use the token it saved.
 _CHECKS: dict[str, tuple[str, bool]] = {}  # Account -> (digest of the sign-in checked, whether it passed).
@@ -290,19 +295,35 @@ def google_covers(scopes: Iterable[str]) -> bool:
     return info is not None and _covers(info, scopes)
 
 
+def google_granted() -> set[str]:
+    """The tools Google's saved sign-in allows (``gmail``, ``calendar``); empty when there is none."""
+    info = read("google")
+    return {tool for tool, scope in GOOGLE_TOOLS.items() if info is not None and _covers(info, (scope,))}
+
+
+def google_sign_in_ends_at() -> str | None:
+    """When Google said the saved sign-in ends (ISO, UTC), or None when it said nothing."""
+    info = read("google") or {}
+    moment = _moment(info.get(GOOGLE_ENDS))
+    return moment.isoformat().replace("+00:00", "Z") if moment else None
+
+
 def state(name: str) -> str:
     """One sign-in's state from its last check or its own expiry: ``connected`` or ``invalid`` while it is as
     its last check left it; otherwise ``not_authenticated`` (none saved), ``expired`` (the access ran out
-    and there is no refresh token) or ``saved_unchecked``. A Google sign-in without Gmail's and Calendar's
-    access is ``invalid``: it needs signing in again."""
+    and there is no refresh token, or Google's end for the sign-in has passed) or ``saved_unchecked``. A Google
+    sign-in with neither Gmail's nor Calendar's access is ``invalid``: it needs signing in again."""
     with _LOCK:
         text = _text(name)
         checked = _CHECKS.get(name)
     if text is None:
         return "not_authenticated"
     value = _parse(text) or {}
-    if name == "google" and not _covers(value, GOOGLE_SCOPES):
-        return "invalid"  # Gmail's or Calendar's own sign-in from before 3.12, without the other's access.
+    if name == "google" and not any(_covers(value, (scope,)) for scope in GOOGLE_SCOPES):
+        return "invalid"  # Neither Gmail's nor Calendar's access: it needs signing in again.
+    ends = _moment(value.get(GOOGLE_ENDS)) if name == "google" else None
+    if ends is not None and ends <= datetime.now(timezone.utc):
+        return "expired"  # Google said when it ends this sign-in (a client in Testing), and that has passed.
     if checked is not None and checked[0] == hashlib.sha256(text.encode("utf-8")).hexdigest():
         return "connected" if checked[1] else "invalid"
     expiry = value.get("expiry", value.get("expires_at"))
@@ -381,8 +402,11 @@ def google_credentials() -> Any:
         credentials.refresh(Request())
         if not credentials.valid:
             raise RuntimeError("Refreshing the Google sign-in did not produce valid credentials")
+        refreshed = json.loads(credentials.to_json())
+        if GOOGLE_ENDS in info:
+            refreshed[GOOGLE_ENDS] = info[GOOGLE_ENDS]  # A refresh doesn't move when the refresh token ends.
         try:
-            write("google", json.loads(credentials.to_json()))
+            write("google", refreshed)
         except AccountTokenError:
             logger.warning("The refreshed Google sign-in could not be saved; it is used for this request only")
         return credentials

@@ -52,6 +52,10 @@ class ModelSelectionError(ValueError):
     """Raised when a model selection cannot be canonicalized safely."""
 
 
+class AmbiguousModelSelectionError(ModelSelectionError):
+    """A name more than one configured model answers to; the message names each one's ref."""
+
+
 def resolve_catalog_model_selection(
     value: str | None,
     *,
@@ -127,7 +131,7 @@ def resolve_catalog_model_selection(
         )
     if len(matches) > 1:
         alternatives = tuple(_catalog_candidate_choice(item) for item in matches[:8])
-        raise ModelSelectionError(
+        raise AmbiguousModelSelectionError(
             f"Ambiguous model selection '{raw}'. Use one of: "
             f"{', '.join(alternatives)}."
         )

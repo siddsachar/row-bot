@@ -190,7 +190,8 @@ def _refuse_child_model_switch() -> None:
 def _resolve_chat_model(value: str) -> tuple[str, bool]:
     """(ref, starred): a Brain model the person named, starred or not, from a provider that is connected and
     whose catalog lists it as able to use tools; else refused with why."""
-    from row_bot.providers.selection import resolve_catalog_model_selection
+    from row_bot.providers.selection import (AmbiguousModelSelectionError, ModelSelectionError,
+                                             resolve_catalog_model_selection)
 
     if not value.strip():
         raise SettingRefused("No model was given. Choose one of the pinned Brain models (row_bot_status 'model').")
@@ -200,7 +201,9 @@ def _resolve_chat_model(value: str) -> tuple[str, bool]:
     except Exception as starred_error:
         try:
             found = resolve_catalog_model_selection(value, surface="chat", require_agent_ready=True)
-        except Exception:  # Not anywhere: the pinned choices are what the person can pick from.
+        except AmbiguousModelSelectionError as ambiguous:  # More than one provider lists it: it names each ref.
+            raise SettingRefused(f"{ambiguous} Ask the person which they mean, then use its full ref.") from None
+        except ModelSelectionError:  # Not anywhere: the pinned choices are what the person can pick from.
             raise SettingRefused(str(starred_error)) from None
         if found.source == "provider_ref":  # Not in any provider's catalog.
             raise SettingRefused(str(starred_error)) from None
@@ -1555,7 +1558,7 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("window_mode", "Open Row-Bot in", "preferences", "Preferences", "window_mode", "preference",
             "'Its own window' or 'Your browser' (from Row-Bot's next start)", _WINDOW[0], _WINDOW[1]),
     Setting("update_channel", "Update channel", "updates", "Updates", "updates.channel", "preference",
-            "'Stable' or 'Beta' (the person still approves each update)", _UPDATE_CHANNEL[0], _UPDATE_CHANNEL[1]),
+            "'Stable' or 'Beta' (only which releases are offered; installing follows their update settings)", _UPDATE_CHANNEL[0], _UPDATE_CHANNEL[1]),
     Setting("dream_cycle", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "preference", "'on' or 'off'",
             _switch_setting("preferences", "dream_cycle.enabled", ("dream_cycle", "enabled"), _dream_switch_result),
             _switch_now("preferences", "dream_cycle", "enabled")),
@@ -1679,7 +1682,7 @@ def connect_card(value: str) -> str:
         "display_summary": f"Connect {name}",
         "next": (f"The person sees a card that opens {name} in Settings › Models, where they add its key or sign "
                  "in; you never see either. Say in one sentence what you'll do once it's connected, then stop: "
-                 "they press Continue when it is."),
+                 "their next message says when it is."),
     }, ensure_ascii=False)
 
 

@@ -105,7 +105,8 @@ jobs:
   # ---------------------------------------------------------------------------
   release-gate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Room to wait for a nightly run still going on the commit (release_gate.py NIGHTLY_WAIT_MINUTES).
+    timeout-minutes: 170
     permissions:
       contents: read
       actions: read
@@ -700,6 +701,8 @@ jobs:
     permissions:
       contents: write
       actions: read  # notarize-finish.yml's record of a DMG it attached for this run
+      id-token: write  # the attestation's signing identity (this workflow, this run)
+      attestations: write  # stores the build provenance attestations
 
     steps:
       - uses: actions/checkout@v7
@@ -792,6 +795,17 @@ jobs:
             echo ""
             echo "Next, on the Windows signing machine: \`scripts/release_windows.ps1 -Version $ROW_BOT_VERSION -RunId $GITHUB_RUN_ID\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Build provenance for every file this run put on the draft (Linux, macOS, the update parts):
+      # `gh attestation verify <file> -R <repo>` shows it came from this workflow. The Windows installer,
+      # signed later on the signing machine, and a DMG notarize-finish.yml attaches are not covered here.
+      # Last, after every upload, and never fatal: an attestation that fails leaves the draft complete
+      # and the run green; its error shows on the run, and the files can be attested by hand.
+      - name: Attest build provenance
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: files/*
 
   # ---------------------------------------------------------------------------
   #  Dry run of the local publish step on Windows (everything but signing,

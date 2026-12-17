@@ -45,9 +45,12 @@ _ACTIVE: set[str] = set()
 _NAMES = {"google": "Google", "x": "X", "microsoft": "Microsoft"}
 CALLBACK_PATH = "/api/v1/accounts/{account}/auth/callback"
 LINK_TTL = 300  # Seconds a sign-in through Row-Bot's public address waits for its callback.
-LOOPBACK_TTL = 300  # Seconds a Microsoft sign-in on this computer waits for the browser to come back.
+LOOPBACK_TTL = 300  # Seconds a sign-in on this computer waits for the browser to come back.
 GOOGLE_AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
 GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
+# A client pasted from Google's Quick setup (its Client ID and Client secret), not a downloaded file.
+_GOOGLE_CLIENT_ID = re.compile(r"[0-9]{4,30}-[a-z0-9]{8,64}\.apps\.googleusercontent\.com")
+_GOOGLE_CLIENT_SECRET = re.compile(r"[A-Za-z0-9_-]{8,128}")
 
 
 @dataclass(frozen=True)
@@ -159,6 +162,8 @@ def read_account_auth(*, account: str, device: Device = Device()) -> dict[str, A
         "sign_in": route["sign_in"], "sign_in_blocker": route["sign_in_blocker"],
         # Who is signed in, for the account's row ("you@yourdomain.com"); Microsoft's only.
         "address": (microsoft_account.address() or None) if account == "microsoft" and signed_in else None,
+        # When Google said this sign-in ends (a client in Testing); None when it said nothing.
+        "sign_in_ends_at": account_tokens.google_sign_in_ends_at() if account == "google" and signed_in else None,
     }
 
 
@@ -175,11 +180,36 @@ def _install_microsoft_client(raw: str) -> None:
         raise ClientPlatformError("account_secure_storage_unavailable") from None
 
 
+def _pasted_google_client(parsed: Any, device: Device) -> dict | None:
+    """A client pasted as its Client ID and Client secret (Google's Quick setup shows them), as the client file
+    Google would have given: a Desktop app here, a Web application listing Row-Bot's public callback elsewhere.
+    None when it isn't a pasted client; raises for one that can't be Google's."""
+    if not isinstance(parsed, dict) or set(parsed) != {"client_id", "client_secret"}:
+        return None
+    client_id, client_secret = (str(parsed.get(key) or "").strip() for key in ("client_id", "client_secret"))
+    if not _GOOGLE_CLIENT_ID.fullmatch(client_id) or not _GOOGLE_CLIENT_SECRET.fullmatch(client_secret):
+        raise ClientPlatformError("account_credentials_invalid")
+    client = {"client_id": client_id, "client_secret": client_secret,
+              "auth_uri": GOOGLE_AUTH_URI, "token_uri": GOOGLE_TOKEN_URI}
+    if device.on_this_computer:
+        return {"installed": {**client, "redirect_uris": ["http://localhost"]}}
+    callback = public_callback("google", device.public_origins)
+    if callback is None:
+        raise ClientPlatformError("account_callback_unavailable")
+    return {"web": {**client, "redirect_uris": [callback]}}
+
+
 def _install_google_credentials(raw: str, device: Device) -> None:
     if not raw or len(raw.encode("utf-8")) > 65536:
         raise ClientPlatformError("account_credentials_invalid")
     try:
         parsed = json.loads(raw)
+    except ValueError:
+        raise ClientPlatformError("account_credentials_invalid") from None
+    pasted = _pasted_google_client(parsed, device)
+    if pasted is not None:
+        parsed = pasted
+    try:
         kinds = [kind for kind in ("installed", "web") if kind in parsed]
         if len(kinds) != 1:
             raise ValueError
@@ -224,17 +254,32 @@ def _install_google_credentials(raw: str, device: Device) -> None:
     registry.set_tool_config("calendar", "credentials_path", "")
 
 
-def _google_flow() -> bytes:
-    from google_auth_oauthlib.flow import InstalledAppFlow
-    from row_bot.tools.gmail_tool import GMAIL_SCOPES
-    from row_bot.tools.calendar_tool import CALENDAR_SCOPES
-
-    client = account_tokens.google_client()
-    if client is None:
+def _google_flow(job: dict[str, Any]) -> dict:
+    """Sign in to Google in this computer's browser: PKCE, returning to a loopback address that accepts only this
+    sign-in's one-time state. The address may also be pasted into this computer's browser from another device's,
+    once that device's page fails to load it. Returns the sign-in to keep; raises when it didn't finish."""
+    found = account_tokens.google_client()
+    client = (found or {}).get("installed")
+    if not isinstance(client, dict):
         raise ClientPlatformError("account_credentials_required")
-    flow = InstalledAppFlow.from_client_config(client, GMAIL_SCOPES + CALENDAR_SCOPES)
-    credentials = flow.run_local_server(host="127.0.0.1", port=0, timeout_seconds=180)
-    return credentials.to_json().encode()
+    client = {"client_id": str(client.get("client_id") or ""), "client_secret": str(client.get("client_secret") or "")}
+    verifier, challenge = microsoft_account.pkce()
+    state = secrets.token_urlsafe(32)
+
+    def page(redirect: str) -> str:
+        return GOOGLE_AUTH_URI + "?" + urlencode({
+            "response_type": "code", "client_id": client["client_id"], "redirect_uri": redirect,
+            "scope": " ".join(account_tokens.GOOGLE_SCOPES), "state": state,
+            "code_challenge": challenge, "code_challenge_method": "S256",
+            "access_type": "offline", "prompt": "consent",  # A refresh token every time: the sign-in lasts.
+        })
+
+    answer, redirect = _loopback(job, state, page, host="127.0.0.1", name="Google")
+    if not answer.get("code"):
+        raise PermissionError("Google didn't allow the sign-in")
+    link = {"client": client, "redirect_uri": redirect, "verifier": verifier}
+    with _token_client() as http:
+        return _google_tokens(link, answer["code"], http)
 
 
 def _open_browser(url: str) -> None:
@@ -250,14 +295,11 @@ _AADSTS = re.compile(r"AADSTS(\d{4,6})")
 _ADMIN_CONSENT = {65001, 65004, 90094, 90095}  # Microsoft's codes for "an admin must approve this app".
 
 
-def _microsoft_flow(job: dict[str, Any]) -> dict:
-    """Sign in to Microsoft in this computer's browser: PKCE, returning to a loopback address that accepts
-    only this sign-in's one-time state. Returns what the sign-in keeps; raises when it didn't finish."""
-    found = microsoft_account.client()
-    if found is None:
-        raise ClientPlatformError("account_credentials_required")
-    verifier, challenge = microsoft_account.pkce()
-    state = secrets.token_urlsafe(32)
+def _loopback(job: dict[str, Any], state: str, page: Callable[[str], str], *, host: str,
+              name: str) -> tuple[dict[str, Any], str]:
+    """Open the provider's page in this computer's browser and wait for it to return to a loopback address on a
+    port chosen for this sign-in, with this sign-in's one-time state. Returns what came back (``code``, and
+    Microsoft's ``codes``) and the redirect address used; raises when stopped or out of time."""
     arrived, answer = Event(), {}
 
     class Callback(BaseHTTPRequestHandler):
@@ -271,8 +313,8 @@ def _microsoft_flow(job: dict[str, Any]) -> dict:
             answer.update(code=str(query.get("code") or "")[:4096],
                           codes=_AADSTS.findall(str(query.get("error_description") or ""))[:4])
             arrived.set()
-            self._say(200, "Row-Bot is finishing signing in to Outlook. You can close this tab." if answer["code"]
-                      else "Microsoft didn't allow the sign-in. Return to Row-Bot to try again.")
+            self._say(200, f"Row-Bot is finishing signing in to {name}. You can close this tab." if answer["code"]
+                      else f"{name} didn't allow the sign-in. Return to Row-Bot to try again.")
 
         def _say(self, status: int, text: str) -> None:
             self.send_response(status)
@@ -286,18 +328,19 @@ def _microsoft_flow(job: dict[str, Any]) -> dict:
             pass  # The address holds the code: never logged.
 
     # Loopback only, on a port chosen for this sign-in. "localhost" may mean either loopback address, so the
-    # same port listens on both where it can.
+    # same port listens on both where it can; Google asks for 127.0.0.1 itself.
     servers = [HTTPServer(("127.0.0.1", 0), Callback)]
-    try:
-        servers.append(_Loopback6(("::1", servers[0].server_address[1]), Callback))
-    except OSError:
-        pass  # No IPv6 loopback here: a browser goes on to 127.0.0.1.
-    redirect = f"http://localhost:{servers[0].server_address[1]}"  # Microsoft allows any port for http://localhost.
+    if host == "localhost":
+        try:
+            servers.append(_Loopback6(("::1", servers[0].server_address[1]), Callback))
+        except OSError:
+            pass  # No IPv6 loopback here: a browser goes on to 127.0.0.1.
+    redirect = f"http://{host}:{servers[0].server_address[1]}"  # Any port is allowed on a loopback address.
     for server in servers:
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True,
-                         name="row-bot-microsoft-callback").start()
+                         name=f"row-bot-{name.lower()}-callback").start()
     try:
-        _open_browser(microsoft_account.authorize_url(found, redirect, state, challenge))
+        _open_browser(page(redirect))
         deadline = time.monotonic() + LOOPBACK_TTL
         while not arrived.wait(0.2):
             if job["stop"].is_set() or time.monotonic() >= deadline:
@@ -306,6 +349,19 @@ def _microsoft_flow(job: dict[str, Any]) -> dict:
         for server in servers:
             server.shutdown()
             server.server_close()
+    return answer, redirect
+
+
+def _microsoft_flow(job: dict[str, Any]) -> dict:
+    """Sign in to Microsoft in this computer's browser: PKCE, returning to a loopback address that accepts
+    only this sign-in's one-time state. Returns what the sign-in keeps; raises when it didn't finish."""
+    found = microsoft_account.client()
+    if found is None:
+        raise ClientPlatformError("account_credentials_required")
+    verifier, challenge = microsoft_account.pkce()
+    state = secrets.token_urlsafe(32)
+    answer, redirect = _loopback(job, state, lambda to: microsoft_account.authorize_url(found, to, state, challenge),
+                                 host="localhost", name="Outlook")
     if not answer.get("code"):
         codes = {int(code) for code in answer.get("codes") or []}
         raise microsoft_account.SignInError("admin_consent" if codes & _ADMIN_CONSENT else "denied")
@@ -369,15 +425,20 @@ def _google_tokens(link: dict[str, Any], code: str, http: Any) -> dict[str, Any]
     response.raise_for_status()
     payload = response.json()
     granted = str(payload.get("scope") or " ".join(account_tokens.GOOGLE_SCOPES)).split()
-    # Gmail's and Calendar's access both, and a refresh token: what one lasting sign-in needs.
+    # A refresh token and Gmail's or Calendar's access (or both): Google lets the person untick either.
     if (not payload.get("access_token") or not payload.get("refresh_token")
-            or not set(account_tokens.GOOGLE_SCOPES) <= set(granted)):
+            or not set(account_tokens.GOOGLE_SCOPES) & set(granted)):
         raise ValueError("incomplete Google grant")
-    expiry = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(seconds=int(payload.get("expires_in") or 3600))
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    expiry = now + timedelta(seconds=int(payload.get("expires_in") or 3600))
     credentials = Credentials(token=payload["access_token"], refresh_token=payload["refresh_token"],
                               token_uri=GOOGLE_TOKEN_URI, client_id=client["client_id"],
                               client_secret=client["client_secret"], scopes=granted, expiry=expiry)
-    return json.loads(credentials.to_json())  # The shape the desktop sign-in saves.
+    kept = json.loads(credentials.to_json())
+    lasts = payload.get("refresh_token_expires_in")
+    if isinstance(lasts, int) and not isinstance(lasts, bool) and 0 < lasts <= 400 * 86400:
+        kept[account_tokens.GOOGLE_ENDS] = (now + timedelta(seconds=lasts)).isoformat() + "Z"
+    return kept
 
 
 def _x_tokens(link: dict[str, Any], code: str, http: Any) -> dict[str, Any]:
@@ -455,6 +516,8 @@ def _failed_message(account: str, error: BaseException | None) -> str:
 
 def _save_sign_in(account: str, token: dict) -> str:
     """Keep a new sign-in (keychain only; a failure keeps the old one) and say what was saved."""
+    from row_bot.application.client_diagnosis import recheck_account
+
     if account == "x":
         from row_bot import x_accounts
 
@@ -463,18 +526,24 @@ def _save_sign_in(account: str, token: dict) -> str:
         handle = x_accounts.add(token).handle
         if first:  # X's first sign-in turns on the access its setup reviewed, as Google's does (F30).
             _turn_on(account)
-        return f"Connected {handle} on X."
-    first = account_tokens.read(account) is None
-    account_tokens.write(account, token)  # Keychain only; a failure keeps the old sign-in.
-    account_tokens.record_check(account, "valid")  # The provider has just issued it.
-    if first:
-        _turn_on(account)
-    return "Account authorization saved."
+        message = f"Connected {handle} on X."
+    else:
+        first = account_tokens.read(account) is None
+        account_tokens.write(account, token)  # Keychain only; a failure keeps the old sign-in.
+        account_tokens.record_check(account, "valid")  # The provider has just issued it.
+        if first:
+            _turn_on(account)
+        message = "Account authorization saved."
+    recheck_account(account)  # Monitor's kept check of this sign-in follows at once, not at the next diagnosis.
+    return message
 
 
 def _turn_on(account: str) -> None:
     from row_bot.tools import registry
+    granted = account_tokens.google_granted() if account == "google" else None
     for tool in _REVIEWED_ACCESS.get(account, ()):
+        if granted is not None and tool not in granted:
+            continue  # Google let the person untick it: it stays off until they allow it.
         try:
             registry.set_enabled(tool, True)
         except Exception:
@@ -491,8 +560,10 @@ def _finish_auth(job_key: str) -> None:
     try:
         if account == "microsoft":
             token = _microsoft_flow(job)
+        elif account == "google":
+            token = _google_flow(job)
         else:
-            token = json.loads(_google_flow() if account == "google" else _x_flow())
+            token = json.loads(_x_flow())
         with _LOCK:
             cancelled = job["cancelled"]
             if not cancelled:
