@@ -11,6 +11,7 @@ import type {
   AccountAuthSnapshot,
   PlanSignIn,
 } from '../../api/types';
+import { ExternalLink } from 'lucide-react';
 import { clientError } from '../../api/errors';
 import { usePlace } from '../../api/place';
 import { safeExternalUrl } from '../../platform/types';
@@ -42,6 +43,28 @@ const NAMES: Record<Account, string> = {
   google: 'Google',
   x: 'X',
   microsoft: 'Microsoft',
+};
+/** Where the person takes Row-Bot's access away at the service itself (H1). */
+const REVOKE: Record<Account, { href: string; label: string }[]> = {
+  google: [
+    {
+      href: 'https://myaccount.google.com/connections',
+      label: 'Google’s connections page',
+    },
+  ],
+  x: [
+    {
+      href: 'https://x.com/settings/connected_apps',
+      label: 'X’s connected apps',
+    },
+  ],
+  microsoft: [
+    {
+      href: 'https://account.live.com/consent/Manage',
+      label: 'Microsoft’s app permissions',
+    },
+    { href: 'https://myapps.microsoft.com', label: 'My Apps (work or school)' },
+  ],
 };
 
 /** The provider's sign-in page from a receipt: an https address, or ''. */
@@ -113,7 +136,7 @@ export type AccountAuth = {
   check: () => void;
   /** Sign in (again): in the browser here, or with a code from another device. */
   start: () => void;
-  /** Asks to remove the local tokens (confirmed in `feedback`). */
+  /** Asks to remove the saved sign-in (confirmed in `feedback`). */
   disconnect: () => void;
   /**
    * Asks to remove one X account (N7), confirmed in `feedback`: its numeric
@@ -323,15 +346,27 @@ export function useAccountAuth(
           {removing ? (
             <p>
               Remove {removing.handle} from Row-Bot? Its sign-in is deleted from{' '}
-              {place.noun}; your other X accounts stay. This doesn’t revoke
-              access at X.
+              {place.noun}; your other X accounts stay.
             </p>
           ) : (
             <p>
               Remove {name}’s sign-in from {place.noun}? You’ll need to sign in
-              again. This doesn’t revoke access at {name}.
+              again.
             </p>
           )}
+          <p className="settings-account-revoke">
+            To take Row-Bot’s access away at {name} too, open{' '}
+            {REVOKE[account].map((link, index) => (
+              <span key={link.href}>
+                {index > 0 && ' or '}
+                <a href={link.href} target="_blank" rel="noopener noreferrer">
+                  {link.label}
+                  <ExternalLink size={12} aria-hidden />
+                </a>
+              </span>
+            ))}
+            .
+          </p>
           <div className="action-cluster">
             <Button
               variant="danger"
@@ -342,7 +377,7 @@ export function useAccountAuth(
                 void send('disconnect', '', removing?.id ?? '');
               }}
             >
-              {removing ? `Remove ${removing.handle}` : 'Remove local tokens'}
+              {removing ? `Remove ${removing.handle}` : 'Remove sign-in'}
             </Button>
             <Button
               variant="ghost"

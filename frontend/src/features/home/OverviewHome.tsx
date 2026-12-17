@@ -972,8 +972,16 @@ export default function OverviewHome({
     .sort((left, right) => left.at.getTime() - right.at.getTime())[0]?.task;
   // A kept warning that is current; a stale one may be from before a
   // channel was turned off or Row-Bot updated (B384). Red checks are needs.
+  // A sign-in whose account is already in Needs you is said there, once (H1).
+  const inNeeds = new Set(problems.map((problem) => problem.id));
   const warnings = (health?.checks ?? []).filter(
-    (check) => check.status === 'warn' && !check.stale,
+    (check) =>
+      check.status === 'warn' &&
+      !check.stale &&
+      !(
+        check.fix?.kind === 'reconnect_account' &&
+        inNeeds.has(`app:builtin:account:${check.fix.target}`)
+      ),
   );
   const saved = savedThisWeek(monitor, new Date(now.getTime() - WEEK_MS), now);
   const today: Item[] = [];

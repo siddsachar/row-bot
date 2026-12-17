@@ -5551,6 +5551,20 @@ button.settings-mcp-server-name:hover {
 .settings-account-confirm > p {
   margin: 0;
 }
+/* Where Row-Bot's access is taken away at the service itself (H1). */
+.settings-account-revoke {
+  color: var(--text-secondary);
+}
+.settings-account-revoke a svg {
+  margin-inline-start: 3px;
+  vertical-align: -1px;
+}
+/* On a phone an account's confirmation and messages use the row's full width (H1). */
+@media (max-width: 767px) {
+  .settings-account-row[data-icon='true'] > .settings-row-extra {
+    grid-column: 1 / -1;
+  }
+}
 /* A custom endpoint's private address on a hosted server: the owner's OK (H16). */
 .settings-endpoint-ask {
   display: grid;

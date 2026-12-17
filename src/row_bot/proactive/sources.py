@@ -90,6 +90,15 @@ def _tool_ready(name: str) -> bool:
     return bool(tool is not None and registry.is_enabled(name) and tool.is_authenticated())
 
 
+def _google_working() -> bool:
+    """Google's sign-in can be read now (H1). One that has lapsed pauses the watchers reading it until the
+    person signs in again; otherwise Google's own check runs, which costs nothing while the access is fresh
+    and renews it (as the scan would) when it has run out, so a refused renewal pauses them at once."""
+    from row_bot import account_tokens
+
+    return not account_tokens.lapsed("google") and account_tokens.check_google()[0] != "expired"
+
+
 def _address(text: str) -> str:
     found = _EMAIL.search(text or "")
     return found.group(0).lower() if found else ""
@@ -121,7 +130,7 @@ class GmailSource:
     name = "gmail"
 
     def available(self) -> bool:
-        return _tool_ready("gmail")
+        return _tool_ready("gmail") and _google_working()
 
     def _service(self) -> Any:
         from row_bot.tools import registry
@@ -170,7 +179,7 @@ class GoogleCalendarSource:
     name = "google_calendar"
 
     def available(self) -> bool:
-        return _tool_ready("calendar")
+        return _tool_ready("calendar") and _google_working()
 
     def _service(self) -> Any:
         from row_bot.tools import registry
@@ -212,10 +221,21 @@ class GoogleCalendarSource:
 # --- Outlook mail and calendar (Microsoft Graph) -----------------------------------------------------------
 
 def _graph(path: str, params: dict) -> list[dict]:
-    from row_bot import microsoft_account
+    """A Graph read for a watcher. A sign-in Microsoft no longer accepts is remembered as failed, so the
+    Outlook watchers pause (their tools read it as needing a new sign-in) instead of failing every pass (H1)."""
+    from row_bot import account_tokens, microsoft_account
 
-    return microsoft_account.graph("GET", path, params=params,
-                                   headers={"Prefer": 'outlook.timezone="UTC"'}).get("value") or []
+    try:
+        return microsoft_account.graph("GET", path, params=params,
+                                       headers={"Prefer": 'outlook.timezone="UTC"'}).get("value") or []
+    except microsoft_account.SignInError as error:
+        if error.code in {"revoked", "not_signed_in", "client"}:
+            account_tokens.record_check("microsoft", "expired")
+        raise
+    except microsoft_account.GraphError as error:
+        if error.status == 401:
+            account_tokens.record_check("microsoft", "expired")
+        raise
 
 
 def _graph_me() -> str:
