@@ -5,6 +5,8 @@ src/row_bot/version.py and installer/row_bot_setup.iss, and refuses the commit
 unless a `CI / ci-ok` check on it succeeded. It then reports, as
 `nightly_green=true|false` in $GITHUB_OUTPUT, whether a nightly run already
 passed on that commit, so release.yml runs the nightly suite only when none has.
+A nightly run still going on that commit (dispatched with the release) is waited
+for, up to --nightly-wait minutes, instead of starting a second one beside it.
 
 A real release must run from its tag (`--ref refs/tags/vX.Y.Z`), because the
 draft release it creates belongs to that tag. A dry run (`--dry-run`) builds any
@@ -22,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -52,10 +55,27 @@ def ci_passed(sha: str, repository: str) -> bool:
     )
 
 
-def nightly_passed(sha: str) -> bool:
-    runs = _gh("run", "list", "--workflow", "nightly.yml", "--commit", sha, "--status", "success",
-               "--json", "databaseId", "--limit", "1")
-    return bool(runs)
+NIGHTLY_POLL_SECONDS = 60
+#: How long a release waits for a nightly run still going on its commit; release.yml's gate job allows for it.
+NIGHTLY_WAIT_MINUTES = 150
+
+
+def nightly_passed(sha: str, *, wait_minutes: int) -> bool:
+    """Whether a nightly run passed on *sha*. One still going is waited for, up to *wait_minutes*: the
+    release would otherwise run the whole suite again beside it."""
+    polls = 0
+    while True:
+        runs = _gh("run", "list", "--workflow", "nightly.yml", "--commit", sha,
+                   "--json", "databaseId,status,conclusion", "--limit", "20") or []
+        if any(run.get("status") == "completed" and run.get("conclusion") == "success" for run in runs):
+            return True
+        going = [run for run in runs if run.get("status") != "completed"]
+        if not going or polls * NIGHTLY_POLL_SECONDS >= wait_minutes * 60:
+            return False
+        if polls == 0:
+            print(f"nightly run {going[0].get('databaseId')} is still going on {sha}: waiting for it", flush=True)
+        polls += 1
+        time.sleep(NIGHTLY_POLL_SECONDS)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -66,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     parser.add_argument("--ref", default=os.environ.get("GITHUB_REF", ""), help="the ref the workflow runs from")
     parser.add_argument("--dry-run", action="store_true", help="build without the publishing checks")
+    parser.add_argument("--nightly-wait", type=int, default=NIGHTLY_WAIT_MINUTES, metavar="MINUTES",
+                        help="how long to wait for a nightly run still going on the commit")
     args = parser.parse_args(argv)
     if not args.repository and not args.dry_run:
         parser.error("--repository (or GH_REPO) is required")
@@ -87,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         if not ci_passed(args.sha, args.repository):
             print(f"::error::{args.sha} has no successful CI (CI / ci-ok). Wait for CI on this commit, then release it.")
             return 1
-        nightly = nightly_passed(args.sha)
+        nightly = nightly_passed(args.sha, wait_minutes=args.nightly_wait)
     except GateError as error:
         print(f"::error::{error}")
         return 1
