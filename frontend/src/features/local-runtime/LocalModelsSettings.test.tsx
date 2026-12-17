@@ -201,7 +201,7 @@ it('one model can be removed on its own', async () => {
   );
 });
 
-it('Add offers every way to run models locally, Row-Bot’s download among them; Repair checks the computer again', async () => {
+it('Add offers every way to run models locally but a connected Ollama, Row-Bot’s download among them; Repair checks the computer again', async () => {
   mock.controller.localModelRuntime.mockResolvedValue(view(['qwen3.8-27b-q2']));
   mock.controller.repairLocalModelRuntime.mockResolvedValue(
     view(['qwen3.8-27b-q2']),
@@ -216,10 +216,16 @@ it('Add offers every way to run models locally, Row-Bot’s download among them;
   const ways = screen.getByRole('list', {
     name: 'Ways to run models on this computer',
   });
-  expect(within(ways).getAllByRole('listitem')).toHaveLength(5);
+  // Ollama is connected and listed above, so it isn't offered again (S7).
+  expect(within(ways).getAllByRole('listitem')).toHaveLength(4);
+  expect(within(ways).queryByText('Ollama')).toBeNull();
+  // LM Studio is connected too, but a second server can be added.
   expect(
-    within(ways).getByRole('link', { name: 'Set up Ollama' }),
-  ).toHaveAttribute('href', '/settings/models?add=custom-endpoint&type=ollama');
+    within(ways).getByRole('link', { name: 'Set up LM Studio' }),
+  ).toHaveAttribute(
+    'href',
+    '/settings/models?add=custom-endpoint&type=lmstudio',
+  );
   fireEvent.click(
     within(ways).getByRole('button', {
       name: 'Set up Download with Row-Bot (llama.cpp)',
@@ -239,6 +245,28 @@ it('Add offers every way to run models locally, Row-Bot’s download among them;
       'Checked: NVIDIA GeForce RTX 4070 (12 GB) · NVIDIA (CUDA 13).',
     ),
   ).toBeVisible();
+});
+
+it('Add offers Ollama while it isn’t connected', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(view([]));
+  mock.controller.liveProviderStatus.mockResolvedValue({
+    schema_version: 1,
+    providers: [card('custom_openai_lmstudio-1234', 'LM Studio', 2)],
+  });
+  show();
+
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Add a way to run models locally',
+    }),
+  );
+  const ways = screen.getByRole('list', {
+    name: 'Ways to run models on this computer',
+  });
+  expect(within(ways).getAllByRole('listitem')).toHaveLength(5);
+  expect(
+    within(ways).getByRole('link', { name: 'Get Ollama' }),
+  ).toHaveAttribute('href', 'https://ollama.com/download');
 });
 
 it('on a Mac, Repair checks this Mac’s memory, not a graphics card (M2)', async () => {

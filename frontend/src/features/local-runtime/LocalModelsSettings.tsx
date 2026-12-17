@@ -73,7 +73,8 @@ function useLocalRuntimes(controller: ClientController) {
 /**
  * Settings › Models › Local: every way models run on this computer, as equal
  * rows. Connected runtimes are listed with their models; Row-Bot's own
- * download is one entry, with Stop, Repair and Remove. Add offers every way.
+ * download is one entry, with Stop, Repair and Remove. Add offers every way
+ * not already listed.
  */
 export default function LocalModelsSettings({
   controller,
@@ -364,6 +365,13 @@ export default function LocalModelsSettings({
         >
           <LocalWays
             {...(way !== undefined && { open: way, onOpen: setWay })}
+            // Ollama is one app: connected, it is listed above (S7). A model
+            // server can be added again, for a second one.
+            leaveOut={
+              runtimes?.some((card) => card.provider_id === 'ollama')
+                ? ['ollama']
+                : []
+            }
             download={
               <RunOnThisComputer
                 controller={controller}
