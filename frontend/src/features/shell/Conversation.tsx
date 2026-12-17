@@ -4072,6 +4072,7 @@ export default function Conversation({
                           stopping: generation?.status === 'stopping',
                           startedAt: runStartedAt,
                           answering,
+                          local: Boolean(state.workspace?.model_status?.local),
                         }}
                       >
                         {browserLive && (

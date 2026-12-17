@@ -5148,6 +5148,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
     if "steering fixture" in text:
         yield from steering_stream(config, stop_event=stop_event)
         return
+    if "silent wait fixture" in text:
+        yield from silent_wait_stream(config, stop_event=stop_event)
+        return
     if "cadence fixture" in text:
         yield from cadence_stream(config, stop_event=stop_event)
         return
@@ -5215,6 +5218,25 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         yield "output_binding", {"native_message_id": native_id,
                                  "checkpoint_revision": get_latest_checkpoint_revision(thread_id)}
         yield "done", final
+    finally:
+        call["quiesced"] = True
+
+
+def silent_wait_stream(config: dict, *, stop_event=None):
+    """A local model's first wait (launch P1-6): nothing at all comes back until the spec releases it."""
+    from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_revision
+    call = predecessor._record("submit", config, "silent-wait")
+    try:
+        while not predecessor._barriers[call["barrier_id"]].wait(0.05):
+            if stop_event is not None and stop_event.is_set():
+                return
+        text = "Loaded and read; here is the answer."
+        native = fixture_id("silent-wait-final:" + call["generation_id"])
+        append_checkpoint_messages(call["conversation_id"], [AIMessage(id=native, content=text)])
+        yield "token", text
+        yield "output_binding", {"native_message_id": native,
+                                 "checkpoint_revision": get_latest_checkpoint_revision(call["conversation_id"])}
+        yield "done", text
     finally:
         call["quiesced"] = True
 
