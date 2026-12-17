@@ -221,7 +221,7 @@ def test_signing_in_to_google_again_clears_monitors_token_expired_at_once(tmp_pa
 
     scheduler = Scheduler()
     monkeypatch.setattr(client_diagnosis, "_scheduler", scheduler)
-    monkeypatch.setattr(owner, "_google_flow", lambda: b'{"token":"new-token"}')
+    monkeypatch.setattr(owner, "_google_flow", lambda job: json.loads('{"token":"new-token"}'))
     monkeypatch.setattr(owner, "Thread", ImmediateThread)
     gmail.update(status="ok", detail="Valid")
     assert owner.execute_account_auth(**_command(owner.read_account_auth(account="google"), "start"))[
