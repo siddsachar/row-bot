@@ -5,8 +5,8 @@ Long-polling Telegram bot that bridges messages to the Row-Bot agent.
 
 Setup:
     1. Message @BotFather on Telegram → /newbot → copy the **Bot Token**
-    2. Message @userinfobot (or send /start to your bot, check logs)
-       to get your **Telegram User ID**
+       (saving it asks Telegram's getMe once, and the field names the bot)
+    2. Message @userinfobot to get your **Telegram User ID**, a number
     3. Enter both in Settings › Apps
 
 Required keys (stored via api_keys):
@@ -152,6 +152,36 @@ def _cleanup_stale_pending() -> None:
 # ──────────────────────────────────────────────────────────────────────
 def _get_bot_token() -> str:
     return get_channel_secret("telegram", "TELEGRAM_BOT_TOKEN")
+
+
+TELEGRAM_API = "https://api.telegram.org"
+# What @BotFather gives: the bot's number, a colon, then its secret part.
+_TOKEN_SHAPE = re.compile(r"\d{5,20}:[A-Za-z0-9_-]{30,64}")
+_BOT_NAME = re.compile(r"[A-Za-z0-9_]{1,64}")
+
+
+def check_bot_token(token: str) -> str:
+    """Telegram's ``getMe`` for a bot token being saved (its one call, on Save): the bot's @name. Raises
+    ``ChannelSecretRejected`` when Telegram refuses the token; any other failure leaves it unchecked."""
+    from row_bot.channels.base import ChannelSecretRejected
+    from row_bot.providers.transports.cancellable_http import cancellable_http_client
+
+    # The token is in the path, as Telegram's Bot API has it: never logged, and no error here carries the URL.
+    with cancellable_http_client(timeout=15, follow_redirects=False) as http:
+        response = http.get(f"{TELEGRAM_API}/bot{token}/getMe")
+    answer = response.json()
+    if not isinstance(answer, dict):
+        raise ValueError("getMe answered without an object")
+    if answer.get("ok") is not True:
+        if response.status_code in (401, 404):
+            raise ChannelSecretRejected(
+                "Telegram didn't accept this bot token. In @BotFather send /mybots, choose your bot, then API Token, "
+                "and copy it again."
+            )
+        raise ValueError("getMe failed")
+    result = answer.get("result")
+    name = str(result.get("username") or "") if isinstance(result, dict) else ""
+    return f"@{name}" if _BOT_NAME.fullmatch(name) else ""
 
 
 def _get_allowed_user_id() -> int | None:
@@ -3005,10 +3035,10 @@ class TelegramChannel(Channel):
         return (
             "### Quick Setup\n"
             "1. Message [@BotFather](https://t.me/BotFather) → `/newbot`\n"
-            "2. Copy the **Bot Token**\n"
-            "3. Message [@userinfobot](https://t.me/userinfobot) for your **User ID**\n"
-            "4. Paste both below and click **Save**\n"
-            "5. Click **▶️ Start Bot**"
+            "2. Copy the **Bot Token** and paste it: Row-Bot checks it with Telegram and names the bot\n"
+            "3. Message [@userinfobot](https://t.me/userinfobot): it replies with your **User ID**, a number\n"
+            "4. Paste it, so the bot answers only you\n"
+            "5. Click **Connect Telegram**"
         )
 
     @property
@@ -3044,10 +3074,27 @@ class TelegramChannel(Channel):
                 field_type="text",
                 storage="env",
                 env_key="TELEGRAM_USER_ID",
-                help_text="The number @userinfobot gives you. Only this account can talk to Row-Bot.",
+                help_text="The number @userinfobot replies with. Only this account can talk to Row-Bot.",
             ),
             voice_replies.voice_replies_field(),
         ]
+
+    def check_secret(self, key: str, value: str) -> str | None:
+        from row_bot.channels.base import ChannelSecretRejected
+
+        value = value.strip()
+        if key == "bot_token":
+            if not _TOKEN_SHAPE.fullmatch(value):
+                raise ChannelSecretRejected(
+                    "A bot token is a number, a colon, then letters (123456789:AAE…). Copy all of it from "
+                    "@BotFather's message."
+                )
+            return check_bot_token(value)
+        if key == "user_id" and not (value.isdigit() and len(value) <= 20):
+            raise ChannelSecretRejected(
+                "Your user ID is a number, like 123456789. Message @userinfobot and it replies with yours."
+            )
+        return None
 
     async def start(self) -> bool:
         return await start_bot()

@@ -145,6 +145,36 @@ def test_a_tool_offered_on_demand_runs_when_called_by_its_own_name(plain_chat):
     assert seen == ["speak"]
 
 
+def test_searching_again_for_a_found_tool_says_to_call_it_and_a_search_loop_ends_the_turn(plain_chat):
+    """A qwen3.8:27b run searched for row_bot_docs 118 times, saying each time it would call it. The search
+    says how to call what it found; searching again says so plainly; a fifth identical search ends the turn."""
+    from row_bot.agent_budget import AgentNoProgress, ExecutionBudget, activate_execution_budget, pre_model_budget_hook
+
+    def turn_state():
+        return {"messages": [], "execution_budget": ExecutionBudget(
+            max_iterations=20, logical_turn_id="turn", budget_id=f"budget-{uuid.uuid4().hex}").to_state()}
+
+    def search_in_a_loop(graph, on_demand):
+        search = graph.tools.tools_by_name["tool_search"]
+        state = turn_state()
+        activate_execution_budget(state["execution_budget"])
+        replies = [json.loads(search.invoke({"query": "speak", "limit": 1})) for _ in range(5)]
+        with pytest.raises(AgentNoProgress):
+            pre_model_budget_hook(state)
+        activate_execution_budget(turn_state()["execution_budget"])  # the next turn starts afresh
+        return replies, json.loads(search.invoke({"query": "speak", "limit": 1}))
+
+    replies, next_turn = plain_chat.run(search_in_a_loop)
+
+    first, again = replies[0], replies[1]
+    assert first["results"][0]["name"] == "speak" and "input_schema" in first["results"][0]
+    assert "speak(...) by its name" in first["next"]
+    assert again["results"] == [{"name": "speak", "source": "core"}]
+    assert "don't search again" in again["next"] and "speak(...) by its name" in again["next"]
+    assert [reply.get("error_code") for reply in replies[3:]] == ["repeated_action_blocked", "no_progress"]
+    assert "input_schema" in next_turn["results"][0]
+
+
 @pytest.mark.parametrize("low_latency", ["0", "1"])
 def test_a_destructive_tool_found_by_search_asks_on_the_same_card(plain_chat, monkeypatch, low_latency):
     """Security: deferring a tool never removes its approval. task_delete, found with tool_search and run
