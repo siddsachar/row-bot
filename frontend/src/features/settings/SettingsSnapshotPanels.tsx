@@ -3659,10 +3659,23 @@ export function ComputerUseSetup({
   const step = computerUseStep(computer);
   const done = useRef(onDone);
   done.current = onDone;
+  // A Mac step finished by Restart to finish: Row-Bot carries the waiting chat
+  // on by itself after the restart, once, so this card doesn't as well.
+  const viaRestart = useRef(false);
+  const permissions = computer.mac_permissions;
+  useEffect(() => {
+    if (step === 'allow')
+      viaRestart.current = Boolean(
+        conversationId &&
+        permissions?.restart_needed &&
+        permissions.can_restart,
+      );
+  }, [step, conversationId, permissions]);
   // Only on reaching ready here: a card opened after setup was finished calls nothing.
   const opened = useRef(step);
   useEffect(() => {
-    if (step === 'ready' && opened.current !== 'ready') done.current?.();
+    if (step === 'ready' && opened.current !== 'ready' && !viaRestart.current)
+      done.current?.();
   }, [step]);
   if (computer.platform === 'unsupported')
     return (
@@ -3688,7 +3701,11 @@ export function ComputerUseSetup({
         {computer.screen_actions_available && (
           <SettingsItem
             label="Try it"
-            help="Opens Calculator and takes a picture of it."
+            help={
+              computer.platform === 'macos'
+                ? 'Opens Calculator and takes a picture of it. The first time, macOS asks once more about skipping the window picker: press Allow.'
+                : 'Opens Calculator and takes a picture of it.'
+            }
             bind={false}
             control={
               <ReviewedSettingsAction
@@ -3969,6 +3986,10 @@ function MacPermissions({
             open it again.
           </p>
         ))}
+      <p className="settings-help">
+        The first time Row-Bot looks at your screen, macOS asks once more, about
+        skipping the window picker: press Allow.
+      </p>
       {permissions?.other_copy && allowed < MAC_PERMISSIONS.length && (
         <p className="settings-help mac-permissions-other">
           Already on in the list, but not ticked here? macOS gave it to another

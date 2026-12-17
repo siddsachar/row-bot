@@ -1067,6 +1067,52 @@ it('walks computer use from Turn on to Install to Check, then shows the switch',
   expect(done).toHaveBeenCalledTimes(1);
 });
 
+it('a Mac step finished by Restart leaves the chat to Row-Bot, which carries it on once', () => {
+  mutation.page = 'system';
+  const done = vi.fn();
+  const step = (
+    patch: Partial<SettingsSnapshot['system']['computer_use']>,
+    chat = 'chat-waiting',
+  ) => (
+    <ComputerUseSetup
+      computer={{
+        ...snapshot.system.computer_use,
+        platform: 'macos',
+        enabled: true,
+        ...patch,
+      }}
+      mutation={mutation}
+      onDone={done}
+      conversationId={chat}
+    />
+  );
+  const finishing = {
+    runtime_state: 'permission_missing',
+    mac_permissions: {
+      accessibility: true,
+      screen_recording: true,
+      restart_needed: true,
+      asked: true,
+      can_restart: true,
+      other_copy: '',
+    },
+  } as const;
+  // Restart to finish: Row-Bot itself carries the chat on after the restart.
+  const view = render(step(finishing));
+  view.rerender(step({ runtime_state: 'ready', mac_permissions: null }));
+  expect(done).not.toHaveBeenCalled();
+  view.unmount();
+  // No restart needed (Check passed): the card carries the chat on.
+  const again = render(
+    step({
+      ...finishing,
+      mac_permissions: { ...finishing.mac_permissions, restart_needed: false },
+    }),
+  );
+  again.rerender(step({ runtime_state: 'ready', mac_permissions: null }));
+  expect(done).toHaveBeenCalledTimes(1);
+});
+
 it('calls nothing when computer use was already set up as the steps open', () => {
   mutation.page = 'system';
   const done = vi.fn();
