@@ -433,3 +433,38 @@ def test_the_card_follows_a_send_file_step_by_its_delivery():
         assert (public["kind"], public["delivery_id"]) == ("delivery", "send-0a1b2c3d")
     assert specialize_tool_result({"name": "edit_video", "content": "Delivery send-0a1b2c3d: x"}) is None
     assert specialize_tool_result({"name": "send_file", "content": "Couldn't find report.pdf."}) is None
+
+
+
+
+# ── S15: a conversation from a chat app ─────────────────────────────────────
+
+
+def test_from_a_chat_app_a_send_with_no_destination_goes_back_to_that_chat(chat):
+    """S15: "send it here" in a Telegram conversation goes to that Telegram chat, asking first as any send there."""
+    from row_bot.tasks import record_thread_channel_ref
+
+    record_thread_channel_ref(chat.conversation, channel="telegram", target="777", shared=False)
+    result = chat.send(files=["report.pdf"])
+
+    assert [target for target, _path, _caption in chat.telegram.documents] == ["777"]
+    assert [card["question"] for card in chat.asked] == ["Send report.pdf to this Telegram chat?"]
+    assert "sent report.pdf (2 KB) to this Telegram chat." in result
+
+
+def test_from_a_chat_app_a_send_to_devices_says_it_did_not_go_to_that_chat(chat):
+    from row_bot.tasks import record_thread_channel_ref
+
+    record_thread_channel_ref(chat.conversation, channel="telegram", target="777", shared=False)
+    result = chat.send(files=["report.pdf"], to="devices")
+
+    assert chat.telegram.documents == [] and chat.asked == []
+    assert "sent report.pdf (2 KB) to the person's devices: it shows in this conversation in the Row-Bot app" in result
+    assert "Nothing went to Telegram: to=telegram sends it there." in result
+
+
+def test_a_send_with_no_destination_from_a_row_bot_chat_goes_to_the_persons_devices(chat):
+    result = chat.send(files=["report.pdf"])
+
+    assert chat.telegram.documents == [] and chat.asked == []
+    assert "sent report.pdf (2 KB) to the person's devices" in result and "Nothing went" not in result

@@ -77,6 +77,19 @@
     "ChannelFieldStatus": {
       "additionalProperties": false,
       "properties": {
+        "checked_as": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checked As"
+        },
         "configured": {
           "anyOf": [
             {
@@ -417,6 +430,19 @@
       "format": "uuid",
       "title": "Command Id",
       "type": "string"
+    },
+    "detail": {
+      "anyOf": [
+        {
+          "maxLength": 300,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Detail"
     },
     "operation": {
       "anyOf": [

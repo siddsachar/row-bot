@@ -730,7 +730,11 @@ def _format_ollama_base_url(host: str, port: int, scheme: str = "http") -> str:
 
 
 def _ollama_endpoint_parts() -> tuple[str, int, str]:
-    raw = (os.environ.get("OLLAMA_HOST") or "127.0.0.1").strip() or "127.0.0.1"
+    from row_bot.hosting import docker_host
+
+    # In Row-Bot's own Docker container, Ollama runs on the computer that runs Docker, not in the
+    # container; OLLAMA_HOST still says otherwise.
+    raw = (os.environ.get("OLLAMA_HOST") or docker_host() or "127.0.0.1").strip() or "127.0.0.1"
     parsed = urlparse(raw if "://" in raw else f"//{raw}")
     host = _normalize_ollama_client_host(parsed.hostname or raw)
     try:

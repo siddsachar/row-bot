@@ -6,6 +6,7 @@ import difflib
 import hashlib
 import json
 import logging
+import os
 import platform
 import re
 import sys
@@ -209,7 +210,14 @@ def _load_store() -> dict[str, Any]:
 def _save_store(store: dict[str, Any]) -> None:
     path = _store_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(store, indent=2, ensure_ascii=False), encoding="utf-8")
+    # Written beside it and swapped in whole: a read meanwhile sees the old store, never a part of the new
+    # one (an empty file read as no store at all).
+    partial = path.with_name(f"{path.name}.{uuid.uuid4().hex[:6]}.part")
+    try:
+        partial.write_text(json.dumps(store, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def _migrate_legacy_feedback_records(store: dict[str, Any]) -> None:

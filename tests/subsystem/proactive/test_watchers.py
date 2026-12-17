@@ -10,9 +10,9 @@ from row_bot.proactive.changes import SignInWatcher, WorkflowWatcher, workflow_f
 from row_bot.proactive.dates import DatesWatcher, next_date
 from row_bot.proactive.follow_ups import ChatsWatcher, find_promise
 from row_bot.proactive.meetings import CalendarWatcher
-from row_bot.proactive.sources import DatedMemory, GmailSource, _parse_time
+from row_bot.proactive.sources import DatedMemory, GmailSource, MemorySource, _parse_time
 from tests.subsystem.proactive.conftest import AT_DESK, at, start_day
-from tests.subsystem.proactive.fakes import FakeCalendar, FakeChats, meeting
+from tests.subsystem.proactive.fakes import FakeCalendar, FakeChats, meeting, remember
 
 pytestmark = pytest.mark.subsystem
 
@@ -205,3 +205,46 @@ def test_gmail_finds_threads_the_person_wrote_last(monkeypatch):
 @pytest.mark.parametrize("value", ["2026-11-16T10:00:00.0000000", "2026-11-16T10:00:00Z", "2026-11-16T11:00:00+01:00"])
 def test_times_from_google_and_graph_read_the_same(value):
     assert _parse_time(value) == _parse_time("2026-11-16T10:00:00+00:00")
+
+
+def test_dates_said_in_chat_become_moments_from_the_memorys_words(monkeypatch):
+    """Said in chat, a date is kept in a memory's words, not as a property (launch clips, 14 Dec)."""
+    remember(monkeypatch, ("Maya", "User's sister Maya's birthday is on 19 December.", "2026-12-14 09:36"),
+             ("Car insurance renewal", "My car insurance renews on 16 December.", "2026-12-14 09:37"),
+             ("Passport", "Passport number kept in the safe; it expires 2027-03-01.", "2026-12-14 09:38"))
+    watcher = DatesWatcher(MemorySource())
+
+    found, _cursor = watcher.scan({}, at("2026-12-14 12:00"))
+    assert [candidate.title for candidate in found] == [
+        "Maya's birthday is on Saturday 19 December", "Car insurance renewal: renewal on Wednesday 16 December"]
+
+    moment = {"evidence": [found[0].evidence[0].view()], "dedupe_key": found[0].key}
+    assert watcher.recheck(moment, at("2026-12-14 12:00")) is True
+    remember(monkeypatch, ("Maya", "Maya's birthday is on 20 December.", "2026-12-14 10:00"))
+    assert watcher.recheck(moment, at("2026-12-14 12:00")) is False, "the memory now says another day"
+
+
+
+@pytest.mark.parametrize("maya,insurance", [
+    ("Maya's birthday is 19 December", "car insurance renews 16 December"),
+    ("Maya is the user's sister. Her birthday is 19 December. She has a garden.",  # The clip's memories, as saved.
+     "Car insurance renews 16 December 2026; user plans to compare quotes the morning before (15 December 2026)."),
+    ("Maya's birthday: 19 Dec", "Car insurance renewal on December 16th"),
+])
+def test_dates_said_tersely_still_become_moments(monkeypatch, maya, insurance):
+    remember(monkeypatch, ("Maya", maya, "2026-12-14 09:36"), ("Car insurance renewal", insurance, "2026-12-14 09:37"))
+
+    found, _cursor = DatesWatcher(MemorySource()).scan({}, at("2026-12-14 12:00"))
+    assert [candidate.title for candidate in found] == [
+        "Maya's birthday is on Saturday 19 December", "Car insurance renewal: renewal on Wednesday 16 December"]
+
+def test_a_date_property_wins_over_the_memorys_words(monkeypatch):
+    remember(monkeypatch, ("Maya", "Maya's birthday is on 19 December.", "2026-12-14 09:36"))
+    from row_bot import knowledge_graph
+
+    entity = next(knowledge_graph.iter_entities_snapshot())
+    entity["properties"] = '{"birthday": "1990-12-17"}'
+    monkeypatch.setattr(knowledge_graph, "iter_entities_snapshot", lambda *args, **kwargs: iter([entity]))
+
+    found, _cursor = DatesWatcher(MemorySource()).scan({}, at("2026-12-14 12:00"))
+    assert [candidate.title for candidate in found] == ["Maya's birthday is on Thursday 17 December"]

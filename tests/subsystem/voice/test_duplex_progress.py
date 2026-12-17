@@ -321,6 +321,21 @@ def test_a_destructive_action_needs_a_tap_whatever_is_said():
     run(scenario("No."))
 
 
+def test_a_yes_to_a_tap_only_card_before_its_summary_is_still_told_it_needs_a_tap():
+    async def scenario():
+        # A settings change: the card shows at once, and the person answers before its summary is said.
+        rig = Rig("Switch to light", "Yes")
+        await _asks(rig, DESTRUCTIVE, title=False)
+        assert DESTRUCTIVE_SUMMARY not in rig.tts.spoken
+        await _heard(rig)
+        await rig.say()
+        assert rig.host.approvals == []
+        assert NEEDS_A_TAP in rig.tts.spoken
+        assert rig.host.turns == ["Switch to light"]
+        await rig.session.close()
+    run(scenario())
+
+
 def test_the_host_can_still_refuse_a_spoken_yes():
     async def scenario():
         rig = Rig("Tidy my files", "Yes")

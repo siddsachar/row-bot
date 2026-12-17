@@ -1,8 +1,9 @@
 """Dates that matter, from memory: birthdays and anniversaries a week ahead, renewals and deadlines three days.
 
-A date is a memory's property (``birthday: 1965-03-15``, ``renewal: 2026-12-01``). Birthdays and
-anniversaries come round every year; the rest happen once. One moment per date per year, re-checked just
-before it is shown (the memory still says that date).
+A date is a memory's property (``birthday: 1965-03-15``, ``renewal: 2026-12-01``) or, for a memory with none, a
+date its words give (``dates_in_text``: what was said in chat is saved as words). Birthdays and anniversaries come
+round every year; the rest happen once. One moment per date per year, re-checked just before it is shown (the
+memory still says that date).
 """
 from __future__ import annotations
 
@@ -19,6 +20,68 @@ LEAD_DAYS = {"birthday": 7, "anniversary": 7}
 DEFAULT_LEAD_DAYS = 3
 _FULL = re.compile(r"^(\d{4})-(\d{2})-(\d{2})")
 _MONTH_DAY = re.compile(r"^(?:--)?(\d{2})-(\d{2})$")
+
+
+# A date in a memory's words (English only: other words give no date, so no moment). Restraint first: the date must
+# follow its kind's word with only linking words between ("birthday is on 19 December", "renews on 16 December"),
+# so a passing mention ("birthday party planning doc, updated 2 December") or a date in another sentence is no
+# date. A rule that can't tell gives none (a miss, never a wrong moment).
+_KINDS = (("birthday", r"birthday|born"), ("anniversary", r"anniversary"),
+          ("renewal", r"renewal|renews|renew|(?:is|are) due for renewal"), ("deadline", r"deadline"),
+          ("due", r"due"), ("expires", r"expires|expiry(?: date)?|expiring|expiration(?: date)?"))
+_MONTHS = {name: number for number, names in enumerate((
+    ("january", "jan"), ("february", "feb"), ("march", "mar"), ("april", "apr"), ("may",), ("june", "jun"),
+    ("july", "jul"), ("august", "aug"), ("september", "sep", "sept"), ("october", "oct"), ("november", "nov"),
+    ("december", "dec")), start=1) for name in names}
+_MONTH = r"(?P<{0}>" + "|".join(sorted(_MONTHS, key=len, reverse=True)) + r")\.?"
+_DAY = r"(?:the\s+)?(?P<{0}>[0-3]?\d)(?:st|nd|rd|th)?"
+_YEAR = r"(?:,?\s+(?P<year>(?:19|20)\d\d))?"
+_DATE = (r"(?:(?P<iso>\d{4}-\d{2}-\d{2})"
+         rf"|{_DAY.format('day')}(?:\s+of)?\s+{_MONTH.format('month')}{_YEAR}"
+         rf"|{_MONTH.format('month2')}\s+{_DAY.format('day2')}(?!\d){_YEAR.replace('year', 'year2')})(?![\w-])")
+# Only these between the kind's word and its date; a past tense ("was", "expired") is no coming date.
+_LINK = r"(?:\s*[:\-\u2013\u2014]\s*|\s+(?:(?:is|falls|will\s+be|comes|on|by|in|date|day)\s+)*)"
+_PAST = re.compile(r"\b(?:was|were|had|did|used\s+to|renewed|expired|ended)\b", re.IGNORECASE)
+_KIND_DATES = [(field, re.compile(rf"(?P<owner>\b[\w\-]+(?:'|\u2019)s\s+)?\b(?:{words})\b(?P<link>{_LINK}){_DATE}",
+                                  re.IGNORECASE)) for field, words in _KINDS]
+
+
+def dates_in_text(subject: str, text: str, saved_on: date) -> dict[str, str]:
+    """The dates *text* (a memory's words about *subject*) gives, by kind: a yearly date without its year as
+    ``MM-DD``, any other as ``YYYY-MM-DD`` (one without its year: its first time on or after *saved_on*). A date
+    said to be in the past, or another's birthday ("Ana's birthday" in a memory about Ben), gives none."""
+    found: dict[str, str] = {}
+    for field, pattern in _KIND_DATES:
+        for match in pattern.finditer(text or ""):
+            owner = (match.group("owner") or "").strip()[:-2].strip("'\u2019").lower()
+            if owner and owner not in subject.lower() and field in YEARLY:
+                continue
+            before = text[max(0, match.start() - 40):match.start()]
+            if field not in YEARLY and (_PAST.search(match.group("link")) or _PAST.search(before.split(".")[-1])):
+                continue
+            value = _value(match, field, saved_on)
+            if value:
+                found.setdefault(field, value)
+                break
+    return found
+
+
+def _value(match: re.Match[str], field: str, saved_on: date) -> str | None:
+    if match.group("iso"):
+        return match.group("iso")
+    groups = match.groupdict()
+    month = _MONTHS[(groups["month"] or groups["month2"]).lower().rstrip(".")]
+    day, year = int(groups["day"] or groups["day2"]), groups["year"] or groups["year2"]
+    try:
+        if year:
+            return date(int(year), month, day).isoformat()
+        if field in YEARLY:
+            date(2000, month, day)  # A day the month has (2000 has a 29 February).
+            return f"{month:02d}-{day:02d}"
+        found = _on(saved_on.year, month, day)
+        return (found if found >= saved_on else _on(saved_on.year + 1, month, day)).isoformat()
+    except ValueError:
+        return None
 
 
 def next_date(value: str, field: str, today: date) -> date | None:
