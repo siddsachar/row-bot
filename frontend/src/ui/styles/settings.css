@@ -3388,6 +3388,11 @@
 .settings-row-open:hover {
   background: var(--surface-hover);
 }
+/* As a link (to another page), it reads as the same row, not underlined text. */
+a.settings-row-open,
+a.settings-row-open:hover {
+  text-decoration: none;
+}
 .settings-row-open .settings-row-help {
   display: block;
 }

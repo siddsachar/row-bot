@@ -1140,7 +1140,7 @@ test('Knowledge adds memory, searches the library, retains editor drafts, and co
   ).toBe(true);
   await page.goto('/app-v2/settings/knowledge');
   await expect(page.getByRole('searchbox')).toHaveCount(0);
-  await page.getByRole('link', { name: 'Open Knowledge', exact: true }).click();
+  await page.getByRole('link', { name: 'Your memories', exact: true }).click();
   // `/?tab=knowledge` under the /app-v2 base: with or without its slash.
   await expect(page).toHaveURL(/\/app-v2\/?\?tab=knowledge$/);
   // Phase 13: Add memory opens a blank editor (closing it keeps nothing).
@@ -1188,7 +1188,7 @@ test('Knowledge adds memory, searches the library, retains editor drafts, and co
     path: '/app-v2/settings/knowledge',
     headingName: 'Memory',
   });
-  await page.getByRole('link', { name: 'Open Knowledge', exact: true }).click();
+  await page.getByRole('link', { name: 'Your memories', exact: true }).click();
   inspector = await openKnowledgeMemory(page, 'Phase 4 knowledge 002');
   await inspector
     .getByRole('button', { name: 'Edit memory', exact: true })
@@ -2403,18 +2403,18 @@ test.describe('Knowledge settings', () => {
     await dangerZone.locator('summary').click();
     await expect(dangerZone).toHaveAttribute('open', '');
     const deleteAll = page.getByRole('button', {
-      name: /Delete all knowledge/,
+      name: /Delete all memories/,
     });
     await expect(deleteAll).toBeEnabled();
     await deleteAll.click();
     await expect(
-      page.getByRole('region', { name: 'Reviewed knowledge deletion' }),
-    ).toContainText(`${total - 1} entries`);
+      page.getByRole('region', { name: 'Reviewed memory deletion' }),
+    ).toContainText(`${total - 1} memories`);
     await page
       .getByRole('button', { name: 'Confirm permanent deletion' })
       .click();
     await expect(
-      page.getByRole('button', { name: 'Delete all knowledge (0)' }),
+      page.getByRole('button', { name: 'Delete all memories (0)' }),
     ).toBeDisabled();
   });
 });

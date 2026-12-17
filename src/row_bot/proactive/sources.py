@@ -15,7 +15,7 @@ import re
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Protocol
 
 logger = logging.getLogger(__name__)
@@ -104,6 +104,15 @@ def _parse_time(value: str) -> float:
     text = re.sub(r"(\.\d{6})\d+", r"\1", str(value or "").replace("Z", "+00:00"))
     moment = datetime.fromisoformat(text)
     return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).timestamp()
+
+
+
+def _saved_on(entity: dict[str, Any]) -> date:
+    """The local day a memory was last saved (today when it doesn't say)."""
+    try:
+        return datetime.fromtimestamp(_parse_time(str(entity.get("updated_at") or entity.get("created_at")))).date()
+    except (TypeError, ValueError):
+        return date.today()
 
 
 # --- Gmail and Google Calendar -----------------------------------------------------------------------------
@@ -376,29 +385,35 @@ class MemorySource:
 
         found = []
         for entity in knowledge_graph.iter_entities_snapshot():
-            try:
-                properties = json.loads(entity.get("properties") or "{}")
-            except ValueError:
-                continue
-            for field, value in (properties.items() if isinstance(properties, dict) else ()):
-                if str(field).lower() in self.FIELDS and isinstance(value, str) and value.strip():
-                    found.append(DatedMemory(str(entity["id"]), str(entity.get("subject") or ""),
-                                             str(field).lower(), value.strip()))
+            subject = str(entity.get("subject") or "")
+            found.extend(DatedMemory(str(entity["id"]), subject, field, value)
+                         for field, value in self._dates(entity).items())
         return found
 
     def value(self, entity_id: str, field: str) -> str | None:
         from row_bot import knowledge_graph
 
         entity = knowledge_graph.get_entity(entity_id)
-        if entity is None:
-            return None
+        return None if entity is None else self._dates(entity).get(field)
+
+    def _dates(self, entity: dict[str, Any]) -> dict[str, str]:
+        """An entity's dates by kind: its date properties or, with none, what its words say (said in chat, a date
+        is saved in a memory's words, not as a property)."""
+        from row_bot.proactive.dates import dates_in_text
+
         properties = entity.get("properties") or {}
         if isinstance(properties, str):
             try:
-                properties = json.loads(properties)
+                properties = json.loads(properties or "{}")
             except ValueError:
-                return None
-        return next((str(value).strip() for key, value in properties.items() if str(key).lower() == field), None)
+                return {}
+        kept = {str(field).lower(): value.strip() for field, value in
+                (properties.items() if isinstance(properties, dict) else ())
+                if str(field).lower() in self.FIELDS and isinstance(value, str) and value.strip()}
+        if kept:
+            return kept
+        subject = str(entity.get("subject") or "")
+        return dates_in_text(subject, f"{subject}. {entity.get('description') or ''}", _saved_on(entity))
 
 
 class MonitorSource:

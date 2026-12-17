@@ -35,6 +35,8 @@ type Props = {
   onPick?: (modelRef: string, label: string) => void;
   /** Settings pages pass their controller; Setup reads the runtime's. */
   controller?: ClientController;
+  /** Setup leads with it (nothing runs here yet): Download is the primary button. */
+  lead?: boolean;
 };
 
 /**
@@ -49,6 +51,7 @@ export default function RunOnThisComputer({
   update,
   onPick,
   controller: given,
+  lead = false,
 }: Props) {
   const fromRuntime = useOptionalController();
   const controller = (given ?? fromRuntime) as ClientController;
@@ -206,6 +209,7 @@ export default function RunOnThisComputer({
             </Button>
           ) : (
             <Button
+              variant={lead ? 'primary' : 'secondary'}
               disabled={busy || model.fit === 'too_big'}
               onClick={() =>
                 void act(() =>

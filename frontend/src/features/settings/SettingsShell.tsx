@@ -39,7 +39,7 @@ const descriptions: Record<string, string> = {
   models: 'What Row-Bot thinks with, and where it comes from.',
   voice: 'Talk, dictation and read-aloud.',
   knowledge:
-    'Memory, graph health and the wiki vault. Memories live in Knowledge.',
+    'Whether Row-Bot remembers, how your memories link, the overnight tidy-up and the wiki vault.',
   documents: 'Files Row-Bot can search and learn from.',
   tracker: 'Habits, symptoms and health events you track.',
   tools: 'Search, research and built-in tools the assistant can use.',

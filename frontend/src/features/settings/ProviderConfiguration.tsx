@@ -33,6 +33,7 @@ import { apiKeyLabel, humanizeToken } from '../../ui/format';
 import { ModalTask } from '../../ui/overlays';
 import { OWN_MODEL_SERVER_GUIDE } from '../shell/hosted-links';
 import { localServer } from './local-servers';
+import { useInDocker } from '../local-runtime/useInDocker';
 
 type Operation =
   | 'provider.endpoint.create'
@@ -281,6 +282,8 @@ export default function ProviderConfiguration(
   if (!local.current) local.current = new ProviderConfigurationSession();
   const session = props.session ?? local.current;
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  // In Docker, a server's usual address is on the computer that runs Docker.
+  const inDocker = useInDocker();
   const [probeDetails, setProbeDetails] = useState<
     ProviderConfigurationPage['items'][number] | null
   >(null);
@@ -301,7 +304,7 @@ export default function ProviderConfiguration(
     );
     // A server on this computer starts with its name and usual address; a hosted
     // Row-Bot's own localhost isn't where it runs.
-    const server = localServer(props.addProfile);
+    const server = localServer(props.addProfile, inDocker);
     // Its id is the server's own name, made unique among the endpoints here.
     const taken = new Set(page.items.map((item) => item.fields.endpoint_id));
     let endpointId = props.addProfile ?? '';
@@ -333,6 +336,7 @@ export default function ProviderConfiguration(
     locked,
     state.editing,
     session,
+    inDocker,
   ]);
   const networkAction =
     operation === 'provider.endpoint.probe' ||
