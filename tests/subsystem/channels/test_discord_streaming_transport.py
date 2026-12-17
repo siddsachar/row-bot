@@ -33,14 +33,20 @@ class FakeDiscordMessage:
         self.channel.operations.append(("delete", self.id))
 
 
+async def _shown() -> None:
+    return None
+
+
 class FakeDiscordChannel:
     def __init__(self) -> None:
         self.messages: list[FakeDiscordMessage] = []
         self.operations: list[tuple[str, Any]] = []
         self.fail_next_message_final_edit = False
 
-    async def trigger_typing(self) -> None:
+    def typing(self):
+        """As discord.py 2's Messageable.typing(): awaiting it shows the typing indicator once."""
         self.operations.append(("typing", None))
+        return _shown()
 
     async def send(self, content: str = "", **kwargs: Any) -> FakeDiscordMessage:
         message = FakeDiscordMessage(self, content)
@@ -98,6 +104,74 @@ def test_discord_typing_keepalive_is_scheduled() -> None:
     operations = asyncio.run(run_case())
 
     assert [op for op, _payload in operations].count("typing") >= 1
+
+
+def test_discord_typing_repeats_while_the_reply_streams_and_stops_when_it_ends_or_fails() -> (
+    None
+):
+    """Typing shows while Row-Bot answers, and never after the reply ends or the stream fails (S18)."""
+
+    class Clock:
+        now = 0.0
+
+        def __call__(self) -> float:
+            return self.now
+
+    async def ticking(clock: Clock, *, fail: bool):
+        for word in ("one", "two", "three"):
+            clock.now += 10.0  # longer than the 8 s keep-alive
+            yield ("token", f"{word} ")
+        if fail:
+            raise RuntimeError("model stopped")
+
+    def consumer(channel: FakeDiscordChannel, clock: Clock) -> ChannelStreamConsumer:
+        return ChannelStreamConsumer(
+            DiscordStreamTransport(channel),
+            ChannelStreamConfig(
+                channel="discord",
+                transport_mode="edit",
+                update_interval_s=999.0,
+                min_update_chars=999,
+                typing_interval_s=8.0,
+                cursor="...",
+                max_message_units=DISCORD_MAX_LEN,
+                sparse_progress=True,
+            ),
+            monotonic=clock,
+        )
+
+    async def settle() -> None:
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+    async def answered():
+        channel, clock = FakeDiscordChannel(), Clock()
+        await consumer(channel, clock).consume_events(
+            ticking(clock, fail=False), final_text="one two three"
+        )
+        clock.now += 60.0
+        await settle()
+        return [op for op, _payload in channel.operations]
+
+    async def failed():
+        channel, clock = FakeDiscordChannel(), Clock()
+        with pytest.raises(RuntimeError):
+            await consumer(channel, clock).consume_events(
+                ticking(clock, fail=True), final_text=""
+            )
+        typed = [op for op, _payload in channel.operations].count("typing")
+        clock.now += 60.0
+        await settle()
+        return typed, [op for op, _payload in channel.operations].count("typing")
+
+    operations = asyncio.run(answered())
+    assert operations.count("typing") >= 3, operations
+    # The reply is one message, sent then edited; its final edit comes after the last typing.
+    assert operations[-1] == "edit", operations
+
+    typed_when_failed, typed_later = asyncio.run(failed())
+    assert typed_when_failed >= 3
+    assert typed_later == typed_when_failed
 
 
 def test_discord_long_output_splits_and_cleans_preview() -> None:

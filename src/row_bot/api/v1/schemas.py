@@ -6492,6 +6492,12 @@ class MemoryNoticeDismissed(WireModel):
     dismissed: bool
 
 
+class WorkflowFailureDismissed(WireModel):
+    """A workflow's failed run left Needs you; false when its newest run didn't need the person."""
+
+    dismissed: bool
+
+
 class AttentionUpdate(WireModel):
     version: str = Field(min_length=1, max_length=64)
     # Prepared in the background: restarting installs it.
