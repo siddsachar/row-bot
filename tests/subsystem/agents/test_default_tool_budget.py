@@ -162,6 +162,8 @@ def test_a_destructive_follow_up_called_by_its_own_name_asks_on_the_same_card(pl
     plain_chat.run(call_by_name)
 
     assert plain_chat.asked == ["workspace_move_file"]
+
+
 def test_searching_again_for_a_found_tool_says_to_call_it_and_a_search_loop_ends_the_turn(plain_chat):
     """A qwen3.8:27b run searched for row_bot_docs 118 times, saying each time it would call it. The search
     says how to call what it found; searching again says so plainly; a fifth identical search ends the turn."""
