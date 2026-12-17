@@ -376,7 +376,7 @@ def _schema(tool: Mapping[str, Any]) -> tuple[str, str, dict[str, Any]]:
 def _bridge(records: Sequence[Any], context: int) -> tuple[Any, Any]:
     from row_bot.tools.discovery import build_tool_discovery_tools
 
-    return build_tool_discovery_tools(records, context_tokens=context)
+    return build_tool_discovery_tools(records, context_tokens=context, in_a_turn=False)
 
 
 def _openai_tool(tool: Any) -> dict[str, Any]:

@@ -267,6 +267,7 @@ def test_passive_status_is_bounded_redacted_and_never_delivers(environment) -> N
         "source": "channel keyring",
         "fingerprint": "fp:synthetic",
         "checked_as": None,
+        "checked_link": None,
         "externally_managed": False,
         "writable": True,
     }
