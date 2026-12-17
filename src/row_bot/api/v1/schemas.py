@@ -1387,6 +1387,8 @@ class AccountAuthSnapshot(WireModel):
     ) = None
     # Who is signed in ("you@yourdomain.com"), when the account says (Microsoft's).
     address: str | None = Field(default=None, max_length=256)
+    # When Google said its sign-in ends (ISO, UTC): a client in Testing. None when it said nothing.
+    sign_in_ends_at: str | None = Field(default=None, max_length=40)
 
 
 class AccountAuthCommand(WireModel):

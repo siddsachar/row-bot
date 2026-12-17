@@ -1612,6 +1612,12 @@ def _accounts(
     # Gmail and Calendar share one Google client and sign-in, both in the system keychain.
     google_client = account_tokens.google_client(str(gmail.get("credentials_path") or "")) is not None
     google_state = account_tokens.state("google")
+    # Google lets the person untick Gmail or Calendar: the one not allowed reads as not signed in.
+    google_granted = account_tokens.google_granted()
+
+    def _google(tool: str) -> str:
+        signed_in = google_state in {"connected", "saved_unchecked"}
+        return "not_authenticated" if signed_in and tool not in google_granted else google_state
     x_id = _credential_status("X_CLIENT_ID")
     x_secret = _credential_status("X_CLIENT_SECRET")
     gmail_ops = _strings(gmail.get("selected_operations")) or list(
@@ -1644,14 +1650,14 @@ def _accounts(
             account_id="gmail",
             enabled=_enabled("gmail", tools, registered),
             configured=google_client,
-            authentication_state=google_state,
+            authentication_state=_google("gmail"),
             operations=gmail_ops,
         ),
         "calendar": _account(
             account_id="calendar",
             enabled=_enabled("calendar", tools, registered),
             configured=google_client,
-            authentication_state=google_state,
+            authentication_state=_google("calendar"),
             operations=calendar_ops,
         ),
         "x": _account(
