@@ -182,22 +182,27 @@ test('using the computer yourself pauses Row-Bot, which goes on by itself once y
   );
 });
 
-test('when computer use isn’t set up, the chat says so and how to fix it', async ({
+test('when computer use isn’t set up, the chat shows its setup steps right there', async ({
   page,
 }, info) => {
   await page.setViewportSize(DESKTOP);
   await newConversation(page);
   await send(page, 'n12b not set up fixture');
 
-  const problem = transcript(page).getByRole('alert').filter({
-    hasText: "Computer use isn't set up yet: Cua Driver isn't installed.",
-  });
-  await expect(problem).toContainText('Set up… › Install.');
+  // Setup is the person's to finish, so its own steps sit in the chat (CU-MAC-GRANTS), not a link away.
+  const step = transcript(page).locator('.computer-step[data-setup]');
+  const problem = step.getByRole('alert');
+  await expect(problem).toContainText(
+    "Computer use isn't set up yet: Cua Driver isn't installed.",
+  );
+  await expect(problem).toContainText(
+    'Only you can do these steps, here or in Settings › System.',
+  );
   await expect(
-    problem.getByRole('link', { name: 'Open computer use settings' }),
+    step.getByRole('list', { name: 'Set up computer use' }),
   ).toBeVisible();
   await everywhere(page, info, 'computer-not-set-up', () =>
-    problem.scrollIntoViewIfNeeded(),
+    step.scrollIntoViewIfNeeded(),
   );
 });
 
