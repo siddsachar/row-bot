@@ -310,6 +310,13 @@ function LocalPanel({
   const found = useLocalServers();
   // In Docker, model servers run on the computer around the container.
   const inDocker = useInDocker();
+  // Nothing runs here yet: setup leads with Row-Bot's download (P1-3).
+  const nothingFound =
+    found.servers !== null &&
+    !found.servers.length &&
+    runtime?.state !== 'running' &&
+    Boolean(local.view) &&
+    local.view?.state !== 'unavailable';
   return (
     <div className="first-run-panel-body">
       <FoundServers
@@ -323,6 +330,7 @@ function LocalPanel({
       <h3 className="local-ways-title">Or set one up</h3>
       <LocalWays
         from="setup"
+        lead={nothingFound}
         ollama={<OllamaPanel runtime={runtime} inDocker={inDocker} />}
         ollamaStatus={ollamaWords(runtime, inDocker)}
         download={
@@ -331,6 +339,7 @@ function LocalPanel({
             speed={local.speed}
             update={local.update}
             onPick={onPick}
+            lead={nothingFound && !inDocker}
           />
         }
         downloadStatus={downloadWords(local.view)}
