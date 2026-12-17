@@ -329,6 +329,11 @@ it('confirms a disconnect before removing the local sign-in', async () => {
     }),
   ).toBeVisible();
   expect(controller.accountAuthCommand).not.toHaveBeenCalled();
+  // Removing it here leaves Row-Bot's access at Google: the confirm links to
+  // where the person takes it away there (H1).
+  expect(
+    screen.getByRole('link', { name: /Google’s connections page/ }),
+  ).toHaveAttribute('href', 'https://myaccount.google.com/connections');
   fireEvent.click(screen.getByRole('button', { name: 'Remove local tokens' }));
   await waitFor(() =>
     expect(controller.accountAuthCommand).toHaveBeenCalledWith(

@@ -314,6 +314,19 @@ def state(name: str) -> str:
     return "expired" if moment <= datetime.now(timezone.utc) and not value.get("refresh_token") else "saved_unchecked"
 
 
+def lapsed(name: str) -> bool:
+    """Whether the saved sign-in is known not to work: its last check failed, or its access ran out with
+    nothing to renew it. Signing in again clears it, as the check belongs to the sign-in it checked."""
+    with _LOCK:
+        text = _text(name)
+        checked = _CHECKS.get(name)
+    if text is None:
+        return False
+    if checked is not None and checked[0] == hashlib.sha256(text.encode("utf-8")).hexdigest():
+        return not checked[1]
+    return state(name) == "expired"
+
+
 def google_client(own_file: str | None = None) -> dict | None:
     """The person's own Google Desktop client: from the keychain, or a client file they keep themselves
     outside Row-Bot's data folder (theirs, so it is read where it is and never moved). ``own_file`` is that
