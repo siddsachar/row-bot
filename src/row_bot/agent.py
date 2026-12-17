@@ -5752,6 +5752,7 @@ def _set_active_runtime_context(
     _current_authorized_skill_records_var.set(None)
     _current_effective_tool_parent_names_var.set(())
     _current_on_demand_tools_var.set({})
+    _current_renamed_tools_var.set({})
     _current_bound_tool_schema_tokens_var.set(0)
     _current_canonical_tools_var.set(())
     _current_last_preparation_var.set(None)
@@ -5908,7 +5909,8 @@ def is_background_workflow() -> bool:
 
 # Human-readable labels for destructive tool operations
 _DESTRUCTIVE_LABELS: dict[str, str] = {
-    "workspace_file_delete": "Delete file",
+    "workspace_delete_file": "Delete file",
+    "workspace_file_delete": "Delete file",  # Its name until 5.5.2: an approval card from before still reads so.
     "workspace_move_file": "Move / rename file",
     # Each calendar change in the words its step and card use, so the activity log reads alike (R1).
     "create_calendar_event": "Create an event",
@@ -6565,6 +6567,10 @@ def _note_media_tool_call(call: Any) -> None:
 _current_on_demand_tools_var: _contextvars.ContextVar[dict[str, tuple[str, Any]]] = _contextvars.ContextVar(
     "current_on_demand_tools", default={}
 )
+# Old tool names still accepted (tool_names.RENAMED), each to the tool under its new name.
+_current_renamed_tools_var: _contextvars.ContextVar[dict[str, Any]] = _contextvars.ContextVar(
+    "current_renamed_tools", default={}
+)
 
 
 def _tool_group_label(entry: dict[str, Any]) -> str:
@@ -6595,6 +6601,7 @@ def _activate_agent_cache_metadata(cache_key: frozenset[str]) -> None:
 
 def _activate_cached_metadata(metadata: dict[str, Any]) -> None:
     _current_on_demand_tools_var.set(dict(metadata.get("on_demand_tools") or {}))
+    _current_renamed_tools_var.set(dict(metadata.get("renamed_tools") or {}))
     deferred_tools.offer(metadata.get("deferred_tool_names") or ())
     _current_effective_tool_parent_names_var.set(tuple(metadata.get("tool_parents") or ()))
     _current_bound_tool_schema_tokens_var.set(int(metadata.get("bound_schema_tokens") or 0))
@@ -7438,12 +7445,14 @@ def get_agent_graph(enabled_tool_names: list[str] | None = None,
                 version="v2",
             )
             bound_names = {str(getattr(tool, "name", "") or "") for tool in lc_tools}
+            on_demand_tools = {
+                str(getattr(entry["tool"], "name", "") or ""): (str(entry["parent"]), entry["tool"])
+                for entry in on_demand_entries
+                if str(getattr(entry["tool"], "name", "") or "") not in bound_names
+            }
             metadata = {
-                "on_demand_tools": {
-                    str(getattr(entry["tool"], "name", "") or ""): (str(entry["parent"]), entry["tool"])
-                    for entry in on_demand_entries
-                    if str(getattr(entry["tool"], "name", "") or "") not in bound_names
-                },
+                "on_demand_tools": on_demand_tools,
+                "renamed_tools": _renamed_tool_targets(lc_tools, on_demand_tools),
                 "deferred_tool_names": frozenset(name for name in deferred_names if name not in bound_names),
                 "tool_parents": tuple(sorted(effective_parent_names)),
                 "bound_schema_tokens": estimate_bound_tool_schema_tokens(lc_tools),
@@ -8186,15 +8195,42 @@ def _activity_tool_call(request: Any, decisions: list, *, result: Any = None,
         logger.debug("The activity log could not note a tool call (%s)", type(exc).__name__)
 
 
+def _renamed_tool_targets(bound: list, on_demand: dict) -> dict[str, Any]:
+    """A tool's old name, still called by a model that learnt it, runs the tool under its new name."""
+    from row_bot.tools.tool_names import RENAMED
+
+    by_name = {str(getattr(tool, "name", "") or ""): tool for tool in bound}
+    by_name.update({name: tool for name, (_parent, tool) in on_demand.items() if name not in by_name})
+    return {old: by_name[new] for old, new in RENAMED.items() if new in by_name}
+
+
+def _unknown_tool_message(call: dict) -> ToolMessage:
+    from row_bot.tools.tool_names import unknown_tool_reply
+
+    offered = {str(entry.get("function", {}).get("name") or ""): entry.get("function", {}).get("parameters") or {}
+               for entry in _current_canonical_tools_var.get() or ()}
+    for name, (_parent, tool) in _current_on_demand_tools_var.get().items():
+        offered.setdefault(name, tool.args_schema.model_json_schema() if hasattr(
+            getattr(tool, "args_schema", None), "model_json_schema") else {})
+    name = str(call.get("name") or "")
+    return ToolMessage(content=unknown_tool_reply(name, offered), tool_call_id=str(call.get("id") or ""), name=name,
+                       status="error")
+
+
 def _platform_tool_call(request: Any, execute: Any, learning_turn: Any) -> Any:
     from row_bot.application.attachment_context import tool_attachment_scope
     from row_bot.runtime.executions import current_execution, generation_registry
     handle = current_execution()
     if getattr(request, "tool", None) is None:
         # A tool offered on demand, called by its own name instead of through tool_invoke (F11).
-        target = _current_on_demand_tools_var.get().get(str((request.tool_call or {}).get("name") or ""))
-        if target is not None:
-            request = request.override(tool=target[1])
+        name = str((request.tool_call or {}).get("name") or "")
+        target = _current_on_demand_tools_var.get().get(name)
+        renamed = _current_renamed_tools_var.get().get(name)
+        if target is not None or renamed is not None:
+            request = request.override(tool=target[1] if target is not None else renamed)
+    if getattr(request, "tool", None) is None:
+        # A name the model made up runs nothing; the reply names the nearest tool it has (tools audit WP1).
+        return _unknown_tool_message(request.tool_call or {})
     if getattr(request, "tool", None) is not None:
         # A "null" for an optional argument, or an object as JSON text, is what the model meant (S5, S6).
         from row_bot.tools.argument_repair import repaired_arguments
