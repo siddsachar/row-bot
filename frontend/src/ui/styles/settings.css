@@ -5137,6 +5137,31 @@ a.settings-row-open:hover {
   white-space: normal;
 }
 
+/* A document's details: its note, then label–value pairs in the card's small text (S5 review). */
+.settings-page-content .settings-document-detail {
+  display: grid;
+  gap: 4px;
+  padding: 2px 0 4px;
+  color: var(--text-secondary);
+  font-size: var(--type-size-metadata);
+}
+.settings-page-content .settings-document-detail p {
+  margin: 0;
+}
+.settings-page-content .settings-document-detail dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin: 0;
+}
+.settings-page-content .settings-document-detail dt {
+  color: var(--text-muted);
+}
+.settings-page-content .settings-document-detail dd {
+  margin: 0 12px 0 0;
+  color: var(--text-primary);
+}
+
 /* Models (B229): the four jobs share one row; the catalog lists below. */
 .settings-page-content .settings-job-row > .settings-row-control {
   flex-wrap: nowrap;
