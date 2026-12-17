@@ -12917,6 +12917,10 @@ def create_router(
             except ProtocolError as error:
                 ended = f"refused ({error.code})"
                 return
+            except Exception as error:
+                # The error's kind only, never its words (S10): "went away" no longer hides a failure.
+                ended = f"failed ({type(error).__name__})"
+                raise
             finally:
                 security.leave_stream(sub)
                 logger.info("Event stream ended after %.0f s: %s (session %s)",
@@ -12968,6 +12972,9 @@ def create_router(
             except ProtocolError as error:
                 ended = f"refused ({error.code})"
                 return
+            except Exception as error:
+                ended = f"failed ({type(error).__name__})"
+                raise
             finally:
                 security.leave_live(current)
                 logger.info("Live stream ended after %.0f s: %s (session %s)",
