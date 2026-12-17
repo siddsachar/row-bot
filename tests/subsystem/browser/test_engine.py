@@ -578,3 +578,34 @@ def test_the_desktop_browser_never_closes_by_itself(server, chromium, monkeypatc
     assert server.close_when_idle(now=time.monotonic() + 24 * 3600) is False
     assert engine.running and not chromium.contexts[-1].closed
     assert engine.pane_state("chat-a")["tabs"]
+
+
+def test_the_pane_rings_where_an_action_aims_while_it_runs_and_only_then(chromium):
+    """WP11: Buddy's vocabulary in the browser pane: the box Row-Bot is about to act on, in page CSS pixels."""
+    import re
+
+    from row_bot.browser.snapshot import RefMap, compact
+
+    raw = '- generic [ref=e1]:\n  - button "Next" [ref=e8] [cursor=pointer]'
+    ref = re.search(r'button "Next" \[ref=(\w+)\]', compact(raw, RefMap())[0])[1]
+
+    class Aimed:
+        async def aria_snapshot(self, **_options):
+            return raw
+
+        async def bounding_box(self, **_options):
+            return {"x": 412.25, "y": 300.0, "width": 96.0, "height": 32.0}
+
+    engine = chromium.engine()
+    engine.ensure_started()
+    seen = []
+
+    async def click(tab):
+        tab.page.locator = lambda _selector: Aimed()
+        await engine.locate(tab, ref)
+        seen.append(engine.pane_state("chat-a")["target"])
+        return "Clicked"
+
+    engine.act("chat-a", 'Clicking button "Next"', click, settle=False)
+    assert seen == [[412.2, 300.0, 96.0, 32.0]]
+    assert engine.pane_state("chat-a")["target"] is None  # done: nothing aimed at

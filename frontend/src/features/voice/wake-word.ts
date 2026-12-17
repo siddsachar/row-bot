@@ -304,8 +304,12 @@ export function holdWakeWord(on: boolean) {
   active?.hold(on);
 }
 
-// The open chat's "start Row-Bot Voice here", while one is showing.
-type WakeTarget = { conversationId: string; start(): Promise<unknown> };
+// The open chat's "start Row-Bot Voice here" (and end it), while one is showing.
+type WakeTarget = {
+  conversationId: string;
+  start(): Promise<unknown>;
+  end(): void;
+};
 let target: WakeTarget | null = null;
 
 export function setWakeTarget(next: WakeTarget) {
@@ -313,6 +317,11 @@ export function setWakeTarget(next: WakeTarget) {
   return () => {
     if (target === next) target = null;
   };
+}
+
+/** The chat showing in this window, with its voice's start and end (Buddy's Talk), or null. */
+export function openChatVoice(): WakeTarget | null {
+  return target;
 }
 
 /** Start voice in the open chat; null when no chat is showing. */

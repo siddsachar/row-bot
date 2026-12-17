@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import io
+import platform
 import re
 
 import pytest
@@ -649,6 +650,35 @@ def test_esc_during_a_pause_ends_the_turn(turn, desktop, computer, clock, stoppe
     assert not [entry for entry in desktop.inputs if entry["kind"] == "click"]
 
 
+def test_the_pills_stop_during_a_pause_ends_the_run_at_once(turn, desktop, computer, clock):
+    import concurrent.futures
+
+    from row_bot.application.client_computer_controls import stop_computer_use
+
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    bar = FakeBar.instances[0]
+    bar.person_moves_the_mouse()  # Going to Buddy's pill paused Row-Bot (where the pill isn't known).
+    assert computer.status_snapshot()["state"] == "paused"
+    # The person keeps the mouse moving and presses the pill's Stop: the conversation's Stop command.
+    pressed: list[float] = []
+
+    def press_stop(now: float) -> None:
+        bar.on_input("mouse")
+        if not pressed:
+            pressed.append(now)
+            stop_computer_use("chat-1", computer=computer)
+
+    clock.meanwhile = press_stop
+
+    with pytest.raises(concurrent.futures.CancelledError):
+        turn.call("click", x=20, y=100)
+
+    assert clock.now - pressed[0] <= 0.1  # At once, not when the pause ends.
+    assert computer.status_snapshot()["active"] is False and bar.closed
+    assert not [entry for entry in desktop.inputs if entry["kind"] == "click"]
+
+
 def test_a_step_row_bot_asked_the_person_to_do_is_expected_and_row_bot_goes_on_after_it(turn, desktop, computer):
     turn.mode = "full"
     result = turn.call("screenshot", app="Mail")
@@ -1030,13 +1060,20 @@ def test_a_closed_window_a_point_off_the_picture_and_another_chat_say_what_to_do
         "Fix: Call list_apps and choose a window, or open_app.")
 
 
-def test_when_windows_keeps_another_window_in_front_nothing_is_typed_or_clicked_and_it_says_why(turn, desktop):
+@pytest.mark.parametrize(("system", "said"), [
+    ("Windows", "Windows didn't let Row-Bot bring Notepad to the front"),
+    ("Darwin", "Row-Bot couldn't bring Notepad to the front"),  # Never "Windows" on a Mac.
+    ("Linux", "Row-Bot couldn't bring Notepad to the front"),
+])
+def test_when_the_system_keeps_another_window_in_front_nothing_is_typed_or_clicked_and_it_says_why(
+        turn, desktop, monkeypatch, system, said):
+    monkeypatch.setattr(platform, "system", lambda: system)
     turn.mode = "full"
     desktop.foreground_refused = True
 
     assert turn.call("screenshot", app="Notepad").startswith("Took a screenshot.")  # The window's own picture.
     assert turn.call("click", x=20, y=100) == (
-        "Error: Windows didn't let Row-Bot bring Notepad to the front, so nothing was done.\n"
+        f"Error: {said}, so nothing was done.\n"
         "Fix: If the screen is locked, unlock it. Otherwise click Notepad's window once, then try again.")
     assert desktop.inputs == [] and desktop.typed == []
 

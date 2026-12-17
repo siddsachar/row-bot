@@ -128,9 +128,12 @@ def review_buddy_action(*, owner_id: str, authority_id: str, request: dict,
     digest = admissions.keyed_digest({"scope": scope, "request": request, "policy": policy,
                                       "source_digest": _source_digest(request, validate)})
     validate()
+    from row_bot.buddy import living_hatch  # numpy and PIL: only when a hatch is reviewed
+
+    # The image requests the person is told about are the ones the hatch makes (painted mouths made it nine).
+    calls = {"full": living_hatch.FULL_STEPS, "motion": len(living_hatch.EXPRESSIONS)}.get(request["action"], 0)
     return {"review_id": digest, "action": request["action"], "config_revision": request["config_revision"],
-            "image_model": policy["image_model"], "video_model": policy["video_model"],
-            "provider_calls": {"full": 7, "motion": 6}.get(request["action"], 0)}
+            "image_model": policy["image_model"], "video_model": policy["video_model"], "provider_calls": calls}
 
 
 def _progress(owner: str, key: str, changes: dict, *, private: dict | None = None, complete=False) -> dict:

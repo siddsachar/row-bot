@@ -23,7 +23,7 @@ const families = [
   { value: 'winged', label: 'Winged', icon: <Bird size={15} aria-hidden /> },
 ] satisfies { value: BuddyFamily; label: string; icon: React.ReactNode }[];
 
-/** Where a Hatch is, in plain words; counts are painted images (the character, then six expressions). */
+/** Where a Hatch is, in plain words; counts are painted images (the character, then six expressions and two mouths). */
 export function hatchProgress(result: HatchResult): string {
   const expressions = 6;
   const painted =
@@ -223,7 +223,7 @@ export default function BuddyHatch(props: BuddyHatchProps) {
     } catch {
       if (editor.active && current.current.scopeKey === scope)
         setError(
-          'Hatch could not confirm Stop. Refresh the original command before another action.',
+          'Row-Bot couldn’t tell whether Stop went through. Check on the new look before anything else.',
         );
     } finally {
       setStopping(false);
@@ -330,7 +330,7 @@ export default function BuddyHatch(props: BuddyHatchProps) {
     } catch {
       if (stillCurrent())
         setError(
-          'Hatch could not confirm this action. Refresh its saved status and review retained results before starting another request.',
+          'Row-Bot couldn’t tell whether the new look started. Check on it before you start another: starting again sends new image requests.',
         );
     } finally {
       if (operation.current === id) {
@@ -460,12 +460,12 @@ export default function BuddyHatch(props: BuddyHatchProps) {
           )}
           {result.status === 'uncertain' && (
             <p>
-              Refresh status before requesting new generation. Starting again is
-              a separate provider request.
+              Check on it before you start another look: starting again sends
+              new image requests.
             </p>
           )}
           <Button disabled={busy} onClick={() => void run('refresh')}>
-            Refresh Hatch status
+            Check on the new look
           </Button>
           {running && (
             <Button
@@ -478,7 +478,7 @@ export default function BuddyHatch(props: BuddyHatchProps) {
         </section>
       )}
       {notice && <p role="status">{notice}</p>}
-      {error && <ErrorState title="Hatch needs attention">{error}</ErrorState>}
+      {error && <ErrorState title="New look">{error}</ErrorState>}
     </section>
   );
 }

@@ -18,6 +18,8 @@ class FakeNative:
         self.through: list[bool] = []
         self.front: pet.OtherWindow | None = None
         self.others: list[pet.OtherWindow] = []
+        self.whole_screen = False
+        self.shown: list[bool] = []
 
     def prepare(self, window):
         return True
@@ -44,6 +46,12 @@ class FakeNative:
 
     def foreground(self):
         return self.front
+
+    def full_screen(self):
+        return self.whole_screen
+
+    def show(self, window, shown):
+        self.shown.append(shown)
 
 
 class FakeHost:
@@ -187,3 +195,71 @@ def test_it_follows_you_to_another_window_but_not_while_its_bubble_is_open():
     native.front, native.others = third, [other, third]
     run(control, clock, 30)
     assert control.position()[1] == 200 - pet.PET_HEIGHT + pet.FOOT  # following is off
+
+
+def _silhouette_everywhere(control):
+    cells = base64.b64encode(b"\xff" * (pet.MASK_CELLS * pet.MASK_CELLS // 8)).decode()
+    control.hit(pet.parse_hit_mask({"pet": [0, 0, pet.PET_WIDTH, pet.PET_HEIGHT], "cells": cells}))
+
+
+def test_while_row_bot_uses_the_computer_its_clicks_pass_through_buddy_and_buddy_hops_clear_of_them():
+    control, native, host, clock = controller(400, FLOOR_Y, drop=False)
+    _silhouette_everywhere(control)
+    native.cursor_at = (400 + pet.PET_WIDTH / 2, FLOOR_Y + pet.PET_HEIGHT / 2)
+    run(control, clock, 0.1)
+    assert native.through[-1] is False  # the person can click Buddy
+
+    control.acting(True)
+    run(control, clock, 0.1)
+    assert native.through[-1] is True  # Row-Bot's click on Buddy's spot reaches the app under it
+
+    target = (400 + pet.PET_WIDTH / 2, FLOOR_Y + 40)
+    assert control.clear_of(*target)
+    run(control, clock, 1.5)
+    x, y = control.position()
+    assert y == FLOOR_Y and (x + pet.PET_WIDTH + pet.CLEAR_MARGIN <= target[0] or x - pet.CLEAR_MARGIN >= target[0])
+    assert not control.clear_of(*target)  # already clear
+    yours = pet.OtherWindow(4, pet.Rect(300, 500, 900, 400))
+    native.front, native.others = yours, [yours]
+    run(control, clock, 30)
+    assert control.position() == (x, y)  # it doesn't follow windows while Row-Bot works
+
+    control.acting(False)
+    native.cursor_at = (x + pet.PET_WIDTH / 2, y + pet.PET_HEIGHT / 2)  # over Buddy where it now sits
+    run(control, clock, 0.1)
+    assert native.through[-1] is False
+
+
+def test_buddy_hides_while_another_app_has_the_whole_screen_and_comes_back_after():
+    control, native, host, clock = controller(400, FLOOR_Y, drop=False)
+    native.whole_screen = True
+    run(control, clock, 0.5)
+    assert native.shown == [False]
+    assert not control.clear_of(400 + pet.PET_WIDTH / 2, FLOOR_Y + 40)  # hidden: nothing to move
+    native.whole_screen = False
+    run(control, clock, 0.5)
+    assert native.shown == [False, True]
+
+
+def test_buddy_stays_out_while_row_bots_own_stage_covers_the_screen():
+    # Windows reports the stage (a screen-sized window above the rest) as a full-screen app.
+    control, native, host, clock = controller(400, FLOOR_Y, drop=False)
+    control.acting(True)
+    native.whole_screen = True
+    run(control, clock, 2)
+    assert native.shown == []
+    target = (400 + pet.PET_WIDTH / 2, FLOOR_Y + 40)
+    assert control.clear_of(*target)  # it still hops clear of where Row-Bot acts
+
+    control.acting(False)  # the stage closed, and another app really has the whole screen
+    run(control, clock, 0.5)
+    assert native.shown == [False]
+
+
+def test_the_clear_spot_is_on_the_floor_beside_the_target_and_stays_on_screen():
+    screens = [SCREEN]
+    assert pet.clear_of((400, FLOOR_Y), (1000, 500), screens) is None  # not under Buddy
+    near_left = pet.clear_of((0, FLOOR_Y), (40, FLOOR_Y + 60), screens)
+    assert near_left is not None and near_left[0] >= 40 + pet.CLEAR_MARGIN  # no room on the left: the right
+    near_right = pet.clear_of((1920 - pet.PET_WIDTH, FLOOR_Y), (1900, FLOOR_Y + 60), screens)
+    assert near_right is not None and near_right[0] + pet.PET_WIDTH + pet.CLEAR_MARGIN <= 1900

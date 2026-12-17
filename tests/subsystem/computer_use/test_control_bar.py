@@ -201,3 +201,26 @@ def test_the_real_bar_shows_on_top_without_taking_focus_and_moves_off_a_click():
         process.stdin.write(json.dumps({"quit": True}) + "\n")
         process.stdin.flush()
         assert process.wait(timeout=10) == 0
+
+
+def test_going_to_buddys_pill_and_pressing_its_stop_isnt_taking_over_but_input_elsewhere_still_is():
+    events: list[dict] = []
+    now = [0.0]
+    pill = (1000, 0, 1480, 64)  # Buddy's pill, at the top of the screen.
+    made = InputWatch(events.append, clock=lambda: now[0],
+                      on_pill=lambda x, y: pill[0] <= x < pill[2] and pill[1] <= y < pill[3])
+
+    # The person moves onto the pill and clicks Stop (or Deny, Approve): no pause.
+    for x in range(1000, 1400, 10):
+        made.mouse(WM_MOUSEMOVE, x, 30, injected=False)
+    made.mouse(WM_LBUTTONDOWN, 1440, 32, injected=False)
+    assert events == []
+
+    # Back in the app: moving there and clicking is the person's, as before.
+    now[0] = 1.0
+    for x in range(900, 700, -10):
+        made.mouse(WM_MOUSEMOVE, x, 300, injected=False)
+    assert events == [{"event": "input", "kind": "mouse"}]
+    now[0] = 2.0
+    made.mouse(WM_LBUTTONDOWN, 700, 300, injected=False)
+    assert events[-1] == {"event": "input", "kind": "mouse"} and len(events) == 2

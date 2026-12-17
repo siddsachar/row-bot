@@ -471,6 +471,8 @@ class BrowserPaneState(WireModel):
     status: Literal["stopped", "starting", "running", "crashed"]
     # What Row-Bot is doing on the page now ("Clicking button \"Next\""), and what it waits on.
     acting: str = Field(max_length=160)
+    # Where that action aims on the page, in CSS pixels (x, y, width, height); the pane rings it.
+    target: list[float] | None = Field(default=None, min_length=4, max_length=4)
     waiting: str = Field(max_length=160)
     url: str = Field(max_length=2048)
     title: str = Field(max_length=160)
@@ -617,6 +619,39 @@ class ComputerUseReceipt(WireModel):
     status: Literal["completed", "partial", "rejected"]
     code: str | None = Field(max_length=128)
     computer_use: ComputerUseSnapshot | None
+
+
+PresenceCoordinate = Annotated[float, Field(ge=-1_000_000, le=1_000_000)]
+
+
+class PresenceEvent(WireModel):
+    """Buddy's stage, on this computer only: what Row-Bot is doing and about to do, in screen coordinates.
+
+    ``state`` events carry the pill's words, the app and its window's box (and the point an approval waits
+    on); ``point``, ``type`` and ``carry`` come before the input they announce; ``caption``, ``card`` and
+    ``annotate`` are what Row-Bot shows beside a window; ``clear`` takes everything but the state away.
+    """
+
+    schema_version: Literal[1]
+    seq: int = Field(ge=1)
+    kind: Literal["state", "point", "type", "carry", "caption", "card", "annotate", "clear"]
+    state: Literal["listening", "thinking", "acting", "paused", "waiting", "done"] | None = None
+    conversation_id: str = Field(default="", max_length=256)
+    label: str = Field(default="", max_length=80)
+    app: str = Field(default="", max_length=80)
+    why: str = Field(default="", max_length=80)
+    text: str = Field(default="", max_length=200)
+    title: str = Field(default="", max_length=80)
+    body: str = Field(default="", max_length=280)
+    shape: Literal["circle", "arrow", "box", "label"] | None = None
+    x: PresenceCoordinate | None = None
+    y: PresenceCoordinate | None = None
+    rect: list[PresenceCoordinate] | None = Field(default=None, min_length=4, max_length=4)
+    points: list[list[PresenceCoordinate]] | None = Field(default=None, max_length=16)
+    # A point that has landed: what Row-Bot said it was about to do is done.
+    done: bool = False
+    # A state's window: where it shows something (boxes only), so notes go to empty space first.
+    busy: list[list[PresenceCoordinate]] | None = Field(default=None, max_length=160)
 
 
 class StopPayload(WireModel):
@@ -811,7 +846,7 @@ class BuddySettingsPack(WireModel):
     pack_id: str = Field(min_length=1, max_length=128)
     name: str = Field(max_length=256)
     version: str = Field(max_length=64)
-    runtime: Literal["living", "generated_still", "generated_motion_pack"]
+    runtime: Literal["living", "orb", "generated_still", "generated_motion_pack"]
     status: str = Field(max_length=64)
     message: str = Field(max_length=512)
     motion_clip_count: int = Field(ge=0, le=128)
@@ -9497,7 +9532,7 @@ class BuddyHatchReview(WireModel):
     config_revision: str = Field(max_length=128)
     image_model: str | None = Field(max_length=256)
     video_model: str | None = Field(max_length=256)
-    provider_calls: int = Field(ge=0, le=7)
+    provider_calls: int = Field(ge=0, le=16)
     nonce: str = Field(min_length=1, max_length=128)
 
 
@@ -9509,8 +9544,9 @@ class BuddyHatchResult(WireModel):
     stage: str = Field(max_length=80)
     pack_id: str | None = Field(max_length=128)
     selected: bool
-    completed_clips: int = Field(ge=0, le=7)
-    total_clips: int = Field(ge=0, le=7)
+    # Painted images: a full hatch makes living_hatch.FULL_STEPS (nine since the painted mouths).
+    completed_clips: int = Field(ge=0, le=16)
+    total_clips: int = Field(ge=0, le=16)
     code: str = Field(max_length=80)
     retained_copy: bool
     has_still: bool

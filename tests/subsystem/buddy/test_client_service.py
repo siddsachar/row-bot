@@ -487,3 +487,22 @@ def test_internal_symbolic_link_is_not_resolved_away(owner):
     (path / "preview.png").symlink_to(target)
     result = service.list_buddy_packs(validate=lambda: None)
     assert not result.packs[0].available
+
+
+def test_the_minimal_look_is_an_orb_with_only_a_still_and_the_shipped_one_is_ready(owner):
+    import shutil
+
+    shipped = assets.static_dir() / "buddy" / "builtins" / "minimal"
+    shutil.copytree(shipped, owner / "builtins" / "minimal")
+
+    descriptor = service.list_buddy_packs(validate=lambda: None).packs[0]
+
+    assert descriptor.name == "Buddy Minimal" and descriptor.runtime == "orb" and descriptor.available
+    assert [asset.id for asset in descriptor.assets] == ["preview"]  # no art or rig to derive
+    data, content_type = service.read_buddy_media("minimal", "preview", expected_revision=descriptor.revision,
+                                                  validate=lambda: None)
+    assert data == (shipped / "preview.png").read_bytes() and content_type == "image/png"
+    with pytest.raises(service.BuddyClientError, match="buddy_revision_conflict"):
+        service.read_buddy_media("minimal", "art", expected_revision=descriptor.revision, validate=lambda: None)
+    update({"pack_id": "minimal"})
+    assert config.get_buddy_config()["pack_id"] == "minimal"

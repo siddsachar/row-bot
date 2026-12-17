@@ -1,6 +1,7 @@
 """Hatch v2's expression patches change Buddy's face: never its outline, never with the key colour."""
 
 import io
+import json
 
 import numpy as np
 from PIL import Image
@@ -65,3 +66,18 @@ def test_the_expression_atlas_is_webp_that_keeps_each_patch_feathered_edge_exact
         # Colour is lossy but stays the patch's own: what is drawn (premultiplied) is close wherever it shows.
         weight = want[..., 3:] / 255
         assert np.abs((got[..., :3] - want[..., :3]) * weight)[want[..., 3] > 0].mean() < 8
+
+
+def test_painted_mouths_make_a_schema_3_pack_and_packs_without_them_keep_the_one_open_mouth():
+    painting = buddy_art.painting(256)
+    edits = {kind: buddy_art.answer(prompt, 256) for kind, prompt in living_hatch.EXPRESSION_PROMPTS.items()}
+
+    shaped = json.loads(living_hatch.build_pack(painting, edits, "floater", "a calm blue blob").rig)
+    older = json.loads(living_hatch.build_pack(
+        painting, {kind: edits[kind] for kind in ("blink", "talk")}, "floater", "a calm blue blob").rig)
+
+    assert shaped["schema"] == 3 and {"talk", "mouth_o", "mouth_e"} <= set(shaped["patches"])
+    # Each painted mouth sits where the open mouth is: the round one narrower, the wide one wider.
+    width = {kind: shaped["patches"][kind]["at"][2] for kind in ("talk", "mouth_o", "mouth_e")}
+    assert width["mouth_o"] < width["talk"] < width["mouth_e"]
+    assert older["schema"] == 1 and "talk" in older["patches"] and "mouth_o" not in older["patches"]

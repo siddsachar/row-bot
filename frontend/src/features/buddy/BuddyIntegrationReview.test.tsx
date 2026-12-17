@@ -261,7 +261,9 @@ it('keeps the visible Stop Hatch enabled during a blocked refresh and coalesces 
       onSettings={() => {}}
     />,
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh Hatch status' }));
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Check on the new look' }),
+  );
   const button = screen.getByRole('button', { name: 'Stop Hatch' });
   expect(button).toBeEnabled();
   fireEvent.click(button);

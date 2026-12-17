@@ -76,7 +76,12 @@ it('shares a few updates a second while Buddy speaks, not one per frame', async 
   // About one second of frames: roughly 25 updates, never 60.
   expect(heard.length).toBeGreaterThan(15);
   expect(heard.length).toBeLessThan(35);
-  expect(heard.at(-1)).toEqual({ listening: false, level: expect.any(Number) });
+  expect(heard.at(-1)).toEqual({
+    listening: false,
+    level: expect.any(Number),
+    round: 0,
+    wide: 0,
+  });
 });
 
 it('does nothing without BroadcastChannel', async () => {

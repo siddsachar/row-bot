@@ -52,7 +52,7 @@ DETERMINISTIC = "not live_provider and not e2e"
 APP_LANES = ("tests", "--ignore=tests/docs", "--ignore=tests/marketing")
 
 # One PR browser pass: boot, first run, shell, overlays, a turn's lifecycle, chat,
-# providers, restart recovery, the desktop Buddy window, the UI primitives and the
+# providers, restart recovery, the desktop Buddy window, Buddy's stage and pill, the UI primitives and the
 # approval levels (Hands-off's one-time dialog, the reviewer's notes), background
 # processes (start, view output, stop), Row-Bot's browser (a local address asked
 # for once per chat, screenshots, page sizes, recordings), computer use on a fake desktop
@@ -84,6 +84,7 @@ BROWSER_SMOKE_SPECS = (
     "unified-restart",
     "buddy-overlay",
     "buddy-living",
+    "buddy-stage",
     "polish-foundation",
     "apps-and-skills",
     "conversation-approvals",
@@ -234,7 +235,7 @@ BROWSER_PHONE_SPECS = (
     "hosted-settings", "backup-model", "hermes-import", "first-run-local", "storage", "conversation-reconnect",
 )
 # Performance budgets and pixel baselines (recorded on Windows): a quiet local machine only.
-BROWSER_BUDGET_SPECS = ("unified-startup", "unified-memory", "unified-performance", "polish-snapshots")
+BROWSER_BUDGET_SPECS = ("unified-startup", "unified-memory", "unified-performance", "polish-snapshots", "buddy-stage-budget")
 
 
 # The nightly sets run long against one shared fixture backend: a test that

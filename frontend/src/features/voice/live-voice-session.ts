@@ -231,7 +231,7 @@ export class LiveVoiceSession {
       audio.onPlayback({
         started: () => undefined,
         idle: () => undefined,
-        level: (level) => setBuddyVoiceLevel(level),
+        level: (level, shape) => setBuddyVoiceLevel(level, shape),
       });
       if (asking.done() && !this.ended) {
         try {
@@ -301,7 +301,9 @@ export class LiveVoiceSession {
     this.unfollowLevel?.();
     this.unfollowLevel =
       stream instanceof MediaStream
-        ? followStreamLevel(stream, (level) => setBuddyVoiceLevel(level))
+        ? followStreamLevel(stream, (level, shape) =>
+            setBuddyVoiceLevel(level, shape),
+          )
         : null;
   }
 

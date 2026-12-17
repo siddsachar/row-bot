@@ -18,6 +18,7 @@ from row_bot.access.launcher_control import (
     request_open_browser,
     request_open_window,
     request_quit,
+    request_stage,
 )
 
 
@@ -325,3 +326,31 @@ def test_relaunch_needs_the_launch_secret_and_only_relaunches() -> None:
     finally:
         no_route.stop()
     assert request_launcher_relaunch(environ={}).accepted is False
+
+
+def test_buddys_stage_opens_and_closes_only_with_the_launch_secret() -> None:
+    """WP2: the server asks for the stage windows; the open token (published in the data folder) can't."""
+    asked: list[bool] = []
+    server = LauncherControlServer(lambda: None, stage=lambda show: asked.append(show) or show,
+                                   open_window=lambda: True, secret="t" * 43)
+    port = server.start()
+    environ = {LAUNCH_SECRET_ENV: server.secret, LAUNCHER_CONTROL_PORT_ENV: str(port)}
+    try:
+        assert request_stage(True, environ=environ).accepted
+        # The window process couldn't close it (no stage there): refused, so nothing waits on it.
+        assert request_stage(False, environ=environ).status is LauncherControlStatus.REJECTED
+        with pytest.raises(urllib.error.HTTPError) as with_open_token:
+            _post(port, server.open_token, "e" * 24, "/v1/stage-show")
+        assert with_open_token.value.code == 403
+        assert asked == [True, False]
+    finally:
+        server.stop()
+    no_window = LauncherControlServer(lambda: None, secret="u" * 43)
+    port = no_window.start()
+    try:
+        result = request_stage(True, environ={LAUNCH_SECRET_ENV: no_window.secret,
+                                              LAUNCHER_CONTROL_PORT_ENV: str(port)})
+        assert result.accepted is False
+    finally:
+        no_window.stop()
+    assert request_stage(True, environ={}).accepted is False

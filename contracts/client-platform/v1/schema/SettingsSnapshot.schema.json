@@ -213,6 +213,7 @@
         "runtime": {
           "enum": [
             "living",
+            "orb",
             "generated_still",
             "generated_motion_pack"
           ],

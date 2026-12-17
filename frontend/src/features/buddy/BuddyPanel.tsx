@@ -195,7 +195,7 @@ export function createBuddyPanelSession(
         emit({
           pending: true,
           error:
-            'Buddy could not confirm the original command. Refresh its saved outcome before another action.',
+            'Row-Bot couldn’t tell whether your last change to Buddy went through. Check again to see where it stands.',
         });
       throw error;
     }
@@ -727,11 +727,11 @@ export default function BuddyPanel(props: BuddyPanelProps) {
                 disabled={state.busy}
                 onClick={() => void props.session.recover().catch(() => {})}
               >
-                Refresh original Buddy command
+                Check again
               </Button>
             )}
             {state.error && (
-              <ErrorState title="Buddy needs attention">
+              <ErrorState title="Not sure that went through">
                 {state.error}
               </ErrorState>
             )}
@@ -743,7 +743,7 @@ export default function BuddyPanel(props: BuddyPanelProps) {
           open={hatchOpen}
           onOpenChange={setHatchOpen}
           title="New look"
-          description="Your image model paints the Buddy you describe, then six small expression edits; Row-Bot brings it to life on this device. It may cost provider credits, and your current look stays until the new one is ready."
+          description="Your image model paints the Buddy you describe, then eight small edits: six expressions and two mouth shapes for talking. That is nine image requests, which may cost provider credits. Row-Bot brings it to life on this device, and your current look stays until the new one is ready."
         >
           {hatch}
         </ModalTask>

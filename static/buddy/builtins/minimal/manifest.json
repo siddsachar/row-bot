@@ -1,0 +1,8 @@
+{
+  "schema": 3,
+  "id": "minimal",
+  "name": "Buddy Minimal",
+  "version": "1.0.0",
+  "runtime": "orb",
+  "preview": "preview.png"
+}

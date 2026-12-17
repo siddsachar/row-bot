@@ -2140,6 +2140,7 @@ from row_bot.buddy.native_host import (
     placement_callback,
 )
 from row_bot.buddy.pet_native import pet_native
+from row_bot.buddy.stage_host import StageHost, stage_callback
 from row_bot.buddy.overlay import (
     apply_placement_state,
     enable_windows_per_monitor_dpi,
@@ -2151,6 +2152,8 @@ from row_bot.buddy.overlay import (
 _NAMED_WINDOWS = {}
 # Operations the desktop Buddy's document may use: nothing else.
 _BUDDY_CAPABILITIES = frozenset({"buddy_placement", "buddy_follow", "buddy_pet", "main_window"})
+# Buddy's stage and pill pages: only their own show, move and close requests.
+_STAGE_CAPABILITIES = frozenset({"buddy_pet"})
 
 def _save_buddy_state(state, *, x=None, y=None):
     config = apply_placement_state(get_buddy_config(), state)
@@ -2345,6 +2348,10 @@ def _start_control_server(control_port):
                 self._send(_BUDDY.close())
             elif parsed.path.startswith("/main/show"):
                 self._send(_BUDDY.show_main(None))
+            elif parsed.path.startswith("/stage/show"):
+                self._send(_STAGE.show())
+            elif parsed.path.startswith("/stage/hide"):
+                self._send(_STAGE.hide())
             else:
                 self.send_response(404)
                 self.end_headers()
@@ -2382,6 +2389,15 @@ _BUDDY = BuddyWindowHost(
     log=_buddy_window_log,
     scale=_screen_scale,
     pet_native=pet_native(sys.platform),
+)
+_STAGE = StageHost(
+    create_window=webview.create_window,
+    screens=lambda: list(_screen_areas()),
+    attach=lambda window: _attach_client_v2(window, _native_instance_id(), role="stage"),
+    port=_APP_PORT,
+    native=pet_native(sys.platform),
+    log=_buddy_window_log,
+    pet=_BUDDY.pet,
 )
 enable_windows_per_monitor_dpi(sys.platform)
 _install_windows_app_icon()
@@ -2643,6 +2659,19 @@ def _attach_client_v2(window, instance_id, role="main"):
         _attach_client_v2(child, instance_id)
         return True
 
+    if role == "stage":
+        # Buddy's stage and pill: they show, move and close themselves; nothing else.
+        driver = PyWebViewDriver(window, buddy_pet=stage_callback(_STAGE, window), allowed=_STAGE_CAPABILITIES)
+        return attach_native_client(
+            window,
+            instance_id=instance_id,
+            origin=_NATIVE_ORIGIN,
+            driver=driver,
+            authenticate_document=authenticate,
+            authorize_document=authorize,
+            revoke_document=revoke,
+            shell_path=OVERLAY_ROUTE,
+        )
     if role == "buddy":
         # The desktop Buddy may only place itself, read the conversation to
         # follow and bring the main window forward: no pickers, clipboard,
@@ -2972,6 +3001,8 @@ class RowBotTray:
             open_browser=self._open_browser_from_control,
             relaunch_launcher=quit_for_relaunch,
             quit_launcher=_quit_from_control,
+            stage=lambda show: self._is_window_alive()
+            and self._send_window_command("stage-show" if show else "stage-hide"),
         )
         control.start()
         self._launcher_control = control
@@ -3041,7 +3072,8 @@ class RowBotTray:
             self._restart_lock.release()
 
     def _send_window_command(self, action: str, timeout: float = 1.5) -> bool:
-        path = "/main/show" if action == "main-show" else f"/buddy/{action}"
+        path = ("/main/show" if action == "main-show" else f"/stage/{action[6:]}" if action.startswith("stage-")
+                else f"/buddy/{action}")
         return _ask_window(self._window_control_port, path, timeout=timeout)
 
     def _ensure_native_window_for_buddy(self) -> bool:
@@ -3685,6 +3717,8 @@ def _run_direct(args: argparse.Namespace) -> None:
         open_browser=None if args.server else _browser_again,
         relaunch_launcher=quit_for_relaunch,
         quit_launcher=_quit_from_control,
+        stage=lambda show: native_window and window_proc is not None and window_proc.poll() is None
+        and _ask_window(window_control_port, "/stage/show" if show else "/stage/hide"),
     )
     launcher_control.start()
     _set_process_launch_environment(server, launcher_control.child_environment())

@@ -31,7 +31,9 @@ class ComputerInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: str = Field(description=(
-        "screenshot, click, double_click, right_click, type, key, scroll, drag, wait, open_app or list_apps"))
+        "screenshot, click, double_click, right_click, type, key, scroll, drag, wait, open_app, list_apps or "
+        "show (when the person asks where or how to do something themselves: marks the place on their screen, "
+        "clicks nothing)"))
     app: str | None = Field(default=None, description=(
         "For screenshot or open_app: the app's name, or words from its window's title. Later actions use that "
         "window."))
@@ -39,10 +41,15 @@ class ComputerInput(BaseModel):
     y: int | None = Field(default=None, description="Y in the latest screenshot")
     to_x: int | None = Field(default=None, description="Drag end X")
     to_y: int | None = Field(default=None, description="Drag end Y")
-    text: str | None = Field(default=None, description="For type: the text, typed where the last click put the caret")
+    text: str | None = Field(default=None, description=(
+        "For type: the text, typed where the last click put the caret. For show: the step in a few words that "
+        'name the control, e.g. "Open the View menu"; one show per step, in order (Buddy numbers them)'))
     keys: str | None = Field(default=None, description="For key: one key or chord, e.g. enter, tab, ctrl+s")
     scroll: str | None = Field(default=None, description='For scroll: "down", "up 3", "left" or "right"')
     seconds: float | None = Field(default=None, description="For wait: 1-10 seconds (default 2)")
+    shape: Literal["circle", "box", "arrow", "label", "clear"] | None = Field(default=None, description=(
+        "For show: circle or box the control at x,y (box: to x2,y2 as to_x,to_y), an arrow from x,y to to_x,to_y, "
+        "a label, or clear"))
 
 
 class ComputerRecordInput(BaseModel):
@@ -150,7 +157,7 @@ def _result(done: str, shot: Any, thread_id: str) -> str:
 
 
 # Actions aimed at the latest picture: after the person used the computer, they wait for a fresh one.
-_AIMED = frozenset({"click", "double_click", "right_click", "type", "key", "scroll", "drag"})
+_AIMED = frozenset({"click", "double_click", "right_click", "type", "key", "scroll", "drag", "show"})
 
 
 def _paused_words(seconds: float) -> str:
@@ -168,6 +175,7 @@ def computer(
     keys: str | None = None,
     scroll: str | None = None,
     seconds: float | None = None,
+    shape: str | None = None,
 ) -> str:
     """Look at and work in an app on this computer."""
 
@@ -206,6 +214,11 @@ def computer(
             elif action == "screenshot":
                 shot = service.screenshot(str(app or ""))
                 result = _result(lead + "Took a screenshot.", shot, thread_id)
+            elif action == "show":
+                if app:
+                    service.use(str(app))
+                result = lead + service.show(str(shape or "circle"), x=x, y=y, to_x=to_x, to_y=to_y,
+                                             text=str(text or ""))
             else:
                 if app:
                     service.use(str(app))

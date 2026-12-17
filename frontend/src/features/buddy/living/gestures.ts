@@ -148,6 +148,13 @@ export const GESTURES = {
     limbs: [0, 0.3, 0.2, 0],
     surprised: [0, 0.3, 0.1, 0],
   }),
+  // Buddy's stage (WP3): a reach toward where Row-Bot is about to act; its gaze follows the spark.
+  point: g(0.8, 2, [0, 0.25, 0.6, 1], {
+    lean: [0, 0.06, 0.05, 0],
+    limbs: [0, 0.75, 0.65, 0],
+    focused: [0, 0.6, 0.5, 0],
+    headY: [0, -0.01, -0.008, 0],
+  }),
   land: g(0.5, 3, [0, 0.2, 0.5, 0.75, 1], {
     squash: [0, -0.26, 0.1, -0.04, 0],
     limbs: [0, 0.3, -0.1, 0.05, 0],

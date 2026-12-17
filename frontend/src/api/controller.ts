@@ -297,6 +297,16 @@ export class ClientController {
    * when background state changes on the server. See `live-updates.ts`.
    */
   readonly live: LiveUpdates;
+  private liveUpdates = true;
+  /**
+   * A window that never shows app-wide state (Buddy's stage and pill) opens
+   * no live-updates stream: the app's windows share six connections to the
+   * server. Call before `start`.
+   */
+  withoutLiveUpdates(): void {
+    this.liveUpdates = false;
+    this.live.stop();
+  }
   constructor(
     transport: ClientTransport,
     private readonly random: () => number = Math.random,
@@ -976,7 +986,7 @@ export class ClientController {
       this.unsavedDrafts.clear();
       this.update({ handshake, status: 'ready' });
       this.firstScreenIn(FIRST_SCREEN_LONGEST_MS);
-      if (this.visible) this.live.start();
+      if (this.visible && this.liveUpdates) this.live.start();
       await this.drainRetiredSubscriptions(authentication, signal);
       if (this.disposed || authentication !== this.authenticationNumber) return;
       // Library and selected history are independent authenticated reads. A
@@ -4029,6 +4039,17 @@ export class ClientController {
     this.query(() =>
       this.transport.computerUsePreview?.(conversation, revision, signal),
     );
+  /**
+   * Buddy's stage (WP1): the scene, then each presence event in order, while
+   * the stage or pill page shows them. The caller reconnects when it ends.
+   */
+  presenceLive = (surface: 'stage' | 'pill', signal: AbortSignal) => {
+    if (!this.state.handshake || !this.online || this.disposed)
+      throw clientError({ code: 'authentication_required' });
+    const stream = this.transport.presenceLive?.(surface, signal);
+    if (!stream) throw clientError({ code: 'capability_unavailable' });
+    return stream;
+  };
   /** Stop. Sending the same command id again only reads what the first one did. */
   computerUseCommand = async (
     conversation: string,
@@ -6193,7 +6214,8 @@ export class ClientController {
     if (visible) this.scheduleRecovery();
     // A window shown again reads every topic it missed meanwhile.
     if (!visible) this.live.stop();
-    else if (this.state.handshake && this.online) this.live.start();
+    else if (this.state.handshake && this.online && this.liveUpdates)
+      this.live.start();
     if (!visible) {
       this.stopObservation();
       this.update({ connection: 'none' });

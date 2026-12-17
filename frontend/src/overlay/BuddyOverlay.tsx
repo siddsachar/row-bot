@@ -10,8 +10,11 @@ import {
 } from 'react';
 import {
   ArrowUp,
+  Check,
   CircleStop,
   EyeOff,
+  Mic,
+  MicOff,
   PanelLeft,
   Play,
   ShieldAlert,
@@ -24,16 +27,19 @@ import { clientError } from '../api/errors';
 import type { ApprovalView, WriteTarget } from '../api/types';
 import type { ClientPlatform, PlatformInfo } from '../platform';
 import { BuddyAvatar, rememberBuddyMedia } from '../features/buddy/BuddyAvatar';
-import type { BuddyPack, BuddySnapshot } from '../features/shell/BuddyControls';
 import { resolveApproval } from '../features/shell/resolve-approval';
 import { approvalQuestion, keyArgument } from '../features/shell/tool-activity';
 import { IconButton } from '../ui/primitives';
+import { useGlobalBuddy } from '../features/buddy/use-global-buddy';
+import { buddyListening } from '../features/buddy/living/voice';
+import { askToTalk } from '../features/buddy/talk';
 import {
   avatarActivity,
   isLive,
   kindLabel,
   latestResponse,
   overlayPhase,
+  peekLine,
   phaseLabel,
   progressLabel,
 } from './overlay-model';
@@ -43,8 +49,8 @@ import { useBuddyTarget } from './use-buddy-target';
 
 /** The host reveals the window only after this, or after its own 2s timeout. */
 const AVATAR_WAIT_MS = 700;
-/** A finished reply's bubble tucks away after this, unless someone is in it. */
-const REPLY_SEEN_MS = 9000;
+/** A finished reply's peek beside the desktop pet fades after this; the chat is a click away. */
+const PEEK_MS = 6000;
 
 type Props = {
   controller: ClientController;
@@ -54,47 +60,6 @@ type Props = {
 };
 
 type ApprovalHint = { action_label?: string; reason?: string };
-
-function useGlobalBuddy(controller: ClientController) {
-  const [snapshot, setSnapshot] = useState<BuddySnapshot | null>(null);
-  const [pack, setPack] = useState<BuddyPack | null>(null);
-  useEffect(() => {
-    const request = new AbortController();
-    let timer = 0;
-    const load = async () => {
-      try {
-        const next = await controller.globalBuddy(request.signal);
-        const selected = await controller.globalBuddyPack(
-          next.preferences.pack_id,
-          request.signal,
-        );
-        if (request.signal.aborted) return;
-        setSnapshot(next);
-        setPack(selected);
-        timer = window.setTimeout(load, 30000);
-      } catch {
-        if (!request.signal.aborted) timer = window.setTimeout(load, 15000);
-      }
-    };
-    // Buddy reads wait for the authenticated handshake, like the shell's.
-    const start = () => {
-      if (!controller.getSnapshot().handshake) return false;
-      void load();
-      return true;
-    };
-    let unsubscribe = () => {};
-    if (!start())
-      unsubscribe = controller.subscribe(() => {
-        if (start()) unsubscribe();
-      });
-    return () => {
-      unsubscribe();
-      request.abort();
-      window.clearTimeout(timer);
-    };
-  }, [controller]);
-  return { snapshot, pack };
-}
 
 export default function BuddyOverlay({
   controller,
@@ -140,6 +105,7 @@ export default function BuddyOverlay({
   }, [controller, ready, target]);
 
   const id = state.selectedConversationId;
+  const listening = useListening();
   const conversation =
     (state.conversation?.id === id ? state.conversation : null) ??
     state.conversations.find((row) => row.id === id) ??
@@ -226,7 +192,7 @@ export default function BuddyOverlay({
     return () => abort.abort();
   }, [controller, approvalId]);
 
-  // The pet's bubble opens for what needs you and for a finished reply (D6).
+  // The pet's bubble opens for what needs you; a finished reply only peeks beside Buddy (D6, 17 Dec).
   const [bubbleOpen, setBubbleOpen] = useState(false);
   // Proactive: the pet's glance and moment bubble (never over the chat bubble).
   const proactive = usePetMoment(controller, platform, petMode && !bubbleOpen);
@@ -235,17 +201,17 @@ export default function BuddyOverlay({
   useEffect(() => {
     if (attention) setBubbleOpen(true);
   }, [attention, approvalId]);
-  const replySeen = useEffectEvent(() => {
-    const inBubble = document.activeElement?.closest('.buddy-bubble');
-    const typing = id ? controller.getDraft(id).text.trim() : '';
-    if (!inBubble && !typing) setBubbleOpen(false);
-  });
+  const [peek, setPeek] = useState<string | null>(null);
+  const peekText = useEffectEvent(() => peekLine(response.text));
   useEffect(() => {
     if (!petMode || phase !== 'completed') return;
-    setBubbleOpen(true);
-    const timer = window.setTimeout(replySeen, REPLY_SEEN_MS);
+    setPeek(peekText());
+    const timer = window.setTimeout(() => setPeek(null), PEEK_MS);
     return () => window.clearTimeout(timer);
   }, [petMode, phase, generationId]);
+  useEffect(() => {
+    if (bubbleOpen) setPeek(null);
+  }, [bubbleOpen]);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -387,6 +353,20 @@ export default function BuddyOverlay({
         '_blank',
         'noopener',
       );
+  }
+  // Talk where Buddy is (WP7): Row-Bot's window starts Row-Bot Voice in this chat with its own
+  // microphone and checks; when it shows another chat, it opens this one and starts there.
+  async function talk() {
+    if (!id) return;
+    if (listening) {
+      await askToTalk(id, 'end');
+      return;
+    }
+    const answer = await askToTalk(id);
+    if (answer === 'started') return;
+    await openFullThread();
+    await new Promise((resolve) => window.setTimeout(resolve, 800));
+    await askToTalk(id);
   }
   async function placement(action: 'dock' | 'hide') {
     const result = await platform.buddyPlacement(action);
@@ -629,6 +609,19 @@ export default function BuddyOverlay({
         >
           <IconButton
             size="sm"
+            label={listening ? 'End voice' : 'Talk to Row-Bot'}
+            pressed={listening}
+            disabled={!id}
+            onClick={() => void talk()}
+          >
+            {listening ? (
+              <MicOff size={15} aria-hidden />
+            ) : (
+              <Mic size={15} aria-hidden />
+            )}
+          </IconButton>
+          <IconButton
+            size="sm"
             label="Open full thread"
             disabled={!id}
             onClick={() => void openFullThread()}
@@ -859,7 +852,21 @@ export default function BuddyOverlay({
         snapshot={avatarSnapshot}
         loadMedia={loadMedia}
         glance={proactive.glance}
-        moment={proactive.moment}
+        moment={
+          peek !== null ? (
+            <button
+              type="button"
+              className="buddy-peek"
+              title="Open the chat"
+              onClick={() => setBubbleOpen(true)}
+            >
+              <Check size={14} aria-hidden />
+              <span>{peek}</span>
+            </button>
+          ) : (
+            proactive.moment
+          )
+        }
         open={bubbleOpen}
         onOpenChange={setBubbleOpen}
         onOpenMain={() => void openFullThread()}
@@ -885,4 +892,14 @@ export default function BuddyOverlay({
       {card}
     </main>
   );
+}
+
+/** Whether Row-Bot Voice listens (told by the main window), for the Talk button's state. */
+function useListening(): boolean {
+  const [listening, setListening] = useState(buddyListening);
+  useEffect(() => {
+    const timer = window.setInterval(() => setListening(buddyListening()), 500);
+    return () => window.clearInterval(timer);
+  }, []);
+  return listening;
 }

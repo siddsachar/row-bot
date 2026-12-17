@@ -193,9 +193,13 @@ function speechLevel(value: number) {
   vi.stubGlobal(
     'AudioContext',
     class {
+      sampleRate = 48000;
       createAnalyser = () => ({
         fftSize: 4,
+        frequencyBinCount: 2,
+        context: this,
         getFloatTimeDomainData: (samples: Float32Array) => samples.fill(value),
+        getFloatFrequencyData: (spectrum: Float32Array) => spectrum.fill(-100),
       });
       createMediaStreamSource = () => ({ connect: () => undefined });
       close = closed;

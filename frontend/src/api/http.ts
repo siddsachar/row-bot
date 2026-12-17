@@ -269,6 +269,9 @@ export class HttpTransport implements ClientTransport {
       signal,
     );
   }
+  presenceLive(surface: 'stage' | 'pill', signal: AbortSignal) {
+    return wire.observePresence(this.base, this.session(), surface, signal);
+  }
   dictationCapability(signal?: AbortSignal) {
     return wire.dictationCapability(this.base, this.session(), signal);
   }

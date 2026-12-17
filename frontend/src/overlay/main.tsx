@@ -34,6 +34,10 @@ async function start() {
       fixtureTransport = transport;
     },
   });
+  // Buddy's stage and pill show no app-wide state: no live-updates stream (see `useScene`).
+  const surface = params.get('surface');
+  if (surface === 'stage' || surface === 'pill')
+    controller.withoutLiveUpdates();
   await controller.start();
   let platform = await selectClientPlatform(
     controller,
@@ -55,6 +59,29 @@ async function start() {
       value: { controller, transport: fixtureTransport, platform },
       configurable: true,
     });
+  // Buddy's stage and pill while Row-Bot uses the computer: their own small page.
+  if (surface === 'stage' || surface === 'pill') {
+    const { default: Surface } =
+      await import('../features/buddy/presence/Surface');
+    const releaseLease = keepNativeLease(controller, platform);
+    platform = reloadWhenLeaseLapses(platform, () => location.reload());
+    createRoot(document.getElementById('root')!).render(
+      <ThemeProvider>
+        <Surface
+          controller={controller}
+          platform={platform}
+          surface={surface}
+          params={params}
+        />
+      </ThemeProvider>,
+    );
+    window.addEventListener('pagehide', (event) => {
+      if (event.persisted) return;
+      releaseLease();
+      controller.dispose();
+    });
+    return;
+  }
   const unbindDrafts = bindDraftSync(controller);
   // Buddy listens and lip-syncs to voice in the main window.
   const unreceiveVoice = receiveBuddyVoice();

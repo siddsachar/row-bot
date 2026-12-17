@@ -1,3 +1,5 @@
+import { NEUTRAL_MOUTH, type MouthShape } from './viseme';
+
 /**
  * Speech loudness for lip sync. While Buddy's voice plays, the talk controls
  * follow the clip's loudness envelope (read from its WAV samples, so the
@@ -6,16 +8,26 @@
  */
 let level = 0;
 let updated = -Infinity;
+// The mouth's shape while it speaks (painted mouths blend by it; see viseme.ts).
+let shape: MouthShape = NEUTRAL_MOUTH;
 
-function keepLevel(value: number) {
+function keepLevel(value: number, next: MouthShape = NEUTRAL_MOUTH) {
   level = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+  const unit = (part: number) =>
+    Number.isFinite(part) ? Math.max(0, Math.min(1, part)) : 0;
+  shape = { round: unit(next.round), wide: unit(next.wide) };
   updated = performance.now();
 }
 
-export function setBuddyVoiceLevel(value: number) {
+export function setBuddyVoiceLevel(value: number, next?: MouthShape) {
   const was = level;
-  keepLevel(value);
+  keepLevel(value, next);
   share(was > 0 !== level > 0);
+}
+
+/** How rounded or wide the speaking mouth is now (neutral when silent). */
+export function buddyVoiceShape(now = performance.now()): MouthShape {
+  return now - updated < 250 && level > 0 ? shape : NEUTRAL_MOUTH;
 }
 
 export function buddyVoiceLevel(now = performance.now()): number {
@@ -57,7 +69,7 @@ function share(now: boolean) {
   // While it speaks, about 25 a second; while it listens, twice a second.
   if (!now && at - sentAt < (level > 0 ? 40 : 500)) return;
   sentAt = at;
-  outbound.postMessage({ listening, level });
+  outbound.postMessage({ listening, level, ...shape });
 }
 
 /** The main window: tell other windows (the desktop pet) how Buddy should listen and talk. */
@@ -81,10 +93,19 @@ export function receiveBuddyVoice(
   const channel = new Channel(CHANNEL);
   receiving = true;
   channel.onmessage = (event) => {
-    const data = (event.data ?? {}) as { listening?: unknown; level?: unknown };
+    const data = (event.data ?? {}) as {
+      listening?: unknown;
+      level?: unknown;
+      round?: unknown;
+      wide?: unknown;
+    };
     listening = data.listening === true;
     heard = performance.now();
-    keepLevel(typeof data.level === 'number' ? data.level : 0);
+    const part = (value: unknown) => (typeof value === 'number' ? value : 0);
+    keepLevel(part(data.level), {
+      round: part(data.round),
+      wide: part(data.wide),
+    });
   };
   return () => {
     receiving = false;
