@@ -186,9 +186,7 @@ def test_a_turn_names_the_apps_turned_off_everywhere_and_asking_by_name_offers_t
     added = next(row for row in facts.inventory()[0] if row["name"] == "Notion MCP")
     guidance = agent._setup_guidance(["row_bot_status"])  # stable: what to do
     turn = "\n".join(field.text for field in agent._runtime_turn_fields(["row_bot_status"]))  # turn context: which
-    off = next(line for line in turn.splitlines() if line.startswith("APPS TURNED OFF: "))
-    assert "Notion" in off.removeprefix("APPS TURNED OFF: ").rstrip(".").split(", ")
-    assert "suggest_apps with that app's name" in guidance
+    assert "APPS TURNED OFF: Notion." in turn and "suggest_apps with that app's name" in guidance
     assert json.loads(suggest_apps("Notion"))["apps"] == [added["id"]]  # Its own card, which turns it on.
     # 5.4.1 real-user test R5: that rule stopped the model bringing a server still at Finish setup into a sandbox.
     assert ("Copying an MCP server into a sandbox (the sandbox tool's bring, mcp:<name>) doesn't use it, even "

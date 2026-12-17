@@ -55,27 +55,29 @@ test.afterEach(async ({ page }) => {
   await seed(page, '/__n10_fixture/reset');
 });
 
-test('Outlook guides the one-time app registration, then shows who is signed in', async ({
+test('Outlook signs in with Row-Bot’s app in one step, keeps your own app folded beneath, then shows who is signed in', async ({
   page,
 }, info) => {
   await seed(page, '/__n10_fixture/outlook/none');
   await page.goto(OUTLOOK);
   const guide = page.getByRole('region', { name: 'Connect Outlook' });
-  await expect(guide).toContainText('Name it Row-Bot');
-  await expect(guide).toContainText('Allow public client flows');
-  await expect(guide).toContainText('Need admin approval');
   await expect(
     guide.getByRole('button', { name: 'Sign in with Microsoft' }),
-  ).toBeDisabled();
-  await expect(guide.getByLabel('Application (client) ID')).toBeVisible();
+  ).toBeEnabled();
+  await expect(guide).toContainText('Need admin approval');
+  const own = page.getByRole('region', {
+    name: 'Connect Outlook with your own Microsoft app',
+  });
+  await expect(own).toBeHidden(); // Optional, folded away.
   await expect(
     page.getByRole('switch', { name: 'Outlook mail access' }),
   ).toHaveCount(0); // Its switches come once signed in.
   await everywhere(page, info, 'outlook-setup-guide');
-  await guide
-    .getByRole('button', { name: 'Sign in with Microsoft' })
-    .scrollIntoViewIfNeeded();
-  await everywhere(page, info, 'outlook-setup-guide-sign-in');
+  await page.getByText('Use your own Microsoft app').click();
+  await expect(own).toContainText('Name it Row-Bot');
+  await expect(own).toContainText('Allow public client flows');
+  await expect(own.getByLabel('Application (client) ID')).toBeVisible();
+  await everywhere(page, info, 'outlook-setup-guide-own-app');
 
   await seed(page, '/__n10_fixture/outlook/signed_in');
   await page.reload();
