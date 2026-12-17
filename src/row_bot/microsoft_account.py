@@ -38,9 +38,9 @@ DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 SCOPES = ("offline_access", "User.Read", "Mail.ReadWrite", "Mail.Send", "Calendars.ReadWrite")
 NEEDED = ("User.Read", "Mail.ReadWrite", "Mail.Send", "Calendars.ReadWrite")
 DEFAULT_TENANT = "common"  # Work or school accounts and personal Microsoft accounts.
-# Row-Bot's own Microsoft app (O1): multi-tenant, public, no secret. Empty until it is registered; until then
-# Outlook needs the person's own app registration.
-ROW_BOT_CLIENT_ID = ""
+# Row-Bot's own Microsoft app (O1): "Row-Bot" in Row-Bot's Entra tenant, multi-tenant with personal accounts,
+# a public client (http://localhost), no secret. Its ID is public, like any desktop app's.
+ROW_BOT_CLIENT_ID = "ffb71c7c-478d-4739-9f9e-745120f24740"
 TIMEOUT = 30
 _GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _TENANT = re.compile(r"common|organizations|consumers|" + _GUID.pattern + r"|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
