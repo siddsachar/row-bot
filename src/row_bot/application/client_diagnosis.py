@@ -35,6 +35,7 @@ MODEL_JOB = "system_health_model"
 CHANNELS_JOB = "system_health_channels"
 DEFAULT_MODEL_JOB = "system_health_default_model"
 SIGN_INS_JOB = "system_health_sign_ins"
+ACCOUNT_JOB = "system_health_account"
 # The first runs wait for start-up to settle.
 _LOCAL_AFTER_START = timedelta(seconds=30)
 _NETWORK_AFTER_START = timedelta(minutes=5)
@@ -450,6 +451,24 @@ def _recheck_sign_ins() -> None:
     checks = (status_checks.check_sign_ins,)
     results = _results(checks, network=False)
     _record(results, settled=_settled(checks, results))
+
+
+# The kept checks an account's sign-in settles, by the account (Settings › Apps' Google or X sign-in).
+_ACCOUNT_CHECKS: dict[str, tuple[str, ...]] = {
+    "google": ("check_gmail_oauth", "check_calendar_oauth"),
+    "x": ("check_x_oauth",),
+}
+
+
+def recheck_account(account: str) -> None:
+    """An account was signed in again: check its sign-ins again now, so Home and Monitor don't keep "Token
+    expired" from the check before it until the next diagnosis."""
+    if _scheduler is not None and account in _ACCOUNT_CHECKS:
+        _scheduler.add_job(_recheck_account, args=(account,), id=f"{ACCOUNT_JOB}_{account}", replace_existing=True)
+
+
+def _recheck_account(account: str) -> None:
+    _record(_results(tuple(getattr(status_checks, name) for name in _ACCOUNT_CHECKS[account]), network=True))
 
 
 def attention_problems() -> list[dict[str, str]]:

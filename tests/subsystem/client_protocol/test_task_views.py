@@ -405,6 +405,8 @@ def test_response_and_sqlite_batches_remain_bounded_with_large_saved_metadata(
         "disabled_reason",
         # The schedule's own zone, for its next run (RM3).
         "timezone",
+        # Whether the person dealt with its newest run that needed them (Needs you).
+        "last_settled",
     }
 
     class ObservedCursor:

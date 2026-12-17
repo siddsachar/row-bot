@@ -29,19 +29,26 @@ class FakeChannel:
         self.sent: list[Any] = []
         self.guild = SimpleNamespace(me=object())
         self._threads_allowed = threads_allowed
+        self.typed = 0
 
     async def send(self, content: Any = None, **_kwargs: Any):
         self.sent.append(content)
         return SimpleNamespace(id=next(_ids))
 
-    async def trigger_typing(self) -> None:
-        return None
+    def typing(self):
+        """As discord.py 2's Messageable.typing(): awaiting it shows the typing indicator once."""
+        self.typed += 1
+        return _shown()
 
     def permissions_for(self, _member: Any):
         return SimpleNamespace(
             create_public_threads=self._threads_allowed,
             send_messages_in_threads=self._threads_allowed,
         )
+
+
+async def _shown() -> None:
+    return None
 
 
 class FakeAttachment:
@@ -224,6 +231,7 @@ def test_a_discord_dm_keeps_one_conversation_until_new(bot) -> None:
     _send(bot, FakeMessage(dm, "fresh"))
 
     before, after = bot.turns
+    assert dm.typed >= 2, "Row-Bot shows it's typing while it answers (S18)"
     assert before["thread_id"] == "discord_400"
     assert after["thread_id"].startswith("discord_400_")
     assert dm.sent == ["🆕 Started a new conversation. The earlier one stays in Row-Bot."]
