@@ -80,10 +80,13 @@ export const CHANNEL_GUIDES: Record<string, GuideStep[]> = {
       text: 'In Telegram, message @BotFather and send /newbot to make your bot.',
       link: { href: 'https://t.me/BotFather', label: 'Open @BotFather' },
     },
-    { text: 'Paste the bot token it gives you.', field: 'bot_token' },
     {
-      text: 'Message @userinfobot for your user ID and paste it, so the bot answers only you.',
-      link: { href: 'https://t.me/userinfobot', label: 'Open @userinfobot' },
+      text: 'Paste the bot token it gives you. Row-Bot checks it with Telegram.',
+      field: 'bot_token',
+    },
+    {
+      text: 'Message @userinfobot: it replies with your user ID, a number. Paste it here, so the bot answers only you.',
+      link: { href: 'https://t.me/userinfobot', label: 'Message @userinfobot' },
       field: 'user_id',
     },
   ],
