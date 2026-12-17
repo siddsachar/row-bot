@@ -430,11 +430,21 @@ export function Stage({
         numbered.get(item.id)?.step !== step,
     });
   }
+  // With no Buddy of its own on this display (the desktop pet is out, or Buddy is hidden),
+  // "Show again" sits beside the first step instead of in Buddy's bubble.
+  const firstStep = annotations.find((item) => numbered.get(item.id)?.first);
+  const replayNear =
+    done && stepCount > 0 && !replaying && !showBuddy && firstStep
+      ? shapeBox(firstStep)
+      : null;
+  if (replayNear)
+    wants.push({ size: { width: 128, height: 30 }, near: replayNear, gap: 12 });
   const placed = layout(wants, area, blocked, busy);
   let index = 0;
   const ghostAt = ghost && ghostNear ? placed[index++] : null;
   const buddyAt = showBuddy ? placed[index++] : null;
   const noteAt = notes.map(() => placed[index++]);
+  const replayAt = replayNear ? placed[index++] : null;
   // A step whose words are not drawn beside it shows its number on the mark.
   const badged = new Set<number>();
   const badges = annotations.flatMap((item) => {
@@ -759,6 +769,18 @@ export function Stage({
           <span className="stage-ghost-text">{ghost.text}</span>
           <span className="stage-caret" />
         </div>
+      )}
+      {replayAt && (
+        <button
+          type="button"
+          className="stage-replay stage-replay-alone stage-hit"
+          style={{ left: replayAt[0], top: replayAt[1] }}
+          onClick={onReplay}
+          title="Show the steps again"
+        >
+          <RotateCcw size={13} aria-hidden />
+          Show again
+        </button>
       )}
       {notes.map((item, position) => {
         const at = noteAt[position];

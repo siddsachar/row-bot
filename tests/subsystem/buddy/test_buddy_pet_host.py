@@ -19,6 +19,7 @@ class FakeNative:
         self.front: pet.OtherWindow | None = None
         self.others: list[pet.OtherWindow] = []
         self.whole_screen = False
+        self.shown: list[bool] = []
 
     def prepare(self, window):
         return True
@@ -49,6 +50,9 @@ class FakeNative:
     def full_screen(self):
         return self.whole_screen
 
+    def show(self, window, shown):
+        self.shown.append(shown)
+
 
 class FakeHost:
     def __init__(self, screens):
@@ -70,17 +74,6 @@ class FakeHost:
 
     def pet_rest(self, x, y):
         self.rests.append((x, y))
-
-
-class Window:
-    def __init__(self):
-        self.shown: list[bool] = []
-
-    def hide(self):
-        self.shown.append(False)
-
-    def show(self):
-        self.shown.append(True)
 
 
 class Clock:
@@ -238,17 +231,29 @@ def test_while_row_bot_uses_the_computer_its_clicks_pass_through_buddy_and_buddy
 
 
 def test_buddy_hides_while_another_app_has_the_whole_screen_and_comes_back_after():
-    native, host, clock = FakeNative(), FakeHost([SCREEN]), Clock()
-    control = PetController(host, native, clock=clock, threaded=False)
-    window = Window()
-    control.attach(window, 400, FLOOR_Y, drop=False)
+    control, native, host, clock = controller(400, FLOOR_Y, drop=False)
     native.whole_screen = True
     run(control, clock, 0.5)
-    assert window.shown == [False]
+    assert native.shown == [False]
     assert not control.clear_of(400 + pet.PET_WIDTH / 2, FLOOR_Y + 40)  # hidden: nothing to move
     native.whole_screen = False
     run(control, clock, 0.5)
-    assert window.shown == [False, True]
+    assert native.shown == [False, True]
+
+
+def test_buddy_stays_out_while_row_bots_own_stage_covers_the_screen():
+    # Windows reports the stage (a screen-sized window above the rest) as a full-screen app.
+    control, native, host, clock = controller(400, FLOOR_Y, drop=False)
+    control.acting(True)
+    native.whole_screen = True
+    run(control, clock, 2)
+    assert native.shown == []
+    target = (400 + pet.PET_WIDTH / 2, FLOOR_Y + 40)
+    assert control.clear_of(*target)  # it still hops clear of where Row-Bot acts
+
+    control.acting(False)  # the stage closed, and another app really has the whole screen
+    run(control, clock, 0.5)
+    assert native.shown == [False]
 
 
 def test_the_clear_spot_is_on_the_floor_beside_the_target_and_stays_on_screen():

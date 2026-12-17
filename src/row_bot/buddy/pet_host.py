@@ -283,15 +283,19 @@ class PetController:
                 self._decide(now)
 
     def _stand_down(self, now: float) -> bool:
-        """Hide while another app has the whole screen, and come back when it ends; whether hidden."""
+        """Hide while another app has the whole screen, and come back when it ends; whether hidden.
+
+        Not while Row-Bot's stage is up: Windows counts that screen-sized window as a full-screen
+        app, and Buddy vanished as Row-Bot started using the computer.
+        """
         native = self._native
         if native is None or now - self._last_quiet < DECIDE_EVERY:
             return self._hidden
         self._last_quiet = now
-        hide = not self._dragging and native.full_screen()
+        hide = not self._dragging and not self._acting and native.full_screen()
         if hide != self._hidden:
             self._hidden = hide
-            self._host._on_ui(self._window.hide if hide else self._window.show)
+            self._host._on_ui(native.show, self._window, not hide)
         return self._hidden
 
     def _track_cursor(self, now: float) -> None:

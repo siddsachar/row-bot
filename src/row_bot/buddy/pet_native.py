@@ -33,6 +33,9 @@ class PetNative(Protocol):
     def full_screen(self) -> bool:
         """Another app has the whole screen: a video, a game or a presentation."""
         ...
+    def show(self, window: Any, shown: bool) -> None:
+        """Show (without taking the keyboard from the app in use) or hide the pet's window."""
+        ...
 
 
 class _Windows:
@@ -41,6 +44,9 @@ class _Windows:
     GWL_EXSTYLE = -20
     WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_TOOLWINDOW, WS_EX_APPWINDOW = 0x80000, 0x20, 0x80, 0x40000
     LWA_ALPHA = 2
+    SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
+    #: RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME
+    RDW_REPAINT = 0x1 | 0x4 | 0x80 | 0x100 | 0x400
     DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_CLOAKED = 9, 14
 
     def __init__(self) -> None:
@@ -183,6 +189,21 @@ class _Windows:
     #: a full-screen Store app. The shell's own answer, as for its notifications.
     _FULL_SCREEN_STATES = frozenset({2, 3, 4, 7})
 
+    def show(self, window: Any, shown: bool) -> None:
+        # Not pywebview's show, which activates the window: that took the keyboard from the app
+        # Row-Bot or the person was typing in. Painted afresh once shown: the transparent window
+        # could come back with stale opaque patches until something moved it.
+        import System
+
+        hwnd = self._hwnd(window)
+
+        def apply() -> None:
+            self.user32.ShowWindow(hwnd, self.SW_SHOWNOACTIVATE if shown else self.SW_HIDE)
+            if shown:
+                self.user32.RedrawWindow(hwnd, None, None, self.RDW_REPAINT)
+
+        window.native.Invoke(System.Action(apply))
+
     def full_screen(self) -> bool:
         state = self.ctypes.c_int(0)
         try:
@@ -324,6 +345,9 @@ class _Mac:
     def full_screen(self) -> bool:
         # A full-screen app's own Space holds no other app's windows, Buddy's included.
         return False
+
+    def show(self, window: Any, shown: bool) -> None:
+        (window.show if shown else window.hide)()
 
     def foreground(self) -> OtherWindow | None:
         return window_in_use(self._listed(1), self.pid)

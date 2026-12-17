@@ -120,6 +120,20 @@ describe("Buddy's stage and pill pages", () => {
     );
   });
 
+  it('offers Show again after teach mode even with no Buddy on the stage (the pet is out)', async () => {
+    const events = storyboard('teach', display).map((beat) => beat.event);
+    const { stage, requests } = stageWithPill(events);
+    const again = await stage.findByRole('button', { name: /Show again/ });
+    await vi.waitFor(() =>
+      expect(requests.some((request) => request.action === 'stage_hit')).toBe(
+        true,
+      ),
+    );
+    fireEvent.click(again);
+    // Replaying, the steps come one after another and the button waits until they have.
+    expect(stage.queryByRole('button', { name: /Show again/ })).toBeNull();
+  });
+
   it("says what Row-Bot is doing in the pill, and Stop stops that conversation's run", async () => {
     const { controller, platform, commands } = harness(
       storyboard('sheet', display)

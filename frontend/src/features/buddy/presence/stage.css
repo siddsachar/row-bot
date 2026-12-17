@@ -358,6 +358,10 @@ html[data-surface] #root {
   font-size: 13px;
   cursor: pointer;
 }
+.stage-replay-alone {
+  position: absolute;
+  box-shadow: var(--shadow-sm, 0 2px 8px rgb(0 0 0 / 18%));
+}
 .stage-replay:hover {
   background: color-mix(in srgb, var(--mark) 20%, var(--surface-raised));
 }
