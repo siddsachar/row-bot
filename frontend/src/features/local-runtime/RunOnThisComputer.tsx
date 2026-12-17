@@ -40,6 +40,8 @@ type Props = {
   controller?: ClientController;
   /** Setup leads with it (nothing runs here yet): Download is the primary button. */
   lead?: boolean;
+  /** Open with the list of models (Local's Add a model, once it is set up). */
+  choose?: boolean;
 };
 
 /**
@@ -55,12 +57,13 @@ export default function RunOnThisComputer({
   onPick,
   controller: given,
   lead = false,
+  choose = false,
 }: Props) {
   const fromRuntime = useOptionalController();
   const controller = (given ?? fromRuntime) as ClientController;
   const place = usePlace();
   const [chosen, setChosen] = useState<string | null>(null);
-  const [choosing, setChoosing] = useState(false);
+  const [choosing, setChoosing] = useState(choose);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

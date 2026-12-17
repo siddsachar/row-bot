@@ -98,9 +98,9 @@ const card = (provider_id: string, display_name: string, models: number) => ({
   billing: 'local' as const,
 });
 
-function show() {
+function show(at = '/settings/models') {
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[at]}>
       <OverlayProvider>
         <LocalModelsSettings
           controller={mock.controller as unknown as ClientController}
@@ -201,7 +201,7 @@ it('one model can be removed on its own', async () => {
   );
 });
 
-it('Add offers every way to run models locally but a connected Ollama, Row-Bot’s download among them; Repair checks the computer again', async () => {
+it('Add offers the ways not already here; Row-Bot’s download adds a model from its own card; Repair checks the computer again', async () => {
   mock.controller.localModelRuntime.mockResolvedValue(view(['qwen3.8-27b-q2']));
   mock.controller.repairLocalModelRuntime.mockResolvedValue(
     view(['qwen3.8-27b-q2']),
@@ -216,9 +216,13 @@ it('Add offers every way to run models locally but a connected Ollama, Row-Bot�
   const ways = screen.getByRole('list', {
     name: 'Ways to run models on this computer',
   });
-  // Ollama is connected and listed above, so it isn't offered again (S7).
-  expect(within(ways).getAllByRole('listitem')).toHaveLength(4);
+  // Ollama is connected and Row-Bot's download is set up: both are listed
+  // above, so neither is offered again (S7).
+  expect(within(ways).getAllByRole('listitem')).toHaveLength(3);
   expect(within(ways).queryByText('Ollama')).toBeNull();
+  expect(
+    within(ways).queryByText('Download with Row-Bot (llama.cpp)'),
+  ).toBeNull();
   // LM Studio is connected too, but a second server can be added.
   expect(
     within(ways).getByRole('link', { name: 'Set up LM Studio' }),
@@ -226,12 +230,13 @@ it('Add offers every way to run models locally but a connected Ollama, Row-Bot�
     'href',
     '/settings/models?add=custom-endpoint&type=lmstudio',
   );
-  fireEvent.click(
-    within(ways).getByRole('button', {
-      name: 'Set up Download with Row-Bot (llama.cpp)',
-    }),
-  );
-  fireEvent.click(screen.getByRole('button', { name: 'Choose another model' }));
+
+  // Another model goes in through the download's own card.
+  // It opens with the models listed: one press to pick, one to download.
+  fireEvent.click(screen.getByRole('button', { name: 'Add a model' }));
+  expect(
+    screen.getByRole('button', { name: 'Choose another model' }),
+  ).toHaveAttribute('aria-pressed', 'true');
   fireEvent.click(screen.getByRole('button', { name: /Qwen3.5 4B/ }));
   expect(screen.getByRole('button', { name: 'Download 2.7 GB' })).toBeVisible();
 
@@ -267,6 +272,22 @@ it('Add offers Ollama while it isn’t connected', async () => {
   expect(
     within(ways).getByRole('link', { name: 'Get Ollama' }),
   ).toHaveAttribute('href', 'https://ollama.com/download');
+});
+
+it('Add a provider › Download with Row-Bot opens the chooser on the download’s card once it is set up', async () => {
+  mock.controller.localModelRuntime.mockResolvedValue(view(['qwen3.8-27b-q2']));
+  show('/settings/models#download-with-row-bot');
+
+  expect(
+    await screen.findByRole('button', { name: 'Choose another model' }),
+  ).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Add a model' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(
+    screen.queryByRole('list', { name: 'Ways to run models on this computer' }),
+  ).toBeNull();
 });
 
 it('on a Mac, Repair checks this Mac’s memory, not a graphics card (M2)', async () => {
