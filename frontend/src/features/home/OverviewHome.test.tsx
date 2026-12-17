@@ -41,6 +41,7 @@ const runtime = vi.hoisted(() => ({
   waits: vi.fn(async () => ({ schema_version: 1, items: [] as unknown[] })),
   stopWait: vi.fn(async () => ({ schema_version: 1, items: [] })),
   dismissMemoryNotice: vi.fn(async () => ({ dismissed: true })),
+  dismissWorkflowFailure: vi.fn(async () => ({ dismissed: true })),
 }));
 const platform = vi.hoisted(() => ({
   openExternal: vi.fn(async () => ({ status: 'ok' })),
@@ -924,6 +925,40 @@ it('runs a failed workflow again in place with the reviewed run (Phase 18)', asy
   // What needs you and the workflows are read again.
   expect(loadAttention).toHaveBeenCalledTimes(2);
   expect(loadTasks).toHaveBeenCalledTimes(2);
+});
+
+it('dismisses a failed workflow the person has seen until a newer run fails', async () => {
+  const failed = problem({
+    id: 'workflow:wf-brief',
+    title: 'Morning brief failed',
+    detail: 'Run it again, or open it to see why.',
+    place: 'workflows',
+    fix: fix({
+      kind: 'open',
+      href: '/?tab=workflows&workflow=wf-brief',
+      name: 'Morning brief',
+    }),
+  });
+  const loadAttention = vi
+    .fn()
+    .mockResolvedValueOnce({
+      schema_version: 1,
+      problems: [failed],
+      update: null,
+    })
+    .mockResolvedValue({ schema_version: 1, problems: [], update: null });
+  show({ loadTasks: vi.fn().mockResolvedValue(page([])), loadAttention });
+  const needs = await screen.findByRole('list', { name: 'Needs you' });
+  fireEvent.click(
+    await within(needs).findByRole('button', { name: 'Dismiss Morning brief' }),
+  );
+  expect(runtime.dismissWorkflowFailure).toHaveBeenCalledWith('wf-brief');
+  // It is read again, and gone; nothing ran.
+  await vi.waitFor(() =>
+    expect(screen.queryByText('Morning brief failed')).toBeNull(),
+  );
+  expect(loadAttention).toHaveBeenCalledTimes(2);
+  expect(runtime.taskRunReview).not.toHaveBeenCalled();
 });
 
 it('reminds about optional setup as a row until hidden and reports a hide failure', () => {

@@ -105,7 +105,8 @@ jobs:
   # ---------------------------------------------------------------------------
   release-gate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Room to wait for a nightly run still going on the commit (release_gate.py NIGHTLY_WAIT_MINUTES).
+    timeout-minutes: 170
     permissions:
       contents: read
       actions: read

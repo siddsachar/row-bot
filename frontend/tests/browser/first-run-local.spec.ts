@@ -66,6 +66,41 @@ test.afterEach(async ({ page }) => {
   await fixture(page, '/__p10_fixture/first-run/restore');
 });
 
+test('with nothing running here, setup leads with Row-Bot’s download, open and recommended (P1-3)', async ({
+  page,
+}, testInfo) => {
+  await fixture(page, '/__e1_fixture/local-runtime/fresh?found=none');
+  await fixture(page, '/__p10_fixture/first-run/fresh?runtime=not_installed');
+  await page.goto('/app-v2/');
+  await page
+    .getByRole('group', { name: 'How should Row-Bot think?' })
+    .getByRole('button', { name: /On this computer/ })
+    .click();
+  await expect(
+    page.getByRole('region', { name: 'Found on this computer' }),
+  ).toContainText('No model server is running on this computer right now.');
+
+  const ways = page.getByRole('list', {
+    name: 'Ways to run models on this computer',
+  });
+  const first = ways.getByRole('listitem').first();
+  await expect(first).toHaveAttribute('data-way', 'row_bot');
+  await expect(first).toContainText('Recommended');
+  const download = first.getByRole('button', {
+    name: /^Download \d+(\.\d)? GB$/,
+  });
+  await expect(download).toBeVisible();
+  await expect(download).toHaveClass(/primary/);
+  await expect(ways.getByRole('listitem').nth(1)).toHaveAttribute(
+    'data-way',
+    'ollama',
+  );
+  await screenshot(page, testInfo, 'lead-with-download');
+  await accessibility(page, testInfo, 'lead-with-download-axe');
+  await assertNoOverflow(page);
+  await reviewShots(page, 'lead-1-nothing-found', first);
+});
+
 test('in Docker, setup looks on the computer that runs Docker and every way says what works there (P0-2)', async ({
   page,
 }, testInfo) => {
@@ -167,6 +202,14 @@ test('On this computer: what is running first, every way to run models as an equ
     ),
   ).toBeVisible();
   const row = page.locator('[data-way="row_bot"]');
+  // How long it takes, and a quicker start beside the 27B build (P1-4).
+  await expect(row).toContainText(
+    /Takes about 15 min at 100 Mbit\/s, or about \d+ min for the quicker start/,
+  );
+  await expect(
+    row.getByRole('button', { name: /^Quicker start: Qwen3\.5 9B · / }),
+  ).toBeVisible();
+  await assertNoOverflow(page);
   await reviewShots(page, '3-download-consent-with-size', row);
 
   // Every pinned model, with how it would run here.

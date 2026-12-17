@@ -239,6 +239,47 @@ it('a saved sign-in its card says is not connected says Not connected, as Home d
   expect(screen.queryByText(/^Connected/)).toBeNull();
   expect(screen.queryByText(/Expires/)).toBeNull();
 });
+it('a sign-in that connects in the dialog says Connected, not the card’s Not connected (S11)', async () => {
+  // 5.5.1 real-user test: right after a ChatGPT sign-in, "Signed in … / Not connected" until the dialog closed.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const saved = {
+      ...snapshot,
+      accounts: snapshot.accounts.map((account) =>
+        account.provider_id === 'codex'
+          ? { ...account, saved_state: 'saved' }
+          : account,
+      ),
+    } as SubscriptionAccountsSnapshot;
+    const p = props({
+      compact: true,
+      initialProvider: 'codex',
+      initialAction: 'connect',
+      connectedHere: false,
+      load: vi.fn().mockResolvedValue(saved),
+    });
+    render(<SubscriptionAccounts {...p} />);
+    expect(await screen.findByText('Not connected')).toBeVisible();
+    fireEvent.click(await screen.findByRole('button', { name: 'Reconnect' }));
+    await screen.findByText('Waiting for you to sign in');
+    const started = (await vi.mocked(p.apply).mock.results[0].value).flow;
+    vi.mocked(p.readFlow).mockResolvedValue({
+      ...started,
+      state: 'connected',
+      quiescent: true,
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5100);
+    });
+    expect(
+      await screen.findByText('Signed in to ChatGPT / Codex.'),
+    ).toBeVisible();
+    expect(screen.getByText('Connected')).toBeVisible();
+    expect(screen.queryByText('Not connected')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it('Check now appears on a ChatGPT sign-in only once its own checking stops, and reads it (U4, B357)', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {

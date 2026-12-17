@@ -6,6 +6,7 @@ import {
   Loader2,
   Pause,
   SlidersHorizontal,
+  Zap,
 } from 'lucide-react';
 import type { LocalModelOption, LocalModelRuntimeView } from '../../api/types';
 import { clientError } from '../../api/errors';
@@ -21,8 +22,10 @@ import {
   fitWords,
   modelLabel,
   pickedModel,
+  quickStartModel,
   remainingWords,
   sizeWords,
+  downloadTimeWords,
 } from './words';
 
 type Props = {
@@ -35,6 +38,13 @@ type Props = {
   onPick?: (modelRef: string, label: string) => void;
   /** Settings pages pass their controller; Setup reads the runtime's. */
   controller?: ClientController;
+  /** Setup leads with it (nothing runs here yet): Download is the primary button. */
+  lead?: boolean;
+  /**
+   * Local's Add a model, once it is set up: a list to pick another model to
+   * download, not this download's status (S7 review).
+   */
+  choose?: boolean;
 };
 
 /**
@@ -49,6 +59,8 @@ export default function RunOnThisComputer({
   update,
   onPick,
   controller: given,
+  lead = false,
+  choose = false,
 }: Props) {
   const fromRuntime = useOptionalController();
   const controller = (given ?? fromRuntime) as ClientController;
@@ -111,8 +123,12 @@ export default function RunOnThisComputer({
       speed,
     );
     const checking = download.phase === 'checking';
+    // The download checks llama.cpp itself once it arrives (its build not in
+    // place, or not current, yet), and the model only at the end.
+    const checked =
+      !view.build_installed || view.update_bytes > 0 ? 'llama.cpp' : name;
     const words = checking
-      ? `Checking ${name} ${place.on}…`
+      ? `Checking ${checked} ${place.on}…`
       : `Downloading ${name} · ${sizeWords(download.done_bytes)} of ${sizeWords(download.total_bytes)}${left ? ` · ${left}` : ''}`;
     return (
       <div className="local-model">
@@ -148,18 +164,27 @@ export default function RunOnThisComputer({
     view.download?.phase === 'stopped' ? view.download.model_id : null;
   const model = chosen
     ? pickedModel(view, chosen)
-    : stopped
-      ? pickedModel(view, stopped)
-      : (downloaded.find((item) => item.id === view.recommended) ??
-        downloaded[0] ??
-        pickedModel(view, null));
+    : choose
+      ? null
+      : stopped
+        ? pickedModel(view, stopped)
+        : (downloaded.find((item) => item.id === view.recommended) ??
+          downloaded[0] ??
+          pickedModel(view, null));
   const ready = Boolean(model?.installed && view.build_installed);
   const failure = failureWords(view);
+  // Offered beside the recommendation only, never over the person's own pick.
+  const quick =
+    !choose && !chosen && !stopped ? quickStartModel(view, model) : null;
+  const fetchModel = (item: LocalModelOption) =>
+    void act(() => controller.installLocalModel(item.id, item.download_bytes));
 
   return (
     <div className="local-model">
       <div className="local-model-head">
-        {model && ready ? (
+        {choose ? (
+          <p className="local-model-facts">Choose a model to download</p>
+        ) : model && ready ? (
           <p className="local-model-ready" role="status">
             <Check size={14} aria-hidden /> {modelLabel(model)} is on this
             computer and ready.
@@ -172,23 +197,26 @@ export default function RunOnThisComputer({
             model ({view.computer}). A small one can still run, slowly.
           </p>
         )}
-        <IconButton
-          label="Choose another model"
-          pressed={choosing}
-          onClick={() => setChoosing((open) => !open)}
-        >
-          <SlidersHorizontal size={16} aria-hidden />
-        </IconButton>
+        {!choose && (
+          <IconButton
+            label="Choose another model"
+            pressed={choosing}
+            onClick={() => setChoosing((open) => !open)}
+          >
+            <SlidersHorizontal size={16} aria-hidden />
+          </IconButton>
+        )}
       </div>
       {model?.older && !ready && (
         <p className="local-model-note">{OLDER_NOTE}</p>
       )}
       {failure && <p role="alert">{failure}</p>}
       {error && <p role="alert">{error}</p>}
-      {choosing && (
+      {(choose || choosing) && (
         <ModelChoices
           view={view}
-          selected={model?.id ?? null}
+          // Picking another: only the person's pick is selected; a downloaded one says so.
+          selected={choose ? chosen : (model?.id ?? null)}
           onSelect={(id) => {
             setChosen(id);
             setChoosing(false);
@@ -205,19 +233,37 @@ export default function RunOnThisComputer({
               Use {modelLabel(model)}
             </Button>
           ) : (
-            <Button
-              disabled={busy || model.fit === 'too_big'}
-              onClick={() =>
-                void act(() =>
-                  controller.installLocalModel(model.id, model.download_bytes),
-                )
-              }
-            >
-              <Download size={16} aria-hidden /> Download{' '}
-              {sizeWords(model.download_bytes)}
-            </Button>
+            <>
+              <Button
+                variant={lead ? 'primary' : 'secondary'}
+                disabled={busy || model.fit === 'too_big'}
+                onClick={() => fetchModel(model)}
+              >
+                <Download size={16} aria-hidden /> Download{' '}
+                {sizeWords(model.download_bytes)}
+              </Button>
+              {quick && (
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() => fetchModel(quick)}
+                >
+                  <Zap size={16} aria-hidden /> Quicker start:{' '}
+                  {modelLabel(quick)} · {sizeWords(quick.download_bytes)}
+                </Button>
+              )}
+            </>
           )}
         </div>
+      )}
+      {model && !ready && model.fit !== 'too_big' && (
+        <p className="local-model-note">
+          Takes {downloadTimeWords(model.download_bytes, speed)}{' '}
+          {speed ? 'at your speed' : 'at 100 Mbit/s'}
+          {quick &&
+            `, or ${downloadTimeWords(quick.download_bytes, speed)} for the quicker start (smaller, for shorter tasks)`}
+          . You can stop it and carry on later.
+        </p>
       )}
     </div>
   );

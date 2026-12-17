@@ -77,12 +77,16 @@ function localView(
   };
 }
 
-function show(view: LocalModelRuntimeView | null, onPick = vi.fn()) {
+function show(
+  view: LocalModelRuntimeView | null,
+  onPick = vi.fn(),
+  speed: number | null = null,
+) {
   const update = vi.fn();
   render(
     <RunOnThisComputer
       view={view}
-      speed={null}
+      speed={speed}
       update={update}
       onPick={onPick}
     />,
@@ -116,6 +120,56 @@ it('offers Qwen3.8 27B at the build that fits, names the size and downloads noth
     ),
   );
   await waitFor(() => expect(update).toHaveBeenCalled());
+});
+
+it('says how long the download takes, and offers a quicker start beside a 27B build (P1-4)', async () => {
+  mock.controller.installLocalModel.mockResolvedValue(
+    localView({ state: 'downloading' }),
+  );
+  show(localView());
+
+  // 10.5 GB and 6.3 GB at 100 Mbit/s, before this computer's own speed is known.
+  expect(
+    screen.getByText(
+      'Takes about 14 min at 100 Mbit/s, or about 8 min for the quicker start (smaller, for shorter tasks). You can stop it and carry on later.',
+    ),
+  ).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Download 10.5 GB' }),
+  ).toBeVisible();
+
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Quicker start: Qwen3.5 9B · 6.3 GB' }),
+  );
+
+  await waitFor(() =>
+    expect(mock.controller.installLocalModel).toHaveBeenCalledWith(
+      'qwen3.5-9b',
+      6.3 * GB,
+    ),
+  );
+});
+
+it('says the time at this computer’s own speed once it is known, and no quicker start beside a small model', () => {
+  show(localView({ recommended: 'qwen3.5-9b' }), vi.fn(), 2_000_000);
+
+  expect(
+    screen.getByText(
+      'Takes about 53 min at your speed. You can stop it and carry on later.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Quicker start/ })).toBeNull();
+});
+
+it('a model the person chose has no quicker start beside it', () => {
+  show(localView());
+
+  fireEvent.click(choices()[0]);
+
+  expect(
+    screen.getByRole('button', { name: 'Download 10.5 GB' }),
+  ).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Quicker start/ })).toBeNull();
 });
 
 function choices() {
@@ -212,6 +266,38 @@ it('a build already downloaded stays in the list, and a stopped download is what
     'Qwen3.5 9B',
     'Qwen3.5 4B',
   ]);
+});
+
+it('says it checks llama.cpp when the runtime arrives, and the model only at the end', () => {
+  const checking = (done: number, build: boolean) =>
+    localView({
+      state: 'downloading',
+      build_installed: build,
+      download: {
+        model_id: 'qwen3.8-27b-q2',
+        acceleration: 'cuda-13',
+        total_bytes: 10.5 * GB,
+        done_bytes: done,
+        phase: 'checking',
+      },
+    });
+  const { unmount } = render(
+    <RunOnThisComputer
+      view={checking(0.6 * GB, false)}
+      speed={null}
+      update={vi.fn()}
+    />,
+  );
+  expect(
+    screen.getByText('Checking llama.cpp on this computer…'),
+  ).toBeVisible();
+  expect(screen.queryByText(/Checking Qwen3\.8/)).toBeNull();
+  unmount();
+
+  show(checking(10.5 * GB, true));
+  expect(
+    screen.getByText('Checking Qwen3.8 27B · 2-bit on this computer…'),
+  ).toBeVisible();
 });
 
 it('shows the download with its progress, and Stop keeps what arrived', async () => {

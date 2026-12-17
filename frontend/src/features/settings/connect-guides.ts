@@ -9,7 +9,68 @@ export type GuideStep = {
   link?: { href: string; label: string };
   /** The channel field this step fills (its key). */
   field?: string;
+  /** Slack's step that creates the app from Row-Bot's manifest (S1). */
+  slackApp?: true;
 };
+
+/** The bot scopes Slack's runtime needs, and the two that let it follow a thread without a mention. */
+export const SLACK_SCOPES = [
+  'app_mentions:read',
+  'chat:write',
+  'im:history',
+  'im:read',
+  'files:read',
+  'files:write',
+  'reactions:write',
+  'users:read',
+];
+const SLACK_THREAD_SCOPES = ['channels:history', 'groups:history'];
+
+/**
+ * Row-Bot's Slack app manifest (S1): Socket Mode (no public address), the
+ * direct-message tab, mentions, interactivity for approval buttons, and
+ * with `threads` the scopes and events to follow a thread without a mention.
+ */
+export function slackManifest(threads: boolean) {
+  return {
+    display_information: {
+      name: 'Row-Bot',
+      description: 'Your Row-Bot assistant in Slack.',
+    },
+    features: {
+      app_home: {
+        home_tab_enabled: false,
+        messages_tab_enabled: true,
+        messages_tab_read_only_enabled: false,
+      },
+      bot_user: { display_name: 'Row-Bot', always_online: true },
+    },
+    oauth_config: {
+      scopes: {
+        bot: [...SLACK_SCOPES, ...(threads ? SLACK_THREAD_SCOPES : [])],
+      },
+    },
+    settings: {
+      event_subscriptions: {
+        bot_events: [
+          'app_mention',
+          'message.im',
+          ...(threads ? ['message.channels', 'message.groups'] : []),
+        ],
+      },
+      interactivity: { is_enabled: true },
+      org_deploy_enabled: false,
+      socket_mode_enabled: true,
+      token_rotation_enabled: false,
+    },
+  };
+}
+
+/** Slack's "create an app from this manifest" page. */
+export const slackAppLink = (threads: boolean) =>
+  `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(
+    JSON.stringify(slackManifest(threads)),
+  )}`;
 
 export const CHANNEL_GUIDES: Record<string, GuideStep[]> = {
   telegram: [
@@ -26,23 +87,17 @@ export const CHANNEL_GUIDES: Record<string, GuideStep[]> = {
   ],
   slack: [
     {
-      text: 'Create a Slack app from scratch.',
-      link: { href: 'https://api.slack.com/apps', label: 'Open Slack apps' },
+      text: 'Create the Slack app from Row-Bot’s manifest: pick your workspace, check what it asks for and choose Create.',
+      slackApp: true,
     },
     {
-      text: 'Under OAuth & Permissions add the bot scopes app_mentions:read, chat:write, im:history, im:read, files:read, files:write, reactions:write and users:read.',
-    },
-    {
-      text: 'Turn on Socket Mode and create an app-level token with connections:write.',
-    },
-    {
-      text: 'Under Event Subscriptions subscribe to app_mention and message.im; under App Home turn on the Messages tab and allow messages from it.',
-    },
-    {
-      text: 'Install the app to your workspace and paste its bot token (xoxb-…).',
+      text: 'Choose Install to Workspace and Allow, then paste the Bot User OAuth Token (xoxb-…) from OAuth & Permissions. Row-Bot checks it with Slack.',
       field: 'bot_token',
     },
-    { text: 'Paste the app-level token (xapp-…).', field: 'app_token' },
+    {
+      text: 'Under Basic Information › App-Level Tokens, choose Generate Token and Scopes, add connections:write, then paste the token (xapp-…).',
+      field: 'app_token',
+    },
     {
       text: 'Optional: paste your Slack member ID so Row-Bot knows it is you.',
       field: 'user_id',

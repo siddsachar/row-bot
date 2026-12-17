@@ -72,6 +72,29 @@ def test_every_local_server_gets_the_values_lm_studio_without_min_p():
     assert _sampling(lm_studio) == {key: value for key, value in QWEN35_THINKING.items() if key != "min_p"}
 
 
+TOOL = {"type": "function", "function": {"name": "find", "description": "Find files.",
+                                         "parameters": {"type": "object", "properties": {}}}}
+
+
+def test_rapid_mlx_says_whether_qwen_thinks_so_its_sampling_matches():
+    """S8: Rapid-MLX runs a request with tools without thinking unless told; the request now says so, with the
+    non-thinking values, and the person's Thinking setting still decides when there is one."""
+    rapid = {"profile": "rapid_mlx", "provider_id": "custom_openai_mac"}
+
+    with_tools = _sent("Qwen/Qwen3.5-27B", invoke={"tools": [TOOL]}, **rapid)
+    chatting = _sent("Qwen/Qwen3.5-27B", **rapid)
+    thinking_on = _sent("Qwen/Qwen3.5-27B", invoke={"tools": [TOOL]}, reasoning_mode="on", **rapid)
+    thinking_off = _sent("Qwen/Qwen3.5-27B", reasoning_mode="off", **rapid)
+
+    assert (with_tools["chat_template_kwargs"], _sampling(with_tools)) == (
+        {"enable_thinking": False}, QWEN35_NON_THINKING)
+    assert "chat_template_kwargs" not in chatting and _sampling(chatting) == QWEN35_THINKING
+    assert (thinking_on["chat_template_kwargs"], _sampling(thinking_on)) == (
+        {"enable_thinking": True}, QWEN35_THINKING)
+    assert (thinking_off["chat_template_kwargs"], _sampling(thinking_off)) == (
+        {"enable_thinking": False}, QWEN35_NON_THINKING)
+
+
 def test_a_callers_value_and_the_endpoints_extra_body_win():
     body = _sent("qwen3.5-9b", invoke={"temperature": 0.2},
                  extra_body={"presence_penalty": 0.5, "top_k": 40})

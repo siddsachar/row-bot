@@ -455,6 +455,8 @@ def _failed_message(account: str, error: BaseException | None) -> str:
 
 def _save_sign_in(account: str, token: dict) -> str:
     """Keep a new sign-in (keychain only; a failure keeps the old one) and say what was saved."""
+    from row_bot.application.client_diagnosis import recheck_account
+
     if account == "x":
         from row_bot import x_accounts
 
@@ -463,13 +465,16 @@ def _save_sign_in(account: str, token: dict) -> str:
         handle = x_accounts.add(token).handle
         if first:  # X's first sign-in turns on the access its setup reviewed, as Google's does (F30).
             _turn_on(account)
-        return f"Connected {handle} on X."
-    first = account_tokens.read(account) is None
-    account_tokens.write(account, token)  # Keychain only; a failure keeps the old sign-in.
-    account_tokens.record_check(account, "valid")  # The provider has just issued it.
-    if first:
-        _turn_on(account)
-    return "Account authorization saved."
+        message = f"Connected {handle} on X."
+    else:
+        first = account_tokens.read(account) is None
+        account_tokens.write(account, token)  # Keychain only; a failure keeps the old sign-in.
+        account_tokens.record_check(account, "valid")  # The provider has just issued it.
+        if first:
+            _turn_on(account)
+        message = "Account authorization saved."
+    recheck_account(account)  # Monitor's kept check of this sign-in follows at once, not at the next diagnosis.
+    return message
 
 
 def _turn_on(account: str) -> None:

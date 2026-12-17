@@ -16,6 +16,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+class ChannelSecretRejected(ValueError):
+    """A secret the person is saving that can't work; the message says why, in words."""
+
+
 # ── Capability flags ─────────────────────────────────────────────────
 
 @dataclass
@@ -196,6 +200,12 @@ class Channel(ABC):
     def is_set_up(self) -> bool:
         """Set up to deliver to: configured, and for a channel that links a device, linked (B345)."""
         return self.is_configured() is True
+
+    def check_secret(self, key: str, value: str) -> str | None:
+        """Check a secret the person is saving, on Save only: a short line naming what it reaches
+        ("@row_bot in Acme"), or None when there is nothing to check. Raises ``ChannelSecretRejected`` when it
+        can't work; any other failure (the service unreachable, say) leaves it unchecked, and it is saved."""
+        return None
 
     # ── Outbound messaging ───────────────────────────────────────────
 
