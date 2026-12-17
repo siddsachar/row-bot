@@ -469,12 +469,14 @@ def build_tool_discovery_tools(
             searchable = tuple(document for document in documents if in_turn(records_by_id[document.canonical_id]))
         found = [records_by_id[document.canonical_id]
                  for document in search_capabilities(searchable, query_text, limit=limit)]
-        turn = current_execution_budget_id()
-        if searched["turn"] != turn:
-            searched.update(turn=turn, queries=set())
-        key = " ".join(query_text.lower().split())
-        again = in_a_turn and key in searched["queries"]
-        searched["queries"].add(key)
+        again = False
+        if in_a_turn:  # An offline search (in_a_turn False) keeps no state.
+            turn = current_execution_budget_id()
+            if searched["turn"] != turn:
+                searched.update(turn=turn, queries=set())
+            key = " ".join(query_text.lower().split())
+            again = key in searched["queries"]
+            searched["queries"].add(key)
         reply: dict[str, Any] = {"ok": True, "query": query_text, "results": [
             {"name": record.name, "source": record.source} if again else {
                 "name": record.name,
