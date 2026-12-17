@@ -253,11 +253,11 @@ def _find_other_copy() -> str:
         logger.debug("Could not look for another copy of Row-Bot", exc_info=True)
         return ""
     here = bundle.resolve()
-    for line in found.stdout.splitlines():
-        path = Path(line.strip())
-        if path.suffix.casefold() == ".app" and path.resolve() != here:
-            return str(path)
-    return ""
+    copies = [Path(line.strip()) for line in found.stdout.splitlines() if line.strip()]
+    copies = [path for path in copies if path.suffix.casefold() == ".app" and path.resolve() != here]
+    # The installed copy is the one a person most likely allowed (a Mac can hold old downloads too).
+    installed = [path for path in copies if path.parent in (Path("/Applications"), Path.home() / "Applications")]
+    return str((installed or copies or [""])[0])
 
 
 def show_app() -> None:

@@ -6,6 +6,8 @@ nothing changes: no permission state, no step.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from row_bot.computer_use import mac_grants
@@ -264,16 +266,17 @@ def test_another_copy_with_the_same_bundle_id_is_named(data, monkeypatch, tmp_pa
     here = tmp_path / "Here" / "Row-Bot.app"
     (here / "Contents" / "MacOS").mkdir(parents=True)
     (here / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "ai.row-bot.assistant"}))
-    other = tmp_path / "Applications" / "Row-Bot.app"
+    download = tmp_path / "Downloads" / "Row-Bot-old.app"
+    other = Path("/Applications/Row-Bot.app")
     monkeypatch.setenv("ROW_BOT_HOST_EXECUTABLE", str(here / "Contents" / "MacOS" / "row-bot"))
     asked: list[list[str]] = []
 
     def _mdfind(command, **_kwargs):
         asked.append(command)
-        return subprocess.CompletedProcess(command, 0, stdout=f"{here}\n{other}\n", stderr="")
+        return subprocess.CompletedProcess(command, 0, stdout=f"{here}\n{download}\n{other}\n", stderr="")
 
     monkeypatch.setattr(mac_grants.subprocess, "run", _mdfind)
     monkeypatch.setattr(mac_grants, "_OTHER_COPY", None)
-    assert mac_grants.other_copy() == str(other)
+    assert mac_grants.other_copy() == str(other)  # The installed copy before an old download.
     assert mac_grants.other_copy() == str(other)  # Looked for once.
     assert asked == [["mdfind", "kMDItemCFBundleIdentifier == 'ai.row-bot.assistant'"]]
