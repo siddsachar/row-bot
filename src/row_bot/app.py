@@ -316,6 +316,16 @@ async def _continue_goals_after_restart() -> None:
         logger.info("Continued %d goal(s) after the restart", continued)
 
 
+async def _continue_after_computer_use_setup() -> None:
+    """After Row-Bot restarted for a macOS permission, the chat that waited for computer use carries on."""
+
+    from row_bot.application.client_platform import client_platform_service
+    from row_bot.application.conversation_followups import continue_after_computer_use_setup
+
+    if await asyncio.to_thread(continue_after_computer_use_setup, client_platform_service):
+        logger.info("A chat carried on after the restart for computer use")
+
+
 async def _auto_start_channel_background(channel) -> None:
     channel_name = str(getattr(channel, "name", "") or "")
     display_name = str(getattr(channel, "display_name", channel_name) or channel_name)
@@ -1240,6 +1250,10 @@ async def _run_startup_sequence():
     _schedule_background_task(
         _continue_goals_after_restart(),
         name="row-bot-goal-continuation",
+    )
+    _schedule_background_task(
+        _continue_after_computer_use_setup(),
+        name="row-bot-computer-use-continuation",
     )
     _schedule_agent_graph_prewarm()
     _schedule_local_embedding_prewarm()

@@ -3598,6 +3598,91 @@ a.settings-row-open:hover {
 .computer-use-steps .access-step > .settings-help {
   margin: 0;
 }
+/* A Mac's two permissions: a list that ticks itself (CU-MAC-GRANTS). */
+.mac-permissions-step {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.mac-permissions-step > .settings-help {
+  margin: 0;
+}
+.mac-permissions {
+  display: grid;
+  gap: 6px;
+}
+.mac-permissions-count {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
+.mac-permissions > ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.mac-permissions li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 8px 6px 12px;
+}
+.mac-permissions li + li {
+  border-top: 1px solid var(--border-hairline);
+}
+.mac-permission-on {
+  color: var(--status-success-text);
+}
+.mac-permission-off {
+  color: var(--text-muted);
+}
+.mac-permission-words {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.mac-permission-words > strong {
+  color: var(--text-primary);
+  font-size: var(--text-14);
+  font-weight: var(--weight-medium);
+}
+.mac-permission-words > small {
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+}
+.mac-permissions-restart {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.mac-permissions-restart > .settings-help {
+  margin: 0;
+}
+.mac-permissions-app {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+  padding-top: 8px;
+}
+.mac-permissions-app > img {
+  border-radius: 9px;
+}
+.mac-permissions-app > .settings-help {
+  margin: 0;
+}
+.mac-permissions-app > .settings-inline-action,
+.mac-permissions-app > button {
+  grid-column: 2;
+  justify-self: start;
+}
 .access-step > h4 {
   margin: 1px 0 0;
   color: var(--text-primary);

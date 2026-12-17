@@ -1470,6 +1470,7 @@ class ComputerUseService:
             if error is None:
                 self._problems.pop(thread_id, None)
             else:
+                self._problems.pop(thread_id, None)  # The latest problem goes last.
                 self._problems[thread_id] = (error, generation_id)
             self._revision += 1
 
@@ -1478,6 +1479,13 @@ class ComputerUseService:
 
         with self._lock:
             return self._problems.get(thread_id)
+
+    def waiting_for_setup(self) -> str:
+        """The chat whose computer use most recently stopped at setup ("" for none)."""
+
+        with self._lock:
+            waiting = [thread for thread, (error, _turn) in self._problems.items() if error.code.startswith("setup")]
+            return waiting[-1] if waiting else ""
 
 
 def _spawn(work: Callable[[], None]) -> None:

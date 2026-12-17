@@ -267,6 +267,27 @@ def _registered_tools() -> dict[str, dict[str, Any]]:
     return result
 
 
+def _mac_permissions(runtime_state: str) -> dict[str, bool | str] | None:
+    """Each macOS permission, read fresh, while setup waits for them; None otherwise (and off macOS)."""
+    if runtime_state != "permission_missing":
+        return None
+    from row_bot.computer_use import mac_grants
+
+    now = mac_grants.status()
+    if now is None:
+        return None
+    asked = mac_grants.asked()
+    return {
+        "accessibility": now.accessibility,
+        "screen_recording": now.screen_recording,
+        "restart_needed": now.restart_needed,
+        "asked": asked,
+        "can_restart": mac_grants.can_restart(),
+        # Looked for only once a grant is still missing after the ask: macOS may have given it to that copy.
+        "other_copy": mac_grants.other_copy() if asked and now.missing else "",
+    }
+
+
 def _browser_runtime_state() -> str:
     """Row-Bot's own Chromium, from its files only (no launch, no network): "installed" once the install
     finished, so Settings stops offering Install (G12)."""
@@ -681,6 +702,7 @@ def _system(
             "status_message": cua_state.message[:256],
             "remediation": cua_state.remediation[:256],
             "disclosure_text": DISCLOSURE_TEXT,
+            "mac_permissions": _mac_permissions(cua_state.code.value),
         },
         "file_operations": {
             "available": "filesystem" in registered or "filesystem" in tools,

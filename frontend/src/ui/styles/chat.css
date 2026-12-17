@@ -2458,6 +2458,13 @@ button.conversation-waiting-chip:hover {
   font-size: var(--text-12);
   line-height: 18px;
 }
+.computer-step[data-setup] {
+  flex-wrap: wrap;
+}
+.computer-step-setup {
+  flex-basis: 100%;
+  min-width: 0;
+}
 .computer-step-fix {
   color: var(--text-secondary);
   font-size: var(--text-13);

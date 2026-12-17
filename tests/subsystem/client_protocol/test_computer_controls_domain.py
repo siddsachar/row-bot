@@ -284,7 +284,7 @@ def test_a_setup_problem_shows_with_the_turn_that_hit_it_and_a_later_turn_starts
     step = read_computer_controls(platform, CONVERSATION, validate=lambda: None)
     assert (step["active"], step["problem"]) == (False, {
         "message": "Computer use isn't set up yet: Cua Driver isn't installed.",
-        "fix": "Open Settings › System › Browser and computer use › Set up… › Install."})
+        "fix": "Open Settings › System › Browser and computer use › Set up… › Install.", "setup": True})
 
     _submit(platform, ComputerTurns([]), "later-turn")  # A later turn that doesn't use the computer.
     assert read_computer_controls(platform, CONVERSATION, validate=lambda: None)["problem"] is None

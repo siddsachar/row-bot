@@ -56,8 +56,8 @@ def _about(seconds: float) -> str:
     return f"{count} {unit}{'' if count == 1 else 's'}"
 
 # "proactive": the person acted on a Proactive Row-Bot moment that carries on in this chat. "watch": a watch saw a
-# change (B4), apart from a one-time wait's "wait".
-FollowupKind = Literal["goal", "resource", "workflow", "linked", "wait", "carry_on", "proactive", "watch"]
+# change (B4), apart from a one-time wait's "wait". "setup": Row-Bot restarted to finish computer use's setup.
+FollowupKind = Literal["goal", "resource", "workflow", "linked", "wait", "carry_on", "proactive", "watch", "setup"]
 
 # A reply that says what it will do next and then ends gets one turn to do it (R1, 12 Nov): a model writes
 # "Next I'll …" with no tool call, which ends its turn, and nothing was left to bring it back.
@@ -652,6 +652,59 @@ def continue_goals_after_restart(service: Any) -> int:
     for goal in goals_left:
         start_goal_turn(service, str(goal["thread_id"]), goal, initial=False)
     return len(goals_left)
+
+
+COMPUTER_USE_SETUP_NOTE = "Computer use is set up: carrying on"
+COMPUTER_USE_SETUP_PROMPT = (
+    "This is Row-Bot, not the person: Row-Bot restarted to finish setting up computer use, and it is ready "
+    "now. Carry on with the request that needed it.")
+
+
+def chat_waiting_for_setup(service: Any, conversation_id: str = "") -> tuple[str, str]:
+    """The chat to carry on after the restart for computer use, and its latest saved revision now.
+
+    Only a chat whose computer-use step stopped at setup in its latest turn, which ended normally (not
+    stopped) and isn't running: *conversation_id* when given, else the last such chat. ("", "") for none.
+    """
+    from row_bot import threads
+    from row_bot.computer_use.service import get_computer_use_service
+
+    computer = get_computer_use_service()
+    conversation_id = conversation_id or computer.waiting_for_setup()
+    found = computer.problem(conversation_id) if conversation_id else None
+    if found is None or not found[0].code.startswith("setup") or service.registry.active(conversation_id):
+        return "", ""
+    generation = service.projection.snapshot(conversation_id).get("generation") or {}
+    if str(generation.get("generation_id") or "") != found[1] or generation.get("status") != "completed":
+        return "", ""  # The person wrote again or stopped it since: theirs to carry on.
+    return conversation_id, threads.get_latest_checkpoint_revision(conversation_id)
+
+
+def continue_after_computer_use_setup(service: Any) -> str:
+    """After Row-Bot restarted for a macOS permission, the chat that waited for computer use carries on.
+
+    Once, and only when the person pressed Restart in setup moments ago, the chat is just as it was then
+    and computer use is ready now. The turn is an ordinary one: Cua's notice, Ask's approvals and every
+    other ask still come first. Returns the chat ("" for none).
+    """
+    from row_bot import threads
+    from row_bot.computer_use import mac_grants
+    from row_bot.computer_use.readiness import ReadinessCode, readiness
+
+    conversation_id, revision = mac_grants.take_resume()
+    if not conversation_id:
+        return ""
+    if (not revision or threads.get_latest_checkpoint_revision(conversation_id) != revision
+            or service.registry.active(conversation_id) or pending(conversation_id) is not None):
+        _LOG.info("The chat changed before the restart finished: it doesn't carry on by itself")
+        return ""
+    state = readiness()
+    if state.code not in {ReadinessCode.READY, ReadinessCode.DEGRADED}:
+        _LOG.info("Computer use isn't ready after the restart (%s): the chat waits", state.code.value)
+        return ""
+    receipt = start(service, conversation_id, Followup(
+        kind="setup", prompt=COMPUTER_USE_SETUP_PROMPT, note=COMPUTER_USE_SETUP_NOTE))
+    return conversation_id if receipt is not None else ""
 
 
 def after_goal_change(service: Any, conversation_id: str, operation: str,

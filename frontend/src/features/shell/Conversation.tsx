@@ -3035,6 +3035,7 @@ export default function Conversation({
     notNow: () => send('Not now. Carry on without it.'),
     computerUseReady: () =>
       send('Computer use is set up now. Please continue with my request.'),
+    conversationId: id ?? undefined,
   };
   // Retry and Send again resend the last message as it was (its words and
   // its files, never the files' names as text, B136), marked a retry so the server runs it again in place. A follow-up note is
@@ -4148,6 +4149,7 @@ export default function Conversation({
                             send={controller.computerUseCommand}
                             onChange={computer.apply}
                             onStopped={computer.markStopped}
+                            onSetupDone={cardActions.computerUseReady}
                           />
                         )}
                         {generation?.approval_id &&

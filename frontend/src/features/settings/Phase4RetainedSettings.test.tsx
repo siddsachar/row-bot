@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -1066,6 +1067,52 @@ it('walks computer use from Turn on to Install to Check, then shows the switch',
   expect(done).toHaveBeenCalledTimes(1);
 });
 
+it('a Mac step finished by Restart leaves the chat to Row-Bot, which carries it on once', () => {
+  mutation.page = 'system';
+  const done = vi.fn();
+  const step = (
+    patch: Partial<SettingsSnapshot['system']['computer_use']>,
+    chat = 'chat-waiting',
+  ) => (
+    <ComputerUseSetup
+      computer={{
+        ...snapshot.system.computer_use,
+        platform: 'macos',
+        enabled: true,
+        ...patch,
+      }}
+      mutation={mutation}
+      onDone={done}
+      conversationId={chat}
+    />
+  );
+  const finishing = {
+    runtime_state: 'permission_missing',
+    mac_permissions: {
+      accessibility: true,
+      screen_recording: true,
+      restart_needed: true,
+      asked: true,
+      can_restart: true,
+      other_copy: '',
+    },
+  } as const;
+  // Restart to finish: Row-Bot itself carries the chat on after the restart.
+  const view = render(step(finishing));
+  view.rerender(step({ runtime_state: 'ready', mac_permissions: null }));
+  expect(done).not.toHaveBeenCalled();
+  view.unmount();
+  // No restart needed (Check passed): the card carries the chat on.
+  const again = render(
+    step({
+      ...finishing,
+      mac_permissions: { ...finishing.mac_permissions, restart_needed: false },
+    }),
+  );
+  again.rerender(step({ runtime_state: 'ready', mac_permissions: null }));
+  expect(done).toHaveBeenCalledTimes(1);
+});
+
 it('calls nothing when computer use was already set up as the steps open', () => {
   mutation.page = 'system';
   const done = vi.fn();
@@ -1225,18 +1272,22 @@ it('sets up Computer Use from another device, leaving its screen actions to the 
       mutation={mutation}
     />
   );
-  const view = render(away('permission_missing'));
+  const view = render(away('degraded'));
   openSetup();
   // Every signed-in device has the owner's authority over its setup.
   expect(screen.getByRole('button', { name: 'Check setup' })).toBeVisible();
-  // The macOS panes open on that computer's own screen.
+  view.rerender(away('permission_missing'));
+  // The macOS permissions are switched on at the Mac's own screen.
   expect(
-    screen.getByText(
-      /The macOS privacy settings open on the computer Row-Bot runs on/,
-    ),
+    screen.getByText(/Allow Row-Bot on the Mac it runs on, in the Row-Bot app/),
   ).toBeVisible();
   expect(
     screen.queryByRole('button', { name: 'Open Accessibility settings' }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole('button', {
+      name: "Ask macOS for Row-Bot's permissions",
+    }),
   ).toBeNull();
   view.rerender(away('ready'));
   expect(screen.getByRole('switch', { name: 'Computer use' })).toBeVisible();
@@ -1336,41 +1387,238 @@ it('requires confirmation only for removing the managed Computer Use runtime', a
   );
 });
 
-it('offers one-click macOS permission recovery only on the local Mac host', async () => {
+const macPermissions = (
+  patch: Partial<
+    NonNullable<SettingsSnapshot['system']['computer_use']['mac_permissions']>
+  > = {},
+) => ({
+  accessibility: false,
+  screen_recording: false,
+  restart_needed: false,
+  asked: false,
+  can_restart: true,
+  other_copy: '',
+  ...patch,
+});
+
+it('asks macOS for both permissions as one step, then opens each missing one', async () => {
   mutation.page = 'system';
-  const view = render(
-    <SystemSnapshotPanel
-      snapshot={systemWithComputer({
+  const mac = (
+    permissions: ReturnType<typeof macPermissions>,
+    platform: 'macos' | 'windows' = 'macos',
+  ) => (
+    <ComputerUseSetup
+      computer={{
+        ...snapshot.system.computer_use,
+        platform,
         enabled: true,
         runtime_state: 'permission_missing',
-      })}
+        mac_permissions: permissions,
+      }}
       mutation={mutation}
-    />,
+    />
   );
-  openSetup();
+  const view = render(mac(macPermissions()));
   expect(
-    screen.queryByRole('button', { name: 'Open Accessibility settings' }),
-  ).toBeNull();
-  view.rerender(
-    <SystemSnapshotPanel
-      snapshot={systemWithComputer({
-        platform: 'macos',
-        enabled: true,
-        runtime_state: 'permission_missing',
-      })}
-      mutation={mutation}
-    />,
-  );
+    screen.getByRole('heading', { name: 'Allow on this Mac' }),
+  ).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('0 of 2 allowed');
+  expect(mutation.review).not.toHaveBeenCalled();
   fireEvent.click(
-    screen.getByRole('button', { name: 'Open Accessibility settings' }),
+    screen.getByRole('button', { name: "Ask macOS for Row-Bot's permissions" }),
   );
   await waitFor(() =>
     expect(mutation.execute).toHaveBeenCalledWith(
-      expect.objectContaining({ field: 'computer_use.open_accessibility' }),
+      expect.objectContaining({
+        field: 'computer_use.ask_permissions',
+        value: true,
+      }),
       expect.anything(),
       expect.any(String),
     ),
   );
+  // Asked once: macOS's prompts don't come again, so each missing one opens its own pane.
+  view.rerender(mac(macPermissions({ asked: true, accessibility: true })));
+  expect(
+    screen.queryByRole('button', {
+      name: "Ask macOS for Row-Bot's permissions",
+    }),
+  ).toBeNull();
+  expect(screen.getByRole('status')).toHaveTextContent('1 of 2 allowed');
+  expect(
+    screen.queryByRole('button', { name: 'Open Accessibility settings' }),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Open Screen Recording settings' }),
+  );
+  await waitFor(() =>
+    expect(mutation.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ field: 'computer_use.open_screen_recording' }),
+      expect.anything(),
+      expect.any(String),
+    ),
+  );
+  // On in the list but not here: macOS gave it to another copy with the same id.
+  view.rerender(
+    mac(
+      macPermissions({
+        asked: true,
+        accessibility: true,
+        other_copy: '/Applications/Row-Bot.app',
+      }),
+    ),
+  );
+  expect(
+    screen.getByText(/macOS gave it to another copy of Row-Bot/),
+  ).toHaveTextContent('/Applications/Row-Bot.app');
+  // Row-Bot missing from a list: the app, to drag in from Finder.
+  fireEvent.click(screen.getByText('Row-Bot isn’t in the list?'));
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Show Row-Bot in Finder' }),
+  );
+  await waitFor(() =>
+    expect(mutation.execute).toHaveBeenCalledWith(
+      expect.objectContaining({ field: 'computer_use.show_app' }),
+      expect.anything(),
+      expect.any(String),
+    ),
+  );
+  // Windows needs no permissions: no Mac step at all.
+  view.rerender(mac(macPermissions(), 'windows'));
+  expect(
+    screen.queryByRole('heading', { name: 'Allow on this Mac' }),
+  ).toBeNull();
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
+it('ticks each Mac permission as it lands, looking only while it is shown', async () => {
+  vi.useFakeTimers();
+  let hidden = false;
+  const visibility = vi
+    .spyOn(document, 'visibilityState', 'get')
+    .mockImplementation(() => (hidden ? 'hidden' : 'visible'));
+  try {
+    mutation.page = 'system';
+    const computer: SettingsSnapshot['system']['computer_use'] = {
+      ...snapshot.system.computer_use,
+      platform: 'macos',
+      enabled: true,
+      runtime_state: 'permission_missing',
+      mac_permissions: macPermissions({ asked: true }),
+    };
+    let landed = {
+      ...snapshot,
+      system: {
+        ...snapshot.system,
+        computer_use: {
+          ...computer,
+          mac_permissions: macPermissions({ asked: true, accessibility: true }),
+        },
+      },
+    };
+    mutation.refreshSnapshot = vi.fn(async () => landed);
+    function Live() {
+      const [current, setCurrent] = useState(computer);
+      return (
+        <ComputerUseSetup
+          computer={current}
+          mutation={{
+            ...mutation,
+            onSnapshot: (next) => setCurrent(next.system.computer_use),
+          }}
+        />
+      );
+    }
+    render(<Live />);
+    expect(screen.getByRole('status')).toHaveTextContent('0 of 2 allowed');
+    expect(screen.queryByRole('button', { name: 'Check setup' })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 2 allowed');
+    // Hidden, it doesn't look; shown again, it does.
+    hidden = true;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(1);
+    hidden = false;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    landed = {
+      ...landed,
+      system: {
+        ...landed.system,
+        computer_use: {
+          ...computer,
+          mac_permissions: macPermissions({
+            asked: true,
+            accessibility: true,
+            screen_recording: true,
+            restart_needed: true,
+          }),
+        },
+      },
+    };
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('status')).toHaveTextContent('2 of 2 allowed');
+    // Both allowed: nothing left to look for.
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(mutation.refreshSnapshot).toHaveBeenCalledTimes(2);
+  } finally {
+    visibility.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it('restarts Row-Bot to finish Screen Recording, naming the chat that waits', async () => {
+  mutation.page = 'system';
+  const step = (permissions: ReturnType<typeof macPermissions>) => (
+    <ComputerUseSetup
+      computer={{
+        ...snapshot.system.computer_use,
+        platform: 'macos',
+        enabled: true,
+        runtime_state: 'permission_missing',
+        mac_permissions: permissions,
+      }}
+      mutation={mutation}
+      conversationId="chat-waiting"
+    />
+  );
+  const restart = macPermissions({
+    asked: true,
+    accessibility: true,
+    screen_recording: true,
+    restart_needed: true,
+  });
+  // Accessibility still off: the restart waits for it, so the chat can carry on after.
+  const view = render(step({ ...restart, accessibility: false }));
+  expect(
+    screen.queryByRole('button', { name: 'Restart Row-Bot to finish' }),
+  ).toBeNull();
+  view.rerender(step(restart));
+  expect(screen.getByRole('status')).toHaveTextContent('2 of 2 allowed');
+  // Both are in their lists: nothing left to drag in.
+  expect(screen.queryByText('Row-Bot isn’t in the list?')).toBeNull();
+  expect(screen.getByText(/Your chat carries on after it/)).toBeVisible();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Restart Row-Bot to finish' }),
+  );
+  await waitFor(() =>
+    expect(mutation.execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        field: 'computer_use.restart',
+        value: 'chat-waiting',
+      }),
+      expect.anything(),
+      expect.any(String),
+    ),
+  );
+  // Run from source, nothing would start Row-Bot again: the person does.
+  view.rerender(step({ ...restart, can_restart: false }));
+  expect(
+    screen.queryByRole('button', { name: 'Restart Row-Bot to finish' }),
+  ).toBeNull();
+  expect(screen.getByText(/quit it and open it again/)).toBeVisible();
 });
 
 it('says the browser runtime is installed once it is, and offers Install only before', () => {

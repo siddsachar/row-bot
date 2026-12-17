@@ -20,10 +20,6 @@ from row_bot.data_paths import get_row_bot_data_dir
 
 NOTICE_VERSION = 2
 RUNTIME_ID = "cua-driver"
-_MACOS_PRIVACY_URLS = {
-    "accessibility": "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-    "screen_recording": "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-}
 DISCLOSURE_TEXT = (
     "Computer Use is powered by the open-source Cua Driver 0.20.0. Cua telemetry "
     "is enabled upstream by default and sends pseudonymous product analytics to "
@@ -244,6 +240,25 @@ def verify_system_cua() -> CuaReadiness:
     )
 
 
+def _permission_gap(version: str, executable: str, hash_status: str) -> CuaReadiness | None:
+    """On a Mac, the grants this run of Row-Bot lacks: asked for in setup, before any diagnostics."""
+
+    from row_bot.computer_use import mac_grants
+
+    missing = mac_grants.missing_here()
+    if not missing:
+        return None
+    return CuaReadiness(
+        ReadinessCode.PERMISSION_MISSING,
+        "Row-Bot needs your OK in macOS to see and control this Mac.",
+        version,
+        executable,
+        hash_status,
+        remediation="Allow Row-Bot in computer use setup, in Settings › System.",
+        details={"missing": list(missing)},
+    )
+
+
 def readiness(*, enabled: bool | None = None) -> CuaReadiness:
     if enabled is None:
         try:
@@ -297,6 +312,8 @@ def readiness(*, enabled: bool | None = None) -> CuaReadiness:
                 executable=executable,
                 remediation="Run Verify system Cua after reviewing the telemetry warning.",
             )
+        if gap := _permission_gap(system_version, executable, "system-override"):
+            return gap
         if not settings.get("system_cua_doctor_ok"):
             return CuaReadiness(
                 ReadinessCode.DEGRADED,
@@ -352,6 +369,8 @@ def readiness(*, enabled: bool | None = None) -> CuaReadiness:
             remediation="Reinstall Cua Driver to repair it.",
             details={"repair_required": True},
         )
+    if gap := _permission_gap(str(manifest["version"]), executable, "verified"):
+        return gap
     if not installed.get("doctor_ok"):
         return CuaReadiness(
             ReadinessCode.DEGRADED,
@@ -406,20 +425,6 @@ def test_local_computer_use() -> None:
         raise RuntimeError(error.text()) from error
     finally:
         service.forget(thread_id)
-
-
-def open_macos_privacy_settings(permission: str) -> None:
-    """Open one fixed macOS privacy pane after an explicit local action."""
-
-    try:
-        url = _MACOS_PRIVACY_URLS[permission]
-    except KeyError as exc:
-        raise ValueError(f"Unknown macOS privacy permission: {permission}") from exc
-    subprocess.Popen(  # noqa: S603 - fixed executable and fixed deep links
-        ["open", url],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
 
 
 def install_cua_runtime(
@@ -555,7 +560,8 @@ def run_cua_diagnostics() -> CuaReadiness:
     )
     if permission:
         hints = (
-            "Allow Row-Bot in macOS Privacy & Security, then return here and check again."
+            "Turn on Row-Bot in Privacy & Security › Accessibility and Screen Recording, restart Row-Bot, "
+            "then check again."
             if platform.system().lower() == "darwin"
             else "Grant the required screen and control permissions, then check again."
         )

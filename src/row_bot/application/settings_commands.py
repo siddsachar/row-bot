@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -178,6 +179,9 @@ _ACTION_FIELDS = {
     ("system", "computer_use.remove"),
     ("system", "computer_use.open_accessibility"),
     ("system", "computer_use.open_screen_recording"),
+    ("system", "computer_use.ask_permissions"),
+    ("system", "computer_use.show_app"),
+    ("system", "computer_use.restart"),
     ("system", "tunnel.check"),
     ("system", "tunnel.start_main"),
     ("system", "tunnel.stop_main"),
@@ -278,6 +282,7 @@ _LIST_FIELDS = {
 }
 _SAFE_ID = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _OPAQUE_GRANT = re.compile(r"[A-Za-z0-9_-]{32,128}\Z")
+_CONVERSATION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}\Z")
 
 
 class SettingsCommandError(ValueError):
@@ -316,6 +321,10 @@ def _normal_value(page: Any, field: Any, value: Any) -> tuple[str, str, Any, boo
         return page, field, value.strip() if isinstance(value, str) else None, True
     if key in _ENUMS:
         if type(value) is not str or value not in _ENUMS[key]:
+            raise SettingsCommandError("invalid_settings_command")
+    elif key == ("system", "computer_use.restart"):
+        # True, or the chat waiting for computer use, which carries on after the restart.
+        if value is not True and (type(value) is not str or not _CONVERSATION_ID.fullmatch(value)):
             raise SettingsCommandError("invalid_settings_command")
     elif key in _ACTION_FIELDS:
         if value is not True:
@@ -575,6 +584,12 @@ def review_settings_update(
         summary = "Open macOS Accessibility permission settings"
     elif (page, field) == ("system", "computer_use.open_screen_recording"):
         summary = "Open macOS Screen Recording permission settings"
+    elif (page, field) == ("system", "computer_use.ask_permissions"):
+        summary = "Ask macOS for Accessibility and Screen Recording for Row-Bot"
+    elif (page, field) == ("system", "computer_use.show_app"):
+        summary = "Show Row-Bot in Finder, to drag into a macOS permission list"
+    elif (page, field) == ("system", "computer_use.restart"):
+        summary = "Restart Row-Bot so macOS's Screen Recording permission takes effect"
     elif (page, field) == ("system", "computer_use.disclosure_acknowledged"):
         summary = (
             "Accept the reviewed Cua Driver telemetry notice"
@@ -957,6 +972,28 @@ def _design_elevenlabs_voice() -> None:
     save_voice_settings({"elevenlabs_designed_voice": voice_id, "elevenlabs_voice": cloud_speech.DESIGNED_VOICE})
 
 
+def _restart_for_mac_permissions(value: Any) -> dict[str, str]:
+    """Restart Row-Bot for Screen Recording; the chat whose computer use stopped at setup carries on."""
+
+    from row_bot.computer_use import mac_grants
+
+    try:
+        from row_bot.application.client_platform import client_platform_service
+        from row_bot.application.conversation_followups import chat_waiting_for_setup
+
+        conversation_id, revision = chat_waiting_for_setup(
+            client_platform_service, value if isinstance(value, str) else "")
+    except Exception:  # noqa: BLE001 - the restart still finishes the permission
+        _LOG.info("No chat to carry on after the restart for computer use", exc_info=True)
+        conversation_id, revision = "", ""
+    try:
+        mac_grants.restart(conversation_id, revision)
+    except RuntimeError:
+        _LOG.info("Row-Bot couldn't restart itself for the macOS permissions", exc_info=True)
+        raise SettingsCommandError("settings_action_unavailable") from None
+    return {"code": "restarting", "message": "Row-Bot is restarting.", "remediation": ""}
+
+
 def _run_system_action(field: str) -> dict[str, str] | None:
     if field == "browser.install":
         from row_bot.mcp_client.requirements import install_managed_runtime
@@ -998,20 +1035,31 @@ def _run_system_action(field: str) -> dict[str, str] | None:
     if field in {
         "computer_use.open_accessibility",
         "computer_use.open_screen_recording",
+        "computer_use.ask_permissions",
+        "computer_use.show_app",
     }:
-        import platform
-        from row_bot.computer_use.readiness import open_macos_privacy_settings
+        from row_bot.computer_use import mac_grants
 
-        if platform.system().casefold() != "darwin":
+        if not mac_grants.on_mac():
             raise SettingsCommandError("settings_action_unavailable")
-        permission = (
-            "accessibility" if field.endswith("accessibility") else "screen_recording"
-        )
-        open_macos_privacy_settings(permission)
+        try:
+            if field == "computer_use.ask_permissions":
+                mac_grants.ask()
+                return {"code": "asked", "message": "macOS asked for Row-Bot's permissions.",
+                        "remediation": "Turn on Row-Bot in each list macOS opens."}
+            if field == "computer_use.show_app":
+                mac_grants.show_app()
+                return {"code": "opened", "message": "Row-Bot is selected in Finder.",
+                        "remediation": "Drag it into the list in System Settings."}
+            permission = "accessibility" if field.endswith("accessibility") else "screen_recording"
+            mac_grants.open_pane(permission)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            _LOG.warning("A macOS permission action failed: %s", field, exc_info=True)
+            raise SettingsCommandError("settings_action_unavailable") from None
         return {
             "code": "opened",
             "message": f"Opened macOS {'Accessibility' if permission == 'accessibility' else 'Screen Recording'} settings.",
-            "remediation": "Switch on Row-Bot, then run Check setup again.",
+            "remediation": "Turn on Row-Bot in the list.",
         }
     if field in {"tunnel.check", "tunnel.start_main", "tunnel.stop_main"}:
         from row_bot.app_port import get_app_port
@@ -1058,8 +1106,6 @@ def _run_system_action(field: str) -> dict[str, str] | None:
             )
         return
     if field == "logging.open":
-        import subprocess
-
         from row_bot.logging_config import get_log_dir
 
         directory = str(get_log_dir())
@@ -1201,6 +1247,8 @@ def _apply(
         _write_tool_setting(root, "system", "workspace.path", selected)
     elif page == "voice" and (page, field) in _ACTION_FIELDS:
         action_result = _run_voice_action(field)
+    elif (page, field) == ("system", "computer_use.restart"):
+        action_result = _restart_for_mac_permissions(value)
     elif page == "system" and (page, field) in _ACTION_FIELDS:
         action_result = _run_system_action(field)
     elif page == "documents" and (page, field) in _ACTION_FIELDS:

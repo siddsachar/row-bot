@@ -1351,23 +1351,37 @@ def test_managed_cua_removal_is_explicit_and_deduplicated(api, monkeypatch):
 
 def test_macos_privacy_actions_open_only_fixed_local_panes(monkeypatch):
     import platform
+    import subprocess
     from row_bot.application.settings_commands import (
         SettingsCommandError,
         _run_system_action,
     )
-    from row_bot.computer_use import readiness
 
-    calls = []
-    monkeypatch.setattr(readiness, "open_macos_privacy_settings", calls.append)
+    opened = []
+
+    def _open(argv, **_kwargs):
+        opened.append(argv[1])
+        # A macOS whose pane link doesn't open: Privacy & Security itself opens instead.
+        return subprocess.CompletedProcess(argv, 1 if argv[1].endswith("ScreenCapture") else 0)
+
+    monkeypatch.setattr(subprocess, "run", _open)
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     with pytest.raises(SettingsCommandError, match="settings_action_unavailable"):
         _run_system_action("computer_use.open_accessibility")
-    assert calls == []
+    assert opened == []
     monkeypatch.setattr(platform, "system", lambda: "Darwin")
     result = _run_system_action("computer_use.open_accessibility")
     assert result["code"] == "opened"
     _run_system_action("computer_use.open_screen_recording")
-    assert calls == ["accessibility", "screen_recording"]
+    assert opened == [
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+        "x-apple.systempreferences:com.apple.preference.security",
+    ]
+    # Neither opens: the action says it couldn't, nothing half-done.
+    monkeypatch.setattr(subprocess, "run", lambda argv, **_kw: subprocess.CompletedProcess(argv, 1))
+    with pytest.raises(SettingsCommandError, match="settings_action_unavailable"):
+        _run_system_action("computer_use.open_screen_recording")
 
 
 def test_reviewed_main_tunnel_persists_restart_choice_and_reports_webhook_url(
