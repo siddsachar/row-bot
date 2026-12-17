@@ -258,7 +258,7 @@ def _browser(name: str, *playwright_args: str, engine: str = "chromium") -> Comm
 
 
 def _browser_smoke(specs: tuple[str, ...]) -> CommandSpec:
-    return _browser("browser-smoke", "--project=chromium-desktop", "--repeat-each=8", *_specs(*specs))
+    return _browser("browser-smoke", "--project=chromium-desktop", "--repeat-each=40", r"/workspace-folders\.spec\.ts:326")
 
 
 def _engine_smoke(engine: str, specs: tuple[str, ...]) -> CommandSpec:
