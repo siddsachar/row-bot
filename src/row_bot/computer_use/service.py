@@ -469,13 +469,15 @@ class ComputerUseService:
             return
         if session.state == "working" and words:
             session.words = words
-        words = words or (session.words if session.state == "working" else "") or f"Row-Bot is using {window.app}"
+        # The pill says the name people know (Cua's list of apps calls Notepad "Notepad.exe" on Windows).
+        app = re.sub(r"\.(?:exe|app)$", "", window.app, flags=re.IGNORECASE) or window.app
+        words = words or (session.words if session.state == "working" else "") or f"Row-Bot is using {app}"
         if session.bar is not None:
             session.bar.show(words, window.bounds)
         mark = session.shot.to_screen(*session.mark) if session.mark and session.shot else None
         state = ("thinking" if session.state == "working" and session.thinking
                  else _PRESENCE_STATES.get(session.state, "acting"))
-        self._publish(presence.state(state, conversation_id=session.thread_id, label=words, app=window.app,
+        self._publish(presence.state(state, conversation_id=session.thread_id, label=words, app=app,
                                      rect=window.bounds, mark=mark, busy=_busy(session.shot, window)))
 
     def _think(self, session: _Session, thinking: bool) -> None:
