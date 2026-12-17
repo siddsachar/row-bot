@@ -1194,6 +1194,47 @@ it('shows only the facts that exist under Today, each opening its tab', async ()
   expect(handlers.onOpenTab).toHaveBeenLastCalledWith('monitor');
 });
 
+it('says an expired account sign-in once, in Needs you, not again among the warnings (H1)', async () => {
+  const google = fix({
+    kind: 'reconnect_account',
+    href: '/settings/apps/google',
+    target: 'google',
+    name: 'Google',
+  });
+  show({
+    loadAttention: attention(
+      problem({
+        id: 'app:builtin:account:google',
+        title: 'Sign in to Google',
+        detail: 'The saved sign-in no longer works. Sign in again.',
+        place: 'mcp',
+        fix: null,
+      }),
+    ),
+    loadHealth: health(
+      check({
+        id: 'gmail-oauth',
+        name: 'Gmail OAuth',
+        status: 'warn',
+        detail: 'Token expired',
+        fix: google,
+      }),
+      check({
+        id: 'calendar-oauth',
+        name: 'Calendar OAuth',
+        status: 'warn',
+        detail: 'Token expired',
+        fix: google,
+      }),
+      check({ id: 'search', name: 'Search', status: 'warn', detail: 'Slow' }),
+    ),
+  });
+  expect(await screen.findByText('Sign in to Google')).toBeVisible();
+  const today = await screen.findByRole('list', { name: 'Today' });
+  await within(today).findByText('Search: Slow');
+  expect(within(today).queryByText(/OAuth|more warning/)).toBeNull();
+});
+
 it('names the one agent at work and leaves out memories saved before this week', async () => {
   show({
     conversations: [

@@ -4,9 +4,9 @@
   said no to) to ``workflow_finished``, which queues it in ``proactive.db``. The run's own warning goes out
   at once as it always did; the moment is for later, at a break two hours on, and only if the workflow
   hasn't completed a run since.
-- **Sign-ins**: Monitor's kept checks (they run on their own schedule). A sign-in that stops working (its
-  check warns that it expired or fails) becomes one moment for its account; the first pass only remembers
-  where things stand.
+- **Sign-ins**: Monitor's kept checks (they run on their own schedule). A sign-in check that turns to an
+  error becomes one moment; the first pass only remembers where things stand. An account set up in Apps
+  (Google, Outlook, X) is left to Needs you, which already lists it once.
 """
 from __future__ import annotations
 
@@ -22,8 +22,6 @@ from row_bot.proactive.watchers import Watcher
 FAILED = frozenset({"failed", "unsure"})
 LATER_SECONDS = 2 * 3600
 QUEUE_KEPT = 50
-# Monitor's statuses for a sign-in that stopped working: an expired one warns, a refused one fails.
-_BROKEN = frozenset({"warn", "error"})
 
 
 def workflow_finished(task: dict, run_id: str, status: str, notice: str, *, now: float | None = None) -> None:
@@ -99,12 +97,10 @@ class SignInWatcher(Watcher):
 
     @staticmethod
     def _sign_in(check: dict[str, Any]) -> bool:
-        return (check.get("fix") or {}).get("kind") == "reconnect_account"
-
-    @staticmethod
-    def _account(check: dict[str, Any]) -> str:
-        """The account a check's sign-in belongs to: Gmail's and Calendar's checks are both Google's."""
-        return str((check.get("fix") or {}).get("target") or check["id"])
+        # An account set up in Apps (Google, Outlook, X) already needs the person in Needs you, once per
+        # account; a moment as well would say it twice (H1). Its watchers pause until it is signed in again.
+        fix = check.get("fix") or {}
+        return fix.get("kind") == "reconnect_account" and not str(fix.get("href") or "").startswith("/settings/apps/")
 
     def scan(self, cursor: dict[str, Any], now: float) -> tuple[list[Candidate], dict[str, Any]]:
         before: dict[str, str] | None = cursor.get("status")
@@ -112,25 +108,18 @@ class SignInWatcher(Watcher):
         status = {str(check["id"]): str(check["status"]) for check in checks}
         found: list[Candidate] = []
         if before is not None:
-            # An expired sign-in warns and a refused one fails: either needs the person, once per account
-            # (H1), and only when it newly stopped working.
-            broken: dict[str, list[dict[str, Any]]] = {}
             for check in checks:
-                if self._sign_in(check) and check["status"] in _BROKEN:
-                    broken.setdefault(self._account(check), []).append(check)
-            for account, failed in broken.items():
-                if any(before.get(str(check["id"])) in _BROKEN for check in failed):
+                if check["status"] != "error" or before.get(check["id"]) == "error" or not self._sign_in(check):
                     continue
-                name = str((failed[0].get("fix") or {}).get("name") or failed[0]["name"])
                 found.append(Candidate(
-                    kind="change", key=f"sign_in:{account}:{int(now)}", title=f"{name} needs you to sign in again",
-                    summary=f"Monitor's check of {failed[0]['name']} failed: {failed[0].get('detail', '')}",
-                    evidence=tuple(Evidence("check", str(check["id"]), str(check["name"]), "monitor",
-                                            seen=str(check["status"])) for check in failed),
-                    topic=name, expires_at=now + 3 * 86400,
+                    kind="change", key=f"sign_in:{check['id']}:{int(now)}", title=f"{check['name']} needs you to sign in again",
+                    summary=f"Monitor's check of {check['name']} failed: {check.get('detail', '')}",
+                    evidence=(Evidence("check", str(check["id"]), str(check["name"]), "monitor", seen="error"),),
+                    topic=str(check["name"]), expires_at=now + 3 * 86400,
                     actions=({"id": "open_fix", "label": "Sign in"},)))
         return found, {"status": status}
 
     def recheck(self, moment: dict[str, Any], now: float) -> bool | None:
-        ids = {evidence["id"] for evidence in moment["evidence"]}
-        return any(item["id"] in ids and item["status"] in _BROKEN for item in self.monitor.checks())
+        evidence = moment["evidence"][0]
+        check = next((item for item in self.monitor.checks() if item["id"] == evidence["id"]), None)
+        return check is not None and check["status"] == "error"

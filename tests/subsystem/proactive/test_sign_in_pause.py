@@ -119,51 +119,66 @@ def test_microsoft_not_answering_is_not_a_lapsed_sign_in(monkeypatch):
     assert not account_tokens.lapsed("microsoft")
 
 
-def _checks(status: dict[str, str]):
-    google = {"kind": "reconnect_account", "target": "google", "name": "Google"}
-    return lambda: [
-        {
-            "id": "gmail-oauth",
-            "name": "Gmail OAuth",
-            "status": status["gmail"],
-            "detail": "Token expired",
-            "fix": google,
-        },
-        {
-            "id": "calendar-oauth",
-            "name": "Calendar OAuth",
-            "status": status["calendar"],
-            "detail": "Token expired",
-            "fix": google,
-        },
-    ]
+def _monitor(statuses: dict[str, str]):
+    """Monitor's kept checks as the sign-in watcher reads them, each with the fix Monitor gives it."""
+    from row_bot.application.client_diagnosis import fix_for_check
+
+    def checks():
+        found = []
+        for check_id, (name, status) in statuses.items():
+            entry = {"name": name, "status": status, "detail": "Token expired"}
+            found.append({"id": check_id, **entry, "fix": fix_for_check(check_id, entry)})
+        return found
+
+    return SimpleNamespace(checks=checks)
 
 
-def test_an_expired_google_sign_in_is_one_needs_you_moment_not_one_per_app(proactive):
-    status = {"gmail": "ok", "calendar": "ok"}
-    watcher = SignInWatcher(SimpleNamespace(checks=_checks(status)))
+def test_an_expired_account_sign_in_is_its_needs_you_item_and_not_a_moment(
+    monkeypatch, proactive
+):
+    import json
+
+    import row_bot.integrations.facts  # noqa: F401  (Needs you reads the apps it has loaded)
+    from row_bot.application import client_monitor
+    from row_bot.integrations import builtin
+
+    # Google's access ran out and there is nothing to renew it.
+    expired = json.dumps(
+        {
+            "token": "fixture-access",
+            "client_id": "fixture-client",
+            "scopes": list(account_tokens.GOOGLE_SCOPES),
+            "expiry": "2026-11-01T00:00:00+00:00",
+        }
+    )
+    client = json.dumps(
+        {
+            "installed": {
+                "client_id": "123456789012-fixture.apps.googleusercontent.com",
+                "client_secret": "fixture-not-a-secret",
+            }
+        }
+    )
+    saved = {"google": expired, "google_client": client}
+    monkeypatch.setattr(account_tokens, "_text", saved.get)
+    monkeypatch.setattr(account_tokens, "_CHECKS", {})
+    monkeypatch.setattr(builtin, "_tool_on", lambda tool: tool in {"gmail", "calendar"})
+
+    builtin.rows()  # The apps' snapshot, as the running app keeps it.
+    problems = client_monitor.read_attention(include_update=False)["problems"]
+    assert [problem["title"] for problem in problems].count("Sign in to Google") == 1
+
+    statuses = {
+        "gmail-oauth": ("Gmail OAuth", "ok"),
+        "calendar-oauth": ("Calendar OAuth", "ok"),
+    }
+    watcher = SignInWatcher(_monitor(statuses))
     found, cursor = watcher.scan({}, MONDAY_NOON)
-    assert found == []
-
-    status.update(gmail="warn", calendar="warn")  # Monitor: "Token expired".
+    statuses.update(
+        {
+            "gmail-oauth": ("Gmail OAuth", "error"),
+            "calendar-oauth": ("Calendar OAuth", "error"),
+        }
+    )
     found, cursor = watcher.scan(cursor, MONDAY_NOON + 900)
-    assert [candidate.title for candidate in found] == [
-        "Google needs you to sign in again"
-    ]
-    assert (
-        watcher.recheck({"evidence": [found[0].evidence[0].view()]}, MONDAY_NOON + 900)
-        is True
-    )
-
-    status["calendar"] = "error"  # Still broken, now refused: not news.
-    found, cursor = watcher.scan(cursor, MONDAY_NOON + 1800)
-    assert found == []
-
-    status.update(gmail="ok", calendar="ok")  # Signed in again: the moment is stale.
-    assert (
-        watcher.recheck(
-            {"evidence": [{"id": "gmail-oauth"}, {"id": "calendar-oauth"}]},
-            MONDAY_NOON + 2700,
-        )
-        is False
-    )
+    assert found == []  # Needs you already says it, once.
