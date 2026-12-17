@@ -426,14 +426,10 @@ describe('controller-lifetime Buddy commands', () => {
       onSettings: vi.fn(),
     };
     const first = render(<BuddyPanel {...props} />);
-    expect(
-      screen.getByRole('button', { name: 'Refresh original Buddy command' }),
-    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeVisible();
     first.unmount();
     render(<BuddyPanel {...props} />);
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Refresh original Buddy command' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
     await waitFor(() =>
       expect(screen.getByText('Buddy is ready.')).toBeVisible(),
     );

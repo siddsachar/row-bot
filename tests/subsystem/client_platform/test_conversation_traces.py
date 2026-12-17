@@ -490,7 +490,12 @@ def test_a_call_the_model_must_send_again_is_public_as_a_quiet_correction_never_
     ('Clicked at 412,88 (Edit).\nNotepad.exe · "notes.txt - Notepad" · screenshot 1280×800\nControls: [1] Edit …',
      'Clicked "Edit" in Notepad'),
     ('Paused 3 s while the person used the computer. Pressed Ctrl+A.\nNotepad.exe · "notes.txt" · screenshot 9×9',
-     "Pressed Ctrl+A in Notepad"),
+     "Paused 3 s while the person used the computer. Pressed Ctrl+A in Notepad"),
+    ("Approval: allowed by your rule: Notepad\nTyped 12 characters.\nNotepad.exe · \"notes.txt\" · screenshot 9×9",
+     "Approval: allowed by your rule: Notepad\nTyped 12 characters in Notepad"),
+    ("Paused 4 s while the person used the computer. Nothing was done for this call; this is the window now: take "
+     "your next step from it, not from your last picture.\nNotepad.exe · \"notes.txt\" · screenshot 9×9",
+     "Paused 4 s while the person used the computer. Nothing was done for this call;"),
     ("Opened Notepad.\nNotepad.exe · \"Untitled\" · screenshot 9×9\nControls: none listed; aim by the picture.",
      "Opened Notepad"),
     ("They are still using it, so nothing was done for this call. Call computer again to go on once they stop.",

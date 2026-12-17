@@ -9512,7 +9512,7 @@ class BuddyHatchReview(WireModel):
     config_revision: str = Field(max_length=128)
     image_model: str | None = Field(max_length=256)
     video_model: str | None = Field(max_length=256)
-    provider_calls: int = Field(ge=0, le=7)
+    provider_calls: int = Field(ge=0, le=16)
     nonce: str = Field(min_length=1, max_length=128)
 
 
@@ -9524,8 +9524,9 @@ class BuddyHatchResult(WireModel):
     stage: str = Field(max_length=80)
     pack_id: str | None = Field(max_length=128)
     selected: bool
-    completed_clips: int = Field(ge=0, le=7)
-    total_clips: int = Field(ge=0, le=7)
+    # Painted images: a full hatch makes living_hatch.FULL_STEPS (nine since the painted mouths).
+    completed_clips: int = Field(ge=0, le=16)
+    total_clips: int = Field(ge=0, le=16)
     code: str = Field(max_length=80)
     retained_copy: bool
     has_still: bool
