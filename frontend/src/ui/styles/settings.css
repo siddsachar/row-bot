@@ -3962,6 +3962,16 @@ a.settings-row-open:hover {
   margin-inline-start: 3px;
   vertical-align: -1px;
 }
+.connect-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-13);
+}
+.connect-check > input {
+  margin-top: 3px;
+}
 .connect-copy {
   display: flex;
   flex-wrap: wrap;
@@ -5137,6 +5147,31 @@ a.settings-row-open:hover {
   white-space: normal;
 }
 
+/* A document's details: its note, then label–value pairs in the card's small text (S5 review). */
+.settings-page-content .settings-document-detail {
+  display: grid;
+  gap: 4px;
+  padding: 2px 0 4px;
+  color: var(--text-secondary);
+  font-size: var(--type-size-metadata);
+}
+.settings-page-content .settings-document-detail p {
+  margin: 0;
+}
+.settings-page-content .settings-document-detail dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin: 0;
+}
+.settings-page-content .settings-document-detail dt {
+  color: var(--text-muted);
+}
+.settings-page-content .settings-document-detail dd {
+  margin: 0 12px 0 0;
+  color: var(--text-primary);
+}
+
 /* Models (B229): the four jobs share one row; the catalog lists below. */
 .settings-page-content .settings-job-row > .settings-row-control {
   flex-wrap: nowrap;
@@ -5561,6 +5596,11 @@ button.settings-mcp-server-name:hover {
 .settings-account-guide .connect-sheet {
   padding: 4px 16px 16px 62px;
 }
+/* A field to fill in a set-up guide reads as editable, not as the near-identical
+   disabled grey of the sunken surface. */
+.connect-sheet .input:not(:disabled) {
+  background: var(--surface-raised);
+}
 /* A chat app's connect steps in their card (audit #8): one step per
    hairline-divided block, its control in place. */
 .settings-channel-connect .connect-sheet {
@@ -5578,6 +5618,34 @@ button.settings-mcp-server-name:hover {
 .settings-channel-line {
   margin: 0;
   padding: 12px 16px;
+}
+/* What a channel carries: a sentence under its heading, not a right-hand note. */
+.settings-channel-connect .settings-group-head > p {
+  flex-basis: 100%;
+  text-align: start;
+}
+/* A saved field's or a save's status: small, with its icon (S1). */
+.settings-field-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+}
+.settings-field-status > svg {
+  flex: none;
+  margin-top: 1px;
+}
+.settings-field-status[data-tone='success'] > svg {
+  color: var(--status-success-text);
+}
+.settings-field-status[data-tone='warning'] > svg {
+  color: var(--status-warning-text);
+}
+.settings-field-status[data-tone='danger'] > svg {
+  color: var(--status-danger-text);
 }
 .settings-account-guide .connect-steps > li + li {
   padding-top: 10px;
@@ -6260,6 +6328,12 @@ ul.sandbox-items-said {
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background: var(--surface-raised);
+}
+/* Add's list of ways is its own card: one border, not a box in a box. */
+.local-model-settings-add:has(> .local-ways) {
+  padding: 0;
+  border: 0;
+  background: none;
 }
 
 /* Appearance: a colour dot in each Colour theme option. */

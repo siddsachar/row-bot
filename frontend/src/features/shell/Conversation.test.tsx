@@ -1595,11 +1595,11 @@ it('drops a send the server refused because a message waits, and offers Send now
     'A message is waiting to be sent. Send it now, or discard it first.',
   );
   // Refused before anything ran: no claim blocks the composer, no pending
-  // "awaiting confirmation" bubble, no check button.
+  // "sending" bubble, no check button.
   expect(commandReceipts.read(key)).toBeNull();
   expect(
     screen.queryByRole('article', {
-      name: 'You message awaiting confirmation',
+      name: 'You message, sending',
     }),
   ).toBeNull();
   expect(screen.queryByRole('button', { name: 'Check message' })).toBeNull();
@@ -2149,6 +2149,73 @@ it('takes what was sent out of the composer as soon as Row-Bot has it, before th
   expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
   await act(async () => refreshed());
   expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
+});
+
+it('takes the sent text out of the composer with its bubble, and says it is still sending only after a while', async () => {
+  // Launch clips, 14 Dec: while a busy local model took 2.4 s to accept a
+  // send, the text sat both in an "Awaiting confirmation" bubble and in the
+  // composer, which read as a stuck or doubled send.
+  idleConversation();
+  mock.intent.mockImplementation(() => new Promise(() => {}));
+  await act(async () => conversation());
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    });
+    const bubble = screen.getByRole('article', {
+      name: 'You message, sending',
+    });
+    expect(bubble).toHaveTextContent('Original queued draft');
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
+    expect(within(bubble).queryByText('Sending…')).toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(within(bubble).getByText('Sending…')).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('says a send it could not confirm is not confirmed yet, its text back in the composer', async () => {
+  idleConversation();
+  mock.intent.mockImplementation(() => {
+    throw new TypeError('lost response');
+  });
+  await act(async () => conversation());
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  const bubble = screen.getByRole('article', { name: 'You message, sending' });
+  expect(within(bubble).getByText('Not confirmed yet')).toBeVisible();
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Original queued draft',
+  );
+});
+
+it('puts a refused send back in the composer, ahead of what was typed since', async () => {
+  idleConversation();
+  let refuse!: () => void;
+  mock.intent.mockImplementation(
+    () =>
+      new Promise((_resolve, reject) => {
+        refuse = () => reject({ code: 'queue_pending', status: 409 });
+      }),
+  );
+  await act(async () => conversation());
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  });
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
+  await act(async () => {
+    mock.setDraft('conversation-a', { text: 'and one more', attachments: [] });
+  });
+  await act(async () => refuse());
+  expect(mock.drafts.get('conversation-a')?.text).toBe(
+    'Original queued draft\n\nand one more',
+  );
+  expect(screen.getByRole('alert')).toBeVisible();
 });
 
 it('sends a message Entered while the chat is still opening once it has opened, never dropping it (R2)', async () => {
@@ -2870,6 +2937,7 @@ it('persists ordinary submit identity before dispatch and recovers a lost respon
   expect(mock.intent).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   rendered.unmount();
+  mock.setDraft.mockClear();
   mock.drafts.set('conversation-a', {
     text: 'Edited current draft',
     attachments: [],
@@ -2912,12 +2980,12 @@ it('keeps the admitted user row visible until the exact durable row is observed'
   });
   const submissionId = mock.intent.mock.calls[0][2].submission_id;
   expect(
-    screen.getByRole('article', { name: 'You message awaiting confirmation' }),
+    screen.getByRole('article', { name: 'You message, sending' }),
   ).toHaveTextContent('Original queued draft');
 
   rendered.rerender(<Conversation onPanel={vi.fn()} />);
   expect(
-    screen.getByRole('article', { name: 'You message awaiting confirmation' }),
+    screen.getByRole('article', { name: 'You message, sending' }),
   ).toBeVisible();
 
   mock.state.projection = {
@@ -2936,7 +3004,7 @@ it('keeps the admitted user row visible until the exact durable row is observed'
   });
   expect(
     screen.queryByRole('article', {
-      name: 'You message awaiting confirmation',
+      name: 'You message, sending',
     }),
   ).not.toBeInTheDocument();
   expect(screen.getAllByRole('article', { name: 'You message' })).toHaveLength(
@@ -2979,6 +3047,7 @@ it('fences a late submit result and protects B draft after switching away from A
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   });
   const saved = commandReceipts.read(key)!;
+  mock.setDraft.mockClear(); // Sending took the text out of A's composer.
   mock.drafts.set('conversation-a', { text: 'A edited', attachments: [] });
   await mock.selectConversation('conversation-b');
   mock.drafts.set('conversation-b', { text: 'B draft', attachments: [] });

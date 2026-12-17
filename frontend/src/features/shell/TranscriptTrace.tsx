@@ -481,6 +481,18 @@ export type LiveActivity = {
   startedAt?: number;
   /** Answer text is streaming: it is newer than any tool or reasoning event. */
   answering?: boolean;
+  /** The chat's model runs on this computer (or the user's own server). */
+  local?: boolean;
+};
+
+/**
+ * A local model's silent first wait (launch P1-6): it may be loading into
+ * memory or reading a long prompt, and nothing reports which yet, so the line
+ * says only what is true of both.
+ */
+const LOCAL_WAIT = {
+  text: 'Waiting for the model…',
+  said: 'Waiting for the model',
 };
 
 function useElapsed(startedAt: number | undefined, active: boolean) {
@@ -595,6 +607,11 @@ export default function TranscriptTrace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
   const elapsed = useElapsed(thinking ? phase.start : live?.startedAt, running);
+  // Before a local model's first word or thought, say it waits on the model.
+  const silent =
+    running && Boolean(live?.local) && !live?.thinking && !steps.length
+      ? LOCAL_WAIT
+      : null;
   const durations = steps.map(stepDuration);
   const measured =
     !running && steps.length && durations.every((value) => value !== null)
@@ -661,11 +678,13 @@ export default function TranscriptTrace({
                   .join(' · ')
               : running && live?.writing
                 ? `${live.writing}…`
-                : running && (live?.thinking || !steps.length)
-                  ? 'Thinking…'
-                  : running
-                    ? `Working · ${summary.total} ${summary.total === 1 ? 'tool' : 'tools'} so far`
-                    : activityLabel(summary);
+                : silent
+                  ? silent.text
+                  : running && (live?.thinking || !steps.length)
+                    ? 'Thinking…'
+                    : running
+                      ? `Working · ${summary.total} ${summary.total === 1 ? 'tool' : 'tools'} so far`
+                      : activityLabel(summary);
   // Screen readers hear the state change, never the ticking seconds.
   const announcement = !live
     ? ''
@@ -685,11 +704,13 @@ export default function TranscriptTrace({
                   : stepVerb(current.canonical_name, 'pending')
                 : answering
                   ? 'Answering'
-                  : running
-                    ? live.thinking || !steps.length
-                      ? 'Thinking'
-                      : 'Working'
-                    : '';
+                  : silent
+                    ? silent.said
+                    : running
+                      ? live.thinking || !steps.length
+                        ? 'Thinking'
+                        : 'Working'
+                      : '';
   // A finished turn that used Row-Bot's browser offers its pane, as the live step did (U16).
   const usedBrowser =
     offerBrowser &&

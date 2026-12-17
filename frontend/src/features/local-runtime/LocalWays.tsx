@@ -62,6 +62,7 @@ export default function LocalWays({
   open,
   onOpen,
   lead = false,
+  leaveOut = [],
 }: {
   /** Ollama's own steps (install, start, pull), shown under its row. */
   ollama?: ReactNode;
@@ -76,6 +77,8 @@ export default function LocalWays({
   onOpen?: (id: Way['id'] | null) => void;
   /** Nothing runs here yet: Row-Bot's download comes first, open (P1-3). */
   lead?: boolean;
+  /** Ways already connected here, so not offered again (S7). */
+  leaveOut?: readonly Way['id'][];
 }) {
   // Row-Bot in its own Docker container can't run a model itself.
   const inDocker = useInDocker();
@@ -94,14 +97,15 @@ export default function LocalWays({
   const back = from ? `&from=${from}` : '';
   const formLink = (profile: string) =>
     `/settings/models?add=custom-endpoint&type=${profile}${back}`;
+  const offered = LOCAL_WAYS.filter((way) => !leaveOut.includes(way.id));
   return (
     <ul className="local-ways" aria-label="Ways to run models on this computer">
       {(leading
         ? [
-            ...LOCAL_WAYS.filter((way) => way.id === 'row_bot'),
-            ...LOCAL_WAYS.filter((way) => way.id !== 'row_bot'),
+            ...offered.filter((way) => way.id === 'row_bot'),
+            ...offered.filter((way) => way.id !== 'row_bot'),
           ]
-        : LOCAL_WAYS
+        : offered
       ).map((way) => {
         const status =
           way.id === 'ollama'
@@ -138,7 +142,10 @@ export default function LocalWays({
                     ? 'Not in Docker: Row-Bot can’t run a model inside its container. Connect a model server by its address instead.'
                     : way.line}
                 </span>
-                {status && !notHere && <small>{status}</small>}
+                {/* Open, the download's own fact line says the same (#1432 review). */}
+                {status && !notHere && !(expanded && way.id === 'row_bot') && (
+                  <small>{status}</small>
+                )}
               </span>
               <span className="local-way-actions">
                 {way.site && (
