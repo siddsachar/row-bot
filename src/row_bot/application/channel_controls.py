@@ -9,9 +9,11 @@ configuration, credential, and pairing owners.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 import hashlib
 import json
+import logging
 import re
 import sys
 import time
@@ -20,6 +22,7 @@ from uuid import UUID
 
 from row_bot.runtime import admissions
 
+logger = logging.getLogger(__name__)
 
 _CHANNEL_ID = re.compile(r"[a-z0-9][a-z0-9_.-]{0,127}")
 _OPERATIONS = frozenset({"configure", "start", "stop", "pair", "revoke", "test", "reset"})
@@ -209,12 +212,29 @@ def _field_status(
         external = status.get("externally_managed") is True
         configured = status.get("configured")
         configured = configured if type(configured) is bool else None
+        checked = (
+            _safe_call(lambda: config_owner.get(channel.name, _checked_key(key)), None)
+            if config_owner is not None and configured and fingerprint
+            else None
+        )
         return (
             {
                 **common,
                 "configured": configured,
                 "source": source,
                 "fingerprint": fingerprint,
+                # What the service said this secret reaches when it was saved, while it is still that secret.
+                "checked_as": (
+                    _bounded_text(checked.get("checked_as"), 200) or None
+                    if type(checked) is dict and checked.get("fingerprint") == fingerprint
+                    else None
+                ),
+                # A link built from that secret for the person's next step (Discord's invite).
+                "checked_link": (
+                    _setup_link_text(checked.get("link"))
+                    if type(checked) is dict and checked.get("fingerprint") == fingerprint
+                    else None
+                ),
                 "externally_managed": external,
                 "writable": (
                     not getattr(channel, "passive_only", False)
@@ -777,6 +797,41 @@ def review_channel_command(
     )[0]
 
 
+def _checked_key(key: str) -> str:
+    """Where a channel's config keeps what its service said a saved secret reaches."""
+    return f"_checked_{key}"
+
+
+def _setup_link_text(value: Any) -> str | None:
+    """A channel's setup link, only as an https address of bounded length."""
+    return value if type(value) is str and value.startswith("https://") and len(value) <= 2000 else None
+
+
+def _setup_link(channel: Any, key: str, value: str) -> str | None:
+    """The link the channel builds from a secret being saved (no network call), or None."""
+    builder = getattr(channel, "setup_link", None)
+    return _setup_link_text(_safe_call(lambda: builder(key, value), None)) if callable(builder) else None
+
+
+async def _check_secret(channel: Any, key: str, value: str) -> tuple[str | None, str | None]:
+    """The channel's own check of a secret being saved (its one network call, on Save): ``(code, detail)``.
+    A refused secret is ``channel_secret_rejected`` with why; one the service couldn't check is saved
+    unchecked; a working one names what it reaches."""
+    checker = getattr(channel, "check_secret", None)
+    if not callable(checker):
+        return None, None
+    from row_bot.channels.base import ChannelSecretRejected
+
+    try:
+        found = await asyncio.to_thread(checker, key, value)
+    except ChannelSecretRejected as refused:
+        return "channel_secret_rejected", _bounded_text(str(refused), 300) or None
+    except Exception as error:
+        logger.info("A %s secret was saved unchecked (%s)", channel.name, type(error).__name__)
+        return "channel_secret_unchecked", None
+    return None, (_bounded_text(found, 200) or None) if type(found) is str else None
+
+
 def _public_receipt(value: dict[str, Any]) -> dict[str, Any]:
     return {key: item for key, item in value.items() if not key.startswith("_")}
 
@@ -881,6 +936,7 @@ async def execute_channel_command(
 
     channel = _channel(owners[0], channel_id)
     code: str | None = None
+    detail: str | None = None
     pairing_code: str | None = None
     try:
         authority()
@@ -889,17 +945,39 @@ async def execute_channel_command(
                 if owners[3] is None:
                     raise ChannelControlError("action_unavailable")
                 env_key = getattr(field, "env_key", "")
+                field_key = getattr(field, "key", "")
+                checked: dict[str, str | None] | None = None
                 if normalized is None:
                     owners[3].delete_channel_secret(channel_id, env_key)
                 else:
-                    owners[3].set_channel_secret(channel_id, env_key, normalized)
+                    code, detail = await _check_secret(channel, field_key, normalized)
+                    if code != "channel_secret_rejected":
+                        owners[3].set_channel_secret(channel_id, env_key, normalized)
+                        status = _safe_call(lambda: owners[3].channel_secret_status(channel_id, env_key), {})
+                        fingerprint = status.get("fingerprint") if type(status) is dict else None
+                        link = _setup_link(channel, field_key, normalized)
+                        if (detail or link) and type(fingerprint) is str and fingerprint:
+                            checked = {"fingerprint": fingerprint, "checked_as": detail, "link": link}
+                # What the service said a secret reaches is kept with it, and forgotten with it.
+                if (
+                    owners[1] is not None
+                    and code != "channel_secret_rejected"
+                    and (checked or _safe_call(lambda: owners[1].get(channel_id, _checked_key(field_key)), None))
+                ):
+                    owners[1].set(channel_id, _checked_key(field_key), checked)
             else:
                 if owners[1] is None:
                     raise ChannelControlError("action_unavailable")
                 owners[1].set(channel_id, getattr(field, "key", ""), normalized)
             _safe_call(owners[0].clear_agent_cache_if_loaded, None)
         elif operation == "start":
-            started = await channel.start()
+            from row_bot.channels.base import ChannelStartRefused
+
+            try:
+                started = await channel.start()
+            except ChannelStartRefused as refused:
+                # The service said why, as the person's fix (Discord's Message Content intent, say).
+                started, detail = False, _bounded_text(str(refused), 300) or None
             if started is not True:
                 code = "channel_start_failed"
             elif owners[1] is not None:
@@ -974,6 +1052,7 @@ async def execute_channel_command(
             ),
             "operation": operation,
             "code": code,
+            "detail": detail,
             **({"pairing_code": pairing_code} if pairing_code is not None else {}),
         }
         return _public_receipt(admissions.complete_command(owner_id, key, result))

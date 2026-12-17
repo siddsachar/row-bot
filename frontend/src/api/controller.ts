@@ -3093,6 +3093,9 @@ export class ClientController {
   /** The out-of-memory notice is read (U8): gone until the next such restart. */
   dismissMemoryNotice = () =>
     this.query(() => this.transport.dismissMemoryNotice?.());
+  /** A workflow's failed run leaves Needs you until a newer run needs the person. */
+  dismissWorkflowFailure = (taskId: string) =>
+    this.query(() => this.transport.dismissWorkflowFailure?.(taskId));
   /** Library › Media (5.3.1 B3). */
   media = (filter: { query?: string; kind?: string }, signal?: AbortSignal) =>
     this.query(() => this.transport.media?.(filter, signal));

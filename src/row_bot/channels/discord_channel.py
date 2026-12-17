@@ -5,15 +5,11 @@ Discord bot using discord.py with Gateway Intents (WebSocket).
 
 Setup:
     1. Go to https://discord.com/developers/applications → **New Application**
-    2. Under **Bot**, click **Add Bot** → copy the **Bot Token**
-    3. Enable **Privileged Gateway Intents**:
-       ``MESSAGE CONTENT``, ``SERVER MEMBERS`` (optional)
-    4. Under **OAuth2 → URL Generator**, select scopes ``bot`` +
-       permissions: ``Send Messages``, ``Attach Files``, ``Read Message History``,
-       ``Add Reactions``, ``Use Slash Commands``
-    5. Use the generated URL to invite the bot to your server
-    6. Paste the **Bot Token** in Settings › Apps › Discord
-    7. (Optional) Set your Discord User ID for DM-only access control
+    2. Under **Bot**, turn on **Message Content Intent**, choose **Reset Token** and copy it
+    3. Paste the **Bot Token** in Settings › Apps › Discord
+    4. Row-Bot builds the invite link from the token (its first part is the application ID), with the bot and
+       slash-command scopes and the permissions it uses (``INVITE_PERMISSIONS``); open it to add the bot
+    5. (Optional) Set your Discord User ID for DM-only access control
 
 Required keys (stored via api_keys):
     DISCORD_BOT_TOKEN  – Bot token from Developer Portal
@@ -23,6 +19,8 @@ Required keys (stored via api_keys):
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import logging
 import queue
 import threading
@@ -31,7 +29,13 @@ from pathlib import Path
 from typing import Any
 
 from row_bot.channels.agent_output import break_before_tool
-from row_bot.channels.base import Channel, ChannelCapabilities, ConfigField
+from row_bot.channels.base import (
+    Channel,
+    ChannelCapabilities,
+    ChannelSecretRejected,
+    ChannelStartRefused,
+    ConfigField,
+)
 from row_bot.channels.auth_store import get_channel_secret
 from row_bot.channels import commands as ch_commands
 from row_bot.channels import auth as ch_auth
@@ -60,6 +64,7 @@ _client = None                          # discord.Client
 _running = False
 _bot_loop: asyncio.AbstractEventLoop | None = None
 _bot_thread: threading.Thread | None = None
+_start_refusal = ""                     # why Discord refused the last start, said as its fix
 _pending_interrupts: dict[str, dict] = {}   # context_key -> interrupt_data
 _interrupt_by_message: dict[int, str] = {}   # approval message id -> context_key
 _interrupt_by_channel: dict[int, str] = {}   # channel_id -> latest context_key
@@ -75,6 +80,49 @@ DISCORD_MAX_LEN = 2000  # Discord message character limit
 # ──────────────────────────────────────────────────────────────────────
 def _get_bot_token() -> str:
     return get_channel_secret("discord", "DISCORD_BOT_TOKEN")
+
+
+# What the bot asks for when it is invited: Send Messages, Attach Files, Read Message History, Add Reactions,
+# Create Public Threads and Send Messages in Threads (a mention opens a thread, replies continue it).
+INVITE_PERMISSIONS = (1 << 6) | (1 << 11) | (1 << 15) | (1 << 16) | (1 << 35) | (1 << 38)
+
+_INTENT_FIX = (
+    "Discord refused the Message Content intent. In the developer portal, open your app's Bot page, turn on "
+    "Message Content Intent, save, then connect again."
+)
+_TOKEN_FIX = "Discord didn't accept this bot token. On your app's Bot page choose Reset Token, then paste the new one."
+
+
+def application_id(token: str) -> str | None:
+    """The application a bot token belongs to: its first part is the bot's ID, which is the application's.
+    None when it isn't shaped like a bot token."""
+    parts = token.strip().split(".")
+    if len(parts) != 3 or not all(parts):
+        return None
+    try:
+        decoded = base64.urlsafe_b64decode(parts[0] + "=" * (-len(parts[0]) % 4)).decode("ascii")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    return decoded if decoded.isdigit() and 15 <= len(decoded) <= 21 else None
+
+
+def invite_url(app_id: str) -> str:
+    """Discord's page that adds the bot to a server the person picks, with the permissions Row-Bot uses."""
+    return (
+        f"https://discord.com/oauth2/authorize?client_id={app_id}"
+        f"&scope=bot+applications.commands&permissions={INVITE_PERMISSIONS}"
+    )
+
+
+def _refusal_fix(exc: BaseException) -> str:
+    """Discord's refusal to start, said as what fixes it; empty for anything else."""
+    import discord
+
+    if isinstance(exc, discord.errors.PrivilegedIntentsRequired):
+        return _INTENT_FIX
+    if isinstance(exc, discord.errors.LoginFailure):
+        return _TOKEN_FIX
+    return ""
 
 
 def _get_allowed_user_id() -> int | None:
@@ -530,7 +578,7 @@ class DiscordStreamTransport:
 
     async def send_typing(self) -> None:
         try:
-            await self.channel.trigger_typing()
+            await self.channel.typing()  # discord.py 2 has no trigger_typing(); awaiting typing() shows it once (S18).
         except Exception:
             pass
 
@@ -1575,7 +1623,7 @@ async def _process_message(client, message, is_mention: bool = False) -> None:
     except Exception:
         pass
     try:
-        await channel.trigger_typing()
+        await channel.typing()
     except Exception:
         pass
 
@@ -1672,8 +1720,9 @@ async def _process_message(client, message, is_mention: bool = False) -> None:
 # Bot lifecycle
 # ──────────────────────────────────────────────────────────────────────
 async def start_bot() -> bool:
-    """Start the Discord bot."""
-    global _client, _running, _bot_loop, _bot_thread
+    """Start the Discord bot. Raises ``ChannelStartRefused`` when Discord refuses it for a reason the person
+    can fix (the Message Content intent off, or a token it doesn't accept)."""
+    global _client, _running, _bot_loop, _bot_thread, _start_refusal
 
     if _running:
         log.info("Discord bot already running")
@@ -1697,6 +1746,7 @@ async def start_bot() -> bool:
         # A permission granted since the last start gets a fresh try.
         _thread_creation_failed.clear()
         _thread_fallback_logged.clear()
+        _start_refusal = ""
 
         @client.event
         async def on_ready():
@@ -1712,7 +1762,7 @@ async def start_bot() -> bool:
         _client = client
 
         def _run():
-            global _bot_loop
+            global _bot_loop, _start_refusal
             loop = asyncio.new_event_loop()
             _bot_loop = loop
             asyncio.set_event_loop(loop)
@@ -1727,6 +1777,7 @@ async def start_bot() -> bool:
             except asyncio.CancelledError:
                 pass
             except Exception as exc:
+                _start_refusal = _refusal_fix(exc)
                 log.error("Discord bot error: %s", exc)
             finally:
                 try:
@@ -1745,6 +1796,8 @@ async def start_bot() -> bool:
         for _ in range(30):
             if _running:
                 return True
+            if _start_refusal:
+                raise ChannelStartRefused(_start_refusal)
             await asyncio.sleep(0.5)
 
         if not _running:
@@ -1753,6 +1806,8 @@ async def start_bot() -> bool:
 
         return True
 
+    except ChannelStartRefused:
+        raise
     except ImportError:
         log.error("discord.py not installed. Run: pip install discord.py")
         return False
@@ -1814,15 +1869,11 @@ class DiscordChannel(Channel):
             "### Quick Setup\n"
             "1. Go to [discord.com/developers](https://discord.com/developers/applications) "
             "→ **New Application**\n"
-            "2. Under **Bot**, click **Add Bot** → copy the **Bot Token**\n"
-            "3. Enable **Privileged Gateway Intents**: `MESSAGE CONTENT`\n"
-            "4. **OAuth2 → URL Generator** → scopes: `bot` → "
-            "permissions: Send Messages, Attach Files, "
-            "Read Message History, Add Reactions, "
-            "Create Public Threads, Send Messages in Threads\n"
-            "5. Use the URL to invite the bot to your server\n"
-            "6. Paste the **Bot Token** below and click **Save**\n"
-            "7. Click **▶️ Start Bot**\n\n"
+            "2. Under **Bot**, turn on **Message Content Intent**, then **Reset Token** and copy it\n"
+            "3. Paste the **Bot Token** below and save it\n"
+            "4. Open **Invite the bot**: Row-Bot builds the link with every permission it uses, "
+            "including the thread ones\n"
+            "5. Connect\n\n"
             "In a server, mention the bot to start a conversation: it opens a "
             "thread for it, and replies there continue it. Without the thread "
             "permissions, a channel keeps one conversation; send `/new` to "
@@ -1853,7 +1904,7 @@ class DiscordChannel(Channel):
                 field_type="password",
                 storage="env",
                 env_key="DISCORD_BOT_TOKEN",
-                help_text="From the Discord Developer Portal, under Bot.",
+                help_text="From your app's Bot page in the Discord developer portal.",
             ),
             ConfigField(
                 key="user_id",
@@ -1864,6 +1915,18 @@ class DiscordChannel(Channel):
                 help_text="Lets Row-Bot recognise you straight away. Or pair by sending the bot a direct message.",
             ),
         ]
+
+    def check_secret(self, key: str, value: str) -> str | None:
+        # No network: a bot token's shape says whether it is one; Discord checks it when the bot connects.
+        if key == "bot_token" and application_id(value) is None:
+            raise ChannelSecretRejected(
+                "That isn't shaped like a Discord bot token. On your app's Bot page choose Reset Token and copy it."
+            )
+        return None
+
+    def setup_link(self, key: str, value: str) -> str | None:
+        app_id = application_id(value) if key == "bot_token" else None
+        return invite_url(app_id) if app_id else None
 
     async def start(self) -> bool:
         return await start_bot()

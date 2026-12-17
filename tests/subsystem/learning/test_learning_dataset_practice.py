@@ -26,9 +26,10 @@ pytestmark = [pytest.mark.subsystem]
 HOUR = 3600.0
 NIGHT = "2027-01-16"
 #: This fixture's rows as ``main`` compiles them without L4b (``eee0e479c``, the 16 GB recipe), captured and in
-#: the serving shape. The serving digest names its rendering: the same rows as "serving-v2" since L-1.
+#: the serving shape. The serving digest names its rendering: the same rows as "serving-v2" since L-1, with
+#: tool_search's reply as served (its "next" line since 5.5.2).
 ROWS_BEFORE = {"captured": "431a67b52af853bcbff6ea2da990cecf7374adf59a8c49fc8aee3c9dceb42641",
-               "serving": "1594636fc2bbe446f2e66ae44901aac7a98c00b4dbf37da0b9515431345e9e71"}
+               "serving": "0ebd3a3170f08c0fa22ae806dc8be1c476b886c34402b85f5ac35c37bb13dd1f"}
 MANIFEST_KEYS = {"format", "version", "id", "sha256", "recipe", "max_seq_length", "measured", "examples", "validation",
                  "historical", "rendering", "derived", "derived_ids", "left_out", "providers", "terms_note",
                  "corrections_waiting", "paths_made_relative", "first_at", "last_at", "conversations", "example_ids",
