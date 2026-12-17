@@ -238,10 +238,86 @@ it('says what a saved Slack token reaches, and a token Slack refused stops Conne
   expect(
     input.closest('.stack')?.querySelector('.settings-field-status'),
   ).toHaveTextContent(/Slack didn’t accept this bot token/);
+  // While it is refused, its hint gives way to the refusal and Connect waits:
+  // the refused value can't be sent again as it is.
+  expect(screen.queryByText('Saved securely')).not.toBeInTheDocument();
+  const connect = screen.getByRole('button', {
+    name: 'Connect Synthetic Slack',
+  });
+  expect(connect).toBeDisabled();
+  fireEvent.click(connect);
+  expect(props.execute).toHaveBeenCalledTimes(1);
   fireEvent.change(input, { target: { value: 'xoxb-private-again' } });
   expect(
     screen.queryByText(/Slack didn’t accept this bot token/),
   ).not.toBeInTheDocument();
+  expect(screen.getByText('Saved securely')).toBeVisible();
+  expect(connect).toBeEnabled();
+});
+
+function discord(link: string | null) {
+  return {
+    ...page,
+    items: [
+      {
+        ...page.items[0],
+        channel_id: 'discord',
+        display_name: 'Synthetic Discord',
+        fields: [
+          {
+            ...page.items[0].fields[0],
+            configured: link !== null,
+            checked_link: link,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+async function openDiscord() {
+  const disclosure = await screen.findByLabelText('Synthetic Discord channel');
+  fireEvent.click(disclosure.querySelector('summary')!);
+}
+
+it('builds Discord’s invite from the saved token, and says how to fix a refused start under Connect (S2)', async () => {
+  const invite =
+    'https://discord.com/oauth2/authorize?client_id=123456789012345678&scope=bot+applications.commands&permissions=309237745728';
+  const props = options();
+  props.load.mockResolvedValue(discord(null));
+  const first = render(<ChannelSettings {...props} />);
+  await openDiscord();
+  // No token yet: no link to open, and it says where the link comes from.
+  expect(
+    await screen.findByText('Save the token first, and the link appears here.'),
+  ).toBeVisible();
+  expect(screen.queryByRole('link', { name: /Invite the bot/ })).toBeNull();
+  first.unmount();
+
+  const saved = options();
+  saved.load.mockResolvedValue(discord(invite));
+  saved.execute.mockImplementation(async (command) => ({
+    command_id: command.command_id,
+    status: 'completed',
+    operation: command.payload.operation,
+    code: 'channel_start_failed',
+    detail:
+      "Discord refused the Message Content intent. In the developer portal, open your app's Bot page, turn on Message Content Intent, save, then connect again.",
+    channel: discord(invite).items[0],
+  }));
+  render(<ChannelSettings {...saved} />);
+  await openDiscord();
+  expect(
+    await screen.findByRole('link', { name: /Invite the bot/ }),
+  ).toHaveAttribute('href', invite);
+  expect(
+    screen.queryByText('Save the token first, and the link appears here.'),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Connect Synthetic Discord' }),
+  );
+  const note = await screen.findByText(/refused the Message Content intent/);
+  expect(note.closest('p')).toHaveAttribute('data-tone', 'danger');
 });
 
 it('connects in one click: saves the write-only token, then starts (audit #3)', async () => {
