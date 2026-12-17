@@ -608,6 +608,10 @@ it('says when Google ended a Testing client’s sign-in, and opens the guide (G1
     );
   expect(screen.queryByRole('button', { name: 'Reconnect Google' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Check Google' })).toBeNull();
+  // Signing in again leads only once step 2 has a new client.
+  expect(
+    screen.getByRole('button', { name: 'Sign in with Google' }),
+  ).not.toHaveClass('primary');
   expect(
     screen.getByRole('button', { name: 'Disconnect Google' }),
   ).toBeVisible();

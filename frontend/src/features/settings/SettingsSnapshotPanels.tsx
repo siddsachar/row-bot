@@ -5149,6 +5149,9 @@ function GoogleAccount({
     auth?.snapshot?.sign_in_blocker === 'redirect_not_listed';
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
+  // A client saved here this visit: after an ended Testing sign-in, signing
+  // in leads only once step 2 has a new client (the fix comes first).
+  const [newClient, setNewClient] = useState(false);
   // Google lets the person untick Gmail or Calendar: the one left out.
   const missing = !signedIn(state)
     ? ''
@@ -5249,6 +5252,7 @@ function GoogleAccount({
               onSubmit={(event) => {
                 event.preventDefault();
                 auth.saveGoogleClient(clientId, clientSecret);
+                setNewClient(true);
                 setClientSecret('');
               }}
             >
@@ -5288,7 +5292,10 @@ function GoogleAccount({
                 <span className="muted">or use a client file you have</span>
                 <SignInFileButton
                   disabled={auth.locked}
-                  onFile={auth.importFile}
+                  onFile={(file) => {
+                    if (file) setNewClient(true);
+                    auth.importFile(file);
+                  }}
                 />
               </div>
             </form>
@@ -5303,7 +5310,7 @@ function GoogleAccount({
             (auth.canSignIn ? (
               <div className="action-cluster">
                 <Button
-                  variant="primary"
+                  variant={ended && !newClient ? undefined : 'primary'}
                   className="small"
                   disabled={auth.locked || !configured}
                   onClick={auth.start}
