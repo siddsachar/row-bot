@@ -190,7 +190,8 @@ def _refuse_child_model_switch() -> None:
 def _resolve_chat_model(value: str) -> tuple[str, bool]:
     """(ref, starred): a Brain model the person named, starred or not, from a provider that is connected and
     whose catalog lists it as able to use tools; else refused with why."""
-    from row_bot.providers.selection import resolve_catalog_model_selection
+    from row_bot.providers.selection import (AmbiguousModelSelectionError, ModelSelectionError,
+                                             resolve_catalog_model_selection)
 
     if not value.strip():
         raise SettingRefused("No model was given. Choose one of the pinned Brain models (row_bot_status 'model').")
@@ -200,7 +201,9 @@ def _resolve_chat_model(value: str) -> tuple[str, bool]:
     except Exception as starred_error:
         try:
             found = resolve_catalog_model_selection(value, surface="chat", require_agent_ready=True)
-        except Exception:  # Not anywhere: the pinned choices are what the person can pick from.
+        except AmbiguousModelSelectionError as ambiguous:  # More than one provider lists it: it names each ref.
+            raise SettingRefused(f"{ambiguous} Ask the person which they mean, then use its full ref.") from None
+        except ModelSelectionError:  # Not anywhere: the pinned choices are what the person can pick from.
             raise SettingRefused(str(starred_error)) from None
         if found.source == "provider_ref":  # Not in any provider's catalog.
             raise SettingRefused(str(starred_error)) from None

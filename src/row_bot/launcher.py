@@ -4069,6 +4069,10 @@ def _restore_from(source_dir: Path, data_dir: Path, pre_restore: Path) -> int:
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=f"Launch {APP_DISPLAY_NAME}")
+    from row_bot.version import __version__
+
+    # Printed during parsing: nothing is loaded, logged or written first.
+    parser.add_argument("--version", action="version", version=f"{APP_DISPLAY_NAME} {__version__}")
     subparsers = parser.add_subparsers(dest="command")
     from row_bot.access.cli import add_remote_access_subcommands
 

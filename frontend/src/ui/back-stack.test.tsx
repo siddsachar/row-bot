@@ -133,6 +133,30 @@ it('gives the entry back when an open sheet unmounts (the window outgrew the pho
   }
 });
 
+it('never steps back once the page is being left, so the navigation that leaves it still loads', async () => {
+  const go = vi.spyOn(window.history, 'go');
+  try {
+    const user = userEvent.setup();
+    const { unmount } = render(<Sheet />);
+    await user.click(screen.getByRole('button', { name: 'Open workflow' }));
+    const sheet = entry();
+    // Leaving the page closes its client, and with it the open sheet.
+    window.dispatchEvent(
+      new PageTransitionEvent('pagehide', { persisted: false }),
+    );
+    unmount();
+    await landed();
+    expect(go).not.toHaveBeenCalled();
+    expect(entry()).toBe(sheet);
+  } finally {
+    window.dispatchEvent(
+      new PageTransitionEvent('pageshow', { persisted: true }),
+    );
+    await landed();
+    go.mockRestore();
+  }
+});
+
 it('lets a navigation from an open sheet take its step: Back from there returns to the page', async () => {
   const go = vi.spyOn(window.history, 'go');
   const url = window.location.href;
