@@ -44,6 +44,7 @@ export type ChannelFieldStatus = {
   fingerprint: string;
   /** What the service said a saved secret reaches ("@row_bot in Acme"), when it was saved (S1). */
   checked_as?: string | null;
+  checked_link?: string | null;
   externally_managed: boolean;
   writable: boolean;
   /** A switch's current value (toggle fields only). */
@@ -643,6 +644,11 @@ export default function ChannelSettings({
             text: receipt.detail ?? 'That wasn’t accepted. Copy it again.',
             tone: 'danger',
           };
+        // A start the service refused says why under Connect (S2).
+        const startKey = `${attempt.command.payload.channel_id}:start`;
+        delete notes[startKey];
+        if (receipt.code === 'channel_start_failed' && receipt.detail)
+          notes[startKey] = { text: receipt.detail, tone: 'danger' };
         if (fieldKey && receipt.code === 'channel_secret_unchecked')
           notes[draftKey] = {
             text: 'Saved in your keychain · Row-Bot couldn’t reach the service to check it',
@@ -657,7 +663,9 @@ export default function ChannelSettings({
           message: refused
             ? ''
             : receipt.code === 'channel_start_failed'
-              ? 'The adapter reported that it did not start. Review its configuration.'
+              ? receipt.detail
+                ? ''
+                : 'The adapter reported that it did not start. Review its configuration.'
               : receipt.code === 'channel_secret_unchecked'
                 ? ''
                 : attempt.command.payload.operation === 'test'
@@ -820,6 +828,20 @@ export default function ChannelSettings({
             </label>
           ),
         };
+      if (step.linkFrom) {
+        // Built by Row-Bot from the saved value (Discord's invite, S2).
+        const href = fields.get(step.linkFrom)?.checked_link;
+        return {
+          id: `guide-${index}`,
+          text: step.text,
+          link: href ? { href, label: 'Invite the bot' } : undefined,
+          children: href ? undefined : (
+            <p className="settings-help">
+              Save the token first, and the link appears here.
+            </p>
+          ),
+        };
+      }
       return {
         id: `guide-${index}`,
         text: step.text,
@@ -878,39 +900,44 @@ export default function ChannelSettings({
         `Connect ${channel.display_name}: Row-Bot saves what you entered and starts it. It starts again with Row-Bot until you stop it.`,
       done: running && !changes,
       children: (
-        <div
-          className="actions"
-          role="group"
-          aria-label={`${channel.display_name} lifecycle`}
-        >
-          {(!running || changes) && (
-            <Button
-              variant="primary"
-              // A channel not set up yet can't start until its fields are
-              // saved, so what was entered is enough to connect it.
-              disabled={
-                locked ||
-                (!changes &&
-                  (running ||
-                    channel.availability.lifecycle !== 'available' ||
-                    channel.configured !== true))
-              }
-              onClick={() => void connect(channel)}
-            >
-              {running ? 'Save changes' : `Connect ${channel.display_name}`}
-            </Button>
-          )}
-          {more.length > 0 && (
-            <Menu
-              label={`More for ${channel.display_name}`}
-              actions={more}
-              disabled={locked}
-              iconOnly
-              variant="ghost"
-              className="icon-action icon-action-sm"
-            >
-              <MoreHorizontal size={16} aria-hidden />
-            </Menu>
+        <div className="stack">
+          <div
+            className="actions"
+            role="group"
+            aria-label={`${channel.display_name} lifecycle`}
+          >
+            {(!running || changes) && (
+              <Button
+                variant="primary"
+                // A channel not set up yet can't start until its fields are
+                // saved, so what was entered is enough to connect it.
+                disabled={
+                  locked ||
+                  (!changes &&
+                    (running ||
+                      channel.availability.lifecycle !== 'available' ||
+                      channel.configured !== true))
+                }
+                onClick={() => void connect(channel)}
+              >
+                {running ? 'Save changes' : `Connect ${channel.display_name}`}
+              </Button>
+            )}
+            {more.length > 0 && (
+              <Menu
+                label={`More for ${channel.display_name}`}
+                actions={more}
+                disabled={locked}
+                iconOnly
+                variant="ghost"
+                className="icon-action icon-action-sm"
+              >
+                <MoreHorizontal size={16} aria-hidden />
+              </Menu>
+            )}
+          </div>
+          {state.notes[`${channel.channel_id}:start`] && (
+            <FieldStatus note={state.notes[`${channel.channel_id}:start`]} />
           )}
         </div>
       ),
