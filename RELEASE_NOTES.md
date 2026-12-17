@@ -24,8 +24,8 @@ find. 5.5.2 arrives through background updates.
   at once.
 - **"Show me where"** - ask how or where to do something yourself and Row-Bot marks it on screen with numbered steps:
   circles, boxes, arrows and labels. It clicks and types nothing. Show again walks the steps from the first.
-- **Talk from the pet** - the microphone in Buddy's bubble starts Row-Bot Voice in Buddy's chat. On a Mac, hold
-  Control + Option + Space, Control + Shift + Space or F13 to talk, with no permission needed.
+- **Talk from the pet** - the microphone in Buddy's bubble starts Row-Bot Voice in Buddy's chat. On a Mac, with push
+  to talk on, hold Control + Option + Space, Control + Shift + Space or F13 to talk. It needs no permission.
 - **Buddy steps aside** - Row-Bot's clicks pass through the desktop pet, and the pet hops clear of where Row-Bot is
   about to click. On Windows it hides while another app has the whole screen.
 - **The same ring in Row-Bot's browser** - the Browser pane rings the control Row-Bot is about to use, on the desktop,
@@ -44,9 +44,9 @@ find. 5.5.2 arrives through background updates.
 - **Typing and drawing that really happen on Windows** - drags are real mouse drags now, so drawing in apps like Paint
   works, and typing goes in as real keys while the app is in front. Row-Bot reads a field back after typing it. It
   says so when the words aren't there, instead of saying it's done. (#1490)
-- **Nothing lands in the wrong window** - before a drag or a click, Row-Bot checks that the app is the window under
-  the pointer. If another window is in the way, it stops and names it. Typing stops at once if another window takes
-  the keyboard.
+- **Nothing lands in the wrong window** - before a mouse click or a drag, Row-Bot checks that the app is the window
+  under the pointer. If another window is in the way, it stops and names it. Typing stops at once if another window
+  takes the keyboard.
 - **Menus and dialogs** - computer use follows a menu or dialog that opens, such as Save As, and a window that closes
   is reported as closed, not as an error. (#1473)
 - **Easier permissions on a Mac** - setup has a new step, Allow on this Mac. One button asks macOS for both
