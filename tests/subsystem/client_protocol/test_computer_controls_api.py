@@ -37,7 +37,7 @@ def computer(service, monkeypatch):  # After the app's data folder is set.
     made = ComputerUseService(
         client_factory=lambda: CuaClient("cua-driver", transport_factory=lambda *_args: desktop),
         bar_factory=FakeBar, stop_turn=lambda _thread: None,
-        window_display=desktop.window_display, cursor_position=desktop.cursor_position,
+        window_display=desktop.window_display, cursor_position=desktop.cursor_position, real_input=desktop,
     )
     monkeypatch.setattr(module, "_SERVICE", made)
     yield made

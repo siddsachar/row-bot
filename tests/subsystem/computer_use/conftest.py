@@ -227,7 +227,7 @@ def computer(tmp_path, monkeypatch, desktop: FakeDesktop, stopped_turns: list[st
         bar_factory=FakeBar,
         stop_turn=stopped_turns.append,
         window_display=desktop.window_display,
-        cursor_position=desktop.cursor_position,
+        cursor_position=desktop.cursor_position, real_input=desktop,
         clock=clock,
         wait=clock.wait,
         spawn=clock.spawn,

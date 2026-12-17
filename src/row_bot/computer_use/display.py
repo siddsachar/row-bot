@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import logging
 import sys
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -119,6 +120,192 @@ def main_display_size() -> tuple[float, float] | None:
             return None
         return (float(bounds.width), float(bounds.height)) if bounds.width > 0 and bounds.height > 0 else None
     return None
+
+
+def window_at(x: float, y: float) -> tuple[int, int] | None:
+    """The top-level window real mouse input at a screen point (physical pixels) lands in, and its process id.
+
+    Windows skips a window that lets clicks through (a click-through overlay), as the mouse does. None off
+    Windows, or when Windows doesn't say.
+    """
+
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        with _physical():
+            user32 = ctypes.WinDLL("user32")  # Its own function objects: their types touch no other caller.
+            user32.WindowFromPoint.restype = wintypes.HWND
+            user32.WindowFromPoint.argtypes = [wintypes.POINT]
+            user32.GetAncestor.restype = wintypes.HWND
+            user32.GetAncestor.argtypes = [wintypes.HWND, ctypes.c_uint]
+            hit = user32.WindowFromPoint(wintypes.POINT(round(x), round(y)))
+            root = user32.GetAncestor(hit, 2) if hit else None  # GA_ROOT
+            if not root:
+                return None
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+            user32.GetWindowThreadProcessId(root, ctypes.byref(pid))
+    except (AttributeError, OSError):
+        return None
+    return int(root), int(pid.value)
+
+
+def foreground() -> tuple[int, int, int] | None:
+    """The foreground window (its top-level window), its process id and the window that has the keyboard focus
+    in it (0 when Windows doesn't say), or None off Windows."""
+
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        user32 = ctypes.WinDLL("user32")
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetAncestor.restype = wintypes.HWND
+        user32.GetAncestor.argtypes = [wintypes.HWND, ctypes.c_uint]
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        window = user32.GetForegroundWindow()
+        root = user32.GetAncestor(window, 2) if window else None  # GA_ROOT
+        if not root:
+            return None
+        pid = wintypes.DWORD()
+        thread = user32.GetWindowThreadProcessId(root, ctypes.byref(pid))
+
+        class _GuiThreadInfo(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwndActive", wintypes.HWND),
+                        ("hwndFocus", wintypes.HWND), ("hwndCapture", wintypes.HWND),
+                        ("hwndMenuOwner", wintypes.HWND), ("hwndMoveSize", wintypes.HWND),
+                        ("hwndCaret", wintypes.HWND), ("rcCaret", wintypes.RECT)]
+
+        info = _GuiThreadInfo(cbSize=ctypes.sizeof(_GuiThreadInfo))
+        focus = int(info.hwndFocus or 0) if user32.GetGUIThreadInfo(thread, ctypes.byref(info)) else 0
+    except (AttributeError, OSError):
+        return None
+    return int(root), int(pid.value), focus
+
+
+# SendInput: real input, as a hand on the mouse and keyboard gives it (the Stop bar knows it as injected).
+_MOVE, _LEFT_DOWN, _LEFT_UP, _ABSOLUTE, _VIRTUAL_DESK = 0x0001, 0x0002, 0x0004, 0x8000, 0x4000
+_KEY_UP, _UNICODE = 0x0002, 0x0004
+_VK_RETURN, _VK_TAB = 0x0D, 0x09
+# Moves between a drag's press and release, and the time between them: an app that draws from the pointer's
+# path (Paint's canvas) sees a stroke, which a press and a release alone, or posted messages, don't make.
+DRAG_STEPS = 20
+DRAG_STEP_SECONDS = 0.015
+# Characters go in batches; before each, the caller checks that the same field still has the keyboard (and
+# that the person hasn't pressed Stop): real keys go to whatever is in front.
+CHARACTERS_PER_BATCH = 16
+
+
+def _send(events: list[tuple[str, tuple[int, ...]]]) -> bool:
+    """Send ``("mouse", (dx, dy, flags))`` and ``("key", (vk, scan, flags))`` events; True when Windows took all."""
+
+    import ctypes
+    from ctypes import wintypes
+
+    class _Mouse(ctypes.Structure):
+        _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                    ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+    class _Key(ctypes.Structure):
+        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+    class _Union(ctypes.Union):
+        _fields_ = [("mi", _Mouse), ("ki", _Key)]
+
+    class _Input(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("u", _Union)]
+
+    batch = (_Input * len(events))()
+    for item, (kind, values) in zip(batch, events):
+        if kind == "mouse":
+            item.type, item.u.mi = 0, _Mouse(values[0], values[1], 0, values[2], 0, 0)
+        else:
+            item.type, item.u.ki = 1, _Key(values[0], values[1], values[2], 0, 0)
+    user32 = ctypes.WinDLL("user32")
+    user32.SendInput.argtypes = [ctypes.c_uint, ctypes.c_void_p, ctypes.c_int]
+    return user32.SendInput(len(events), batch, ctypes.sizeof(_Input)) == len(events)
+
+
+def drag(start: tuple[float, float], end: tuple[float, float], before_press: Callable[[], bool] = lambda: True,
+         sleep: Callable[[float], None] = time.sleep) -> str:
+    """A real left-button drag between screen points (physical pixels): the pointer to the start, press, move
+    there in steps, release. ``"done"`` when Windows took every event, ``"not_pressed"`` when *before_press*
+    (asked with the pointer at the start) said no, else ``"refused"`` (and off Windows)."""
+
+    if sys.platform != "win32":
+        return "refused"
+    try:
+        with _physical() as user32:
+            left, top = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)  # the virtual screen
+            width, height = max(user32.GetSystemMetrics(78), 2), max(user32.GetSystemMetrics(79), 2)
+
+            def mouse(point: tuple[float, float], flags: int) -> list[tuple[str, tuple[int, ...]]]:
+                x = round((point[0] - left) * 65535 / (width - 1))
+                y = round((point[1] - top) * 65535 / (height - 1))
+                return [("mouse", (x, y, flags | _MOVE | _ABSOLUTE | _VIRTUAL_DESK))]
+
+            if not _send(mouse(start, 0)):
+                return "refused"
+            if not before_press():
+                return "not_pressed"
+            if not _send(mouse(start, _LEFT_DOWN)):
+                return "refused"
+            took = True
+            for step in range(1, DRAG_STEPS + 1):
+                sleep(DRAG_STEP_SECONDS)
+                fraction = step / DRAG_STEPS
+                took = _send(mouse((start[0] + (end[0] - start[0]) * fraction,
+                                    start[1] + (end[1] - start[1]) * fraction), 0)) and took
+            # The button always goes up, so a refused move never leaves it held.
+            return "done" if _send(mouse(end, _LEFT_UP)) and took else "refused"
+    except (AttributeError, OSError):
+        logger.debug("Windows didn't take a drag", exc_info=True)
+        return "refused"
+
+
+def typed_characters(text: str) -> str:
+    """The characters real typing sends: a line break of any kind is one Enter."""
+
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def type_text(text: str, before_batch: Callable[[], bool] = lambda: True,
+              sleep: Callable[[float], None] = time.sleep) -> int:
+    """Type *text* with real keyboard input into the window in front: each character as itself (Unicode), a
+    line break as Enter and a tab as Tab, ``CHARACTERS_PER_BATCH`` at a time, each batch only when
+    *before_batch* says yes. How many characters of ``typed_characters(text)`` Windows took (0 off Windows)."""
+
+    if sys.platform != "win32":
+        return 0
+    characters = typed_characters(text)
+    done = 0
+    try:
+        while done < len(characters):
+            if not before_batch():
+                return done
+            batch = characters[done:done + CHARACTERS_PER_BATCH]
+            events: list[tuple[str, tuple[int, ...]]] = []
+            for character in batch:
+                vk = {"\n": _VK_RETURN, "\t": _VK_TAB}.get(character)
+                if vk is not None:
+                    events += [("key", (vk, 0, 0)), ("key", (vk, 0, _KEY_UP))]
+                    continue
+                encoded = character.encode("utf-16-le")
+                for unit in (int.from_bytes(encoded[at:at + 2], "little") for at in range(0, len(encoded), 2)):
+                    events += [("key", (0, unit, _UNICODE)), ("key", (0, unit, _UNICODE | _KEY_UP))]
+            if not _send(events):
+                return done
+            done += len(batch)
+            sleep(0.01)
+    except (AttributeError, OSError):
+        logger.debug("Windows didn't take typing", exc_info=True)
+    return done
 
 
 def cursor_position() -> tuple[int, int] | None:

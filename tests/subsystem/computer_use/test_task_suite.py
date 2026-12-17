@@ -169,6 +169,130 @@ def test_a_click_that_lands_away_from_its_aim_says_so_and_not_that_it_clicked(tu
     assert clicked.endswith("Fix: Take a screenshot to see what happened before going on.")
 
 
+def _notepad_text(turn: Turn, desktop) -> tuple[int, int]:
+    """Where Notepad's text is in the latest picture (a document isn't in the controls list)."""
+
+    window = desktop.window(701)
+    return turn.service.latest().from_screen(*window.screen_point(window.control("Text editor").centre()))
+
+
+def test_typing_says_what_the_field_shows_not_only_that_keys_were_sent(turn, desktop):
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+    turn.call("click", x=x, y=y)
+    assert turn.call("type", text="1 2 3").splitlines()[0] == "Typed 5 characters."
+
+    # The app took the keys wrongly (raw characters to a XAML editor): Cua still says it typed them.
+    desktop.garble = lambda text: text.replace(" ", "")[::2]
+    garbled = turn.call("type", text=" 4 5 6 7 8 9")
+    assert garbled.startswith("Error: Typed 12 characters, but the field shows something else")
+    assert garbled.endswith("Fix: Take a screenshot to see what the field holds, then put it right before going on.")
+
+    # A window that shows no field with its words: Row-Bot can't tell, and says so.
+    desktop.garble = None
+    turn.call("screenshot", app="Calculator")
+    unread = turn.call("type", text="7")
+    assert unread.splitlines()[0] == ("Typed 1 characters. Row-Bot couldn't read the field back, so check the "
+                                      "picture to see that the words are there.")
+
+
+def test_real_mouse_input_never_lands_in_a_window_over_the_app(turn, desktop):
+    from tests.fixtures.fake_desktop import FakeWindow
+
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    calculator = desktop.window(801)
+    # An always-on-top window over Notepad's text and Calculator's Seven.
+    over = FakeWindow(pid=7001, window_id=990, process="Teams.exe", title="Call", bounds=(150, 250, 1400, 400))
+    desktop.windows.append(over)
+    desktop.apps[7001] = "Teams"
+    desktop.overlays.append((over.window_id, over.pid, over.bounds))
+    x, y = _notepad_text(turn, desktop)
+
+    refused = [turn.call("drag", x=x, y=y, to_x=x + 100, to_y=y + 60), turn.call("click", x=x, y=y),
+               turn.call("double_click", x=x, y=y)]
+
+    for result in refused:
+        assert result.startswith("Error: A Teams window is over that point, in front of Notepad, so the mouse would "
+                                 "land on it. Nothing was done.")
+    assert desktop.inputs == []
+    # Below the window in the way, the same drag goes through.
+    assert turn.call("drag", x=x, y=y + 200, to_x=x + 100, to_y=y + 260).startswith("Dragged from")
+    # A button is invoked through UI Automation, not the mouse: the window over it doesn't matter.
+    seven = turn.call("screenshot", app="Calculator")
+    assert calculator.screen_point(calculator.control("Seven").centre())[1] < 650
+    assert click(turn, seven, "Seven").startswith("Clicked")
+
+
+def test_a_drag_is_real_mouse_input_and_done_only_when_the_pointer_ends_where_it_aimed(turn, desktop):
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+
+    assert turn.call("drag", x=x, y=y, to_x=x + 100, to_y=y + 60).startswith(f"Dragged from {x},{y} to ")
+    drag = desktop.inputs[-1]
+    assert (drag["kind"], drag["window_id"], drag["delivery"]) == ("drag", 701, "real")
+    assert "drag" not in [name for name, _args in desktop.calls]  # Not Cua's drag, which Paint never sees.
+
+    desktop.pointer_drift = (40, 0)  # The pointer ended somewhere else: the drag isn't said to be done.
+    moved = turn.call("drag", x=x, y=y, to_x=x + 100, to_y=y + 60)
+    assert moved.startswith("Error: Windows didn't take the whole drag: the pointer ended at ")
+    assert "Dragged" not in moved
+
+
+def test_typing_is_real_keys_into_the_app_in_front_and_a_terminal_keeps_the_drivers_typing(turn, desktop):
+    turn.mode = "full"
+    mail = turn.call("screenshot", app="Mail")
+    click(turn, mail, "Email address")
+    assert turn.call("type", text="me@example.com").splitlines()[0] == "Typed 14 characters."
+    assert desktop.inputs[-1] == {"kind": "type", "window_id": 601, "delivery": "real"}
+    assert desktop.window(601).control("Email address").value == "me@example.com"
+
+    # Another window took the front since: no real keys go to it; Cua types into the app's window.
+    desktop.foreground = lambda: (999, 9999)
+    click(turn, mail, "Message")
+    turn.call("type", text="Hi")
+    assert desktop.inputs[-1]["delivery"] == "foreground"
+
+    del desktop.foreground
+    turn.call("screenshot", app="Terminal")
+    turn.call("type", text="git status")
+    assert desktop.inputs[-1] == {"kind": "type", "window_id": 905, "delivery": "foreground"}
+    assert [text for _window, text in desktop.typed] == ["me@example.com", "Hi", "git status"]
+
+
+def test_typing_stops_at_once_when_another_window_takes_the_keyboard(turn, desktop):
+    turn.mode = "full"
+    mail = turn.call("screenshot", app="Mail")
+    click(turn, mail, "Message")
+    desktop.switch_front = (1, 701)  # Notepad comes to the front after the first batch of keys.
+    words = "Thanks for the photos from the weekend, see you soon"
+
+    stopped = turn.call("type", text=words)
+
+    assert stopped.startswith("Error: Stopped typing: Notepad came to the front after 16 characters.")
+    assert desktop.window(601).control("Message").value == words[:16]
+    # Not one key after the switch: Notepad got nothing.
+    assert [(window, text) for window, text in desktop.typed] == [(601, words[:16])]
+    assert desktop.window(701).control("Text editor").value == ""
+
+
+def test_a_window_that_comes_over_the_point_as_a_drag_begins_gets_no_press(turn, desktop):
+    turn.mode = "full"
+    turn.call("screenshot", app="Notepad")
+    x, y = _notepad_text(turn, desktop)
+    desktop.apps[7001] = "Teams"
+    desktop.windows.append(FakeWindow(pid=7001, window_id=990, process="Teams.exe", title="Call",
+                                      bounds=(150, 250, 1400, 400)))
+    desktop.cover_on_press = (990, 7001, (150, 250, 1400, 400))
+
+    refused = turn.call("drag", x=x, y=y, to_x=x + 100, to_y=y + 60)
+
+    assert refused.startswith("Error: A Teams window is over that point, in front of Notepad")
+    assert [entry for entry in desktop.inputs if entry["kind"] == "drag"] == []
+
+
 def test_a_model_that_sees_images_gets_the_window_after_each_action(turn, monkeypatch):
     from langchain_core.messages import AIMessage, ToolMessage
     from PIL import Image
