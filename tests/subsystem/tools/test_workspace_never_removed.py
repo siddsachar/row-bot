@@ -1,6 +1,6 @@
 """The workspace folder itself is never deleted or moved away, whatever the approval level.
 
-A model once called workspace_file_delete with "." as its first step; under Hands-off nothing but the tool stands
+A model once called workspace_delete_file with "." as its first step; under Hands-off nothing but the tool stands
 between that and the person's files. Named files and folders inside the workspace are deleted and moved as before.
 """
 
@@ -44,7 +44,7 @@ def _untouched(files) -> bool:
 def test_deleting_the_workspace_itself_is_refused_in_plain_words(files, path):
     path = path.replace("{ws}", str(files.workspace))
 
-    result = files.tools["workspace_file_delete"].invoke({"file_path": path})
+    result = files.tools["workspace_delete_file"].invoke({"file_path": path})
 
     assert result == DELETE_REFUSAL
     assert _untouched(files)
@@ -64,7 +64,7 @@ def test_moving_the_workspace_itself_anywhere_is_refused(files, path):
 
 
 def test_named_files_and_folders_are_still_deleted_and_moved(files):
-    files.tools["workspace_file_delete"].invoke({"file_path": "keep.txt"})
+    files.tools["workspace_delete_file"].invoke({"file_path": "keep.txt"})
     files.tools["workspace_move_file"].invoke({"source_path": "sub", "destination_path": "renamed"})
 
     assert not (files.workspace / "keep.txt").exists()

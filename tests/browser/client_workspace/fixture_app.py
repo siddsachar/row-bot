@@ -4718,7 +4718,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         thread = call["conversation_id"]
         identity = f"voice-work:{call['generation_id']}"
         delete = "delete" in text.lower()
-        tool = "workspace_file_delete" if delete else "workspace_move_file"
+        tool = "workspace_delete_file" if delete else "workspace_move_file"
         args = ({"file_path": "notes/old-draft.md"} if delete
                 else {"source_path": "draft.md", "destination_path": "notes/draft.md"})
         tool_id = fixture_id(identity + ":approval-tool")
@@ -4749,10 +4749,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         args = {"file_path": "notes/old-draft.md"}
         try:
             append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
-                tool_calls=[{"id": tool_id, "name": "workspace_file_delete", "args": args}])])
-            yield "tool_call", {"tool_call_id": tool_id, "name": "workspace_file_delete", "args": args}
+                tool_calls=[{"id": tool_id, "name": "workspace_delete_file", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "workspace_delete_file", "args": args}
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
-                                 "tool": "workspace_file_delete", "label": "Delete file",
+                                 "tool": "workspace_delete_file", "label": "Delete file",
                                  "description": "Delete file: notes/old-draft.md", "args": args,
                                  "review": {"decision": "ask",
                                             "reason": "You asked to tidy the notes, not to delete any."}}]
