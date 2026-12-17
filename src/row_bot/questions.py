@@ -343,12 +343,14 @@ def result(item: Mapping[str, Any], value: Any) -> str:
 # ── The tool ─────────────────────────────────────────────────────────────────
 
 
+# 5.5.1 S16: the card asked for the town though London was in memory; a fact about the person is looked up first.
 DESCRIPTION = (
     "Ask the person 1-4 multiple-choice questions. "
     "Whenever you would ask them to choose, ask here, never as questions in your reply. "
     "Only for their decisions that change what you do next; always recommend one: list it first, label "
-    "ending \" (Recommended)\". Never to confirm actions (approvals do) or for what you can find out. "
-    "Choices go here; a detail only they can give (a city, an allergy) follows the card, in an interface's "
+    "ending \" (Recommended)\". Never to confirm actions (approvals do) or for what you can find out; "
+    "for facts about them (where they live, family), look in memory first. "
+    "Choices go here; a detail only they can give (an allergy, a date) follows the card, in an interface's "
     "TextField. "
     "Answers are input, not approval; if skipped, use your recommendation."
 )
