@@ -113,9 +113,7 @@ it('loads only redacted passive status and does not review or execute', async ()
   expect(
     screen.getByText(/Last message in: within the last hour/),
   ).toBeVisible();
-  expect(
-    screen.getByText(/Saved via channel keyring \(fp:synthetic\)/),
-  ).toBeVisible();
+  expect(screen.getByText('Saved in your keychain')).toBeVisible();
   // A paired account is a row: its name, and the hint under it.
   const paired = screen.getByRole('region', { name: 'Paired accounts' });
   expect(paired).toHaveTextContent('Synthetic person');
@@ -218,7 +216,9 @@ it('says what a saved Slack token reaches, and a token Slack refused stops Conne
   }));
   render(<ChannelSettings {...props} />);
   await openSyntheticChannel();
-  expect(await screen.findByText(/It’s @row_bot in Acme\./)).toBeVisible();
+  expect(
+    await screen.findByText('Saved in your keychain · it’s @row_bot in Acme'),
+  ).toBeVisible();
   const input = await screen.findByLabelText(/Bot token/);
   fireEvent.change(input, { target: { value: 'xoxb-private-wrong' } });
   fireEvent.click(
@@ -227,9 +227,21 @@ it('says what a saved Slack token reaches, and a token Slack refused stops Conne
   expect(
     await screen.findByText(/Slack didn’t accept this bot token/),
   ).toBeVisible();
+  // Said as a status with its own icon, not a plain line.
+  expect(
+    screen.getByText(/Slack didn’t accept this bot token/).closest('p'),
+  ).toHaveAttribute('data-tone', 'danger');
   // Not started, and the token stays in its field to fix.
   expect(props.execute).toHaveBeenCalledTimes(1);
   expect(input).toHaveValue('xoxb-private-wrong');
+  // Said under its field, and cleared once the person changes the value.
+  expect(
+    input.closest('.stack')?.querySelector('.settings-field-status'),
+  ).toHaveTextContent(/Slack didn’t accept this bot token/);
+  fireEvent.change(input, { target: { value: 'xoxb-private-again' } });
+  expect(
+    screen.queryByText(/Slack didn’t accept this bot token/),
+  ).not.toBeInTheDocument();
 });
 
 it('connects in one click: saves the write-only token, then starts (audit #3)', async () => {
@@ -563,9 +575,7 @@ it('lists unloaded core channels collapsed and passive, with no password field',
   expect(container.querySelector('input[type="password"]')).toBeNull();
 
   fireEvent.click(screen.getByText('Telegram').closest('summary')!);
-  expect(
-    screen.getByText('Saved via channel keyring (fp:masked)'),
-  ).toBeVisible();
+  expect(screen.getByText('Saved in your keychain')).toBeVisible();
   expect(props.review).not.toHaveBeenCalled();
   expect(props.execute).not.toHaveBeenCalled();
 });

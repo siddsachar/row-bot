@@ -5571,6 +5571,11 @@ button.settings-mcp-server-name:hover {
 .settings-account-guide .connect-sheet {
   padding: 4px 16px 16px 62px;
 }
+/* A field to fill in a set-up guide reads as editable, not as the near-identical
+   disabled grey of the sunken surface. */
+.connect-sheet .input:not(:disabled) {
+  background: var(--surface-raised);
+}
 /* A chat app's connect steps in their card (audit #8): one step per
    hairline-divided block, its control in place. */
 .settings-channel-connect .connect-sheet {
@@ -5588,6 +5593,34 @@ button.settings-mcp-server-name:hover {
 .settings-channel-line {
   margin: 0;
   padding: 12px 16px;
+}
+/* What a channel carries: a sentence under its heading, not a right-hand note. */
+.settings-channel-connect .settings-group-head > p {
+  flex-basis: 100%;
+  text-align: start;
+}
+/* A saved field's or a save's status: small, with its icon (S1). */
+.settings-field-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-12);
+  line-height: var(--leading-12);
+}
+.settings-field-status > svg {
+  flex: none;
+  margin-top: 1px;
+}
+.settings-field-status[data-tone='success'] > svg {
+  color: var(--status-success-text);
+}
+.settings-field-status[data-tone='warning'] > svg {
+  color: var(--status-warning-text);
+}
+.settings-field-status[data-tone='danger'] > svg {
+  color: var(--status-danger-text);
 }
 .settings-account-guide .connect-steps > li + li {
   padding-top: 10px;
