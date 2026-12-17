@@ -136,3 +136,19 @@ def test_a_menu_that_says_save_as_isnt_a_save_dialog(turn, desktop, painting):
     menu = click(turn, painting, "File")
 
     assert "A Save dialog" not in menu and "A Save dialog" not in painting
+
+
+def test_an_empty_pop_up_host_is_not_followed_and_actions_stay_with_the_app(turn, desktop, painting):
+    # The WP1 Paint check (17 Dec): Edit colours left an empty 84×61 "Pop-upHost" while the flyout drew in
+    # Paint's own window, and following it sent the next 17 actions to a blank box.
+    paint_window = desktop.window(5101)
+    paint_window.controls.append(FakeControl(
+        "Button", "Edit colours", (560, 30, 40, 24),
+        on_click=lambda desk, _window: desk.open_window(FakeWindow(
+            pid=5001, window_id=5104, process="mspaint.exe", title="Pop-upHost", bounds=(660, 160, 84, 61)))))
+
+    result = click(turn, turn.call("screenshot"), "Edit colours")
+
+    assert "A new" not in result and "Error" not in result
+    assert {"File", "Edit colours"} <= set(controls(result))  # Still Paint's picture and controls.
+    assert 'A new Paint window opened: "Pop-upHost"' in click(turn, turn.call("screenshot"), "File")
