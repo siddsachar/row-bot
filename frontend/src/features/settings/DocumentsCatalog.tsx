@@ -148,6 +148,8 @@ export default function DocumentsCatalog({
             const item = fresh.get(saved.id) ?? saved;
             const failure = documentFailure(item.status, item.error_code);
             const note = recordNotes[item.record_state];
+            // Removed: its history stays listed, but it isn't Completed and there's nothing left to remove (S5).
+            const removed = item.record_state === 'removed';
             return (
               <li
                 className="settings-document-result settings-divided"
@@ -161,7 +163,7 @@ export default function DocumentsCatalog({
                     <span className="settings-document-name">{item.name}</span>
                     <span
                       className="status-indicator"
-                      data-tone={statusTones[item.status]}
+                      data-tone={removed ? undefined : statusTones[item.status]}
                     >
                       <span
                         className="status-indicator-dot"
@@ -170,7 +172,11 @@ export default function DocumentsCatalog({
                         }
                         aria-hidden
                       />
-                      <span>{statuses[item.status] ?? 'Unknown'}</span>
+                      <span>
+                        {removed
+                          ? 'Removed'
+                          : (statuses[item.status] ?? 'Unknown')}
+                      </span>
                     </span>
                     {item.updated_at ? (
                       <small>
@@ -214,7 +220,7 @@ export default function DocumentsCatalog({
                     </dl>
                   </div>
                 </details>
-                {onRemove && (
+                {onRemove && !removed && (
                   <IconButton
                     size="sm"
                     label={`Remove ${item.name}`}
