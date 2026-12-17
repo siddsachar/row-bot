@@ -478,8 +478,6 @@ export function UpdateControls({
             help={
               <span role="alert">
                 {engine.message || 'Preparing the update failed.'}
-                {engine.error === 'full_installer' &&
-                  ' It changes Row-Bot’s runtime, so it can’t be prepared in the background.'}
               </span>
             }
             control={

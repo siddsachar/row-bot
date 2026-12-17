@@ -18,6 +18,27 @@ Each channel is an app in **Settings › Apps**, under the **Communication** cat
 5. Pair or approve your account before trusting private messages: **Get pairing code for _channel_**, then send the code to the bot from the account you want to approve.
 6. **Send a test message to me** to check it works with a low-risk message.
 
+### Telegram
+
+1. Choose **Open @BotFather** and send `/newbot`. Pick a name and a username for the bot.
+2. Paste the bot token BotFather sends (a number, a colon, then letters). When you save it, Row-Bot asks Telegram once which bot it is, and the field then says, for example, "It's @row_bot". A token Telegram refuses is not saved: Row-Bot says why and leaves it in the field to fix.
+3. Choose **Message @userinfobot**. It replies with your user ID, a number. Paste it, so the bot answers only you.
+4. Choose **Connect Telegram**.
+
+### Slack
+
+1. Choose **Create the Slack app**. Slack opens with Row-Bot's app already described: pick your workspace, check what it asks for and choose **Create**. The app uses Socket Mode, so Slack needs no public address for Row-Bot. To let Row-Bot answer plain replies in its threads, tick **Also answer replies in a thread without a mention** first (see [Conversations](#conversations)).
+2. Choose **Install to Workspace** and **Allow**, then paste the **Bot User OAuth Token** (it starts `xoxb-`) from **OAuth & Permissions**. When you connect, Row-Bot asks Slack once who the token signs in as, and the field then says, for example, "It's @row_bot in Acme". A token Slack refuses is not saved: Row-Bot says why and leaves it in the field to fix.
+3. Under **Basic Information › App-Level Tokens**, choose **Generate Token and Scopes**, add `connections:write`, and paste the token (it starts `xapp-`).
+4. Choose **Connect Slack**, then pair your account as above.
+
+### Discord
+
+1. Choose **Open the developer portal** and create an application; its name is the bot's name.
+2. On its **Bot** page, turn on **Message Content Intent** and save. Then choose **Reset Token** and paste the token.
+3. Choose **Invite the bot**. Row-Bot builds the invite from the token without asking Discord, with every permission it uses (sending messages and files, reading history, reactions, and threads). Pick your server and choose **Authorize**.
+4. Choose **Connect Discord**, then pair your account as above. If Discord refuses to start the bot, Row-Bot says why under **Connect** and what to change, for example turning on Message Content Intent.
+
 ## Controls
 
 - **Save** and **Clear** beside each field store or remove that value. Saved values are never shown again.
@@ -36,8 +57,8 @@ Each channel is an app in **Settings › Apps**, under the **Communication** cat
 
 Every chat with Row-Bot on a channel is also a conversation in Row-Bot, with its history, tools, approvals and goal, so you can open it in the app and carry on there.
 
-- **Slack channels.** Each Slack thread is its own conversation. Mention @Row-Bot in a channel to start one: Row-Bot replies in a thread under your message, and that thread continues the same conversation. Mention Row-Bot again in the thread to continue. To continue with a plain reply instead, your Slack app also needs the `message.channels` event and the `channels:history` scope (`message.groups` and `groups:history` for private channels). They are optional: with them, Slack sends Row-Bot every message in the channels it is in, and Row-Bot ignores all but replies in its own threads from accounts you approved.
-- **Discord servers.** Mention @Row-Bot in a channel to start a conversation. Row-Bot opens a Discord thread from your message and replies there, and replies in that thread continue the conversation without a mention. Invite the bot with the **Create Public Threads** and **Send Messages in Threads** permissions. Without them, or in a channel that has no threads, the channel keeps one conversation.
+- **Slack channels.** Each Slack thread is its own conversation. Mention @Row-Bot in a channel to start one: Row-Bot replies in a thread under your message, and that thread continues the same conversation. Mention Row-Bot again in the thread to continue. To continue with a plain reply instead, your Slack app also needs the `message.channels` event and the `channels:history` scope (`message.groups` and `groups:history` for private channels): tick **Also answer replies in a thread without a mention** before **Create the Slack app**, or add them to an app you already have. They are optional: with them, Slack sends Row-Bot every message in the channels it is in, and Row-Bot ignores all but replies in its own threads from accounts you approved.
+- **Discord servers.** Mention @Row-Bot in a channel to start a conversation. Row-Bot opens a Discord thread from your message and replies there, and replies in that thread continue the conversation without a mention. The invite Row-Bot builds includes the **Create Public Threads** and **Send Messages in Threads** permissions. Without them (a bot invited another way, say), or in a channel that has no threads, the channel keeps one conversation.
 - **Direct messages, Telegram, WhatsApp and SMS.** Each direct message or chat keeps one conversation going.
 - **Starting fresh.** Send `/new` to start a new conversation, on any channel (Telegram also accepts `/newthread`). In a Slack or Discord thread, the thread continues in the new conversation. Earlier conversations stay in Row-Bot. An approval the earlier conversation was waiting for no longer holds up the chat; answer it in Row-Bot.
 - **Names.** A Slack thread's conversation is named from its first message and a Discord thread's from the thread's name. A name you give a conversation in Row-Bot is kept.
@@ -56,10 +77,13 @@ When work starts from a channel and a child agent asks for approval, Row-Bot sen
 ## Troubleshooting
 
 - If Telegram encounters one transient network failure during initialization, Row-Bot cleans up the partial runtime and retries once. Persistent network failures remain stopped with an actionable diagnostic; invalid bot tokens are not retried.
+- If Telegram refuses a bot token, send `/mybots` to @BotFather, choose your bot, then **API Token**, and copy it again. If Row-Bot can't reach Telegram to check it, the token is saved anyway and the channel's start says whether it works.
 - If Telegram starts but its command menu cannot be registered, polling remains available and the menu failure is logged as non-fatal.
 - If a channel cannot start, check its fields and the public link. Automatic tunnel startup runs outside the UI event loop, so a slow tunnel helper should report status without freezing app startup.
 - If a channel stopped, Monitor offers **Restart _channel_** for it.
 - If inbound messages fail, verify webhook URLs and platform permissions.
+- If Slack refuses a bot token, copy the **Bot User OAuth Token** again from your app's **OAuth & Permissions** page; a token from another app or workspace, or one revoked by reinstalling, is refused. If Row-Bot can't reach Slack to check it, the token is saved anyway and the channel's start says whether it works.
 - If a plain reply in a Slack thread gets no answer, mention Row-Bot in the thread, or add the optional message events described in [Conversations](#conversations).
-- If Row-Bot answers a Discord mention in the channel instead of opening a thread, give the bot the **Create Public Threads** and **Send Messages in Threads** permissions, then stop and start the channel.
+- If Row-Bot answers a Discord mention in the channel instead of opening a thread, give the bot the **Create Public Threads** and **Send Messages in Threads** permissions (or invite it again with **Invite the bot**), then stop and start the channel.
+- If Discord refuses the bot token, choose **Reset Token** on the app's **Bot** page and paste the new one; a token Row-Bot can't read as a Discord bot token isn't saved.
 - If the wrong person has access, revoke them from **Paired accounts**.

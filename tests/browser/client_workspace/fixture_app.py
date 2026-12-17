@@ -4718,7 +4718,7 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         thread = call["conversation_id"]
         identity = f"voice-work:{call['generation_id']}"
         delete = "delete" in text.lower()
-        tool = "workspace_file_delete" if delete else "workspace_move_file"
+        tool = "workspace_delete_file" if delete else "workspace_move_file"
         args = ({"file_path": "notes/old-draft.md"} if delete
                 else {"source_path": "draft.md", "destination_path": "notes/draft.md"})
         tool_id = fixture_id(identity + ":approval-tool")
@@ -4749,10 +4749,10 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         args = {"file_path": "notes/old-draft.md"}
         try:
             append_checkpoint_messages(thread, [AIMessage(id=fixture_id(identity + ":tool-call"), content="",
-                tool_calls=[{"id": tool_id, "name": "workspace_file_delete", "args": args}])])
-            yield "tool_call", {"tool_call_id": tool_id, "name": "workspace_file_delete", "args": args}
+                tool_calls=[{"id": tool_id, "name": "workspace_delete_file", "args": args}])])
+            yield "tool_call", {"tool_call_id": tool_id, "name": "workspace_delete_file", "args": args}
             yield "interrupt", [{"__interrupt_id": fixture_id(identity + ":approval"),
-                                 "tool": "workspace_file_delete", "label": "Delete file",
+                                 "tool": "workspace_delete_file", "label": "Delete file",
                                  "description": "Delete file: notes/old-draft.md", "args": args,
                                  "review": {"decision": "ask",
                                             "reason": "You asked to tidy the notes, not to delete any."}}]
@@ -5148,6 +5148,9 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
     if "steering fixture" in text:
         yield from steering_stream(config, stop_event=stop_event)
         return
+    if "silent wait fixture" in text:
+        yield from silent_wait_stream(config, stop_event=stop_event)
+        return
     if "cadence fixture" in text:
         yield from cadence_stream(config, stop_event=stop_event)
         return
@@ -5215,6 +5218,25 @@ def stream(text: str, enabled_tools: list[str], config: dict, *, stop_event=None
         yield "output_binding", {"native_message_id": native_id,
                                  "checkpoint_revision": get_latest_checkpoint_revision(thread_id)}
         yield "done", final
+    finally:
+        call["quiesced"] = True
+
+
+def silent_wait_stream(config: dict, *, stop_event=None):
+    """A local model's first wait (launch P1-6): nothing at all comes back until the spec releases it."""
+    from row_bot.threads import append_checkpoint_messages, get_latest_checkpoint_revision
+    call = predecessor._record("submit", config, "silent-wait")
+    try:
+        while not predecessor._barriers[call["barrier_id"]].wait(0.05):
+            if stop_event is not None and stop_event.is_set():
+                return
+        text = "Loaded and read; here is the answer."
+        native = fixture_id("silent-wait-final:" + call["generation_id"])
+        append_checkpoint_messages(call["conversation_id"], [AIMessage(id=native, content=text)])
+        yield "token", text
+        yield "output_binding", {"native_message_id": native,
+                                 "checkpoint_revision": get_latest_checkpoint_revision(call["conversation_id"])}
+        yield "done", text
     finally:
         call["quiesced"] = True
 
