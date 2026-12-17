@@ -43,6 +43,7 @@ async function expectFocusedHome(page: Page) {
 async function findDocumentRow(
   page: Page,
   target: { document_id: string; name: string },
+  { removed = false } = {},
 ) {
   const search = page.getByRole('searchbox', {
     name: 'Search documents',
@@ -52,14 +53,16 @@ async function findDocumentRow(
   await search.fill(target.name);
   await search.press('Enter');
   // The row is the one whose own Remove button names the document (the
-  // saved id is no longer shown, U59).
+  // saved id is no longer shown, U59); a removed document has no Remove
+  // button (S5), so its row is the one that names it.
+  const remove = { name: `Remove ${target.name}`, exact: true };
   const row = page.getByRole('listitem').filter({
-    has: page.getByRole('button', {
-      name: `Remove ${target.name}`,
-      exact: true,
-    }),
+    has: removed
+      ? page.getByText(target.name, { exact: true })
+      : page.getByRole('button', remove),
   });
   await expect(row).toBeVisible();
+  if (removed) await expect(row.getByRole('button', remove)).toHaveCount(0);
   return row;
 }
 
@@ -2030,7 +2033,9 @@ test('Document removal retains its review and original partial cleanup until exp
     page.getByRole('heading', { name: 'Documents', exact: true }),
   ).toBeVisible();
   // The canonical owner retains ingestion history, while removing search data.
-  row = await findDocumentRow(page, target);
+  // A removed document is listed as Removed, with nothing left to remove (S5).
+  row = await findDocumentRow(page, target, { removed: true });
+  await expect(row).toContainText('Removed');
   await row.locator('summary').click();
   await expect(
     row.getByText('Removed from search. Its history is kept.', {
