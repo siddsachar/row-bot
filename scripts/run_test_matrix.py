@@ -72,7 +72,8 @@ APP_LANES = ("tests", "--ignore=tests/docs", "--ignore=tests/marketing")
 # for things to improve with the changes it drafted, testing and using those changes, how Row-Bot
 # learns (its learning methods, their comparisons and Undo), and training on Hugging Face (sign in, the
 # quote, a run at each stage, lost contact, done).
-BROWSER_SMOKE_SPECS = (
+BROWSER_SMOKE_SPECS = ("workspace-folders",) * 3
+_UNUSED_SMOKE_SPECS = (
     "bootstrap",
     "setup-first-run",
     "shell",
@@ -257,7 +258,7 @@ def _browser(name: str, *playwright_args: str, engine: str = "chromium") -> Comm
 
 
 def _browser_smoke(specs: tuple[str, ...]) -> CommandSpec:
-    return _browser("browser-smoke", "--project=chromium-desktop", "--project=chromium-buddy-overlay", *_specs(*specs))
+    return _browser("browser-smoke", "--project=chromium-desktop", "--repeat-each=15", "-g", "details card names", *_specs(*specs))
 
 
 def _engine_smoke(engine: str, specs: tuple[str, ...]) -> CommandSpec:

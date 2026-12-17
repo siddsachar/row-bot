@@ -327,6 +327,10 @@ test('the details card names the folder’s project notes, what was cut and what
   page,
 }, info) => {
   test.setTimeout(180_000);
+  const inflight = new Map<object, { method: string; url: string; type: string; at: number }>();
+  page.on('request', (request) => inflight.set(request, { method: request.method(), url: new URL(request.url()).pathname, type: request.resourceType(), at: Date.now() }));
+  page.on('requestfinished', (request) => inflight.delete(request));
+  page.on('requestfailed', (request) => inflight.delete(request));
   const conversation = await newConversation(page);
   const dialog = await codeFolderSetup(page, 'draft_folder');
   await dialog
@@ -346,7 +350,26 @@ test('the details card names the folder’s project notes, what was cut and what
     expect(written.ok()).toBe(true);
     // Retire the page's event streams first, as every intentional reload in
     // these specs does: otherwise the reload can wait behind them.
-    await reloadDocument(page);
+    const before = [...inflight.values()].map((item) => `${item.method} ${item.url} [${item.type}] ${Date.now() - item.at} ms`);
+    const reloading = reloadDocument(page);
+    const stalled = setTimeout(() => {
+      void (async () => {
+        const now = Date.now();
+        console.log(`DIAG reload stalled 20 s (left_out=${leftOut}); in flight before retire: ${JSON.stringify(before)}`);
+        console.log(`DIAG in flight now: ${JSON.stringify([...inflight.values()].map((item) => `${item.method} ${item.url} [${item.type}] ${now - item.at} ms`))}`);
+        try {
+          const stacks = await page.request.get('/__diag/stacks', { headers: fixtureHeaders(), timeout: 15_000 });
+          console.log(`DIAG server: ${await stacks.text()}`);
+        } catch (error) {
+          console.log(`DIAG server stacks failed: ${String(error)}`);
+        }
+      })();
+    }, 20_000);
+    try {
+      await reloading;
+    } finally {
+      clearTimeout(stalled);
+    }
     await expect(composer(page)).toBeVisible();
   };
 

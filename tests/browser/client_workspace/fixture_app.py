@@ -116,6 +116,15 @@ _appearance.save = _fixture_appearance_save
 _capture_cards: list = []
 
 
+@app.get("/__diag/stacks")
+def diag_stacks(x_fixture_token: str = Header(default="")) -> dict:
+    predecessor._authorize(x_fixture_token)
+    names = {thread.ident: thread.name for thread in threading.enumerate()}
+    stacks = {f"{names.get(ident, '?')} ({ident})": "".join(traceback.format_stack(frame)[-12:])
+              for ident, frame in sys._current_frames().items()}
+    return {"threads": len(stacks), "stacks": stacks}
+
+
 @app.post("/__look_fixture/{state}")
 def look_fixture(state: str, x_fixture_token: str = Header(default="")) -> dict:
     """``keep``: this server keeps the look handed to it, and every window hears it; ``release``: it keeps none."""
