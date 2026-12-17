@@ -411,7 +411,9 @@ it('turns background downloads off and on from Settings', async () => {
   ).not.toBeChecked();
 });
 
-it('offers the full installer when an update cannot be prepared in the background', async () => {
+it('offers the full installer when an update cannot be prepared in the background, saying why', async () => {
+  const why =
+    'Only the full installer updates Row-Bot’s menu-bar app, so Open Row-Bot, Open in Browser and Buddy work from the menu bar again.';
   show(
     vi.fn(async () => ({
       ...snapshot,
@@ -421,7 +423,7 @@ it('offers the full installer when an update cannot be prepared in the backgroun
         phase: 'failed' as const,
         version: '2.0.0',
         error: 'full_installer',
-        message: 'This update needs the full installer.',
+        message: why,
         full_installer_url:
           'https://github.com/example/row-bot/releases/download/v2.0.0/Row-Bot-2.0.0-Windows-x64.exe',
       },
@@ -434,6 +436,8 @@ it('offers the full installer when an update cannot be prepared in the backgroun
     'href',
     'https://github.com/example/row-bot/releases/download/v2.0.0/Row-Bot-2.0.0-Windows-x64.exe',
   );
+  // The engine's own reason, not a runtime one the client adds.
+  expect(screen.getByRole('alert').textContent).toBe(why);
   expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
 });
 
