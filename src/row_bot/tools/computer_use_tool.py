@@ -112,34 +112,40 @@ def _setup() -> None:
     raise ComputerError(message, fix=fix, code=f"setup_{state.code.value}")
 
 
-# A Save or Save As dialog (Windows' own, macOS's sheet): browsing its folder list cost minutes (R24).
-SAVE_DIALOG_LINE = ("A Save dialog: click the File name box, type the full path, then press Enter; don't browse "
+# A Save or Save As dialog (Windows' own, macOS's sheet): browsing its folder list cost minutes (R24, K3).
+SAVE_DIALOG_LINE = ("A Save dialog: click the File name box{at}, type the full path, then press Enter; don't browse "
                     "the folder list.")
 _SAVE_TITLE = re.compile(r"^\s*save(?:\s+as)?\s*$", re.IGNORECASE)
 _FILE_NAME_BOX = re.compile(r"^\s*(?:file\s*name|save\s+as)\s*:?\s*$", re.IGNORECASE)
 
 
-def _save_dialog(shot: Any) -> bool:
-    """A Save dialog: its own window ("Save As"), or a file-name box beside a Save button (macOS's sheet)."""
+def _save_dialog(shot: Any) -> str:
+    """The Save dialog's line when *shot* is one, else empty: a window titled "Save As", or a file-name field
+    beside a Save button (macOS's sheet). A menu or a toolbar that says "Save as" isn't one (K3)."""
 
-    if _SAVE_TITLE.match(shot.window.title or ""):
-        return True
-    labels = shot.labels()
-    return (any(_FILE_NAME_BOX.match(label) for label in labels)
-            and any(label.strip().casefold() == "save" for label in labels))
+    titled = bool(_SAVE_TITLE.match(shot.window.title or ""))
+    box = shot.field_at(_FILE_NAME_BOX)
+    sheet = box is not None and any(label.strip().casefold() == "save" for label in shot.labels())
+    if not (titled or sheet):
+        return ""
+    return SAVE_DIALOG_LINE.format(at=f" at {box[0]},{box[1]}" if box else "")
 
 
 def _result(done: str, shot: Any, thread_id: str) -> str:
-    """What the model reads after an action (the picture goes with it when the model sees images)."""
+    """What the model reads after an action (the picture goes with it when the model sees images); just what
+    was done when the action closed the app's last window."""
 
     from row_bot.browser import model_view
 
+    if shot is None:
+        model_view.forget(thread_id)
+        return done
     sees = model_view.model_sees_images()
     window = shot.window
     head = (f'{done}\n{window.app} · "{window.title[:90]}" · screenshot {shot.size[0]}×{shot.size[1]}'
             + ("" if sees else " (no picture: this model reads the controls below)"))
-    if _save_dialog(shot):
-        head += "\n" + SAVE_DIALOG_LINE
+    if save := _save_dialog(shot):
+        head += "\n" + save
     budget = (TEXT_BUDGET_WITH_PICTURE if sees else TEXT_BUDGET_WITHOUT_PICTURE) - len(head) - 12
     controls = shot.controls(max(0, budget))
     if sees:

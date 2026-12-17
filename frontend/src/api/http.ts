@@ -604,6 +604,9 @@ export class HttpTransport implements ClientTransport {
   dismissMemoryNotice() {
     return wire.dismissMemoryNotice(this.base, this.session());
   }
+  dismissWorkflowFailure(taskId: string) {
+    return wire.dismissWorkflowFailure(this.base, this.session(), taskId);
+  }
   media(filter: { query?: string; kind?: string }, signal?: AbortSignal) {
     return wire.getMedia(this.base, this.session(), filter, signal);
   }

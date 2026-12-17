@@ -284,3 +284,25 @@ def test_a_header_longer_than_its_chip_is_shortened_not_refused(header, chip):
     [question] = questions.normalize([{"header": header, "question": "When should it go out?",
                                        "options": [{"label": "10:30"}, {"label": "16:00"}]}])
     assert question["header"] == chip
+
+
+def test_the_model_is_told_a_choice_is_complete_as_picked_and_a_detail_only_they_know_goes_in_a_form() -> None:
+    """R30, then 5.5.1 S4: a card has no box beside an option, so an option or question asking the person to type
+    ("Add your city or neighborhood if you'd like restaurant suggestions") can't be answered. With the rule on labels
+    alone the ask moved into descriptions and the question; naming "Other…" sent them there ("use the card's
+    write-in option"). A detail only they can give is asked in an interface's text field instead."""
+    from row_bot.questions import build_tool
+
+    tool = build_tool()
+    schema = tool.tool_call_schema.model_json_schema()
+    question = schema["$defs"]["_Question"]["properties"]
+    option = schema["$defs"]["_Option"]["properties"]
+
+    assert "never asks them to write" in question["question"]["description"]
+    assert "what picking it means" in option["description"]["description"]
+    rule = question["options"]["description"]
+    # "tell me roughly how many after" deferred the ask instead (qwen, S4 retest).
+    assert "type, add or include anything, now or later" in rule and "Other…" not in rule
+    # ...after the card, which keeps the choices: asked for a card, Sol drew one form for everything (S4 retest 2).
+    assert "Choices go here" in tool.description
+    assert "only they can give" in tool.description and "TextField" in tool.description

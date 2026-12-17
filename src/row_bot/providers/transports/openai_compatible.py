@@ -533,6 +533,7 @@ class ChatOpenAICompatible(BaseChatModel):
         if stream and _endpoint_stream_usage_supported(self.endpoint):
             body.setdefault("stream_options", {"include_usage": True})
         _apply_dynamic_reasoning_plan(body, self.reasoning_plan)
+        _say_rapid_mlx_thinking(body, self.endpoint)
         sampling_presets.apply_to_openai_compatible(body, self.endpoint, self.model_name)
         if "effort" in refused:
             body.pop("reasoning_effort", None)
@@ -1214,7 +1215,7 @@ def _apply_reasoning_request_config(body: dict[str, Any], endpoint: dict[str, An
             return
     mode = str(endpoint.get("reasoning_mode") or "auto").strip().lower()
     profile = str(endpoint.get("profile") or "").strip().lower()
-    template_profiles = {"llama_cpp", "vllm", "sglang"}
+    template_profiles = {"llama_cpp", "vllm", "sglang", "rapid_mlx"}
     if mode == "off":
         if profile in template_profiles or endpoint.get("supports_reasoning_content"):
             _merge_chat_template_kwargs(body, {"enable_thinking": False})
@@ -1238,6 +1239,15 @@ def _apply_reasoning_request_config(body: dict[str, Any], endpoint: dict[str, An
     effort = str(endpoint.get("reasoning_effort") or "").strip().lower()
     if effort:  # The endpoint's own effort (``row-bot run --reasoning-effort``), in Chat Completions' field.
         body["reasoning_effort"] = effort
+
+
+def _say_rapid_mlx_thinking(body: dict[str, Any], endpoint: dict[str, Any]) -> None:
+    """Rapid-MLX turns a model's thinking off for a request with tools unless the request says otherwise. Said
+    here, so the model's sampling values are the non-thinking ones it then runs with (S8)."""
+    template = body.get("chat_template_kwargs")
+    if (str(endpoint.get("profile") or "").strip().lower() == "rapid_mlx" and body.get("tools")
+            and not (isinstance(template, dict) and "enable_thinking" in template)):
+        _merge_chat_template_kwargs(body, {"enable_thinking": False})
 
 
 def _apply_dynamic_reasoning_plan(body: dict[str, Any], plan: Any | None) -> None:

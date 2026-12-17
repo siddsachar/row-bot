@@ -23,6 +23,7 @@ they map into the model's picture by the inverse of the same mapping.
 from __future__ import annotations
 
 import io
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -32,6 +33,12 @@ from row_bot.computer_use.policy import Control, role_of, secret_field
 MODEL_MAX_WIDTH = 1280
 MODEL_MAX_HEIGHT = 800
 THUMB_MAX_WIDTH = 640
+
+# Roles a person types into.
+_FIELD_ROLES = frozenset({"edit", "textfield", "textbox", "textarea", "combobox", "searchfield"})
+# The controls list leads with fields and ends with list items, so a long file list never hides a dialog's
+# File name box (K3); the same group goes top to bottom, left to right.
+_ORDER = {"field": 0, "search field": 0, "dropdown": 0, "number field": 0, "item": 2, "cell": 2, "option": 2}
 
 # Plain words for the roles the controls list names.
 _ROLE_WORDS = {
@@ -56,6 +63,8 @@ class Window:
     bounds: tuple[float, float, float, float]
     minimized: bool = False
     front: int = 0
+    # A Store or Python app's window: its process hosts other apps' windows too (ApplicationFrameHost).
+    hosted: bool = False
 
 
 @dataclass(frozen=True)
@@ -198,11 +207,12 @@ class Shot:
                 continue
             seen.add((words, label.casefold()))
             label = label.replace('"', "'")
-            rows.append((0 if element.in_web_content else 1, cy, cx, f'{words} "{label}" {cx},{cy}'))
-        rows.sort(key=lambda row: (row[0], row[1] // 8, row[2]))
+            rows.append((0 if element.in_web_content else 1, _ORDER.get(words, 1), cy, cx,
+                         f'{words} "{label}" {cx},{cy}'))
+        rows.sort(key=lambda row: (row[0], row[1], row[2] // 8, row[3]))
         out: list[str] = []
         used = 0
-        for _web, _y, _x, line in rows:
+        for _web, _group, _y, _x, line in rows:
             if used + len(line) + 2 > budget:
                 break
             out.append(line)
@@ -210,6 +220,18 @@ class Shot:
         if len(out) < len(rows):
             out.append(f"{len(rows) - len(out)} more")
         return "; ".join(out)
+
+    def field_at(self, label: "re.Pattern[str]") -> tuple[int, int] | None:
+        """Where a text field whose label matches is in the model's picture (its centre), or None."""
+
+        for element in self.elements:
+            if role_of(element.role) not in _FIELD_ROLES or not label.match(str(element.label or "")):
+                continue
+            left, top, right, bottom = self._box(element)
+            centre = (left + right) // 2, (top + bottom) // 2
+            if right > left and bottom > top and self.contains(*centre):
+                return centre
+        return None
 
     def labels(self) -> list[str]:
         return [element.label for element in self.elements if element.label]

@@ -77,6 +77,9 @@ _AHEAD = {"click": "Clicking", "double_click": "Double-clicking", "right_click":
 _PRESENCE_STATES = {"working": "acting", "paused": "paused", "waiting_approval": "waiting", "waiting_person": "waiting"}
 # How far (physical pixels) the pointer may be from where a click aimed: Cua rounds to whole pixels.
 _POINTER_SLACK = 3
+# A new window that lists no controls, its picture shorter than this (pixels) both ways, holds nothing to use:
+# Row-Bot stays where it was.
+_EMPTY_POPUP = 160
 
 
 def _busy(shot: Shot | None, window: Window) -> list[tuple[float, float, float, float]]:
@@ -139,6 +142,8 @@ class _Session:
     bar: ControlBar | None = None
     window: Window | None = None
     shot: Shot | None = None
+    # The app's windows at the last picture: one that shows up after an action is new (a menu, a dialog).
+    seen: frozenset[int] = frozenset()
     live: tuple[bytes, float] | None = None
     state: str = "working"  # working | waiting_approval | waiting_person | paused
     doing: str = ""
@@ -654,11 +659,12 @@ class ComputerUseService:
             if not minimized and (box[2] < 8 or box[3] < 8):
                 continue
             app = self._names.get(pid) or re.sub(r"\.(?:exe|app)$", "", process, flags=re.IGNORECASE) or title
-            if _key(app) in _FRAME_HOSTS or _key(process) in _FRAME_HOSTS:
+            hosted = _key(app) in _FRAME_HOSTS or _key(process) in _FRAME_HOSTS
+            if hosted:
                 app = title  # A Store or Python app's window (Calculator, Settings) goes by its title.
             if (policy.own_window(app, title) or policy.own_window(process, title)) and pid not in others:
                 continue  # This Row-Bot's own window; another Row-Bot's (a demo copy) is an ordinary app.
-            found.append(Window(pid, window_id, app[:80], title, box, minimized, front))
+            found.append(Window(pid, window_id, app[:80], title, box, minimized, front, hosted))
         found.sort(key=lambda window: (window.minimized, -window.front))
         return found
 
@@ -930,10 +936,14 @@ class ComputerUseService:
 
     # ── Pictures ─────────────────────────────────────────────────────────────
 
-    def _capture(self, session: _Session, *, controls: bool = True) -> Shot:
+    def _capture(self, session: _Session, *, controls: bool = True, window: Window | None = None,
+                 listed: list[Window] | None = None) -> Shot:
+        """A picture of the session's window (or *window*), from *listed* when the windows were just listed."""
+
         started = self._clock()
-        window = self._require_window(session)
-        current = next((item for item in self.windows(session) if item.window_id == window.window_id), None)
+        window = window or self._require_window(session)
+        listed = self.windows(session) if listed is None else listed
+        current = next((item for item in listed if item.window_id == window.window_id), None)
         if current is None:
             self._window_gone(session, window)
         assert current is not None
@@ -964,6 +974,7 @@ class ComputerUseService:
         with self._lock:
             if controls:
                 session.window, session.shot = current, shot
+                session.seen = frozenset(item.window_id for item in listed if item.pid == current.pid)
                 session.maybe_own = own is None and policy.row_bot_title(current.app, current.title)
                 if session.person_last < started:
                     session.moved = False  # Row-Bot's picture shows what the person did.
@@ -1001,8 +1012,9 @@ class ComputerUseService:
         scroll: str = "",
         seconds: float | None = None,
         before_input: Callable[[Shot, tuple[float, float] | None], None] | None = None,
-    ) -> tuple[str, Shot]:
-        """Do one action with real input on the chosen window; what was done, and the window after it.
+    ) -> tuple[str, Shot | None]:
+        """Do one action with real input on the chosen window; what was done, and the window after it (None
+        when the action closed the app's last window).
         ``before_input`` hears the moment the input is sent, with the picture and point it aims at (a screen
         recording logs it, C9)."""
 
@@ -1014,9 +1026,9 @@ class ComputerUseService:
         if action == "wait":
             waited = max(0.5, min(float(seconds or 2), 10.0))
             self._pause(waited, "wait")
-            shot = self._capture(session)
+            note, after = self._after(session, window)
             self._think(session, True)
-            return f"Waited {waited:g} seconds.", shot
+            return f"Waited {waited:g} seconds.{note}", after
 
         point: tuple[float, float] | None = None
         if action in {"click", "double_click", "right_click", "drag"} or (action == "scroll" and x is not None):
@@ -1117,12 +1129,14 @@ class ComputerUseService:
                 response = self._call(session, tool, arguments)
             finally:
                 bar.busy(False)
-            if response.is_error and _refused_foreground(response):
+            refused = response.is_error and _refused_foreground(response)
+            if refused and any(item.window_id == window.window_id for item in self.windows(session)):
                 raise _no_foreground(window)
-            if response.is_error:
+            # Refused, but the window closed since: the input went through (a Close button, K3).
+            if response.is_error and not refused:
                 raise ComputerError(f"That didn't go through: {response.text[:200] or 'Cua Driver refused it'}.",
                                     code="driver", fix="Take a screenshot and try again.")
-            if action in _DONE and shot.scaling is not None:
+            if action in _DONE and shot.scaling is not None and not refused:
                 self._check_pointer(window, shot, point, arguments, response)
             if point is not None and end is None:  # The spark settles: what it said it would do is done.
                 self._publish(presence.point(*shot.to_screen(*point), why=shown, rect=shot.control_box(*point),
@@ -1133,10 +1147,51 @@ class ComputerUseService:
                     session.last_point = shot.to_screen(*point)
                     session.last_box = shot.control_box(*point)
             self._pause(self.SETTLE_SECONDS, "settle")
-            after = self._capture(session)
+            note, after = self._after(session, window)
         self._arm(session)
         self._think(session, True)
-        return done, after
+        return done + note, after
+
+    def _after(self, session: _Session, window: Window) -> tuple[str, Shot | None]:
+        """After an action: what changed among the app's windows, and the picture of the one to use next.
+
+        On Windows a menu, a submenu or a Save As dialog is a window of its own (K3, R24): when one opens, the
+        picture is of it and later actions go to it. A window that closed after the action (Save, Close) is
+        what the action did, not an error: Row-Bot goes on with the app's front window, or says none is open.
+        A Store or Python app's windows share one process with other apps, so there only the window itself
+        counts.
+        """
+
+        listed = self.windows(session)
+        same = [item for item in listed if item.pid == window.pid and not item.minimized
+                and (not window.hosted or item.window_id == window.window_id)]
+        new = [item for item in same if item.window_id not in session.seen]
+        if new:
+            target = new[0]
+            reason = policy.unusable_app(target.app, target.title, ours=target.pid not in self._other_instances())
+            if reason:
+                with self._lock:
+                    session.window = session.shot = None
+                    self._revision += 1
+                raise ComputerError(reason, code="not_allowed")
+            shot = self._capture(session, window=target, listed=listed)
+            if (max(shot.size) < _EMPTY_POPUP and not shot.controls(4096)
+                    and any(item.window_id == window.window_id for item in listed)):
+                # Paint's colour button leaves an 84×61 host window that lists no controls (one unnamed pane):
+                # following it sent the next actions to a blank box (the WP1 Paint checks, 17 Dec).
+                return "", self._capture(session, window=window, listed=listed)
+            return (f' A new {target.app} window opened: "{_title_of(target)[:60]}". The picture is of it, and your '
+                    "next actions go to it."), shot
+        if any(item.window_id == window.window_id for item in listed):
+            return "", self._capture(session, window=window, listed=listed)
+        closed = f' The "{_title_of(window)[:60]}" window closed'
+        if same:
+            shot = self._capture(session, window=same[0], listed=listed)
+            return f'{closed}; this is "{_title_of(same[0])[:60]}" now.', shot
+        with self._lock:
+            session.window = session.shot = None
+            self._revision += 1
+        return f"{closed}; no {window.app} window is open now.", None
 
     def show(self, shape: str, *, x: float | None = None, y: float | None = None, to_x: float | None = None,
              to_y: float | None = None, text: str = "") -> str:
