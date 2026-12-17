@@ -97,7 +97,7 @@ def test_explicit_save_confirmation_survives_restart_then_writes_once(
     assert tasks.get_pending_approvals(parent_thread_id="confirmation-thread") == []
     assert filesystem.destructive_tool_names == {
         "workspace_move_file",
-        "workspace_file_delete",
+        "workspace_delete_file",
     }
 
 
