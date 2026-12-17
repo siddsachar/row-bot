@@ -109,6 +109,10 @@ class FakeDesktop:
     foreground_refused: bool = False
     # The input goes through, then Cua says the foreground was refused (a Close button that closed its window).
     refused_after_input: bool = False
+    # Windows over every app's (always on top), that real mouse input lands in: (window_id, pid, screen rect).
+    overlays: list[tuple[int, int, tuple[int, int, int, int]]] = field(default_factory=list)
+    # An app that takes Cua's typed keys wrongly (raw WM_CHAR to a XAML editor): what the field gets instead.
+    garble: Callable[[str], str] | None = None
 
     def __post_init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
@@ -164,6 +168,20 @@ class FakeDesktop:
 
     def cursor_position(self) -> tuple[int, int] | None:
         return self.pointer
+
+    def window_at(self, x: float, y: float) -> tuple[int, int] | None:
+        """The window real mouse input at a screen point lands in: an overlay, else the front window, else
+        the others in order."""
+
+        def inside(rect: tuple[int, int, int, int]) -> bool:
+            return rect[0] <= x < rect[0] + rect[2] and rect[1] <= y < rect[1] + rect[3]
+
+        for window_id, pid, rect in self.overlays:
+            if inside(rect):
+                return window_id, pid
+        order = sorted(self.windows, key=lambda window: window.window_id != self.front)
+        return next(((window.window_id, window.pid) for window in order
+                     if not window.minimized and inside(window.bounds)), None)
 
     def call_raw(self, name: str, arguments: dict[str, Any] | None = None) -> RawCallResult:
         args = dict(arguments or {})
@@ -336,7 +354,8 @@ class FakeDesktop:
     def _type_text(self, args: dict[str, Any]) -> RawCallResult:
         self.typed.append((self.front, str(args.get("text") or "")))
         if self.focused is not None:
-            self.focused.value += str(args.get("text") or "")
+            text = str(args.get("text") or "")
+            self.focused.value += self.garble(text) if self.garble else text
         self.inputs.append({"kind": "type", "window_id": self.front, "delivery": args.get("delivery_mode")})
         return self._result({"effect": "unverifiable"})
 

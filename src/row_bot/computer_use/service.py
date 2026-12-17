@@ -26,6 +26,7 @@ from __future__ import annotations
 import concurrent.futures
 import logging
 import math
+import os
 import re
 import threading
 import time
@@ -37,7 +38,7 @@ from langgraph.errors import GraphBubbleUp
 
 from row_bot.cancellation import current_cancellation_scope
 from row_bot.computer_use import display, policy, timing
-from row_bot.computer_use.client import CuaClient, CuaResponse
+from row_bot.computer_use.client import MAX_FIELD_CHARS, CuaClient, CuaResponse
 from row_bot.computer_use.control_bar import ControlBar
 from row_bot.computer_use.screen import Shot, Window, take
 
@@ -60,6 +61,11 @@ _FRAME_HOSTS = frozenset({"applicationframehost", "python", "pythonw"})
 _DONE = {"click": "Clicked", "double_click": "Double-clicked", "right_click": "Right-clicked"}
 # How far (physical pixels) the pointer may be from where a click aimed: Cua rounds to whole pixels.
 _POINTER_SLACK = 3
+# A click on one of these is Cua's UI Automation invoke, not the mouse; any other click, a double or right click
+# and a drag are real mouse input, which lands in whatever window is at the point.
+_INVOKED_ROLES = frozenset({"button", "splitbutton", "menubutton", "hyperlink", "link", "menuitem", "menubaritem"})
+# Controls that hold typed words, whose value Cua reads back after a type.
+_HOLDS_WORDS = frozenset({"edit", "textfield", "textbox", "textarea", "searchfield", "combobox", "document"})
 # A new window that lists no controls, its picture shorter than this (pixels) both ways, holds nothing to use:
 # Row-Bot stays where it was.
 _EMPTY_POPUP = 160
@@ -194,6 +200,7 @@ class ComputerUseService:
         clock: Callable[[], float] = time.monotonic,
         window_display: Callable[[int], display.WindowDisplay | None] = display.window_display,
         cursor_position: Callable[[], tuple[int, int] | None] = display.cursor_position,
+        window_at: Callable[[float, float], tuple[int, int] | None] = display.window_at,
         wait: Callable[[float], bool] | None = None,
         spawn: Callable[[Callable[[], None]], None] | None = None,
         other_instances: Callable[[], set[int]] | None = None,
@@ -206,6 +213,7 @@ class ComputerUseService:
         self._clock = clock
         self._window_display = window_display
         self._cursor_position = cursor_position
+        self._window_at = window_at
         self._lock = threading.RLock()
         self._acting = threading.Lock()
         self._driver = threading.RLock()
@@ -919,6 +927,9 @@ class ComputerUseService:
             point = self._point(shot, x, y)
         end = self._point(shot, to_x, to_y) if action == "drag" else None
         control = shot.control_at(*point) if point and action != "drag" else None
+        # Where real mouse input goes down: a drag's start, and any click Cua doesn't invoke through UI Automation.
+        pressed = point if action in {"drag", "double_click", "right_click"} or (
+            action == "click" and (control is None or policy.role_of(control.role) not in _INVOKED_ROLES)) else None
         parsed_keys: tuple[tuple[str, ...], str] | None = None
         if action == "key":
             parsed_keys = policy.parse_keys(keys)
@@ -1003,6 +1014,8 @@ class ComputerUseService:
             try:
                 if before_input is not None:
                     before_input(shot, point)
+                if pressed is not None and shot.scaling is not None:
+                    self._check_window_at(session, window, shot.to_screen(*pressed), bar)
                 response = self._call(session, tool, arguments)
             finally:
                 bar.busy(False)
@@ -1021,7 +1034,52 @@ class ComputerUseService:
             self._pause(self.SETTLE_SECONDS, "settle")
             note, after = self._after(session, window)
         self._arm(session)
+        if action == "type" and after is not None and after.window.window_id == window.window_id:
+            done += self._read_back(shot, after, text)
         return done + note, after
+
+    @staticmethod
+    def _read_back(before: Shot, after: Shot, text: str) -> str:
+        """After a type: the field shows the words (nothing to add), shows something else (an error), or can't be
+        read back (said so). Cua's type can say done when the app dropped or changed the keys."""
+
+        def words(value: str) -> str:
+            return " ".join(value.split())
+
+        typed = words(text)
+        fields = [element for element in after.elements if policy.role_of(element.role) in _HOLDS_WORDS]
+        if not typed or any(typed in words(element.value) for element in fields):
+            return ""
+        earlier = {(element.role, element.label, element.value) for element in before.elements}
+        # A field whose value changed, and whole: Cua keeps a value's first MAX_FIELD_CHARS characters.
+        changed = [element for element in fields if element.value
+                   and (element.role, element.label, element.value) not in earlier
+                   and len(element.value) < MAX_FIELD_CHARS]
+        if changed:
+            raise ComputerError(
+                f"Typed {len(text)} characters, but the field shows something else: the app dropped or changed "
+                "some of the keys.",
+                code="driver", fix="Take a screenshot to see what the field holds, then put it right before going on.")
+        return " Row-Bot couldn't read the field back, so check the picture to see that the words are there."
+
+    def _check_window_at(self, session: _Session, window: Window, screen: tuple[float, float], bar: Any) -> None:
+        """Real mouse input lands in the window at the point: refuse it there when that isn't the app's."""
+
+        found = self._window_at(*screen)
+        if found is None:
+            return
+        window_id, pid = found
+        # The Stop bar moves off the point by itself (``avoid``).
+        if window_id == window.window_id or pid in {window.pid, getattr(bar, "pid", 0)}:
+            return
+        app = "Row-Bot" if pid == os.getpid() else next(
+            (item.app for item in self.windows(session) if item.pid == pid), "")
+        cover = f"A {app} window" if app else "Another window"
+        logger.info("Computer use: %s is over the point in %s; nothing was done", app or "another window", window.app)
+        raise ComputerError(f"{cover} is over that point, in front of {window.app}, so the mouse would land on it. "
+                            "Nothing was done.",
+                            code="foreground", fix=f"Take a screenshot of {window.app} and try again; if the same "
+                                                   "window is still in the way, ask the person to move it.")
 
     def _after(self, session: _Session, window: Window) -> tuple[str, Shot | None]:
         """After an action: what changed among the app's windows, and the picture of the one to use next.

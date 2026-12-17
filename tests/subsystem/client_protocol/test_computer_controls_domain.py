@@ -59,7 +59,7 @@ def computer(platform, desktop, monkeypatch, clock):
         bar_factory=FakeBar,
         stop_turn=lambda thread_id: platform.stop_conversation(thread_id),
         window_display=desktop.window_display,
-        cursor_position=desktop.cursor_position,
+        cursor_position=desktop.cursor_position, window_at=desktop.window_at,
         clock=clock,
         wait=clock.wait,
         spawn=clock.spawn,

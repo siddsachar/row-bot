@@ -121,6 +121,37 @@ def main_display_size() -> tuple[float, float] | None:
     return None
 
 
+def window_at(x: float, y: float) -> tuple[int, int] | None:
+    """The top-level window real mouse input at a screen point (physical pixels) lands in, and its process id.
+
+    Windows skips a window that lets clicks through (a click-through overlay), as the mouse does. None off
+    Windows, or when Windows doesn't say.
+    """
+
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    try:
+        with _physical():
+            user32 = ctypes.WinDLL("user32")  # Its own function objects: their types touch no other caller.
+            user32.WindowFromPoint.restype = wintypes.HWND
+            user32.WindowFromPoint.argtypes = [wintypes.POINT]
+            user32.GetAncestor.restype = wintypes.HWND
+            user32.GetAncestor.argtypes = [wintypes.HWND, ctypes.c_uint]
+            hit = user32.WindowFromPoint(wintypes.POINT(round(x), round(y)))
+            root = user32.GetAncestor(hit, 2) if hit else None  # GA_ROOT
+            if not root:
+                return None
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+            user32.GetWindowThreadProcessId(root, ctypes.byref(pid))
+    except (AttributeError, OSError):
+        return None
+    return int(root), int(pid.value)
+
+
 def cursor_position() -> tuple[int, int] | None:
     """Where the pointer is on screen (physical pixels), or None off Windows."""
 
