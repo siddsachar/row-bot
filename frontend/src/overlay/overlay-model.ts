@@ -83,6 +83,24 @@ export function stepsText(steps: readonly TraceItem[]): string {
  * tool steps only — what those steps did. `current` is false when the
  * latest message has no reply yet; `text` then holds the previous answer.
  */
+/** A finished reply in a line, for the desktop pet's peek: "Done: " and its first words. */
+export function peekLine(text: string, most = 90): string {
+  const line =
+    text
+      .split('\n')
+      .map((part) =>
+        part
+          .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+          .replace(/[*_`#>]/g, '')
+          .replace(/^\s*(?:[-+]|\d+\.)\s+/, '')
+          .trim(),
+      )
+      .find(Boolean) ?? '';
+  const short =
+    line.length > most ? `${line.slice(0, most - 1).trimEnd()}…` : line;
+  return short ? `Done: ${short}` : 'Done';
+}
+
 export function latestResponse(rows: readonly TranscriptRow[]): {
   text: string;
   current: boolean;

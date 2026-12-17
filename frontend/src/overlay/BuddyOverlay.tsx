@@ -10,6 +10,7 @@ import {
 } from 'react';
 import {
   ArrowUp,
+  Check,
   CircleStop,
   EyeOff,
   Mic,
@@ -38,6 +39,7 @@ import {
   kindLabel,
   latestResponse,
   overlayPhase,
+  peekLine,
   phaseLabel,
   progressLabel,
 } from './overlay-model';
@@ -47,8 +49,8 @@ import { useBuddyTarget } from './use-buddy-target';
 
 /** The host reveals the window only after this, or after its own 2s timeout. */
 const AVATAR_WAIT_MS = 700;
-/** A finished reply's bubble tucks away after this, unless someone is in it. */
-const REPLY_SEEN_MS = 9000;
+/** A finished reply's peek beside the desktop pet fades after this; the chat is a click away. */
+const PEEK_MS = 6000;
 
 type Props = {
   controller: ClientController;
@@ -190,7 +192,7 @@ export default function BuddyOverlay({
     return () => abort.abort();
   }, [controller, approvalId]);
 
-  // The pet's bubble opens for what needs you and for a finished reply (D6).
+  // The pet's bubble opens for what needs you; a finished reply only peeks beside Buddy (D6, 17 Dec).
   const [bubbleOpen, setBubbleOpen] = useState(false);
   // Proactive: the pet's glance and moment bubble (never over the chat bubble).
   const proactive = usePetMoment(controller, platform, petMode && !bubbleOpen);
@@ -199,17 +201,17 @@ export default function BuddyOverlay({
   useEffect(() => {
     if (attention) setBubbleOpen(true);
   }, [attention, approvalId]);
-  const replySeen = useEffectEvent(() => {
-    const inBubble = document.activeElement?.closest('.buddy-bubble');
-    const typing = id ? controller.getDraft(id).text.trim() : '';
-    if (!inBubble && !typing) setBubbleOpen(false);
-  });
+  const [peek, setPeek] = useState<string | null>(null);
+  const peekText = useEffectEvent(() => peekLine(response.text));
   useEffect(() => {
     if (!petMode || phase !== 'completed') return;
-    setBubbleOpen(true);
-    const timer = window.setTimeout(replySeen, REPLY_SEEN_MS);
+    setPeek(peekText());
+    const timer = window.setTimeout(() => setPeek(null), PEEK_MS);
     return () => window.clearTimeout(timer);
   }, [petMode, phase, generationId]);
+  useEffect(() => {
+    if (bubbleOpen) setPeek(null);
+  }, [bubbleOpen]);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -850,7 +852,21 @@ export default function BuddyOverlay({
         snapshot={avatarSnapshot}
         loadMedia={loadMedia}
         glance={proactive.glance}
-        moment={proactive.moment}
+        moment={
+          peek !== null ? (
+            <button
+              type="button"
+              className="buddy-peek"
+              title="Open the chat"
+              onClick={() => setBubbleOpen(true)}
+            >
+              <Check size={14} aria-hidden />
+              <span>{peek}</span>
+            </button>
+          ) : (
+            proactive.moment
+          )
+        }
         open={bubbleOpen}
         onOpenChange={setBubbleOpen}
         onOpenMain={() => void openFullThread()}

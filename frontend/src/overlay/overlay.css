@@ -583,6 +583,48 @@ html:has(.buddy-pet-window) body {
     transform: translateY(6px) scale(0.98);
   }
 }
+/* A finished reply's peek: one line beside Buddy; a click opens the chat. */
+.buddy-peek {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+/* It fades just before it goes (PEEK_MS, 6 s). */
+.buddy-bubble[data-variant='moment']:has(.buddy-peek) {
+  animation:
+    buddy-bubble-in 160ms var(--ease-out, ease-out),
+    buddy-peek-out 500ms ease-in 5.5s forwards;
+}
+@keyframes buddy-peek-out {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .buddy-bubble[data-variant='moment']:has(.buddy-peek) {
+    animation: none;
+  }
+}
+.buddy-peek svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--status-success-text, var(--accent-solid));
+}
+.buddy-peek:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent-solid));
+  outline-offset: 4px;
+  border-radius: 4px;
+}
 .buddy-pet-menu {
   position: absolute;
   display: grid;

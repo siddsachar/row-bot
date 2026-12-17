@@ -216,10 +216,9 @@ def test_tear_off_opens_the_react_overlay_with_its_own_restricted_bridge(tmp_pat
     assert report["main_open_scripts"] == [
         "window.dispatchEvent(new CustomEvent('row-bot-open-conversation', { detail: \"conversation-2\" }));"]
     assert report["closing_torn_off"] == [False]
-    # pywebview reports moves in physical pixels; the host keeps DIPs (B100).
-    scale = report["scale"]
+    # pywebview (6 and later) reports moves in DIPs, as the host keeps them (B100).
     assert report["pet_drag"] == {"status": "ok", "value": {"accepted": True}}
-    assert report["pet_after_move"] == [pytest.approx(1234 / scale), pytest.approx(567 / scale)]
+    assert report["pet_after_move"] == [pytest.approx(1234), pytest.approx(567)]
     state = report["pet_state"]["value"]
     assert report["pet_state"]["status"] == "ok" and state["width"] == 168 and state["expanded"] is False
     assert report["pet_bad"] == {"status": "unavailable", "reason": "invalid_request"}
