@@ -1558,7 +1558,7 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("window_mode", "Open Row-Bot in", "preferences", "Preferences", "window_mode", "preference",
             "'Its own window' or 'Your browser' (from Row-Bot's next start)", _WINDOW[0], _WINDOW[1]),
     Setting("update_channel", "Update channel", "updates", "Updates", "updates.channel", "preference",
-            "'Stable' or 'Beta' (the person still approves each update)", _UPDATE_CHANNEL[0], _UPDATE_CHANNEL[1]),
+            "'Stable' or 'Beta' (only which releases are offered; installing follows their update settings)", _UPDATE_CHANNEL[0], _UPDATE_CHANNEL[1]),
     Setting("dream_cycle", "Dream Cycle", "knowledge", "Memory", "dream-cycle", "preference", "'on' or 'off'",
             _switch_setting("preferences", "dream_cycle.enabled", ("dream_cycle", "enabled"), _dream_switch_result),
             _switch_now("preferences", "dream_cycle", "enabled")),
@@ -1682,7 +1682,7 @@ def connect_card(value: str) -> str:
         "display_summary": f"Connect {name}",
         "next": (f"The person sees a card that opens {name} in Settings › Models, where they add its key or sign "
                  "in; you never see either. Say in one sentence what you'll do once it's connected, then stop: "
-                 "they press Continue when it is."),
+                 "their next message says when it is."),
     }, ensure_ascii=False)
 
 

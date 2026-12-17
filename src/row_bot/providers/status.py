@@ -261,9 +261,14 @@ def _sign_in_problem(provider_id: str, name: str, status: str, detail: str, *, t
 
 def summarize_providers() -> str:
     """Each provider's connection, with a sign-in that needs the person and where to fix it (G5)."""
+    from row_bot.providers.catalog import PROVIDER_DEFINITIONS
+
     lines = ["**Providers** (connections and sign-ins; key values are never shown)"]
     needs_sign_in = {problem["provider_id"]: problem for problem in sign_in_problems()}
+    unset: list[str] = []
     for card in provider_status_cards():
+        if not card["configured"] and card.get("provider_id") in PROVIDER_DEFINITIONS:
+            unset.append(str(card["provider_id"]))
         state = "configured" if card["configured"] else "not set"
         source = f" ({card['source']})" if card.get("source") else ""
         count_label = "local model(s)" if card.get("provider_id") == "ollama" else "catalog model(s)"
@@ -309,4 +314,7 @@ def summarize_providers() -> str:
 
     quick_count = len(read_model_visibility().favourites)
     lines.append(f"- Quick Choices: {quick_count} model(s)")
+    if unset:  # The person connects one from a card: the key or sign-in never passes through the chat.
+        lines.append("To connect one that's not set, row_bot_update_setting connect_provider with its id shows the "
+                     f"person a Connect card: {', '.join(unset)}.")
     return "\n".join(lines)
