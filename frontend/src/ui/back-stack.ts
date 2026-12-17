@@ -39,6 +39,13 @@ let queued = false;
 /** Set while this module writes the history itself. */
 let own = false;
 let installed = false;
+/**
+ * The page is being left (pagehide): its layers close as it goes, and none
+ * gives its entry back. A late step back would cancel the navigation that is
+ * leaving the page (Chromium drops a reload that a same-document history
+ * traversal overtakes), so a reload would never load.
+ */
+let hidden = false;
 
 function markOf(state: unknown): string | undefined {
   if (!state || typeof state !== 'object') return undefined;
@@ -70,7 +77,7 @@ function write(method: 'pushState' | 'replaceState', id: string) {
 
 /** Gives back the entries of closed layers on top and pushes the waiting ones. */
 function settle() {
-  if (traversing > 0) return;
+  if (traversing > 0 || hidden) return;
   let closed = 0;
   while (
     closed < layers.length &&
@@ -161,6 +168,17 @@ function install() {
   if (installed) return;
   installed = true;
   window.addEventListener('popstate', popped);
+  // Capture, so this runs before the page's own pagehide work closes layers.
+  window.addEventListener('pagehide', () => (hidden = true), true);
+  window.addEventListener(
+    'pageshow',
+    () => {
+      // Back from the browser's cache: closed layers give their entries back now.
+      hidden = false;
+      settleSoon();
+    },
+    true,
+  );
   const { history } = window;
   const push = history.pushState;
   const replace = history.replaceState;
