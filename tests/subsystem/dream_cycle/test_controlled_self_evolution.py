@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -31,6 +32,29 @@ def evolution_env(tmp_path, reload_for_data_dir):
         evolution=evolution,
         status_tool=status_tool,
     )
+
+
+def test_a_save_that_stops_halfway_leaves_the_store_as_it_was(evolution_env, monkeypatch):
+    """The store is written beside itself and swapped in whole: a read meanwhile, or after a write that
+    stopped, sees the old store, never a part of the new one (an empty store, a 500 in the client)."""
+    ev = evolution_env.evolution
+    proposal = ev.create_proposal(
+        insight_ids=["ins_test"], proposal_type="investigate", title="Investigate a flaky workflow",
+        rationale="Needs diagnosis.", risk="low", confidence=0.8, payload={"prompt": "Look into this"},
+        preview={"draft_prompt": "Look into this"}, verification_plan="Open a draft and review.",
+    )
+    real_write = Path.write_text
+
+    def stops_halfway(self, text, *args, **kwargs):
+        real_write(self, text[: len(text) // 2], *args, **kwargs)
+        raise OSError("disk went away")
+
+    with monkeypatch.context() as patch, pytest.raises(OSError):
+        patch.setattr(Path, "write_text", stops_halfway)
+        ev.update_proposal_status(proposal["id"], "approved")
+
+    assert ev.get_proposal(proposal["id"])["status"] == "ready"
+    assert [path.name for path in ev._store_path().parent.iterdir() if path.name.endswith(".part")] == []
 
 
 def test_proposal_persistence_status_transitions_and_category_mapping(evolution_env):

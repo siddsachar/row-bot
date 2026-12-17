@@ -8,7 +8,7 @@ import GeneratedNotice from '@site/src/components/GeneratedNotice';
 # Settings Controls
 
 <!-- generated-from: frontend/src/features/settings/model.ts -->
-<!-- inventory-hash: 3f0d0f947a900925 -->
+<!-- inventory-hash: 645eb6ce4cd5d2ed -->
 
 <GeneratedNotice source="frontend/src/features/settings/model.ts" />
 
@@ -22,7 +22,6 @@ Group: General. Open in Row-Bot: `/app-v2/settings/preferences`. Guide: [/docs/s
 | Personality | behaviour tone | `/app-v2/settings/preferences#identity.personality` | `frontend/src/features/settings/model.ts#identity.personality` |
 | Open Row-Bot in | window mode app native browser launch | `/app-v2/settings/preferences#window_mode` | `frontend/src/features/settings/model.ts#window_mode` |
 | Desktop notifications | notify alerts sound toast workflow finished timer approval | `/app-v2/settings/preferences#desktop_notifications` | `frontend/src/features/settings/model.ts#desktop_notifications` |
-| Dream Cycle | overnight tidy-up background consolidation hours | `/app-v2/settings/preferences#dream-cycle` | `frontend/src/features/settings/model.ts#dream-cycle` |
 
 ## Appearance Controls
 
@@ -57,7 +56,6 @@ Security: Learning is on from the start, for learning from your corrections; exp
 
 | Setting | Search keywords | Open in Row-Bot | Source |
 | --- | --- | --- | --- |
-| Create skills while chatting | learn new skills self-improvement improve | `/app-v2/settings/learning#identity.self_improvement_enabled` | `frontend/src/features/settings/model.ts#identity.self_improvement_enabled` |
 | Learn from | chats workflows goals past 30 days | `/app-v2/settings/learning#learning-sources` | `frontend/src/features/settings/model.ts#learning-sources` |
 | Learning monthly limit | tokens spending budget | `/app-v2/settings/learning#monthly_token_limit` | `frontend/src/features/settings/model.ts#monthly_token_limit` |
 | Experimental learning | practice quick question compare methods trials | `/app-v2/settings/learning#learning-experimental` | `frontend/src/features/settings/model.ts#learning-experimental` |
@@ -73,7 +71,7 @@ Security: Watching for changes happens on this computer; short summaries of what
 | Setting | Search keywords | Open in Row-Bot | Source |
 | --- | --- | --- | --- |
 | Proactive level | off quiet balanced eager speak first how much | `/app-v2/settings/proactive#level` | `frontend/src/features/settings/model.ts#level` |
-| Quiet hours | night do not disturb focus | `/app-v2/settings/proactive#quiet-hours` | `frontend/src/features/settings/model.ts#quiet-hours` |
+| Do not disturb | night do not disturb focus quiet hours | `/app-v2/settings/proactive#quiet-hours` | `frontend/src/features/settings/model.ts#quiet-hours` |
 | Desktop context for timing | idle locked call focus activity privacy | `/app-v2/settings/proactive#desktop-context` | `frontend/src/features/settings/model.ts#desktop-context` |
 | Sources | mail calendar chats memory workflows monitor privacy | `/app-v2/settings/proactive#sources` | `frontend/src/features/settings/model.ts#sources` |
 | What to bring up | follow-ups meeting prep morning brief dates changes workflow ideas quieted | `/app-v2/settings/proactive#kinds` | `frontend/src/features/settings/model.ts#kinds` |
@@ -93,7 +91,7 @@ Security: Credentials are stored through the configured secret store; values are
 | On this computer | ollama local models computer | `/app-v2/settings/models#providers-local` | `frontend/src/features/settings/model.ts#providers-local` |
 | Subscriptions | claude chatgpt codex grok xai sign in plan account | `/app-v2/settings/models#providers-subscription` | `frontend/src/features/settings/model.ts#providers-subscription` |
 | API providers | api key credentials openai anthropic claude gemini google openrouter mistral groq deepseek | `/app-v2/settings/models#providers-api` | `frontend/src/features/settings/model.ts#providers-api` |
-| Custom endpoints | base url openai compatible self-hosted | `/app-v2/settings/models#custom-endpoints` | `frontend/src/features/settings/model.ts#custom-endpoints` |
+| Your servers | custom endpoints base url openai compatible self-hosted | `/app-v2/settings/models#connections` | `frontend/src/features/settings/model.ts#connections` |
 | Main model | default model chat brain | `/app-v2/settings/models#default-model` | `frontend/src/features/settings/model.ts#default-model` |
 | Backup model | fallback outage down offline failover | `/app-v2/settings/models#backup-model` | `frontend/src/features/settings/model.ts#backup-model` |
 | Vision model | camera images screenshots see look | `/app-v2/settings/models#vision-model` | `frontend/src/features/settings/model.ts#vision-model` |
@@ -117,7 +115,7 @@ Dependencies: Voice extras, provider credentials, and OS audio permissions may b
 | Push to talk | hold to talk space hotkey hold a key | `/app-v2/settings/voice#runtime.push_to_talk` | `frontend/src/features/settings/model.ts#runtime.push_to_talk` |
 | Microphone and speaker | input output headset headphones audio device | `/app-v2/settings/voice#devices` | `frontend/src/features/settings/model.ts#devices` |
 | Dictation |  | `/app-v2/settings/voice#dictation` | `frontend/src/features/settings/model.ts#dictation` |
-| Speech model | whisper model size transcription | `/app-v2/settings/voice#local.whisper_model` | `frontend/src/features/settings/model.ts#local.whisper_model` |
+| Speech models | whisper sensevoice faster streaming model size transcription download | `/app-v2/settings/voice#speech-models` | `frontend/src/features/settings/model.ts#speech-models` |
 | Read aloud | text to speech tts kokoro voice elevenlabs cartesia gemini describe a voice | `/app-v2/settings/voice#read-aloud` | `frontend/src/features/settings/model.ts#read-aloud` |
 | Speak with | cloud voice text to speech elevenlabs cartesia | `/app-v2/settings/voice#runtime.speech_output_provider` | `frontend/src/features/settings/model.ts#runtime.speech_output_provider` |
 | Language | language detect automatically voice notes | `/app-v2/settings/voice#language` | `frontend/src/features/settings/model.ts#language` |
@@ -129,6 +127,7 @@ Group: Knowledge. Open in Row-Bot: `/app-v2/settings/knowledge`. Guide: [/docs/s
 
 | Setting | Search keywords | Open in Row-Bot | Source |
 | --- | --- | --- | --- |
+| Dream Cycle | overnight tidy-up background consolidation hours | `/app-v2/settings/knowledge#dream-cycle` | `frontend/src/features/settings/model.ts#dream-cycle` |
 | Graph health | memory graph entities relations | `/app-v2/settings/knowledge#memory-graph` | `frontend/src/features/settings/model.ts#memory-graph` |
 | Wiki vault | obsidian markdown vault path folder | `/app-v2/settings/knowledge#wiki-vault` | `frontend/src/features/settings/model.ts#wiki-vault` |
 
@@ -172,6 +171,7 @@ Security: Adding a skill turns it on; scripts inside a skill never run when it i
 | --- | --- | --- | --- |
 | Find or add skills | your skills library hub browse discover public clawhub install | `/app-v2/settings/skills#skill-library` | `frontend/src/features/settings/model.ts#skill-library` |
 | Create a skill | new write make own | `/app-v2/settings/skills/new` | `frontend/src/features/settings/model.ts#new-skill` |
+| Create skills while chatting | learn new skills self-improvement improve | `/app-v2/settings/skills#identity.self_improvement_enabled` | `frontend/src/features/settings/model.ts#identity.self_improvement_enabled` |
 
 ## Payments Controls
 
@@ -217,7 +217,9 @@ Security: Filesystem, shell, browser, and Computer Use controls can widen local 
 | Work with files | file operations read write delete | `/app-v2/settings/system#file-operations` | `frontend/src/features/settings/model.ts#file-operations` |
 | Browser and computer use | websites apps cua automation runtime chromium | `/app-v2/settings/system#browser-computer-use` | `frontend/src/features/settings/model.ts#browser-computer-use` |
 | Log detail | log level logging logs diagnostics debug | `/app-v2/settings/system#logging.level` | `frontend/src/features/settings/model.ts#logging.level` |
+| Approval level | approvals ask auto hands-off block shield per chat autonomy default level reviewer | `/app-v2/settings/system#approval-level` | `frontend/src/features/settings/model.ts#approval-level` |
 | Install stats | share install stats privacy telemetry statistics analytics install count delete what was sent | `/app-v2/settings/system#install-stats` | `frontend/src/features/settings/model.ts#install-stats` |
+| Check connections every hour | hourly connection checks network diagnosis monitor internet providers accounts privacy | `/app-v2/settings/system#connection-checks` | `frontend/src/features/settings/model.ts#connection-checks` |
 | What else Row-Bot contacts | privacy network internet connections phone home updates catalogs | `/app-v2/settings/system#contacts` | `frontend/src/features/settings/model.ts#contacts` |
 | Blocked commands | shell patterns deny never run | `/app-v2/settings/system#shell.blocked_patterns` | `frontend/src/features/settings/model.ts#shell.blocked_patterns` |
 

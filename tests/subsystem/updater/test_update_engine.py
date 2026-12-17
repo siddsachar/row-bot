@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -18,7 +20,7 @@ from row_bot import install_layout
 from row_bot.install_layout import InstallLayout
 from row_bot.updates import switcher
 from row_bot.updates.downloader import DownloadError
-from row_bot.updates.engine import EngineError, UpdateEngine
+from row_bot.updates.engine import EngineError, UpdateEngine, mac_host_too_old
 from row_bot.updates.stager import Stager
 from tests.fixtures.updates import (
     FakeRunner,
@@ -47,6 +49,7 @@ def _engine(layout, transport, runner=None, *, activity=None, relaunches=None, *
         environment=lambda: ({}, ["py3-none-any"]),
         python_version=lambda: "3.12.13",
         platform_id=lambda: "linux-x86_64",
+        host_too_old=lambda: False,
         background=False,
         sleep=lambda _seconds: None,
     )
@@ -233,6 +236,47 @@ def test_a_new_python_or_a_library_without_wheels_needs_the_full_installer(tmp_p
         assert status.retryable is False
         assert status.full_installer_url.startswith("https://github.com/")
         assert not (layout.versions_dir / release.version).exists()
+
+
+def test_under_a_macos_app_older_than_the_minimum_an_update_needs_the_full_installer(tmp_path):
+    """A background update leaves the app (its menu-bar item) as it was, so an old one gets the DMG (S13)."""
+    layout = make_install(tmp_path)
+    release = make_release()
+    transport = FakeTransport(serve(release))
+    engine = _engine(layout, transport, host_too_old=lambda: True)
+    engine.start(release.files)
+    status = engine.status()
+    assert status.phase == "failed" and status.error == "full_installer" and status.retryable is False
+    assert "menu-bar app" in status.message and "Open Row-Bot" in status.message
+    assert status.full_installer_url.startswith("https://github.com/")
+    assert transport.requests == []
+    assert not (layout.versions_dir / release.version).exists()
+
+
+def _mac_app(tmp_path, version):
+    contents = tmp_path / "Row-Bot.app" / "Contents"
+    (contents / "MacOS").mkdir(parents=True)
+    program = contents / "MacOS" / "Row-Bot"
+    program.write_bytes(b"")
+    if version is not None:
+        (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": version}))
+    return {"ROW_BOT_NATIVE_TRAY_HOST": "1", "ROW_BOT_HOST_EXECUTABLE": str(program)}
+
+
+@pytest.mark.parametrize(("version", "too_old"), [("5.5.0", True), ("5.2.1", True), ("5.5.1", False), ("5.6.0", False)])
+def test_the_macos_apps_own_version_decides_whether_it_is_too_old(tmp_path, version, too_old):
+    assert mac_host_too_old(_mac_app(tmp_path, version)) is too_old
+
+
+def test_an_app_older_than_5_3_is_too_old_and_an_unreadable_one_or_no_app_is_not(tmp_path):
+    # Before 5.3 the app didn't name its program; a version it can't read never blocks an update.
+    assert mac_host_too_old({"ROW_BOT_NATIVE_TRAY_HOST": "1"}) is True
+    assert mac_host_too_old(_mac_app(tmp_path / "none", None)) is False
+    broken = _mac_app(tmp_path / "broken", "5.5.0")
+    (Path(broken["ROW_BOT_HOST_EXECUTABLE"]).parent.parent / "Info.plist").write_bytes(b"not a plist")
+    assert mac_host_too_old(broken) is False
+    assert mac_host_too_old({}) is False
+    assert mac_host_too_old({"ROW_BOT_HOST_EXECUTABLE": broken["ROW_BOT_HOST_EXECUTABLE"]}) is False
 
 
 def test_ready_survives_a_restart_and_restart_now_switches_and_relaunches(tmp_path):

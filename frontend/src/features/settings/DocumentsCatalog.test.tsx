@@ -91,6 +91,31 @@ it('offers Remove on a document that never reached search as taking it off the l
   });
 });
 
+it('lists a removed document as Removed, with its note and nothing left to remove (S5)', async () => {
+  render(
+    <DocumentsCatalog
+      load={async () =>
+        page(
+          { name: 'gone.md', status: 'completed', record_state: 'removed' },
+          { name: 'kept.md', status: 'completed', record_state: 'saved' },
+        )
+      }
+      onRemove={vi.fn()}
+    />,
+  );
+  const gone = within(
+    (await screen.findByText('gone.md')).closest('li') as HTMLElement,
+  );
+  expect(gone.getByText('Removed')).toBeVisible();
+  expect(gone.queryByText('Completed')).toBeNull();
+  expect(gone.queryByRole('button', { name: /Remove/ })).toBeNull();
+  fireEvent.click(gone.getByText('gone.md'));
+  expect(
+    gone.getByText('Removed from search. Its history is kept.'),
+  ).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Remove kept.md' })).toBeVisible();
+});
+
 it('updates statuses by itself while documents are being added, then stops reading', async () => {
   vi.useFakeTimers();
   const load = vi

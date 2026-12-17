@@ -96,7 +96,7 @@ _TRIVIAL = frozenset({
 # Steps that make or change something: a file written or edited, a document, design or page made,
 # a command run, a message drafted or sent, a workflow created.
 _WRITES = frozenset({
-    "workspace_write_file", "workspace_copy_file", "workspace_move_file", "workspace_file_delete",
+    "workspace_write_file", "workspace_copy_file", "workspace_move_file", "workspace_delete_file", "workspace_file_delete",
     "developer_write_file", "developer_apply_patch", "developer_commit_changes", "developer_create_branch",
     "developer_create_pull_request", "developer_fast_forward_merge", "developer_push_current_branch",
     "developer_switch_branch", "developer_import_media", "developer_import_sandbox_changes",

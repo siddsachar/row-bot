@@ -211,9 +211,12 @@ export default function SubscriptionAccounts(props: SubscriptionAccountsProps) {
   const account = snapshot?.accounts.find(
     (item) => item.provider_id === provider,
   );
-  // Saved, but its card says it isn't connected: the sign-in can't be read here (R1).
+  // Saved, but its card says it isn't connected: the sign-in can't be read here (R1). A sign-in that
+  // connected in this dialog is newer than the card's word (S11).
   const savedButUnread =
-    props.connectedHere === false && provider === props.initialProvider;
+    props.connectedHere === false &&
+    provider === props.initialProvider &&
+    flow?.state !== 'connected';
   const active =
     !!flow &&
     (!flow.quiescent ||

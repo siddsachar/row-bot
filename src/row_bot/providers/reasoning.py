@@ -777,7 +777,7 @@ def _with_default_request_style(caps: ReasoningCapabilities, provider_id: str) -
 # ``chat_template_kwargs: {"enable_thinking": true | false}``: llama.cpp (``tools/server/server-common.cpp``
 # at the pinned b12359 sets it over the server's default), vLLM and SGLang. LM Studio's chat API lists no
 # such field and ignores it (lmstudio-bug-tracker#1990), so its models get no control that would do nothing.
-CHAT_TEMPLATE_THINKING_PROFILES = frozenset({"llama_cpp", "vllm", "sglang"})
+CHAT_TEMPLATE_THINKING_PROFILES = frozenset({"llama_cpp", "vllm", "sglang", "rapid_mlx"})
 # Models whose template turns thinking on or off with ``enable_thinking``: the hybrid Qwen3 generations, by
 # family and size ("qwen3.5-9b", "Qwen3.8-27B-UD-Q4_K_M.gguf", "qwen/qwen3-30b-a3b"). Their Instruct and
 # Thinking variants only ever answer one way, and Qwen3-Coder and Qwen3-VL are other models.
