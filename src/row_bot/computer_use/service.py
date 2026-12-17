@@ -60,7 +60,8 @@ _FRAME_HOSTS = frozenset({"applicationframehost", "python", "pythonw"})
 _DONE = {"click": "Clicked", "double_click": "Double-clicked", "right_click": "Right-clicked"}
 # How far (physical pixels) the pointer may be from where a click aimed: Cua rounds to whole pixels.
 _POINTER_SLACK = 3
-# A new window with no controls and no side this long (pixels) holds nothing to use: Row-Bot stays where it was.
+# A new window that lists no controls, its picture shorter than this (pixels) both ways, holds nothing to use:
+# Row-Bot stays where it was.
 _EMPTY_POPUP = 160
 
 
@@ -1045,10 +1046,10 @@ class ComputerUseService:
                     self._revision += 1
                 raise ComputerError(reason, code="not_allowed")
             shot = self._capture(session, window=target, listed=listed)
-            if (not shot.elements and max(target.bounds[2], target.bounds[3]) < _EMPTY_POPUP
+            if (max(shot.size) < _EMPTY_POPUP and not shot.controls(4096)
                     and any(item.window_id == window.window_id for item in listed)):
-                # Paint's colour flyout leaves an empty 84×61 host window while the flyout draws in Paint's own
-                # window: following it sent every later action to a blank box (the WP1 Paint check, 17 Dec).
+                # Paint's colour button leaves an 84×61 host window that lists no controls (one unnamed pane):
+                # following it sent the next actions to a blank box (the WP1 Paint checks, 17 Dec).
                 return "", self._capture(session, window=window, listed=listed)
             return (f' A new {target.app} window opened: "{_title_of(target)[:60]}". The picture is of it, and your '
                     "next actions go to it."), shot
