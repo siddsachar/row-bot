@@ -687,6 +687,48 @@ function telegramWithSwitch(on: boolean, help: string): ChannelPage {
   };
 }
 
+it('names the Telegram bot a saved token reaches, and links straight to @userinfobot for the user ID (T1)', async () => {
+  const props = options();
+  const [slack] = page.items;
+  props.load.mockResolvedValue({
+    ...page,
+    items: [
+      {
+        ...slack,
+        channel_id: 'telegram',
+        display_name: 'Telegram',
+        configured: false,
+        paired_identities: [],
+        fields: [
+          { ...slack.fields[0], help_text: '', checked_as: '@row_bot' },
+          {
+            ...slack.fields[0],
+            key: 'user_id',
+            label: 'Your Telegram user ID',
+            field_type: 'text',
+            help_text:
+              'The number @userinfobot replies with. Only this account can talk to Row-Bot.',
+            configured: false,
+            source: '',
+            fingerprint: '',
+          },
+        ],
+      },
+    ],
+  });
+  render(<ChannelSettings {...props} />);
+  fireEvent.click((await screen.findByText('Telegram')).closest('summary')!);
+  expect(
+    await screen.findByText('Saved in your keychain · it’s @row_bot'),
+  ).toBeVisible();
+  expect(
+    screen.getByRole('link', { name: /Message @userinfobot/ }),
+  ).toHaveAttribute('href', 'https://t.me/userinfobot');
+  expect(
+    screen.getByText(/it replies with your user ID, a number/),
+  ).toBeVisible();
+});
+
 it('shows the voice-note reply switch with the channel and saves it on a tap', async () => {
   const props = options();
   const missing =
