@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import io
+import platform
 import re
 
 import pytest
@@ -1060,13 +1061,20 @@ def test_a_closed_window_a_point_off_the_picture_and_another_chat_say_what_to_do
         "Fix: Call list_apps and choose a window, or open_app.")
 
 
-def test_when_windows_keeps_another_window_in_front_nothing_is_typed_or_clicked_and_it_says_why(turn, desktop):
+@pytest.mark.parametrize(("system", "said"), [
+    ("Windows", "Windows didn't let Row-Bot bring Notepad to the front"),
+    ("Darwin", "Row-Bot couldn't bring Notepad to the front"),  # Never "Windows" on a Mac.
+    ("Linux", "Row-Bot couldn't bring Notepad to the front"),
+])
+def test_when_the_system_keeps_another_window_in_front_nothing_is_typed_or_clicked_and_it_says_why(
+        turn, desktop, monkeypatch, system, said):
+    monkeypatch.setattr(platform, "system", lambda: system)
     turn.mode = "full"
     desktop.foreground_refused = True
 
     assert turn.call("screenshot", app="Notepad").startswith("Took a screenshot.")  # The window's own picture.
     assert turn.call("click", x=20, y=100) == (
-        "Error: Windows didn't let Row-Bot bring Notepad to the front, so nothing was done.\n"
+        f"Error: {said}, so nothing was done.\n"
         "Fix: If the screen is locked, unlock it. Otherwise click Notepad's window once, then try again.")
     assert desktop.inputs == [] and desktop.typed == []
 
