@@ -1497,8 +1497,15 @@ it('restarts Row-Bot to finish Screen Recording, naming the chat that waits', as
     screen_recording: true,
     restart_needed: true,
   });
-  const view = render(step(restart));
+  // Accessibility still off: the restart waits for it, so the chat can carry on after.
+  const view = render(step({ ...restart, accessibility: false }));
+  expect(
+    screen.queryByRole('button', { name: 'Restart Row-Bot to finish' }),
+  ).toBeNull();
+  view.rerender(step(restart));
   expect(screen.getByRole('status')).toHaveTextContent('2 of 2 allowed');
+  // Both are in their lists: nothing left to drag in.
+  expect(screen.queryByText('Row-Bot isn’t in the list?')).toBeNull();
   expect(screen.getByText(/Your chat carries on after it/)).toBeVisible();
   fireEvent.click(
     screen.getByRole('button', { name: 'Restart Row-Bot to finish' }),

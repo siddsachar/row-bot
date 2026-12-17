@@ -3662,8 +3662,7 @@ export function ComputerUseSetup({
   const watching =
     step === 'allow' &&
     computer.platform === 'macos' &&
-    computer.screen_actions_available &&
-    !computer.mac_permissions?.restart_needed;
+    computer.screen_actions_available;
   useEffect(() => {
     if (!watching) return;
     let alive = true;
@@ -3938,6 +3937,7 @@ function MacPermissions({
         </ul>
       </div>
       {permissions?.restart_needed &&
+        allowed === MAC_PERMISSIONS.length &&
         (permissions.can_restart ? (
           <div className="mac-permissions-restart">
             <p className="settings-help">
@@ -3963,7 +3963,7 @@ function MacPermissions({
             open it again.
           </p>
         ))}
-      {permissions?.asked && (
+      {permissions?.asked && allowed < MAC_PERMISSIONS.length && (
         <Disclosure
           summary="Row-Bot isn’t in the list?"
           className="mac-permissions-drag"
