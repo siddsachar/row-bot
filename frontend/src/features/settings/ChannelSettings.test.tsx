@@ -238,10 +238,21 @@ it('says what a saved Slack token reaches, and a token Slack refused stops Conne
   expect(
     input.closest('.stack')?.querySelector('.settings-field-status'),
   ).toHaveTextContent(/Slack didn’t accept this bot token/);
+  // While it is refused, its hint gives way to the refusal and Connect waits:
+  // the refused value can't be sent again as it is.
+  expect(screen.queryByText('Saved securely')).not.toBeInTheDocument();
+  const connect = screen.getByRole('button', {
+    name: 'Connect Synthetic Slack',
+  });
+  expect(connect).toBeDisabled();
+  fireEvent.click(connect);
+  expect(props.execute).toHaveBeenCalledTimes(1);
   fireEvent.change(input, { target: { value: 'xoxb-private-again' } });
   expect(
     screen.queryByText(/Slack didn’t accept this bot token/),
   ).not.toBeInTheDocument();
+  expect(screen.getByText('Saved securely')).toBeVisible();
+  expect(connect).toBeEnabled();
 });
 
 function discord(link: string | null) {

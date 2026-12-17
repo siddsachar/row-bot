@@ -749,9 +749,14 @@ export default function ChannelSettings({
     const draftKey = `${channel.channel_id}:${field.key}`;
     // What the service just said about this value, else how it is saved.
     const note = state.notes[draftKey] ?? savedLine(field);
+    // A refusal says what to do; the hint above it would say it twice.
+    const refused = state.notes[draftKey]?.tone === 'danger';
     return (
       <div className="stack" key={field.key}>
-        <Field label={field.label} hint={field.help_text || undefined}>
+        <Field
+          label={field.label}
+          hint={(!refused && field.help_text) || undefined}
+        >
           <Input
             placeholder={
               field.configured
@@ -865,6 +870,12 @@ export default function ChannelSettings({
         ),
       });
     const changes = drafted(channel).length > 0;
+    // A value the service refused stays in its field to fix: Connect waits
+    // until it is changed (S1, S2, T1).
+    const refused = channel.fields.some(
+      (field) =>
+        state.notes[`${channel.channel_id}:${field.key}`]?.tone === 'danger',
+    );
     const running = channel.running === true || linking;
     const more: MenuAction[] = [
       ...(running
@@ -913,6 +924,7 @@ export default function ChannelSettings({
                 // saved, so what was entered is enough to connect it.
                 disabled={
                   locked ||
+                  refused ||
                   (!changes &&
                     (running ||
                       channel.availability.lifecycle !== 'available' ||
