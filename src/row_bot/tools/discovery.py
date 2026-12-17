@@ -426,6 +426,7 @@ def build_tool_discovery_tools(
     context_tokens: int,
     in_turn: Callable[[ExternalToolRecord], bool] | None = None,
     invokable: Sequence[ExternalToolRecord] = (),
+    in_a_turn: bool = True,
 ) -> tuple[StructuredTool, StructuredTool]:
     """Build native bridges over one immutable authorized external snapshot.
 
@@ -433,6 +434,8 @@ def build_tool_discovery_tools(
     says, when search runs, whether a record is part of this turn (an @mention or a media request
     can leave tools out of one turn); search leaves the others out, and the target refuses a call.
     *invokable*: bound tools tool_invoke also runs (not in the catalog), as one moved from on demand.
+    *in_a_turn*: searches belong to a chat's turns (the repeat guard, a repeated search's short reply); False
+    for a search answered offline, as Learning's serving shape renders one, the same whatever came before.
     """
 
     frozen_records = tuple(records)
@@ -457,7 +460,8 @@ def build_tool_discovery_tools(
                 "error": {"code": "invalid_query", "message": "query must not be empty"},
             })
         # The same guard as every other tool: a fourth identical search is refused, a fifth ends the turn.
-        decision = register_exact_tool_request("tool_search", {"query": query, "limit": limit})
+        decision = register_exact_tool_request("tool_search", {"query": query, "limit": limit}) if in_a_turn \
+            else "allow"
         if decision != "allow":
             return exact_repeat_block_payload(terminal=decision == "terminal")
         searchable = documents
@@ -469,7 +473,7 @@ def build_tool_discovery_tools(
         if searched["turn"] != turn:
             searched.update(turn=turn, queries=set())
         key = " ".join(query_text.lower().split())
-        again = key in searched["queries"]
+        again = in_a_turn and key in searched["queries"]
         searched["queries"].add(key)
         reply: dict[str, Any] = {"ok": True, "query": query_text, "results": [
             {"name": record.name, "source": record.source} if again else {
