@@ -16,6 +16,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+class ChannelStartRefused(RuntimeError):
+    """The service refused to start the channel, for a reason the person can fix; its message says how."""
+
+
 class ChannelSecretRejected(ValueError):
     """A secret the person is saving that can't work; the message says why, in words."""
 
@@ -205,6 +209,11 @@ class Channel(ABC):
         """Check a secret the person is saving, on Save only: a short line naming what it reaches
         ("@row_bot in Acme"), or None when there is nothing to check. Raises ``ChannelSecretRejected`` when it
         can't work; any other failure (the service unreachable, say) leaves it unchecked, and it is saved."""
+        return None
+
+    def setup_link(self, key: str, value: str) -> str | None:
+        """A link the person opens next, built from a secret being saved without any network call (Discord's
+        invite), or None. It is kept with the secret and forgotten with it."""
         return None
 
     # ── Outbound messaging ───────────────────────────────────────────
