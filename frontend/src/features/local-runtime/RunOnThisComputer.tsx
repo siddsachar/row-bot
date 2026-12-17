@@ -40,7 +40,10 @@ type Props = {
   controller?: ClientController;
   /** Setup leads with it (nothing runs here yet): Download is the primary button. */
   lead?: boolean;
-  /** Open with the list of models (Local's Add a model, once it is set up). */
+  /**
+   * Local's Add a model, once it is set up: a list to pick another model to
+   * download, not this download's status (S7 review).
+   */
   choose?: boolean;
 };
 
@@ -63,7 +66,7 @@ export default function RunOnThisComputer({
   const controller = (given ?? fromRuntime) as ClientController;
   const place = usePlace();
   const [chosen, setChosen] = useState<string | null>(null);
-  const [choosing, setChoosing] = useState(choose);
+  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -161,22 +164,27 @@ export default function RunOnThisComputer({
     view.download?.phase === 'stopped' ? view.download.model_id : null;
   const model = chosen
     ? pickedModel(view, chosen)
-    : stopped
-      ? pickedModel(view, stopped)
-      : (downloaded.find((item) => item.id === view.recommended) ??
-        downloaded[0] ??
-        pickedModel(view, null));
+    : choose
+      ? null
+      : stopped
+        ? pickedModel(view, stopped)
+        : (downloaded.find((item) => item.id === view.recommended) ??
+          downloaded[0] ??
+          pickedModel(view, null));
   const ready = Boolean(model?.installed && view.build_installed);
   const failure = failureWords(view);
   // Offered beside the recommendation only, never over the person's own pick.
-  const quick = !chosen && !stopped ? quickStartModel(view, model) : null;
+  const quick =
+    !choose && !chosen && !stopped ? quickStartModel(view, model) : null;
   const fetchModel = (item: LocalModelOption) =>
     void act(() => controller.installLocalModel(item.id, item.download_bytes));
 
   return (
     <div className="local-model">
       <div className="local-model-head">
-        {model && ready ? (
+        {choose ? (
+          <p className="local-model-facts">Choose a model to download</p>
+        ) : model && ready ? (
           <p className="local-model-ready" role="status">
             <Check size={14} aria-hidden /> {modelLabel(model)} is on this
             computer and ready.
@@ -189,23 +197,26 @@ export default function RunOnThisComputer({
             model ({view.computer}). A small one can still run, slowly.
           </p>
         )}
-        <IconButton
-          label="Choose another model"
-          pressed={choosing}
-          onClick={() => setChoosing((open) => !open)}
-        >
-          <SlidersHorizontal size={16} aria-hidden />
-        </IconButton>
+        {!choose && (
+          <IconButton
+            label="Choose another model"
+            pressed={choosing}
+            onClick={() => setChoosing((open) => !open)}
+          >
+            <SlidersHorizontal size={16} aria-hidden />
+          </IconButton>
+        )}
       </div>
       {model?.older && !ready && (
         <p className="local-model-note">{OLDER_NOTE}</p>
       )}
       {failure && <p role="alert">{failure}</p>}
       {error && <p role="alert">{error}</p>}
-      {choosing && (
+      {(choose || choosing) && (
         <ModelChoices
           view={view}
-          selected={model?.id ?? null}
+          // Picking another: only the person's pick is selected; a downloaded one says so.
+          selected={choose ? chosen : (model?.id ?? null)}
           onSelect={(id) => {
             setChosen(id);
             setChoosing(false);

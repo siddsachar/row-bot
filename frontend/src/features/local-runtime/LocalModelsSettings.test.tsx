@@ -232,11 +232,19 @@ it('Add offers the ways not already here; Row-Bot’s download adds a model from
   );
 
   // Another model goes in through the download's own card.
-  // It opens with the models listed: one press to pick, one to download.
+  // It opens as a list to pick from, not the download's status: the one
+  // already downloaded says so and isn't selected.
   fireEvent.click(screen.getByRole('button', { name: 'Add a model' }));
+  expect(screen.getByText('Choose a model to download')).toBeVisible();
+  expect(screen.queryByText(/is on this computer and ready/)).toBeNull();
   expect(
-    screen.getByRole('button', { name: 'Choose another model' }),
-  ).toHaveAttribute('aria-pressed', 'true');
+    screen.queryByRole('button', { name: 'Choose another model' }),
+  ).toBeNull();
+  const have = within(
+    screen.getByRole('list', { name: 'Models for this computer' }),
+  ).getByRole('button', { name: /Qwen3.8 27B/ });
+  expect(have).toHaveTextContent('Downloaded');
+  expect(have).toHaveAttribute('aria-pressed', 'false');
   fireEvent.click(screen.getByRole('button', { name: /Qwen3.5 4B/ }));
   expect(screen.getByRole('button', { name: 'Download 2.7 GB' })).toBeVisible();
 
@@ -278,9 +286,7 @@ it('Add a provider › Download with Row-Bot opens the chooser on the download�
   mock.controller.localModelRuntime.mockResolvedValue(view(['qwen3.8-27b-q2']));
   show('/settings/models#download-with-row-bot');
 
-  expect(
-    await screen.findByRole('button', { name: 'Choose another model' }),
-  ).toBeVisible();
+  expect(await screen.findByText('Choose a model to download')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Add a model' })).toHaveAttribute(
     'aria-pressed',
     'true',
