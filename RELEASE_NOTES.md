@@ -44,23 +44,24 @@ find. 5.5.2 arrives through background updates.
 - **Typing and drawing that really happen on Windows** - drags are real mouse drags now, so drawing in apps like Paint
   works, and typing goes in as real keys while the app is in front. Row-Bot reads a field back after typing it. It
   says so when the words aren't there, instead of saying it's done. (#1490)
-- **Nothing lands in the wrong window** - before a mouse click or a drag, Row-Bot checks that the app is the window
-  under the pointer. If another window is in the way, it stops and names it. Typing stops at once if another window
-  takes the keyboard.
+- **Nothing lands in the wrong window** - on Windows, before a mouse click or a drag, Row-Bot checks that the app is
+  the window under the pointer. If another window is in the way, it stops and names it. Typing stops at once if
+  another window takes the keyboard.
 - **Menus and dialogs** - computer use follows a menu or dialog that opens, such as Save As, and a window that closes
   is reported as closed, not as an error. (#1473)
 - **Easier permissions on a Mac** - setup has a new step, Allow on this Mac. One button asks macOS for both
-  permissions with its own prompts, and a live checklist ticks itself as you switch each one on. Each missing
-  permission has a button that opens its exact System Settings page. **Restart to finish** restarts Row-Bot, and the
-  chat that was waiting carries on by itself. If you dismissed a prompt earlier, the step shows how to drag Row-Bot
-  into the list. (#1491)
+  permissions with its own prompts, and a live checklist ticks itself as you switch each one on. macOS asks once more
+  the first time Row-Bot looks at the screen, about skipping the window picker: press Allow. Each missing permission
+  has a button that opens its exact System Settings page. **Restart to finish** restarts Row-Bot, and the chat that
+  was waiting carries on by itself. If you dismissed a prompt earlier, the step shows how to drag Row-Bot into the
+  list. (#1491)
 
 ### Easier Connections
 
 - **Google in three steps** - setting up Google now uses Google's Personal mode. Open Quick setup, paste the Client ID
-  and secret Google shows, and sign in. There's no unverified-app warning and no sign-out every 7 days. If you allow
-  only Gmail or only Calendar, Row-Bot keeps that, and you can allow the other later. A client made the older way says
-  the date its sign-in ends. (#1470)
+  and secret Google shows, and sign in. There's no unverified-app warning. If you allow only Gmail or only Calendar,
+  Row-Bot keeps that, and you can allow the other later. A client made the older way says the date its sign-in ends.
+  (#1470)
 - **Outlook in one step** - Outlook signs in with Row-Bot's own Microsoft app, so there's nothing to register first.
   Your own Microsoft app is still an option, under the sign-in. Row-Bot talks to Microsoft directly. A work or school
   mailbox may need your Microsoft 365 admin to approve Row-Bot first. (#1472)
