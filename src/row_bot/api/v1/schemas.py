@@ -1389,6 +1389,8 @@ class AccountAuthSnapshot(WireModel):
     address: str | None = Field(default=None, max_length=256)
     # Which Microsoft app Outlook signs in with: Row-Bot's or the person's own (O1).
     app: Literal["row_bot", "own"] | None = None
+    # When Google said its sign-in ends (ISO, UTC): a client in Testing. None when it said nothing.
+    sign_in_ends_at: str | None = Field(default=None, max_length=40)
 
 
 class AccountAuthCommand(WireModel):

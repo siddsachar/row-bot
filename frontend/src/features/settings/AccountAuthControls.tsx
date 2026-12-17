@@ -89,9 +89,9 @@ export function signInBlocked(snapshot: AccountAuthSnapshot | null): string {
   if (!snapshot || snapshot.sign_in !== 'unavailable') return '';
   switch (snapshot.sign_in_blocker) {
     case 'desktop_client':
-      return 'Your Google client is a Desktop app, which returns only to the computer Row-Bot runs on. To sign in from this device, create a Web application client as the guide shows and choose its file. Check and Disconnect work from here.';
+      return 'Your Google client is a Desktop app, which returns only to the computer Row-Bot runs on. To sign in from this device, make a Web application client in Google’s Quick setup as the guide shows, and paste its Client ID and secret. Check and Disconnect work from here.';
     case 'redirect_not_listed':
-      return 'Your Google client doesn’t list the redirect address the guide shows. Add it to the client in Google Cloud, download the file again and choose it. Check and Disconnect work from here.';
+      return 'Your Google client doesn’t list the redirect address the guide shows. Add it to the client in Google Cloud, then paste its Client ID and secret again. Check and Disconnect work from here.';
     default:
       return 'Signing in from this device returns to Row-Bot’s public HTTPS address, and Row-Bot doesn’t have one yet: add it in Settings › Devices & remote access, or sign in from the Row-Bot desktop app on the computer it runs on. Check and Disconnect work from here.';
   }
@@ -121,6 +121,8 @@ export type AccountAuth = {
    */
   removeX: (account: { id: string; handle: string }) => void;
   importFile: (file: File | undefined) => void;
+  /** Saves the person's own Google client as pasted: its Client ID and Client secret. */
+  saveGoogleClient: (clientId: string, clientSecret: string) => void;
   /** Saves the person's own Microsoft app: its client ID and, optionally, its tenant. */
   saveApp: (clientId: string, tenant: string) => void;
   /** Confirmations, progress and outcomes, for under the row. */
@@ -468,6 +470,14 @@ export function useAccountAuth(
       setConfirmDisconnect(true);
     },
     importFile: (file) => void importFile(file),
+    saveGoogleClient: (clientId, clientSecret) =>
+      void send(
+        'import_credentials',
+        JSON.stringify({
+          client_id: clientId.trim(),
+          client_secret: clientSecret.trim(),
+        }),
+      ),
     saveApp: (clientId, tenant) =>
       void send(
         'import_credentials',
